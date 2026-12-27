@@ -8,20 +8,29 @@
 use super::seccomp::{ArgMask, Filter};
 use crate::Role;
 
+/// linux/mman.h's MAP_DROPPABLE, which the vDSO's getrandom maps its state with.
+const MAP_DROPPABLE: libc::c_int = 0x08;
+
 /// The rules every role shares: the allocator's memory calls without PROT_EXEC, the runtime's signals,
-/// randomness, the clock, and abort(3), which raises SIGABRT on its own thread (a CHECK).
+/// randomness, the clock, and abort(3), which raises SIGABRT on its own thread (a CHECK). What a call's flags, operation,
+/// advice or clock may be is what Chromium 159.0.8154.112's renderer holds it to
+/// (sandbox/linux/seccomp-bpf-helpers/syscall_parameters_restrictions.cc and baseline_policy.cc), or less.
 fn common() -> Filter {
     let mut f = Filter::new();
-    let no_exec = [ArgMask::clear(2, libc::PROT_EXEC as u64)];
+    let read_write = ArgMask::clear(2, !(libc::PROT_READ | libc::PROT_WRITE) as u64);
+    // RestrictMmapFlags, which names MAP_HUGETLB and MAP_POPULATE as left out on purpose.
+    let mapped = libc::MAP_SHARED
+        | libc::MAP_PRIVATE
+        | libc::MAP_FIXED
+        | libc::MAP_ANONYMOUS
+        | libc::MAP_NORESERVE
+        | libc::MAP_STACK
+        | MAP_DROPPABLE;
     for nr in [
         libc::SYS_close,
         libc::SYS_brk,
         libc::SYS_munmap,
         libc::SYS_mremap,
-        libc::SYS_madvise,
-        libc::SYS_futex,
-        libc::SYS_getrandom,
-        libc::SYS_clock_gettime,
         libc::SYS_rt_sigaction,
         libc::SYS_rt_sigprocmask,
         libc::SYS_rt_sigreturn,
@@ -30,15 +39,68 @@ fn common() -> Filter {
         libc::SYS_getpid,
         libc::SYS_exit,
         libc::SYS_exit_group,
+        // Two threads that meet at one place of a channel of Rust's library give way to each other, which no trace of a quiet machine
+        // shows. Chromium allows it to every process (SyscallSets::IsAllowedBasicScheduler).
+        libc::SYS_sched_yield,
     ] {
         f.allow(nr);
     }
     // Rust's OwnedFd drop checks the descriptor is open with F_GETFD before it closes it where debug
-    // assertions are armed (the host-dev regime), which the probe's sealed engine role measured.
-    f.allow_if(libc::SYS_mmap, &no_exec)
-        .allow_if(libc::SYS_mprotect, &no_exec)
-        .allow_if(libc::SYS_tgkill, &[ArgMask::eq(2, libc::SIGABRT as u64)])
-        .allow_if(libc::SYS_fcntl, &[ArgMask::eq(1, libc::F_GETFD as u64)]);
+    // assertions are armed, which the probe's sealed renderer role measured.
+    f.allow_if(
+        libc::SYS_mmap,
+        &[read_write, ArgMask::clear(3, !mapped as u64)],
+    )
+    .allow_if(libc::SYS_mprotect, &[read_write])
+    .allow_if(libc::SYS_tgkill, &[ArgMask::eq(2, libc::SIGABRT as u64)])
+    .allow_if(libc::SYS_fcntl, &[ArgMask::eq(1, libc::F_GETFD as u64)])
+    // RestrictGetRandom.
+    .allow_if(
+        libc::SYS_getrandom,
+        &[ArgMask::int(
+            2,
+            0,
+            (libc::GRND_NONBLOCK | libc::GRND_INSECURE) as i32,
+        )],
+    );
+    // RestrictClockID: no clock of another process and none a descriptor names.
+    for clock in [
+        libc::CLOCK_REALTIME,
+        libc::CLOCK_MONOTONIC,
+        libc::CLOCK_PROCESS_CPUTIME_ID,
+        libc::CLOCK_THREAD_CPUTIME_ID,
+        libc::CLOCK_MONOTONIC_RAW,
+        libc::CLOCK_REALTIME_COARSE,
+        libc::CLOCK_MONOTONIC_COARSE,
+        libc::CLOCK_BOOTTIME,
+    ] {
+        f.allow_if(libc::SYS_clock_gettime, &[ArgMask::int(0, clock, 0)]);
+    }
+    // RestrictFutex: none of the priority-inheriting operations, where the kernel's own faults have been.
+    for op in [
+        libc::FUTEX_WAIT,
+        libc::FUTEX_WAKE,
+        libc::FUTEX_REQUEUE,
+        libc::FUTEX_CMP_REQUEUE,
+        libc::FUTEX_WAKE_OP,
+        libc::FUTEX_WAIT_BITSET,
+        libc::FUTEX_WAKE_BITSET,
+    ] {
+        let either = libc::FUTEX_PRIVATE_FLAG | libc::FUTEX_CLOCK_REALTIME;
+        f.allow_if(libc::SYS_futex, &[ArgMask::int(1, op, either)]);
+    }
+    // Any other advice answers EPERM, as there: merging pages with other processes' (MADV_MERGEABLE) is one.
+    for advice in [
+        libc::MADV_NORMAL,
+        libc::MADV_RANDOM,
+        libc::MADV_WILLNEED,
+        libc::MADV_DONTNEED,
+        libc::MADV_FREE,
+        libc::MADV_REMOVE,
+    ] {
+        f.allow_if(libc::SYS_madvise, &[ArgMask::int(2, advice, 0)]);
+    }
+    f.errno(libc::SYS_madvise, libc::EPERM);
     f
 }
 
@@ -78,14 +140,11 @@ fn network_filter() -> Filter {
     f
 }
 
-/// The engine process, traced over the native-host fixture after its instance existed (recvfrom, sendto,
-/// mprotect, munmap, madvise, sigaltstack, getrandom, rt_sigprocmask, close, exit, exit_group): its channel,
-/// which Rust's UnixStream reads and writes with recvfrom and sendto, on descriptor 3 alone, and memory.
+/// The renderer: its channel, which Rust's UnixStream reads and writes with recvfrom and sendto, on descriptor 3 alone, and memory.
 /// openat is answered EPERM, as Chromium's baseline policy answers a filesystem call (baseline_policy.cc's
 /// fs_denied_errno): glibc's check_may_shrink_heap (malloc-sysdep.h) opens /proc/sys/vm/overcommit_memory
-/// the first time a thread arena's heap shrinks, traced at teardown after a park, and reads a refusal as
-/// overcommit allowed, which madvise serves.
-fn engine_filter() -> Filter {
+/// the first time a thread arena's heap shrinks, and reads a refusal as overcommit allowed, which madvise serves.
+fn renderer_filter() -> Filter {
     let mut f = common();
     let channel = [ArgMask::eq(0, super::CHANNEL_FD as u64)];
     f.allow_if(libc::SYS_sendto, &channel)
@@ -97,9 +156,7 @@ fn engine_filter() -> Filter {
 pub(super) fn filter(role: Role) -> Filter {
     match role {
         Role::Network => network_filter(),
-        // The chrome process is an engine instance over the chrome's own document, so it makes the engine's
-        // calls and no other.
-        Role::Engine | Role::Chrome => engine_filter(),
+        Role::Renderer | Role::Fonts => renderer_filter(),
     }
 }
 
@@ -109,7 +166,7 @@ mod tests {
 
     /// How a forked child ends after making syscall `nr` (arguments zero) under `role`'s filter: the signal
     /// that killed it, or the errno its call answered (0 for success).
-    #[derive(Debug, PartialEq)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     enum Under {
         Killed(i32),
         Answered(i32),
@@ -229,6 +286,12 @@ mod tests {
             ),
             ("getpid", libc::SYS_getpid, [0, 0, 0], Under::Answered(0)),
             (
+                "sched_yield",
+                libc::SYS_sched_yield,
+                [0, 0, 0],
+                Under::Answered(0),
+            ),
+            (
                 "openat",
                 libc::SYS_openat,
                 [0, 0, 0],
@@ -248,6 +311,53 @@ mod tests {
             ),
         ] {
             let got = under_filter(Role::Network, nr, args);
+            if got != want {
+                wrong.push(format!("{name}: {got:?}, not {want:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The renderer's filter, which is the font process's too: no way to open a file, to be handed one or to reach anything else.
+    #[test]
+    fn renderer_policy_opens_nothing() {
+        let path = c"/dev/zero".as_ptr() as libc::c_long;
+        let at = libc::c_long::from(libc::AT_FDCWD);
+        let killed = Under::Killed(libc::SIGSYS);
+        let refused = |e| Under::Answered(e);
+        let mut wrong = Vec::new();
+        for (name, nr, args, want) in [
+            (
+                "openat",
+                libc::SYS_openat,
+                [at, path, 0],
+                refused(libc::EPERM),
+            ),
+            ("getpid", libc::SYS_getpid, [0, 0, 0], refused(0)),
+            ("sched_yield", libc::SYS_sched_yield, [0, 0, 0], refused(0)),
+            ("pread64", libc::SYS_pread64, [-1, 0, 0], killed),
+            ("recvmsg", libc::SYS_recvmsg, [3, 0, 0], killed),
+            ("sendmsg", libc::SYS_sendmsg, [3, 0, 0], killed),
+            ("read", libc::SYS_read, [0, 0, 0], killed),
+            ("write", libc::SYS_write, [1, path, 0], killed),
+            ("newfstatat", libc::SYS_newfstatat, [at, path, 0], killed),
+            ("getdents64", libc::SYS_getdents64, [0, 0, 0], killed),
+            ("memfd_create", libc::SYS_memfd_create, [path, 0, 0], killed),
+            (
+                "socket",
+                libc::SYS_socket,
+                [libc::AF_INET.into(), libc::SOCK_STREAM.into(), 0],
+                killed,
+            ),
+            (
+                "clone",
+                libc::SYS_clone,
+                [libc::SIGCHLD.into(), 0, 0],
+                killed,
+            ),
+            ("ptrace", libc::SYS_ptrace, [0, 0, 0], killed),
+        ] {
+            let got = under_filter(Role::Fonts, nr, args);
             if got != want {
                 wrong.push(format!("{name}: {got:?}, not {want:?}"));
             }

@@ -21,7 +21,7 @@ use super::signed_certificate_timestamp_and_status::{
 };
 use super::x509_certificate::X509Certificate;
 use crate::base::time::{Time, TimeDelta};
-use crate::ssl::bytestring::Cbs;
+use crypto::bytestring::Cbs;
 
 /// kFutureTimestampGracePeriod: an SCT dated this far ahead of the verification time is allowed for clock skew.
 const FUTURE_TIMESTAMP_GRACE_PERIOD: TimeDelta = TimeDelta::from_seconds(60);

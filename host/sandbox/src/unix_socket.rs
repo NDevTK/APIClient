@@ -94,6 +94,7 @@ fn send_with_fd(sock: RawFd, bytes: &[u8], fd: RawFd, flags: libc::c_int) -> isi
     }
 }
 
+/// One read into `buf` with the descriptors beside it into `inbox`.
 pub(crate) fn read_receiving(
     chan: &UnixStream,
     buf: &mut [u8],

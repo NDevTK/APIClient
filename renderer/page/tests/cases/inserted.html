@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<script>/*print*/
+print("begin"); addEventListener("load", function () { print("load");
+["b", "a"].forEach(function (name, i) { var script = document.createElement("script"); script.async = false; script.setAttribute("src", "order.js?" + (i ? 1 : 60) + "&" + name); script.onload = function () { print("loaded in order", name); }; document.head.append(script); });
+var asked = document.createElement("script"); asked.setAttribute("src", "async.js?150&inserted"); print(asked.async); document.head.append(asked); setTimeout(function () { print("a timer of the last"); }, 0);
+var image = document.createElement("img"); image.onerror = function (event) { print("no image", event.type); }; image.setAttribute("src", ""); print("the end of the script"); });
+var early = document.createElement("script"); early.setAttribute("src", "order.js?50&early"); document.head.append(early); early.onload = function () { print("before the load event", document.readyState); };
+var none = document.createElement("script"); none.setAttribute("src", ""); none.onerror = function () { print("no address"); }; document.head.append(none);
+var late = document.createElement("script"); late.append("print('never')"); late.setAttribute("src", "order.js?100&late"); document.head.append(late); var changed = document.createElement("script"); document.head.append(changed); changed.onload = function () { print("an address that came later", changed.async); }; changed.setAttribute("src", "order.js?200&changed"); changed.setAttribute("src", "order.js?1&never"); changed.append("print('never')");
+print("the end of the document");
+</script>

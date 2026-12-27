@@ -1,0 +1,20 @@
+<style>body{margin:8px;font:10px/1 Ahem}.p{position:relative;width:300px;height:50px;padding:7px;border:3px solid;margin-bottom:5px}
+.b{width:40px;height:20px;padding:1px 2px 3px 4px;margin:2px}.b i{display:inline-block;width:6px;height:5px;transform:translate(3px)}.c{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}</style><body>
+<script>/*print*/
+const T=['none', 'translate(0)', 'translate(10px)', 'translate(-50%,-50%)', 'translate(10%, 3px)', 'translateX(-100%)', 'translateY(calc(50% + 1px))', 'translate(calc(-50% - 3px), 0)', 'translate3d(0,0,0)', 'translate3d(1px,2px,3px)', 'translateZ(0)', 'translateZ(5px)', 'scale(2)', 'scale(1.5,.5)', 'scaleX(-1)', 'scaleY(0)', 'scale(0)', 'scale3d(1,2,3)', 'scale3d(2,2,1)', 'scaleZ(2)', 'rotate(45deg)', 'rotate(90deg)', 'rotate(180deg)', 'rotate(-90deg)', 'rotate(450deg)', 'rotate(0.25turn)', 'rotate(100grad)', 'rotate(1rad)', 'rotateZ(30deg)', 'rotateX(30deg)', 'rotateX(180deg)', 'rotateY(90deg)', 'rotateY(60deg)', 'rotate3d(1,1,0,40deg)', 'rotate3d(0,0,1,40deg)', 'rotate3d(0,0,0,40deg)', 'skew(10deg)', 'skew(10deg,20deg)', 'skewX(30deg)', 'skewY(-30deg)', 'matrix(1,2,3,4,5,6)', 'matrix(1,0,0,1,5,6)', 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,5,6,0,1)', 'matrix3d(1,2,3,0,0,1,0,0,0,0,1,0,5,6,7,1)', 'perspective(100px)', 'perspective(none)', 'perspective(100px) rotateY(45deg)', 'perspective(100px) translateZ(20px)', 'translate(10px) rotate(31deg) scale(2)', 'rotate(30deg) translate(10px)', 'rotateX(90deg)', 'translate(33.333%)', 'rotate(33.3deg) skewX(3deg)'];
+const X=['translate:10px', 'translate:10% 20%', 'translate:1px 2px 3px', 'translate:calc(10% + 1px)', 'rotate:30deg', 'rotate:x 30deg', 'rotate:1 1 0 30deg', 'rotate:z 30deg', 'scale:2', 'scale:2 3', 'scale:1 1 3', 'scale:50%', 'translate:5px 6px;rotate:45deg;scale:2;transform:translate(3px)', 'transform-origin:0 0;transform:scale(2)', 'transform-origin:left 10px;transform:rotate(90deg)', 'transform-origin:100% 100%;scale:.5', 'transform-origin:calc(50% - 5px) 0;rotate:90deg', 'transform-origin:0 0 10px;transform:rotateX(60deg)', 'transform:translate(1px,1px);will-change:transform'];
+const p = document.createElement("div"); p.className = "p"; document.body.append(p);
+const rects = e => [...e.getClientRects()].map(r => [r.x, r.y, r.width, r.height].join()).join(" ");
+for (const t of [...T.map(t => "transform:" + t), ...X]) {
+  p.innerHTML = `<div class=b style="${t}"><i></i></div>`;
+  const e = p.firstChild, c = getComputedStyle(e);
+  print(t, "|", c.transform, "|", c.transformOrigin, "|", [c.translate, c.rotate, c.scale].join(";"), "|", rects(e), "|", rects(e.firstChild), "|", e.offsetLeft, e.offsetWidth);
+}
+const show = html => { p.innerHTML = html; print([...p.querySelectorAll("*")].map(e => rects(e) + " " + getComputedStyle(e).transform + " " + e.offsetTop).join(" | ")); };
+show("<div class=c>xxx</div>"); show("<span style='transform:scale(2)'>xx</span>"); show("<div style='display:none;transform:scale(2)'>xx</div>");
+show("<div style='transform:rotate(90deg)'>xx <b>yy</b><div style='position:fixed;left:3px;top:0'>z</div><div class=c>x</div></div>");
+show("<div style='opacity:.5'><div style='position:fixed;left:3px;top:0;scale:2'>z<i style='rotate:45deg;display:inline-block'>xx</i></div></div>");
+show("<div style='overflow:hidden;height:20px;scale:2'><div style='height:90px;width:50px;transform:translateY(10px)'><p style='position:sticky;top:0'>x</p></div></div>");
+p.firstChild.scrollTop = 15; print([...p.querySelectorAll("*")].map(rects).join(" | "));
+document.body.append(Object.assign(document.createElement("div"), { style: "height:3000px" })); scrollTo(0, 30); print([...p.querySelectorAll("*")].map(rects).join(" | "));
+</script>

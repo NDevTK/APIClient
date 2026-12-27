@@ -7,7 +7,7 @@
 //! hundreds of UploadChunk messages crosses to a stand-in that joins them and echoes it, whole. The stand-ins
 //! are this binary, started in the network role.
 //!
-//!   cargo test --profile host-dev -p apiclient-net --test net_process_ends
+//!   cargo test -p apiclient-net --test net_process_ends
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -91,6 +91,7 @@ fn stand_in(mode: &str) -> ! {
                     | ToProcess::CancelAuth { .. } => {
                         panic!("the broker's rows make no tunnel")
                     }
+                    ToProcess::Cancel { .. } => panic!("the broker's rows give up no send"),
                     ToProcess::Connected { id, socket } => {
                         // The handed socket is non-blocking, and a fresh one takes four bytes at once.
                         inbox

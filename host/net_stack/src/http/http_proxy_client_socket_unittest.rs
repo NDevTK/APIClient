@@ -24,14 +24,14 @@ use crate::base::host_port_pair::HostPortPair;
 use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::net_errors::*;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::time::{Clock, Time, TimeTicks};
 use crate::socket::socket_test_util::{
     IoMode, MockRead, MockTcpClientSocket, MockWrite, SequencedSocketData, Task, TaskRunner,
 };
 use crate::socket::stream_socket::StreamSocket;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
+use url::Url;
 
 const K_ENDPOINT_HOST: &str = "www.endpoint.test";
 const K_HTTP_PROXY_HOST: &str = "httpproxy.example.test";
@@ -102,8 +102,8 @@ fn endpoint() -> HostPortPair {
     HostPortPair::new(K_ENDPOINT_HOST, 443)
 }
 
-fn proxy_url() -> Gurl {
-    Gurl::new(&format!("http://{K_HTTP_PROXY_HOST}/"))
+fn proxy_url() -> Url {
+    Url::parse(&format!("http://{K_HTTP_PROXY_HOST}/"), None).expect("an address")
 }
 
 struct Env {

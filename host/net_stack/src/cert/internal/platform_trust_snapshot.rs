@@ -11,8 +11,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::trust_store::{CertificateTrust, CertificateTrustType};
+use crypto::sha::sha256::sha256;
 
 const MAGIC: &[u8; 4] = b"ACPT";
 pub const VERSION: u16 = 1;

@@ -1,7 +1,8 @@
-//! A request body as the structure the page composed it from (solver/body_node.h's `body`). The nodes stand in one list,
+//! A request body as the structure the page composed it from. The nodes stand in one list,
 //! a container before what it holds, since the page decides how deep they nest.
 
-use crate::surface::{Domain, Root};
+use crate::surface::Domain;
+use crate::unknown::{Span, Unknown};
 
 /// How the body's text writes the structure.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -14,7 +15,7 @@ pub enum Encoding {
     Text,
     /// The body is the bytes of a buffer.
     Bytes,
-    /// A Protocol Buffers message (solver/body_wire.h).
+    /// A Protocol Buffers message.
     Protobuf,
     /// gRPC's length-prefixed messages, as gRPC-Web and Connect's streaming calls send them.
     Grpc,
@@ -22,25 +23,11 @@ pub enum Encoding {
     GrpcText,
 }
 
-/// An unknown a value holds: the source its bytes entered through, never `Root::Literal`, and the engine's spelling of it.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Unknown {
-    pub root: Root,
-    pub shape: String,
-}
-
-/// Part of a text: the page's own, or an unknown's, whose text is its example and None where it has none.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Span {
-    pub text: Option<String>,
-    pub unknown: Option<Unknown>,
-}
-
-/// Part of a buffer, its bytes in base64: None where they are an unknown's that nobody wrote.
+/// Part of a buffer, its bytes None where they are an unknown's that nobody wrote.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ByteSpan {
     pub length: u64,
-    pub base64: Option<String>,
+    pub bytes: Option<Vec<u8>>,
     pub unknown: Option<Unknown>,
     pub domain: Domain,
 }

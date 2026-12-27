@@ -1,0 +1,35 @@
+<!doctype html>
+<style>body{font:20px/1 Ahem;margin:8px}
+.b{width:100px;height:60px} .abs{position:absolute} #scr{width:80px;height:50px;overflow:auto;border:4px solid} #hid{width:60px;height:30px;overflow:hidden}
+</style><body id=body>
+<div id=a class=b>xx<b id=b>xx</b><br><span id=sp style="border:3px solid">x<i id=i>x</i></span></div>
+<div id=neg class="b abs" style="left:20px;top:20px;z-index:-1"></div>
+<div id=pos class="b abs" style="left:60px;top:10px;width:30px"></div>
+<div id=pos2 class="b abs" style="left:70px;top:14px;width:30px;opacity:0"></div>
+<div id=none class="b abs" style="left:0;top:0;width:900px;pointer-events:none"><u id=back style="pointer-events:auto">x</u></div>
+<div id=vis class="b" style="visibility:hidden">x<u id=visin style="visibility:visible">x</u></div>
+<div id=scr><p id=in1 style="margin:0;height:40px">x</p><p id=in2 style="margin:0;height:200px">x</p></div>
+<div id=hid><div id=wide style="width:200px;height:60px"></div></div>
+<div id=tr class=b style="transform:translate(150px,0) rotate(90deg)"><em id=trin>x</em></div>
+<div id=trz class=b style="transform:scale(0)"></div>
+<div id=flex style="display:flex"><div id=f1 style="width:30px;height:30px;order:2"></div><div id=f2 style="width:30px;height:30px;margin-left:-10px;order:3"></div><div id=f3 style="width:30px;height:20px;z-index:1;margin-left:-10px;order:1"></div></div>
+<div id=ib><b id=ibb style="display:inline-block;width:30px;height:30px"><i id=ibi>x</i></b></div>
+<div id=inert inert class=b><b id=ini>x</b></div>
+<div id=fix style="position:fixed;right:0;bottom:0;width:40px;height:40px"></div>
+<div id=tall style="height:2000px"></div>
+<script>/*print*/
+const $ = id => document.getElementById(id), n = e => e === null ? "null" : e.id || e.localName;
+const at = (x, y, of = document) => n(of.elementFromPoint(x, y)) + ": " + of.elementsFromPoint(x, y).map(n).join();
+const root = document.createElement("div").attachShadow({ mode: "open" });
+print(at(10, 10), "|", at(50, 10), "|", at(9, 30), "|", at(35, 38), "|", at(12, 60), "|", at(25, 75), "|", at(65, 12), "|", at(75, 20), "|", at(200, 12));
+print(at(-1, 5), "|", at(5, -1), "|", at(3, 3), "|", at(innerWidth, 5), "|", at(document.documentElement.clientWidth, 5), "|", at(document.documentElement.clientWidth + 1, 5), "|", at(5, innerHeight), "|", at(5, innerHeight + 1), "|", at(innerWidth - 60, 400));
+const mid = (e, fx = .5, fy = .5) => { const r = e.getBoundingClientRect(); return [r.left + r.width * fx, r.top + r.height * fy]; };
+const all = () => { for (const e of document.querySelectorAll("body [id]")) { e.scrollIntoView({ block: "nearest" }); if (e.id !== "tall") print(e.id, at(...mid(e)), "|", at(...mid(e, .1, .1)), "|", at(...mid(e, .9, .9))); } };
+all();
+$("scr").scrollTop = 60; print(at(...mid($("scr"))), at(...mid($("scr"), .5, .01)));
+scrollTo(0, 700); all(); scrollTo(0, 0);
+print(root.elementFromPoint.name, root.elementsFromPoint(-1, 0).length);
+print(document.createDocumentFragment().elementFromPoint, new Document().elementFromPoint(1, 1), document.implementation.createHTMLDocument().elementsFromPoint(1, 1).length);
+try { document.elementFromPoint(1) } catch (e) { print(e.name, e.message) } try { document.elementFromPoint(NaN, 1) } catch (e) { print(e.name, e.message) }
+document.body.innerHTML = ""; print(at(20, 20)); document.documentElement.remove(); print(at(20, 20));
+</script>

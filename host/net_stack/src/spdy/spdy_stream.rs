@@ -31,7 +31,7 @@ use crate::quiche::http2::core::spdy_protocol::{
     SpdyStreamId,
 };
 use crate::ssl::ssl_config::NextProto;
-use crate::url::gurl::Gurl;
+use url::Url;
 
 /// SpdyStreamType.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +114,7 @@ pub struct SpdyStream {
     weak_ptr_factory: WeakPtrFactory<SpdyStream>,
     stream_type: SpdyStreamType,
     stream_id: Cell<SpdyStreamId>,
-    url: Gurl,
+    url: Url,
     priority: Cell<RequestPriority>,
     send_stalled_by_flow_control: Cell<bool>,
     send_window_size: Cell<i32>,
@@ -153,7 +153,7 @@ impl SpdyStream {
     pub fn new(
         stream_type: SpdyStreamType,
         session: WeakPtr<SpdySession>,
-        url: Gurl,
+        url: Url,
         priority: RequestPriority,
         initial_send_window_size: i32,
         max_recv_window_size: i32,
@@ -261,7 +261,7 @@ impl SpdyStream {
         self.stream_id.set(stream_id);
     }
 
-    pub fn url(&self) -> &Gurl {
+    pub fn url(&self) -> &Url {
         &self.url
     }
 

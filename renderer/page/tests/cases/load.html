@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<script>/*print*/
+var log = print, ready = document.readyState;
+print("first", document.readyState, document.currentScript.id, document.defaultView === window);
+document.addEventListener("readystatechange", function (event) { print("readystatechange", document.readyState, event.target === document, event.bubbles, document.currentScript); });
+document.addEventListener("DOMContentLoaded", function (event) { print("DOMContentLoaded", document.readyState, event.bubbles, event.cancelable, event.isTrusted); Promise.resolve().then(function () { print("a job of it"); }); });
+document.addEventListener("DOMContentLoaded", function () { print("the second"); });
+window.addEventListener("DOMContentLoaded", function (event) { print("at the window", event.target === document, event.eventPhase); });
+window.addEventListener("load", function (event) { print("load", document.readyState, event.target === document, event.currentTarget === window, event.eventPhase, event.bubbles); });
+window.addEventListener("pageshow", function (event) { print("pageshow", event.persisted, event.target === document); });
+document.addEventListener("load", function () { print("never"); });
+setTimeout(function () { print("a timer of the first"); }, 0);
+Promise.resolve().then(function () { print("a job of the first", document.currentScript); });
+</script>
+<script id="second">print("second", document.currentScript.id, document.scripts === undefined); document.currentScript.onload = function () { print("never"); };</script>
+<script src="defer.js?20" defer onload="print('loaded', this.getAttribute('src'))"></script>
+<script src="defer.js?1&second" defer></script>
+<script src="async.js?700" async onload="print('loaded', this.getAttribute('src'))"></script>
+<script src="block.js?100" onload="print('loaded', this.getAttribute('src'), document.currentScript)"></script>
+<script>print("behind the one that blocks", window.blocked, document.getElementById("late"));</script>
+<p id="late"></p>
+<script src="missing.js?10" onload="print('never')" onerror="print('failed', event.type, event.target === this, event.bubbles)"></script>
+<script type="text/plain">print("never");</script>
+<script type="Text/JavaScript ">print("a type in capitals");</script>
+<script language="javascript1.2">print("a language");</script>
+<script nomodule>print("never");</script>
+<script for="window" event="onload">print("for the window");</script>
+<script for="a" event="onclick">print("never");</script>
+<script>print("throws"); undefined_name;</script>
+<script>print("syntax"; </script>
+<script>window.onerror = function (message) { print("onerror", message); return true; }; undefined_name;</script>
+<script></script>
+<script>
+var empty = document.currentScript.previousElementSibling; empty.append("print('filled', document.currentScript === empty)"); empty.append("print('never')");
+var inline = document.createElement("script"); inline.text = "print('inserted', document.currentScript === inline, inline.async)"; print("before"); document.body.append(inline); print("after", document.currentScript !== inline); document.body.append(inline);
+var both = document.createDocumentFragment(), one = document.createElement("script"), two = document.createElement("script"); one.textContent = "print('one', !!two.parentNode); two.remove()"; two.textContent = "print('never')"; both.append(one, two); document.body.append(both);
+var made = document.createElement("div"); made.innerHTML = "<script>print('never')<\/script>"; document.body.append(made); document.body.append(made.firstChild.cloneNode(true)); var copy = document.createElement("script"); copy.append("print('a copy')"); document.body.append(copy.cloneNode(true));
+</script>
+<script>print("the last", document.readyState);</script>
+<img src="none.svg?230" onerror="print('no image', event.type)"><img src="image.svg?250" onload="print('an image', event.type)">
+<script>var image = document.createElement("img"); image.onload = function () { print("an image that is nowhere"); }; image.setAttribute("src", "image.svg?400"); var replaced = document.createElement("img"); replaced.onload = replaced.onerror = function (event) { print("replaced", event.type); }; replaced.setAttribute("src", "image.svg?50"); replaced.setAttribute("src", "none.svg?410"); document.createElement("div").innerHTML = "<img src=none.svg?420 onerror=\"print('markup of a text')\">"; print("the end of the document");</script>

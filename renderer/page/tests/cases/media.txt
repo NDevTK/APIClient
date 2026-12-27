@@ -1,0 +1,92 @@
+# Google Chrome for Testing 159.0.8154.112
+source 0
+source 1
+parser: progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough
+sources: progress,suspend,durationchange,loadedmetadata,loadeddata,canplay,canplaythrough
+1,4,true,false,false,0.6,green.webm,64,48,
+1,4,true,false,false,0.4,silent.wav,,, 64 48 100 true true
+video/mp4 => maybe
+video/mp4; codecs="avc1.42E01E, mp4a.40.2" => probably
+video/webm;codecs=vp9 => probably
+video/webm; codecs="nonsense" => 
+audio/mpeg => probably
+audio/wav; codecs=1 => probably
+video/ogg; codecs=theora => 
+application/x-mpegURL => maybe
+VIDEO/MP4 => maybe
+image/png => 
+ => 
+0,0,true,false,false,NaN,,0,0, 1,false,1,1,true,metadata,0,0,0,0
+3,0,true,false,false,NaN,,0,0,
+1,4,true,false,false,0.6,green.webm,64,48, 1 0 0.6 0.6 [object TimeRanges] false
+made: loadstart,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough
+loud threw NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+1,4,false,false,false,0.6,green.webm,64,48,
+muted undefined
+made: volumechange,play,playing
+1,4,true,true,false,0.6,green.webm,64,48, 0.6 1 0 0.6
+made: timeupdate,pause,ended
+again undefined
+1,4,true,false,false,0.6,green.webm,64,48, true
+made: seeking,play,waiting,seeked,canplay,playing,canplaythrough,timeupdate,pause
+true 0.3 1
+0.3
+made: seeking,timeupdate,seeked,canplay,canplaythrough
+0.6 true true
+0 false
+made: seeking,timeupdate,seeked,canplay,canplaythrough,seeking,timeupdate,seeked,canplay,canplaythrough
+made: volumechange,ratechange,ratechange
+0.5 2
+3,0,true,false,false,NaN,green.webm,0,0, 3
+made: abort,emptied,ratechange,loadstart,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough
+made: 
+3,0,true,false,false,NaN,green.webm,0,0,
+0,0,true,false,false,NaN,green.webm,0,0,
+made: abort,emptied
+0.4
+0.4
+early: loadstart,progress,suspend,durationchange,resize,loadedmetadata,seeking,timeupdate,seeked,loadeddata,canplay,canplaythrough
+paused threw AbortError: The play() request was interrupted by a call to pause(). https://goo.gl/LdLk22
+soon: play,waiting,timeupdate,pause
+soon: loadstart,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough
+loaded undefined
+soon: abort,emptied,loadstart,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough
+changed threw AbortError: The play() request was interrupted by a new load request. https://goo.gl/LdLk22
+1,4,true,false,false,0.4,silent.wav,0,0,
+other: emptied,loadstart,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough
+play threw NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+3,0,true,false,false,NaN,none.webm,,,4 MEDIA_ELEMENT_ERROR: Format error
+none.webm: loadstart,error
+play threw NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+play threw NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+3,0,true,false,false,NaN,print.js,,,4 PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed
+print.js: loadstart,progress,suspend,error
+play threw NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+play threw NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+3,0,true,false,false,NaN,,,,4 MEDIA_ELEMENT_ERROR: Empty src attribute
+empty: loadstart,error
+play threw NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+play threw NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+3,0,true,false,false,NaN,,,,4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check
+http://[/: loadstart,error
+play threw NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD
+1,0,true,false,false,NaN,green.webm,0,0,
+held: loadstart,suspend
+held: progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough
+false false
+loop: play,waiting,loadstart,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,playing,canplaythrough,seeking,waiting,seeked,canplay,playing,canplaythrough,timeupdate,pause
+1,4,true,false,false,0.6,green.webm,64,48,
+itself: loadstart,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough,play,playing,timeupdate,pause,ended
+1,4,true,false,false,0.6,green.webm,64,48,
+far: loadstart,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough
+away: play,waiting,loadstart,progress,suspend,durationchange,resize,loadedmetadata,loadeddata,canplay,playing
+1,4,true,false,false,0.6,green.webm,64,48,
+away: canplaythrough,timeupdate,pause
+volume threw IndexSizeError: Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (2) is outside the range [0, 1].
+nan threw TypeError: Failed to set the 'volume' property on 'HTMLMediaElement': The provided double value is non-finite.
+rate threw NotSupportedError: Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate (100) is not in the supported playback range.
+time threw TypeError: Failed to set the 'currentTime' property on 'HTMLMediaElement': The provided double value is non-finite.
+start threw IndexSizeError: Failed to execute 'start' on 'TimeRanges': The index provided (5) is greater than the maximum bound (1).
+end threw IndexSizeError: Failed to execute 'end' on 'TimeRanges': The index provided (1) is greater than or equal to the maximum bound (1).
+less threw NotSupportedError: Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate (-1) is not in the supported playback range.
+<audio preload="auto" src="silent.wav"></audio> auto [object HTMLAudioElement] 0 Audio function TimeRanges() { [native code] } MEDIA_ERR_ABORTED,MEDIA_ERR_DECODE,MEDIA_ERR_NETWORK,MEDIA_ERR_SRC_NOT_SUPPORTED,code,constructor,message 3 4 false

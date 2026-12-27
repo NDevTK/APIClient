@@ -8,7 +8,7 @@ use apiclient_net_stack::pki::signature_algorithm::{
     get_tls_server_endpoint_digest_algorithm, parse_algorithm_identifier, parse_hash_algorithm,
     parse_signature_algorithm,
 };
-use apiclient_net_stack::ssl::bytestring::{CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb};
+use crypto::bytestring::{CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb};
 
 use libfuzzer_sys::fuzz_target;
 

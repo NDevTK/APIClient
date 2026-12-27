@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<body style="margin:0">
+<img id=a srcset="wide.png?0&a1 1x, wide.png?0&a2 2x" src=wide.png?0&a0>
+<img id=b srcset="wide.png?0&b1 300w, wide.png?0&b2 1000w, wide.png?0&b3 2000w" sizes="(max-width: 600px) 100vw, 50vw" src=wide.png?0&b0>
+<img id=c srcset="wide.png?0&c1 300w, wide.png?0&c2 2000w">
+<img id=d srcset="wide.png?0&d1 2x">
+<img id=e srcset="wide.png?0&e1, wide.png?0&e2 1.5x" src=wide.png?0&e0>
+<img id=f srcset="wide.png?0&f1 100q, wide.png?0&f2 0w, wide.png?0&f3 -1x" src=wide.png?0&f0>
+<img id=g srcset="">
+<img id=h srcset="" src=wide.png?0&h0>
+<img id=k srcset="wide.png?0&k1 100w" src=wide.png?0&k0 sizes="calc(10px + 40px)">
+<picture><source srcset="wide.png?0&p1" media="(max-width: 500px)"><source srcset="wide.png?0&p2" type="image/zz"><source srcset="wide.png?0&p3 2x, wide.png?0&p4" type="image/png" width=77 height=33><img id=p src=wide.png?0&p0></picture>
+<picture><source srcset="wide.png?0&q1" media="print"><span><img id=q src=wide.png?0&q0></span></picture>
+<picture><img id=r src=wide.png?0&r0><source srcset="wide.png?0&r1"></picture>
+<picture><source srcset="wide.png?0&s1" width=50><img id=s width=70 height=20></picture>
+<picture><source srcset="wide.png?0&t1" width=50 height=100><img id=t width=70 height=20 style="width:200px;height:auto"></picture>
+<picture><source srcset="wide.png?0&u1"><img id=u src=wide.png?0&u0 width=70 height=20></picture>
+<script>
+const all = [...document.images], place = address => address.replace(/.*&/, "");
+addEventListener("load", () => {
+  for (const image of all) { const box = image.getBoundingClientRect(); print(image.id, place(image.currentSrc), image.naturalWidth, image.naturalHeight, image.width, image.height, image.complete, box.width, box.height, getComputedStyle(image).aspectRatio); }
+});
+</script>

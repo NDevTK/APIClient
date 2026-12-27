@@ -1,43 +1,7 @@
-# Real-site corpus
+# Known-bad libraries
 
-The gate for "does this work on real webapps". The bytes come from THE NETWORK, at the moment of the run.
-
-THIS REPOSITORY CARRIES NO COPY OF ANYBODY ELSE'S SITE, AND THIS FILE USED TO DESCRIBE ONE AT LENGTH. A
-checked-in mirror tree, its `provenance.json` manifest, the fetcher that built it, the server that replayed
-it, and the two instruments whose only input was it are all deleted. What is left is a list of ADDRESSES and
-a driver that visits them.
-
-WHAT THE MIRROR BOUGHT, SAID PLAINLY, BECAUSE THE NEXT READER WILL RE-DERIVE THE ARGUMENT FOR IT. A live site
-changes under you, so two runs against one URL differ by the site AND by the engine, and a committed copy made
-a number BELONG TO A REVISION. That reasoning is sound and it is not what this project is for: a page's
-scripts and styles are computed and fetched at runtime, and an engine measured against a frozen copy is
-measured against a program no visitor is served. The repeatability the mirror bought is bought instead by
-what CLAUDE.md §Testing already prescribes for a moving subject — a run COUNT and a SPREAD rather than a
-single number, and comparison on the things that do not move with reach: a crash's IDENTITY, a conservation
-identity read within one sample, a count that cannot be true.
-
-WHAT WENT WITH IT, so nobody hunts for a file that was deliberately removed: `mirror.mjs` (fetch + freeze),
-`serve-faithful.mjs` (replay one frozen site), `backfill.mjs` (repair a frozen capture's declined resources),
-`reach.mjs` and `composed_diff.mjs` (both took the mirror directory and its manifest as their subject and
-have none without it). `corpus_programs.mjs` SURVIVES unchanged in contract: it takes a corpus DIRECTORY and
-reads the manifest beside it, which a real-network drive that saves what it fetched can supply.
-
-AND `fetch.mjs` IS THAT DRIVE. The sentence above named a thing nothing in the tree produced, and for a while
-nothing did — while the figures `absentrank.mjs` prints went on being quoted. CLAUDE.md
-§A-MEASUREMENT-CAN-OUTLIVE-ITS-INSTRUMENT rates that worse than a stale number: the figure is true, the method
-is sound, and a reader who re-derives it finds nothing, so a measurement nobody made and one whose tool was
-never committed render identically. THE SPLIT IS THE POINT AND IT IS NOT A COMPROMISE: the DRIVER is tracked
-and the CORPUS is not. A fresh clone gets the addresses and the code that visits them; it never gets somebody
-else's site. The output lands under `engine/.work/sitecorpus/`, ignored beside the other corpora this tree
-fetches at run time, and the manifest carries the (url, date, sha256) triple for every response — so a figure
-read out of one run is a fact about the instant that run names and about the sites that answered in it, never
-a property of "real bundles".
-
-    node list.mjs                       # (a module) the one reader of a site list
-    NODE_USE_ENV_PROXY=1 SITES=apps.tsv node testing/corpus/fetch.mjs   # fetch the programs, write the manifest
-    node engine/absentrank.mjs --corpus engine/.work/sitecorpus/mirror  # ... and rank an absence against them
-
-The real-site census is testing/census (testing/README.md), which runs the native host over its own seed list.
+The repository carries no copy of anybody else's site. Real sites are read with `testing/sites.mjs`
+(testing/README.md).
 
 ## Known-vulnerability corpus
 
@@ -107,17 +71,14 @@ second loopback port, and `{attacker}` in `entry` is that origin.
 `stage <case> <variant>` writes one variant's files for its two origins and `served.json`, which lists every
 file with its sha256 and the response headers `knownbug/headers.tsv` resolves for it — the CORS header on
 the attacker origin among them — so a host other than this driver can serve the same case from the same data.
-`run` serves that manifest from two loopback ports and drives the page with the native host built beside the
-binary (`engine/host/out/apiclient-host`, running the binary as its engine process), so the zone and the engine
-are one frozen revision:
+`run` serves that manifest from two loopback ports and drives the page with the native host:
 
-    NODE_USE_ENV_PROXY=1 node testing/corpus/knownbug.mjs run --bin <snapshot>/engine/host/out/qjs-native-none \
+    NODE_USE_ENV_PROXY=1 node testing/corpus/knownbug.mjs run --host out/apiclient-host \
         [--budget <seconds>] [--jobs <n>] [case[:variant]...]
 
 A run ends when the host exits or at the wall-clock backstop, and the row says which (`ended`). Each
-case-variant prints one JSON row, appended to `engine/.work/knownbug/results.jsonl`, and the run ends with a
-table. The four columns are read from the root's last `@RESULT` document on the host's stdout: `reached` is
-`_sinkReached > 0`, `tainted` is `_sinkTainted > 0`, `candidate` is `_candidates > 0` or a search that tried
-a payload, and the verdict is FIRED when `securitySinks` holds an entry with a `poc` and no `search` field —
-the engine's fire-verified PoC. A row with no `@RESULT` at all reports `no-result`, never a zero. The first
-`@WHY`/`@E` record the engine wrote is the row's `abort`, and the whole transcript is the row's `log`.
+case-variant prints one JSON row, appended to `out/knownbug/results.jsonl`, and the run ends with a
+table. Its columns are read from what the solver said (`testing/solver_result.mjs`): `solved` where every page came to have
+nothing left, `records` and `gaps` how many requests it composed and how many things it met that are not built, and the verdict
+is FIRED where it proved a finding. A row whose page was given to no solver reports `no-result`, never a zero. The first
+`@E` record or panic of the host is the row's `abort`, and the whole transcript is the row's `log`.

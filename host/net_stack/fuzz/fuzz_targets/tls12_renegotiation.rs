@@ -8,7 +8,7 @@
 
 #![no_main]
 
-use apiclient_net_stack::crypto::fipsmodule::digest::EvpMd;
+use crypto::digest::EvpMd;
 use apiclient_net_stack::ssl::client_hello::{Platform, client_hello};
 use apiclient_net_stack::ssl::ssl_aead_ctx::SslAeadContext;
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};

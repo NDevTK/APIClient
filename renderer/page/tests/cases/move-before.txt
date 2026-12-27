@@ -1,0 +1,29 @@
+# Google Chrome for Testing 159.0.8154.112
+ret: undefined
+a out,in
+m move q
+n 
+text: undefined
+<m-m></m-m><m-a></m-a><m-n></m-n>text
+self: undefined
+self move q
+<m-m></m-m><m-a></m-a><m-n></m-n>text
+noargs threw TypeError: Failed to execute 'moveBefore' on 'Element': 2 arguments required, but only 1 present.
+undef: undefined
+detached threw HierarchyRequestError: Failed to execute 'moveBefore' on 'Element': State-preserving atomic move cannot be performed on nodes participating in an invalid hierarchy.
+det2 threw HierarchyRequestError: Failed to execute 'moveBefore' on 'Element': State-preserving atomic move cannot be performed on nodes participating in an invalid hierarchy.
+both: undefined
+<i><b><m-m></m-m></b></i>
+both 
+anc threw HierarchyRequestError: Failed to execute 'moveBefore' on 'Element': The new child element contains the parent.
+child: undefined
+doc threw HierarchyRequestError: Failed to execute 'moveBefore' on 'Element': State-preserving atomic move cannot be performed on nodes participating in an invalid hierarchy.
+frag threw HierarchyRequestError: Failed to execute 'moveBefore' on 'Element': State-preserving atomic move cannot be performed on nodes participating in an invalid hierarchy.
+dt threw HierarchyRequestError: Failed to execute 'moveBefore' on 'Element': State-preserving atomic move cannot be performed on nodes participating in an invalid hierarchy.
+intodoc threw HierarchyRequestError: Failed to execute 'moveBefore' on 'Document': Only one element on document allowed.
+eldoc threw HierarchyRequestError: Failed to execute 'moveBefore' on 'Document': Only one element on document allowed.
+comment: #comment
+other threw HierarchyRequestError: Failed to execute 'moveBefore' on 'Element': State-preserving atomic move cannot be performed on nodes participating in an invalid hierarchy.
+fragp: undefinedU
+len: 2 truetruefalse
+childListp + -M-A null M-M | childListq +M-A - null null | childListp + -M-M null M-N | childListq +M-M - null M-A | childListp + -M-N null #text | childListq +M-N - M-A null | childListp + -#text null null | childListq +#text - M-N null | childListq + -M-M null M-A | childListq +M-M - null M-A | childList + -DIV SCRIPT DIV | childListq +DIV - #text null | childListq + -M-M null M-A | childListq +M-M - #text DIV | childList +#comment - DIV null | childList + -#comment DIV null | childListq +#comment - DIV null

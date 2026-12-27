@@ -1,0 +1,83 @@
+# Google Chrome for Testing 159.0.8154.112
+HTMLElement false true true
+define new <x-early id="early" a="1"><b>in</b></x-early>true1; attribute a,null,1,null; in <x-early id="early" a="1"><b>in</b></x-early>1
+true true x-early true undefined
+defined true
+parsed new <x-a></x-a>false0; attribute a,null,1,null; attribute b,null,3,null; in <x-a a="1" c="2" b="3"></x-a>0
+adoption new <x-a></x-a>false0; attribute a,null,9,null; in <x-a a="9"></x-a>0
+then 
+foster new <x-a></x-a>false0; in <x-a></x-a>0
+X-A
+written new <x-a></x-a>false0; attribute b,null,w,null; in <x-a b="w"></x-a>0
+I
+inner new <x-a a="1" b="2">t</x-a>false1; attribute a,null,1,null; attribute b,null,2,null; new <x-a></x-a>false0
+append in <x-a a="1" b="2">t</x-a>1; in <x-a></x-a>0
+move out DIV; in <x-a a="1" b="2">t</x-a>1; out DIV; in <x-a></x-a>0
+replace out DIV; in <x-a></x-a>0; out null
+adopt out DIV; adopted truefalse; in <x-a></x-a>0
+remove out DIV
+back adopted falsetrue
+set attribute a,null,1,null
+ns attribute a,null,q,u:v
+toggle attribute b,null,,null
+removed attribute a,1,null,null
+others 
+clone A new <x-a p:a="q" b="" id="id" class="c" data-a="1"></x-a>false0; attribute a,null,q,u:v; attribute b,null,,null
+template 
+content HTMLElement 
+upgrade HTMLElement 
+import new <x-a a="t"></x-a>false0; attribute a,null,t,null; in <x-a a="t"></x-a>0
+create A new <x-a></x-a>false0
+new new <x-early></x-early>false0
+<x-early></x-early>
+nested new <x-order></x-order>false0; in <x-order></x-order>0; attribute a,null,n,null; out null; went
+error NotSupportedError Failed to execute 'createElement' on 'Document': The result must not have attributes
+attr HTMLUnknownElement bad-attr false
+error NotSupportedError Failed to execute 'createElement' on 'Document': The result must not have children
+child HTMLUnknownElement bad-child false
+error NotSupportedError Failed to execute 'createElement' on 'Document': The result must not have a parent
+parent HTMLUnknownElement bad-parent false
+error NotSupportedError Failed to execute 'createElement' on 'Document': The result must have the same localName
+other HTMLUnknownElement bad-other false
+error TypeError Failed to execute 'createElement' on 'Document': The result must implement HTMLElement interface
+object HTMLUnknownElement bad-object false
+error Error boo
+throws HTMLUnknownElement bad-throws false
+error NotSupportedError Failed to execute 'createElement' on 'Document': The result must have the same localName
+name HTMLUnknownElement bad-name false
+error Error boo
+error TypeError custom element constructors must call super() first and must not return a different object
+ false
+true false
+button button <button is="x-button">b</button>; button in
+true true <button is="x-button"></button> <button is="x-button"></button> false false
+no name threw SyntaxError Failed to execute 'define' on 'CustomElementRegistry': "xa" is not a valid custom element name
+no function threw TypeError Failed to execute 'define' on 'CustomElementRegistry': parameter 2 is not of type 'Function'.
+no constructor threw TypeError Failed to execute 'define' on 'CustomElementRegistry': constructor argument is not a constructor
+a name twice threw NotSupportedError Failed to execute 'define' on 'CustomElementRegistry': the name "x-a" has already been used with this registry
+a class twice threw NotSupportedError Failed to execute 'define' on 'CustomElementRegistry': this constructor has already been used with this registry
+extends custom threw NotSupportedError Failed to execute 'define' on 'CustomElementRegistry': "x-a" is a valid custom element name
+extends unknown threw NotSupportedError Failed to execute 'define' on 'CustomElementRegistry': "foo" is an HTMLUnknownElement
+no prototype threw TypeError Failed to execute 'define' on 'CustomElementRegistry': constructor prototype is not an object
+no callback threw TypeError Failed to execute 'define' on 'CustomElementRegistry': "connectedCallback" is not a function
+no list threw TypeError Failed to execute 'define' on 'CustomElementRegistry': The provided value cannot be converted to a sequence.
+in itself threw NotSupportedError Failed to execute 'define' on 'CustomElementRegistry': an element definition is already being processed
+illegal threw TypeError Failed to construct 'HTMLElement': Illegal constructor
+undefined threw TypeError Failed to construct 'HTMLElement': Illegal constructor
+wrong base threw TypeError Failed to construct 'HTMLElement': Illegal constructor: localName does not match the HTML element interface
+called threw TypeError Failed to construct 'HTMLElement': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+upgrade threw TypeError Failed to execute 'upgrade' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.
+is taken threw SyntaxError Failed to execute 'define' on 'CustomElementRegistry': "font-face" is not a valid custom element name
+connectedCallback,disconnectedCallback,connectedMoveCallback,adoptedCallback,attributeChangedCallback,observedAttributes,disabledFeatures,formAssociated,formAssociatedCallback,formResetCallback,formDisabledCallback,formStateRestoreCallback
+error TypeError Failed to construct 'HTMLElement': This instance is already constructed
+false
+error InvalidStateError Failed to execute 'write' on 'Document': Custom Element constructor should not use write().
+x-proxy true
+error TypeError in
+2
+true false
+[object CustomElementRegistry] CustomElementRegistry
+SyntaxError Failed to execute 'whenDefined' on 'CustomElementRegistry': "bad" is not a valid custom element name
+in turn
+[object HTMLElement]
+<script>print('in turn')</script> <x-writes>in</x-writes> true

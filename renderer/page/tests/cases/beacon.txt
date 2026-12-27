@@ -1,0 +1,14 @@
+# Google Chrome for Testing 159.0.8154.112
+nothing true
+null true
+a text true
+a form true
+a type that asks first true
+bytes true
+no address throws TypeError Failed to execute 'sendBeacon' on 'Navigator': The URL argument is ill-formed or unsupported.
+another scheme throws TypeError Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S).
+no arguments throws TypeError Failed to execute 'sendBeacon' on 'Navigator': 1 argument required, but only 0 present.
+65000 true
+too much false
+true false true true
+POST kept

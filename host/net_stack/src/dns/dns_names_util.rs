@@ -5,10 +5,8 @@
 
 use super::public::dns_protocol;
 use crate::base::ip_address::{IpAddress, parse_url_hostname_to_address};
+use crate::base::url_util::canonicalize_host;
 use crate::base::url_util::{host_string_is_localhost, is_canonicalized_host_compliant};
-use crate::url::third_party::mozilla::url_parse::Component;
-use crate::url::url_canon_host::canonicalize_special_host_verbose;
-use crate::url::url_canon_ip::{CanonHostInfo, Family};
 
 /// IsValidDnsName: `dotted_form_name` has a wire form.
 pub fn is_valid_dns_name(dotted_form_name: &[u8]) -> bool {
@@ -136,16 +134,5 @@ pub fn read_u16_length_prefixed<'a>(reader: &mut &'a [u8]) -> Option<&'a [u8]> {
 /// UrlCanonicalizeNameIfAble: `name` canonicalized as a special URL's host, or `name` itself where that
 /// canonicalization finds it broken.
 pub fn url_canonicalize_name_if_able(name: &[u8]) -> Vec<u8> {
-    let mut canonicalized = Vec::new();
-    let mut host_info = CanonHostInfo::default();
-    canonicalize_special_host_verbose(
-        name,
-        Component::create(0, name.len()),
-        &mut canonicalized,
-        &mut host_info,
-    );
-    if host_info.family == Family::Broken {
-        return name.to_vec();
-    }
-    canonicalized
+    canonicalize_host(name).map_or_else(|| name.to_vec(), |host| host.to_string().into_bytes())
 }

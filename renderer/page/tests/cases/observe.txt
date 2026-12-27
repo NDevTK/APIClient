@@ -1,0 +1,12 @@
+# Google Chrome for Testing 159.0.8154.112
+the script's end
+a job before
+one of 2 true true attributes A id null + -  ; attributes A title null + -  
+a second attributes A id null + -  ; attributes A title null + -  ; attributes A id "1" + -  
+reported Uncaught from a callback
+a job behind
+heard childList HTML  null +BODY - HEAD ; childList BODY  null +P -  ; childList P  null +#text"x" -  ; childList P  null +B - #text"x" ; childList B  null +#text"y" -  ; childList BODY  null +#text"\n" - P ; childList BODY  null +SCRIPT - #text"\n" ; childList SCRIPT  null +#text"tell(); document.write(\"a\"); document.write(\"b<i>c\"); document.write(\"d<table>e<tr>\"); document.write(\"</table><b><u>f</b>g</u>\"); print(\"written\"); tell();" -  
+written
+heard childList BODY  null +#text"ab" - SCRIPT ; characterData #text"ab"  "a" + -  ; childList BODY  null +I - #text"ab" ; childList I  null +#text"cde" -  ; characterData #text"cde"  "c" + -  ; childList I  null +TABLE - #text"cde" ; characterData #text"cde"  "cd" + -  ; childList TABLE  null +TBODY -  ; childList TBODY  null +TR -  ; childList I  null +B - TABLE ; childList B  null +U -  ; childList U  null +#text"f" -  ; childList I  null +U - B ; childList U  null +#text"g" -  
+heard childList I  null +#text"\n" - U ; childList I  null +SCRIPT - #text"\n" ; childList SCRIPT  null +#text"tell(); parsed.disconnect(); var gone = document.getElementById(\"p\"); parsed.observe(gone, { childList: true, subtree: true }); var inner = gone.lastChild; inner.remove(); inner.append(\"late\"); setTimeout(function () { inner.append(\"too late\"); gone.append(\"last\"); setTimeout(tell, 0); }, 0);" -  
+heard childList P  null + -B #text"x" ; childList B  null +#text"late" - #text"y" ; childList P  null +#text"last" - #text"x" 

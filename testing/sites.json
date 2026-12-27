@@ -1,0 +1,24 @@
+{
+  "about": "The sites that testing/sites.mjs opens where it is given none: public, logged out, heavy with scripts, each an address a person would type, and example.com as the control, which has nothing to say. One that answers a program with a refusal is not asked again. The list is the person's to set.",
+  "sites": [
+    {"name": "example", "url": "https://example.com/"},
+    {"name": "excalidraw", "url": "https://excalidraw.com/"},
+    {"name": "tldraw", "url": "https://www.tldraw.com/"},
+    {"name": "diagrams", "url": "https://app.diagrams.net/"},
+    {"name": "reddit", "url": "https://www.reddit.com/"},
+    {"name": "youtube", "url": "https://www.youtube.com/"},
+    {"name": "linear", "url": "https://linear.app/"},
+    {"name": "vercel", "url": "https://vercel.com/"},
+    {"name": "stackblitz", "url": "https://stackblitz.com/"},
+    {"name": "figma", "url": "https://www.figma.com/"},
+    {"name": "discord", "url": "https://discord.com/"},
+    {"name": "slack", "url": "https://slack.com/"},
+    {"name": "airbnb", "url": "https://www.airbnb.com/"},
+    {"name": "spotify", "url": "https://open.spotify.com/"},
+    {"name": "twitch", "url": "https://www.twitch.tv/"},
+    {"name": "bbc", "url": "https://www.bbc.com/"},
+    {"name": "google-maps", "url": "https://maps.google.com/"},
+    {"name": "whatsapp-web", "url": "https://web.whatsapp.com/"},
+    {"name": "outlook", "url": "https://outlook.live.com/"}
+  ]
+}

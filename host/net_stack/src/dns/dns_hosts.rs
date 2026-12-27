@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use crate::base::address_family::AddressFamily;
 use crate::base::ip_address::IpAddress;
 use crate::base::url_util::{canonicalize_host, is_canonicalized_host_compliant};
-use crate::url::url_canon_ip::{CanonHostInfo, Family};
 
 /// DnsHostsKey: a canonical host name and the family of its address.
 pub type DnsHostsKey = (Vec<u8>, AddressFamily);
@@ -137,11 +136,11 @@ pub fn parse_hosts_with_comma_mode(
                 }
             }
         } else {
-            let mut canonicalization_info = CanonHostInfo::default();
-            let canonicalized_host = canonicalize_host(parser.token, &mut canonicalization_info);
-            if canonicalization_info.family != Family::Neutral {
+            let host = canonicalize_host(parser.token).filter(|host| host.ip().is_none());
+            let Some(host) = host else {
                 continue;
-            }
+            };
+            let canonicalized_host = host.to_string().into_bytes();
             if !is_canonicalized_host_compliant(&canonicalized_host) {
                 continue;
             }

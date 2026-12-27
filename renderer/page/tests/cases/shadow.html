@@ -1,0 +1,48 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body>
+<div id=declared><template shadowrootmode=open shadowrootserializable><style>p { color: red }</style><p><slot>none</slot></p></template>light</div>
+<script>
+print(declared.shadowRoot.querySelector('slot').assignedNodes().length, declared.innerHTML, declared.getHTML({ serializableShadowRoots: true }));
+(async () => {
+const t=(n,f)=>{try{print(n+': '+f())}catch(e){print(n+' threw '+e.name+': '+e.message)}};
+const el=n=>document.createElement(n);
+t('a',()=>el('a').attachShadow({mode:'open'}));t('svg',()=>document.createElementNS('http://www.w3.org/2000/svg','g').attachShadow({mode:'open'}));
+t('no',()=>el('div').attachShadow());t('empty',()=>el('div').attachShadow({}));t('bad',()=>el('div').attachShadow({mode:'x'}));
+t('twice',()=>{const d=el('div');d.attachShadow({mode:'open'});d.attachShadow({mode:'open'})});
+t('disabled',()=>{customElements.define('x-n',class extends HTMLElement{static disabledFeatures=['shadow']});el('x-n').attachShadow({mode:'open'})});
+t('props',()=>{const s=el('div').attachShadow({mode:'closed',delegatesFocus:true,slotAssignment:'manual',clonable:true,serializable:true});return [s.mode,s.delegatesFocus,s.slotAssignment,s.clonable,s.serializable,s.host.localName,s.host.shadowRoot,s.nodeName,s.nodeType,s.innerHTML==='',s.onslotchange,String(s),s.parentNode,s.isConnected,s.ownerDocument===document].join()});
+t('names',()=>['article','aside','blockquote','body','div','footer','h1','header','main','nav','p','section','span','x-y','ul','button','details','summary'].filter(n=>{try{el(n).attachShadow({mode:'open'});return true}catch{return false}}).join());
+const log=[];const host=el('div');host.innerHTML='a<b slot=one>1</b><i>2</i><u slot=two>3</u>';const sh=host.attachShadow({mode:'open'});
+sh.addEventListener('slotchange',e=>log.push('change '+e.target.name+' '+e.target.assignedNodes().map(n=>n.nodeName).join()+' '+e.bubbles+e.composed+e.cancelable));
+sh.innerHTML='<slot name=one></slot><p><slot>fall<em>back</em></slot></p>';
+const [one,def]=sh.querySelectorAll('slot');const names=l=>l.map(n=>n.nodeName).join();
+t('assigned',()=>names(one.assignedNodes())+' '+names(def.assignedNodes())+' '+names(def.assignedElements())+' '+host.firstChild.assignedSlot+(host.children[0].assignedSlot===one)+host.children[2].assignedSlot);
+await 0;print(log.splice(0).join('; '));
+host.children[2].slot='one';print(names(one.assignedNodes()));await 0;print('slot '+log.splice(0).join('; '));
+one.name='two';await 0;print('rename '+log.splice(0).join('; ')+' '+names(one.assignedNodes()));
+host.append(el('hr'));await 0;print('append '+log.splice(0).join('; '));
+host.lastChild.remove();await 0;print('remove '+log.splice(0).join('; '));
+const second=el('slot');sh.prepend(second);await 0;print('second '+log.splice(0).join('; ')+' '+names(def.assignedNodes())+'|'+names(second.assignedNodes()));
+second.remove();print(names(second.assignedNodes()));await 0;print('gone '+log.splice(0).join('; ')+' '+names(def.assignedNodes()));
+host.innerHTML='';await 0;print('none '+log.splice(0).join('; ')+' '+names(def.assignedNodes())+'|'+names(def.assignedNodes({flatten:true})));
+def.append('x');await 0;print('fallback '+log.splice(0).join('; '));
+const lone=el('slot');lone.append(el('b'));t('lone',()=>names(lone.assignedNodes())+names(lone.assignedNodes({flatten:true})));
+{const h=el('div'),r=h.attachShadow({mode:'open',slotAssignment:'manual'});r.innerHTML='<slot></slot><slot></slot>';h.innerHTML='<b></b><i></i>t';const [x,y]=r.children;r.addEventListener('slotchange',e=>log.push(e.target===x?'x':'y'));x.assign(h.children[1],h.lastChild,h.children[0],h.children[1]);t('manual',()=>names(x.assignedNodes())+(h.children[1].assignedSlot===x));await 0;print(log.splice(0).join());y.assign(h.children[0]);print(names(x.assignedNodes())+'|'+names(y.assignedNodes()));await 0;print(log.splice(0).join());y.assign();x.assign(el('p'));print(names(x.assignedNodes()));t('bada',()=>x.assign(document));await 0;print(log.splice(0).join())}
+// events
+{const h=el('div');h.innerHTML='<b></b>';document.body.append(h);const r=h.attachShadow({mode:'closed'});r.innerHTML='<p><slot></slot></p>';const b=h.firstChild,p=r.firstChild,s=p.firstChild;const n=x=>x===window?'W':x.nodeName||'?';
+for(const [x,k] of [[b,'b'],[s,'s'],[p,'p'],[r,'r'],[h,'h'],[document.body,'B'],[window,'W']])for(const c of [true,false])x.addEventListener('e',e=>log.push(k+(c?'c':'')+e.eventPhase+n(e.target)+e.composedPath().map(n).join('')+(window.event===e)),c);
+b.dispatchEvent(new Event('e',{bubbles:true}));print(log.splice(0).join(' '));p.dispatchEvent(new Event('e',{bubbles:true,composed:true}));print(log.splice(0).join(' '));p.dispatchEvent(new Event('e',{bubbles:true}));print(log.splice(0).join(' '));
+const ev=new Event('e',{composed:true});p.dispatchEvent(ev);print(String(ev.target)+ev.composedPath().length);log.length=0;const e2=new Event('e');p.dispatchEvent(e2);print(String(e2.target)+ (e2.srcElement===null));log.length=0;
+for(const [x,k] of [[p,'p'],[h,'h'],[document.body,'B']])x.addEventListener('mouseover',e=>log.push(k+n(e.target)+(e.relatedTarget?n(e.relatedTarget):null)));
+p.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,composed:true,relatedTarget:s}));print(log.splice(0).join(' '));p.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,composed:true,relatedTarget:document.body}));print(log.splice(0).join(' '));b.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,composed:true,relatedTarget:s}));print(log.splice(0).join(' '));const m=new MouseEvent('mouseover',{bubbles:true,composed:true,relatedTarget:p});h.dispatchEvent(m);print(log.splice(0).join(' ')+m.relatedTarget)}
+// markup
+{const h=el('div');h.setHTMLUnsafe('<p>a<template shadowrootmode=open shadowrootdelegatesfocus shadowrootclonable shadowrootserializable shadowrootslotassignment=manual><b>s</b><\/template>light</p><template shadowrootmode=closed>k<\/template><section><template shadowrootmode=closed>c<\/template></section>');const p=h.firstChild;print(h.innerHTML+' '+(p.shadowRoot&&[p.shadowRoot.innerHTML,p.shadowRoot.delegatesFocus,p.shadowRoot.clonable,p.shadowRoot.serializable,p.shadowRoot.slotAssignment].join())+h.lastChild.shadowRoot);
+print(h.getHTML());print(h.getHTML({serializableShadowRoots:true}));print(h.getHTML({shadowRoots:[p.shadowRoot]}));print(p.shadowRoot.getHTML({serializableShadowRoots:true}));const c=p.cloneNode(true);print('clone '+(c.shadowRoot&&c.shadowRoot.innerHTML)+c.innerHTML);const c2=p.cloneNode();print('shallow '+(c2.shadowRoot&&c2.shadowRoot.innerHTML)+c2.innerHTML);const s=p.shadowRoot;t('again',()=>{const n=p.attachShadow({mode:'open'});return (n===s)+n.innerHTML+n.delegatesFocus+n.clonable});t('again2',()=>p.attachShadow({mode:'open'}));
+h.innerHTML='<p><template shadowrootmode=open>x<\/template></p>';print(String(h.firstChild.shadowRoot)+h.innerHTML);const d=Document.parseHTMLUnsafe('<p><template shadowrootmode=open>x<\/template></p>');print(d.body.firstChild.shadowRoot.innerHTML+d.URL)}
+t('tmpl',()=>{const x=el('template');x.shadowRootMode='open';return x.outerHTML+x.shadowRootMode+x.shadowRootClonable});
+t('frag',()=>{const h=el('div'),r=h.attachShadow({mode:'open'});r.innerHTML='<i id=q>1</i>';const f=el('p');f.append(r);return f.innerHTML});
+t('frag2',()=>{const h=el('div'),r=h.attachShadow({mode:'open'});r.innerHTML='<i id=q>1</i>';return r.getElementById('q').outerHTML+r.querySelector('i').getRootNode().nodeName+r.querySelector('i').getRootNode({composed:true}).nodeName+h.contains(r.firstChild)+r.textContent+h.textContent+r.contains(r.firstChild)+h.isEqualNode(el('div'))});
+t('clone root',()=>el('div').attachShadow({mode:'open'}).cloneNode());
+})();
+</script>

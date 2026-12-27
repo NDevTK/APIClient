@@ -43,6 +43,17 @@ impl FrameBuffer {
 
     /// The next whole frame's payload, None while it has not all arrived, or the refusal of its length.
     pub fn take(&mut self) -> Option<Result<Vec<u8>, BadFrame>> {
+        let max = self.max;
+        self.take_within(0, |_| max)
+    }
+
+    /// `take`, the frame's length held to what `most` answers of its first `head` bytes (all of a shorter one), so a
+    /// frame is refused before the bytes its kind may not have arrive.
+    pub fn take_within(
+        &mut self,
+        head: u64,
+        most: impl FnOnce(&[u8]) -> u64,
+    ) -> Option<Result<Vec<u8>, BadFrame>> {
         let have = &self.buf[self.start..];
         if have.len() < self.len_bytes {
             return None;
@@ -50,23 +61,35 @@ impl FrameBuffer {
         let mut len = [0u8; 8];
         len[..self.len_bytes].copy_from_slice(&have[..self.len_bytes]);
         let n = u64::from_le_bytes(len);
+        let over = |most: u64| {
+            let why = format!("a frame of {n} bytes, over the {most} its reader takes of it");
+            Some(Err(BadFrame(why)))
+        };
         if n > self.max {
-            return Some(Err(BadFrame(format!(
-                "a frame of {n} bytes, over the {} its sender can hold",
-                self.max
-            ))));
+            return over(self.max);
+        }
+        let head = n.min(head) as usize;
+        if have.len() < self.len_bytes + head {
+            return None;
+        }
+        let most = most(&have[self.len_bytes..][..head]);
+        if n > most {
+            return over(most);
         }
         let end = self.len_bytes as u64 + n;
         if (have.len() as u64) < end {
             return None;
         }
         let end = end as usize;
+        if have.len() == end {
+            // The one frame the buffer ends with is handed over rather than copied.
+            let mut payload = std::mem::take(&mut self.buf);
+            payload.drain(..self.start + self.len_bytes);
+            self.start = 0;
+            return Some(Ok(payload));
+        }
         let payload = have[self.len_bytes..end].to_vec();
         self.start += end;
-        if self.start == self.buf.len() {
-            self.buf.clear();
-            self.start = 0;
-        }
         Some(Ok(payload))
     }
 
@@ -163,6 +186,27 @@ mod tests {
         let mut control = FrameBuffer::new(4, 16);
         control.push(&16u32.to_le_bytes());
         assert_eq!(control.take(), None);
+    }
+
+    /// A frame is held to its kind's length as soon as its kind is in.
+    #[test]
+    fn a_length_over_its_kinds_is_refused_at_its_head() {
+        let most = |head: &[u8]| if head == b"b" { 9 } else { 2 };
+        for (kind, n, refused) in [
+            (b'b', 9u32, false),
+            (b'b', 10, true),
+            (b's', 2, false),
+            (b's', 3, true),
+        ] {
+            let mut b = FrameBuffer::new(4, 16);
+            b.push(&n.to_le_bytes());
+            assert_eq!(b.take_within(1, most), None);
+            b.push(&[kind]);
+            assert_eq!(b.take_within(1, most).is_some(), refused, "{n} bytes");
+        }
+        let mut empty = FrameBuffer::new(4, 16);
+        empty.push(&0u32.to_le_bytes());
+        assert_eq!(empty.take_within(1, most), Some(Ok(Vec::new())));
     }
 
     /// The stream is handed out only once every byte read from it has been taken as a frame.

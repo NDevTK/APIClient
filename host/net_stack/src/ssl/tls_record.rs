@@ -5,9 +5,9 @@
 //! Every byte a server sends is input: a record this layer refuses yields an SslError naming the alert BoringSSL
 //! sends for it, and nothing here asserts on those bytes.
 
-use super::bytestring::CbbError;
 use super::ssl_aead_ctx::{OpenError, SslAeadContext, TAG_LEN};
 use super::ssl_config::{TLS1_2_VERSION, TLS1_3_VERSION};
+use crypto::bytestring::CbbError;
 
 /// RFC 8446 §5.1 ContentType values (BoringSSL's SSL3_RT_*).
 pub const SSL3_RT_CHANGE_CIPHER_SPEC: u8 = 20;

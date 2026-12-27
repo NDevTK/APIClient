@@ -3,16 +3,17 @@
 //! in one row of cells, the window, and writes it to the table when the world forks, is switched out or calls past the
 //! window's end: the window is bounded, so that costs the same however deep the stack is.
 
-use crate::arena::{UNIT, VALUES, ZERO};
+use crate::arena::{VALUES, ZERO};
 use crate::mem::{Mem, PLACES};
-use crate::table::{Table, empty};
+use crate::packed;
+use crate::table::{Table, entry, new_block, release, set_entry};
 use crate::value::Value;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::Ordering::Relaxed;
 
 /// Cells a frame can have.
 pub const FRAME: usize = 256;
 /// Cells of the window a frame can begin in.
-const WINDOW: usize = 2048;
+const WINDOW: usize = if cfg!(miri) { 128 } else { 2048 };
 /// The cell of a frame that says how many cells below it the caller's frame begins, 0 for the first frame.
 const LINK: usize = 0;
 
@@ -30,16 +31,21 @@ pub struct Stack {
     /// The depth above which the table holds nothing.
     high: u64,
     pub(crate) table: Table,
+    /// The least block written since the last fork, from which on blocks may be packed.
+    whole: Option<u64>,
 }
 
-/// Where a world's stack stands while no thread runs it: everything else is in its table.
+/// Where a world's stack stands while no thread runs it: the running frame. Everything else is in its table, which
+/// holds nothing past the top.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Stood {
     pub base: u64,
     pub top: u64,
-    pub traced: u64,
-    pub high: u64,
 }
+
+/// A frame of the stack while no call is made: the depth of its first cell.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame(u64);
 
 impl Stack {
     pub(crate) fn new() -> Stack {
@@ -52,6 +58,7 @@ impl Stack {
             traced: 0,
             high: 0,
             table: Table::default(),
+            whole: None,
         }
     }
 
@@ -66,6 +73,33 @@ impl Stack {
     #[inline(always)]
     pub fn size(&self) -> usize {
         self.top - self.base
+    }
+
+    pub fn running(&self) -> Frame {
+        Frame(self.low + self.base as u64)
+    }
+
+    /// The frame that waits for this one to return.
+    pub fn caller(&self, mem: &Mem, frame: Frame) -> Option<Frame> {
+        let link = self.cell(mem, frame, LINK).as_int();
+        let size = link.expect("a frame's link is its caller's size");
+        (size != 0).then(|| Frame(frame.0 - size as u64))
+    }
+
+    /// A cell of a frame that is on the stack.
+    pub fn cell(&self, mem: &Mem, frame: Frame, index: usize) -> Value {
+        let depth = frame.0 + index as u64;
+        if depth >= self.low {
+            return self.cells[(depth - self.low) as usize];
+        }
+        self.saved(mem, depth)
+    }
+
+    /// What the table holds of a cell below the window.
+    fn saved(&self, mem: &Mem, depth: u64) -> Value {
+        let unit = self.table.find(&mem.heap.arena, depth / PLACES);
+        let at = (depth % PLACES) as usize;
+        Value::of(packed::word(&mem.heap.arena, unit, at))
     }
 
     /// Whether the running frame is the first.
@@ -161,17 +195,8 @@ impl Stack {
         self.base = 0;
         self.top = (top - base) as usize;
         self.clean = 0;
-        for (i, cell) in self.cells[..self.top].iter_mut().enumerate() {
-            let depth = base + i as u64;
-            let unit = self.table.find(&mem.heap.arena, depth / PLACES);
-            // SAFETY: any eight bytes of a unit are a value.
-            *cell = unsafe {
-                *mem.heap
-                    .arena
-                    .unit(unit)
-                    .cast::<Value>()
-                    .add((depth % PLACES) as usize)
-            };
+        for i in 0..self.top {
+            self.cells[i] = self.saved(mem, base + i as u64);
         }
     }
 
@@ -182,26 +207,28 @@ impl Stack {
             let depth = self.low + at as u64;
             let offset = (depth % PLACES) as usize;
             let count = (PLACES as usize - offset).min(end - at);
-            let into = Self::own(&mut self.table, mem, depth / PLACES);
-            // SAFETY: `count` cells from `offset` on stay inside the block, which `own` made this world's alone.
-            let into =
-                unsafe { std::slice::from_raw_parts_mut(into.cast::<Value>().add(offset), count) };
-            into.copy_from_slice(&self.cells[at..at + count]);
+            let into = self.own(mem, depth / PLACES);
+            let cells = &self.cells[at..at + count];
+            for (into, cell) in mem.heap.arena.words(into)[offset..].iter().zip(cells) {
+                into.store(cell.word(), Relaxed);
+            }
             at += count;
         }
         self.high = self.high.max(self.low + end as u64);
     }
 
-    fn own(table: &mut Table, mem: &mut Mem, block: u64) -> *mut u8 {
+    /// The unit of `block`, whole and this world's alone.
+    fn own(&mut self, mem: &mut Mem, block: u64) -> u32 {
         let arena = &mem.heap.arena;
-        let mut unit = table.own(arena, &mut mem.units, block);
+        let (mut unit, _) = self.table.own(arena, &mut mem.units, block);
         if unit == ZERO {
-            unit = empty(arena, &mut mem.units);
-            arena.state(unit).store(VALUES, Ordering::Relaxed);
-            // SAFETY: the entry is this world's alone and nothing touched the table since.
-            unsafe { *table.entry(arena, &mut mem.units, block) = unit };
+            unit = new_block(arena, &mut mem.units, VALUES);
+            let at = self.table.entry(arena, &mut mem.units, block);
+            set_entry(arena, at, unit);
         }
-        arena.unit(unit)
+        self.whole = Some(self.whole.map_or(block, |least| least.min(block)));
+        mem.heed();
+        unit
     }
 
     /// Writes the window to the table, which then holds the whole stack and nothing above it.
@@ -211,35 +238,41 @@ impl Stack {
         let top = self.low + self.top as u64;
         let arena = &mem.heap.arena;
         for block in top.div_ceil(PLACES)..self.high.div_ceil(PLACES) {
-            let entry = self.table.entry(arena, &mut mem.units, block);
-            // SAFETY: the entry is this world's alone.
-            let unit = unsafe { std::mem::take(&mut *entry) };
+            let at = self.table.entry(arena, &mut mem.units, block);
+            let unit = entry(arena, at.node, at.index);
             if unit != ZERO {
-                crate::table::release(arena, &mut mem.units, unit, None);
+                set_entry(arena, at, ZERO);
+                release(arena, &mut mem.units, unit, None);
             }
         }
         if !top.is_multiple_of(PLACES) {
-            let block = Self::own(&mut self.table, mem, top / PLACES);
-            // SAFETY: the bytes from the top to the block's end.
-            unsafe {
-                block
-                    .add((top % PLACES) as usize * 8)
-                    .write_bytes(0, UNIT - (top % PLACES) as usize * 8)
-            };
+            let last = self.own(mem, top / PLACES);
+            for word in &mem.heap.arena.words(last)[(top % PLACES) as usize..] {
+                word.store(0, Relaxed);
+            }
         }
         self.high = top;
         Stood {
             base: self.low + self.base as u64,
             top,
-            traced: self.traced.min(self.low + self.base as u64),
-            high: self.high,
+        }
+    }
+
+    /// Packs what was written since the last fork, for the next one to share.
+    pub(crate) fn pack(&mut self, mem: &mut Mem) {
+        let Some(least) = self.whole.take() else {
+            return;
+        };
+        for block in least..self.high.div_ceil(PLACES) {
+            self.table.pack(&mem.heap.arena, &mut mem.units, block);
         }
     }
 
     /// Takes over the stack a root holds, whose table the caller put in place.
-    pub(crate) fn stand(&mut self, mem: &Mem, at: Stood) {
-        self.high = at.high;
-        self.traced = at.traced;
+    pub(crate) fn stand(&mut self, mem: &Mem, at: Stood, traced: u64) {
+        self.high = at.top;
+        self.whole = Some(at.base / PLACES);
+        self.traced = traced.min(at.base);
         self.load(mem, at.base, at.top);
     }
 

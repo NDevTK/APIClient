@@ -1,0 +1,63 @@
+# Google Chrome for Testing 159.0.8154.112
+before: rgb(9, 9, 9) rgb(9, 9, 9) 0 0 50 10 inline
+first: rgb(9, 9, 9) block 50px 10px 0.5 1px 0px
+ slotted: rgb(42, 0, 0) rgb(40, 0, 0) 7px 6px 1px rgb(41, 0, 0) rgb(40, 0, 0)  
+ within: rgb(31, 0, 0) 2px rgb(32, 0, 0) rgb(33, 0, 0) rgb(30, 0, 0) rgb(3, 3, 3) 1px
+ parts: rgb(4, 4, 4) 1px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 53 | 0 3 6 7 | 0 110 55 10 | 2 30 8 10 | 55 110 11 10 | 0 120 10 10 | 0 0 0 0
+another class: rgb(20, 0, 0) block 50px 10px 0.1 1px 0px
+ slotted: rgb(42, 0, 0) rgb(40, 0, 0) 7px 6px 1px rgb(41, 0, 0) rgb(40, 0, 0)  
+ within: rgb(31, 0, 0) 2px rgb(30, 0, 0) rgb(33, 0, 0) rgb(30, 0, 0) rgb(3, 3, 3) 1px
+ parts: rgb(4, 4, 4) 1px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 53 | 0 3 6 7 | 0 110 55 10 | 2 30 8 10 | 55 110 11 10 | 0 120 10 10 | 0 0 0 0
+dark: rgb(9, 9, 9) block 50px 10px 0.5 9px 0px
+ slotted: rgb(42, 0, 0) rgb(40, 0, 0) 7px 6px 1px rgb(41, 0, 0) rgb(40, 0, 0)  
+ within: rgb(31, 0, 0) 2px rgb(32, 0, 0) rgb(33, 0, 0) rgb(30, 0, 0) rgb(9, 9, 9) 1px
+ parts: rgb(4, 4, 4) 2px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 53 | 0 3 6 7 | 0 110 95 10 | 2 30 8 10 | 95 110 19 10 | 0 120 11 10 | 0 0 0 0
+no class within: rgb(9, 9, 9) block 50px 10px 0.5 1px 0px
+ slotted: rgb(41, 0, 0) rgb(40, 0, 0) 10px 6px 1px rgb(41, 0, 0) rgb(40, 0, 0)  
+ within: rgb(31, 0, 0) 2px rgb(32, 0, 0) rgb(33, 0, 0) rgb(30, 0, 0) rgb(3, 3, 3) 1px
+ parts: rgb(4, 4, 4) 2px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 53 | 0 3 6 10 | 0 113 55 10 | 2 33 8 10 | 55 113 11 10 | 0 123 11 10 | 0 0 0 0
+another slot: rgb(9, 9, 9) block 50px 10px 0.5 1px 0px
+ slotted: rgb(41, 0, 0) rgb(40, 0, 0) auto auto 1px rgb(41, 0, 0) rgb(40, 0, 0)  
+ within: rgb(31, 0, 0) 2px rgb(32, 0, 0) rgb(33, 0, 0) rgb(30, 0, 0) rgb(3, 3, 3) 1px
+ parts: rgb(4, 4, 4) 2px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 53 | 0 103 55 10 | 55 103 55 10 | 2 23 8 10 | 110 103 11 10 | 0 113 11 10 | 0 0 0 0
+another name: rgb(9, 9, 9) block 50px 10px 0.5 1px 0px
+ slotted: rgb(41, 0, 0) rgb(40, 0, 0) 10px 6px 1px   inline rgb(41, 0, 0)
+ within: rgb(31, 0, 0) 2px rgb(32, 0, 0) rgb(33, 0, 0) rgb(30, 0, 0) rgb(3, 3, 3) 1px
+ parts: rgb(4, 4, 4) 2px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 53 | 0 3 6 10 | 0 0 0 0 | 2 33 8 10 | 44 113 11 10 | 0 123 11 10 | 0 113 44 10
+no part: rgb(9, 9, 9) 0px
+more rules: rgb(9, 9, 9) block 60px 10px 0.5 1px 0px
+ slotted: rgb(41, 0, 0) rgb(40, 0, 0) 10px 6px 1px rgb(41, 0, 0) rgb(40, 0, 0)  
+ within: rgb(31, 0, 0) 2px rgb(32, 0, 0) rgb(33, 0, 0) rgb(70, 0, 0) rgb(3, 3, 3) 1px
+ parts: rgb(4, 4, 4) 2px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 63 | 0 3 6 10 | 0 113 55 10 | 2 33 8 10 | 55 113 11 10 | 0 123 11 10 | 0 0 0 0
+adopted: rgb(9, 9, 9) block 60px 10px 0.5 1px 0px
+ slotted: rgb(41, 0, 0) rgb(40, 0, 0) 10px 6px 1px rgb(41, 0, 0) rgb(40, 0, 0)  
+ within: rgb(31, 0, 0) 2px rgb(32, 0, 0) rgb(33, 0, 0) rgb(80, 0, 0) rgb(3, 3, 3) 1px
+ parts: rgb(4, 4, 4) 2px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 63 | 0 3 6 10 | 0 113 55 10 | 2 33 8 10 | 55 113 11 10 | 0 123 11 10 | 0 0 0 0
+another rule: rgb(9, 9, 9) block 60px 10px 0.5 1px 0px
+ slotted: rgb(41, 0, 0) rgb(40, 0, 0) 10px 6px 1px rgb(41, 0, 0) rgb(40, 0, 0)  
+ within: rgb(31, 0, 0) 2px rgb(32, 0, 0) rgb(33, 0, 0) rgb(81, 0, 0) rgb(3, 3, 3) 1px
+ parts: rgb(4, 4, 4) 2px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 63 | 0 3 6 10 | 0 113 55 10 | 2 33 8 10 | 55 113 11 10 | 0 123 11 10 | 0 0 0 0
+given back: rgb(9, 9, 9) block 60px 10px 0.5 1px 0px
+ slotted: rgb(41, 0, 0) rgb(40, 0, 0) 10px 6px 1px rgb(41, 0, 0) rgb(40, 0, 0)  
+ within: rgb(31, 0, 0) 2px rgb(32, 0, 0) rgb(33, 0, 0) rgb(70, 0, 0) rgb(3, 3, 3) 1px
+ parts: rgb(4, 4, 4) 2px 9px rgb(4, 4, 4) 77px 6px
+ boxes: 0 0 10 63 | 0 3 6 10 | 0 113 55 10 | 2 33 8 10 | 55 113 11 10 | 0 123 11 10 | 0 0 0 0
+slot in a slot: rgb(91, 0, 0) 3px 5px block normal 0 63 5 3
+part of a part: rgb(93, 0, 0) rgb(93, 0, 0) rgb(93, 0, 0)
+late: rgb(9, 9, 9) 0 76 1280 10
+and then: rgb(9, 9, 9) 4 76 1276 10 0 76 1280 10
+empty: 0 76 1280 0
+layers: 2px inline-block
+own: 9px
+important: 8px
+selectors: 1px,10px,3px,auto,5px,auto,auto 3px,4px,5px,auto
+offset: false 10

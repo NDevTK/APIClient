@@ -3,11 +3,14 @@
 
 use crate::arena::Arena;
 use crate::collect::collect;
-use crate::list::Row;
-use crate::mem::{Mem, PLACES, RUN_BYTES};
+use crate::list::{Plain, Row};
+use crate::mem::{Mem, PLACES, RUN_PLAIN, Shared, YOUNG};
+use crate::park;
 use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
 use crate::table::Table;
+use crate::value::Value;
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 /// The store of an instance's worlds, and the record types they are made of.
@@ -17,13 +20,16 @@ pub struct Heap {
 }
 
 impl Heap {
-    /// A heap of the record types `kinds`, which are all it can hold.
-    pub fn new(kinds: &[Kind]) -> Arc<Heap> {
+    /// A heap of the record types `kinds`, which are all it can hold, in at most `ceiling` bytes of the system's memory.
+    pub fn new(kinds: &[Kind], ceiling: usize) -> Arc<Heap> {
         let mut all = [None; 256];
-        for kind in kinds.iter().chain(&[Kind::of::<Row>()]) {
+        for kind in kinds
+            .iter()
+            .chain(&[Kind::of::<Row>(), Kind::of::<Plain>()])
+        {
             let place = &mut all[kind.kind as usize];
             assert!(
-                kind.kind != 0 && kind.kind < RUN_BYTES,
+                kind.kind != 0 && kind.kind < RUN_PLAIN,
                 "{} has a kind that is the heap's own",
                 kind.name
             );
@@ -32,14 +38,72 @@ impl Heap {
             }
         }
         Arc::new(Heap {
-            arena: Arena::new(),
+            arena: Arena::new(ceiling),
             kinds: all,
         })
     }
 
-    /// Bytes of blocks and table nodes held, a thread's spare units included.
+    /// Bytes of blocks and table nodes held, those a thread keeps spare included.
     pub fn held(&self) -> usize {
-        self.arena.used() * crate::arena::UNIT
+        self.arena.used()
+    }
+
+    /// The bytes that it took from the system for blocks and nodes.
+    pub fn taken(&self) -> usize {
+        self.arena.taken()
+    }
+
+    /// Another ceiling than it was made with. Where it is below what the worlds take, `has_room` says so, and no world is to step before some
+    /// went.
+    pub fn limit(&self, ceiling: usize) {
+        self.arena.limit(ceiling);
+    }
+
+    /// Whether there is memory for another step of each world that runs. Where there is none after `Mem::full` made a world
+    /// rest and `World::collect` traced it, worlds have to go before any goes on, or the instance ends and says so.
+    pub fn has_room(&self) -> bool {
+        self.arena.has_room()
+    }
+
+    /// Gives memory nobody uses back to the system. Without it the heap keeps what it once took for what it needs next:
+    /// the scheduler asks for it after it dropped or parked many worlds at once.
+    pub fn trim(&self) {
+        self.arena.trim();
+    }
+}
+
+/// Bytes held outside of the blocks and counted against the heap's ceiling, until it is dropped: what is derived from a world's
+/// records has one for each piece of its memory.
+pub struct Held {
+    heap: Arc<Heap>,
+    bytes: usize,
+}
+
+impl Held {
+    pub fn new(heap: &Arc<Heap>, bytes: usize) -> Held {
+        heap.arena.count_beside(bytes, 0);
+        Held {
+            heap: heap.clone(),
+            bytes,
+        }
+    }
+
+    pub fn heap(&self) -> &Arc<Heap> {
+        &self.heap
+    }
+
+    /// The piece has another size now.
+    pub fn resize(&mut self, bytes: usize) {
+        if self.bytes != bytes {
+            self.heap.arena.count_beside(bytes, self.bytes);
+            self.bytes = bytes;
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.heap.arena.count_beside(0, self.bytes);
     }
 }
 
@@ -48,32 +112,54 @@ struct Parted {
     /// The first place each side made after it.
     at: u64,
     /// Blocks kept between the fork before and this one.
-    kept: usize,
-    before: Option<Arc<Parted>>,
+    kept: u32,
+    /// Dropped by `Parted::drop` alone: a chain is as long as the page made it.
+    before: ManuallyDrop<Option<Arc<Parted>>>,
 }
 
 impl Drop for Parted {
     fn drop(&mut self) {
-        // A chain is as long as the page made it, so it is dropped in a loop.
         let mut before = self.before.take();
-        while let Some(mut parted) = before.and_then(Arc::into_inner) {
-            before = parted.before.take();
+        while let Some(parted) = before.and_then(Arc::into_inner) {
+            before = ManuallyDrop::new(parted).before.take();
         }
     }
 }
 
-/// What a root holds beside its two tables.
+/// What a trace and a fork have still to look at of what a world did in its last turns.
+#[derive(Default, PartialEq, Eq)]
+struct Turn {
+    young: u64,
+    fresh: usize,
+    unpacked: u64,
+    /// The depth of the stack below which nothing was written since the last trace.
+    traced: u64,
+    written: Vec<u64>,
+    loose: Vec<u64>,
+}
+
+impl Turn {
+    /// That of a world that did nothing since a fork at the place `next`.
+    fn none(next: u64, stood: Stood) -> Turn {
+        Turn {
+            young: next,
+            unpacked: next / PLACES,
+            traced: stood.base,
+            ..Turn::default()
+        }
+    }
+}
+
+/// What a root holds beside its two tables. Most roots are the side of a fork that has not run yet, and hold no turn.
 #[derive(Default)]
 struct Rest {
     next: u64,
-    young: u64,
-    written: Vec<u64>,
-    fresh: usize,
     stood: Stood,
     anchor: u64,
     parted: Option<Arc<Parted>>,
-    kept: usize,
-    whole: usize,
+    kept: u32,
+    whole: u32,
+    turn: Option<Box<Turn>>,
 }
 
 /// A world nobody runs.
@@ -81,7 +167,39 @@ pub struct Root {
     heap: Arc<Heap>,
     records: Table,
     stack: Table,
+    derived: Option<Shared>,
     rest: Rest,
+}
+
+impl Root {
+    pub(crate) fn tables(&self) -> [&Table; 2] {
+        [&self.records, &self.stack]
+    }
+}
+
+impl Root {
+    /// The world as bytes, on the baseline: the world it is resumed on, of the same heap and here still. What the two share is
+    /// not written, so a park costs what the world wrote since it left the baseline.
+    pub fn park(&self, baseline: &Root) -> Vec<u8> {
+        assert!(
+            Arc::ptr_eq(&self.heap, &baseline.heap),
+            "a world of another heap"
+        );
+        let (arena, rest) = (&self.heap.arena, &self.rest);
+        let mut out = Vec::new();
+        park::begin(&mut out);
+        let words = [
+            baseline.rest.next,
+            rest.next,
+            rest.stood.base,
+            rest.stood.top,
+            rest.anchor,
+        ];
+        words.into_iter().for_each(|word| park::put(&mut out, word));
+        park::write(arena, &baseline.records, &self.records, &mut out);
+        park::write(arena, &baseline.stack, &self.stack, &mut out);
+        out
+    }
 }
 
 impl Drop for Root {
@@ -93,8 +211,22 @@ impl Drop for Root {
     }
 }
 
+/// Whether the two sides of a fork hand out places far apart, as they do in a dev build: a handle of one side then names
+/// nothing on the other, and a use of it there ends the run. A park says which its places were made with, since a build
+/// of the other kind would give the replayed records other places.
+pub const APART: bool = cfg!(debug_assertions);
+
+/// The first place that the new side of a fork at the place `next` hands out. It follows from the path like any other.
+fn apart(next: u64) -> u64 {
+    if !APART {
+        return next;
+    }
+    let far = next.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 44;
+    (next / PLACES + 1 + far) * PLACES
+}
+
 /// Blocks a world holds alone before all of them are traced for the first time.
-const WHOLE: usize = 4 * 1024;
+const WHOLE: u32 = 4 * 1024;
 
 /// A thread's place to run worlds, with the world it runs. A step is given `mem` and `stack`; only who holds the `World`
 /// can trace, so no step can have a handle in its hands while records are reclaimed.
@@ -104,8 +236,8 @@ pub struct World {
     anchor: u64,
     parted: Option<Arc<Parted>>,
     /// Blocks the traces since the last fork kept, and how many call for the next trace of all of them.
-    kept: usize,
-    whole: usize,
+    kept: u32,
+    whole: u32,
 }
 
 impl World {
@@ -119,6 +251,22 @@ impl World {
             kept: 0,
             whole: WHOLE,
         }
+    }
+
+    pub(crate) fn tables(&self) -> [&Table; 2] {
+        [&self.mem.table, &self.stack.table]
+    }
+
+    pub fn heap(&self) -> &Arc<Heap> {
+        &self.mem.heap
+    }
+
+    /// Bytes a world nobody runs takes beside its blocks and nodes.
+    pub const ROOT: usize = size_of::<Root>() + size_of::<Parted>();
+
+    /// Bytes of blocks and table nodes the heap holds for every world.
+    pub fn held(&self) -> usize {
+        self.mem.held()
     }
 
     /// The record that names what the host holds of this world: no other handle outlives a step.
@@ -145,35 +293,90 @@ impl World {
 
     /// Reclaims dead records: the young ones, and every one this world alone holds when those have doubled.
     pub fn collect(&mut self) {
-        let from = self.own_from();
-        if self.kept + self.mem.fresh > self.whole {
-            self.collect_from(from);
-            return;
-        }
-        let young = self.mem.young;
-        self.kept += collect(&mut self.mem, &mut self.stack, self.anchor, young, false);
+        self.collect_holding(&|_| Vec::new());
     }
 
     /// Reclaims every dead record this world alone holds.
     pub fn collect_all(&mut self) {
         let from = self.own_from();
-        self.collect_from(from);
+        self.collect_from(from, &|_| Vec::new());
     }
 
-    fn collect_from(&mut self, from: u64) {
-        self.kept = collect(&mut self.mem, &mut self.stack, self.anchor, from, true);
-        self.whole = (self.kept * 2).max(WHOLE);
+    /// `collect`, with records that live though nothing in the world names them: for the replay of a recording that
+    /// says when a record died and not what named it. `held` is asked for them, all of them or the young ones.
+    #[doc(hidden)]
+    pub fn collect_holding(&mut self, held: &dyn Fn(bool) -> Vec<Value>) {
+        let from = self.own_from();
+        if self.kept as usize + self.mem.fresh > self.whole as usize {
+            return self.collect_from(from, held);
+        }
+        let (young, fresh) = (self.mem.young, self.mem.fresh);
+        let roots = self.roots(held(false));
+        let kept = collect(&mut self.mem, &mut self.stack, &roots, young, false);
+        self.kept += kept;
+        // A world that builds something, such as a document, would pay for traces that find nothing dead.
+        self.mem.room = if kept as usize * 2 > fresh {
+            fresh.max(YOUNG) * 2
+        } else {
+            YOUNG
+        };
     }
 
-    /// Another world that stands where this one does. Neither sees what the other does from here on.
+    fn collect_from(&mut self, from: u64, held: &dyn Fn(bool) -> Vec<Value>) {
+        let roots = self.roots(held(true));
+        self.kept = collect(&mut self.mem, &mut self.stack, &roots, from, true);
+        self.whole = self.kept.saturating_mul(2).max(WHOLE);
+    }
+
+    fn roots(&self, held: Vec<Value>) -> Vec<u64> {
+        let anchor = (self.anchor != 0).then_some(self.anchor);
+        anchor
+            .into_iter()
+            .chain(held.into_iter().filter_map(Value::place))
+            .collect()
+    }
+
+    /// Another world that stands where this one does. Neither sees what the other does from here on, and a handle made on
+    /// one side means nothing on the other.
     pub fn fork(&mut self) -> Root {
-        self.collect();
+        self.fork_holding(&|_| Vec::new())
+    }
+
+    /// `fork` for a replay: see `collect_holding`.
+    #[doc(hidden)]
+    pub fn fork_holding(&mut self, held: &dyn Fn(bool) -> Vec<Value>) -> Root {
+        self.collect_holding(held);
+        self.part()
+    }
+
+    /// Reclaims and packs what the world made and wrote since the last fork, before it stands aside for long. A switch
+    /// alone does not, since a world that soon runs again would unpack what it writes.
+    pub fn slim(&mut self) {
+        self.slim_holding(&|_| Vec::new());
+    }
+
+    /// `slim` for a replay: see `collect_holding`.
+    #[doc(hidden)]
+    pub fn slim_holding(&mut self, held: &dyn Fn(bool) -> Vec<Value>) {
+        self.collect_holding(held);
+        self.pack();
+    }
+
+    /// Writes the stack to its table and packs everything.
+    fn pack(&mut self) -> Stood {
         let stood = self.stack.settle(&mut self.mem);
+        self.stack.pack(&mut self.mem);
+        self.mem.pack();
+        stood
+    }
+
+    fn part(&mut self) -> Root {
+        let stood = self.pack();
         self.mem.forget();
         let parted = Arc::new(Parted {
             at: self.mem.next,
             kept: std::mem::take(&mut self.kept),
-            before: self.parted.take(),
+            before: ManuallyDrop::new(self.parted.take()),
         });
         self.parted = Some(parted.clone());
         let arena = &self.mem.heap.arena;
@@ -181,18 +384,35 @@ impl World {
             heap: self.mem.heap.clone(),
             records: self.mem.table.share(arena),
             stack: self.stack.table.share(arena),
+            derived: self.mem.derived.clone(),
             rest: Rest {
-                next: self.mem.next,
-                young: self.mem.next,
-                written: Vec::new(),
-                fresh: 0,
+                next: apart(self.mem.next),
                 stood,
                 anchor: self.anchor,
                 parted: Some(parted),
                 kept: 0,
                 whole: self.whole,
+                turn: None,
             },
         }
+    }
+
+    /// The world of a park whose baseline is the world that runs.
+    pub fn resume(&mut self, parked: &[u8]) -> Root {
+        let mut from = park::Words(parked);
+        park::check(&mut from);
+        assert_eq!(from.next(), self.mem.next, "a park of another baseline");
+        let mut root = self.fork();
+        let heap = self.mem.heap.clone();
+        let (arena, units) = (&heap.arena, &mut self.mem.units);
+        let [next, base, top, anchor] = [(); 4].map(|()| from.next());
+        let kept = park::read(arena, units, &mut root.records, &mut from);
+        park::read(arena, units, &mut root.stack, &mut from);
+        assert!(from.0.is_empty(), "a park ends with its last block");
+        root.derived = None;
+        let rest = &mut root.rest;
+        (rest.next, rest.stood, rest.anchor, rest.kept) = (next, Stood { base, top }, anchor, kept);
+        root
     }
 
     /// Runs `root` from here on. Returns the world that ran.
@@ -202,34 +422,48 @@ impl World {
             "a world of another heap"
         );
         let stood = self.stack.settle(&mut self.mem);
+        let turn = Turn {
+            young: self.mem.young,
+            fresh: self.mem.fresh,
+            unpacked: self.mem.unpacked,
+            traced: self.stack.traced.min(stood.base),
+            written: std::mem::take(&mut self.mem.written),
+            loose: std::mem::take(&mut self.mem.loose),
+        };
         let was = Root {
             heap: self.mem.heap.clone(),
             records: self.mem.hand_over(),
             stack: std::mem::take(&mut self.stack.table),
+            derived: self.mem.derived.take(),
             rest: Rest {
                 next: self.mem.next,
-                young: self.mem.young,
-                written: std::mem::take(&mut self.mem.written),
-                fresh: self.mem.fresh,
                 stood,
                 anchor: self.anchor,
                 parted: self.parted.take(),
                 kept: self.kept,
                 whole: self.whole,
+                turn: (turn != Turn::none(self.mem.next, stood)).then(|| Box::new(turn)),
             },
         };
         self.mem.table = std::mem::take(&mut root.records);
         self.stack.table = std::mem::take(&mut root.stack);
+        self.mem.derived = root.derived.take();
         let rest = std::mem::take(&mut root.rest);
+        let turn = rest
+            .turn
+            .map_or_else(|| Turn::none(rest.next, rest.stood), |turn| *turn);
         self.mem.next = rest.next;
-        self.mem.young = rest.young;
-        self.mem.written = rest.written;
-        self.mem.fresh = rest.fresh;
+        self.mem.young = turn.young;
+        self.mem.fresh = turn.fresh;
+        self.mem.room = YOUNG;
+        self.mem.unpacked = turn.unpacked;
+        self.mem.written = turn.written;
+        self.mem.loose = turn.loose;
         self.anchor = rest.anchor;
         self.parted = rest.parted;
         self.kept = rest.kept;
         self.whole = rest.whole;
-        self.stack.stand(&self.mem, rest.stood);
+        self.stack.stand(&self.mem, rest.stood, turn.traced);
         was
     }
 }
@@ -239,5 +473,19 @@ impl Drop for World {
         self.stack
             .table
             .release(&self.mem.heap.arena, &mut self.mem.units);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_root_that_has_not_run_is_small() {
+        assert_eq!(
+            size_of::<Root>(),
+            96,
+            "beside its nodes a world that waits holds only this"
+        );
     }
 }

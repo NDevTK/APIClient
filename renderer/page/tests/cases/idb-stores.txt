@@ -1,0 +1,163 @@
+# Google Chrome for Testing 159.0.8154.112
+[object IDBVersionChangeEvent] upgradeneeded 0 3 none false false versionchange default <> 3 true
+<"auto","both","in line","out","two"> true null [object DOMStringList]
+out null false <> true [object IDBObjectStore] true
+in line "a.b" false <> true [object IDBObjectStore] true
+auto null true <> true [object IDBObjectStore] true
+both "id" true <> true [object IDBObjectStore] true
+two ["x","y"] false <> true [object IDBObjectStore] true
+taken threw ConstraintError: Failed to execute 'createObjectStore' on 'IDBDatabase': An object store with the specified name already exists.
+bad path threw SyntaxError: Failed to execute 'createObjectStore' on 'IDBDatabase': The keyPath option is not a valid key path.
+empty and auto threw InvalidAccessError: Failed to execute 'createObjectStore' on 'IDBDatabase': The autoIncrement option was set but the keyPath option was empty or an array.
+list and auto threw InvalidAccessError: Failed to execute 'createObjectStore' on 'IDBDatabase': The autoIncrement option was set but the keyPath option was empty or an array.
+no paths threw SyntaxError: Failed to execute 'createObjectStore' on 'IDBDatabase': The keyPath option is not a valid key path.
+delete none threw NotFoundError: Failed to execute 'deleteObjectStore' on 'IDBDatabase': The specified object store was not found.
+transaction within threw InvalidStateError: Failed to execute 'transaction' on 'IDBDatabase': A version change transaction is running.
+by name "name" false false true [object IDBIndex] true
+tags "tags" false true true [object IDBIndex] true
+mail "mail" true false true [object IDBIndex] true
+pair ["name","age"] false false true [object IDBIndex] true
+index taken threw ConstraintError: Failed to execute 'createIndex' on 'IDBObjectStore': An index with the specified name already exists.
+index path threw SyntaxError: Failed to execute 'createIndex' on 'IDBObjectStore': The keyPath argument contains an invalid key path.
+index list multi threw InvalidAccessError: Failed to execute 'createIndex' on 'IDBObjectStore': The keyPath argument was an array and the multiEntry option is true.
+index none threw NotFoundError: Failed to execute 'index' on 'IDBObjectStore': The specified index was not found.
+delete index none threw NotFoundError: Failed to execute 'deleteIndex' on 'IDBObjectStore': The specified index was not found.
+<"by name","mail","pair","tags">
+gone threw InvalidStateError: Failed to execute 'put' on 'IDBObjectStore': The object store has been deleted.
+gone names <>
+gone name "gone"
+gone index threw InvalidStateError: Failed to execute 'index' on 'IDBObjectStore': The object store has been deleted.
+gone create threw InvalidStateError: Failed to execute 'createIndex' on 'IDBObjectStore': The object store has been deleted.
+last <"auto","both","in line","last","out","two">
+rename taken threw ConstraintError: Failed to set the 'name' property on 'IDBObjectStore': An object store with the specified name already exists.
+<"b">
+stores 3 <"auto","both","in line","last","out","two"> [object IDBDatabase]
+no such store threw NotFoundError: Failed to execute 'transaction' on 'IDBDatabase': One of the specified object stores was not found.
+no stores threw InvalidAccessError: Failed to execute 'transaction' on 'IDBDatabase': The storeNames parameter was empty.
+bad mode threw TypeError: Failed to execute 'transaction' on 'IDBDatabase': The provided value 'write' is not a valid enum value of type IDBTransactionMode.
+mode of upgrade threw TypeError: Failed to execute 'transaction' on 'IDBDatabase': The mode provided ('versionchange') is not one of 'readonly' or 'readwrite'.
+create outside threw InvalidStateError: Failed to execute 'createObjectStore' on 'IDBDatabase': The database is not running a version change transaction.
+delete outside threw InvalidStateError: Failed to execute 'deleteObjectStore' on 'IDBDatabase': The database is not running a version change transaction.
+put to read threw ReadOnlyError: Failed to execute 'put' on 'IDBObjectStore': The transaction is read-only.
+add to read threw ReadOnlyError: Failed to execute 'add' on 'IDBObjectStore': The transaction is read-only.
+clear to read threw ReadOnlyError: Failed to execute 'clear' on 'IDBObjectStore': The transaction is read-only.
+delete to read threw ReadOnlyError: Failed to execute 'delete' on 'IDBObjectStore': The transaction is read-only.
+no other store threw NotFoundError: Failed to execute 'objectStore' on 'IDBTransaction': The specified object store was not found.
+create index threw InvalidStateError: Failed to execute 'createIndex' on 'IDBObjectStore': The database is not running a version change transaction.
+rename threw InvalidStateError: Failed to set the 'name' property on 'IDBObjectStore': The database is not running a version change transaction.
+<"auto","both","in line","out","two"> readwrite relaxed true [object IDBTransaction] null true
+no key threw DataError: Failed to execute 'put' on 'IDBObjectStore': The object store uses out-of-line keys and has no key generator and the key parameter was not provided.
+bad key threw DataError: Failed to execute 'put' on 'IDBObjectStore': The parameter is not a valid key.
+bad value threw DataCloneError: Failed to execute 'put' on 'IDBObjectStore': () => 1 could not be cloned.
+no value threw TypeError: Failed to execute 'put' on 'IDBObjectStore': 1 argument required, but only 0 present.
+key in line threw DataError: Failed to execute 'put' on 'IDBObjectStore': The object store uses in-line keys and the key parameter was provided.
+no key in line threw DataError: Failed to execute 'put' on 'IDBObjectStore': Evaluating the object store's key path did not yield a value.
+bad key in line threw DataError: Failed to execute 'put' on 'IDBObjectStore': Evaluating the object store's key path yielded a value that is not a valid key.
+not there threw DataError: Failed to execute 'put' on 'IDBObjectStore': A generated key could not be inserted into the value.
+put 1
+add "b"
+add again error ConstraintError: Key already exists in the object store.
+put again "b"
+a date Date 9
+a list ["l",1]
+bytes bytes 1
+get {text:"one",at:Date 5,list:[1,,3]}
+get b "second"
+get none undefined
+get range [1]
+getKey "b"
+count 5
+count of 1
+all keys [1,Date 9,"b",bytes 1,["l",1]]
+all [{text:"one",at:Date 5,list:[1,,3]},[1]]
+all of [{text:"one",at:Date 5,list:[1,,3]},[1],"second"]
+all turned [["l",1],bytes 1]
+records [record "b" "b" "second",record bytes 1 bytes 1 <7,8>,record ["l",1] ["l",1] undefined]
+nothing as null [{text:"one",at:Date 5,list:[1,,3]},[1],"second",<7,8>,undefined]
+in line "k"
+in line get {a:{b:"k"},c:1}
+two [1,"z"]
+two keys [[1,"z"]]
+auto 1
+auto 2 2
+auto given 10.5
+auto next 11
+auto text "k"
+auto less 5
+auto again 12
+auto keys [1,2,5,10.5,11,12,"k"]
+both 1
+both 2 2
+both 3 3
+both 4 4
+both given 20
+mail again error ConstraintError: Unable to add key to index 'mail': at least one key does not satisfy the uniqueness requirements.
+mail its own 1
+by name [{id:1,name:"ann",age:9,tags:["w"],mail:"m1"},{name:"ann",age:1,mail:["m3"],id:3},{name:"bob",age:2,tags:"x",mail:"m2",id:2},{id:20,name:"zed"}]
+by name keys [1,3,2,20]
+by get {id:1,name:"ann",age:9,tags:["w"],mail:"m1"}
+by getKey 1
+by count 2
+by records [record "zed" 20 {id:20,name:"zed"},record "bob" 2 {name:"bob",age:2,tags:"x",mail:"m2",id:2},record "ann" 1 {id:1,name:"ann",age:9,tags:["w"],mail:"m1"}]
+by unique [1,2,20]
+tags [1,2]
+tags x [{name:"bob",age:2,tags:"x",mail:"m2",id:2}]
+mail [1,2,3]
+pair [3,1]
+delete undefined
+tags then 1
+delete none undefined
+delete range undefined
+left [1]
+clear undefined
+cleared 0
+index cleared 0
+counter stays 21
+delete nothing threw TypeError: Failed to execute 'delete' on 'IDBObjectStore': 1 argument required, but only 0 present.
+delete null threw DataError: Failed to execute 'delete' on 'IDBObjectStore': No key or key range specified.
+get nothing threw TypeError: Failed to execute 'get' on 'IDBObjectStore': 1 argument required, but only 0 present.
+get undefined threw DataError: Failed to execute 'get' on 'IDBObjectStore': No key or key range specified.
+get bad threw DataError: Failed to execute 'get' on 'IDBObjectStore': The parameter is not a valid key.
+count bad threw DataError: Failed to execute 'count' on 'IDBObjectStore': The parameter is not a valid key.
+all bad [object IDBRequest]
+all count threw TypeError: Failed to execute 'getAll' on 'IDBObjectStore': Value is outside the 'unsigned long' value range.
+direction threw TypeError: Failed to execute 'getAllKeys' on 'IDBObjectStore': Failed to read the 'direction' property from 'IDBGetAllOptions': The provided value 'up' is not a valid enum value of type IDBCursorDirection.
+[object IDBRequest] pending true true IDBRequest
+early result threw InvalidStateError: Failed to read the 'result' property from 'IDBRequest': The request has not finished.
+early error threw InvalidStateError: Failed to read the 'error' property from 'IDBRequest': The request has not finished.
+done null true true
+[object IDBCursorWithValue] next true true 1 1 {text:"one",at:Date 5,list:[1,,3]} true true
+advance 0 threw TypeError: Failed to execute 'advance' on 'IDBCursor': A count argument with value 0 (zero) was supplied, must be greater than 0.
+continue back threw DataError: Failed to execute 'continue' on 'IDBCursor': The parameter is less than or equal to this cursor's position.
+continue bad threw DataError: Failed to execute 'continue' on 'IDBCursor': The parameter is not a valid key.
+continue primary threw InvalidAccessError: Failed to execute 'continuePrimaryKey' on 'IDBCursor': The cursor's source is not an index.
+continue twice threw InvalidStateError: Failed to execute 'continue' on 'IDBCursor': The cursor is being iterated or has iterated past its end.
+value then {text:"one",at:Date 5,list:[1,,3]}
+key then 1
+update then threw InvalidStateError: Failed to execute 'update' on 'IDBCursor': The cursor is being iterated or has iterated past its end.
+cursor 1 Date 9 "b" bytes 1 ["l",1]
+nextunique "a"/2 "b"/1 "c"/4
+prevunique "c"/4 "b"/1 "a"/2
+range "b"/1 "b"/3 "b"/6
+advance "a"/2 "b"/1 "b"/6
+to both "a"/2 "b"/3 "b"/6 "c"/4
+to key "a"/2 "b"/1 "b"/3 "b"/6 "c"/4
+next "a"/2 "a"/5 "b"/1 "b"/3 "b"/6 "c"/4
+prev "c"/4 "b"/6 "b"/3 "b"/1 "a"/5 "a"/2
+back to key "c"/4 "b"/6 "b"/3 "b"/1 "a"/5 "a"/2
+true b
+update other key threw DataError: Failed to execute 'update' on 'IDBCursor': The effective object store of this cursor uses in-line keys and evaluating the key path of the value parameter results in a different value than the cursor's effective key.
+behind it [{id:1,name:"z"},{id:2,name:"a"},{id:4,name:"c"},{id:5,name:"a"},{id:21}]
+key only threw InvalidStateError: Failed to execute 'update' on 'IDBCursor': The cursor is a key cursor.
+key only delete threw InvalidStateError: Failed to execute 'delete' on 'IDBCursor': The cursor is a key cursor.
+false [object IDBCursor]
+cursor direction threw TypeError: Failed to execute 'openCursor' on 'IDBObjectStore': The provided value 'up' is not a valid enum value of type IDBCursorDirection.
+complete
+over threw TransactionInactiveError: Failed to execute 'get' on 'IDBObjectStore': The transaction has finished.
+over store threw InvalidStateError: Failed to execute 'objectStore' on 'IDBTransaction': The transaction has finished.
+over index threw InvalidStateError: Failed to execute 'index' on 'IDBObjectStore': The transaction has finished.
+over abort threw InvalidStateError: Failed to execute 'abort' on 'IDBTransaction': The transaction has finished.
+over commit threw InvalidStateError: Failed to execute 'commit' on 'IDBTransaction': The transaction has finished.
+<"by name","mail","pair","tags">
+closed threw InvalidStateError: Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.
+<"auto","both","in line","last","out","two">

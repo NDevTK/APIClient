@@ -9,8 +9,8 @@ use super::source_stream::SourceStream;
 use super::source_stream_type::SourceStreamType;
 use crate::base::io_buffer::IoBuffer;
 use crate::base::net_errors::{ERR_CONTENT_DECODING_FAILED, NetError};
-use crate::brotli::dec::decode::BrotliDecoderResult;
-use crate::brotli::dec::state::BrotliDecoderState;
+use apiclient_compression::brotli::dec::decode::BrotliDecoderResult;
+use apiclient_compression::brotli::dec::state::BrotliDecoderState;
 
 /// DecodingStatus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

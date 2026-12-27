@@ -2,9 +2,7 @@
 //! XORed with the packet number left-padded to the IV's length (RFC 9001 §5.3 AEAD Usage). Only the IETF nonce
 //! construction is ported: gQUIC's nonce prefix (SetNoncePrefix, GetNoncePrefix) is not.
 
-use aes_gcm::aead::{AeadInOut, KeyInit};
-use aes_gcm::{Aes128Gcm, Aes256Gcm};
-use chacha20poly1305::ChaCha20Poly1305;
+use crypto::cipher::{EvpAead, EvpAeadCtx};
 
 /// kMaxKeySize and kMaxNonceSize.
 pub const MAX_KEY_SIZE: usize = 32;
@@ -12,99 +10,6 @@ pub const MAX_NONCE_SIZE: usize = 12;
 
 /// The AEAD tag every IETF QUIC packet protection algorithm appends (kAuthTagSize).
 pub const AUTH_TAG_SIZE: usize = 16;
-
-/// The EVP_AEAD a crypter seals with: EVP_aead_aes_128_gcm, EVP_aead_aes_256_gcm or EVP_aead_chacha20_poly1305.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AeadAlgorithm {
-    Aes128Gcm,
-    Aes256Gcm,
-    ChaCha20Poly1305,
-}
-
-/// EVP_AEAD_CTX: an AEAD keyed. Its tag is AUTH_TAG_SIZE bytes, the only length the IETF crypters take.
-pub(crate) enum EvpAeadCtx {
-    Aes128Gcm(Box<Aes128Gcm>),
-    Aes256Gcm(Box<Aes256Gcm>),
-    ChaCha20Poly1305(Box<ChaCha20Poly1305>),
-}
-
-impl EvpAeadCtx {
-    /// EVP_AEAD_CTX_init: None when `key` is not `algorithm`'s length.
-    pub(crate) fn new(algorithm: AeadAlgorithm, key: &[u8]) -> Option<Self> {
-        Some(match algorithm {
-            AeadAlgorithm::Aes128Gcm => {
-                Self::Aes128Gcm(Box::new(Aes128Gcm::new_from_slice(key).ok()?))
-            }
-            AeadAlgorithm::Aes256Gcm => {
-                Self::Aes256Gcm(Box::new(Aes256Gcm::new_from_slice(key).ok()?))
-            }
-            AeadAlgorithm::ChaCha20Poly1305 => {
-                Self::ChaCha20Poly1305(Box::new(ChaCha20Poly1305::new_from_slice(key).ok()?))
-            }
-        })
-    }
-
-    /// EVP_AEAD_CTX_seal in place: the first `plaintext_length` bytes of `output` encrypted, the tag after them.
-    /// False when `output` has no room for the tag.
-    pub(crate) fn seal(
-        &self,
-        nonce: &[u8; MAX_NONCE_SIZE],
-        associated_data: &[u8],
-        plaintext_length: usize,
-        output: &mut [u8],
-    ) -> bool {
-        if output.len() < plaintext_length + AUTH_TAG_SIZE {
-            return false;
-        }
-        let (plaintext, rest) = output.split_at_mut(plaintext_length);
-        let nonce = (*nonce).into();
-        let tag = match self {
-            Self::Aes128Gcm(a) => {
-                a.encrypt_inout_detached(&nonce, associated_data, plaintext.into())
-            }
-            Self::Aes256Gcm(a) => {
-                a.encrypt_inout_detached(&nonce, associated_data, plaintext.into())
-            }
-            Self::ChaCha20Poly1305(a) => {
-                a.encrypt_inout_detached(&nonce, associated_data, plaintext.into())
-            }
-        };
-        let Ok(tag) = tag else {
-            return false;
-        };
-        rest[..AUTH_TAG_SIZE].copy_from_slice(&tag);
-        true
-    }
-
-    /// EVP_AEAD_CTX_open: `ciphertext`, tag last, decrypted into `output`; the plaintext's length, or None when
-    /// it is not authentic, has no tag or does not fit `output`.
-    pub(crate) fn open(
-        &self,
-        nonce: &[u8; MAX_NONCE_SIZE],
-        associated_data: &[u8],
-        ciphertext: &[u8],
-        output: &mut [u8],
-    ) -> Option<usize> {
-        let plaintext_length = ciphertext.len().checked_sub(AUTH_TAG_SIZE)?;
-        let (sealed, tag) = ciphertext.split_at(plaintext_length);
-        let plaintext = output.get_mut(..plaintext_length)?;
-        plaintext.copy_from_slice(sealed);
-        let nonce = (*nonce).into();
-        let tag = tag.try_into().expect("a 16-byte tag");
-        let opened = match self {
-            Self::Aes128Gcm(a) => {
-                a.decrypt_inout_detached(&nonce, associated_data, plaintext.into(), tag)
-            }
-            Self::Aes256Gcm(a) => {
-                a.decrypt_inout_detached(&nonce, associated_data, plaintext.into(), tag)
-            }
-            Self::ChaCha20Poly1305(a) => {
-                a.decrypt_inout_detached(&nonce, associated_data, plaintext.into(), tag)
-            }
-        };
-        opened.ok().map(|()| plaintext_length)
-    }
-}
 
 /// The nonce of `packet_number`: `iv` with the packet number, big endian, XORed into its last 8 bytes.
 pub(crate) fn packet_nonce(iv: &[u8; MAX_NONCE_SIZE], packet_number: u64) -> [u8; MAX_NONCE_SIZE] {
@@ -121,7 +26,7 @@ pub(crate) fn packet_nonce(iv: &[u8; MAX_NONCE_SIZE], packet_number: u64) -> [u8
 
 /// AeadBaseEncrypter: an IETF QUIC encrypter's AEAD, key and IV.
 pub struct AeadBaseEncrypter {
-    algorithm: AeadAlgorithm,
+    algorithm: EvpAead,
     key_size: usize,
     auth_tag_size: usize,
     nonce_size: usize,
@@ -132,7 +37,7 @@ pub struct AeadBaseEncrypter {
 
 impl AeadBaseEncrypter {
     pub fn new(
-        algorithm: AeadAlgorithm,
+        algorithm: EvpAead,
         key_size: usize,
         auth_tag_size: usize,
         nonce_size: usize,
@@ -186,9 +91,16 @@ impl AeadBaseEncrypter {
         plaintext_length: usize,
         output: &mut [u8],
     ) -> bool {
-        self.ctx
-            .as_ref()
-            .is_some_and(|ctx| ctx.seal(nonce, associated_data, plaintext_length, output))
+        let Some(ctx) = &self.ctx else {
+            return false;
+        };
+        if output.len() < plaintext_length + AUTH_TAG_SIZE {
+            return false;
+        }
+        let (plaintext, rest) = output.split_at_mut(plaintext_length);
+        let tag = ctx.seal(nonce, associated_data, plaintext);
+        rest[..AUTH_TAG_SIZE].copy_from_slice(&tag);
+        true
     }
 
     /// EncryptPacket: QuicEncrypter::encrypt_packet with the packet's nonce.

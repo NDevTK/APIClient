@@ -1,0 +1,657 @@
+//! The store of an instance: what a content names (docs/renderer-design.md section 1). Names and compiled code are written
+//! once, found by what they are, and read by every world and thread without a lock.
+//!
+//! A number the store gives out depends on what other worlds stored first. It may therefore decide no order and no
+//! result that a path can see: equality of numbers is equality of contents, and nothing else about a number is asked.
+
+use crate::code::Code;
+use crate::source::{Entry, Plan, Source};
+use crate::tree::Tree;
+use renderer_base::hash::Seeded;
+use renderer_base::{Shelf, Text};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// The number of a name: a text, or with the highest bit set a symbol. A key of a property is one or the other.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Name(pub u32);
+
+/// In a `Name`: it is a symbol's.
+const SYMBOL: u32 = 1 << 31;
+
+impl Name {
+    pub fn is_symbol(self) -> bool {
+        self.0 & SYMBOL != 0
+    }
+}
+
+/// ECMAScript §6.1.5 The Symbol Type. A symbol is found by what it says, and one a path makes says which of the path's it is,
+/// so it is itself on that path and a content of the store all the same.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Symbol {
+    /// The text of [[Description]], which is undefined without one.
+    pub description: Option<Name>,
+    pub sort: SymbolSort,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum SymbolSort {
+    /// ECMAScript §6.1.5.1 Well-Known Symbols.
+    Known,
+    /// ECMAScript §20.4.2.2 Symbol.for ( key ).
+    Registered,
+    /// The path's symbol of this number.
+    Made(u64),
+    /// A key no script can name: ECMAScript §6.2.12 Private Names, the path's one of this number, and the engine's own
+    /// fields of an object, which have none.
+    Private(Option<u64>),
+}
+
+macro_rules! symbols {
+    ($($sort:ident $id:ident = $text:literal,)*) => {
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        enum KnownSymbol { $($id,)* }
+        impl Name { $(pub const $id: Name = Name(SYMBOL | KnownSymbol::$id as u32);)* }
+        const SYMBOLS: &[(&str, SymbolSort)] = &[$(($text, symbols!(@$sort)),)*];
+    };
+    (@known) => { SymbolSort::Known };
+    (@own) => { SymbolSort::Private(None) };
+}
+symbols! {
+    known ASYNC_ITERATOR = "Symbol.asyncIterator",
+    known HAS_INSTANCE = "Symbol.hasInstance",
+    known IS_CONCAT_SPREADABLE = "Symbol.isConcatSpreadable",
+    known ITERATOR = "Symbol.iterator",
+    known MATCH = "Symbol.match",
+    known MATCH_ALL = "Symbol.matchAll",
+    known REPLACE = "Symbol.replace",
+    known SEARCH_SYMBOL = "Symbol.search",
+    known SPECIES = "Symbol.species",
+    known SPLIT_SYMBOL = "Symbol.split",
+    known TO_PRIMITIVE = "Symbol.toPrimitive",
+    known TO_STRING_TAG = "Symbol.toStringTag",
+    known UNSCOPABLES = "Symbol.unscopables",
+    known DISPOSE = "Symbol.dispose",
+    known ASYNC_DISPOSE = "Symbol.asyncDispose",
+    // ECMAScript §10.2 ECMAScript Function Objects: [[HomeObject]], and the initializers of a class's fields.
+    own HOME_OBJECT = "home object",
+    own FIELDS = "fields",
+    // The calls that an error was made in: `Trace`.
+    own TRACE = "trace",
+}
+
+macro_rules! known {
+    ($($id:ident = $text:literal,)*) => {
+        /// Names the engine itself asks for, numbered by their order here.
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        enum Known { $($id,)* }
+        impl Name { $(pub const $id: Name = Name(Known::$id as u32);)* }
+        const KNOWN: &[&str] = &[$($text,)*];
+        impl Name {
+            /// Names from this number on are not the engine's own.
+            pub const KNOWN: usize = KNOWN.len();
+        }
+    };
+}
+known! {
+    EMPTY = "",
+    // ECMAScript §12.7.2 Keywords and Reserved Words: those reserved everywhere, then those in strict code.
+    BREAK = "break",
+    CASE = "case",
+    CATCH = "catch",
+    CLASS = "class",
+    CONST = "const",
+    CONTINUE = "continue",
+    DEBUGGER = "debugger",
+    DEFAULT = "default",
+    DELETE = "delete",
+    DO = "do",
+    ELSE = "else",
+    ENUM = "enum",
+    EXPORT = "export",
+    EXTENDS = "extends",
+    FINALLY = "finally",
+    FOR = "for",
+    IF = "if",
+    IMPORT = "import",
+    IN = "in",
+    INSTANCEOF = "instanceof",
+    NEW = "new",
+    RETURN = "return",
+    SUPER = "super",
+    SWITCH = "switch",
+    THROW = "throw",
+    TRY = "try",
+    TYPEOF = "typeof",
+    VAR = "var",
+    VOID = "void",
+    WHILE = "while",
+    WITH = "with",
+    NULL = "null",
+    TRUE = "true",
+    FALSE = "false",
+    FUNCTION = "function",
+    THIS_WORD = "this",
+    IMPLEMENTS = "implements",
+    INTERFACE = "interface",
+    LET = "let",
+    PACKAGE = "package",
+    PRIVATE = "private",
+    PROTECTED = "protected",
+    PUBLIC = "public",
+    STATIC = "static",
+    YIELD = "yield",
+    AWAIT = "await",
+    ASYNC = "async",
+    OF = "of",
+    GET = "get",
+    SET = "set",
+    TARGET = "target",
+    META = "meta",
+    EVAL = "eval",
+    ARGUMENTS = "arguments",
+    AS = "as",
+    FROM = "from",
+    USING = "using",
+    USE_STRICT = "use strict",
+    // The binding of a default export that has no name.
+    STAR_DEFAULT = "*default*",
+    LENGTH = "length",
+    NAME = "name",
+    ID = "id",
+    PROTOTYPE = "prototype",
+    CONSTRUCTOR = "constructor",
+    MESSAGE = "message",
+    PRINT = "print",
+    UNKNOWN = "unknown",
+    WRITE = "write",
+    MODE = "mode",
+    PADDING = "padding",
+    ALPHABET = "alphabet",
+    LAST_CHUNK_HANDLING = "lastChunkHandling",
+    OMIT_PADDING = "omitPadding",
+    MAX_BYTE_LENGTH = "maxByteLength",
+    TO_ISO_STRING = "toISOString",
+    RAW_JSON = "rawJSON",
+    HAS_INDICES = "hasIndices",
+    GLOBAL = "global",
+    IGNORE_CASE = "ignoreCase",
+    MULTILINE = "multiline",
+    DOT_ALL = "dotAll",
+    UNICODE = "unicode",
+    UNICODE_SETS = "unicodeSets",
+    STICKY = "sticky",
+    DECODE_URI_COMPONENT = "decodeURIComponent",
+    CHAR_CODE_AT = "charCodeAt",
+    SLICE = "slice",
+    SUBSTRING = "substring",
+    SUBSTR = "substr",
+    CHAR_AT = "charAt",
+    AT = "at",
+    INDEX_OF = "indexOf",
+    INCLUDES = "includes",
+    STARTS_WITH = "startsWith",
+    ENDS_WITH = "endsWith",
+    SPLIT = "split",
+    UNDEFINED = "undefined",
+    OBJECT = "object",
+    NUMBER = "number",
+    STRING = "string",
+    BOOLEAN = "boolean",
+    PROTO = "__proto__",
+    // What a function has beside its declarations, under texts no identifier has.
+    THIS = " this",
+    NEW_TARGET = " new.target",
+    CALLEE = " function",
+    HOME = " home",
+    TYPE_ERROR = "TypeError",
+    REFERENCE_ERROR = "ReferenceError",
+    ERROR = "Error",
+    CALLEE_WORD = "callee",
+    NEXT = "next",
+    DONE = "done",
+    VALUE = "value",
+    THEN = "then",
+    TO_STRING = "toString",
+    VALUE_OF = "valueOf",
+    TO_JSON = "toJSON",
+    SYMBOL = "symbol",
+    BIGINT = "bigint",
+    WRITABLE = "writable",
+    ENUMERABLE = "enumerable",
+    CONFIGURABLE = "configurable",
+    INDEX = "index",
+    GROUPS = "groups",
+    INDICES = "indices",
+    LAST_INDEX = "lastIndex",
+    FLAGS = "flags",
+    EXEC = "exec",
+    RAW = "raw",
+    CAUSE = "cause",
+    ERRORS = "errors",
+    JOIN = "join",
+    ADD = "add",
+    HAS = "has",
+    KEYS = "keys",
+    RESOLVE = "resolve",
+    REJECT = "reject",
+    PROMISE = "promise",
+    STATUS = "status",
+    REASON = "reason",
+    STACK = "stack",
+    STACK_TRACE_LIMIT = "stackTraceLimit",
+    // HTML §13.2.6 Tree construction asks for these: elements, then attributes.
+    SPAN = "span",
+    A = "a",
+    ADDRESS = "address",
+    ANNOTATION_XML = "annotation-xml",
+    APPLET = "applet",
+    AREA = "area",
+    ARTICLE = "article",
+    ASIDE = "aside",
+    B = "b",
+    BASE = "base",
+    BASEFONT = "basefont",
+    BGSOUND = "bgsound",
+    BIG = "big",
+    BLOCKQUOTE = "blockquote",
+    BODY = "body",
+    BR = "br",
+    BUTTON = "button",
+    CAPTION = "caption",
+    CENTER = "center",
+    CODE = "code",
+    COL = "col",
+    COLGROUP = "colgroup",
+    DD = "dd",
+    DESC = "desc",
+    DETAILS = "details",
+    DIALOG = "dialog",
+    DIR = "dir",
+    DIV = "div",
+    DL = "dl",
+    DT = "dt",
+    EM = "em",
+    EMBED = "embed",
+    FIELDSET = "fieldset",
+    FIGCAPTION = "figcaption",
+    FIGURE = "figure",
+    FONT = "font",
+    FOOTER = "footer",
+    FOREIGN_OBJECT = "foreignObject",
+    FORM = "form",
+    FRAME = "frame",
+    FRAMESET = "frameset",
+    H1 = "h1",
+    H2 = "h2",
+    H3 = "h3",
+    H4 = "h4",
+    H5 = "h5",
+    H6 = "h6",
+    HEAD = "head",
+    HEADER = "header",
+    HGROUP = "hgroup",
+    HR = "hr",
+    HTML = "html",
+    I = "i",
+    IFRAME = "iframe",
+    IMAGE = "image",
+    IMG = "img",
+    INPUT = "input",
+    KEYGEN = "keygen",
+    LI = "li",
+    LINK = "link",
+    LISTING = "listing",
+    MAIN = "main",
+    MALIGNMARK = "malignmark",
+    MARQUEE = "marquee",
+    MATH = "math",
+    MENU = "menu",
+    MGLYPH = "mglyph",
+    MI = "mi",
+    MN = "mn",
+    MO = "mo",
+    MS = "ms",
+    MTEXT = "mtext",
+    NAV = "nav",
+    NOBR = "nobr",
+    NOEMBED = "noembed",
+    NOFRAMES = "noframes",
+    NOSCRIPT = "noscript",
+    OL = "ol",
+    OPTGROUP = "optgroup",
+    OPTION = "option",
+    P = "p",
+    PARAM = "param",
+    PLAINTEXT = "plaintext",
+    PRE = "pre",
+    RB = "rb",
+    RP = "rp",
+    RT = "rt",
+    RTC = "rtc",
+    RUBY = "ruby",
+    S = "s",
+    SCRIPT = "script",
+    SEARCH = "search",
+    SECTION = "section",
+    SELECT = "select",
+    SMALL = "small",
+    SOURCE = "source",
+    SRC = "src",
+    STRIKE = "strike",
+    STRONG = "strong",
+    STYLE = "style",
+    SUB = "sub",
+    SUMMARY = "summary",
+    SUP = "sup",
+    SVG = "svg",
+    TABLE = "table",
+    TBODY = "tbody",
+    TD = "td",
+    TEMPLATE = "template",
+    TEXTAREA = "textarea",
+    TFOOT = "tfoot",
+    TH = "th",
+    THEAD = "thead",
+    TITLE = "title",
+    TR = "tr",
+    TRACK = "track",
+    TT = "tt",
+    U = "u",
+    UL = "ul",
+    WBR = "wbr",
+    XMP = "xmp",
+    TYPE = "type",
+    ENCODING = "encoding",
+    COLOR = "color",
+    FACE = "face",
+    SIZE = "size",
+    XMLNS = "xmlns",
+        SHADOWROOTMODE = "shadowrootmode",
+    AUTOFOCUS = "autofocus",
+    // The other elements that HTML gives an interface of their own, or HTMLElement.
+    AUDIO = "audio",
+    Q = "q",
+    CANVAS = "canvas",
+    DATA = "data",
+    DATALIST = "datalist",
+    DEL = "del",
+    INS = "ins",
+    LABEL = "label",
+    LEGEND = "legend",
+    MAP = "map",
+    METER = "meter",
+    OUTPUT = "output",
+    PICTURE = "picture",
+    PROGRESS = "progress",
+    SELECTEDCONTENT = "selectedcontent",
+    SLOT = "slot",
+    TIME = "time",
+    VIDEO = "video",
+    ABBR = "abbr",
+    ACRONYM = "acronym",
+    BDI = "bdi",
+    BDO = "bdo",
+    CITE = "cite",
+    DFN = "dfn",
+    KBD = "kbd",
+    LAYER = "layer",
+    MARK = "mark",
+    NOLAYER = "nolayer",
+    SAMP = "samp",
+    // Attributes whose value holds for what is in the element.
+    LANG = "lang",
+    CONTENTEDITABLE = "contenteditable",
+}
+
+/// A text of the store, and what is asked of it often.
+struct Named {
+    text: Arc<Text>,
+    /// From its units alone, so it is the same in every instance.
+    hash: u32,
+    /// The array index it writes, or `NO_INDEX`.
+    index: u32,
+}
+
+/// ECMAScript §6.1.7 The Object Type: an array index is less than 2^32 - 1.
+const NO_INDEX: u32 = u32::MAX;
+/// Numbers of texts end here: the DOM keeps a namespace in the bits above.
+const NAMES_END: u32 = 1 << 29;
+
+impl Named {
+    fn new(text: Arc<Text>) -> Named {
+        let mix = |hash: u32, unit: u32| (hash ^ unit).wrapping_mul(0x0100_0193);
+        let hash = text
+            .units()
+            .fold(0x811C_9DC5, |h, unit| mix(h, u32::from(unit)));
+        let index = index_of(&text).unwrap_or(NO_INDEX);
+        Named { text, hash, index }
+    }
+}
+
+/// The array index whose Number::toString is the text.
+fn index_of(text: &Text) -> Option<u32> {
+    let len = text.len();
+    if len == 0 || len > 10 || len > 1 && text.unit(0) == Some(u16::from(b'0')) {
+        return None;
+    }
+    let mut value = 0u64;
+    for unit in text.units() {
+        let digit = unit
+            .checked_sub(u16::from(b'0'))
+            .filter(|digit| *digit < 10)?;
+        value = value * 10 + u64::from(digit);
+    }
+    u32::try_from(value).ok().filter(|index| *index != NO_INDEX)
+}
+
+#[derive(Default)]
+struct Indexes {
+    /// Each text is the shelf's own.
+    names: HashMap<Arc<Text>, Name, Seeded>,
+    symbols: HashMap<Symbol, Name>,
+    /// The sources of each digest.
+    digests: HashMap<u64, Vec<u32>>,
+    /// The number of each source's first code, which grows with its own.
+    first_codes: Vec<u32>,
+    codes: u32,
+    sites: u32,
+}
+
+pub struct Store {
+    names: Shelf<Named>,
+    symbols: Shelf<Symbol>,
+    sources: Shelf<Source>,
+    codes: Shelf<Code>,
+    indexes: Mutex<Indexes>,
+}
+
+impl Default for Store {
+    fn default() -> Store {
+        Store::new()
+    }
+}
+
+impl Store {
+    pub fn new() -> Store {
+        let store = Store {
+            names: Shelf::new(),
+            symbols: Shelf::new(),
+            sources: Shelf::new(),
+            codes: Shelf::new(),
+            indexes: Mutex::default(),
+        };
+        for (i, text) in KNOWN.iter().enumerate() {
+            assert_eq!(
+                store.name(text),
+                Name(i as u32),
+                "two known names have one text"
+            );
+        }
+        for (i, (text, sort)) in SYMBOLS.iter().enumerate() {
+            let symbol = store.symbol_of(Symbol {
+                description: Some(store.name(text)),
+                sort: *sort,
+            });
+            debug_assert_eq!(symbol, Name(SYMBOL | i as u32), "two known symbols are one");
+        }
+        store
+    }
+
+    fn indexes(&self) -> MutexGuard<'_, Indexes> {
+        self.indexes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The name of a text the engine itself writes.
+    pub fn name(&self, text: &str) -> Name {
+        self.intern(Text::from(text))
+    }
+
+    pub fn intern(&self, text: Text) -> Name {
+        let mut indexes = self.indexes();
+        if let Some(&name) = indexes.names.get(&text) {
+            return name;
+        }
+        let name = Name(u32::try_from(indexes.names.len()).expect("2^32 names"));
+        assert!(name.0 < NAMES_END, "2^29 names");
+        let text = Arc::new(text);
+        self.names.put(name.0, Named::new(text.clone()));
+        indexes.names.insert(text, name);
+        name
+    }
+
+    pub fn text(&self, name: Name) -> &Text {
+        &self.names.get(name.0).text
+    }
+
+    /// The array index that a key is, if it is one.
+    #[inline]
+    pub fn index(&self, name: Name) -> Option<u32> {
+        if name.is_symbol() {
+            return None;
+        }
+        Some(self.names.get(name.0).index).filter(|index| *index != NO_INDEX)
+    }
+
+    /// A number that follows from what the name says and from nothing the instance did.
+    pub fn hash(&self, name: Name) -> u32 {
+        if !name.is_symbol() {
+            return self.names.get(name.0).hash;
+        }
+        let symbol = self.symbol(name);
+        let number = match symbol.sort {
+            SymbolSort::Made(number) | SymbolSort::Private(Some(number)) => number as u32,
+            _ => 0,
+        };
+        let text = symbol.description.map_or(0, |text| self.hash(text));
+        (text ^ number).wrapping_mul(0x9E37_79B9)
+    }
+
+    /// The name of a symbol.
+    pub fn symbol_of(&self, symbol: Symbol) -> Name {
+        let mut indexes = self.indexes();
+        if let Some(&name) = indexes.symbols.get(&symbol) {
+            return name;
+        }
+        let number = u32::try_from(indexes.symbols.len()).expect("2^31 symbols");
+        let name = Name(SYMBOL | number);
+        self.symbols.put(number, symbol);
+        indexes.symbols.insert(symbol, name);
+        name
+    }
+
+    pub fn symbol(&self, name: Name) -> &Symbol {
+        self.symbols.get(name.0 & !SYMBOL)
+    }
+
+    /// The sources whose digest is this one, to be compared with.
+    pub fn sources_of(&self, digest: u64) -> Vec<u32> {
+        let indexes = self.indexes();
+        indexes.digests.get(&digest).cloned().unwrap_or_default()
+    }
+
+    pub fn source(&self, source: u32) -> &Source {
+        self.sources.get(source)
+    }
+
+    /// The number of the source that a code is made from.
+    pub fn source_number(&self, code: u32) -> u32 {
+        let indexes = self.indexes();
+        let after = indexes.first_codes.partition_point(|first| *first <= code);
+        after.checked_sub(1).expect("a code of a source") as u32
+    }
+
+    /// The source a code is made from, and the number of its function in the tree.
+    pub fn source_of(&self, code: u32) -> (&Source, u32) {
+        let indexes = self.indexes();
+        let after = indexes.first_codes.partition_point(|first| *first <= code);
+        let source = after.checked_sub(1).expect("a code of a source");
+        let first = indexes.first_codes[source];
+        drop(indexes);
+        let source = self
+            .sources
+            .get(u32::try_from(source).expect("2^32 sources"));
+        (source, code - first)
+    }
+
+    /// Puts a text that was read, and gives its functions their codes' numbers. If another thread put the same one
+    /// meanwhile, that is the answer.
+    pub fn put_source(
+        &self,
+        digest: u64,
+        text: Arc<Text>,
+        entry: Entry,
+        tree: Tree,
+        plan: Plan,
+    ) -> u32 {
+        let mut indexes = self.indexes();
+        let known = indexes.digests.get(&digest).into_iter().flatten().copied();
+        let same = known.into_iter().find(|source| {
+            let source = self.sources.get(*source);
+            source.entry == entry && source.text == text
+        });
+        if let Some(same) = same {
+            return same;
+        }
+        let number = u32::try_from(indexes.first_codes.len()).expect("2^32 sources");
+        let first_code = indexes.codes;
+        let count = u32::try_from(tree.functions.len()).expect("2^32 functions");
+        indexes.codes = first_code.checked_add(count).expect("2^32 functions");
+        indexes.first_codes.push(first_code);
+        indexes.digests.entry(digest).or_default().push(number);
+        let source = Source::new(text, entry, tree, plan, first_code);
+        self.sources.put(number, source);
+        number
+    }
+
+    pub fn site_count(&self) -> usize {
+        self.indexes().sites as usize
+    }
+
+    /// Puts the code of a function, unless another thread made it meanwhile.
+    pub fn put_code(&self, id: u32, mut code: Code) {
+        let mut indexes = self.indexes();
+        assert!(id < indexes.codes, "a code has a source");
+        if self.codes.find(id).is_some() {
+            return;
+        }
+        let count = u32::try_from(code.sites.len()).expect("2^32 property sites");
+        code.first_site = indexes.sites;
+        indexes.sites = code
+            .first_site
+            .checked_add(count)
+            .expect("2^32 property sites");
+        self.codes.put(id, code);
+    }
+
+    #[inline]
+    pub fn code(&self, id: u32) -> &Code {
+        self.codes.get(id)
+    }
+
+    /// The code of a function, if it was called before.
+    #[inline]
+    pub fn made(&self, id: u32) -> Option<&Code> {
+        self.codes.find(id)
+    }
+}

@@ -1,0 +1,50 @@
+# Google Chrome for Testing 159.0.8154.112
+start: null,0,null,0,true,0,None,none,"" = true
+getRangeAt 0 threw IndexSizeError: Failed to execute 'getRangeAt' on 'Selection': 0 is not a valid index.
+collapse: "hello ",2,"hello ",2,true,1,Caret,none,""
+collapse bad threw IndexSizeError: Failed to execute 'collapse' on 'Selection': The offset 99 is larger than the node's length (6).
+collapse null: null,0,null,0,true,0,None,none,""
+setPosition: "hello ",0,"hello ",0,true,1,Caret,none,""
+collapse loose: "hello ",0,"hello ",0,true,1,Caret,none,""
+extend: "hello ",0,"bold",2,false,1,Range,forward,"hello bo"
+extend back: "hello ",0,"hello ",0,true,1,Caret,none,""
+extend same: "hello ",3,"hello ",1,false,1,Range,backward,"el"
+extend forward: "hello ",3,#q,1,false,1,Range,forward,"lo bold end\n\nsecond"
+extend bad threw IndexSizeError: Failed to execute 'extend' on 'Selection': The offset 77 is larger than the node's length (6).
+sbe: "bold",3,"hello ",1,false,1,Range,backward,"ello bol"
+sbe2: "hello ",1,"bold",3,false,1,Range,forward,"ello bol"
+sbe bad threw IndexSizeError: Failed to execute 'setBaseAndExtent' on 'Selection': The offset 99 is larger than the node's length (6).
+toStart: "hello ",1,"hello ",1,true,1,Caret,none,""
+all: #p,0,#p,3,false,1,Range,forward,"hello bold end"
+toEnd: #p,3,#p,3,true,1,Caret,none,""
+all text: "hello ",0,"hello ",0,true,1,Caret,none,""
+addRange when one: "hello ",0,"hello ",0,true,1,Caret,none,"" = false
+removeAll: null,0,null,0,true,0,None,none,""
+extend none threw InvalidStateError: Failed to execute 'extend' on 'Selection': This Selection object doesn't have any Ranges.
+toStart none threw InvalidStateError: Failed to execute 'collapseToStart' on 'Selection': there is no selection.
+toEnd none threw InvalidStateError: Failed to execute 'collapseToEnd' on 'Selection': there is no selection.
+addRange: #q,0,#q,1,false,1,Range,forward,"second" = true
+live: #q,0,"second",3,false,1,Range,forward,"sec"
+live back: "hello ",1,"hello ",1,true,1,Caret,none,"" = false,false
+getRangeAt: "hello ",1,"hello ",1,true,1,Caret,none,"" = true
+getRangeAt 1 threw IndexSizeError: Failed to execute 'getRangeAt' on 'Selection': 1 is not a valid index.
+remove other threw NotFoundError: Failed to execute 'removeRange' on 'Selection': Range not found.
+remove: null,0,null,0,true,0,None,none,""
+empty: null,0,null,0,true,0,None,none,""
+contains: "hello ",2,"second",1,false,1,Range,forward,"llo bold end\n\ns" = true,false,true,true,true,true,false,true,false
+delete: BODY,1,BODY,1,true,1,Caret,none,"" = <p id="p">he</p><p id="q">econd</p><input id="i" value="abc"
+removed node: BODY,1,BODY,1,true,1,Caret,none,""
+mutate: #p,2,#p,2,true,1,Caret,none,""
+range moved away: null,0,null,0,true,0,None,none,""
+new range out: null,0,null,0,true,0,None,none,""
+invisible: DIV,0,DIV,5,false,1,Range,forward,"a\nc\nd" = "abcd"
+composed: DIV,0,DIV,5,false,1,Range,forward,"a\nc\nd" = 1,[object StaticRange]
+events 1 false,false,false,#document,Event
+sync 0
+micro 0
+task 1
+same 0
+by range 1
+addRange,anchorNode,anchorOffset,baseNode,baseOffset,collapse,collapseToEnd,collapseToStart,constructor,containsNode,deleteFromDocument,direction,empty,extend,extentNode,extentOffset,focusNode,focusOffset,getComposedRanges,getRangeAt,isCollapsed,rangeCount,removeAllRanges,removeRange,selectAllChildren,setBaseAndExtent,setPosition,toString,type
+
+

@@ -1,9 +1,8 @@
 //! What BoringSSL's ssl/handshake.cc shares between handshake messages: SSL_HANDSHAKE, the state of one
 //! handshake in progress; the extensions block parser (RFC 8446 §4.2 Extensions); and the message type check.
 
-use rand_core::CryptoRng;
+use crate::base::rand_util::CryptoRng;
 
-use super::bytestring::Cbs;
 use super::client_hello::{ClientHello, Platform};
 use super::s3_both::SslMessage;
 use super::ssl_config::{SslConfig, SslContextConfig};
@@ -15,6 +14,7 @@ use super::tls_record::{
     SSL_AD_UNEXPECTED_MESSAGE, SSL_AD_UNSUPPORTED_EXTENSION, Ssl3State, SslError,
 };
 use super::tls13_enc::KeySchedule;
+use crypto::bytestring::Cbs;
 
 /// ssl_hs_wait_t: what the handshake waits on before its state machine runs again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

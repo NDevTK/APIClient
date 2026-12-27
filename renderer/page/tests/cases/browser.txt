@@ -1,0 +1,60 @@
+# Google Chrome for Testing 159.0.8154.112
+hints: [object NavigatorUAData]{"brands":[{"brand":"Chromium","version":"159"},{"brand":"Not/A)Brand","version":"8"}],"mobile":false,"platform":"Linux"}
+high: [object Object]{"architecture":"x86","bitness":"64","brands":[{"brand":"Chromium","version":"159"},{"brand":"Not/A)Brand","version":"8"}],"formFactors":["Desktop"],"fullVersionList":[{"brand":"Chromium","version":"159.0.8154.112"},{"brand":"Not/A)Brand","version":"8.0.0.0"}],"mobile":false,"model":"","platform":"Linux","platformVersion":"","uaFullVersion":"159.0.8154.112","wow64":false}
+high undefined threw TypeError Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': The provided value cannot be converted to a sequence.
+high "x" threw TypeError Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': The provided value cannot be converted to a sequence.
+high 5 threw TypeError Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': The provided value cannot be converted to a sequence.
+high []: [object Object]{"brands":[{"brand":"Chromium","version":"159"},{"brand":"Not/A)Brand","version":"8"}],"mobile":false,"platform":"Linux"}
+high ["x"]: [object Object]{"brands":[{"brand":"Chromium","version":"159"},{"brand":"Not/A)Brand","version":"8"}],"mobile":false,"platform":"Linux"}
+high [1,"model"]: [object Object]{"brands":[{"brand":"Chromium","version":"159"},{"brand":"Not/A)Brand","version":"8"}],"mobile":false,"model":"","platform":"Linux"}
+high {} threw TypeError Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': The object must have a callable @@iterator property.
+brands: [object Array][false,true,false]
+window: string opener=null,closed=false,status=,toolbar=[object BarProp],menubar=[object BarProp],statusbar=[object BarProp],locationbar=[object BarProp],personalbar=[object BarProp],scrollbars=[object BarProp],visualViewport=[object VisualViewport],external=[object External],crossOriginIsolated=false,originAgentCluster=true,isSecureContext=true,frameElement=null,offscreenBuffering=true
+length: number 1
+opener: [object Array][true,null,5,"{\"value\":5,\"writable\":true,\"enumerable\":true,\"configurable\":true}"]
+replaced: [object Array][3,"x"]
+document: string prerendering=false,wasDiscarded=false,webkitHidden=false,webkitVisibilityState=visible,domain=127.0.0.1
+domain threw SecurityError Failed to set the 'domain' property on 'Document': 'x.com' is not a suffix of '127.0.0.1'.
+domain threw SecurityError Failed to set the 'domain' property on 'Document': '' is an empty domain.
+domain: string 127.0.0.1127.0.0.1
+navigator: string doNotTrack=null,plugins=[object PluginArray],mimeTypes=[object MimeTypeArray],connection=[object NetworkInformation],storage=[object StorageManager],permissions=[object Permissions],userActivation=[object UserActivation],globalPrivacyControl=false,userAgentData=[object NavigatorUAData]
+screen: string availTop=0,availLeft=0,isExtended=false,orientation=[object ScreenOrientation],onchange=nulltype=landscape-primary,angle=0,onchange=null
+lock threw NotSupportedError screen.orientation.lock() is not available on this device.
+lock threw TypeError Failed to execute 'lock' on 'ScreenOrientation': The provided value 'x' is not a valid enum value of type OrientationLockType.
+unlock: undefined undefined
+performance: [object Array][{"type":0,"redirectCount":0},true,0,1,["totalJSHeapSize","usedJSHeapSize","jsHeapSizeLimit"],"undefined"]
+battery: string charging=true,chargingTime=0,level=1,onlevelchange=null
+battery: boolean true
+storage: boolean false
+storage: boolean false
+estimate: [object Array]["quota","usage","usageDetails"]
+activation: [object Array][false,false]
+viewport: string offsetLeft=0,offsetTop=0,pageLeft=50,pageTop=300,width=1265,height=705,scale=1,onresize=null,onscroll=null,onscrollend=null
+bars: [object Array][true,true,true,false]
+geolocation: [object Array]["geolocation","prompt",null]
+notifications: [object Array]["notifications","prompt",null]
+push threw NotSupportedError Failed to execute 'query' on 'Permissions': Push Permission without userVisibleOnly:true isn't supported yet.
+camera: [object Array]["video_capture","prompt",null]
+microphone: [object Array]["audio_capture","prompt",null]
+persistent-storage: [object Array]["durable_storage","prompt",null]
+ambient-light-sensor threw TypeError Failed to execute 'query' on 'Permissions': GenericSensorExtraClasses flag is not enabled.
+gyroscope: [object Array]["sensors","granted",null]
+nfc threw TypeError Failed to execute 'query' on 'Permissions': Web NFC is not enabled.
+clipboard-read: [object Array]["clipboard_read","prompt",null]
+clipboard-write: [object Array]["clipboard_write","granted",null]
+periodic-background-sync: [object Array]["periodic_background_sync","denied",null]
+storage-access: [object Array]["storage-access","granted",null]
+speaker-selection threw TypeError Failed to execute 'query' on 'Permissions': The Speaker Selection API is not enabled.
+x threw TypeError Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': The provided value 'x' is not a valid enum value of type PermissionName.
+query threw TypeError Failed to execute 'query' on 'Permissions': parameter 1 is not of type 'object'.
+query threw TypeError Failed to execute 'query' on 'Permissions': parameter 1 is not of type 'object'.
+query threw TypeError Failed to execute 'query' on 'Permissions': parameter 1 is not of type 'object'.
+query threw TypeError Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': Required member is undefined.
+query: [object Array]["video_capture","prompt"]
+query: [object Array]["notifications","prompt"]
+query threw Error mine
+query threw TypeError Failed to execute 'query' on 'Permissions': 1 argument required, but only 0 present.
+plugins: [object Array][5,"PDF Viewer|internal-pdf-viewer|Portable Document Format|2|application/pdf|text/pdf","Chrome PDF Viewer|internal-pdf-viewer|Portable Document Format|2|application/pdf|text/pdf","Chromium PDF Viewer|internal-pdf-viewer|Portable Document Format|2|application/pdf|text/pdf","Microsoft Edge PDF Viewer|internal-pdf-viewer|Portable Document Format|2|application/pdf|text/pdf","WebKit built-in PDF|internal-pdf-viewer|Portable Document Format|2|application/pdf|text/pdf","application/pdf|pdf|Portable Document Format|PDF Viewer","text/pdf|pdf|Portable Document Format|PDF Viewer"]
+same: [object Array][true,true,false,false,true,false,true,true]
+named: [object Array][null,true,null,true,true,true,true,true,"text/pdf","text/pdf"]
+names: [object Array][["0","1","2","3","4","PDF Viewer","Chrome PDF Viewer","Chromium PDF Viewer","Microsoft Edge PDF Viewer","WebKit built-in PDF"],["0","1","application/pdf","text/pdf"],["0","1","application/pdf","text/pdf"],["0","1","2","3","4"],false,false]

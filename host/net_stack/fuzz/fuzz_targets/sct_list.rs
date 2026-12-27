@@ -33,7 +33,7 @@ use apiclient_net_stack::components::certificate_transparency::ct_known_logs::ge
 use apiclient_net_stack::services::cert_verifier::cert_verifier_service_factory::{
     get_static_ct_log_list, update_ct_log_list,
 };
-use apiclient_net_stack::ssl::bytestring::Cbs;
+use crypto::bytestring::Cbs;
 
 use libfuzzer_sys::fuzz_target;
 

@@ -11,7 +11,7 @@ use apiclient_net_stack::pki::certificate_policies::{
     parse_certificate_policies_extension_oids, parse_inhibit_any_policy, parse_policy_constraints,
     parse_policy_mappings,
 };
-use apiclient_net_stack::ssl::bytestring::{
+use crypto::bytestring::{
     CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_INTEGER, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb,
 };
 

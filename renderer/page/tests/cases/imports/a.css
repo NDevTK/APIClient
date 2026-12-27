@@ -1,0 +1,1 @@
+@import "b.css?200"; @import url("c.css?300") print; @import "no.css" supports(foo: bar); @import "layer.css?50" layer(late); @import "deep/d.css?50"; @import "b.css?200"; p { margin-top: 5px } @import "late.css";

@@ -1,0 +1,71 @@
+# Google Chrome for Testing 159.0.8154.112
+[object FontFaceSet] true loaded 0 add,check,clear,constructor,delete,entries,forEach,has,keys,load,onloading,onloadingdone,onloadingerror,ready,size,status,values true
+ascentOverride,constructor,descentOverride,display,family,featureSettings,lineGapOverride,load,loaded,sizeAdjust,status,stretch,style,unicodeRange,variant,variationSettings,weight,width
+true
+check true
+check none true
+check bad threw SyntaxError: Failed to execute 'check' on 'FontFaceSet': Could not resolve 'x' as a font.
+check empty threw SyntaxError: Failed to execute 'check' on 'FontFaceSet': Could not resolve '' as a font.
+check sys true
+check inherit threw SyntaxError: Failed to execute 'check' on 'FontFaceSet': Could not resolve 'inherit' as a font.
+check text true
+load [0]
+load bad threw SyntaxError: Could not resolve 'nonsense' as a font.
+load none [0]
+"My Font"|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|unloaded [object FontFace] true
+x|italic|bold|50%|U+0-FF, U+400-4FF|normal|normal|normal|swap|90%|normal|normal|100%|unloaded
+no source threw TypeError: Failed to construct 'FontFace': 2 arguments required, but only 1 present.
+empty source x|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|error
+   SyntaxError: The source provided ('') could not be parsed as a value list. error
+bad source x|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|error
+   SyntaxError: The source provided ('foo') could not be parsed as a value list. error
+bad family ""|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|unloaded
+   waits unloaded
+family list "a, b"|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|unloaded
+   waits unloaded
+number family "5x"|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|unloaded
+   waits unloaded
+quoted "\"q r\""|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|unloaded
+   waits unloaded
+bad weight x|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|error
+   SyntaxError: Failed to set 'heavy' as a property value. error
+bad range x|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|error
+   SyntaxError: Failed to set 'zz' as a property value. error
+bad display x|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|error
+   SyntaxError: Failed to set 'zz' as a property value. error
+bad style x|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|error
+   SyntaxError: Failed to set 'zz' as a property value. error
+weights x|normal|100 900|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|unloaded
+   waits unloaded
+buffer x|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|error
+   SyntaxError: Invalid font data in ArrayBuffer. error
+bytes x|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|error
+   SyntaxError: Invalid font data in ArrayBuffer. error
+number x|normal|normal|normal|U+0-10FFFF|normal|normal|normal|auto|normal|normal|normal|100%|error
+   SyntaxError: The source provided ('5') could not be parsed as a value list. error
+0
+true 1 true false
+1 false true 0
+2 true 2 2
+each true true
+each true true
+loading loading loading true
+event loading FontFaceSetLoadEvent 0 loading
+a threw NetworkError: A network error occurred.
+error loading
+event loadingdone FontFaceSetLoadEvent 0 loaded
+event loadingerror FontFaceSetLoadEvent 1 loaded
+loaded true
+b threw NetworkError: A network error occurred.
+error
+event loading FontFaceSetLoadEvent 0 loading
+event loadingdone FontFaceSetLoadEvent 0 loaded
+event loadingerror FontFaceSetLoadEvent 1 loaded
+0
+set SyntaxError Failed to set the 'weight' property on 'FontFace': Failed to set 'zz' as a property value.
+700
+""
+load of set threw NetworkError: A network error occurred.
+load wrong text 0
+TypeError Failed to execute 'add' on 'FontFaceSet': parameter 1 is not of type 'FontFace'.
+TypeError Failed to construct 'FontFaceSet': Illegal constructor

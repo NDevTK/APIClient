@@ -1,0 +1,29 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>addEventListener("error", function (event) { if (event.target === window) { print("reported", event.message); } }); function said(script, name) { script.onload = function () { print("load of", name); }; script.onerror = function () { print("error of", name); }; }
+document.addEventListener("DOMContentLoaded", function () { print("DOMContentLoaded"); }); addEventListener("load", function () { print("load"); });</script>
+<script type="module" id="inline">import { a } from "./modules/a.js"; import { count } from "./modules/b.js"; print("inline", a, typeof count, document.currentScript, this, import.meta.url.split("/").pop()); count(); var own = 1;</script>
+<script type="module" src="modules/a.js?20" onload="print('load of a.js')"></script>
+<script type="module" src="modules/a.js" onload="print('load of the same')"></script>
+<script type="module" src="modules/missing.js" onload="print('never')" onerror="print('error of missing.js')"></script>
+<script type="module" src="modules/lacks.js" onload="print('load of lacks.js')"></script>
+<script type="module" src="modules/bare.js" onload="print('load of bare.js')" onerror="print('error of bare.js')"></script>
+<script type="module" src="modules/leads.js" onload="print('load of leads.js')"></script>
+<script type="module" src="modules/throws.js" onload="print('load of throws.js')"></script>
+<script type="module" src="data.json" onload="print('never')" onerror="print('error of what is no script')"></script>
+<script type="module">let twice; let twice;</script>
+<script type="module" onload="print('load of an inline one')">print("the last", typeof own, typeof window.own);</script>
+<script nomodule>print("never");</script>
+<script defer src="modules/classic.js?0"></script>
+<script>print("the parser goes on", document.currentScript !== null);</script>
+<script>
+function told(what, of) { return of.then(function (gives) { print(what, "gives", Object.prototype.toString.call(gives), Object.keys(gives), typeof gives.default); }, function (error) { print(what, "throws", error.name, error.message.replace(/http:\/\/127\.0\.0\.1(:\d+)?/g, "O")); }); }
+addEventListener("load", function () { setTimeout(function () {
+  told("late.js", import("./modules/late.js")).then(function () { return told("again", import("./modules/late.js")); }).then(function () { return told("from a script beside it", beside); })
+    .then(function () { return told("none", import("./modules/none2.js")); }).then(function () { return told("a bare name", import("bare")); }).then(function () { return told("no address", import("http://[")); })
+    .then(function () { return told("what does not link", import("./modules/lacks.js")); }).then(function () { return told("what throws", import("./modules/throws.js")); }).then(function () { return told("what is wrong", import("./modules/wrong.js")); })
+    .then(function () { return told("JSON", import("./data.json", { with: { type: "json" } })); }).then(function () { return told("JSON as a script", import("./data.json")); }).then(function () { return told("another type", import("./data.json", { with: { type: "text" } })); }).then(function () { return told("another key", import("./data.json", { with: { kind: "json" } })); })
+    .then(function () { var script = document.createElement("script"); script.type = "module"; script.src = "modules/late.js?1"; said(script, "an inserted one"); document.head.append(script); script = document.createElement("script"); script.type = "module"; script.async = false; script.text = "print('inserted text', document.currentScript)"; said(script, "inserted text"); document.head.append(script); print("inserted"); });
+  Promise.resolve().then(function () { print("a job"); });
+}, 0); });
+</script>

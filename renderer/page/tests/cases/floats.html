@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}.g{width:200px;position:relative}.l{float:left}.r{float:right}i,b{font:inherit}.b{overflow:hidden}p{margin:0}</style><body><div id=r></div>
+<script>/*print*/
+const num = (n) => +n.toFixed(3);
+const all = (e, b, out) => {
+  for (const k of e.childNodes) {
+    if (k.nodeType === 3) {
+      if (!k.data.trim()) continue;
+      const range = document.createRange(); range.selectNodeContents(k);
+      out.push("'" + [...range.getClientRects()].map((q) => [q.x - b.x, q.y - b.y, q.width].map(num).join(",")).join(" ") + "'");
+    } else { const q = k.getBoundingClientRect(); out.push(k.localName + " " + [q.x - b.x, q.y - b.y, q.width, q.height].map(num).join(",")); all(k, b, out); }
+  }
+  return out;
+};
+const t = (css, kids) => {
+  const d = document.createElement("div"); d.className = "g"; d.style.cssText = css; d.innerHTML = kids; r.append(d);
+  const b = d.getBoundingClientRect(); print(css, "|", kids, "=>", num(b.width), num(b.height), "|", all(d, b, []).join("; "), "|", d.scrollWidth, d.scrollHeight); d.remove();
+};
+const f = (side, w, h, css = "") => `<b class="${side}" style="width:${w}px;height:${h}px;${css}"></b>`;
+const L = (w, h, css) => f("l", w, h, css), R = (w, h, css) => f("r", w, h, css);
+const words = (n, w = 3) => Array(n).fill("x".repeat(w)).join(" ");
+// Beside each other and down.
+t("", L(50, 20) + L(60, 30) + L(50, 10) + L(60, 10)); t("", L(50, 20) + R(60, 30) + L(100, 10) + R(30, 10)); t("", R(50, 20) + R(60, 30) + R(50, 10) + R(100, 5)); t("", L(250, 10) + L(10, 10)); t("", L(50, 20) + R(250, 10) + L(10, 5)); t("", L(100, 20) + L(100, 10) + L(10, 10)); t("", L(50, 0) + L(60, 10) + R(20, 20)); t("", L(50, 20, "margin:5px 10px 3px 2px") + L(50, 20, "margin-top:-10px") + L(50, 20, "margin-left:-20px")); t("padding:5px 7px;border:2px solid", L(50, 20) + R(50, 20));
+t("", L(50, 20) + L(60, 30, "clear:left") + R(50, 10) + R(20, 10, "clear:both")); t("", L(50, 20) + R(60, 30, "clear:left") + L(10, 10)); t("display:flow-root", L(50, 20)); t("overflow:hidden", "<p>x</p>" + L(50, 20)); t("overflow:auto;height:15px", L(50, 20) + R(30, 40)); t("float:left;width:auto", L(50, 20) + R(30, 10) + "<p>xx</p>"); t("float:left;width:auto", L(50, 20) + "<p style='clear:left'>xxxxxxx</p>" + R(30, 10)); t("float:left;width:min-content", L(50, 20) + "xx xxx" + R(30, 10));
+// Lines.
+t("", L(50, 25) + words(14)); t("", R(50, 25) + words(14)); t("", L(50, 15) + R(40, 25) + words(14)); t("", words(2) + L(50, 15) + " " + words(12)); t("", words(4) + L(50, 15) + " " + words(12)); t("", words(2) + " " + R(50, 15) + words(12)); t("", words(5) + " " + R(50, 15) + words(3)); t("", words(2) + R(50, 15) + words(3) + L(20, 15) + words(8)); t("", L(180, 15) + words(3)); t("", L(180, 15) + words(1, 25) + " x"); t("", L(150, 15) + L(40, 25) + words(3)); t("line-height:20px", L(50, 25) + words(9)); t("", L(50, 25) + "<span style='font-size:30px'>xx</span> " + words(9)); t("text-align:center", L(50, 15) + R(30, 15) + words(6)); t("text-align:right", L(50, 15) + words(6)); t("text-indent:20px", L(50, 15) + words(6)); t("direction:rtl", L(50, 15) + words(1)); t("", L(50, 15) + "xxx<br>xxx<br>xxx"); t("", L(50, 15) + "xxx<br style='clear:left'>xxx"); t("white-space:nowrap", L(50, 15) + words(6)); t("", "<span style='padding:0 5px'>" + words(2) + L(30, 15) + " " + words(5) + "</span>"); t("", L(50, 15) + "<i style='display:inline-block;width:160px;height:5px'></i> x"); t("", words(3) + " " + L(50, 15, "clear:left") + L(50, 15, "clear:left") + words(9)); t("", L(50, 35) + "xx " + L(20, 15) + "xx " + R(130, 10) + words(8));
+// Blocks beside floats.
+t("", L(50, 35) + `<p>${words(6)}</p><p>${words(6)}</p>`); t("", L(50, 25) + `<p style="margin-top:10px">${words(3)}</p>` + `<p style="margin:5px 20px">${words(6)}</p>`); t("", `<p>x</p>` + L(50, 25, "margin-top:5px") + `<p style="margin-top:20px">${words(3)}</p>`); t("", `<p style="margin-bottom:10px">x</p>` + L(50, 25) + `<p style="margin-top:20px">${words(6)}</p>`); t("", `<div>${L(50, 30)}<p>${words(2)}</p></div><p>${words(6)}</p>`); t("", `<div style="padding-left:10px;border:1px solid">${L(50, 30)}</div><p style="margin-left:20px">${words(6)}</p>`); t("", `<div style="margin-top:7px">${L(50, 10)}<p style="margin-top:20px">x</p></div>`); t("", L(50, 30) + `<div style="width:60px;padding:3px">${words(3)}</div>`); t("", `<div style="height:5px">${L(50, 30)}</div>` + `<div><div><p>${words(9)}</p></div></div>`); t("", L(50, 30) + `<p style="margin-top:-10px">${words(3)}</p>` + R(30, 10));
+for (const css of ["", "margin-left:20px", "margin-left:70px", "margin-right:30px", "width:100px", "width:180px", "width:50%", "padding:5px;border:1px solid", "margin:0 auto;width:100px", "display:flex", "min-width:160px"]) t("", L(50, 25) + `<div class="b" style="${css}">${words(9)}</div>` + "<p>x</p>");
+t("", L(50, 15) + R(50, 30) + `<div class="b">${words(9)}</div>`); t("", L(50, 15) + L(120, 10) + `<div class="b" style="width:60px">${words(3)}</div>`); t("", L(50, 15) + `<div class="b" style="margin-top:10px">${words(9)}</div>`); t("", "<p style='margin-bottom:5px'>x</p>" + L(50, 15) + `<div class="b" style="margin-top:10px">${words(9)}</div>`); t("", R(150, 15) + `<div class="b" style="width:100px;margin-top:3px">x</div>`);
+// Clearance.
+for (const css of ["clear:left", "clear:right", "clear:both", "clear:both;margin-top:10px", "clear:both;margin-top:40px", "clear:both;margin-top:-10px", "clear:both;height:0", "clear:both;height:0;margin:5px"]) t("", L(50, 25) + R(50, 15) + `<div style="${css}">x</div><p>x</p>`);
+t("", "<p style='margin-bottom:12px'>x</p>" + L(50, 25) + "<p style='clear:left;margin-top:20px'>x</p>"); t("", `<div style="margin-bottom:9px">${L(50, 25)}<div style="clear:both"></div></div><p>x</p>`); t("", `<div style="margin-top:9px">${L(50, 25)}<div style="clear:both;margin-top:30px">x</div></div>`); t("", L(50, 25) + `<div><div style="clear:left;margin-top:5px">x</div></div>`); t("", L(50, 25) + `<div style="margin-top:3px"><p style="margin-top:8px">${words(9)}</p></div>`); t("", L(50, 25) + `<div class="b" style="clear:both">x</div>`);
+// What a page has.
+t("width:300px", `<div class="l" style="width:33.33%">${words(3)}</div><div class="l" style="width:33.33%">${words(9)}</div><div class="l" style="width:33.33%">x</div><div style="clear:both"></div>`); t("", `<ul style="margin:0;padding:0;overflow:hidden">${Array(5).fill('<li class="l" style="list-style:none;padding:0 5px">xxx</li>').join("")}</ul><p>x</p>`); t("position:relative", L(50, 20) + '<i style="position:absolute">x</i><p>x<i style="position:absolute">x</i></p>'); t("", '<b class="l">xx<i class="r">x</i></b>' + words(2)); t("", '<b class="l" style="position:relative;top:5px;left:3px">xx</b>' + words(2)); t("", L(50, 20) + '<img class="l" width=20 height=10>' + words(2)); t("", L(50, 20) + '<img style="display:block" width=160 height=10>x');
+// Margins that are negative, as in a page of three columns, and floats within what follows.
+t("", `<div class="l" style="width:100%"><div style="margin:0 60px 0 40px">${words(6)}</div></div>` + L(40, 30, "margin-left:-100%") + L(60, 20, "margin-left:-60px")); t("", L(50, 20, "margin-right:-20px") + words(3)); t("", R(50, 20, "margin:-4px -10px 2px 5px") + words(8)); t("", R(0, 9, "margin-left:-5px") + "x");
+// Among the words of a line: the spaces at its end take no room, and a line that goes down keeps the floats at its beginning.
+t("", words(4, 3) + " " + L(50, 15) + words(3)); t("", words(3, 4) + " " + L(50, 15) + words(3)); t("", "xx<i>x</i>" + L(170, 15) + "xxxxx xx"); t("", L(20, 15) + R(170, 25) + "<i style='display:inline-block;width:30px;height:20px'></i>x"); t("", words(2) + " <i style='padding:0 4px'>" + words(4) + L(30, 12) + "</i> " + words(4)); t("", "xxx xxx xxxxx<i>xxxx" + L(30, 25) + "</i>xxx " + words(5)); t("", `<i>x${L(30, 25)}<b>xxx</b></i>` + words(6));
+// A block in an inline box.
+t("", L(50, 35) + `<i>${words(2)}<div style="margin:5px 3px">${words(5)}</div>${words(4)}</i>x`); t("", L(50, 35) + `<i><div class="b">${words(5)}</div></i>x`); t("", `<i>x<div>${L(50, 35)}${words(5)}</div>xx</i>`); t("", L(50, 15) + `<i><div style="clear:left;margin:4px">x</div></i>x`);
+// `br`, and what is moved within a line.
+for (const side of ["left", "right", "all", "both", ""]) t("", L(50, 25) + R(30, 35) + `x<br clear="${side}">xx`);
+t("", `x<i style="position:relative;top:-4px;left:2px">xx<b style="position:relative;left:3px">x</b><i style="display:inline-block;width:9px;height:12px;position:relative;top:1px"></i></i>x`); t("text-indent:15px", `<p>${words(5)}</p>xx<p>x</p>`);
+t("", L(180, 20, "margin-right:20px") + L(28, 13) + '<div class="b" style="margin-right:-3px">xx</div>'); t("", L(200, 20) + L(28, 13) + '<div class="b">xx</div>'); t("", L(200, 20) + '<div class="b" style="width:0">xx</div>');
+</script>

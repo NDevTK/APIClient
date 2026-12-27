@@ -1,0 +1,39 @@
+<style>body{font:10px/1 Ahem;margin:8px}
+.p{position:relative;width:300px;height:50px;padding:7px;border:3px solid;margin-bottom:5px}.a{position:absolute;width:20px;height:10px}
+.s{width:200px;height:100px;overflow:scroll;margin-bottom:5px}.w{width:600px}.k{position:sticky}
+</style><body>
+<script>/*print*/
+const add = (name, html) => { const e = document.createElement("div"); e.className = name; e.innerHTML = html; document.body.append(e); return e; };
+const insets = c => [c.top, c.right, c.bottom, c.left].join(" ");
+for (const position of ["absolute", "fixed"]) for (const style of ["left:5px", "right:5px", "left:5px;right:7px", "left:5px;right:7px;width:40px", "left:5px;right:7px;width:40px;margin:auto", "", "margin:3px", "margin:auto",
+  "left:10%;top:20%;width:20px;height:9px", "inset:0;margin:auto", "inset:0;margin-left:auto", "inset:0;margin-right:auto", "right:5px;height:5px;margin:2px", "bottom:5px;height:5px;margin:2px",
+  "inset:0;width:400px;height:80px;margin:auto", "direction:rtl;left:0;right:0", "left:4px;margin:auto", "left:calc(10% + 1px);width:9px", "width:auto;left:5px", "display:inline;width:50%"]) {
+  const p = add("p", `<div class=a style="position:${position};${style}">x</div>`), e = p.firstChild, c = getComputedStyle(e);
+  print(position, style, "|", insets(c), "|", c.margin, "|", c.width, c.height, "|", e.offsetLeft, e.offsetTop, e.offsetParent === p);
+  if (position === "fixed") p.remove();
+}
+const mixed = add("p", 'x <span style="position:absolute">s</span><b style="position:sticky;display:inline-block;top:3px;left:10%">k</b><div style="position:sticky;top:3px;left:10%">k</div>');
+print([...mixed.children].map(e => insets(getComputedStyle(e))).join(" | "));
+mixed.innerHTML = '<div style="position:static"><i style="position:absolute;top:1px">x</i><i style="position:fixed;top:1px">x</i></div>';
+print([...mixed.querySelectorAll("i")].map(e => [e.offsetParent === mixed, e.offsetLeft, e.offsetTop].join()).join(" | "));
+document.body.append(add("s", "")); document.body.lastChild.remove();
+const tail = '<div style="height:300px;width:600px"></div>', head = '<div style="height:20px"></div>';
+const at = e => { const r = e.getBoundingClientRect(), o = e.closest(".s").getBoundingClientRect(); return [r.x - o.x, r.y - o.y, r.width, r.height].join(); };
+const moves = [[0, 0], [0, 10], [0, 40], [0, 60], [0, 150], [0, 400], [50, 30], [500, 0]];
+const sticks = (name, outer, html) => { const e = add("s", html); e.style = outer; print(name, outer, ":", moves.map(([x, y]) => { e.scrollTo(x, y); return [...e.querySelectorAll(".k")].map(at).join("+"); }).join(" ")); e.remove(); };
+for (const outer of ["", "padding:9px;border:2px solid"]) for (const style of ["top:0", "top:5px", "top:10%", "bottom:0", "bottom:5px", "left:0", "left:5px;right:5px;width:30px", "right:0;width:30px", "top:5px;bottom:5px;height:200px", "top:3px;margin:7px", "bottom:3px;margin:7px"])
+  sticks(style, outer, `<div class=w>${head}<div class=k style="${style}">k</div>${tail}</div>`);
+for (const outer of ["", "overflow:hidden", "overflow:auto"]) {
+  sticks("short", outer, `<div class=w style="height:80px">${head}<div class=k style="top:3px">k</div></div>${tail}`);
+  sticks("margins", outer, `<div class=w style="height:80px;padding:5px">${head}<div class=k style="top:3px;margin:6px">k</div></div>${tail}`);
+  sticks("nested", outer, `<div class=w>${head}<div class=k style="top:3px">k<div class=k style="top:20px">x</div><p style="margin:30px"></p></div>${tail}</div>`);
+  sticks("absolute", outer, `<div class=w style="position:relative">${head}<div style="position:absolute;top:100px">a<br><div class=k style="top:3px">b</div>c</div>${tail}</div>`);
+  sticks("line", outer, `<div class=w>${head}<div class=k style="top:3px;display:inline-block">k</div>${tail}</div>`);
+  sticks("alone", outer, `${head}<div class=k style="top:3px">k</div>${tail}`);
+  sticks("alone, below", outer + ";padding:6px", `${head}<div class=k style="bottom:3px;margin:4px">k</div>${tail}`);
+  sticks("item", outer + ";padding:6px;display:flex;flex-direction:column", `<div style="height:20px;flex:none"></div><div class=k style="top:3px;margin:4px">k</div><div style="height:300px;flex:none"></div>`);
+}
+document.querySelectorAll(".p").forEach(e => e.remove());
+const own = add("", '<div style="height:50px"></div><div id=k class=k style="top:4px;width:40px">k</div><div id=f style="position:fixed;top:9px;width:30px">f</div><div style="height:3000px"></div>');
+for (const to of [0, 30, 100, 1e4]) { scrollTo(0, to); print(scrollY, ...["k", "f"].map(id => { const e = document.getElementById(id), r = e.getBoundingClientRect(); return [r.x, r.y, e.offsetTop, e.offsetLeft].join(); })); }
+</script>

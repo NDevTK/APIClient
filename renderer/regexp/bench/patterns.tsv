@@ -1,0 +1,13 @@
+word	\w+	
+number	-?\d+(?:\.\d+)?	
+literal	margin	
+alternatives	(?:click|focus|blur|keydown|margin)	
+insensitive	margin	i
+tag	<(\w+)((?:\s+[\w-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^>\s]+))?)*)\s*(\/?)>	
+trim	^\s+|\s+$	m
+string	"(?:[^"\\]|\\.)*"	
+url	(?:([^:\/?#]+):)?(?:\/\/([^\/?#]*))([^?#\s]*)	
+camel	-([a-z])	
+lazy	\/\*.*?\*\/	s
+letters	\p{L}+	u
+none	zebra$	

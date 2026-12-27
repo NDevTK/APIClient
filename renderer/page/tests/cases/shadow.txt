@@ -1,0 +1,55 @@
+# Google Chrome for Testing 159.0.8154.112
+1 light <template shadowrootmode="open" shadowrootserializable=""><style>p { color: red }</style><p><slot>none</slot></p></template>light
+a threw NotSupportedError: Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow
+svg threw NotSupportedError: Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow
+no threw TypeError: Failed to execute 'attachShadow' on 'Element': 1 argument required, but only 0 present.
+empty threw TypeError: Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': Required member is undefined.
+bad threw TypeError: Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': The provided value 'x' is not a valid enum value of type ShadowRootMode.
+twice threw NotSupportedError: Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.
+disabled threw NotSupportedError: Failed to execute 'attachShadow' on 'Element': attachShadow() is disabled by disabledFeatures static field.
+props: closed,true,manual,true,true,div,,#document-fragment,11,true,,[object ShadowRoot],,false,true
+names: article,aside,blockquote,body,div,footer,h1,header,main,nav,p,section,span,x-y
+assigned: B #text,I I [object HTMLSlotElement]truenull
+change one B truefalsefalse; change  #text,I truefalsefalse
+B,U
+slot change one B,U truefalsefalse
+rename change two  truefalsefalse 
+append change  #text,I,HR truefalsefalse
+remove change  #text,I truefalsefalse
+second change  #text,I truefalsefalse; change   truefalsefalse |#text,I
+
+gone change  #text,I truefalsefalse #text,I
+none change   truefalsefalse |#text,EM
+fallback change   truefalsefalse
+lone: 
+manual: I,#text,Btrue
+x
+I,#text|B
+x,y
+
+bada threw TypeError: Failed to execute 'assign' on 'HTMLSlotElement': The provided value is not of type '(Element or Text)'.
+y,x
+Wc1BBDIVBODYHTML#documentWtrue Bc1BBDIVBODYHTML#documentWtrue hc1BBDIVBODYHTML#documentWtrue rc1BBSLOTP#document-fragmentDIVBODYHTML#documentWfalse pc1BBSLOTP#document-fragmentDIVBODYHTML#documentWfalse sc1BBSLOTP#document-fragmentDIVBODYHTML#documentWfalse bc2BBDIVBODYHTML#documentWtrue b2BBDIVBODYHTML#documentWtrue s3BBSLOTP#document-fragmentDIVBODYHTML#documentWfalse p3BBSLOTP#document-fragmentDIVBODYHTML#documentWfalse r3BBSLOTP#document-fragmentDIVBODYHTML#documentWfalse h3BBDIVBODYHTML#documentWtrue B3BBDIVBODYHTML#documentWtrue W3BBDIVBODYHTML#documentWtrue
+Wc1DIVDIVBODYHTML#documentWtrue Bc1DIVDIVBODYHTML#documentWtrue hc2DIVDIVBODYHTML#documentWtrue rc1PP#document-fragmentDIVBODYHTML#documentWfalse pc2PP#document-fragmentDIVBODYHTML#documentWfalse p2PP#document-fragmentDIVBODYHTML#documentWfalse r3PP#document-fragmentDIVBODYHTML#documentWfalse h2DIVDIVBODYHTML#documentWtrue B3DIVDIVBODYHTML#documentWtrue W3DIVDIVBODYHTML#documentWtrue
+rc1PP#document-fragmentfalse pc2PP#document-fragmentfalse p2PP#document-fragmentfalse r3PP#document-fragmentfalse
+[object HTMLDivElement]0
+nulltrue
+pPSLOT
+pPBODY hDIVBODY BDIVBODY
+pBSLOT hBDIV BBDIV
+[object HTMLParagraphElement]
+<p>alight</p><template shadowrootmode="closed">k</template><section></section> <b>s</b>,true,true,true,manualnull
+<p>alight</p><template shadowrootmode="closed">k</template><section></section>
+<p><template shadowrootmode="open" shadowrootdelegatesfocus="" shadowrootserializable="" shadowrootslotassignment="manual" shadowrootclonable=""><b>s</b></template>alight</p><template shadowrootmode="closed">k</template><section></section>
+<p><template shadowrootmode="open" shadowrootdelegatesfocus="" shadowrootserializable="" shadowrootslotassignment="manual" shadowrootclonable=""><b>s</b></template>alight</p><template shadowrootmode="closed">k</template><section></section>
+<b>s</b>
+clone <b>s</b>alight
+shallow <b>s</b>
+again: truetruetrue
+again2 threw NotSupportedError: Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.
+null<p><template shadowrootmode="open">x</template></p>
+xabout:blank
+tmpl: <template shadowrootmode="open"></template>openfalse
+frag: <i id="q">1</i>
+frag2: <i id="q">1</i>#document-fragmentDIVfalse1truetrue
+clone root threw NotSupportedError: Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable.

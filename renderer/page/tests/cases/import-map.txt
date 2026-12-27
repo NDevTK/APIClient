@@ -1,0 +1,57 @@
+# Google Chrome for Testing 159.0.8154.112
+a name before throws TypeError Failed to resolve module specifier 'name'
+reported Uncaught SyntaxError: Failed to parse import map: invalid JSON
+reported Uncaught TypeError: Failed to parse import map: not an object
+reported Uncaught TypeError: Failed to parse import map: not an object
+reported Uncaught TypeError: Failed to parse import map: "imports" top-level key must be a JSON object.
+reported Uncaught TypeError: Failed to parse import map: "scopes" top-level key must be a JSON object.
+reported Uncaught TypeError: Failed to parse import map: "integrity" top-level key must be a JSON object.
+reported Uncaught TypeError: Failed to parse import map: the value of the scope with prefix "a" must be a JSON object.
+a map from outside
+before gives name.js?0&before
+c.js ReferenceError
+b.js
+a.js b object null undefined modules/a.js
+counted 1
+static name.js?0&name name.js?0&mapped a
+url,resolve true true true resolve 1 false
+resolves O/a%20b
+resolves O/modules/name.js?0&name
+resolves O/modules/x
+throws TypeError: Failed to resolve module specifier null: Import Map: "null" matches with "null" but is blocked by a null value
+throws TypeError: Failed to resolve module specifier b: Relative references must start with either "/", "./", or "../".
+throws TypeError: Failed to resolve module specifier https://[: Relative references must start with either "/", "./", or "../".
+resolves O/
+resolves data:x
+resolves O/modules/name.js?0&other
+throws 7
+throws TypeError: Failed to resolve module specifier undefined: Relative references must start with either "/", "./", or "../".
+reported Uncaught TypeError: Failed to resolve module specifier "null". Import Map: "null" matches with "null" but is blocked by a null value
+reported Uncaught TypeError: Failed to resolve module specifier "number". Import Map: "number" matches with "number" but is blocked by a null value
+reported Uncaught TypeError: Failed to resolve module specifier "bad". Import Map: "bad" matches with "bad" but is blocked by a null value
+reported Uncaught TypeError: Failed to resolve module specifier "slash/x". Import Map: "slash/x" matches with "slash/" but is blocked by a null value
+reported Uncaught TypeError: Failed to resolve module specifier "dir/../x.js". Import Map: "dir/../x.js" matches with "dir/" but is blocked due to backtracking
+reported Uncaught TypeError: Failed to resolve module specifier "data/x". Import Map: "data/x" matches with "data/" but is blocked due to relative URL parse failure
+reported Uncaught TypeError: Failed to resolve module specifier "unknown". Relative references must start with either "/", "./", or "../".
+reported Uncaught TypeError: Failed to resolve module specifier "partly". Relative references must start with either "/", "./", or "../".
+true,true,true,true,false,false,false
+name gives name.js?0&name
+other gives name.js?0&other
+new gives name.js?0&new
+null throws TypeError Failed to resolve module specifier 'null'
+dir/name.js?0&dir gives name.js?0&dir
+dir/scope/uses.js gives name.js?0&scoped and name.js?0&other-scoped
+dir/scope/uses.js?0&exact gives name.js?0&exact and name.js?0&other-scoped
+./modules/name.js?0&before gives name.js?0&before
+./modules/other.js gives name.js?0&mapped
+ throws TypeError Failed to resolve module specifier ''
+./modules/name.js?0&guarded throws TypeError Failed to fetch dynamically imported module: O/modules/name.js?0&guarded
+late throws TypeError Failed to resolve module specifier 'late'
+later/x throws TypeError Failed to resolve module specifier 'later/x'
+inserted null
+late throws TypeError Failed to resolve module specifier 'late'
+newer gives name.js?0&newer
+z gives name.js?0&z-scoped
+again gives name.js?0&scoped and name.js?0&other-scoped
+above what was resolved throws TypeError Failed to fetch dynamically imported module: O/modules/uses.js?0&3
+beside what was resolved gives name.js?0&4

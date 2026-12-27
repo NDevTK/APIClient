@@ -1,0 +1,52 @@
+# Google Chrome for Testing 159.0.8154.112
+lines 1 2 "ab  cd efgh\n ij " 0
+lines 8 2 "ab  cd efgh\n ij " 0, 18 "ab  cd efgh\n ij " 1, 28 "ab  cd efgh\n ij " 2, 38 "ab  cd efgh\n ij " 4, 48 "ab  cd efgh\n ij " 5, 58 "ab  cd efgh\n ij " 6, 68 "ab  cd efgh\n ij " 7, 78 "ab  cd efgh\n ij " 8, 88 "ab  cd efgh\n ij " 9, 98 "ab  cd efgh\n ij " 10, 108 "ab  cd efgh\n ij " 11
+lines 15 2 "ab  cd efgh\n ij " 0, 18 "ab  cd efgh\n ij " 1, 28 "ab  cd efgh\n ij " 2, 38 "ab  cd efgh\n ij " 4, 48 "ab  cd efgh\n ij " 5, 58 "ab  cd efgh\n ij " 6, 68 "ab  cd efgh\n ij " 7, 78 "ab  cd efgh\n ij " 8, 88 "ab  cd efgh\n ij " 9, 98 "ab  cd efgh\n ij " 10, 108 "ab  cd efgh\n ij " 11
+lines 22 2 "ab  cd efgh\n ij " 0, 18 "ab  cd efgh\n ij " 1, 28 "ab  cd efgh\n ij " 2, 38 "ab  cd efgh\n ij " 4, 48 "ab  cd efgh\n ij " 5, 58 "ab  cd efgh\n ij " 6, 68 "ab  cd efgh\n ij " 7, 78 "ab  cd efgh\n ij " 8, 88 "ab  cd efgh\n ij " 9, 98 "ab  cd efgh\n ij " 10, 108 "ab  cd efgh\n ij " 11
+lines 29 2 "ab  cd efgh\n ij " 13, 18 "ab  cd efgh\n ij " 14, 28 "ab  cd efgh\n ij " 15, 38 "ab  cd efgh\n ij " 16, 42 "kl mn" 0, 48 "kl mn" 1, 58 "kl mn" 2, 68 "kl mn" 3, 78 "kl mn" 4, 88 "kl mn" 5
+lines 36 2 "ab  cd efgh\n ij " 13, 18 "ab  cd efgh\n ij " 14, 28 "ab  cd efgh\n ij " 15, 38 "ab  cd efgh\n ij " 16, 42 "kl mn" 0, 48 "kl mn" 1, 58 "kl mn" 2, 68 "kl mn" 3, 78 "kl mn" 4, 88 "kl mn" 5
+lines 43 2 "ab  cd efgh\n ij " 13, 18 "ab  cd efgh\n ij " 14, 28 "ab  cd efgh\n ij " 15, 38 "ab  cd efgh\n ij " 16, 42 "kl mn" 0, 48 "kl mn" 1, 58 "kl mn" 2, 68 "kl mn" 3, 78 "kl mn" 4, 88 "kl mn" 5
+lines 50 2 " op" 1, 18 " op" 2, 28 " op" 3
+lines 57 2 " op" 1, 18 " op" 2, 28 " op" 3
+lines 64 2 " op" 1, 18 " op" 2, 28 " op" 3
+lines 71 2 "qr " 0, 18 "qr " 1, 28 "qr " 2, 38 "qr " 3, 42 "st" 0, 48 "st" 1, 58 "st" 2
+lines 78 2 "qr " 0, 18 "qr " 1, 28 "qr " 2, 38 "qr " 3, 42 "st" 0, 48 "st" 1, 58 "st" 2
+lines 85 2 "st" 2
+kept 1 2 "a b\n c  d\n" 0, 6 "a b\n c  d\n" 1, 16 "a b\n c  d\n" 2, 26 "a b\n c  d\n" 3
+kept 8 2 "a b\n c  d\n" 0, 6 "a b\n c  d\n" 1, 16 "a b\n c  d\n" 2, 26 "a b\n c  d\n" 3
+kept 15 2 "a b\n c  d\n" 0, 6 "a b\n c  d\n" 1, 16 "a b\n c  d\n" 2, 26 "a b\n c  d\n" 3
+kept 22 2 "a b\n c  d\n" 4, 6 "a b\n c  d\n" 5, 16 "a b\n c  d\n" 6, 26 "a b\n c  d\n" 7, 36 "a b\n c  d\n" 8, 46 "a b\n c  d\n" 9
+kept 29 2 "a b\n c  d\n" 4, 6 "a b\n c  d\n" 5, 16 "a b\n c  d\n" 6, 26 "a b\n c  d\n" 7, 36 "a b\n c  d\n" 8, 46 "a b\n c  d\n" 9
+kept 36 2 "a b\n c  d\n" 4, 6 "a b\n c  d\n" 5, 16 "a b\n c  d\n" 6, 26 "a b\n c  d\n" 7, 36 "a b\n c  d\n" 8, 46 "a b\n c  d\n" 9
+blocks 1 2 "x" 0, 6 "x" 1
+blocks 8 2 "x" 0, 6 "x" 1
+blocks 15 2 "x" 0, 6 "x" 1
+blocks 22 2 "yy" 0
+blocks 29 2 "yy" 0, 12 "yy" 1, 22 "yy" 2
+blocks 36 2 "yy" 0, 12 "yy" 1, 22 "yy" 2
+blocks 43 2 "yy" 0, 12 "yy" 1, 22 "yy" 2
+blocks 50 2 "z " 0, 6 "z " 1, 16 "z " 2, 22 "in" 0, 26 "in" 1, 36 "in" 2, 52 " w" 0, 56 " w" 1, 66 " w" 2
+blocks 57 2 "z " 0, 6 "z " 1, 16 "z " 2, 22 "in" 0, 26 "in" 1, 36 "in" 2, 52 " w" 0, 56 " w" 1, 66 " w" 2
+blocks 64 2 "z " 0, 6 "z " 1, 16 "z " 2, 22 "in" 0, 26 "in" 1, 36 "in" 2, 52 " w" 0, 56 " w" 1, 66 " w" 2
+blocks 71 2 "z " 0, 6 "z " 1, 16 "z " 2, 22 "in" 2, 52 " w" 0, 56 " w" 1, 66 " w" 2
+hollow 1 2 hollow 0
+hollow 8 2 hollow 0
+hollow 15 2 hollow 0
+end 1 2 "to end" 0, 46 "to end" 1, 56 "to end" 2, 66 "to end" 3, 76 "to end" 4, 86 "to end" 5, 96 "to end" 6
+end 8 2 "to end" 0, 46 "to end" 1, 56 "to end" 2, 66 "to end" 3, 76 "to end" 4, 86 "to end" 5, 96 "to end" 6
+end 15 2 "to end" 0, 46 "to end" 1, 56 "to end" 2, 66 "to end" 3, 76 "to end" 4, 86 "to end" 5, 96 "to end" 6
+picture 1 2 "a" 0, 6 "a" 1, 12 picture 1, 22 picture 2, 32 "b" 0, 36 "b" 1
+picture 8 2 "a" 0, 6 "a" 1, 12 picture 1, 22 picture 2, 32 "b" 0, 36 "b" 1
+picture 15 2 "a" 0, 6 "a" 1, 12 picture 1, 22 picture 2, 32 "b" 0, 36 "b" 1
+picture 22 2 "a" 0, 6 "a" 1, 12 picture 1, 22 picture 2, 32 "b" 0, 36 "b" 1
+none 1 2 "under" 0, 6 "under" 1, 16 "under" 2, 26 "under" 3, 36 "under" 4, 46 "under" 5
+none 8 2 "under" 0, 6 "under" 1, 16 "under" 2, 26 "under" 3, 36 "under" 4, 46 "under" 5
+none 15 2 "under" 0, 6 "under" 1, 16 "under" 2, 26 "under" 3, 36 "under" 4, 46 "under" 5
+chosen 1 2 "chosen" 0, 6 "chosen" 1, 16 "chosen" 2, 26 "chosen" 3, 36 "chosen" 4, 46 "chosen" 5, 56 "chosen" 6
+chosen 8 2 "chosen" 0, 6 "chosen" 1, 16 "chosen" 2, 26 "chosen" 3, 36 "chosen" 4, 46 "chosen" 5, 56 "chosen" 6
+chosen 15 2 "chosen" 0, 6 "chosen" 1, 16 "chosen" 2, 26 "chosen" 3, 36 "chosen" 4, 46 "chosen" 5, 56 "chosen" 6
+far null null "kl mn" 5 "chosen" 6
+[object CaretPosition] 41.984375,15,0,10 constructor,getClientRect,offset,offsetNode 2 function
+"ab  cd efgh\n ij " 4 true null
+BODY 0 "shadow"
+Failed to execute 'caretPositionFromPoint' on 'Document': The provided float value is non-finite.

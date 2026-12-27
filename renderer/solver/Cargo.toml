@@ -1,0 +1,27 @@
+# The solver: which worlds run next, and texts that lead a world where the page's questions ask.
+[package]
+name = "renderer-solver"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+renderer-base = { workspace = true }
+renderer-compile = { workspace = true }
+renderer-content = { workspace = true }
+renderer-faces = { workspace = true }
+renderer-heap = { workspace = true }
+renderer-html = { workspace = true }
+renderer-js = { workspace = true }
+renderer-page = { workspace = true }
+renderer-regexp = { workspace = true }
+renderer-string-domain = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+fonts.workspace = true
+renderer-layout = { workspace = true }
+renderer-dom = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 //! DER value parsers (BoringSSL pki/parse_values.cc): the contents of booleans, integers, bit strings, UTC and
 //! generalized times and the string types, each refused unless it is the DER encoding (X.690 §10, §11).
 
-use crate::ssl::bytestring::Cbs;
+use crypto::bytestring::Cbs;
 
 /// ParseBoolInternal: one octet, 0x00 for false and 0xff for true (X.690 §11.1); `relaxed` takes any
 /// non-zero octet as true, as BER does (§8.2.2).

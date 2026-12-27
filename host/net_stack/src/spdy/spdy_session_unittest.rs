@@ -26,9 +26,9 @@ use crate::quiche::http2::core::spdy_protocol::{
 };
 use crate::quiche::http2::hpack::hpack_constants::DEFAULT_HEADER_TABLE_SIZE_SETTING;
 use crate::socket::socket_test_util::{IoMode, MockRead, MockWrite};
-use crate::url::gurl::Gurl;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use url::Url;
 
 const MEDIUM: RequestPriority = RequestPriority::Medium;
 const LOWEST: RequestPriority = RequestPriority::Lowest;
@@ -64,7 +64,7 @@ fn instantaneous_reads() -> Rc<dyn Fn(TimeTicks) -> TimeTicks> {
 fn send_two_gets(
     env: &SessionEnv,
     session: &WeakPtr<SpdySession>,
-    test_url: &Gurl,
+    test_url: &Url,
 ) -> [(WeakPtr<SpdyStream>, Rc<StreamDelegateDoNothing>); 2] {
     let streams = [(); 2].map(|_| {
         let stream =
@@ -130,7 +130,7 @@ fn pending_stream_cancelling_another() {
     let reads = [MockRead::result(IoMode::Async, 0, 0)];
     let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     // Create the maximum number of concurrent streams.
     for _ in 0..INITIAL_MAX_CONCURRENT_STREAMS {
@@ -233,7 +233,7 @@ fn go_away_with_active_streams() {
     let writes = [create_mock_write(&req1, 0), create_mock_write(&req2, 1)];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let [(spdy_stream1, _delegate1), (spdy_stream2, _delegate2)] =
         send_two_gets(&env, &session, &test_url);
@@ -280,7 +280,7 @@ fn go_away_with_active_and_created_stream() {
     let writes = [create_mock_write(&req1, 0)];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -333,7 +333,7 @@ fn go_away_twice() {
     let writes = [create_mock_write(&req1, 0), create_mock_write(&req2, 1)];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let [(spdy_stream1, _delegate1), (spdy_stream2, _delegate2)] =
         send_two_gets(&env, &session, &test_url);
@@ -376,7 +376,7 @@ fn go_away_with_active_streams_then_close() {
     let writes = [create_mock_write(&req1, 0), create_mock_write(&req2, 1)];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let [(spdy_stream1, _delegate1), (spdy_stream2, _delegate2)] =
         send_two_gets(&env, &session, &test_url);
@@ -431,7 +431,7 @@ fn go_away_while_draining() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -484,7 +484,7 @@ fn go_away_with_active_streams_then_end_streams() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let [(spdy_stream1, _delegate1), (spdy_stream2, _delegate2)] =
         send_two_gets(&env, &session, &test_url);
@@ -524,7 +524,7 @@ fn create_stream_after_go_away() {
     let writes = [create_mock_write(&req, 0)];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -594,7 +594,7 @@ fn headers_after_go_away() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -646,7 +646,7 @@ fn client_ping() {
     let writes = [create_mock_write(&write_ping, 0)];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
@@ -713,7 +713,7 @@ fn server_ping() {
     let writes = [create_mock_write(&write_ping, 0)];
     let env = SessionEnv::new_static(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
@@ -755,7 +755,7 @@ fn ping_and_write_loop() {
     ];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
@@ -810,7 +810,7 @@ fn detect_broken_connection_ping() {
     ];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     const HEARTBEAT_INTERVAL: TimeDelta = TimeDelta::from_seconds(15);
     assert!(
@@ -921,7 +921,7 @@ fn stream_id_space_exhausted() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     // Ids for two stream activations.
@@ -1045,7 +1045,7 @@ fn max_concurrent_streams_zero() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     // Read the SETTINGS frame setting max_concurrent_streams to zero.
@@ -1112,7 +1112,7 @@ fn unstall_races_with_stream_creation() {
     ];
     let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     // Room for one open stream.
@@ -1193,7 +1193,7 @@ fn failed_ping() {
     ];
     let env = SessionEnv::new_static(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let spdy_stream1 =
@@ -1254,7 +1254,7 @@ fn no_ping_sent_when_check_ping_pending() {
     let writes = [create_mock_write(&write_ping0, 0)];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     // A negative value means a preface ping is always sent.
@@ -1329,7 +1329,7 @@ fn on_settings() {
     let writes = [create_mock_write(&settings_ack, 1)];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     // Create the maximum number of concurrent streams.
     for _ in 0..INITIAL_MAX_CONCURRENT_STREAMS {
@@ -1374,7 +1374,7 @@ fn cancel_pending_create_stream() {
     ];
     let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     // Leave room for only one more stream.
     for _ in 0..INITIAL_MAX_CONCURRENT_STREAMS - 1 {
@@ -1422,7 +1422,7 @@ fn change_stream_request_priority() {
     ];
     let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     live().set_max_concurrent_streams_for_test(1);
@@ -1524,7 +1524,7 @@ fn out_of_order_headers() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream_lowest =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
@@ -1579,7 +1579,7 @@ fn cancel_stream() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 = create_stream_synchronously(
         SpdyStreamType::RequestResponse,
@@ -1633,7 +1633,7 @@ fn close_session_with_two_created_self_closing_streams() {
     let reads = [MockRead::result(IoMode::Async, 0, 0)]; // EOF
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, HIGHEST);
@@ -1685,7 +1685,7 @@ fn close_session_with_two_created_self_closing_streams() {
 fn close_session_with_two_created_mutually_closing_streams() {
     let env = SessionEnv::new(&[], &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, HIGHEST);
@@ -1748,7 +1748,7 @@ fn close_session_with_two_activated_self_closing_streams() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -1816,7 +1816,7 @@ fn close_session_with_two_activated_mutually_closing_streams() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -1911,7 +1911,7 @@ fn close_activated_stream_that_closes_session() {
     let reads = [MockRead::result(IoMode::Async, 0, 2)]; // EOF
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -2001,7 +2001,7 @@ fn window_update_exceeds_capped_frames_limit() {
     ];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     // Create three streams.
     let stream1 =
@@ -2081,7 +2081,7 @@ fn send_data_exceeds_capped_frames_limit_via_preface_ping() {
     let reads = [MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0)];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
@@ -2190,7 +2190,7 @@ fn close_two_stalled_create_stream() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     // Read the SETTINGS frame.
@@ -2314,7 +2314,7 @@ fn cancel_two_stalled_create_stream() {
     ];
     let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     // Leave room for only one more stream.
@@ -2412,7 +2412,7 @@ fn cancel_two_stalled_create_stream() {
 fn spdy_stream_request_start_request_asynchronously_notifies_other_streams() {
     let env = SessionEnv::new_static(&[], &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     // A stream of the session, with a delegate to watch it.
     let spdy_stream =
@@ -2483,7 +2483,7 @@ fn read_data_without_yielding() {
     ];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -2540,7 +2540,7 @@ fn test_yielding_slow_reads() {
     ];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -2601,7 +2601,7 @@ fn test_yielding_slow_synchronous_reads() {
     ];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -2668,7 +2668,7 @@ fn test_yielding_during_read_data() {
     ];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -2749,7 +2749,7 @@ fn test_yielding_during_async_read_data() {
     ];
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -2803,7 +2803,7 @@ fn go_away_while_in_do_read_loop() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
@@ -2861,7 +2861,7 @@ struct StreamCreating {
 
 impl StreamDelegateKind for StreamCreating {
     fn on_close(delegate: &StreamDelegateBase<Self>, _status: NetError) {
-        let url = Gurl::new(DEFAULT_URL);
+        let url = Url::parse(DEFAULT_URL, None).expect("an address");
         let _ = create_stream_synchronously(
             SpdyStreamType::RequestResponse,
             &delegate.kind().session,
@@ -2889,7 +2889,7 @@ fn create_stream_on_stream_reset() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let spdy_stream =
@@ -2951,7 +2951,7 @@ fn update_streams_send_window_size() {
     let writes = [create_mock_write(&settings_ack, 3)];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream1 =
         create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
@@ -3115,7 +3115,7 @@ fn pending_stream_request_queue_wait_time() {
     ];
     let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     // Create INITIAL_MAX_CONCURRENT_STREAMS streams.
     let mut streams = Vec::new();
@@ -3292,7 +3292,7 @@ fn stream_flow_control_too_much_data() {
     );
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
@@ -3427,7 +3427,7 @@ fn stream_flow_control_too_much_data_two_data_frames() {
     );
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
@@ -3524,7 +3524,7 @@ fn session_flow_control_no_receive_leaks() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let stream =
@@ -3604,7 +3604,7 @@ fn session_flow_control_no_send_leaks() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let stream =
@@ -3697,7 +3697,7 @@ fn session_flow_control_cancel_stream_send_window_overflow_drains_asynchronously
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
     live().set_max_concurrent_streams_for_test(1);
 
@@ -3783,7 +3783,7 @@ fn session_flow_control_do_not_resume_send_stalled_streams_when_drain_pending() 
     };
     let env = SessionEnv::new(&reads, &writes, &deps);
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let stream = || {
@@ -3854,7 +3854,7 @@ fn session_flow_control_end_to_end() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let stream =
@@ -3979,7 +3979,7 @@ fn run_resume_after_unstall_test(
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let stream =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
@@ -3997,7 +3997,7 @@ fn run_resume_after_unstall_test(
             SpdySendStatus::MoreDataToSend,
         )
     );
-    assert_eq!(DEFAULT_URL, stream.get().unwrap().url().spec());
+    assert_eq!(DEFAULT_URL, stream.get().unwrap().url().as_str());
 
     stall_function(&session.get().unwrap(), &stream.get().unwrap());
 
@@ -4125,7 +4125,7 @@ fn resume_by_priority_after_send_window_size_increase() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let stream1 =
@@ -4156,7 +4156,7 @@ fn resume_by_priority_after_send_window_size_increase() {
             SpdySendStatus::MoreDataToSend,
         )
     );
-    assert_eq!(DEFAULT_URL, stream1.get().unwrap().url().spec());
+    assert_eq!(DEFAULT_URL, stream1.get().unwrap().url().as_str());
 
     env.run_until_idle();
     assert_eq!(1, stream1.get().unwrap().stream_id());
@@ -4169,7 +4169,7 @@ fn resume_by_priority_after_send_window_size_increase() {
             SpdySendStatus::MoreDataToSend,
         )
     );
-    assert_eq!(DEFAULT_URL, stream2.get().unwrap().url().spec());
+    assert_eq!(DEFAULT_URL, stream2.get().unwrap().url().as_str());
 
     env.run_until_idle();
     assert_eq!(3, stream2.get().unwrap().stream_id());
@@ -4235,7 +4235,7 @@ fn resume_session_with_stalled_stream() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let stream1 =
@@ -4266,7 +4266,7 @@ fn resume_session_with_stalled_stream() {
             SpdySendStatus::MoreDataToSend,
         )
     );
-    assert_eq!(DEFAULT_URL, stream1.get().unwrap().url().spec());
+    assert_eq!(DEFAULT_URL, stream1.get().unwrap().url().as_str());
 
     env.run_until_idle();
     assert_eq!(1, stream1.get().unwrap().stream_id());
@@ -4279,7 +4279,7 @@ fn resume_session_with_stalled_stream() {
             SpdySendStatus::MoreDataToSend,
         )
     );
-    assert_eq!(DEFAULT_URL, stream2.get().unwrap().url().spec());
+    assert_eq!(DEFAULT_URL, stream2.get().unwrap().url().as_str());
 
     env.run_until_idle();
     assert_eq!(3, stream2.get().unwrap().stream_id());
@@ -4370,7 +4370,7 @@ fn broken_connection_detection_eof() {
     let reads = [MockRead::result(IoMode::Async, 0, 0)]; // EOF
     let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     assert!(!live().is_broken_connection_detection_enabled());
@@ -4397,7 +4397,7 @@ fn broken_connection_detection_close_session() {
     let reads = [MockRead::result(IoMode::Async, 0, 0)]; // EOF
     let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     assert!(!live().is_broken_connection_detection_enabled());
@@ -4426,7 +4426,7 @@ fn broken_connection_detection_close_stream() {
     let reads = [MockRead::result(IoMode::Async, 0, 0)]; // EOF
     let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     assert!(!live().is_broken_connection_detection_enabled());
@@ -4455,7 +4455,7 @@ fn broken_connection_detection_cancel_stream() {
     let reads = [MockRead::result(IoMode::Async, 0, 0)];
     let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     assert!(!live().is_broken_connection_detection_enabled());
@@ -4495,7 +4495,7 @@ fn broken_connection_detection_multiple_requests() {
     let writes = [create_mock_write(&req1, 0), create_mock_write(&req2, 1)];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     assert!(!live().is_broken_connection_detection_enabled());
@@ -4604,7 +4604,7 @@ fn send_window_size_increase_with_deleted_streams() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let stream1 =
@@ -4650,7 +4650,7 @@ fn send_window_size_increase_with_deleted_streams() {
                 SpdySendStatus::MoreDataToSend,
             )
         );
-        assert_eq!(DEFAULT_URL, stream.get().unwrap().url().spec());
+        assert_eq!(DEFAULT_URL, stream.get().unwrap().url().as_str());
 
         env.run_until_idle();
         assert_eq!(id, stream.get().unwrap().stream_id());
@@ -4718,7 +4718,7 @@ fn send_window_size_increase_with_deleted_session() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
     let live = || session.get().unwrap();
 
     let stream1 =
@@ -4750,7 +4750,7 @@ fn send_window_size_increase_with_deleted_session() {
                 SpdySendStatus::MoreDataToSend,
             )
         );
-        assert_eq!(DEFAULT_URL, stream.get().unwrap().url().spec());
+        assert_eq!(DEFAULT_URL, stream.get().unwrap().url().as_str());
 
         env.run_until_idle();
         assert_eq!(id, stream.get().unwrap().stream_id());
@@ -4804,7 +4804,7 @@ fn go_away_on_session_flow_control_error() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream =
         create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
@@ -5037,7 +5037,7 @@ fn read_if_ready() {
     ];
     let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
     let session = env.session();
-    let test_url = Gurl::new(DEFAULT_URL);
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
 
     let spdy_stream = create_stream_synchronously(
         SpdyStreamType::RequestResponse,
@@ -5191,18 +5191,14 @@ fn alt_svc_frame_session(
 }
 
 /// The session's origin, https://www.example.org.
-fn session_origin() -> crate::url::scheme_host_port::SchemeHostPort {
-    let test_url = Gurl::new(DEFAULT_URL);
-    crate::url::scheme_host_port::SchemeHostPort::new(
-        "https",
-        test_url.host(),
-        u16::try_from(test_url.effective_int_port()).expect("a URL's port"),
-    )
+fn session_origin() -> crate::base::scheme_host_port::SchemeHostPort {
+    let test_url = Url::parse(DEFAULT_URL, None).expect("an address");
+    crate::base::scheme_host_port::SchemeHostPort::from_url(&test_url)
 }
 
 fn no_alternative_services(
     env: &SessionEnv,
-    origin: &crate::url::scheme_host_port::SchemeHostPort,
+    origin: &crate::base::scheme_host_port::SchemeHostPort,
     key: &crate::base::network_anonymization_key::NetworkAnonymizationKey,
 ) -> bool {
     env.http_server_properties()
@@ -5261,7 +5257,7 @@ fn alt_svc_frame_on_stream(
     let spdy_stream1 = create_stream_synchronously(
         SpdyStreamType::RequestResponse,
         &session,
-        &Gurl::new(request_origin),
+        &Url::parse(request_origin, None).expect("an address"),
         MEDIUM,
     );
     let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
@@ -5285,7 +5281,7 @@ fn alt_svc_frame_on_stream(
 /// The one alternative an ALTSVC frame names, as GetAlternativeServiceInfos reads it.
 fn expect_alternative_example_org(
     env: &SessionEnv,
-    origin: &crate::url::scheme_host_port::SchemeHostPort,
+    origin: &crate::base::scheme_host_port::SchemeHostPort,
     key: &crate::base::network_anonymization_key::NetworkAnonymizationKey,
 ) {
     let altsvc_info_vector = env
@@ -5313,7 +5309,9 @@ fn alt_svc_frame_process_alt_svc_frame_on_active_stream() {
     ));
     expect_alternative_example_org(
         &env,
-        &crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin)),
+        &crate::base::scheme_host_port::SchemeHostPort::from_url(
+            &Url::parse(request_origin, None).expect("an address"),
+        ),
         &Default::default(),
     );
 }
@@ -5345,8 +5343,9 @@ fn alt_svc_frame_process_alt_svc_frame_on_active_stream_with_network_anonymizati
     };
     let request_origin = "https://mail.example.org";
     let env = alt_svc_frame_on_stream(request_origin, &deps, false);
-    let request_server =
-        crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin));
+    let request_server = crate::base::scheme_host_port::SchemeHostPort::from_url(
+        &Url::parse(request_origin, None).expect("an address"),
+    );
 
     assert!(no_alternative_services(
         &env,
@@ -5380,7 +5379,9 @@ fn alt_svc_frame_do_not_process_alt_svc_frame_on_stream_with_insecure_origin() {
     ));
     assert!(no_alternative_services(
         &env,
-        &crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin)),
+        &crate::base::scheme_host_port::SchemeHostPort::from_url(
+            &Url::parse(request_origin, None).expect("an address")
+        ),
         &Default::default()
     ));
 }
@@ -5397,7 +5398,9 @@ fn alt_svc_frame_do_not_process_alt_svc_frame_on_active_stream_with_cert_error()
 
     assert!(no_alternative_services(
         &env,
-        &crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin)),
+        &crate::base::scheme_host_port::SchemeHostPort::from_url(
+            &Url::parse(request_origin, None).expect("an address")
+        ),
         &Default::default()
     ));
 }
@@ -5430,7 +5433,9 @@ fn alt_svc_frame_do_not_process_alt_svc_frame_on_proxy_session() {
     ));
     assert!(no_alternative_services(
         &env,
-        &crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin)),
+        &crate::base::scheme_host_port::SchemeHostPort::from_url(
+            &Url::parse(request_origin, None).expect("an address")
+        ),
         &Default::default()
     ));
 }
@@ -5447,14 +5452,11 @@ fn alt_svc_frame_do_not_process_alt_svc_frame_on_non_existent_stream() {
     ));
 }
 
-/// An origin that parses to an invalid https GURL (crbug.com/810404).
+/// An origin that is no address (crbug.com/810404).
 #[test]
 fn alt_svc_frame_invalid_origin() {
     let origin = "https:?";
-    let origin_gurl = Gurl::new(origin);
-    assert!(!origin_gurl.is_valid());
-    assert!(origin_gurl.host().is_empty());
-    assert!(origin_gurl.scheme_is("https"));
+    assert_eq!(Url::parse(origin, None), None);
 
     let mut altsvc_ir = crate::quiche::http2::core::spdy_protocol::SpdyAltSvcIR::new(0);
     altsvc_ir.add_altsvc(alt_svc_frame_test_alternative_service());
@@ -5489,7 +5491,7 @@ fn http_1_1_required_rst_stream_sets_http11_required() {
     let spdy_stream1 = create_stream_synchronously(
         SpdyStreamType::RequestResponse,
         &session,
-        &Gurl::new(DEFAULT_URL),
+        &Url::parse(DEFAULT_URL, None).expect("an address"),
         MEDIUM,
     );
     let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
@@ -5743,8 +5745,10 @@ fn alps_empty() {
     );
 }
 
-fn scheme_host_port(url: &str) -> crate::url::scheme_host_port::SchemeHostPort {
-    crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(url))
+fn scheme_host_port(url: &str) -> crate::base::scheme_host_port::SchemeHostPort {
+    crate::base::scheme_host_port::SchemeHostPort::from_url(
+        &Url::parse(url, None).expect("an address"),
+    )
 }
 
 /// A SETTINGS frame in the ALPS data applies as the peer's SETTINGS would. The histograms it also reads are not

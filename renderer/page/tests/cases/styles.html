@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<script>/*print*/
+var t = function (name, f) { try { print(name + ":", f()); } catch (e) { print(name, "threw", e.name + ":", e.message); } };
+var color = function (id) { return getComputedStyle(typeof id === "string" ? document.getElementById(id) : id).color; };
+window.onload = function () { print("load", document.readyState); };
+var one = document.createElement("link"); one.rel = "stylesheet"; one.href = "one.css?1200"; one.onload = function (event) { print("a link of a script", event.type, color("a"), document.readyState); }; document.head.append(one); print("not waited for");
+</script>
+<style>p { color: rgb(1, 1, 1); --x: 1 2 } #d { color: var(--c, red) } @media print { p { color: red } } .big { font-size: 2em } p::before { content: "x"; color: blue }</style>
+<p id="a" class="big" style="width: 50%; margin: 1em">a<b id="b">b</b></p>
+<script>t("style element", function () { return color("a") + " " + color("b") + " " + getComputedStyle(b).fontSize; });</script>
+<link rel="stylesheet" href="two.css?100" onload="page = [event.type, event.bubbles, color('a')]">
+<script>t("behind the link", function () { return color("a"); });</script>
+<link rel="stylesheet" href="missing.css?20" onload="print('never')" onerror="print('failed', event.type, color('a'))">
+<link rel="stylesheet" href="print.css?500" media="print" onload="print('of print', color('a'))">
+<link rel="stylesheet" href="image.svg?250" onload="print('never')" onerror="print('no style sheet', event.type)">
+<link rel="alternate stylesheet" title="other" href="one.css?30">
+<link rel="preload" as="style" href="one.css?20">
+<script src="block.js?5"></script>
+<script>
+print("behind all links", page);
+var p = document.getElementById("a"), c = getComputedStyle(p);
+t("constructor", function () { return c.constructor.name + " " + (getComputedStyle(p) === c) + (c instanceof CSSStyleDeclaration); });
+t("length", function () { return c.length; });
+t("items", function () { return [c[0], c.item(1), c[479], c.item(480), c[481], JSON.stringify(c.item(481))].join(); });
+t("cssText", function () { return JSON.stringify(c.cssText); });
+t("cssText", function () { return c.cssText = "a:b"; });
+t("setProperty", function () { return c.setProperty("Color", "red"); });
+t("removeProperty", function () { return c.removeProperty("nonsense"); });
+t("color", function () { return c.color = "red"; });
+t("backgroundColor", function () { return c.backgroundColor = "red"; });
+t("cssFloat", function () { return c.cssFloat = "left"; });
+t("priority", function () { return JSON.stringify(c.getPropertyPriority("color")) + c.parentRule; });
+t("custom", function () { return JSON.stringify([c.getPropertyValue("--x"), c.getPropertyValue("--y"), c.getPropertyValue("nonsense")]); });
+t("values", function () { return [c.fontSize, c.marginTop, c.margin, c.display, c.getPropertyValue("background-color"), c["font-weight"], c.webkitTextFillColor].join("|"); });
+var d = document.createElement("p"), e = getComputedStyle(d); d.id = "d";
+t("apart", function () { return e.length + JSON.stringify([e.color, e.getPropertyValue("--x"), e[0], e.item(0)]); });
+document.body.append(d);
+t("connected", function () { return e.length + e.color; });
+d.style.setProperty("--c", "rgb(4, 5, 6)"); t("a style attribute", function () { return e.color; });
+d.className = "big"; t("a class", function () { return e.fontSize; });
+["", "before", "::before", ":before", "::after", "::nonsense", "nonsense", ":hover", "::before::marker", null, undefined].forEach(function (name) {
+  t("pseudo " + name, function () { var s = getComputedStyle(p, name); return [s.length, s.color, s.display, s.content].join("|"); });
+});
+t("none", function () { return getComputedStyle(); });
+t("a text", function () { return getComputedStyle(p.firstChild); });
+t("another document", function () { var s = getComputedStyle(document.implementation.createHTMLDocument().body); return s.length + JSON.stringify(s.color); });
+var f = document.createElement("style"); f.textContent = "p { color: green }"; document.head.append(f); t("first in the head", function () { return c.color; });
+document.body.append(f); t("last", function () { return c.color; });
+f.textContent = "p { color: navy }"; t("another text", function () { return c.color; });
+f.media = "print"; t("for print", function () { return c.color; });
+f.media = ""; f.type = "text/plain"; t("of another type", function () { return c.color; });
+f.type = "TEXT/css"; t("of the type", function () { return c.color; }); f.remove(); t("away", function () { return c.color; });
+var two = document.querySelector("link[href^=two]"); two.disabled = true; t("disabled", function () { return c.color; });
+two.remove(); t("without the link", function () { return c.color; });
+document.body.append(two); t("again", function () { return c.color; });
+var turned = document.createElement("link"); document.head.append(turned); turned.onload = function () { print("a second sheet of one link", turned.href.slice(-7), color("a")); };
+turned.rel = "stylesheet"; turned.href = "one.css?50"; turned.href = "two.css?600";
+var frag = document.createElement("div"); frag.innerHTML = "<link rel=stylesheet href='one.css?700' onload=\"print('markup of a text', color('a'))\">"; document.body.append(frag);
+t("hidden", function () { var h = document.createElement("div"); h.style.cssText = "display:none;width:50%;height:auto;transform:scale(2)"; document.body.append(h); var s = getComputedStyle(h); return [s.width, s.height, s.transform, s.marginLeft].join("|"); });
+</script>

@@ -5,11 +5,10 @@
 //! commits, and withholds the desktop, clipboard, global atoms and other processes' USER handles, on an alternate
 //! window station and desktop (desktop.rs). Its lockdown gives up the token it started with, closes the handles system DLLs opened under it
 //! (handle_closer.rs) and takes the remaining mitigations; its seal prohibits dynamic code. Its channel is one end
-//! of an overlapped named pipe, which it holds as its standard input, and beside it an engine holds its code
-//! (code_file.rs) as its standard output; nothing else.
+//! of an overlapped named pipe, which it holds as its standard input; the
+//! memory that it shares with the zone (region.rs) comes as its standard output; nothing else.
 
 mod appcontainer;
-pub(crate) mod code_file;
 mod desktop;
 mod handle_closer;
 pub(crate) mod local_socket;
@@ -17,11 +16,11 @@ mod mitigations;
 pub(crate) mod platform;
 mod policy;
 mod pump;
+mod region;
 pub(crate) mod socket;
 mod spawn;
 mod token;
 
-use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 
@@ -45,10 +44,10 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::{Exit, Role};
 
-pub(crate) use code_file::CodeFile;
 #[cfg(feature = "probe")]
 pub(crate) use handle_closer::open_objects;
 pub(crate) use pump::{Pump, Waker};
+pub(crate) use region::{Shared, take as take_region};
 #[cfg(feature = "probe")]
 pub(crate) use spawn::spawn_without_win32k_lockdown;
 pub(crate) use spawn::{Process, spawn, spawn_within};
@@ -271,11 +270,16 @@ fn channel() -> Stream {
     Stream(unsafe { OwnedHandle::from_raw_handle(h) })
 }
 
+/// How much private memory this process may commit. The job's limit is far above what a machine has (policy.rs).
+pub(crate) fn own_limit() -> Option<u64> {
+    None
+}
+
 /// The program's side of its role's policy, in the order of target_services.cc's LowerToken: the token lowered, the
 /// handles opened under the token it started with closed, then the mitigations its start-up would not survive.
-/// Answers its end of the channel and its code, taken first. `read` is the spawner's `Spec::read`, which it granted: each is
+/// Answers its end of the channel, taken first. `read` is the spawner's `Spec::read`, which it granted: each is
 /// checked readable under the final token.
-pub(crate) fn lockdown(role: Role, read: &[&Path]) -> (Stream, Option<File>) {
+pub(crate) fn lockdown(role: Role, read: &[&Path]) -> Stream {
     let mut in_job = 0;
     // SAFETY: the pseudo-handle of this process and a writable BOOL.
     let r = unsafe {
@@ -290,7 +294,6 @@ pub(crate) fn lockdown(role: Role, read: &[&Path]) -> (Stream, Option<File>) {
         "a sandboxed program runs in its sandbox's job object"
     );
     let channel = channel();
-    let code = code_file::placed();
     let policy = policy::of(role);
     token::lower(&policy, &channel);
     handle_closer::close(policy.close);
@@ -307,7 +310,7 @@ pub(crate) fn lockdown(role: Role, read: &[&Path]) -> (Stream, Option<File>) {
             p.display()
         );
     }
-    (channel, code)
+    channel
 }
 
 /// The final policy: no executable memory after the program's own, as the Linux allowlist refuses PROT_EXEC.

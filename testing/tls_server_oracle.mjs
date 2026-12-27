@@ -23,9 +23,8 @@ const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
 let client = args.client;
 if (!client) {
-  const { hostExample } = await import('../engine/native_host.mjs');
-  const { objStore } = await import('../engine/obj_store.mjs');
-  client = hostExample(ROOT, objStore(join(ROOT, 'engine')), 'apiclient-net-stack', 'tls_client');
+  const { hostExample } = await import('../tools/host_build.mjs');
+  client = hostExample('apiclient-net-stack', 'tls_client');
 }
 
 const work = mkdtempSync(join(tmpdir(), 'tls-oracle-'));

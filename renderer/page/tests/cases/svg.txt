@@ -1,0 +1,159 @@
+# Google Chrome for Testing 159.0.8154.112
+class: true,q,q,q,[object SVGAnimatedString],1
+classset: [object SVGAnimatedString]<g></g>
+x: 5 10.5 10.5 10.5px
+y: 6 37.7952766418457 1 1cm
+height: 1 7 7 7
+rx: 1 0 0 0
+ry: 1 100 100 100
+width: 2,50,50%
+same: true,true,false
+set: 3.25px,2em,4em,8px,0.211667cm
+setbad threw SyntaxError: Failed to set the 'valueAsString' property on 'SVGLength': The value provided ('zz') is invalid.
+setunit threw NotSupportedError: Failed to execute 'newValueSpecifiedUnits' on 'SVGLength': Cannot set value with unknown or invalid units (0).
+setunit2 threw NotSupportedError: Failed to execute 'newValueSpecifiedUnits' on 'SVGLength': Cannot set value with unknown or invalid units (11).
+ro threw NoModificationAllowedError: Failed to set the 'value' property on 'SVGLength': This object is read-only.
+setcm: 2.64583cm
+neg: 1 -5 -5 -5-5
+svg: x=0/1 y=0/1 width=100%/2 height=100%/2
+rect: x=0/1 y=0/1 width=0/1 height=0/1 rx=0/1 ry=0/1
+circle: cx=0/1 cy=0/1 r=0/1
+ellipse: cx=0/1 cy=0/1 rx=0/1 ry=0/1
+line: x1=0/1 y1=0/1 x2=0/1 y2=0/1
+use: x=0/1 y=0/1 width=0/1 height=0/1
+image: x=0/1 y=0/1 width=0/1 height=0/1
+foreignObject: x=0/1 y=0/1 width=0/1 height=0/1
+linearGradient: x1=0%/2 y1=0%/2 x2=100%/2 y2=0%/2
+radialGradient: cx=50%/2 cy=50%/2 r=50%/2 fx=50%/2 fy=50%/2 fr=0%/2
+pattern: x=0/1 y=0/1 width=0/1 height=0/1
+mask: x=-10%/2 y=-10%/2 width=120%/2 height=120%/2
+marker: refX=0/1 refY=0/1 markerWidth=3/1 markerHeight=3/1
+filter: x=-10%/2 y=-10%/2 width=120%/2 height=120%/2
+feBlend: x=0%/2 y=0%/2 width=100%/2 height=100%/2
+textPath: startOffset=0/1
+len: 1 0 0 0|8 288 3 3in|5 288 288 288px
+v1: 1 1 1 1
+v1px: 5 1 1px 1
+v1.5: 1 1.5 1.5 1.5
+v.5: 1 0.5 0.5 0.5
+v+3: 1 3 3 3
+v-0: 1 0 0 0
+v1e3: 1 1000 1000 1000
+v1000000: 1 1000000 1e+06 1000000
+v1234567.891: 1 1234567.875 1.23457e+06 1234567.875
+v0.1: 1 0.10000000149011612 0.1 0.10000000149011612
+v0.30000001: 1 0.30000001192092896 0.3 0.30000001192092896
+v1 px threw SyntaxError: Failed to set the 'valueAsString' property on 'SVGLength': The value provided ('1 px') is invalid.
+v1PX: 5 1 1px 1
+v1pt: 9 1 1pt 1.3333333730697632
+v1pc: 10 1 1pc 16
+v1mm: 7 1 1mm 3.7795276641845703
+v1ex: 4 1 1ex 
+v threw SyntaxError: Failed to set the 'valueAsString' property on 'SVGLength': The value provided ('') is invalid.
+vabc threw SyntaxError: Failed to set the 'valueAsString' property on 'SVGLength': The value provided ('abc') is invalid.
+v1q: 0 1 1q 
+v1rem: 0 1 1rem 
+v1vw: 0 1 1vw 
+i svg: SVGSVGElement currentTranslate:SVGPoint() height:SVGAnimatedLength(SVGLength) preserveAspectRatio:SVGAnimatedPreserveAspectRatio(SVGPreserveAspectRatio) requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList) viewBox:SVGAnimatedRect(SVGRect) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i g: SVGGElement requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList)
+i defs: SVGDefsElement requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList)
+i symbol: SVGSymbolElement preserveAspectRatio:SVGAnimatedPreserveAspectRatio(SVGPreserveAspectRatio) requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList) viewBox:SVGAnimatedRect(SVGRect)
+i use: SVGUseElement height:SVGAnimatedLength(SVGLength) href:SVGAnimatedString() requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i path: SVGPathElement pathLength:SVGAnimatedNumber(0) requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList)
+i polyline: SVGPolylineElement animatedPoints:SVGPointList() pathLength:SVGAnimatedNumber(0) points:SVGPointList() requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList)
+i text: SVGTextElement dx:SVGAnimatedLengthList(SVGLengthList) dy:SVGAnimatedLengthList(SVGLengthList) lengthAdjust:SVGAnimatedEnumeration(1) requiredExtensions:SVGStringList() rotate:SVGAnimatedNumberList(SVGNumberList) systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList) x:SVGAnimatedLengthList(SVGLengthList) y:SVGAnimatedLengthList(SVGLengthList)
+i tspan: SVGTSpanElement dx:SVGAnimatedLengthList(SVGLengthList) dy:SVGAnimatedLengthList(SVGLengthList) lengthAdjust:SVGAnimatedEnumeration(1) requiredExtensions:SVGStringList() rotate:SVGAnimatedNumberList(SVGNumberList) systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList) x:SVGAnimatedLengthList(SVGLengthList) y:SVGAnimatedLengthList(SVGLengthList)
+i textPath: SVGTextPathElement href:SVGAnimatedString() lengthAdjust:SVGAnimatedEnumeration(1) method:SVGAnimatedEnumeration(1) requiredExtensions:SVGStringList() side:SVGAnimatedEnumeration(1) spacing:SVGAnimatedEnumeration(2) startOffset:SVGAnimatedLength(SVGLength) systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList)
+i image: SVGImageElement height:SVGAnimatedLength(SVGLength) href:SVGAnimatedString() preserveAspectRatio:SVGAnimatedPreserveAspectRatio(SVGPreserveAspectRatio) requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i a: SVGAElement href:SVGAnimatedString() relList:DOMTokenList() requiredExtensions:SVGStringList() systemLanguage:SVGStringList() target:SVGAnimatedString() transform:SVGAnimatedTransformList(SVGTransformList)
+i marker: SVGMarkerElement markerHeight:SVGAnimatedLength(SVGLength) markerUnits:SVGAnimatedEnumeration(2) markerWidth:SVGAnimatedLength(SVGLength) orientAngle:SVGAnimatedAngle(SVGAngle) orientType:SVGAnimatedEnumeration(2) preserveAspectRatio:SVGAnimatedPreserveAspectRatio(SVGPreserveAspectRatio) refX:SVGAnimatedLength(SVGLength) refY:SVGAnimatedLength(SVGLength) viewBox:SVGAnimatedRect(SVGRect)
+i linearGradient: SVGLinearGradientElement gradientTransform:SVGAnimatedTransformList(SVGTransformList) gradientUnits:SVGAnimatedEnumeration(2) href:SVGAnimatedString() spreadMethod:SVGAnimatedEnumeration(1) x1:SVGAnimatedLength(SVGLength) x2:SVGAnimatedLength(SVGLength) y1:SVGAnimatedLength(SVGLength) y2:SVGAnimatedLength(SVGLength)
+i radialGradient: SVGRadialGradientElement cx:SVGAnimatedLength(SVGLength) cy:SVGAnimatedLength(SVGLength) fr:SVGAnimatedLength(SVGLength) fx:SVGAnimatedLength(SVGLength) fy:SVGAnimatedLength(SVGLength) gradientTransform:SVGAnimatedTransformList(SVGTransformList) gradientUnits:SVGAnimatedEnumeration(2) href:SVGAnimatedString() r:SVGAnimatedLength(SVGLength) spreadMethod:SVGAnimatedEnumeration(1)
+i stop: SVGStopElement offset:SVGAnimatedNumber(0)
+i pattern: SVGPatternElement height:SVGAnimatedLength(SVGLength) href:SVGAnimatedString() patternContentUnits:SVGAnimatedEnumeration(1) patternTransform:SVGAnimatedTransformList(SVGTransformList) patternUnits:SVGAnimatedEnumeration(2) preserveAspectRatio:SVGAnimatedPreserveAspectRatio(SVGPreserveAspectRatio) requiredExtensions:SVGStringList() systemLanguage:SVGStringList() viewBox:SVGAnimatedRect(SVGRect) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i clipPath: SVGClipPathElement clipPathUnits:SVGAnimatedEnumeration(1) transform:SVGAnimatedTransformList(SVGTransformList)
+i mask: SVGMaskElement height:SVGAnimatedLength(SVGLength) maskContentUnits:SVGAnimatedEnumeration(1) maskUnits:SVGAnimatedEnumeration(2) requiredExtensions:SVGStringList() systemLanguage:SVGStringList() width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i filter: SVGFilterElement filterUnits:SVGAnimatedEnumeration(2) height:SVGAnimatedLength(SVGLength) href:SVGAnimatedString() primitiveUnits:SVGAnimatedEnumeration(1) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feBlend: SVGFEBlendElement height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() in2:SVGAnimatedString() mode:SVGAnimatedEnumeration(1) result:SVGAnimatedString() width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feColorMatrix: SVGFEColorMatrixElement height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() result:SVGAnimatedString() type:SVGAnimatedEnumeration(1) values:SVGAnimatedNumberList(SVGNumberList) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feComposite: SVGFECompositeElement height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() in2:SVGAnimatedString() k1:SVGAnimatedNumber(0) k2:SVGAnimatedNumber(0) k3:SVGAnimatedNumber(0) k4:SVGAnimatedNumber(0) operator:SVGAnimatedEnumeration(1) result:SVGAnimatedString() width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feConvolveMatrix: SVGFEConvolveMatrixElement bias:SVGAnimatedNumber(0) divisor:SVGAnimatedNumber(1) edgeMode:SVGAnimatedEnumeration(1) height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() kernelMatrix:SVGAnimatedNumberList(SVGNumberList) kernelUnitLengthX:SVGAnimatedNumber(0) kernelUnitLengthY:SVGAnimatedNumber(0) orderX:SVGAnimatedInteger(3) orderY:SVGAnimatedInteger(3) preserveAlpha:SVGAnimatedBoolean(false) result:SVGAnimatedString() targetX:SVGAnimatedInteger(0) targetY:SVGAnimatedInteger(0) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feDisplacementMap: SVGFEDisplacementMapElement height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() in2:SVGAnimatedString() result:SVGAnimatedString() scale:SVGAnimatedNumber(0) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) xChannelSelector:SVGAnimatedEnumeration(4) y:SVGAnimatedLength(SVGLength) yChannelSelector:SVGAnimatedEnumeration(4)
+i feFlood: SVGFEFloodElement height:SVGAnimatedLength(SVGLength) result:SVGAnimatedString() width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feGaussianBlur: SVGFEGaussianBlurElement height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() result:SVGAnimatedString() stdDeviationX:SVGAnimatedNumber(0) stdDeviationY:SVGAnimatedNumber(0) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feImage: SVGFEImageElement height:SVGAnimatedLength(SVGLength) href:SVGAnimatedString() preserveAspectRatio:SVGAnimatedPreserveAspectRatio(SVGPreserveAspectRatio) result:SVGAnimatedString() width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feMorphology: SVGFEMorphologyElement height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() operator:SVGAnimatedEnumeration(1) radiusX:SVGAnimatedNumber(0) radiusY:SVGAnimatedNumber(0) result:SVGAnimatedString() width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feOffset: SVGFEOffsetElement dx:SVGAnimatedNumber(0) dy:SVGAnimatedNumber(0) height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() result:SVGAnimatedString() width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feTurbulence: SVGFETurbulenceElement baseFrequencyX:SVGAnimatedNumber(0) baseFrequencyY:SVGAnimatedNumber(0) height:SVGAnimatedLength(SVGLength) numOctaves:SVGAnimatedInteger(1) result:SVGAnimatedString() seed:SVGAnimatedNumber(0) stitchTiles:SVGAnimatedEnumeration(2) type:SVGAnimatedEnumeration(2) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feFuncA: SVGFEFuncAElement amplitude:SVGAnimatedNumber(1) exponent:SVGAnimatedNumber(1) intercept:SVGAnimatedNumber(0) offset:SVGAnimatedNumber(0) slope:SVGAnimatedNumber(1) tableValues:SVGAnimatedNumberList(SVGNumberList) type:SVGAnimatedEnumeration(1)
+i feSpotLight: SVGFESpotLightElement limitingConeAngle:SVGAnimatedNumber(0) pointsAtX:SVGAnimatedNumber(0) pointsAtY:SVGAnimatedNumber(0) pointsAtZ:SVGAnimatedNumber(0) specularExponent:SVGAnimatedNumber(1) x:SVGAnimatedNumber(0) y:SVGAnimatedNumber(0) z:SVGAnimatedNumber(0)
+i feDiffuseLighting: SVGFEDiffuseLightingElement diffuseConstant:SVGAnimatedNumber(1) height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() kernelUnitLengthX:SVGAnimatedNumber(0) kernelUnitLengthY:SVGAnimatedNumber(0) result:SVGAnimatedString() surfaceScale:SVGAnimatedNumber(1) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feSpecularLighting: SVGFESpecularLightingElement height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() kernelUnitLengthX:SVGAnimatedNumber(0) kernelUnitLengthY:SVGAnimatedNumber(0) result:SVGAnimatedString() specularConstant:SVGAnimatedNumber(1) specularExponent:SVGAnimatedNumber(1) surfaceScale:SVGAnimatedNumber(1) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feTile: SVGFETileElement height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() result:SVGAnimatedString() width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i feMergeNode: SVGFEMergeNodeElement in1:SVGAnimatedString()
+i feDropShadow: SVGFEDropShadowElement dx:SVGAnimatedNumber(2) dy:SVGAnimatedNumber(2) height:SVGAnimatedLength(SVGLength) in1:SVGAnimatedString() result:SVGAnimatedString() stdDeviationX:SVGAnimatedNumber(2) stdDeviationY:SVGAnimatedNumber(2) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i script: SVGScriptElement href:SVGAnimatedString()
+i style: SVGStyleElement 
+i title: SVGTitleElement 
+i switch: SVGSwitchElement requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList)
+i view: SVGViewElement preserveAspectRatio:SVGAnimatedPreserveAspectRatio(SVGPreserveAspectRatio) viewBox:SVGAnimatedRect(SVGRect)
+i animate: SVGAnimateElement requiredExtensions:SVGStringList() systemLanguage:SVGStringList()
+i set: SVGSetElement requiredExtensions:SVGStringList() systemLanguage:SVGStringList()
+i mpath: SVGMPathElement href:SVGAnimatedString()
+i foreignObject: SVGForeignObjectElement height:SVGAnimatedLength(SVGLength) requiredExtensions:SVGStringList() systemLanguage:SVGStringList() transform:SVGAnimatedTransformList(SVGTransformList) width:SVGAnimatedLength(SVGLength) x:SVGAnimatedLength(SVGLength) y:SVGAnimatedLength(SVGLength)
+i desc: SVGDescElement 
+i metadata: SVGMetadataElement 
+i unknown: SVGElement 
+i fePointLight: SVGFEPointLightElement x:SVGAnimatedNumber(0) y:SVGAnimatedNumber(0) z:SVGAnimatedNumber(0)
+enum: userSpaceOnUse22
+enum0 threw TypeError: Failed to set the 'baseVal' property on 'SVGAnimatedEnumeration': The enumeration value provided is 0, which is not settable.
+enum9 threw TypeError: Failed to set the 'baseVal' property on 'SVGAnimatedEnumeration': The enumeration value provided (9) is larger than the largest allowed value (2).
+num: 0.5 0.25
+pair: 3,3 3 5
+int: 14
+bool: truefalse
+vb: 1,2,3.5,4 1 2 9 4true
+vbbad: 0,0,0,0
+vbneg: 1,2,-3,4
+vbnone: <svg viewBox="1 0 0 0"></svg>
+par: 8,2 xMidYMid meet none meet
+par0 threw NotSupportedError: Failed to set the 'align' property on 'SVGPreserveAspectRatio': The alignment provided is invalid.
+transform: 2(0)[1,0,0,1,1,0]|2(0)[1,0,0,1,1,2]|3(0)[2,0,0,2,0,0]|3(0)[2,0,0,3,0,0]|4(90)[6.123233995736766e-17,1,-1,6.123233995736766e-17,0,0]|4(45)[0.7071067811865476,0.7071067811865475,-0.7071067811865475,0.7071067811865476,1.7071067811865475,-0.12132034355964283]|5(10)[1,0,0.17632698070846498,1,0,0]|6(20)[1,0.36397023426620234,0,1,0,0]|1(0)[1,2,3,4,5,6]
+trbad: 
+trlist: 1(0)[1,0,0,1,0,0] ; false,scale(2 2) translate(3 4) ; scale(2 2) rotate(30 1 1) ; matrix(2 0 0 2 7 0) rotate(30 1 1) ; 1(0)[1.7320508075688774,0.9999999999999999,-0.9999999999999999,1.7320508075688774,8.267949192431121,-0.7320508075688772] ; matrix(2 0 0 2 7 0) rotate(30 1 1) ; 1
+trinit: false,matrix(1 0 0 1 5 6),false,1
+trempty: null<g></g>
+mat: 1,0,0,1,1,2 | 2,0,0,2,0,0 | 2,0,0,3,0,0 | 6.123233995736766e-17,1,-1,6.123233995736766e-17,0,0 | 0.7071067811865476,0.7071067811865475,-0.7071067811865475,0.7071067811865476,0,0 | -1,0,0,1,0,0 | 1,0,0,-1,0,0 | 1,0,0.9999999999999999,1,0,0 | 1,0.9999999999999999,0,1,0,0 | 0.5,0,0,0.5,-0.5,-1 | 3,0,0,3,1,2
+noinv threw InvalidStateError: Failed to execute 'inverse' on 'SVGMatrix': The matrix is not invertible.
+rot0 threw InvalidAccessError: Failed to execute 'rotateFromVector' on 'SVGMatrix': Arguments cannot be zero.
+pt: 1.5,2,4,6
+rect: 1,0,0,0
+number: 1.100000023841858
+angle: 1,0,0 3,57.2957763671875,1,1rad 2,57.2957763671875,57.2958deg 90 100grad
+anglebad threw SyntaxError: Failed to set the 'valueAsString' property on 'SVGAngle': The value provided ('q') is invalid.
+angleturn threw SyntaxError: Failed to set the 'valueAsString' property on 'SVGAngle': The value provided ('1turn') is invalid.
+orient: 2,45 auto,1,0 30deg0
+points: 1 2|3 4|5 6 ; 9 2 3 4 5 6 ; false ; 3 4 5 6 0 0 ; 3 ; true ; false ; 3
+lens: 1|2px|3em 8 5cm 0 3em false
+nums: 4 42false
+strs: a|b en|de de,fr detrue
+idx threw IndexSizeError: Failed to execute 'getItem' on 'SVGLengthList': The index provided (5) is greater than the maximum bound (2).
+idx1 threw IndexSizeError: Failed to execute 'removeItem' on 'SVGLengthList': The index provided (2) is greater than or equal to the maximum bound (2).
+idx2 threw IndexSizeError: Failed to execute 'replaceItem' on 'SVGLengthList': The index provided (2) is greater than or equal to the maximum bound (2).
+idx3: 0
+idx4: undefined
+ityp threw TypeError: Failed to execute 'appendItem' on 'SVGLengthList': parameter 1 is not of type 'SVGLength'.
+ro threw NoModificationAllowedError: Failed to execute 'clear' on 'SVGLengthList': This object is read-only.
+steal: false,2,3
+assign: 0 2
+svgel: ,true,true,true,true,true,1,0,true,true,1,
+href: #a #b #c
+scale: 4<svg></svg>
+a: x,t,r s,2,d,y,h,p,origin
+style: print,t,u
+script: q
+illegal threw TypeError: Failed to construct 'SVGElement': Illegal constructor
+ill2 threw TypeError: Failed to construct 'SVGLength': Illegal constructor
+gfmt: 1e-07,123456,1.23457e+06,0.000123456,100000,-2.5,0.333333
+nan threw TypeError: Failed to set the 'value' property on 'SVGLength': The provided float value is non-finite.
+constants: 5,4,2

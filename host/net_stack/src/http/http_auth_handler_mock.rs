@@ -14,9 +14,9 @@ use super::http_request_info::HttpRequestInfo;
 use crate::base::auth::AuthCredentials;
 use crate::base::net_errors::{ERR_INVALID_RESPONSE, ERR_IO_PENDING, ERR_UNEXPECTED, NetError, OK};
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
+use url::Url;
 
 /// HttpAuthHandlerMock::State.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub enum State {
 #[derive(Debug, Default)]
 pub struct MockObservations {
     pub state: State,
-    pub request_url: Option<Gurl>,
+    pub request_url: Option<Url>,
 }
 
 /// What a test's subclass adds to Init.

@@ -1,0 +1,15 @@
+# Google Chrome for Testing 159.0.8154.112
+hidden: true=true/,until-found=until-found/until-found,0=false/null,=false/null,x=true/,UNTIL-found=until-found/until-found,null=false/null,2=true/,NaN=false/null,undefined=false/null,-1=true/,false=true/
+acapset: X,inputwords,textareawords,buttonwords,div,selectwords,outputwords,fieldsetwords,email,url,password,text,emailwords,urlwords,passwordwords,searchwords
+acor: inputfalse,true,true,textareafalse,true,true,divtrue,true,true,outputfalse,true,true,emailfalse,urlfalse,passwordfalse,texttrue,false,<input type="email" autocorrect="on">
+spell: true=truetrue,false=falsefalse,=truetrue,x=truetrue,null=truetrue,inputtrue,textareatrue,selecttrue,passwordfalse,emailfalse,urlfalse,searchfalse,numberfalse,<p spellcheck="true"></p>
+wsug: true=truetrue,false=falsefalse,=truetrue,x=truetrue,FALSE=falsefalse,null=truetrue,<div writingsuggestions="q"><p></p></div>
+translate: yes=truetrue,no=falsefalse,=truetrue,x=truetrue,NO=falsefalse,null=truetrue,<div translate="yes"><p></p></div>,<div translate="no"><p></p></div>
+drag: divnullfalse,divtruetrue,divFALSEfalse,divautofalse,divxfalse,imgnulltrue,imgtruetrue,imgFALSEfalse,imgautotrue,imgxtrue,anullfalse,atruetrue,aFALSEfalse,aautofalse,axfalse,objectnullfalse,objecttruetrue,objectFALSEfalse,objectautofalse,objectxfalse,svgnullfalse,svgtruetrue,svgFALSEfalse,svgautofalse,svgxfalse,false
+ce: true=truetrue,false=falsefalse,=truetrue,x=inheritfalse,PLAINTEXT-ONLY=plaintext-onlytrue,inherit=inheritfalse,null=inheritfalse,TRUE=true,False=false,Inherit=null,plaintext-ONLY=plaintext-only
+dir: ltr,rtl,,auto,,zz,
+design: ONontrue,offofffalse,Onontrue,xontrue,off
+colors: true,red,true,true,red,true,true,red,true,true,red,true,true,red,true,true,true,true,true,true,,
+type: text/html,application/xml,text/html,application/xml,image/svg+xml,application/xhtml+xml,text/html,text/html
+collections: 0,0,true,null,svg
+nonce: ,a,false,b,c,b,c,c,b,|,q

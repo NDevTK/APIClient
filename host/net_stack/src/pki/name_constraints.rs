@@ -15,7 +15,7 @@ use super::general_names::{
 use super::ip_util::ip_address_matches_with_netmask;
 use super::parser::Parser;
 use super::verify_name_match::{find_email_addresses_in_name, verify_name_in_subtree};
-use crate::ssl::bytestring::{CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC};
+use crypto::bytestring::{CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC};
 
 /// kSupportedNameTypes: the forms whose constraints are processed.
 const SUPPORTED_NAME_TYPES: GeneralNameTypes = GENERAL_NAME_RFC822_NAME

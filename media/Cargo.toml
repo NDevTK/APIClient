@@ -1,0 +1,10 @@
+# What a file of sound or video says of itself: how long it is and how large its pictures are. The process of a renderer takes it by
+# path. It has no dependency.
+[package]
+name = "media"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

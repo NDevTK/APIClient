@@ -1,0 +1,467 @@
+//! HTML §12.2 The API: the areas of `localStorage` and `sessionStorage`, of which each path has its own state.
+//!
+//! What the visit found there comes from outside, so the first read of a key asks who holds it, also of one the visit found no
+//! item for: another visit may find one. What the page itself wrote, or took away, it finds without asking.
+
+use crate::event;
+use crate::exception;
+use crate::given::{Given, GivenText};
+use crate::member::{Built, does, steps, web};
+use crate::named;
+use crate::platform;
+use crate::tasks;
+use crate::visit::{self, Happened};
+use crate::window;
+use renderer_heap::{Mem, Ref, Value, record};
+use renderer_idl::Home;
+use renderer_js::builtins::Names;
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
+use renderer_js::map::Map;
+use renderer_js::object::{Object, ObjectValue, tag};
+use renderer_js::property::{Got, Key, Place, Property};
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::{Name, PLAIN, Store};
+use renderer_js::text;
+
+record! {
+    pub struct Area = 53 {
+        /// The number of a `Kind`.
+        kind: u16,
+        /// The units of all keys and values.
+        size: u32,
+        /// The items: each has 1 beside it until the path has read it, for one that came from outside.
+        items: Ref<Map>,
+        /// What the path knows of keys without an item, by their names: null, or the unknown it read.
+        absent: Ref<Map>,
+        /// 1 once the page took away all that came from outside.
+        is_cleared: u32,
+        gap: u32,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u16)]
+pub enum Kind {
+    Local = 0,
+    Session = 1,
+}
+
+impl Area {
+    fn kind(&self) -> Kind {
+        [Kind::Local, Kind::Session][usize::from(self.kind)]
+    }
+}
+
+const QUOTA: &str = "QuotaExceededError";
+const NAMES: [&str; 2] = ["localStorage", "sessionStorage"];
+
+/// The units an area holds, keys and values together: Chrome's `kPerStorageAreaQuota`, 10 MiB of two bytes a unit
+/// (components/services/storage/public/cpp/constants.h), as Chrome 159 has it.
+const MOST: u32 = 5 << 20;
+
+pub const MEMBERS: &[Built] = &[
+    does("length", |call| {
+        let of = area(call.mem, call.this_node());
+        let count = call.mem.get(call.mem.get(of).items).count();
+        Ok(Value::number(count.into()))
+    }),
+    does("key", |call| {
+        let of = area(call.mem, call.this_node());
+        let index = call.number(0) as u32;
+        let items = call.mem.get(of).items;
+        Map::compact(call.interpreter.store, call.mem, items);
+        let is_one = index < call.mem.get(items).count();
+        let entry = is_one.then(|| Map::entry(call.mem, items, index)).flatten();
+        Ok(entry.map_or(Value::NULL, |entry| entry.key))
+    }),
+    steps("getItem", 1, |s| {
+        let (of, key) = (area(s.mem, s.this_node()), s.given(0));
+        read(s, of, key, Value::NULL)
+    }),
+    does("setItem", |call| {
+        let (of, key) = (area(call.mem, call.this_node()), call.name_of(0));
+        let value = call.given(1);
+        match write(call.interpreter, call.mem, of, key, value) {
+            Ok(()) => Ok(Value::UNDEFINED),
+            Err(full) => Err(exception::throw(call, QUOTA, &full)),
+        }
+    }),
+    does("removeItem", |call| {
+        let (this, key) = (call.this_node(), call.name_of(0));
+        remove(call.interpreter, call.mem, area(call.mem, this), key);
+        Ok(Value::UNDEFINED)
+    }),
+    does("clear", |call| {
+        let of = area(call.mem, call.this_node());
+        empty(call.mem, of);
+        let kind = call.mem.get(of).kind();
+        note(call.interpreter, call.mem, kind, None, None);
+        Ok(Value::UNDEFINED)
+    }),
+];
+
+/// The members of a window.
+pub const WINDOW: &[Built] = &[
+    does(NAMES[0], |call| {
+        Ok(object(call.interpreter, call.mem, Kind::Local))
+    }),
+    does(NAMES[1], |call| {
+        Ok(object(call.interpreter, call.mem, Kind::Session))
+    }),
+];
+
+/// Residual: a document of an opaque origin has no areas, and `localStorage` throws a SecurityError there. A window learns its
+/// document's origin with the parser of URLs; until then a page of a `data:` address finds an empty area.
+fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Value {
+    let window = window::window(interpreter, mem);
+    let kept = mem.get(window).storages[kind as usize];
+    if kept.as_object().is_some() {
+        return kept;
+    }
+    let of = of_window(interpreter, mem, kind);
+    let state = Value::handle::<{ tag::STATE }, _>(of);
+    let made = platform::make(interpreter, mem, Home::Storage, state);
+    let made = Value::object(made);
+    mem.edit(window).storages[kind as usize] = made;
+    made
+}
+
+/// The area of the windows of the origin.
+fn of_window(interpreter: &Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Ref<Area> {
+    let site = window::site(interpreter, mem);
+    if let Some(kept) = mem.get(site).areas[kind as usize].some() {
+        return kept;
+    }
+    let (items, absent) = (Map::new(mem), Map::new(mem));
+    let (r, new) = mem.make::<Area>(0);
+    (new.kind, new.items, new.absent) = (kind as u16, items, absent);
+    mem.edit(site).areas[kind as usize] = r;
+    r
+}
+
+/// Gives an area what the visit finds in it. Before any script runs.
+pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, kind: Kind, items: &[(&str, &str)]) {
+    let (of, store) = (of_window(interpreter, mem, kind), interpreter.store);
+    for (key, value) in items {
+        let (key, value) = (store.name(key), text::of_str(mem, value));
+        let size = text::len(store, mem, value) + text::len(store, mem, Value::name(key.0));
+        mem.edit(of).size += size;
+        let to = mem.get(of).items;
+        Map::add(store, mem, to, Value::name(key.0), value, Value::int(1));
+    }
+}
+
+/// HTML §12.2.1 "broadcast" as the other documents see it: the item is what another wrote, and the event `storage` says so. `by`:
+/// whose address the event has, or none where nobody is told.
+pub fn changed(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    kind: Kind,
+    [key, value, by]: [Option<&str>; 3],
+) {
+    let (of, store) = (of_window(interpreter, mem, kind), interpreter.store);
+    let name = key.map(|key| store.name(key));
+    let old = name.and_then(|name| {
+        let entry = Map::get(store, mem, mem.get(of).items, Value::name(name.0))?;
+        renderer_js::unknown::example(mem, entry.value)
+    });
+    let new = value.map(|value| text::of_str(mem, value));
+    match (name, new) {
+        (None, _) => empty(mem, of),
+        (Some(name), None) => {
+            take(store, mem, of, name);
+        }
+        (Some(name), Some(new)) => {
+            put(store, mem, of, name, new);
+        }
+    }
+    let Some(by) = by else {
+        return;
+    };
+    let area = object(interpreter, mem, kind);
+    let given = [
+        ("key", name.map_or(Value::NULL, |name| Value::name(name.0))),
+        ("oldValue", old.unwrap_or(Value::NULL)),
+        ("newValue", new.unwrap_or(Value::NULL)),
+        ("url", text::of_str(mem, by)),
+        ("storageArea", area),
+    ];
+    let home = Home::StorageEvent;
+    let event = event::create(interpreter, mem, home, "storage", 0, &given);
+    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    let outside = Value::int(crate::target::OUTSIDE);
+    let given = [Value::object(event), Value::object(global), outside];
+    tasks::queue(interpreter, mem, web(store).dispatch, given);
+}
+
+fn area(mem: &Mem, r: Ref<Object>) -> Ref<Area> {
+    let state = platform::state(mem, r).as_handle::<{ tag::STATE }, _>();
+    state.expect("a Storage has its area")
+}
+
+/// What the path knows of the key: its item's value, or what stands for no item. None where it has to ask.
+fn known(store: &Store, mem: &Mem, of: Ref<Area>, key: Name) -> Option<Value> {
+    let (area, key) = (mem.get(of), Value::name(key.0));
+    match Map::get(store, mem, area.items, key) {
+        Some(entry) => (entry.beside == Value::int(0)).then_some(entry.value),
+        None => match Map::get(store, mem, area.absent, key) {
+            Some(entry) => Some(entry.value),
+            None => (area.is_cleared != 0).then_some(Value::NULL),
+        },
+    }
+}
+
+/// Reads an item, the first time by asking for it. `otherwise` stands for no item: null for `getItem`, and undefined for a
+/// property.
+///
+/// Residual: a read of a missing key as a property and one by `getItem` are two sources, since the one gives undefined and the
+/// other null. The solver joins them once a source may hold nothing; until then a path may find a key by one and not by the other.
+fn read(s: &mut Step<'_, '_>, of: Ref<Area>, key: Value, otherwise: Value) -> Next {
+    let store = s.interpreter.store;
+    let name = match key.as_name() {
+        Some(name) => Name(name),
+        None => store.intern(text::whole(store, s.mem, key)),
+    };
+    let (items, key) = (s.mem.get(of).items, Value::name(name.0));
+    if s.stage() == 0 {
+        if let Some(v) = known(store, s.mem, of, name) {
+            return Next::Return(if v == Value::NULL { otherwise } else { v });
+        }
+        let example = Map::get(store, s.mem, items, key).map_or(otherwise, |entry| entry.value);
+        let area = NAMES[usize::from(s.mem.get(of).kind)];
+        let source = store.name(&format!("{area}.{}", store.text(name)));
+        return s.run(
+            Machine::ReadSource,
+            [Value::name(source.0), example],
+            OWN,
+            1,
+        );
+    }
+    let v = s.at(OWN);
+    match Map::find(store, s.mem, items, key) {
+        Some(position) => Map::set(s.mem, items, position, v, Value::int(0)),
+        None if otherwise == Value::NULL => {
+            let absent = s.mem.get(of).absent;
+            Map::add(store, s.mem, absent, key, v, Value::HOLE);
+        }
+        None => {}
+    }
+    Next::Return(v)
+}
+
+/// Takes all items away.
+fn empty(mem: &mut Mem, of: Ref<Area>) {
+    let (items, absent) = (mem.get(of).items, mem.get(of).absent);
+    Map::clear(mem, items);
+    Map::clear(mem, absent);
+    let of = mem.edit(of);
+    (of.size, of.is_cleared) = (0, 1);
+}
+
+/// HTML §12.2.1 "setItem()", or why the item does not fit.
+///
+/// Residual: QuotaExceededError is an interface of its own since 2025, with `quota` and `requested`; here it is a DOMException of
+/// that name, until the tables of interfaces have it.
+fn write(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: Ref<Area>,
+    key: Name,
+    value: Value,
+) -> Result<(), String> {
+    if !put(interpreter.store, mem, of, key, value) {
+        let key = interpreter.store.text(key);
+        return Err(format!("Setting the value of '{key}' exceeded the quota."));
+    }
+    let kind = mem.get(of).kind();
+    note(interpreter, mem, kind, Some(key), Some(value));
+    Ok(())
+}
+
+/// Gives the item a value, unless the area would be over its quota.
+fn put(store: &Store, mem: &mut Mem, of: Ref<Area>, key: Name, value: Value) -> bool {
+    let named = Value::name(key.0);
+    let area = mem.get(of);
+    let (items, absent) = (area.items, area.absent);
+    let units = |mem: &Mem, v| match renderer_js::unknown::example(mem, v) {
+        Some(v) if text::is_text(v) => text::len(store, mem, v),
+        _ => 0,
+    };
+    let old = Map::find(store, mem, items, named);
+    let was = old.and_then(|position| Map::entry(mem, items, position));
+    let was = was.map_or(0, |entry| units(mem, named) + units(mem, entry.value));
+    let size =
+        u64::from(area.size - was) + u64::from(units(mem, named)) + u64::from(units(mem, value));
+    if size > MOST.into() {
+        return false;
+    }
+    mem.edit(of).size = size as u32;
+    match old {
+        Some(position) => Map::set(mem, items, position, value, Value::int(0)),
+        None => {
+            Map::add(store, mem, items, named, value, Value::int(0));
+            if let Some(position) = Map::find(store, mem, absent, named) {
+                Map::remove(store, mem, absent, position);
+            }
+        }
+    }
+    true
+}
+
+/// Notes a change of an area for who keeps it.
+fn note(
+    interpreter: &mut Interpreter<'_>,
+    mem: &Mem,
+    kind: Kind,
+    key: Option<Name>,
+    value: Option<Value>,
+) {
+    let store = interpreter.store;
+    visit::happened(interpreter, mem, || Happened::Stored {
+        kind,
+        key: key.map(|key| store.text(key).to_string()),
+        value: value.map(|v| {
+            let v = renderer_js::unknown::example(mem, v).filter(|v| text::is_text(*v));
+            v.map_or(String::new(), |v| text::whole(store, mem, v).to_string())
+        }),
+    });
+}
+
+/// Whether there was an item. The path knows from here on that there is none.
+fn remove(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
+    let was_there = take(interpreter.store, mem, of, key);
+    if was_there {
+        let kind = mem.get(of).kind();
+        note(interpreter, mem, kind, Some(key), None);
+    }
+    was_there
+}
+
+fn take(store: &Store, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
+    let (items, absent, key) = (mem.get(of).items, mem.get(of).absent, Value::name(key.0));
+    let found = Map::find(store, mem, items, key);
+    if let Some(position) = found {
+        let value = Map::entry(mem, items, position).expect("just found").value;
+        let value = renderer_js::unknown::example(mem, value).filter(|v| text::is_text(*v));
+        let units = value.map_or(0, |v| text::len(store, mem, v)) + text::len(store, mem, key);
+        mem.edit(of).size -= units;
+        Map::remove(store, mem, items, position);
+    }
+    match Map::find(store, mem, absent, key) {
+        Some(position) => Map::set(mem, absent, position, Value::NULL, Value::HOLE),
+        None => {
+            Map::add(store, mem, absent, key, Value::NULL, Value::HOLE);
+        }
+    }
+    found.is_some()
+}
+
+/// The name that a key has among the properties of an area's object, where no ordinary property hides it: Web IDL §3.9.7
+/// "named property visibility algorithm".
+fn visible(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    key: Key,
+) -> Option<Name> {
+    if platform::interface_of(interpreter.store, mem, r) != Some(Home::Storage) {
+        return None;
+    }
+    let name = match key {
+        Key::Index(index) => return Some(interpreter.store.name(&index.to_string())),
+        Key::Open(_) => return None,
+        Key::Name(name) if name.is_symbol() => return None,
+        Key::Name(name) => name,
+    };
+    if interpreter.own_name(mem, r, name).is_some() {
+        return None;
+    }
+    let above = mem.get(r).prototype.some();
+    let is_hidden =
+        above.is_some_and(|above| !matches!(interpreter.get(mem, above, key), Got::Absent));
+    (!is_hidden).then_some(name)
+}
+
+/// [[GetOwnProperty]] of an area's object.
+pub fn own(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    key: Key,
+) -> Option<Property> {
+    let name = visible(interpreter, mem, r, key)?;
+    let items = mem.get(area(mem, r)).items;
+    let entry = Map::get(interpreter.store, mem, items, Value::name(name.0))?;
+    Some(Property {
+        value: entry.value,
+        attributes: PLAIN,
+        place: Place::Computed,
+    })
+}
+
+pub fn names(mem: &Mem, r: Ref<Object>) -> Names {
+    Names::Of(mem.get(area(mem, r)).items)
+}
+
+pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, key: Key) -> bool {
+    let Some(name) = visible(interpreter, mem, r, key) else {
+        return false;
+    };
+    let of = area(mem, r);
+    remove(interpreter, mem, of, name)
+}
+
+/// The function that reads the property: none where the path knows its item, or that there is none, as a visit does from the first.
+///
+/// Residual: `in` finds a property wherever there is such a function, so a path for the solver finds each key that it has not read.
+/// The diff that has `in` read the item and compare it asks for one there too.
+pub fn reads(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    key: Key,
+) -> Option<Value> {
+    let name = visible(interpreter, mem, r, key)?;
+    let of = area(mem, r);
+    let store = interpreter.store;
+    if known(store, mem, of, name).is_some() {
+        return None;
+    }
+    let items = mem.get(of).items;
+    let has_none = Map::get(store, mem, items, Value::name(name.0)).is_none();
+    if has_none && mem.get(interpreter.path).is_plain != 0 {
+        return None;
+    }
+    let reads = web(interpreter.store).reads_named;
+    Some(named::function(interpreter, mem, r, name, reads))
+}
+
+pub fn writes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    key: Key,
+) -> Option<Value> {
+    let name = visible(interpreter, mem, r, key)?;
+    let writes = web(interpreter.store).writes_named;
+    Some(named::function(interpreter, mem, r, name, writes))
+}
+
+/// The machine of `reads`.
+pub fn reads_name(s: &mut Step<'_, '_>) -> Next {
+    let (of, name) = (area(s.mem, s.object(A)), s.at(B));
+    read(s, of, name, Value::UNDEFINED)
+}
+
+/// Sets the item of the name to a text, or gives why not.
+pub fn set(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    name: Name,
+    value: Value,
+) -> Result<(), (&'static str, String)> {
+    let full = |why| (QUOTA, why);
+    write(interpreter, mem, area(mem, r), name, value).map_err(full)
+}

@@ -1,0 +1,271 @@
+//! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
+//! painted behind that of its container and laid into its box.
+//!
+//! Residual. Not covered: a list by parts that stay over a change, so each picture is made of the whole page; the document of a frame that
+//! another renderer has; and the scroll bars of a frame. The next diffs build: the list of a fragment, found by the fragment; the box of
+//! such a frame in the list, in which who draws it lays the other renderer's picture; and the bars of a hole. Absence shows as: a page of
+//! much text that answers late, an empty box where an advertisement stands, and a frame that scrolls without a bar.
+
+use crate::{Pages, tasks};
+use raster::path::Rect;
+use renderer_base::Work;
+use renderer_dom::{Changes, Node};
+use renderer_faces::Shared;
+use renderer_heap::{Mem, Ref, World};
+use renderer_js::interpret::Interpreter;
+use renderer_layout::lines::There;
+use renderer_layout::style::word;
+use renderer_layout::unit::LayoutUnit;
+use renderer_paint::{Caret, Hole, Page, Painted, Painter};
+use renderer_web::boxes::{self, View};
+use renderer_web::{canvas, document, frames, sheets, window};
+use std::task::Poll;
+
+/// What a page shows.
+pub struct Picture {
+    pub painted: Painted,
+    /// The page's size, which is the window's where it is smaller, that of the window, and how far the page is scrolled in it, in whole
+    /// pixels.
+    pub size: [u32; 2],
+    pub window: [u32; 2],
+    pub scrolled: [u32; 2],
+    /// How wide the window's scroll bar at its right is, and how high the one below.
+    pub bars: [u32; 2],
+    /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
+    /// window: left, top, right and bottom of each part.
+    pub wheels: u32,
+    pub holds: Vec<[u32; 4]>,
+}
+
+/// What a picture is of: another one is needed where one of these is another. How often the documents of the page and its frames changed,
+/// something in them was scrolled, something was drawn on a canvas in them and an image of their styles came, and how many turns of the wheel
+/// the page had.
+pub type Shows = [u32; 5];
+
+/// A page that is being painted, in a world forked from the page's for that alone.
+#[derive(Default)]
+pub struct Painting {
+    /// Its document, and those of its frames, each behind the one that it stands in.
+    all: Vec<One>,
+    /// How many of them are painted.
+    done: usize,
+}
+
+struct One {
+    document: Ref<Node>,
+    /// The place of the document around it, and the box there.
+    within: Option<(usize, Hole)>,
+    painter: Option<Painter>,
+    canvases: canvas::Shown,
+    is_begun: bool,
+    /// What it shows.
+    shows: Option<Picture>,
+}
+
+impl One {
+    fn new(document: Ref<Node>, within: Option<(usize, Hole)>) -> One {
+        One {
+            document,
+            within,
+            painter: None,
+            canvases: canvas::Shown::default(),
+            is_begun: false,
+            shows: None,
+        }
+    }
+
+    /// Goes on with it, in its realm. Ready with whether all that it needs is there.
+    fn step(
+        &mut self,
+        interpreter: &mut Interpreter<'_>,
+        mem: &mut Mem,
+        (faces, work): (&Shared, &mut Work),
+    ) -> Poll<There> {
+        if !std::mem::replace(&mut self.is_begun, true) {
+            boxes::part_for_picture(interpreter, mem);
+        }
+        match boxes::for_picture(interpreter, mem, work) {
+            Poll::Ready(There::Yes) => {}
+            step => return step,
+        }
+        match canvas::for_picture(interpreter, mem, &mut self.canvases, work) {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(true) => {}
+            Poll::Ready(false) => return Poll::Ready(There::Comes),
+        }
+        let styled = sheets::styled(interpreter, mem);
+        let mem = &*mem;
+        let store = interpreter.store;
+        let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
+        let images = boxes::images(interpreter, mem);
+        boxes::view(interpreter, mem, &styled, |view| {
+            let Some(view) = view else {
+                return Poll::Ready(There::Yes);
+            };
+            let window = view.window();
+            let size = [0, 1].map(|axis: usize| whole(window.area[axis].max(window.size[axis])));
+            let caret = boxes::caret(store, mem, self.document);
+            let page = Page {
+                caret: caret.map(|(of, at)| Caret { of, at }),
+                image: &|address: &str| boxes::image(store, mem, images, address),
+                look: &|r| boxes::look(store, mem, r),
+                laid: view.laid(),
+                body: document::body(mem, self.document).some(),
+                canvas: Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32),
+                canvases: &self.canvases,
+            };
+            let painter = self.painter.get_or_insert_with(|| Painter::new(page));
+            painter.step(page, &mut faces.table(), work).map(|painted| {
+                let holds = match frames.heeds_wheels {
+                    0 => holding(&view, &painted, size),
+                    _ => vec![[0, 0, size[0], size[1]]],
+                };
+                self.shows = Some(Picture {
+                    wheels: frames.wheels,
+                    holds,
+                    painted,
+                    size,
+                    window: window.size.map(whole),
+                    scrolled: window.at.map(whole),
+                    bars: view.laid().run.bars().map(whole),
+                });
+                There::Yes
+            })
+        })
+    }
+}
+
+fn whole(of: LayoutUnit) -> u32 {
+    of.round().pixels().max(0.0) as u32
+}
+
+/// The parts of the page whose boxes a wheel scrolls.
+fn holding(view: &View<'_>, painted: &Painted, size: [u32; 2]) -> Vec<[u32; 4]> {
+    let scrolls = |r| {
+        let style = view.style(r);
+        let is_open = ["overflow-x", "overflow-y"].map(|axis| {
+            let axis = word(&style, axis);
+            matches!(axis, "auto" | "scroll")
+        });
+        let most = view.scroller(r).map(|port| port.most());
+        most.is_some_and(|most| (0..2).any(|axis| is_open[axis] && most[axis] > LayoutUnit::ZERO))
+    };
+    let cuts = painted.cuts.iter().filter(|(r, _)| scrolls(*r));
+    cuts.map(|(_, at)| cut(*at, size)).collect()
+}
+
+/// What of a rectangle lies in a picture of this size.
+fn cut(at: Rect, size: [u32; 2]) -> [u32; 4] {
+    let side = |of: f32, most: u32| (of.max(0.0) as u32).min(most);
+    [
+        side(at.left, size[0]),
+        side(at.top, size[1]),
+        side(at.right, size[0]),
+        side(at.bottom, size[1]),
+    ]
+}
+
+impl Pages<'_> {
+    /// What a picture of the page would be of, or none while it is render-blocked.
+    pub fn shows(&self, world: &World) -> Option<Shows> {
+        let mem = &world.mem;
+        let interpreter = &self.interpreter;
+        let document = mem.get(world.anchor::<crate::Page>()).document;
+        let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
+        let drawn = mem.get(window::site(interpreter, mem)).drawn;
+        let own = [
+            Changes::count(mem, document),
+            frames.scrolled,
+            drawn,
+            frames.pictured,
+        ];
+        let inner = frames::documents(interpreter, mem).into_iter();
+        // One that another takes the place of has another count, so that the sum alone would not tell.
+        let mix = |all: u32, own: u32| all.wrapping_mul(0x0100_0193) ^ own.wrapping_add(1);
+        let all = inner.fold(own, |all, (document, [scrolled, drawn, pictured])| {
+            [
+                mix(all[0], Changes::count(mem, document)),
+                mix(all[1], scrolled),
+                mix(all[2], drawn),
+                mix(all[3], pictured),
+            ]
+        });
+        let [changes, scrolls, draws, images] = all;
+        let shows = [changes, scrolls, draws, images, frames.wheels];
+        (!tasks::is_render_blocked(interpreter, mem)).then_some(shows)
+    }
+
+    /// Goes on with the picture. Ready with none where a font comes first, or where there is none at all.
+    pub fn paint(
+        &mut self,
+        world: &mut World,
+        painting: &mut Painting,
+        faces: &Shared,
+        work: &mut Work,
+    ) -> Poll<Option<Picture>> {
+        let interpreter = &mut self.interpreter;
+        interpreter.stand(&world.mem, Self::path(world));
+        if painting.all.is_empty() {
+            let page = world.mem.get(world.anchor::<crate::Page>());
+            painting.all.push(One::new(page.document, None));
+        }
+        let mem = &mut world.mem;
+        while painting.done < painting.all.len() {
+            let own = painting.done;
+            let one = &mut painting.all[own];
+            let step = frames::within_that_of(
+                interpreter,
+                mem,
+                one.document,
+                |interpreter, mem| match own != 0 && tasks::is_render_blocked(interpreter, mem) {
+                    true => Poll::Ready(There::Yes),
+                    false => one.step(interpreter, mem, (faces, work)),
+                },
+            );
+            match step {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(There::Yes) => {}
+                Poll::Ready(There::Comes | There::Never) => return Poll::Ready(None),
+            }
+            let shows = one.shows.as_mut();
+            for hole in shows.map_or(Vec::new(), |of| std::mem::take(&mut of.painted.holes)) {
+                let shown = frames::pictured(interpreter, mem, hole.of, hole.size());
+                let inner = shown.map(|document| One::new(document, Some((own, hole))));
+                painting.all.extend(inner);
+            }
+            painting.done += 1;
+        }
+        Poll::Ready(painting.whole())
+    }
+}
+
+impl Painting {
+    /// The picture of the page with those of its frames in it.
+    fn whole(&mut self) -> Option<Picture> {
+        // Each stands behind the one that it is laid into, so the last goes first.
+        let mut into: Vec<Vec<(Hole, Picture)>> = Vec::new();
+        into.resize_with(self.all.len(), Vec::new);
+        while let Some(One { within, shows, .. }) = self.all.pop() {
+            let mut filled = into.pop().expect("as many as there are");
+            // They came from the last to the first.
+            filled.reverse();
+            let shows = shows.map(|mut of| {
+                let filled = filled.into_iter().map(|(hole, inner)| {
+                    let is_larger = (0..2).any(|axis| inner.size[axis] > hole.size()[axis]);
+                    if is_larger || !inner.holds.is_empty() {
+                        of.holds.push(cut(hole.area, of.size));
+                    }
+                    (hole, inner.painted, inner.scrolled)
+                });
+                of.painted.fill(filled.collect());
+                of
+            });
+            match (within, shows) {
+                (Some((around, hole)), Some(of)) => into[around].push((hole, of)),
+                (Some(_), None) => {}
+                (None, shows) => return shows,
+            }
+        }
+        None
+    }
+}

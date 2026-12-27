@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures Chrome on this runner's OS: Chrome for Testing at CHROME_VERSION, or at engine/followed_chromium.json's
+# Measures Chrome on this runner's OS: Chrome for Testing at CHROME_VERSION, or at tools/followed_chromium.json's
 # fullVersion where that is unset or empty, loads testing/fetch_metadata_site.mjs through testing/wire_capture.mjs on
 # the session's display (Xvfb on Linux), testing/followed_platform_row.mjs states this OS's platform row from the
 # capture, and testing/dns_query_capture.mjs states the DNS queries it makes. Another version than the followed one is
@@ -9,7 +9,7 @@ set -u
 out="$1" capture="$2"
 cd "$(dirname "$0")/../.." || exit 2
 . testing/ci/report.sh
-followed="$(node -p 'require("./engine/followed_chromium.json").fullVersion')" || exit 2
+followed="$(node -p 'require("./tools/followed_chromium.json").fullVersion')" || exit 2
 version="${CHROME_VERSION:-$followed}"
 report_open "$out" "Chrome $version on $(uname -s)"
 # wire_capture.mjs's certificate names its subjectAltName with req -addext, which OpenSSL 1.1.1 and later take.

@@ -1,0 +1,100 @@
+# Google Chrome for Testing 159.0.8154.112
+canParse,length,name,parse,prototype constructor,hash,host,hostname,href,origin,password,pathname,port,protocol,search,searchParams,toJSON,toString,usernameSymbol(Symbol.toStringTag)
+length,name,prototype append,constructor,delete,entries,forEach,get,getAll,has,keys,set,size,sort,toString,valuesSymbol(Symbol.iterator),Symbol(Symbol.toStringTag)
+href,true,true,,function,undefined
+origin,true,true,,undefined,undefined
+toString,true,true,true,undefined,function
+toJSON,true,true,true,undefined,function
+searchParams,true,true,,undefined,undefined
+size,true,true,undefined,undefined,undefined
+get,true,true,true,undefined,function
+entries,true,true,true,undefined,function
+forEach,true,true,true,undefined,function
+toString,true,true,true,undefined,function
+Symbol(Symbol.iterator),false,true,true,undefined,function
+Symbol(Symbol.toStringTag),false,true,false,undefined,string
+1 URL 0 1 1 2 1
+true
+TypeError: Failed to construct 'URL': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+TypeError: Failed to construct 'URL': 1 argument required, but only 0 present.
+TypeError: Failed to construct 'URL': Invalid URL
+TypeError: Failed to construct 'URL': Invalid base URL
+TypeError: Failed to construct 'URL': Invalid base URL
+https://u:p@h:8080/x/a?b#c
+https://a/%20b
+TypeError: Failed to construct 'URL': Cannot convert a Symbol value to a string
+null
+/a
+false true false
+TypeError: Failed to execute 'canParse' on 'URL': 1 argument required, but only 0 present.
+TypeError: Illegal invocation
+TypeError: Illegal invocation
+TypeError: Illegal invocation
+href=https://me:pw@example.org:8080/a/b.html?x=1&y=2&x=3#frag origin=https://example.org:8080 protocol=https: username=me password=pw host=example.org:8080 hostname=example.org port=8080 pathname=/a/b.html search=?x=1&y=2&x=3 hash=#frag
+https://me:pw@example.org:8080/a/b.html?x=1&y=2&x=3#frag true {"u":"https://me:pw@example.org:8080/a/b.html?x=1&y=2&x=3#frag"} [object URL]
+true x=1&y=2&x=3 3
+?x=1&y=2&x=3&z=a+b%26c%3Dd%2B%C3%A9 x=1&y=2&x=3&z=a+b%26c%3Dd%2B%C3%A9
+https://me:pw@example.org:8080/a/b.html?y=2&x=3&z=a+b%26c%3Dd%2B%C3%A9#frag
+https://me:pw@example.org:8080/a/b.html?y=%7E%21*%27%28%29&x=3&z=a+b%26c%3Dd%2B%C3%A9#frag
+https://me:pw@example.org:8080/a/b.html#frag "" 0
+a,1;b,2 https://me:pw@example.org:8080/a/b.html?a=1&b=2#frag
+c, true href=http://other/?c origin=http://other protocol=http: username= password= host=other hostname=other port= pathname=/ search=?c hash=
+TypeError: Failed to set the 'href' property on 'URL': Invalid URL
+href=http://other/?c origin=http://other protocol=http: username= password= host=other hostname=other port= pathname=/ search=?c hash=
+protocol https https://other/?c
+protocol mailto: https://other/?c
+username a@b https://a%40b@other/?c
+password : https://a%40b:%3A@other/?c
+host x:81 https://a%40b:%3A@x:81/?c
+hostname y:82 https://a%40b:%3A@x:81/?c
+port 443 https://a%40b:%3A@x/?c
+port 90x https://a%40b:%3A@x:90/?c
+port  https://a%40b:%3A@x/?c
+pathname p/../q ?# https://a%40b:%3A@x/q%20%3F%23?c
+search  https://a%40b:%3A@x/q%20%3F%23
+search ? https://a%40b:%3A@x/q%20%3F%23
+search a'b c# https://a%40b:%3A@x/q%20%3F%23?a%27b%20c%23
+hash  https://a%40b:%3A@x/q%20%3F%23?a%27b%20c%23
+hash # https://a%40b:%3A@x/q%20%3F%23?a%27b%20c%23#
+hash a b`<> https://a%40b:%3A@x/q%20%3F%23?a%27b%20c%23#a%20b%60%3C%3E
+origin x https://a%40b:%3A@x/q%20%3F%23?a%27b%20c%23#a%20b%60%3C%3E
+searchParams 1 https://a%40b:%3A@x/q%20%3F%23?a%27b%20c%23#a%20b%60%3C%3E
+host href=mailto:x@y?s#h origin=null protocol=mailto: username= password= host= hostname= port= pathname=x@y search=?s hash=#h
+username href=mailto:x@y?s#h origin=null protocol=mailto: username= password= host= hostname= port= pathname=x@y search=?s hash=#h
+port href=mailto:x@y?s#h origin=null protocol=mailto: username= password= host= hostname= port= pathname=x@y search=?s hash=#h
+pathname href=mailto:x@y?s#h origin=null protocol=mailto: username= password= host= hostname= port= pathname=x@y search=?s hash=#h
+search href=mailto:x@y?z#h origin=null protocol=mailto: username= password= host= hostname= port= pathname=x@y search=?z hash=#h
+hash href=mailto:x@y?z#z origin=null protocol=mailto: username= password= host= hostname= port= pathname=x@y search=?z hash=#z
+web+x:/.//b //b
+web+x://h//b
+TypeError: Failed to construct 'URLSearchParams': Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements
+TypeError: Failed to construct 'URLSearchParams': Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements
+TypeError: Failed to construct 'URLSearchParams': The provided value cannot be converted to a sequence.
+TypeError: Failed to construct 'URLSearchParams': @@iterator must be a callable.
+null=  5= true=
+%3Fa=A%25zz%EF%BF%BD+&=&b=&a=%3Dc%3D
+TypeError: Failed to construct 'URLSearchParams': Cannot convert a Symbol value to a string
+m=n&o=p
+a=1&a=2
+%EF%BF%BD=%EF%BF%BD
+1 null 1,3 0 true true false true true
+a=2&b=1&b=3&c=
+a,b,b,c 2,1,3, a,2|b,1|b,3|c, 4
+2 a true true
+1 b true true
+3 b true true
+ c true true
+TypeError: Failed to execute 'forEach' on 'URLSearchParams': 1 argument required, but only 0 present.
+TypeError: Failed to execute 'forEach' on 'URLSearchParams': parameter 1 is not of type 'Function'.
+TypeError: Failed to execute 'append' on 'URLSearchParams': 2 arguments required, but only 1 present.
+TypeError: Failed to execute 'get' on 'URLSearchParams': 1 argument required, but only 0 present.
+[object URLSearchParams Iterator] nextSymbol(Symbol.toStringTag)  {"done":false,"value":["a","2"]}
+{"done":false,"value":["c",""]} {"done":true} {"done":true}
+{"done":false,"value":["d","4"]}
+TypeError: Illegal invocation
+TypeError: Illegal invocation
+TypeError: Illegal invocation
+true
+next,true,true,true,undefined,function
+mine http://a/ true
+a=b true

@@ -1,6 +1,6 @@
 //! The sandboxed program's side: what it does first in main, before it reads a byte it did not make. In order:
 //! the descriptor table is checked to be exactly the one the spawner placed; for a program granted no file, the
-//! root becomes an empty read-only tmpfs; core dumps and ptrace attachment are refused; every capability is
+//! root becomes an empty read-only tmpfs; core dumps and ptrace attachment are refused and memory is limited; every capability is
 //! dropped and cannot be regained; Landlock, which sets no_new_privs first, confines the process to its grants. The
 //! seccomp filter comes last (`crate::Locked::seal`), once the program has made the threads and mappings it needs.
 
@@ -170,9 +170,31 @@ fn drop_capabilities(last_cap: u32) {
     );
 }
 
-/// Confines this process to `grants`, keeping exactly the descriptors `kept` (each a target the spawner
+/// Has the program commit no more private memory than this that it can write, and never again more.
+fn limit_memory(most: u64) {
+    let mut own = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: an integer resource and a live rlimit, which the first call writes.
+    unsafe {
+        rc(
+            libc::getrlimit(libc::RLIMIT_DATA, &mut own).into(),
+            "reading RLIMIT_DATA",
+        );
+        // A spawner's own lower limit stands.
+        own.rlim_cur = own.rlim_cur.min(most);
+        own.rlim_max = own.rlim_max.min(most);
+        rc(
+            libc::setrlimit(libc::RLIMIT_DATA, &own).into(),
+            "RLIMIT_DATA",
+        );
+    }
+}
+
+/// Confines this process to `grants`, which commits `most` bytes of memory, keeping exactly the descriptors `kept` (each a target the spawner
 /// placed). Must be called first in main, while the process has one thread, so every thread inherits it.
-pub fn lockdown(kept: &[RawFd], grants: &Grants<'_>) {
+pub fn lockdown(kept: &[RawFd], most: u64, grants: &Grants<'_>) {
     assert!(
         threads() == 1,
         "lockdown runs before the process starts a thread, which would escape Landlock"
@@ -213,6 +235,7 @@ pub fn lockdown(kept: &[RawFd], grants: &Grants<'_>) {
             "PR_SET_DUMPABLE 0",
         );
     }
+    limit_memory(most);
     drop_capabilities(last_cap);
     landlock::restrict(grants);
 }

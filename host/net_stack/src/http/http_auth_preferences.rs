@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::url::scheme_host_port::SchemeHostPort;
+use crate::base::scheme_host_port::SchemeHostPort;
 
 /// The filter of challengers allowed every registered scheme.
 pub type HttpAuthSchemeFilter = Box<dyn Fn(&SchemeHostPort) -> bool>;

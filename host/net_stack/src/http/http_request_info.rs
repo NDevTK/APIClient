@@ -12,11 +12,11 @@ use super::http_request_headers::HttpRequestHeaders;
 use crate::base::privacy_mode::PrivacyMode;
 use crate::base::request_priority::DEFAULT_PRIORITY_INCREMENTAL;
 use crate::base::upload_data_stream::UploadDataStream;
-use crate::url::gurl::Gurl;
+use url::Url;
 
 #[derive(Clone)]
 pub struct HttpRequestInfo {
-    pub url: Gurl,
+    pub url: Url,
     pub method: Vec<u8>,
     /// The fields the zone computed, in their order; HttpNetworkTransaction's BuildRequestHeaders merges them
     /// after its own.
@@ -33,12 +33,12 @@ pub struct HttpRequestInfo {
     pub privacy_mode: PrivacyMode,
 }
 
-/// HttpRequestInfo(): an empty URL and method, no fields, no body, the default incremental flag and
-/// PRIVACY_MODE_DISABLED.
-impl Default for HttpRequestInfo {
-    fn default() -> Self {
+impl HttpRequestInfo {
+    /// HttpRequestInfo() for `url`: an empty method, no fields, no body, the default incremental flag and
+    /// PRIVACY_MODE_DISABLED.
+    pub fn new(url: Url) -> Self {
         Self {
-            url: Gurl::default(),
+            url,
             method: Vec::new(),
             extra_headers: HttpRequestHeaders::new(),
             upload_data_stream: None,

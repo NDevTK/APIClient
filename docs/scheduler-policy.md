@@ -4,97 +4,81 @@ The rules every policy keeps are in `docs/spec/scheduler.md`. This file holds th
 constants are heuristics under CLAUDE.md's disposition rule: a change to one is a change to this file, made with the
 real-site evidence for it.
 
-## Level 2: flows within a document
+## Level 2: the paths of a page
 
-The thread is shared by halves between the observed class and the rest (docs/spec/scheduler.md) by a stride over work, the retired work, the price of what a search for uncalled code read, and 64 units a fork: the class in service keeps the thread until it leads by one work quantum, or, for the rest, until the lead is paid back, so a class that wakes is dispatched within one quantum. One half is the split that names neither side; the quantum is ENGINE_QUANTUM_WORK, the unit the thread is already handed out in. The fork's 64 is a placeholder read off one profile of the solving process (stackblitz at 1c98395b0, 45 s, one run): forks took 9.9% of the samples for 62,213 worlds and the page's code 48% for 19.9 M units, so a fork cost what 66 units of page code did.
+`renderer/solver/src/queue.rs`, `explorer.rs` and `act.rs`. A turn is one quantum of work, given to a path or to a search for the text that leads one. Each rule is an order: nothing is dropped, and a path waits longer the less it can still show.
 
-Evidence for the halves (release host, twitch, 90 s backstop, one run each, 2026-12-22, load about 20): at 9efde58cd, whose order had no shares, 3 of the page's scripts were recorded, over 602 dispatches and 8.3 M work; at 775fcce56, whose only solver change over its base was the shares, 136, over 7,872 dispatches and 41.2 M work, of which the observed class received 20.1 M and the rest 21.0 M. The two revisions differ by more than the shares, neither run's page code composed a request on the page's own run, and the ratio of the halves has not been compared with another.
+**The visit's own path has every second turn** while it can go on, and fifteen of sixteen until its page is loaded. It is a share and no rank (docs/spec/scheduler.md). A half is the split that names neither side. The fifteen are a placeholder: all turns were as good on the pages below and leave nothing to the others where a script before the load never ends. Addresses without queries that a run had come to, by its work (`explore.rs`, one run each, 2026-12-27):
 
-A search is on the half that runs it since 2026-12-22 (release host, twitch at 226507a40, 180 s, one run): 2,313 takes of uncalled bodies walked the whole heap each, 122 of 169 s of step time and no retired work, so the half that held them was never spent and the page's own run stood runnable and unserved. Most takes now read a list the path keeps of the closures it made, and a walk hands over everything it found.
+| page | loaded after, of its own work | with half, at 5M, 10M, 40M | with fifteen of sixteen | with all until the load |
+|---|---|---|---|---|
+| vuejs.org | 2.1M | 26, 43, 49 | 52, 52, 53 | 56, 57, 58 |
+| developer.mozilla.org | 2.2M | 49, 62, 92 | 57, 64, 105 | 57, 64, 103 |
+| react.dev | 8.7M | 51, 54, 62 | 53, 53, 63 | 53, 53, 63 |
 
-The thread has three claims: the page's own run a half, and of the other half a proof search one half and the explored worlds the other, each by the same stride and each given to the others while it holds nobody runnable. The proof's claim is a placeholder set on the coordinator's judgment, not on a site: once a page's own run mints worlds from its half, a search standing among them in one order was not served (the fixtures candbase and refireclickmsg fired nothing in 420 s, and in 16 s before the halves). What the claim cost and gave on seven sites (eb596c755, release host, one run each; work in millions):
+It made no difference on linear.app (326, 326, 334 addresses, 360 at 120M) nor on youtube.com, whose own path ended at a function that is not built.
 
-| site | proof | all | what the searches were |
-|---|---|---|---|
-| twitch | 16.5 | 62.2 | no payload: endpoint witnesses for `gql.twitch.tv/gql`, already verified, running on |
-| figma | 13.0 | 77.9 | two navigation witnesses, and one search at a `location` sink whose scheme the page decides |
-| nytimes | 3.5 | 7.5 | 22 at one `innerHTML` whose value rests on a `host` member |
-| stackblitz | 2.0 | 15.8 | one endpoint witness |
-| slack, booking, tldraw | 0 | | none opened |
+**What is left is shared by lanes, by their work.** A lane is what has so many acts of others on its path, the attacks of those apart from the rest. Each lane has the same share of work, halved for each act: an act more is worth a turn of what has one less, twice over, so no depth of acts starves and none starves the page's own code. The attacks have a lane beside the paths because a place that an attacker's text has come to is proven while others are still found. The halves are the split that names no side; no site has spoken for them.
 
-No payload fired. Nearly all of twitch's was a witness that had been observed and was still served, which is a fault in ending it and not in the share: a witness's runs now end when its request is observed. The totals are the shares' charges, which hold the price of a search of the heap for uncalled code beside retired work (nytimes: 1,821 searches, 3.5 of the 7.5).
+**What had the fewest turns comes first in a lane.** An answer at a place in the page's code is an arm, and so is a click on an element of a kind (its name and its classes) and a message to the page. What waits is there for an arm: a search for its text, the path that was led to it, and what goes on from there. Its place is
 
-Two members the order ranks level go by date, the one whose path was shorter at its last fork first, and then the older. A path's length is its work and the price of a fork (64) for each decision it took: an engine loop over an unknown list runs in a unit or two a pass and makes several worlds in each, so by work alone every pass came before the arm beside the loop that was ten units further on (the fixture msglang made 86,000 worlds of one list and never ran the arm that proves its sink). The birth count alone filed everything a running path mints in one quantum ahead of what a shorter path minted a moment later, so a listener's second act waited behind every first act of a page with a timer; and a world that kept the date of its birth went round a loop over an unknown length for as long as it stood, ahead of every shorter path (idbkpinject read 0 of 3 rows in 10,000 worlds that way). The price in the date is a placeholder no site has spoken for. Evidence (release host at 357251d03 with it and at 0d3ff6bbb without it, twitch, linear, stackblitz and airbnb, 90 s, two runs each, the builds taken in turn, box load 13 to 29): read at the least work of each pair, the eight pairs recorded the same calls and the same scripts, so it neither cost nor gained a find in what a page does in its first 10 to 46M work. Forks at a loop over an unknown length were 4 without it and 699 with it in one pair on twitch, and 0 and 104 in one on airbnb, so the loop of the fixture was not seen shortened on a site either. No search opened in any of the runs, so the order of proofs was not exercised. The rest of the date rests on fixtures (refireclickmsg, idbkpinject) and awaits a site.
+1. whether the arm never had a turn, or the path came in its last turn to a function that no path had called or made a request that none had made,
+2. then how many turns its arm had,
+3. then how many questions its path was asked and how many arms it was led to on its way, the fewest first,
+4. then its age.
 
-The member dispatched keeps the thread for a turn: one work quantum (ENGINE_QUANTUM_WORK), what its forks cost included. A fork ends no turn, and its sibling waits like any other member. A turn ends earlier where the member can run no more, where its share is no longer due, where a member of its share is worth a finding more (FLOW_TURN_MARGIN; the optimism of a site no path has run is at most one, so it ends no turn), and where it asks again a question it has forked at in this turn from the same call path: that is a loop's next iteration, which reaches nothing the last one did not, and the arms the loop has already left behind go first. Evidence (release host at 924331ca1, 90 s, one run each): of the switches, 37,348 of 39,672 on twitch, 8,622 of 10,462 on stackblitz and 93,616 of 166,181 on tldraw left a member that could run on and had just forked, and at 678a0966a a switch on stackblitz installed 2,733 entries. The repeat rule rests on a fixture: without it a world went round a loop over an unknown length for its whole turn, at an arm an iteration, and idbkpinject read none of its rows in 200 s. The margin is a placeholder: at half a finding (99bf8da66, 90 s) an arm at a new site took the thread, and 15,584 of 17,392 switches on twitch and 28,134 of 28,593 on stackblitz still left a member that had forked, 3,655 and 11,748 of them at the repeat rule. What would replace it is the count of findings lost to a rival that waited a quantum, which nothing reads yet.
+A path from the page's start is there for no arm, and stands by the turns that it had. An attack is there for the place that the attacker's text came to: the oldest at a place goes first, and after sixteen turns behind those that had fewer. The sixteen is a placeholder: a proof on the pages of the tests takes fewer.
 
-A rebuilt member dispatched before the point its park or sale took it at keeps the thread until it stands there or waits for the host, against any rival: its replay is charged to nobody and ends at a point its record fixes, and the moves it still owes there may retire no work. Evidence: the fixture msgorigin at ef096ee8b, resumed under another build, held 42 of 1,460 members one move short of their park for as long as it ran (150 s and 41,016 flows), all of them drive rows, which have no turn, behind the newer paths of the session; with this rule all 1,459 stood at their park after 82,458 events. No site has been read.
+Each step of the order is of the logarithm of how many wait, so an arm's turns are counted for the arm alone. An order by the turns of an arm beside each other arm of its path found a request that needs two parameters after 137 turns, where this one takes 323; on the saved sites it was level, and it had to look at every item again as the counts rose, which was two thirds of the time on a page of short turns.
 
-A turn that re-executed its member's path lasts, past that, as long as the re-execution did, and at least a quantum; the shares' clock waits for the same. Memory pressure sells the member a turn ends on, so where two members do not fit beside each other every turn re-executes a path before it goes on, and with turns of one length the re-executions sum to the square of the path. Evidence: the fixture ceupsale (two arms that each build 400,000 objects under a one per mille share of memory) sold 81 members in 159 s at 57566c13c, more than 288 in 420 s once a rebuilt member kept the thread to its park (63408ebf7), and took 20 s with turns this long, one run each. No site has been read.
+**Acts of others are done where the page waits for its own clock** a second after it was loaded or after the act before, by that clock, and then after two seconds, four, and so on, and where it has nothing left to do. There one more path goes on with one of the messages and clicks that the page takes, whose arm was served least, and leaves the others to the next. The second is a placeholder; what settles it is when the last listener of a load stands on the live pages, by their own clocks. Where the first pause of the page was taken instead, linear.app was clicked at all its 57 kinds of element before its scripts had taken up its markup, and nothing came of it. The doubling keeps the acts of a page whose timers never end to a share of its paths.
 
-A turn is one pull of the code site its member was dispatched at: what the member runs until the turn ends is that site's service, and a member that keeps the thread past its turn is charged where it stands. Charged to each site the turn passes, a member dispatched at a cheap site raised the count of every site it ran through while it left arms there it did not run, so those arms stood behind service none of them had received. Evidence: the fixture srcstring at ede65f2b7, whose loop over a split's unknown length passed the page's last read in 3,755 worlds and ran none of the arms that hold its value in 271,000 events (420 s); no site has been read.
+Evidence (`renderer/solver/examples/explore.rs`, turns of 1,000 as in the product, one run each, 2026-12-26, pages saved from the sites, replies to linear.app's requests written by hand). "Before" is the same order with the acts behind all that the page does by itself: none ever had a turn.
 
-The choices a task boundary offers beside the path's own work (an act on each listener's target, a scroll, a close request, an open of the address again, and a call of each function the page never called) stand as one member, a drive row, and not as a world each. A row makes one choice a dispatch, a world beside it, and acts and calls take turns while it holds both. It is ranked by a sixteenth of the drives that stand waiting, the share a waiting drive is ranked again by, so it makes the next one when those before it have run and not ahead of them, and it has no turn. A path leaves a row each time the count of programs and jobs it ran has doubled and once more where it has nothing left to run, and a function born since the path's last row is called before one an earlier row held. Evidence: at 37cdb25ae, which had turns and no rows, a world kept its turn to mint the calls of its page's functions, twitch 76,087 in 90 s against 13,575 before, and its call sites fell from 184 to 145 (one run each); the doubling and the sixteenth rest on fixtures (msgchain, actstimer, driverow).
+| page | work in millions | kinds of element clicked | functions called, before and with acts | addresses without queries, before and with acts |
+|---|---|---|---|---|
+| vuejs.org | 60 | 23 of 23 | 622, 665 | 30, 46 |
+| developer.mozilla.org | 60 | 13 of 13 | 746, 749 | 51, 84 |
+| react.dev | 60 | 33 of 33 | 2,704, 2,676 | 62, 68 |
+| linear.app | 200 | 56 of 56 | 4,316, 4,586 | 353, 360 |
 
-A drive's optimism falls with the drives of its body already explored, and a drive an act calls counts apart for each set of acts its path took before it, so a message after a click is new when only messages alone were tried. Its evidence is the same fixture.
+Every address of a run before is in the one with acts. How many of them no visit asks for is another count, and small where a visit asks for much: of linear.app's at 175M they are eight, five scripts and three addresses of calls and pages, since the live page asks for the others by itself. The first proof on a saved page of the Firing Range came at less work on 30 of the 35 that have one, and later on the five that check an origin or a referrer, where names of attacker.test are tried before others: at 238,000 units for 162,000 at the most.
 
-Inside each share the current Level 2 policy is one WFQ: accumulated emitted value, the flow's search fitness, a UCB optimism bonus counting service at the code site a flow stands at on the family's account (so arms minted at one site share one count and an arm reaching unserved code outranks a crowd; a running flow stands at the code it executes, re-read at each quantum of the service it gives under a page frame, never where a slice ends), minus work aging; a flow resting on an assumption ranks behind the observed world by a price per assumption.
+By age alone a request that needs two parameters at once was not made within 8M of work and one behind a loop over a list of 500 rows not within 30M; by the arms they came after 323 turns and at 0.3M.
 
-The price is a floor under the service count of the optimism bonus: the site a priced flow stands at reads as served at least that much per assumption, and a thousandth of the site's own service more, so among priced flows the site served least is first (evidence: the fixture splitunits, whose last branch waited behind every earlier one's arms while they read as level). It ranks such a flow by the one order every flow is ranked by, so it is no tier by construction, but the price is of the size of a minute's work and has no measured basis, so on many sites a run ends before an assumed flow is first dispatched.
+**The next round of a loop waits.** A path that parts at calls where it parted in the same turn rests, and goes on by its place: one turn on Vue's page left up to 1,300 arms at one loop, and 349,620 of about 360,000 forks stood there (2026-12-24).
 
-Evidence (release host at 43ed782ac, eight seeds, two alternating rounds of 60 s, 2026-12-21; discord left out, since the same arm answered 10 or 237 endpoints on it):
+**A text that led astray twice** has its search go on behind all of these.
 
-- Under this policy no assumed flow was dispatched on notion or bbc, and 4 and 8 on twitch, where 1188 and 3542 stood at the end; on linear 12 and 8 were, with 20 and 12 standing. A run's whole service was from half the price of one assumption (notion) to eleven times it (twitch).
-- Two arms started them earlier. Arm A let the service a family receives after a flow's birth pay its price; arm B priced an assumption at no more than its family had been served. Endpoints that rest on no assumption, round by round:
+**Where memory is short** the last in this order lets its world go first, and is made again from its answers when its turn comes. What makes it again stays in memory: the texts and the answers, of which paths share what they have in common. Where that takes more than there is for it, the solver of the page ends, what it found stays, and the panel says why it ended.
 
-| seed | this policy | arm A | arm B |
-|---|---|---|---|
-| twitch | 142, 144 | 24, 24 | 29, 29 |
-| slack | 28, 30 | 30, 26 | 6, 6 |
-| bbc | 581, 574 | 581, 581 | 537, 418 |
-| notion | 178, 178 | 181, 181 | 228, 228 |
+**All solvers together have half of the machine's memory**, or what the machine has left for them where that is less, each as much as the others (`share` in host/src/solving/mod.rs). The zone states it with each slice of work, so one more page takes from the others at their next slice, and `Explorer::within` shares it out. The half is a placeholder: solving is work behind the page that the person sees, and the half leaves as much to all else. What settles it is how much the person's pages and other programs take on real machines beside solvers of real sites, seen as the count of @SOLVERPAUSED and the time that the system pages.
 
-Starting assumed flows earlier cost observed endpoints on twitch in both arms, and on slack and bbc in arm B, which started the most; notion gained in arm B. linear, vercel and airbnb were level. So the price stands, and its size stays a placeholder.
+A new function and a new request count for one turn alone, and a finding for nothing beyond its place. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
 
 ## What a unit of work costs
 
-`core/timing/thread_work.h` prices each kind of engine work in the opcode unit. The rates come from the solver's thread on three saved sites (helix, linear, react.dev), sampled every 10 ms of its CPU, one release run of 150 s each at 63408ebf7 with a load of 6 to 11, on 2026-12-23. The interpreter, with the property reads, calls and concolic operations its opcodes make, came to 0.12 to 0.26 us a unit; 0.2 is the divisor.
+`renderer/base/src/work.rs` has the unit: an instruction of the interpreter. Each machine charges for a piece as it does it, by its input alone, so that a path costs the same on every computer and when it is made again:
 
-| kind | helix | linear | react.dev | units before | units now |
-|---|---|---|---|---|---|
-| compile, us a source byte or codegen input | 0.046 | 0.068 | 0.084 | 1 | 0.33 |
-| HTML parse, us a byte | 0.034 | 0.013 | 0.026 | 0.076 | 0.12 |
-| CSS parse, us a byte | 0.021 | 0.028 | 0.025 | 0.48 | 0.12 |
-| CSSOM build, us a byte | 0.086 | 0.22 | 0.25 | 0.35 | 0.92 |
-| XML parse, us a byte | | | 0.089 | 0.36 | 0.44 |
-| decode, us a byte | 0.005 | 0.010 | 0.008 | 0.04 | 0.04 |
-| layout question, us each | | 73 | 120 | 191 | 480 |
-| text shape, us a code point | | 0.51 | 0.47 | 1 | 2.4 |
-| style ask, us each | | 37 | 95 | 1 | 300 |
-| sheet emission, us a rule | 1.8 | 1.4 | 2.4 | 4.5 | 9 |
-| image decode, us an encoded byte | | | 0.035 | 0.09 | 0.18 |
-| Intl question, us a byte | | 0.29 | | 0.71 | 1.5 |
-| orphan take, us an entry | 0.26 | 0.19 | | 0.26 | 1.1 |
-| string domain, us a word | | | 0.003 | 0.026 | 0.016 |
+| what | units |
+|---|---|
+| an instruction (`js/src/interpret.rs`), a step of a pattern or of a text's domain, an element or a unit that a built-in goes over | 1 |
+| compiling: a goal of the parser; the units of the source; a list | 1; 1 for 64; 1 for 16 |
+| a node of the HTML parser, a token of a style sheet | 1 |
+| an element that is styled | 8 |
+| laying out: a box; its text; a change behind which a place is asked for | 1; 1 for 16 units; 64 |
+| a byte of a body that is read | 1 |
 
-The collector took 0.035 us a unit of its work, 0.18 units where 0.23 was charged; its work per birth was 8 and 14 units on two of the sites and 293 on helix, so a birth is charged 1.9 units where 0.38 was. The style ask is the CPU of the style change event's walk over the asks charged. A fork took 23, 72 and 380 us (react.dev, linear, helix, whose worlds stand on deep async frames), 117 to 1900 units, against the 64 charged; that charge is also how the path's length counts, so it stands until the two are told apart. Not measured on a site: a sale's items, a park's bytes and visits, a box read, a header pair, a canvas pixel.
+None of these was measured against another on this engine: what each takes of the processor for a unit is unknown, and the first of them that is far off shows as a page whose turns last long at little work.
 
-## For the next scheduler: what one uncalled function forked on
+Three things that take time are charged to nobody: a fork, the collector, and the compiling of a function at its first call, which the solver has done in one go. They depend on which path came first, so they are no part of a path's work (CLAUDE.md, "Scheduler"). Against the host's budget and a lane's share a turn costs 400 units beside what it did: 0.2 ms went for a turn of a page that does 70 units in each, half a microsecond for a unit of linear.app, whose turns do thousands (`explore` built with its checks, 2026-12-26).
 
-The Firing Range's `angular_post_message_parse/1.6.0` (release host at 4a53a21a4, 61 s, one run) made 159,614 worlds and no finding. The two counters that name a fork's site hold 80,779 forks, and 57,492 of them stand in one function nobody calls, AngularJS's `$$animateQueue.push(element, event, options, domOperation)`, called with invented arguments. Any page with jQuery-like class handling holds such a function.
+## A lesson: a function that nobody calls
 
-It read `options.addClass` and `options.removeClass`, split each at spaces and went over the parts, asking of each value: is it a string, a function, an array; has the list at least n parts (16,296 forks); is part n empty (7,724); is part n already a name of the private map (7,929). A list of n parts answers these in more than 2^n ways, and the worlds of the two options multiply: about 3,400 of the one stand beside about 3,000 of the other.
+On the Firing Range's Angular page the C engine spent 57,492 of 80,779 forks in one function that the page never calls, with arguments that it made up. Each part of a made-up list met the questions that the part before had met, so a fork is worth what its place in the code and its callers have not shown yet, whatever the index. Nothing found there was the page's own, while its message listener waited with a real attacker behind it: what the page can be brought to do by itself or by somebody comes before what it could do if it were called.
 
-What those forks could teach was little, and it was known early:
-- From the third part of a list on, each part met the same branches with the same outcomes as the one before. The questions differ only in the part's index, so a site's outcome under the same call path is old, whatever the index says.
-- Every write went to a map the function made itself. Nothing after the loops read a part, only whether the map had changed. A fork whose arms leave state that nothing outside the call can tell apart teaches nothing past the call's end.
-- The two options are never read together, so every pair of their answers holds what each answer held alone. A sum of the two sets of worlds would have covered what the product did.
-- The arguments were invented. No path of the page gives them, so nothing found there is a finding, while the page's own message listener waited with a real attacker behind it.
+## Level 1: pages
 
-So a world is worth what its last fork can still show: a branch outcome new for its site and call path. This is an order and no bound: the later parts stay in the frontier, behind everything that can still teach.
+Each page that is solved has a renderer of its own, which is given work in slices and rests behind each (host/src/solving, `give_work` in session.rs). As many work at once as there are processors, less one for the page the person sees. The page in view goes first, then the one that was given the fewest slices. A page is taken to have nothing left once it has no path that is new, no answer is owed to it, and its searches were given eight texts in vain. One that the person left ends then; when the system's room is short the oldest of those ends first, and the page in view last.
 
-## Level 1: documents, site then document
-
-Where a window shows a page, the person's attention orders the solving instances before Level 1 does (session.rs's `stage`): one whose frontier is being written down goes first, since it gives memory back; then the page in view and the routes; and one that solves a page the person left only where nothing else is ready to step. With four steps out at once, the pages left take the steps the page in view leaves free. An older page's processes end, its frontier written to the park store, once the system's room is short (process.rs's `room_is_short`), the oldest first, and a page come back to resumes it. The order and the division of the room (DiskTier::room_parts: each process that serves the person one part, all that work one part between them) are the coordinator's judgment, with no site evidence yet. That they hold memory level is shown by testing/page_visits_native.mjs.
-
-The current Level 1 policy is UCB1 over that tree: a node's index is an upper confidence bound on its novel value per pull (counts, so a Poisson KL bound, unit-free), over its pulls against its parent's, discounted so value the product has since absorbed stops predicting.
+The slice, the number of texts and the order are placeholders without evidence from real sites. What a page found is not weighed yet: the next policy divides the work by it, and `docs/spec/scheduler.md` says what that one has to keep.

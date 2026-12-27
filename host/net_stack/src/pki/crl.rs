@@ -19,7 +19,7 @@ use super::signature_algorithm::parse_signature_algorithm;
 use super::verify_certificate_chain::VerifyCertificateChainDelegate;
 use super::verify_name_match::normalize_name;
 use super::verify_signed_data::verify_signed_data;
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_GENERALIZEDTIME, CBS_ASN1_INTEGER,
     CBS_ASN1_SEQUENCE, CBS_ASN1_UTCTIME,
 };

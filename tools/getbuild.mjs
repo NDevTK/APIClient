@@ -1,0 +1,52 @@
+/* Fetches the release programs a run built (tools/ghtest.mjs, .github/workflows/programs.yml), so they are not compiled here again.
+ *
+ *   node tools/getbuild.mjs <rev> <dir>
+ *
+ * It waits for them and prints the directory <dir>/programs-<sha8>, which holds them. A run that failed exits nonzero with its
+ * address. */
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const die = (m) => { console.error(`[getbuild] ${m}`); process.exit(1); };
+const [rev, dir] = process.argv.slice(2), program = "programs";
+if (!rev || !dir) die("usage: node tools/getbuild.mjs <rev> <dir>");
+const sha = execFileSync("git", ["rev-parse", "--verify", `${rev}^{commit}`], { encoding: "utf8" }).trim();
+const out = join(resolve(dir), `${program}-${sha.slice(0, 8)}`);
+const at = () => (existsSync(join(out, "COMMIT")) ? readFileSync(join(out, "COMMIT"), "utf8").trim() : null);
+if (at() === sha) { console.log(out); process.exit(0); }
+if (existsSync(out)) die(`${out} exists and does not hold ${program} of ${sha}`);
+
+const api = (path) => {
+  const r = spawnSync("gh", ["api", `repos/{owner}/{repo}/actions/${path}`], { encoding: "utf8", maxBuffer: 1 << 26 });
+  return r.status === 0 ? JSON.parse(r.stdout) : null;
+};
+const LIMIT_S = 60 * 60;
+/* A run just started is not in the list at once. */
+const LISTED_S = 60;
+let id = null;
+for (let s = 0; id === null; s += 15) {
+  const found = api(`artifacts?name=${program}-${sha}&per_page=1`);
+  if (found && found.artifacts.length && !found.artifacts[0].expired) { id = found.artifacts[0].id; break; }
+  const runs = api("workflows/programs.yml/runs?per_page=20");
+  if (runs && found) {
+    const mine = runs.workflow_runs.filter((r) => r.display_title.split(" ").includes(sha));
+    if (!mine.length && s >= LISTED_S) die(`no run for ${sha} was started: node tools/ghtest.mjs <rev> --lane <name>`);
+    if (mine.length && mine.every((r) => r.status === "completed")) die(`the run ended ${mine[0].conclusion} without it: ${mine[0].html_url}`);
+  }
+  if (s >= LIMIT_S) die(`no ${program} of ${sha} after ${LIMIT_S / 60} minutes of waiting`);
+  spawnSync("sleep", ["15"]);
+}
+const tmp = `${out}.part`, zip = `${out}.zip`;
+rmSync(tmp, { recursive: true, force: true });
+mkdirSync(tmp, { recursive: true });
+const fd = openSync(zip, "w");
+const r = spawnSync("gh", ["api", `repos/{owner}/{repo}/actions/artifacts/${id}/zip`], { stdio: ["ignore", fd, "inherit"] });
+closeSync(fd);
+if (r.status !== 0 || spawnSync("python3", ["-I", "-m", "zipfile", "-e", zip, tmp], { stdio: "inherit" }).status !== 0)
+  die(`artifact ${id} was not fetched whole`);
+rmSync(zip);
+for (const f of readdirSync(tmp)) if (!/^COMMIT$/.test(f)) chmodSync(join(tmp, f), 0o755);
+renameSync(tmp, out);
+if (at() !== sha) die(`${out} names ${at()}, not ${sha}`);
+console.log(out);

@@ -1,0 +1,8 @@
+# Google Chrome for Testing 159.0.8154.112
+640 100 320 false true true
+the page 500 250 100 125 true true true
+in the frame true 250 100 125 true true true
+the frame's list true 250 100 125 true true true
+the page 1000 500 100 250 false true true
+in the frame true 500 100 250 false true true
+the frame's list false 500 100 250 false true true

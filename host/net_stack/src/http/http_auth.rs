@@ -13,8 +13,8 @@ use super::http_response_headers::HttpResponseHeaders;
 use crate::base::auth::AuthCredentials;
 use crate::base::net_errors::OK;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::scheme_host_port::SchemeHostPort;
 
 /// HttpAuth::Target: a proxy (407, `Proxy-Authenticate`) or the origin server (401, `WWW-Authenticate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

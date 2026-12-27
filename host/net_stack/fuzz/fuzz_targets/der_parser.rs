@@ -11,7 +11,7 @@ use apiclient_net_stack::pki::parse_values::{
     parse_utc_time, parse_visible_string,
 };
 use apiclient_net_stack::pki::parser::Parser;
-use apiclient_net_stack::ssl::bytestring::CBS_ASN1_CONSTRUCTED;
+use crypto::bytestring::CBS_ASN1_CONSTRUCTED;
 
 use libfuzzer_sys::fuzz_target;
 

@@ -2,20 +2,21 @@
 //! protection (RFC 9001 §5.4.3 AES-Based Header Protection).
 
 use super::aead_base_decrypter::AeadBaseDecrypter;
-use super::aead_base_encrypter::AeadAlgorithm;
-use super::aes_base_encrypter::{AES_BLOCK_SIZE, AesHeaderProtectionKey};
+use super::aes_base_encrypter::mask;
 use crate::quiche::quic::core::quic_data_reader::QuicDataReader;
 use crate::quiche::quic::core::quic_types::QuicPacketCount;
+use crypto::aes::{AES_BLOCK_SIZE, AesKey};
+use crypto::cipher::EvpAead;
 
 /// AesBaseDecrypter.
 pub struct AesBaseDecrypter {
     pub(crate) aead: AeadBaseDecrypter,
-    pne_key: Option<AesHeaderProtectionKey>,
+    pne_key: Option<AesKey>,
 }
 
 impl AesBaseDecrypter {
     pub fn new(
-        algorithm: AeadAlgorithm,
+        algorithm: EvpAead,
         key_size: usize,
         auth_tag_size: usize,
         nonce_size: usize,
@@ -32,7 +33,7 @@ impl AesBaseDecrypter {
             apiclient_check::dfail!("Invalid key size for header protection");
             return false;
         }
-        self.pne_key = AesHeaderProtectionKey::new(key);
+        self.pne_key = AesKey::new(key);
         self.pne_key.is_some()
     }
 
@@ -48,7 +49,7 @@ impl AesBaseDecrypter {
         let sample = sample.try_into().expect("a 16-byte sample");
         self.pne_key
             .as_ref()
-            .map_or_else(Vec::new, |pne_key| pne_key.mask(sample))
+            .map_or_else(Vec::new, |pne_key| mask(pne_key, sample))
     }
 
     /// GetIntegrityLimit: 2^57 packets for AES-GCM with packets of at most 2^11 bytes (RFC 9001 §6.6 Limits on

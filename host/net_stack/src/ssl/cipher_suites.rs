@@ -4,7 +4,7 @@
 //! machine has AES hardware, as BoringSSL's ssl/ssl_cipher.cc decides them; and the kCiphers properties of
 //! each TLS 1.2 suite that the handshake reads.
 
-use crate::crypto::fipsmodule::digest::EvpMd;
+use crypto::digest::EvpMd;
 
 /// BoringSSL's EVP_has_aes_hardware (crypto/fipsmodule/cipher/e_aes.cc.inc): hardware AES and the carry-less
 /// multiply GCM uses: on x86 AES-NI with crypto_gcm_clmul_enabled's PCLMULQDQ and SSSE3, on ARM the ARMv8 AES and

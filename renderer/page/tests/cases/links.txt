@@ -1,0 +1,55 @@
+# Google Chrome for Testing 159.0.8154.112
+parsed
+page loaded
+load marked complete
+load slow false false true complete
+--
+load fetch false false true complete
+load style false false true complete
+load image false false true complete
+load font false false true complete
+--
+load track false false true complete
+error none false complete
+load nofetch false false true complete
+error noimage false complete
+--
+--
+load screen false false true complete
+load typed false false true complete
+--
+error module as false complete
+error module as worker false complete
+load module false false true complete
+load module as json false false true complete
+error no module false complete
+error module json false complete
+--
+load imports false false true complete
+load imports none false false true complete
+load wrong false false true complete
+load module type false false true complete
+--
+load prefetch false false true complete
+error no prefetch false complete
+load prefetch as false false true complete
+load prefetch print false false true complete
+--
+load later false false true complete
+load both false false true complete
+load both false false true complete
+--
+load changed false false true complete
+load same false false true complete
+--
+load later false false true complete
+load same false false true complete
+--
+load same false false true complete
+--
+link.js
+script loaded
+--
+imported
+--
+fetched 200

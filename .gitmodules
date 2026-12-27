@@ -1,5 +1,5 @@
-[submodule "engine/qjs/test262"]
-	path = engine/qjs/test262
+[submodule "testing/test262"]
+	path = testing/test262
 	url = https://github.com/tc39/test262
 	shallow = true
 	update = none

@@ -1,0 +1,97 @@
+//! Memory that the zone makes and shares with one sandboxed process, of one size from beginning to end: a renderer draws its pictures
+//! into it and the zone composes them (docs/renderer-design.md §12 "Shared memory and its writer"). Either side may write at any time, so
+//! neither ever has a reference to what is in it: both copy, by words that no write tears.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use crate::backend;
+
+/// This process's view of a region, which stands as long as it does.
+pub struct Region {
+    pub(crate) memory: backend::Shared,
+    /// The bytes of it, a whole number of words.
+    len: usize,
+}
+
+// SAFETY: the memory stays mapped until the drop, and is only reached by atomic operations.
+unsafe impl Send for Region {}
+// SAFETY: as above.
+unsafe impl Sync for Region {}
+
+const WORD: usize = size_of::<AtomicU32>();
+
+impl Region {
+    /// A new one of so many bytes, all zero, whose memory the machine gives where something is written first.
+    pub fn new(len: usize) -> Region {
+        assert!(
+            len > 0 && len.is_multiple_of(WORD),
+            "a region has a whole number of words, and not {len} bytes"
+        );
+        Region::of(backend::Shared::new(len), len)
+    }
+
+    pub(crate) fn of(memory: backend::Shared, len: usize) -> Region {
+        Region { memory, len }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    fn words(&self, at: usize, count: usize) -> &[AtomicU32] {
+        let end = count
+            .checked_mul(WORD)
+            .and_then(|size| size.checked_add(at));
+        assert!(
+            at.is_multiple_of(WORD) && end.is_some_and(|end| end <= self.len),
+            "{count} words from {at} on lie outside of a region of {} bytes",
+            self.len
+        );
+        // SAFETY: the bytes lie in the mapping, which is aligned to a page and lives as long as `self`; both processes reach them by
+        // atomic operations alone, or the other one spoils what is its own to spoil.
+        unsafe {
+            let start = self.memory.start().cast::<u8>().add(at);
+            std::slice::from_raw_parts(start.cast::<AtomicU32>(), count)
+        }
+    }
+
+    /// Copies what is there now.
+    pub fn read(&self, at: usize, to: &mut [[u8; WORD]]) {
+        let from = self.words(at, to.len());
+        for (to, from) in to.iter_mut().zip(from) {
+            *to = from.load(Ordering::Relaxed).to_ne_bytes();
+        }
+    }
+
+    pub fn write(&self, at: usize, from: &[[u8; WORD]]) {
+        for (from, to) in from.iter().zip(self.words(at, from.len())) {
+            to.store(u32::from_ne_bytes(*from), Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_holds_what_was_written() {
+        let region = Region::new(1 << 16);
+        let mut read = [[1; 4]; 2];
+        region.read((1 << 16) - 8, &mut read);
+        assert_eq!(read, [[0; 4]; 2]);
+        region.write(4, &[[1, 2, 3, 4], [5, 6, 7, 8]]);
+        region.read(0, &mut read);
+        assert_eq!(read, [[0; 4], [1, 2, 3, 4]]);
+    }
+
+    #[test]
+    #[should_panic(expected = "lie outside")]
+    fn nothing_beyond_it_is_read() {
+        Region::new(4096).read(4096 - 4, &mut [[0; 4]; 2]);
+    }
+}

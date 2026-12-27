@@ -11,8 +11,8 @@ use super::source_stream::SourceStream;
 use super::source_stream_type::SourceStreamType;
 use crate::base::io_buffer::IoBuffer;
 use crate::base::net_errors::{ERR_CONTENT_DECODING_FAILED, NetError};
-use crate::third_party::zlib::contrib::optimizations::inflate::InflateState;
-use crate::third_party::zlib::{MAX_WBITS, Z_OK, Z_STREAM_END};
+use apiclient_compression::zlib::contrib::optimizations::inflate::InflateState;
+use apiclient_compression::zlib::{MAX_WBITS, Z_OK, Z_STREAM_END};
 
 /// kMaxZlibHeaderSniffBytes: a deflate stream that inflated this much without output or error is taken to have
 /// its zlib header; the bytes kept for a replay are let go then.

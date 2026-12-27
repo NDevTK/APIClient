@@ -1,0 +1,248 @@
+# Google Chrome for Testing 159.0.8154.112
+height:80px | <div style="aspect-ratio:2;;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,100
+height:80px | <div style="aspect-ratio:2;;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,40
+height:80px | <div style="aspect-ratio:2;;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,35
+height:80px | <div style="aspect-ratio:2;;max-height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,80,40
+height:80px | <div style="aspect-ratio:2;;min-height:120px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,240,120
+height:80px | <div style="aspect-ratio:2;;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,50,35
+height:80px | <div style="aspect-ratio:2;;height:40px;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,50,40
+height:80px | <div style="aspect-ratio:2;;height:40px;min-width:100px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,100,40
+height:80px | <div style="aspect-ratio:2;;width:40px;min-height:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,20
+height:80px | <div style="aspect-ratio:2;;width:40px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,20
+height:80px | <div style="aspect-ratio:2;;width:40px;min-height:25px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,25
+height:80px | <div style="aspect-ratio:2;;width:40px;max-height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,10
+height:80px | <div style="aspect-ratio:2;;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,10
+height:80px | <div style="aspect-ratio:2;;height:10px;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,20,10
+height:80px | <div style="aspect-ratio:2;;height:10px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,20,10
+height:80px | <div style="aspect-ratio:2;;float:left"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,45
+height:80px | <div style="aspect-ratio:2;;float:left;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,40
+height:80px | <div style="aspect-ratio:2;;float:left;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,35
+height:80px | <div style="aspect-ratio:2;;float:left;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,10
+height:80px | <div style="aspect-ratio:2;;float:left;max-height:20px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,20
+height:80px | <div style="aspect-ratio:2;;position:absolute"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,45
+height:80px | <div style="aspect-ratio:2;;position:absolute;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,40
+height:80px | <div style="aspect-ratio:2;;position:absolute;top:0;bottom:0;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,160,80
+height:80px | <div style="aspect-ratio:2;;position:absolute;left:0;right:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,100
+height:80px | <div style="aspect-ratio:2;;width:fit-content;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,40
+height:80px | <div style="aspect-ratio:2;;width:max-content;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,10
+height:80px | <div style="aspect-ratio:2;;width:100px;height:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,100,50
+height:80px | <div style="aspect-ratio:auto 2;;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,100
+height:80px | <div style="aspect-ratio:auto 2;;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,40
+height:80px | <div style="aspect-ratio:auto 2;;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,35
+height:80px | <div style="aspect-ratio:auto 2;;max-height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,80,40
+height:80px | <div style="aspect-ratio:auto 2;;min-height:120px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,240,120
+height:80px | <div style="aspect-ratio:auto 2;;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,50,35
+height:80px | <div style="aspect-ratio:auto 2;;height:40px;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,50,40
+height:80px | <div style="aspect-ratio:auto 2;;height:40px;min-width:100px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,100,40
+height:80px | <div style="aspect-ratio:auto 2;;width:40px;min-height:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,20
+height:80px | <div style="aspect-ratio:auto 2;;width:40px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,20
+height:80px | <div style="aspect-ratio:auto 2;;width:40px;min-height:25px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,25
+height:80px | <div style="aspect-ratio:auto 2;;width:40px;max-height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,10
+height:80px | <div style="aspect-ratio:auto 2;;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,10
+height:80px | <div style="aspect-ratio:auto 2;;height:10px;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,20,10
+height:80px | <div style="aspect-ratio:auto 2;;height:10px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,20,10
+height:80px | <div style="aspect-ratio:auto 2;;float:left"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,45
+height:80px | <div style="aspect-ratio:auto 2;;float:left;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,40
+height:80px | <div style="aspect-ratio:auto 2;;float:left;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,35
+height:80px | <div style="aspect-ratio:auto 2;;float:left;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,10
+height:80px | <div style="aspect-ratio:auto 2;;float:left;max-height:20px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,20
+height:80px | <div style="aspect-ratio:auto 2;;position:absolute"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,45
+height:80px | <div style="aspect-ratio:auto 2;;position:absolute;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,40
+height:80px | <div style="aspect-ratio:auto 2;;position:absolute;top:0;bottom:0;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,160,80
+height:80px | <div style="aspect-ratio:auto 2;;position:absolute;left:0;right:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,100
+height:80px | <div style="aspect-ratio:auto 2;;width:fit-content;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,40
+height:80px | <div style="aspect-ratio:auto 2;;width:max-content;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,90,10
+height:80px | <div style="aspect-ratio:auto 2;;width:100px;height:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,100,50
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,102
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,48
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,43
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;max-height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,92,48
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;min-height:120px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,252,128
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,62,43
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;height:40px;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,62,48
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;height:40px;min-width:100px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,112,48
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;width:40px;min-height:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,28
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;width:40px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,28
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;width:40px;min-height:25px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,33
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;width:40px;max-height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,18
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,18
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;height:10px;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,32,18
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;height:10px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,32,18
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;float:left"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,53
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;float:left;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,48
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;float:left;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,43
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;float:left;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,18
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;float:left;max-height:20px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,28
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;position:absolute"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,53
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;position:absolute;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,48
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;position:absolute;top:0;bottom:0;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,156,80
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;position:absolute;left:0;right:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,102
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;width:fit-content;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,48
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;width:max-content;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,18
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;width:100px;height:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,112,58
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,102
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,48
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,43
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;max-height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,92,48
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;min-height:120px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,252,128
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,62,43
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;height:40px;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,62,48
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;height:40px;min-width:100px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,112,48
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;width:40px;min-height:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,28
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;width:40px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,28
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;width:40px;min-height:25px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,33
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;width:40px;max-height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,18
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,18
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;height:10px;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,32,18
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;height:10px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,32,18
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;float:left"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,53
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;float:left;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,48
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;float:left;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,43
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;float:left;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,18
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;float:left;max-height:20px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,52,28
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;position:absolute"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,53
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;position:absolute;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,48
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;position:absolute;top:0;bottom:0;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,156,80
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;position:absolute;left:0;right:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,102
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;width:fit-content;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,48
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;width:max-content;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,18
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;width:100px;height:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,112,58
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,100
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,40
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,43
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;max-height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,80,40
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;min-height:120px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,240,120
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,50,43
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;height:40px;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,50,40
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;height:40px;min-width:100px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,100,40
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;width:40px;min-height:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,20
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;width:40px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,20
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;width:40px;min-height:25px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,25
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;width:40px;max-height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,10
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,10
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;height:10px;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,20,10
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;height:10px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,20,10
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;float:left"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,51
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;float:left;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,40
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;float:left;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,43
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;float:left;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,10
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;float:left;max-height:20px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,20
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;position:absolute"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,51
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;position:absolute;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,40
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;position:absolute;top:0;bottom:0;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,160,80
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;position:absolute;left:0;right:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,100
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;width:fit-content;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,40
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;width:max-content;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,10
+height:80px | <div style="aspect-ratio:2;padding:4px 6px;box-sizing:border-box;width:100px;height:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,100,50
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,102
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,40
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,43
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;max-height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,76,40
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;min-height:120px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,236,120
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,50,43
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;height:40px;max-width:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,50,40
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;height:40px;min-width:100px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,100,40
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;width:40px;min-height:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,22
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;width:40px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,22
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;width:40px;min-height:25px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,25
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;width:40px;max-height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,10
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,10
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;height:10px;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,16,10
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;height:10px;overflow:hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,16,10
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;float:left"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,53
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;float:left;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,40
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;float:left;width:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,40,43
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;float:left;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,10
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;float:left;max-height:20px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,36,20
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;position:absolute"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,53
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;position:absolute;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,40
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;position:absolute;top:0;bottom:0;"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,156,80
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;position:absolute;left:0;right:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,200,102
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;width:fit-content;height:40px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,40
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;width:max-content;height:10px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,102,10
+height:80px | <div style="aspect-ratio:auto 2;padding:4px 6px;box-sizing:border-box;width:100px;height:50px"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 80 | 0,0,100,50
+ | <div style="aspect-ratio:2;padding:4px 6px;height:0;width:max-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 8 | 0,0,102,8
+ | <div style="aspect-ratio:2;padding:4px 6px;height:10px;width:max-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 18 | 0,0,102,18
+ | <div style="aspect-ratio:2;padding:4px 6px;height:40px;width:max-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 48 | 0,0,102,48
+ | <div style="aspect-ratio:2;padding:4px 6px;width:40px;width:max-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 53 | 0,0,102,53
+ | <div style="aspect-ratio:2;padding:4px 6px;height:0;width:min-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 8 | 0,0,102,8
+ | <div style="aspect-ratio:2;padding:4px 6px;height:10px;width:min-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 18 | 0,0,102,18
+ | <div style="aspect-ratio:2;padding:4px 6px;height:40px;width:min-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 48 | 0,0,102,48
+ | <div style="aspect-ratio:2;padding:4px 6px;width:40px;width:min-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 53 | 0,0,102,53
+ | <div style="aspect-ratio:2;padding:4px 6px;height:0;width:fit-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 8 | 0,0,102,8
+ | <div style="aspect-ratio:2;padding:4px 6px;height:10px;width:fit-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 18 | 0,0,102,18
+ | <div style="aspect-ratio:2;padding:4px 6px;height:40px;width:fit-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 48 | 0,0,102,48
+ | <div style="aspect-ratio:2;padding:4px 6px;width:40px;width:fit-content"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 53 | 0,0,102,53
+ | <div style="aspect-ratio:2;padding:4px 6px;height:0;width:max-content;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 8 | 0,0,12,8
+ | <div style="aspect-ratio:2;padding:4px 6px;height:10px;width:max-content;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 18 | 0,0,32,18
+ | <div style="aspect-ratio:2;padding:4px 6px;height:40px;width:max-content;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 48 | 0,0,92,48
+ | <div style="aspect-ratio:2;padding:4px 6px;width:40px;width:max-content;min-width:0"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 53 | 0,0,102,53
+ | <div style="aspect-ratio:2;padding:4px 6px;height:0;overflow:clip hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 8 | 0,0,102,8
+ | <div style="aspect-ratio:2;padding:4px 6px;height:10px;overflow:clip hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 18 | 0,0,102,18
+ | <div style="aspect-ratio:2;padding:4px 6px;height:40px;overflow:clip hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 48 | 0,0,102,48
+ | <div style="aspect-ratio:2;padding:4px 6px;width:40px;overflow:clip hidden"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 28 | 0,0,52,28
+ | <div style="aspect-ratio:2;padding:4px 6px;height:0;overflow:hidden clip"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 8 | 0,0,12,8
+ | <div style="aspect-ratio:2;padding:4px 6px;height:10px;overflow:hidden clip"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 18 | 0,0,32,18
+ | <div style="aspect-ratio:2;padding:4px 6px;height:40px;overflow:hidden clip"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 48 | 0,0,92,48
+ | <div style="aspect-ratio:2;padding:4px 6px;width:40px;overflow:hidden clip"><div style="height:30px"></div><div style="height:5px;width:90px"></div></div> => 43 | 0,0,52,43
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;width:40px"></svg> => 30 | 0,0,52,28
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;width:40px"></svg> => 24 | 0,0,40,22
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;height:40px"></svg> => 50 | 0,0,92,48
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;height:40px"></svg> => 42 | 0,0,76,40
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;width:min-content"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;width:min-content"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;max-width:30px"></svg> => 25 | 0,0,42,23
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;max-width:30px"></svg> => 19 | 0,0,30,17
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;max-height:30px"></svg> => 40 | 0,0,72,38
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;max-height:30px"></svg> => 32 | 0,0,56,30
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;min-width:110px"></svg> => 65 | 0,0,122,63
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;min-width:110px"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;min-height:70px"></svg> => 80 | 0,0,152,78
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;min-height:70px"></svg> => 72 | 0,0,136,70
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;width:40px;height:20px"></svg> => 30 | 0,0,52,28
+ | <svg width=100 height=50 style="aspect-ratio:auto;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;width:40px;height:20px"></svg> => 22 | 0,0,40,20
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;"></svg> => 110 | 0,0,112,108
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;"></svg> => 114 | 0,0,112,112
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;width:40px"></svg> => 50 | 0,0,52,48
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;width:40px"></svg> => 42 | 0,0,40,40
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;height:40px"></svg> => 50 | 0,0,52,48
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;height:40px"></svg> => 42 | 0,0,40,40
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;width:min-content"></svg> => 110 | 0,0,112,108
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;width:min-content"></svg> => 114 | 0,0,112,112
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;max-width:30px"></svg> => 40 | 0,0,42,38
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;max-width:30px"></svg> => 32 | 0,0,30,30
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;max-height:30px"></svg> => 40 | 0,0,42,38
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;max-height:30px"></svg> => 32 | 0,0,30,30
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;min-width:110px"></svg> => 120 | 0,0,122,118
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;min-width:110px"></svg> => 114 | 0,0,112,112
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;min-height:70px"></svg> => 110 | 0,0,112,108
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;min-height:70px"></svg> => 114 | 0,0,112,112
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;width:40px;height:20px"></svg> => 30 | 0,0,52,28
+ | <svg width=100 height=50 style="aspect-ratio:1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;width:40px;height:20px"></svg> => 22 | 0,0,40,20
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;width:40px"></svg> => 30 | 0,0,52,28
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;width:40px"></svg> => 24 | 0,0,40,22
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;height:40px"></svg> => 50 | 0,0,92,48
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;height:40px"></svg> => 42 | 0,0,76,40
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;width:min-content"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;width:min-content"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;max-width:30px"></svg> => 25 | 0,0,42,23
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;max-width:30px"></svg> => 19 | 0,0,30,17
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;max-height:30px"></svg> => 40 | 0,0,72,38
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;max-height:30px"></svg> => 32 | 0,0,56,30
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;min-width:110px"></svg> => 65 | 0,0,122,63
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;min-width:110px"></svg> => 60 | 0,0,112,58
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;min-height:70px"></svg> => 80 | 0,0,152,78
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;min-height:70px"></svg> => 72 | 0,0,136,70
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:content-box;width:40px;height:20px"></svg> => 30 | 0,0,52,28
+ | <svg width=100 height=50 style="aspect-ratio:auto 1;padding:4px 6px;width:auto;height:auto;box-sizing:border-box;width:40px;height:20px"></svg> => 22 | 0,0,40,20
+clip hidden => clip hidden 0 9 90 90 50 50
+hidden clip => hidden clip 9 0 90 90 50 50
+visible hidden => auto hidden 9 9 90 90 50 35
+hidden visible => hidden auto 9 9 90 90 35 50
+clip visible => clip visible 0 0 90 90 50 50
+auto clip => auto clip 9 0 90 90 50 35
+clip scroll => clip scroll 0 9 90 90 35 50

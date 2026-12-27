@@ -6,10 +6,8 @@
 //! supplies the ECHConfigList. Its absence shows as a connection whose Chrome hello encrypts its inner hello while
 //! this one is greased.
 
-use rand_core::CryptoRng;
+use crate::base::rand_util::CryptoRng;
 
-use crate::crypto::curve25519::curve25519::x25519_keypair;
-use crate::ssl::bytestring::{Cbb, CbbBody, CbbError, CbbResult};
 use crate::ssl::cipher_suites::{tls12_cipher_suites, tls13_cipher_suites};
 use crate::ssl::extensions::{Extension, K_EXTENSIONS, K_NUM_EXTENSIONS};
 use crate::ssl::key_share::SslKeyShare;
@@ -20,6 +18,8 @@ use crate::ssl::ssl_privkey::VERIFY_PREFS;
 use crate::ssl::ssl_session::{SslSession, SslSessionType, ssl_session_is_time_valid};
 use crate::ssl::ssl_transcript::SslTranscript;
 use crate::ssl::tls13_enc::{tls13_digest, tls13_psk_binder};
+use crypto::bytestring::{Cbb, CbbBody, CbbError, CbbResult};
+use crypto::curve25519::curve25519::x25519_keypair;
 
 /// RFC 8446 §4 HandshakeType client_hello.
 pub(crate) const SSL3_MT_CLIENT_HELLO: u8 = 1;
@@ -158,7 +158,7 @@ fn ech_grease_body<R: CryptoRng + ?Sized>(
     } else {
         EVP_HPKE_CHACHA20_POLY1305
     };
-    let (enc, _) = x25519_keypair(rng);
+    let (enc, _) = x25519_keypair(|out| rng.fill_bytes(out));
     let payload_len = 32 * (rng.next_u64() % 4 + 4) as usize + 16;
     let mut payload = vec![0u8; payload_len];
     rng.fill_bytes(&mut payload);
@@ -722,11 +722,12 @@ impl ClientHello {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::rand_util::OsRng;
     use crate::ssl::ParsedClientHello;
     use crate::ssl::ssl_config::NextProto;
 
-    fn rng() -> rand_core::UnwrapErr<getrandom::SysRng> {
-        rand_core::UnwrapErr(getrandom::SysRng)
+    fn rng() -> OsRng {
+        OsRng
     }
 
     fn is_grease(v: u16) -> bool {

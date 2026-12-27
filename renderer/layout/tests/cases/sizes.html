@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<style>body { font: 10px/1 Ahem; margin: 0; width: 400px } div { margin: 0 } canvas { vertical-align: top } .generated::before { content: "bbb" } .generated::after { content: "cc"; display: block; width: 50px }</style>
+<div style="width: 50%; padding: 10px; border: 1px solid">a</div>
+<div style="width: 50%; padding: 10px; border: 1px solid; box-sizing: border-box">a</div>
+<div style="width: calc(50% + 7px); height: calc(10px * 3)">a</div>
+<div style="width: 200px; max-width: 100px; min-height: 40px">a</div>
+<div style="width: 50px; min-width: 25%; max-height: 5px">a</div>
+<div style="height: 100px"><div style="height: 50%">a</div><div style="height: 20%; min-height: 30px">b</div></div>
+<div><div style="height: 50%">a</div></div>
+<div style="padding: 5%">a</div>
+<div style="width: 10px; height: 10px; padding: 20px; box-sizing: border-box">a</div>
+<div style="width: 33.333%">a</div>
+<div style="width: 100.7px; padding: 0.3px; border: 0.6px solid">a</div>
+<div style="width: 100px; aspect-ratio: 2">a</div>
+<div style="overflow: auto; height: 30px"><div>a</div><div style="height: 50px">b</div></div>
+<div style="overflow-y: scroll">a<div style="width: 100%">b</div></div>
+<div style="overflow: auto; height: 60px"><div style="height: 50px">b</div></div>
+<div style="max-width: min-content; border: 1px solid">aa bbbb</div>
+<div><canvas></canvas></div>
+<div><canvas width="40" height="20"></canvas><canvas width="40" height="20" style="width: 100px"></canvas><canvas width="40" height="20" style="height: 100px"></canvas></div>
+<div><canvas width="40" height="20" style="max-width: 20px"></canvas><canvas width="40" height="20" style="width: 50%; height: auto; padding: 3px"></canvas><canvas width="800" height="200" style="max-width: 100%"></canvas></div>
+<div><canvas width="40" height="20" style="display: block; margin: 10px auto"></canvas></div>
+<div>a<div>b</div>c<span>d</span></div>
+<div>a <span>b<div>c</div>d</span> e</div>
+<div><span style="padding: 5px">b<div style="margin: 10px 0">c</div></span></div>
+<div style="display: contents">a<div>b</div></div>
+<div style="display: none">a<div>b</div></div>
+<div class="generated">a</div>
+<div><hr></div>

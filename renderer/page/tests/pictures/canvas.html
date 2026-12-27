@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem;background:#eef}canvas{display:block}</style>
+<canvas id=a width=60 height=40 style="border:3px solid #046;padding:4px;margin:5px;"></canvas>
+<canvas id=b width=30 height=20 style="width:120px;height:50px;margin:5px;opacity:.6"></canvas>
+<canvas id=h width=50 height=50 style="margin:5px 60px;transform:rotate(20deg)"></canvas>
+<canvas id=e width=20 height=20 style="background:#fc8;margin:3px"></canvas>
+<iframe style="border:0;width:80px;height:40px;position:absolute;left:110px;top:5px" srcdoc="<body style='margin:0'><canvas id=d width=70 height=30></canvas><script>const c=d.getContext('2d');c.fillStyle='#a0f';c.arc(20,15,14,0,7);c.fill();c.fillRect(40,5,25,20)</script>"></iframe>
+<script>
+const f = (e) => { const c = e.getContext("2d"), g = c.createLinearGradient(0, 0, e.width, e.height); g.addColorStop(0, "#f40"); g.addColorStop(1, "#08f");
+  c.fillStyle = g; c.fillRect(4, 4, e.width - 8, e.height - 8); c.strokeStyle = "#0a3"; c.lineWidth = 3; c.beginPath(); c.moveTo(2, 2); c.quadraticCurveTo(e.width, 0, e.width - 6, e.height - 3); c.stroke();
+  c.fillStyle = "#ff0"; c.fillRect(8, 9, 11, 7); };
+[a, b, h].forEach(f);
+const c = e.getContext("2d"); c.shadowColor = "#0008"; c.shadowBlur = 4; c.shadowOffsetX = 2; c.fillStyle = "#4a0"; c.fillRect(8, 9, 11, 7);
+</script>

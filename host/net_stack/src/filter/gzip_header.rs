@@ -114,7 +114,7 @@ impl GZipHeader {
                     self.state = self.state.next();
                 }
                 State::HeaderCm => {
-                    if u32::from(inbuf[pos]) != crate::third_party::zlib::Z_DEFLATED {
+                    if u32::from(inbuf[pos]) != apiclient_compression::zlib::Z_DEFLATED {
                         return Status::InvalidHeader;
                     }
                     pos += 1;

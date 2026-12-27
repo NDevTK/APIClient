@@ -13,6 +13,7 @@
 //!
 //!   tls_client <port> <host> <root.der> [connections]
 
+use apiclient_net_stack::base::rand_util::OsRng;
 use std::cell::{Cell, RefCell};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, TcpStream};
@@ -65,7 +66,7 @@ use apiclient_net_stack::ssl::ssl_connection_status_flags::{
 };
 use apiclient_net_stack::ssl::ssl_info::{HandshakeType, SslInfo};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
-use apiclient_net_stack::url::gurl::Gurl;
+use url::Url;
 
 /// How long the server may stay silent while the client waits on it.
 const SERVER_SILENCE: Duration = Duration::from_secs(10);
@@ -366,7 +367,7 @@ fn connect(
     config.session = session.clone();
     // This driver answers the stack's clock reads from the system clock, as the zone answers them in the host.
     let inputs = ConnectionInputs {
-        rng: Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+        rng: Box::new(OsRng),
         current_time: Box::new(|| now().as_secs()),
         verify_time: Time::from_milliseconds_since_unix_epoch(now().as_millis() as i64),
         network_time: None,
@@ -404,12 +405,10 @@ fn connect(
             Box::new(SystemClock),
         );
         let result = OperationResult::default();
-        let url = Gurl::new(&format!("https://{host}/"));
-        assert!(url.is_valid(), "a URL for the host");
+        let url = Url::parse(&format!("https://{host}/"), None).expect("an address");
         stream.register_request(Rc::new(HttpRequestInfo {
-            url,
             method: b"GET".to_vec(),
-            ..HttpRequestInfo::default()
+            ..HttpRequestInfo::new(url)
         }));
         assert_eq!(
             stream.initialize_stream(false, DEFAULT_PRIORITY, result.callback()),

@@ -6,9 +6,8 @@
 //! as zone state (ssl_config.rs's send_client_cert residual). Its absence shows as a site that requires a client
 //! certificate refusing the handshake. Early data is not offered: kEnableTLS13EarlyData is disabled by default.
 
-use crate::crypto::fipsmodule::sha::sha256::sha256;
+use crypto::sha::sha256::sha256;
 
-use super::bytestring::Cbs;
 use super::client_hello::{HelloInputs, ext};
 use super::extensions::{
     ssl_ext_key_share_parse_serverhello, ssl_parse_serverhello_tlsext, tls1_check_group_id,
@@ -40,6 +39,7 @@ use super::tls13_enc::{
     RESUMPTION_MASTER, SERVER_APPLICATION_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC, session_psk,
     tls13_digest, tls13_set_traffic_key,
 };
+use crypto::bytestring::Cbs;
 
 /// RFC 9849 §7.2: the ECH acceptance signal's length in a HelloRetryRequest's encrypted_client_hello.
 const ECH_CONFIRMATION_SIGNAL_LEN: usize = 8;

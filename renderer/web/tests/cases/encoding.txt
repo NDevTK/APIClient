@@ -1,0 +1,35 @@
+# Google Chrome for Testing 159.0.8154.112
+[object TextEncoder] utf-8 constructor,encode,encodeInto,encoding constructor,decode,encoding,fatal,ignoreBOM 0 0 4 97,195,169,226,130,172,240,159,152,128,239,191,189,120 true
+{"read":2,"written":4} 240,159,152,128,0 {"read":0,"written":0} {"read":0,"written":0} {"read":2,"written":4}
+no new throws TypeError Failed to construct 'TextEncoder': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+a symbol throws TypeError Failed to execute 'encode' on 'TextEncoder': Cannot convert a Symbol value to a string
+no room throws TypeError Failed to execute 'encodeInto' on 'TextEncoder': 2 arguments required, but only 1 present.
+an array throws TypeError Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.
+[object TextDecoder] utf-8 false false 
+a number throws TypeError Failed to execute 'decode' on 'TextDecoder': parameter 1 is not of type 'ArrayBuffer'.
+no label throws RangeError Failed to construct 'TextDecoder': The encoding label provided ('nope') is invalid.
+" Latin1 " gives windows-1252
+"UTF-16" gives utf-16le
+"utf-16be" gives utf-16be
+"unicode-1-1-utf-8" gives utf-8
+"ascii" gives windows-1252
+" utf-8" throws RangeError Failed to construct 'TextDecoder': The encoding label provided (' utf-8') is invalid.
+"replacement" throws RangeError Failed to construct 'TextDecoder': The encoding label provided ('replacement') is invalid.
+"" throws RangeError Failed to construct 'TextDecoder': The encoding label provided ('') is invalid.
+239,187,191,97 undefined gives 61
+239,187,191,97 utf-8 gives feff 61
+97,255,226,130,98,240,159,152 undefined gives 61 fffd fffd 62 fffd
+255 utf-8 throws TypeError Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.
+192,128,237,160,128,244,144,128,128 undefined gives fffd fffd fffd fffd fffd fffd fffd fffd fffd
+128,159,65,255,129 latin1 gives 20ac 178 41 ff 81
+97,0,61,216,0,222,0,216,98 utf-16le gives 61 1f600 fffd
+0,97,216,61,222,0,216,0,0,98 utf-16be gives 61 1f600 fffd 62
+255,254,97,0 utf-16le gives 61
+97 utf-16le throws TypeError Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.
+utf-8 ,,20ac,fffd,62
+utf-8 ,61,feff,,62
+utf-16le ,61,,1f600,
+
+the end of a part throws TypeError Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.
+a true
+1 2 b ab

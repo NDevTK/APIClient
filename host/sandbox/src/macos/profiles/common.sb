@@ -2,8 +2,20 @@
 ; but signals to the process itself, its own process information, the sysctls the runtime reads, the
 ; random and null devices. It allows nothing Chromium's does not. No rule allows process-fork or
 ; process-exec, so a sandbox is its one program.
+;
+; Named residuals of the whole profile, which names operations and so reaches neither.
+; - Code the program makes: not covered is memory it wrote and then runs. Next diff builds: the renderer's program signed
+;   with the hardened runtime and without the right to make code, in the packaging step, once no WebAssembly runs in it.
+;   Absence shows as: the hostile engine's two rows of such memory reading `open`.
+; - Memory: not covered is how much the program commits. Next diff builds: RLIMIT_DATA in lockdown.rs, once a run shows what
+;   XNU counts of a reservation. Absence shows as: the hostile engine's row of memory reading `open`.
 (version 1)
 (deny default)
+
+; What the default does not deny: with it alone the hostile engine read what another process is and listed them all. The
+; operations are those Chromium's renderer.sb denies by name.
+(deny iokit-get-properties process-info* nvram*)
+(deny distributed-notification-post)
 
 ; abort(3) raises SIGABRT on its own thread (Chromium's https://crbug.com/20370).
 (allow signal (target self))

@@ -2,13 +2,13 @@
 //! speak as, which is the zone's own record of a document the record was seen in. Nothing an engine stated decides whom it
 //! speaks as: an instance's row names no document, and a header only the user agent sets is refused in a field.
 
+use apiclient_messages::Credentials;
 use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Asker, Body, Bytes, Driven, Pinned, Reach};
-use apiclient_zone::pending::forbidden_request_header;
-use apiclient_zone::request_referrer::ReferrerPolicy;
-use fetch_metadata::Mode;
+use apiclient_zone::forbidden_header::forbidden_request_header;
+use fetch_metadata::{Destination, Mode};
 
 use crate::fetch::{DocumentRecord, FetchRequest};
 use crate::send_form::Filled;
@@ -75,11 +75,15 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
     Ok(FetchRequest {
         method: f.method.clone(),
         url: f.address.clone(),
-        destination: String::new(),
+        destination: Destination::None,
         mode: Mode::Cors,
-        credentials: if cookies { "include" } else { "omit" }.to_owned(),
-        referrer: s.record.url.clone(),
-        referrer_policy: ReferrerPolicy::StrictOriginWhenCrossOrigin,
+        credentials: if cookies {
+            Credentials::Include
+        } else {
+            Credentials::Omit
+        },
+        referrer: Some(s.record.url.clone()),
+        referrer_policy: s.record.referrer_policy,
         page_headers,
         body_class: if f.body.is_some() {
             Body::Concrete
@@ -94,13 +98,15 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         actor: Actor::Tool,
         unsafe_request: false,
         use_cors_preflight: false,
+        integrity: String::new(),
         cache_mode: CacheMode::Default,
         not_before: Instant::now(),
         client: Some(s.record.clone()),
-        again: false,
+        user_activation: false,
         asker: Asker::PersonSend,
         // A redirect's target is another request, which the person has not been shown.
         asks_redirects: true,
+        is_prefetch: false,
         keepalive: false,
     })
 }
@@ -109,14 +115,16 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
 mod tests {
     use super::*;
     use apiclient_zone::egress_policy::DocRecord;
+    use apiclient_zone::request_referrer::ReferrerPolicy;
 
     pub fn speaker(url: &str, site: &str) -> Speaker {
-        let u = url::Url::parse(url).expect("a URL");
+        let u = url::Url::parse(url, None).expect("a URL");
         Speaker {
             record: DocumentRecord {
                 name: "d1".to_owned(),
                 url: url.to_owned(),
                 origin: crate::fetch::origin_of_url(&u),
+                referrer_policy: ReferrerPolicy::default(),
                 record: DocRecord {
                     reach: Reach::Observed,
                     driven: false,
@@ -160,13 +168,15 @@ mod tests {
             );
         }
         let r = request(&filled(&[("X-Key", "k")]), &s, false).expect("a request");
-        assert_eq!(r.credentials, "omit");
-        assert_eq!(r.referrer, "https://app.test/a");
+        assert_eq!(r.credentials, Credentials::Omit);
+        assert_eq!(r.referrer.as_deref(), Some("https://app.test/a"));
         assert_eq!(r.asker, Asker::PersonSend);
         assert!(r.asks_redirects, "one send is one request");
         assert_eq!(
             r.client.expect("a document").origin,
-            crate::fetch::origin_of_url(&url::Url::parse("https://app.test/").expect("a URL"))
+            crate::fetch::origin_of_url(
+                &url::Url::parse("https://app.test/", None).expect("a URL")
+            )
         );
     }
 }

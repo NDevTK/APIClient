@@ -1,0 +1,47 @@
+# Google Chrome for Testing 159.0.8154.112
+the script goes on
+while it loads loading
+order.js order.js?300
+DOMContentLoaded
+load
+asked
+a job
+ran true null 1 2
+a timer behind it
+1
+a timer before it
+assign
+replace
+#there
+before the hash
+A%42 €€ q?x#y z
+%C3%A9%E9
+%ED%A0%80 %EF%BB%BFa
+%
+%2
+case
+a line feed
+spaces
+behind a comment
+a mark
+reported Uncaught SyntaxError: Unexpected identifier 'error'
+reported Uncaught Error: thrown
+reported Uncaught ReferenceError: nothere is not defined
+declares
+5 undefined
+1 one
+its end
+its job
+behind its job
+the scheme stays
+gives a text
+its job
+pagehide PageTransitionEvent true true true false visible
+a job of pagehide
+visibilitychange true true false hidden true
+undefined undefined two BackCompat UTF-8 UTF-8 UTF-8 loading null
+javascript.html?renamed#hash true kept too 2 true {"list":[1]}
+%uFFFD%E9 no referrer visible true true
+the next DOMContentLoaded behind
+the next load
+again two

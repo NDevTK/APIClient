@@ -7,7 +7,6 @@ name = "apiclient-net-stack"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-build = "../build_revision.rs"
 
 [lib]
 path = "src/lib.rs"
@@ -15,46 +14,22 @@ path = "src/lib.rs"
 [dependencies]
 # check.h's regimes: dfail! records a release run's crossing of an unbuilt capability.
 apiclient-check.workspace = true
-# The CSPRNG every handshake draws from (client random, GREASE, extension permutation, key shares). Used as it
-# is, with no downside: it reaches the OS's own entropy API (getrandom(2), ProcessPrng, getentropy), which no port
-# can replace.
-getrandom = { version = "=0.4.3", features = ["sys_rng"] }
-rand_core = "=0.10.1"
-# The record AEADs (RFC 5116): AES-GCM with AES-NI/ARMv8 when present and constant-time fixslicing otherwise, and
-# ChaCha20-Poly1305 (RFC 8439).
-aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc"] }
-chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
-# TLS 1.2's CBC suites, AES-CBC with HMAC-SHA1 (RFC 5246 §6.2.3.2): the AES block cipher, whose CBC chaining
-# is written here.
-aes = { version = "=0.9.4", default-features = false }
-# A peer's CertificateVerify and ServerKeyExchange signatures, verified with the public key only: ECDSA over
-# P-256, P-384 and P-521 (FIPS 186-5).
-p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
-p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
-p521 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
-# The curve-generic ECDSA verification the three curves share, the versions p256/p384/p521 lock.
-ecdsa = { version = "=0.17.0", default-features = false }
-elliptic-curve = { version = "=0.14.3", default-features = false }
-# pki/'s ParsedCertificate owns its DER, as a CRYPTO_BUFFER does, while its parsed views borrow from it. Used as it
-# is, with no downside: without it that self-reference needs hand-written unsafe, offset spans unlike Chrome's
-# der::Input, or copies of bytes Chrome does not copy.
-yoke = { version = "=0.8.4", default-features = false, features = ["alloc", "derive"] }
+# The content codings filter/ decodes, and RFC 8879's compressed certificates.
+apiclient-compression.workspace = true
+# The OS's randomness.
+apiclient-sandbox.workspace = true
 # registry_controlled_domains' GetCanonicalHostRegistry, which X509Certificate::VerifyHostname's wildcard
 # rule reads.
-public_suffix = { path = "../modules/public_suffix" }
-# url_idna_icu.cc's UTS 46 ToASCII (src/url/url_idna.rs), on ICU4X's normalizer and property data.
-idna = "=1.1.0"
-# Pins the ICU4X data idna reads to the release generated from ICU 78.1rc, Unicode 17.0, as Chrome 159's
-# third_party/icu is ICU 78.2, Unicode 17.0; ICU4X 2.4's data is Unicode 18.0. url_idna.rs also maps labels
-# with icu_normalizer's UTS 46 mapper to apply ICU's Punycode length limits.
-icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
-icu_properties = { version = "=2.3.0", default-features = false }
+public_suffix.workspace = true
+# Addresses and their hosts, read as the zone reads them, and NFC (HttpAuthHandlerBasic's realm).
+url.workspace = true
+unicode.workspace = true
+# BoringSSL's crypto/, which the renderer takes too.
+crypto.workspace = true
 # The errno names MapSystemError's table reads (base/net_errors_posix.rs); on Linux MessagePumpEpoll's epoll(7)
 # and eventfd(2) calls, and on macOS MessagePumpKqueue's kevent64 and mach_task_self (base/message_loop): the
 # OS's own interface.
 libc.workspace = true
-# The base-64 of an OCSP GET request's path (RFC 6960 appendix A.1); pki/testdata's PEM files in tests.
-base64.workspace = true
 
 # MessagePumpForIO's completion port, ObjectWatcher's waits and TCPSocketWin's Winsock calls: the OS's own
 # interface, as libc is on Linux. The tests' named pipe reads the file system and pipe bindings.
@@ -91,7 +66,7 @@ workspace = true
 name = "bogo_shim"
 path = "../../testing/native/bogo_shim.rs"
 
-# testing/net_stack_constant_time.sh's driver: ML-KEM-768 decapsulation under Memcheck with its key secret.
+# testing/net_stack_constant_time.sh's driver: the primitives under Memcheck with their secrets marked.
 [[example]]
-name = "mlkem_constant_time"
-path = "../../testing/native/mlkem_constant_time.rs"
+name = "crypto_constant_time"
+path = "../../testing/native/crypto_constant_time.rs"

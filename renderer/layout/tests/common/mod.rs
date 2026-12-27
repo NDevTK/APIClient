@@ -1,0 +1,271 @@
+//! A document with its styles, and where all its elements are, for the tests and the example.
+
+pub mod bitmap;
+#[path = "../../../css/tests/common/page.rs"]
+pub mod page;
+
+use page::{Page, Plain};
+use renderer_base::Work;
+use renderer_css::cascade::Origin;
+use renderer_css::compute::Environment;
+use renderer_css::media::Machine;
+use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::resolver::{Maker, Resolver};
+use renderer_css::rules::{Rules, Used};
+use renderer_css::scopes::Scopes;
+use renderer_css::selector::Selectors;
+use renderer_css::sheet::Reader;
+use renderer_css::style::Style;
+use renderer_dom::{Node, QName, Tree, attributes};
+use renderer_heap::{Mem, Ref};
+use renderer_js::store::Store;
+use renderer_js::text;
+use renderer_layout::flow::{Layouter, Run, Window};
+use renderer_layout::lines::Faces;
+use renderer_layout::place::Laid;
+use renderer_layout::store::Contents;
+use renderer_layout::style::PageFaces;
+use renderer_layout::tree::{Asking, Builder, Natural, Pictured, Source, root};
+use renderer_layout::unit::LayoutUnit;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::task::Poll;
+use std::time::{Duration, Instant};
+
+/// What came of a page.
+pub struct Found {
+    /// A line for each element: its name, and for each of its boxes from the left, from above, its width and its height.
+    pub lines: Vec<String>,
+    pub gaps: BTreeSet<&'static str>,
+    /// How long its boxes and their layout took.
+    #[allow(dead_code, reason = "the example prints it, and no test may ask it")]
+    pub times: [Duration; 2],
+    /// How many boxes and how many fragments were made.
+    #[allow(dead_code, reason = "the example prints it")]
+    pub counts: [usize; 2],
+}
+
+/// The rules of a sheet, behind the browser's own.
+pub fn rules(page: &Page, css: &str) -> Scopes {
+    let mut reader = Reader::new(false);
+    let css: Vec<u16> = css.encode_utf16().collect();
+    let Poll::Ready(sheet) = reader.step(&css, &page.store, &mut Work::new(u32::MAX)) else {
+        panic!("it rests with work left");
+    };
+    let used = |origin, sheet| Used::whole(origin, sheet, None);
+    let browser = renderer_css::browser_sheet::read(&page.store);
+    let sheets = vec![
+        used(Origin::Browser, browser),
+        used(Origin::Author, Arc::new(sheet)),
+    ];
+    // Chrome without a window has no mouse.
+    let words = ["any-hover", "any-pointer", "hover", "pointer"].map(|feature| (feature, "none"));
+    let machine = Machine {
+        words: words.to_vec(),
+        ..Machine::default()
+    };
+    Scopes::new(Arc::new(Rules::new(sheets, &machine)))
+}
+
+/// Lays out a page with one sheet, resting after `piece` units of work each.
+#[allow(dead_code, reason = "painting's tests ask for the page itself")]
+pub fn places(html: &str, css: &str, faces: &mut dyn Faces, piece: u32) -> Found {
+    laid_out(html, css, faces, piece, |laid, elements, times| {
+        let (store, mem) = (laid.store, laid.laid.mem);
+        let line = |r: Ref<Node>| {
+            let all = laid.laid.rects(r, Default::default());
+            let area = |sides: &[f64; 4]| sides.map(|side| side.to_string()).join(",");
+            let all: Vec<String> = all.iter().map(area).collect();
+            format!(
+                "{} {}",
+                store.text(mem.get(r).name().local()),
+                all.join(" ")
+            )
+        };
+        Found {
+            lines: elements.into_iter().map(line).collect(),
+            gaps: laid.laid.boxes.gaps.clone(),
+            times,
+            counts: [laid.laid.contents.len(), laid.laid.layouter.len()],
+        }
+    })
+}
+
+/// A page with its boxes in their places.
+pub struct LaidOut<'a> {
+    pub laid: Laid<'a>,
+    pub store: &'a Store,
+    #[allow(dead_code, reason = "painting asks whose background the page's is")]
+    pub body: Option<Ref<Node>>,
+}
+
+/// Hands on a page that is laid out, with its elements and how long its boxes and their layout took.
+pub fn laid_out<R>(
+    html: &str,
+    css: &str,
+    faces: &mut dyn Faces,
+    piece: u32,
+    then: impl FnOnce(LaidOut<'_>, Vec<Ref<Node>>, [Duration; 2]) -> R,
+) -> R {
+    let page = Page::parse(html);
+    let rules = rules(&page, css);
+    let plain = page.plain();
+    let mut source = Styled {
+        page: &page,
+        rules: &rules,
+        plain: &plain,
+        faces: Arc::default(),
+        maker: Maker::new(&page.store, rules.document(), Environment::default()),
+        resolver: Resolver::new(&page.heap, &page.store),
+    };
+    let mem = &page.world.mem;
+    let root = root(mem, page.document).expect("a document has a root");
+    let (mut contents, mut layouter) = (Contents::default(), Layouter::default());
+    let begun = Instant::now();
+    let mut builder = Builder::new(mem, root, None);
+    while builder
+        .step(&mut source, &mut contents, &mut Work::new(piece))
+        .is_pending()
+    {}
+    let boxes = builder.finish();
+    let built = begun.elapsed();
+    let mut asking = Asking::default();
+    while asking
+        .step(&boxes, &contents, faces, &mut Work::new(piece))
+        .is_pending()
+    {}
+    let own = boxes.root.expect("the root has a box");
+    let window = Window {
+        size: [LayoutUnit::whole(1280), LayoutUnit::whole(720)],
+        overflow: boxes.window,
+        ..Window::default()
+    };
+    let mut run = Run::new(own, window);
+    while layouter
+        .step(&mut run, &contents, faces, &mut Work::new(piece))
+        .is_pending()
+    {}
+    let times = [built, begun.elapsed() - built];
+    let source = RefCell::new(source);
+    let style = |r: Ref<Node>| loop {
+        let work = &mut Work::new(u32::MAX);
+        if let Poll::Ready(style) = source.borrow_mut().style(r, work) {
+            return style;
+        }
+    };
+    let style_in = |r: Ref<Node>, around: &Arc<Style>| {
+        style(r);
+        source.borrow_mut().style_in(r, around)
+    };
+    let laid = Laid {
+        store: &page.store,
+        mem,
+        contents: &contents,
+        boxes: &boxes,
+        layouter: &layouter,
+        run: &run,
+        style: &style,
+        style_in: &style_in,
+        scrolled: &|_| Default::default(),
+        is_resting: false,
+    };
+    let elements = page.elements();
+    let is_body =
+        |r: &&Ref<Node>| page.store.text(mem.get(**r).name().local()).to_string() == "body";
+    let whole = LaidOut {
+        laid,
+        store: &page.store,
+        body: elements.iter().find(is_body).copied(),
+    };
+    then(whole, elements, times)
+}
+
+/// The document with its styles.
+pub struct Styled<'a> {
+    pub page: &'a Page,
+    pub faces: Arc<PageFaces>,
+    pub rules: &'a Scopes,
+    pub plain: &'a Plain<'a>,
+    pub maker: Maker,
+    pub resolver: Resolver,
+}
+
+impl Styled<'_> {
+    fn style_in(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
+        let none = Selectors::default();
+        let of = self.page.matching(&none, self.plain);
+        self.resolver
+            .copied(&mut self.maker, self.rules, of, element, around)
+    }
+}
+
+impl Source for Styled<'_> {
+    fn store(&self) -> &Store {
+        &self.page.store
+    }
+
+    fn mem(&self) -> &Mem {
+        &self.page.world.mem
+    }
+
+    fn style(&mut self, element: Ref<Node>, work: &mut Work) -> Poll<Arc<Style>> {
+        let none = Selectors::default();
+        let of = self.page.matching(&none, self.plain);
+        self.resolver
+            .style(&mut self.maker, self.rules, of, element, work)
+    }
+
+    fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>> {
+        let none = Selectors::default();
+        let of = self.page.matching(&none, self.plain);
+        let style = self
+            .resolver
+            .pseudo(&mut self.maker, self.rules, of, element, (pseudo, 0));
+        Some(style)
+    }
+
+    fn faces(&self) -> &Arc<PageFaces> {
+        &self.faces
+    }
+
+    fn natural(&mut self, element: Ref<Node>) -> Natural {
+        let (store, mem) = (&self.page.store, &self.page.world.mem);
+        match store
+            .text(mem.get(element).name().local())
+            .to_string()
+            .as_str()
+        {
+            // Nothing comes over the network, so an image that is not in the page has no size of its own.
+            "img" => {
+                let src = attributes::get(mem, element, QName::plain(store.name("src")));
+                let src = src.map(|src| text::whole(store, mem, src).to_string());
+                let bitmap = src.as_deref().and_then(bitmap::read);
+                let size = bitmap.as_ref().map_or([0; 2], |bitmap| bitmap.size);
+                Natural {
+                    shows: bitmap.map_or(Pictured::Nothing, |bitmap| Pictured::Image(bitmap.name)),
+                    ..Natural::of(size.map(|side| Some(LayoutUnit::whole(side))))
+                }
+            }
+            _ => renderer_layout::tree::natural(store, mem, element),
+        }
+    }
+
+    fn value(&mut self, element: Ref<Node>) -> Vec<u16> {
+        let (store, mem) = (&self.page.store, &self.page.world.mem);
+        let name = store.text(mem.get(element).name().local()).to_string();
+        let inside = |r| renderer_layout::fields::label(store, mem, r);
+        match &name[..] {
+            "textarea" => inside(element),
+            "select" => {
+                let is_one = |r: &Ref<Node>| mem.get(*r).is_a(renderer_dom::Kind::Element);
+                let first = renderer_dom::node::children(mem, element).find(is_one);
+                first.map_or(Vec::new(), inside)
+            }
+            _ => {
+                let value = attributes::get(mem, element, QName::plain(store.name("value")));
+                value.map_or(Vec::new(), |value| text::units(store, mem, value))
+            }
+        }
+    }
+}

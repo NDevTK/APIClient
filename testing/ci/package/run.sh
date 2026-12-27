@@ -20,5 +20,4 @@ else
 fi
 set -- ${APICLIENT_CA_BUNDLE:+--additional-trust-anchors "$APICLIENT_CA_BUNDLE"} "$@"
 mkdir -p "$data/profile"
-exec "$here/apiclient-host" --engine "$here/qjs.cwasm" --user-data-dir "$data/profile" \
-  --net-process "$here/apiclient-net-process" --window --seed "$seed" "$@"
+exec "$here/apiclient-host" --user-data-dir "$data/profile" --window --seed "$seed" "$@"

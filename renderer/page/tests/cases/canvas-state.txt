@@ -1,0 +1,162 @@
+# Google Chrome for Testing 159.0.8154.112
+same true
+other kinds [null,null]
+kind [object CanvasRenderingContext2D] true 0
+settings {"alpha":true,"colorSpace":"srgb","colorType":"unorm8","desynchronized":false,"toneMapping":{"mode":"standard"},"willReadFrequently":false}
+settings given {"alpha":true,"colorSpace":"srgb","colorType":"unorm8","desynchronized":false,"toneMapping":{"mode":"standard"},"willReadFrequently":true}
+globalAlpha number 1
+globalCompositeOperation string source-over
+imageSmoothingEnabled boolean true
+imageSmoothingQuality string low
+fillStyle string #000000
+strokeStyle string #000000
+shadowColor string rgba(0, 0, 0, 0)
+shadowBlur number 0
+shadowOffsetX number 0
+lineWidth number 1
+lineCap string butt
+lineJoin string miter
+miterLimit number 10
+lineDashOffset number 0
+font string 10px sans-serif
+textAlign string start
+textBaseline string alphabetic
+direction string inherit
+letterSpacing string 0px
+wordSpacing string 0px
+fontKerning string auto
+fontStretch string normal
+fontVariantCaps string normal
+textRendering string auto
+lang string inherit
+globalAlpha = 0.5 0.5
+globalAlpha = 2 0.5
+globalAlpha = -1 0.5
+globalAlpha = null 0.5
+globalAlpha = "0.25" 0.25
+globalAlpha = 1 1
+globalCompositeOperation = "copy" copy
+globalCompositeOperation = "source-over " copy
+globalCompositeOperation = "luminosity" luminosity
+globalCompositeOperation = "Xor" luminosity
+globalCompositeOperation = "source-over" source-over
+fillStyle = "red" #ff0000
+fillStyle = "#12345678" rgba(18, 52, 86, 0.47)
+fillStyle = "rgba(10, 20, 30, .5)" rgba(10, 20, 30, 0.5)
+fillStyle = "nothing" rgba(10, 20, 30, 0.5)
+fillStyle = "currentColor" #000000
+fillStyle = "hsl(120 100% 25%)" #008000
+fillStyle = " Blue " #0000ff
+fillStyle = "rgb(1.6 2 300 / 40%)" rgba(2, 2, 255, 0.4)
+fillStyle = "transparent" rgba(0, 0, 0, 0)
+fillStyle = "inherit" rgba(0, 0, 0, 0)
+fillStyle = null rgba(0, 0, 0, 0)
+fillStyle = 5 rgba(0, 0, 0, 0)
+shadowColor = "#0f08" rgba(0, 255, 0, 0.533)
+shadowColor = "none" rgba(0, 255, 0, 0.533)
+shadowColor = "blue" #0000ff
+shadowBlur = 3.5 3.5
+shadowBlur = -1 3.5
+shadowBlur = null 3.5
+shadowBlur = 0 0
+lineWidth = 0 1
+lineWidth = 4.5 4.5
+lineWidth = -3 4.5
+lineWidth = "7" 7
+lineWidth = 1 1
+lineCap = "round" round
+lineCap = "Round" round
+lineCap = "square" square
+lineCap = 3 square
+lineJoin = "bevel" bevel
+lineJoin = "bevels" bevel
+miterLimit = 0 10
+miterLimit = 2 2
+font = "bold 12px Arial" bold 12px Arial
+font = "12px" bold 12px Arial
+font = "italic 700 small-caps 1.5em 'A B', serif" italic bold small-caps 22.5px "A B", serif
+font = "inherit" italic bold small-caps 22.5px "A B", serif
+font = "16px/3 Ahem" 16px Ahem
+font = "50% x" 7.5px x
+font = "300 2rem monospace" 300 32px monospace
+font = "caption;" 300 32px monospace
+font = "smaller fantasy" 12.5px fantasy
+font = "normal normal 13.3333px a" 13.3333px a
+font = "condensed 9pt b" 12px b
+textAlign = "end" end
+textAlign = "middle" end
+textBaseline = "hanging" hanging
+textBaseline = "x" hanging
+direction = "rtl" rtl
+direction = "ltr" ltr
+direction = "auto" ltr
+direction = "inherit" inherit
+letterSpacing = "2px" 2px
+letterSpacing = "3" 2px
+letterSpacing = "-1.5em" -1.5em
+letterSpacing = "1%" -1.5em
+letterSpacing = "0px" 0px
+wordSpacing = "5PX" 5px
+wordSpacing = "calc(1px)" 5px
+imageSmoothingEnabled = 0 false
+imageSmoothingEnabled = "no" true
+imageSmoothingQuality = "high" high
+imageSmoothingQuality = "best" high
+dashes [1,2,3,1,2,3]
+dashes refused [1,2,3,1,2,3]
+dashes given TypeError: Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence.
+no dashes []
+transforms [2,6,6,12,13,22]
+saved ["rgba(0, 0, 0, 0)",2,6,6,12,13,22]
+set by a matrix [2,0,0,2,9,9]
+set by members [3,0,0,4,0,0]
+set by two that differ TypeError: Failed to execute 'setTransform' on 'CanvasRenderingContext2D': Property mismatch on matrix initialization.
+singular [[0,0,0,4,0,0],[1,0,0,1,0,0]]
+arguments TypeError: Failed to execute 'fillRect' on 'CanvasRenderingContext2D': 4 arguments required, but only 3 present.
+radius IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-3) is negative.
+radii IndexSizeError: Failed to execute 'ellipse' on 'CanvasRenderingContext2D': The minor-axis radius provided (-4) is negative.
+corner IndexSizeError: Failed to execute 'arcTo' on 'CanvasRenderingContext2D': The radius provided (-5) is negative.
+corners RangeError: Failed to execute 'roundRect' on 'CanvasRenderingContext2D': 0 radii provided. Between one and four radii are necessary.
+corners of too many RangeError: Failed to execute 'roundRect' on 'CanvasRenderingContext2D': 5 radii provided. Between one and four radii are necessary.
+a negative corner RangeError: Failed to execute 'roundRect' on 'CanvasRenderingContext2D': Y-radius value -2 is negative.
+rule TypeError: Failed to execute 'fill' on 'CanvasRenderingContext2D': The provided value 'odd' is not a valid enum value of type CanvasFillRule.
+gradient TypeError: Failed to execute 'createLinearGradient' on 'CanvasRenderingContext2D': The provided double value is non-finite.
+circles IndexSizeError: Failed to execute 'createRadialGradient' on 'CanvasRenderingContext2D': The r0 provided is less than 0.
+stop IndexSizeError: Failed to execute 'addColorStop' on 'CanvasGradient': The provided value (2) is outside the range (0.0, 1.0).
+stop's colour SyntaxError: Failed to execute 'addColorStop' on 'CanvasGradient': The value provided ('reddish') could not be parsed as a color.
+an object for a style [object CanvasGradient]
+pattern [object CanvasPattern] [object CanvasPattern]
+pattern's way SyntaxError: Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The provided type ('Repeat') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.
+a canvas without width InvalidStateError: Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The image argument is a canvas element with a width or height of 0.
+its address data:,
+an image without address undefined
+sizes [12,150,"150","10px sans-serif",1]
+a size that is none [300,7]
+reset 1
+image data [2,3,24,"srgb","rgba-unorm8",47]
+image data of an array [2,true]
+image data refused IndexSizeError: Failed to construct 'ImageData': The source width is zero or not a number.
+image data refused InvalidStateError: Failed to construct 'ImageData': The input data length is not a multiple of 4.
+image data refused IndexSizeError: Failed to construct 'ImageData': The input data length is not a multiple of (4 * width).
+image data refused IndexSizeError: Failed to construct 'ImageData': The input data length is not equal to (4 * width * height).
+image data refused InvalidStateError: Failed to construct 'ImageData': The input data has zero elements.
+made [3,2,24]
+made of nothing IndexSizeError: Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The source width is zero or not a number.
+read of nothing IndexSizeError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The source width is 0.
+read of a fraction 1
+read of no number TypeError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': Value is not of type 'long'.
+path [object Path2D] [object Path2D]
+a path without new TypeError: Failed to construct 'Path2D': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+a path given TypeError: Failed to execute 'fill' on 'CanvasRenderingContext2D': The provided value '[object Object]' is not a valid enum value of type CanvasFillRule.
+point 2 2 undefined [true,false]
+point 5 5 undefined [true,false]
+point 5 5 evenodd [false,false]
+point 1 1 undefined [true,true]
+point 9 9 undefined [true,true]
+point 9.5 5 undefined [false,true]
+point NaN 5 undefined [false,false]
+point in the own path [true,true,false]
+address data:image/png;base64,iVBORw0KGg
+address of another kind data:image/png;base64,
+blob image/png true true
+blob of another kind image/png

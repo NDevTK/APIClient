@@ -1,0 +1,479 @@
+//! HTML §8.1.7.3 Processing model, "update the rendering": the task of a frame, which there is once something asked for it.
+//!
+//! Residual. Not covered: the event of a visual viewport that a scroll bar makes narrower; and an image whose `srcset` has a better one
+//! for the window's new size. The next diffs build: each with what makes it. Absence shows as: a blurred picture in a window that was
+//! made larger.
+
+use crate::animation;
+use crate::event;
+use crate::media;
+use crate::member::web;
+use crate::platform;
+use crate::request::{self, Request};
+use crate::shown;
+use crate::tasks::{self, FRAME};
+use crate::window;
+use renderer_dom::focus as kept;
+use renderer_dom::fragment;
+use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::{Kind, Tree};
+use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_idl::Home;
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{Machine, Next, OWN, Step};
+use renderer_js::map::Map;
+use renderer_js::object::{Class, Object, ObjectValue, Row};
+use renderer_js::property::Key;
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::PLAIN;
+use renderer_layout::fragment::Point;
+
+record! {
+    /// What waits for the next frame of a window, and who watches what it shows.
+    pub struct Frames = 78 {
+        /// Whether the task of a frame waits, whether a `style` attribute may have something move, and whether the task of
+        /// `intersection` waits.
+        is_framed: u16,
+        pub moves: u32,
+        pub is_told: u32,
+        /// How many changes the document had at the last frame.
+        seen: u32,
+        /// The same where the targets of the IntersectionObservers were looked at last, and one more. 0 where something else has them
+        /// looked at again: a scroll, or an observer that watches another.
+        crossed: u32,
+        /// How many it had when animations and transitions were last begun by its styles.
+        pub settled: u32,
+        /// Whether a frame was due while the document was render-blocked, which comes once it is not.
+        is_held: u32,
+        /// The number of the last callback.
+        pub last: u32,
+        /// HTML §8.10 "map of animation frame callbacks": numbers and functions by turns.
+        pub callbacks: List<Value>,
+        /// The scrolls that the next frame tells of, and the ResizeObservers and IntersectionObservers that watch elements.
+        scrolls: List<Value>,
+        pub sizes: List<Value>,
+        pub crossings: List<Value>,
+        /// The task of the next frame, and when it is due.
+        waits: Value,
+        due: f64,
+        /// The events of animations that the next frame tells of, each a row of `animation::tell`, and the animations whose finish
+        /// notification steps wait as a microtask.
+        pub events: List<Value>,
+        pub finishing: List<Value>,
+        /// How many animations began.
+        pub begun: f64,
+        /// See `animation::clock`.
+        pub clock: f64,
+        /// The MediaQueryLists that something listens at: see `media::heeds`.
+        pub queries: Ref<Map>,
+        /// HTML §2.5.7 "lazy load intersection observer": the `Request`s of the images and frames that are asked for where they come near.
+        pub lazy: List<Value>,
+        /// How often something was scrolled, which no change of the document says, and how many turns of the person's wheel had their say.
+        pub scrolled: u32,
+        pub wheels: u32,
+        /// Whether something listens for them that may cancel one.
+        pub heeds_wheels: u32,
+        /// One more than `scrolled` was where the window was last brought to its document's target, which it stays at until the page has
+        /// loaded or something else scrolls. 0 for none.
+        anchored: u32,
+        /// Whether a `style` attribute may name an image, see `shown`, and how many images of styles came.
+        pub names: u32,
+        pub pictured: u32,
+    }
+}
+
+pub fn of(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Frames> {
+    mem.get(tasks::of(interpreter, mem)).frames
+}
+
+/// The parts of a scroll that a frame tells of: what was scrolled, a node, where it goes, and the promise of its end.
+const TARGET: u32 = 0;
+const LEFT: u32 = 1;
+const TOP: u32 = 2;
+const PROMISE: u32 = 3;
+
+/// Has the targets of the IntersectionObservers looked at at the next frame, though the document may not have changed.
+pub fn cross_again(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let r = of(interpreter, mem);
+    if mem.get(r).crossed != 0 {
+        mem.edit(r).crossed = 0;
+    }
+}
+
+/// Whether the targets were looked at with the document as it is now.
+pub fn is_crossed(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let count = Changes::count(mem, window::document(interpreter, mem));
+    mem.get(of(interpreter, mem)).crossed == count.wrapping_add(1).max(1)
+}
+
+/// They were.
+pub fn has_crossed(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let count = Changes::count(mem, window::document(interpreter, mem));
+    let r = of(interpreter, mem);
+    mem.edit(r).crossed = count.wrapping_add(1).max(1);
+}
+
+/// Has the next frame come.
+pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    ask_at(interpreter, mem, 0.0);
+}
+
+/// Has the first frame come that is no sooner than a time of the page.
+pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
+    let r = of(interpreter, mem);
+    let now = tasks::now(interpreter, mem);
+    // One that runs at its time is at a whole number of frames but for what the numbers lose, and the next is a frame later.
+    let last = (now / FRAME + 0.01).floor();
+    let due = (last + 1.0).max((time / FRAME - 0.01).ceil()) * FRAME;
+    let of = mem.get(r);
+    if of.is_framed != 0 {
+        if of.due <= due {
+            return;
+        }
+        let waits = of.waits;
+        tasks::cancel(mem, waits, 0);
+    }
+    let delay = due - now;
+    debug_assert!(
+        delay > FRAME * 0.005,
+        "a frame comes behind what asks for it"
+    );
+    let machine = web(interpreter.store).frame;
+    let waits = tasks::queue_later(interpreter, mem, machine, [], delay);
+    let of = mem.edit(r);
+    (of.is_framed, of.waits, of.due) = (1, waits, due);
+}
+
+/// Before a task is taken up: a document that has changed since the last frame has one more, where somebody watches its boxes, its styles
+/// may have something move or ask for something, or an element has the focus, one where an element asks for it and no sheet is waited for,
+/// and the one that was held.
+pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let (all, document) = (
+        tasks::of(interpreter, mem),
+        window::document(interpreter, mem),
+    );
+    let of = mem.get(of(interpreter, mem));
+    let next = (tasks::now(interpreter, mem) / FRAME + 1.02).floor() * FRAME;
+    if of.is_framed != 0 && of.due <= next {
+        return;
+    }
+    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
+    let is_open = !tasks::is_render_blocked(interpreter, mem);
+    if of.is_held != 0 && is_open {
+        return ask(interpreter, mem);
+    }
+    let is_changed = Changes::count(mem, document) != of.seen
+        && (is_watched
+            || is_open
+                && (of.anchored != 0
+                    || animation::may_begin(interpreter, mem)
+                    || shown::may_ask(interpreter, mem)));
+    let is_asked = mem.get(all).blocking == 0 && kept::has_candidates(mem, document);
+    if is_changed || is_asked || kept::is_unseen(mem, document) {
+        ask(interpreter, mem);
+    }
+}
+
+/// The request is sent once its element is near what the window shows: HTML §2.5.7 "start intersection-observing a lazy loading element".
+pub fn waits_near(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let all = of(interpreter, mem);
+    let lazy = mem.get(all).lazy.push(mem, request::value(r));
+    mem.edit(all).lazy = lazy;
+    ask(interpreter, mem);
+}
+
+/// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it.
+pub fn scrolled(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    target: Ref<Node>,
+    [left, top]: Point,
+    promise: Value,
+) {
+    let [left, top] = [left, top].map(|side| Value::number(side.pixels()));
+    let new = List::default().extend(mem, [Value::object(target), left, top, promise]);
+    let new = Row::value(Row::of(mem, new));
+    let r = of(interpreter, mem);
+    let scrolls = mem.get(r).scrolls.push(mem, new);
+    mem.edit(r).scrolls = scrolls;
+    ask(interpreter, mem);
+}
+
+/// Has the frames bring the window to its document's target again as the page grows, or no more.
+pub fn set_anchored(interpreter: &Interpreter<'_>, mem: &mut Mem, is_on: bool) {
+    let r = of(interpreter, mem);
+    let of = mem.edit(r);
+    of.anchored = if is_on {
+        of.scrolled.wrapping_add(1).max(1)
+    } else {
+        0
+    };
+}
+
+/// The element that a frame brings the window to.
+fn anchor(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Node>> {
+    let r = of(interpreter, mem);
+    let of = mem.get(r);
+    if of.anchored == 0 {
+        return None;
+    }
+    let found = fragment::of(mem, window::document(interpreter, mem));
+    let is_kept = of.anchored == of.scrolled.wrapping_add(1).max(1);
+    if found.is_none() || !is_kept {
+        mem.edit(r).anchored = 0;
+        return None;
+    }
+    found
+}
+
+/// "A non-interrupted scroll result".
+pub fn scroll_result(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value {
+    let above = interpreter.intrinsic(mem, Intrinsic::ObjectPrototype);
+    let made = interpreter.object_of(mem, Class::Ordinary, above, &[]);
+    let key = Key::Name(interpreter.store.name("interrupted"));
+    interpreter.define_own(mem, made, key, Value::FALSE, PLAIN);
+    Value::object(made)
+}
+
+fn cell(mem: &Mem, row: Value, i: u32) -> Value {
+    let cells = mem.get(Row::at(row)).cells;
+    cells.get(mem, i).expect("a scroll has each of its parts")
+}
+
+fn row(mem: &mut Mem, list: List<Value>) -> Value {
+    Row::value(Row::of(mem, list))
+}
+
+/// Tells an object of the window's new size, and goes on at the stage `then`.
+fn resize(s: &mut Step<'_, '_>, target: Ref<Object>, got: usize, then: i32) -> Next {
+    let new = event::create(s.interpreter, s.mem, Home::Event, "resize", 0, &[]);
+    let outside = Value::int(crate::target::OUTSIDE);
+    let given = [Value::object(new), Value::object(target), outside];
+    s.run(web(s.interpreter.store).dispatch, given, got, then)
+}
+
+/// The task of a frame.
+pub fn frame(s: &mut Step<'_, '_>) -> Next {
+    /// The scrolls that the frame tells of, and how many had their turn.
+    const SCROLLS: usize = OWN;
+    const DONE: usize = OWN + 1;
+    const GOT: usize = OWN + 2;
+    /// The events of animations.
+    const TOLD: usize = OWN + 3;
+    const SCROLLED: i32 = 1;
+    const ENDS: i32 = 2;
+    const CALLS: i32 = 3;
+    const SIZES: i32 = 4;
+    const CROSSES: i32 = 5;
+    const SETTLES: i32 = 6;
+    const BEGINS: i32 = 7;
+    const FOCUSES: i32 = 8;
+    const MOVES: i32 = 9;
+    const TELLS: i32 = 10;
+    const MOVED: i32 = 11;
+    const RESTS: i32 = 12;
+    const RESIZES: i32 = 13;
+    const RESIZES_VIEW: i32 = 14;
+    const QUERIES: i32 = 15;
+    const COMES_NEAR: i32 = 16;
+    const ANCHORS: i32 = 17;
+    const ANCHORED: i32 = 18;
+    let all = of(s.interpreter, s.mem);
+    let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
+    match s.stage() {
+        // "Flush autofocus candidates".
+        0 => {
+            // §8.1.7.3: a document that is render-blocked is none of those that are updated.
+            let is_held = tasks::is_render_blocked(s.interpreter, s.mem);
+            let of = s.mem.edit(all);
+            (of.is_framed, of.is_held) = (0, is_held.into());
+            if is_held {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let document = window::document(s.interpreter, s.mem);
+            match kept::has_candidates(s.mem, document) {
+                true => s.run(web(s.interpreter.store).framed, [Value::TRUE], GOT, RESIZES),
+                false => s.to(RESIZES),
+            }
+        }
+        // cssom-view-1 §13.1 "run the resize steps".
+        RESIZES => {
+            let window = window::window(s.interpreter, s.mem);
+            let extent = s.mem.get(window).extent;
+            let now = s.mem.get(extent).sizes().view;
+            if s.mem.get(extent).framed == now {
+                return s.to(ANCHORS);
+            }
+            s.mem.edit(extent).framed = now;
+            let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+            resize(s, global, GOT, RESIZES_VIEW)
+        }
+        RESIZES_VIEW => {
+            let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+            let key = platform::own_name(s.interpreter.store, "visualViewport");
+            // One that no script asked for has no listener.
+            match s.interpreter.own_name(s.mem, global, key) {
+                Some(kept) => {
+                    let view = kept.value.as_object().expect("it is kept there");
+                    resize(s, view, GOT, ANCHORS)
+                }
+                None => s.to(ANCHORS),
+            }
+        }
+        // What the window goes to by its address moves as the page grows.
+        ANCHORS => match anchor(s.interpreter, s.mem) {
+            Some(target) => {
+                let given = [Value::object(target), Value::TRUE];
+                s.run(web(s.interpreter.store).show, given, GOT, ANCHORED)
+            }
+            None => s.to(BEGINS),
+        },
+        ANCHORED => {
+            let is_loaded = tasks::is_loaded(s.interpreter, s.mem);
+            set_anchored(s.interpreter, s.mem, !is_loaded);
+            s.to(BEGINS)
+        }
+        BEGINS => {
+            let of = s.mem.edit(all);
+            let scrolls = std::mem::take(&mut of.scrolls);
+            for i in 0..scrolls.len() {
+                let of = scrolls.get(s.mem, i).expect("inside the list");
+                let [left, top] = [LEFT, TOP].map(|side| {
+                    let side = cell(s.mem, of, side).as_number();
+                    side.expect("a number") as f32
+                });
+                let to = [left, top].map(renderer_layout::unit::LayoutUnit::of);
+                let target = node::of_value(cell(s.mem, of, TARGET));
+                crate::boxes::keep(s.interpreter, s.mem, target, to);
+            }
+            let scrolls = row(s.mem, scrolls);
+            s.set(SCROLLS, scrolls);
+            s.set_number(DONE, 0.0);
+            s.to(SCROLLED)
+        }
+        // "Run the scroll steps": each target is told once.
+        stage @ (SCROLLED | ENDS) => {
+            let done = s.number(DONE) as u32;
+            let Some(now) = nth(s, done) else {
+                s.set_number(DONE, 0.0);
+                return s.to(if stage == SCROLLED { ENDS } else { QUERIES });
+            };
+            s.set_number(DONE, f64::from(done + 1));
+            let target = cell(s.mem, now, TARGET);
+            let is_told = (0..done).any(|i| {
+                let other = nth(s, i).expect("inside the list");
+                cell(s.mem, other, TARGET) == target
+            });
+            if is_told {
+                return Next::More;
+            }
+            let kind = if stage == SCROLLED {
+                "scroll"
+            } else {
+                "scrollend"
+            };
+            let is_document = s.mem.get(node::of_value(target)).is_a(Kind::Document);
+            let flags = if is_document { event::flag::BUBBLES } else { 0 };
+            let new = event::create(s.interpreter, s.mem, Home::Event, kind, flags, &[]);
+            let outside = Value::int(crate::target::OUTSIDE);
+            let given = [Value::object(new), target, outside];
+            s.run(web(s.interpreter.store).dispatch, given, GOT, stage)
+        }
+        QUERIES => {
+            let from = s.number(DONE) as u32;
+            let Some((next, event, list)) = media::turned(s.interpreter, s.mem, from) else {
+                s.set_number(DONE, 0.0);
+                return s.to(MOVES);
+            };
+            s.set_number(DONE, f64::from(next));
+            let outside = Value::int(crate::target::OUTSIDE);
+            let given = [Value::object(event), Value::object(list), outside];
+            s.run(web(s.interpreter.store).dispatch, given, GOT, QUERIES)
+        }
+        // Web Animations §4.4 "update animations and send events".
+        MOVES => match animation::update_all(s.interpreter, s.mem) {
+            true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
+            false => s.to(CALLS),
+        },
+        TELLS => {
+            let events = animation::take_events(s.interpreter, s.mem);
+            // The scrolls are kept for `SETTLES`.
+            let events = List::default().extend(s.mem, events);
+            let events = row(s.mem, events);
+            s.set(TOLD, events);
+            s.set_number(DONE, 0.0);
+            s.to(MOVED)
+        }
+        MOVED => {
+            let done = s.number(DONE) as u32;
+            let events = s.mem.get(s.row(TOLD)).cells;
+            let Some(event) = events.get(s.mem, done) else {
+                s.set_number(DONE, 0.0);
+                return s.to(CALLS);
+            };
+            s.set_number(DONE, f64::from(done + 1));
+            let outside = Value::int(crate::target::OUTSIDE);
+            let [event, target] = [0, 1].map(|i| cell(s.mem, event, i));
+            let given = [event, target, outside];
+            s.run(web(s.interpreter.store).dispatch, given, GOT, MOVED)
+        }
+        CALLS => s.run(web(s.interpreter.store).callbacks, [], GOT, RESTS),
+        // "Recalculate styles", with which animations and transitions begin.
+        RESTS => {
+            if animation::may_begin(s.interpreter, s.mem) {
+                if let Err(next) = crate::boxes::styles_ready(s) {
+                    return next;
+                }
+                animation::playback::all_ready(s.interpreter, s.mem);
+            }
+            if let Err(next) = shown::frame(s) {
+                return next;
+            }
+            s.to(SIZES)
+        }
+        SIZES => match s.mem.get(all).sizes.is_empty() {
+            true => s.to(FOCUSES),
+            false => s.run(web(s.interpreter.store).resized, [], GOT, FOCUSES),
+        },
+        // "Focus fixup".
+        FOCUSES => {
+            let document = window::document(s.interpreter, s.mem);
+            match kept::is_unseen(s.mem, document) {
+                true => s.run(
+                    web(s.interpreter.store).framed,
+                    [Value::FALSE],
+                    GOT,
+                    CROSSES,
+                ),
+                false => s.to(CROSSES),
+            }
+        }
+        CROSSES => {
+            // What the observers see is what the document is now.
+            let document = window::document(s.interpreter, s.mem);
+            let count = Changes::count(s.mem, document);
+            if s.mem.get(all).seen != count {
+                s.mem.edit(all).seen = count;
+            }
+            match s.mem.get(all).crossings.is_empty() {
+                true => s.to(COMES_NEAR),
+                false => s.run(web(s.interpreter.store).crossed, [], GOT, COMES_NEAR),
+            }
+        }
+        COMES_NEAR => match s.mem.get(all).lazy.is_empty() {
+            true => s.to(SETTLES),
+            false => s.run(web(s.interpreter.store).comes_near, [], GOT, SETTLES),
+        },
+        _ => {
+            let done = s.number(DONE) as u32;
+            let Some(now) = nth(s, done) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            s.set_number(DONE, f64::from(done + 1));
+            let promise = cell(s.mem, now, PROMISE);
+            let result = scroll_result(s.interpreter, s.mem);
+            let given = [promise, result, Value::FALSE, Value::TRUE];
+            s.run(Machine::Settle, given, GOT, SETTLES)
+        }
+    }
+}

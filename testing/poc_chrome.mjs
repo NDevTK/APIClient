@@ -1,12 +1,13 @@
 // Opens the attacks an analysis recorded as proven in real Chrome and says which of them fire there.
 //
 // Usage: node testing/poc_chrome.mjs <chrome> <out.json> [--all] [--only <substring>] <result file or directory>...
-//   A result is an analysis's result document, `*.result.json.gz` or `.json`; a directory is searched for them.
-//   Without --all, one finding stands for each group a page has with one sink, source and fire, where two messages of
-//   one listener or two elements of one list are one source; the rest are counted, never reported as opened. Only the hosts of HOSTS are opened: a check never sends to a live site.
+//   A result is what the solver said of a page (testing/solver_result.mjs), `*.result.json.gz` or `.json`; a directory is searched for them.
+//   Without --all, one finding stands for each group a page has with one sink and source; the rest are counted, never reported
+//   as opened. Only the hosts of HOSTS are opened: a check never sends to a live site.
 "use strict";
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer as createPlain } from 'node:http';
 import { createServer } from 'node:https';
 import { createServer as createSocket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -14,17 +15,15 @@ import { basename, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { launchChrome } from './chrome_launch.mjs';
 
-// Each attack is performed from what its record states and nothing else. The attacker's hosts are served by a local
-// HTTPS server, so an attacker page is a real document of its own origin: it opens the victim in a real mouse click,
-// posts the recorded messages and listens for the payload's marker. The person's acts are browser input, and no script
+// Each attack is performed from what its record states and nothing else. The attacker's hosts are served by local
+// servers for https and http, so an attacker page is a real document of its own origin: it opens the victim in a real mouse click,
+// posts the recorded messages. The person's acts are browser input, and no script
 // runs on the victim's origin but its own. State the record asks for is written to the browser before the open.
 //
-// It fired when the marker reached the attacker's page from the victim; for a request class, when the recorded request
-// reached the attacker's server; for an API record's verified witness, when the victim's page made a request by the
-// record's method that carries the witness's own bytes, which Chrome's network log shows as it leaves.
+// It fired when the victim's page showed the payload's alert; where the attack sends a request elsewhere and runs nothing, when one that
+// the attacker's own page did not make reached the attacker's server.
 const ATTACKER_SITE = 'attacker.test';
 const HOSTS = ['public-firing-range.appspot.com', 'localhost', '127.0.0.1'];   // the range's own pages and our fixtures
-const WITNESS = 'apiclientverify';   // the bytes a witness verification delivers (solver/witness_verify.h)
 const LISTENERS_WAIT = 4000;   // from the victim's open to the first message, for its listeners to stand
 const FIRE_WAIT = 6000;        // from the last act to the verdict
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,9 +48,6 @@ function resultFiles(path) {
   });
 }
 
-// A source without the ordinal of the message or the list element it was read from.
-const sourceName = (s) => s.replace(/:[0-9a-f]{16}/g, '').replace(/\)\.\d+/g, ').*');
-
 // The proven findings of every result, each with its page, and how many more stand in its group.
 function findings(o) {
   const out = [];
@@ -61,32 +57,21 @@ function findings(o) {
     if (o.only && !page.includes(o.only)) continue;
     const bytes = readFileSync(file);
     const result = JSON.parse(file.endsWith('.gz') ? gunzipSync(bytes) : bytes);
-    // An engine that ended before it wrote its findings leaves a result without the list.
-    if (!Array.isArray(result.securitySinks)) { console.log(`NO LIST  ${page}: its engine ended before it stated its findings`); continue; }
     const groups = new Map();
     pages++;
-    for (const s of result.securitySinks) {
-      if (!('poc' in s)) continue;
-      const key = o.all ? s.identity + out.length + groups.size
-                        : [s.sink, sourceName(s.source), s.firesOn].join(' ');
+    for (const s of result.found) {
+      const key = o.all ? `${s.identity} ${groups.size}` : `${s.sink} ${s.source}`;
       const had = groups.get(key);
       if (had) had.more++;
       else groups.set(key, { page, finding: s, more: 0 });
-    }
-    for (const e of result.fetchCallSites ?? []) {
-      const w = (e.witness ?? []).find((x) => x.attack);
-      if (!w) continue;
-      const key = `request ${e.method} ${e.url}`, had = groups.get(key);
-      if (had) { had.more++; continue; }
-      groups.set(key, { page, more: 0, finding: { sink: 'API request', source: `${e.method} ${e.url}`, poc: '', firesOn: 'witness-request',
-                                                  method: e.method, acts: w.acts, attack: w.attack } });
     }
     out.push(...groups.values());
   }
   return { list: out, pages };
 }
 
-const markerOf = (poc) => { const m = /postMessage\((\d{12,})/.exec(poc); return m && m[1]; };
+// The number that a payload's program shows: it stands in the address, the referrer, the window's name, a message or a reply.
+const shownBy = (f) => /alert\((\d+)\)/.exec(JSON.stringify(f.attack))?.[1];
 
 // Why the record cannot be performed as it stands, or null.
 function unperformable(f) {
@@ -94,22 +79,27 @@ function unperformable(f) {
   if (!open) return 'the record has no open step';
   if (/^https?:/.test(open.address) && !HOSTS.includes(new URL(open.address).hostname)) return `${new URL(open.address).hostname} is no host this check opens`;
   if (!/^https?:/.test(open.address)) return `the record opens ${open.address.slice(0, 40)}, which is no page of the victim's`;
+  if (open.referrer) {
+    const at = new URL(open.referrer);
+    if (HOSTS.includes(at.hostname)) return `an attacker's page at ${at.origin}, which is a target's`;
+  }
   const posts = f.attack.filter((s) => s.step === 'post');
   for (const p of posts) {
-    if (p.route !== 'opener') return `a message posted by the route \`${p.route}\``;
-    if (p.origin && !(new URL(p.origin).hostname + '/').endsWith(ATTACKER_SITE + '/')) return `a message from ${p.origin}, which the attacker does not serve here`;
+    if (p.origin && HOSTS.includes(new URL(p.origin).hostname)) return `a message from ${p.origin}, which is a target's`;
     if (p.origin !== posts[0].origin) return 'messages from two origins';
   }
-  for (const s of f.attack) if (!['open', 'post', 'serve', 'file'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
+  for (const s of f.attack) if (!['open', 'post', 'serve', 'file', 'act'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
   for (const s of f.attack) if (s.step === 'file') return `bytes a person hands the page (\`${s.step}\`)`;
   for (const a of personActs(f)) if (a.frames?.length) return `an act in the frame ${a.frames.join(' > ')}`;
-  for (const a of personActs(f)) if (!['click', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
+  for (const a of personActs(f)) if (!['click', 'press', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
   return null;
 }
 
-// The person's acts on the victim. `acts` lists the attacker's messages among them, which `attack` states in full
-// as post steps, each with how many of the person's acts come before it (`after`).
-const personActs = (f) => (f.acts ?? []).filter((a) => a.kind !== 'message');
+// The person's acts on the victim, among the steps in their order. A post states how many of them come before it (`after`).
+const personActs = (f) => f.attack.filter((s) => s.step === 'act');
+
+// How the page that the host writes reads the value of a message, whose spelling the finding has too.
+const DECODE = /^function decode\(v\) \{$.*?^\}$/ms.exec(readFileSync(new URL('../host/src/poc_page.html', import.meta.url), 'utf8'))[0];
 
 // The attacker's document: a button whose click opens the victim, then the messages in order.
 function attackerPage(plan) {
@@ -117,8 +107,8 @@ function attackerPage(plan) {
   return `<!doctype html><meta charset=utf-8><meta name=referrer content=${plan.referrer ? 'unsafe-url' : 'no-referrer'}><title>attacker</title>
 <button id=go style="position:fixed;left:0;top:0;width:200px;height:200px">go</button><script>
 const plan = ${JSON.stringify(plan).replace(/</g, '\\u003c')};
+${DECODE}
 const tell = (what) => fetch('/__tell/' + plan.id, { method: 'POST', body: JSON.stringify(what) });
-addEventListener('message', (e) => tell({ message: String(e.data), origin: e.origin }));
 let opens = 0, w = null;
 document.getElementById('go').onclick = async () => {
   // Each later open, of the page again or of another that reads what the first one stored, in the order the record has them.
@@ -135,7 +125,7 @@ document.getElementById('go').onclick = async () => {
   await new Promise((r) => setTimeout(r, ${LISTENERS_WAIT}));
   for (const p of plan.posts) {
     await fetch('/__acts/' + p.after);
-    p.windows.reduce((at, i) => at[i], w).postMessage(p.data, '*');
+    p.windows.reduce((at, i) => at[i], w).postMessage(decode(p.data), '*');
     await new Promise((r) => setTimeout(r, 300));
     await tell({ posted: p.after });
   }
@@ -153,20 +143,21 @@ class Attacker {
     const spki = execFileSync('sh', ['-c', `openssl x509 -in ${cert} -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl enc -base64`]);
     this.spki = spki.toString().trim();
     this.plan = null;
-    this.server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (q, r) => this.answer(q, r));
+    this.servers = [createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (q, r) => this.answer(q, r, 'https')), createPlain((q, r) => this.answer(q, r, 'http'))];
   }
 
-  listen() { return new Promise((r) => this.server.listen(0, '127.0.0.1', () => r(this.server.address().port))); }
+  // The ports of https and of http.
+  listen() { return Promise.all(this.servers.map((s) => new Promise((r) => s.listen(0, '127.0.0.1', () => r(s.address().port))))); }
 
-  close() { this.server.closeAllConnections(); this.server.close(); rmSync(this.dir, { recursive: true, force: true }); }
+  close() { for (const s of this.servers) { s.closeAllConnections(); s.close(); } rmSync(this.dir, { recursive: true, force: true }); }
 
   start(plan) { this.plan = plan; this.told = []; this.requests = []; this.acts = 0; this.held = []; }
 
   // The person has done one more act, so the messages recorded after it may go.
   acted() { this.acts++; this.held = this.held.filter(([n, r]) => { if (n <= this.acts) r.end(); return n > this.acts; }); }
 
-  answer(q, r) {
-    const url = `https://${q.headers.host}${q.url}`, plan = this.plan, chunks = [];
+  answer(q, r, scheme) {
+    const url = `${scheme}://${q.headers.host}${q.url}`, plan = this.plan, chunks = [];
     q.on('data', (c) => chunks.push(c));
     q.on('end', () => {
       if (q.url === `/__tell/${plan.id}`) { this.told.push(JSON.parse(Buffer.concat(chunks))); r.end(); return; }
@@ -175,14 +166,17 @@ class Attacker {
         if (n <= this.acts) r.end(); else this.held.push([n, r]);
         return;
       }
-      if (url === plan.page && q.headers['sec-fetch-dest'] === 'document') {
+      // An http address is told no Sec-Fetch-Dest (Fetch Metadata Request Headers §3 Integration with Fetch and HTML).
+      if (url === plan.page && (scheme === 'http' || q.headers['sec-fetch-dest'] === 'document')) {
         r.setHeader('content-type', 'text/html; charset=utf-8');
         r.end(attackerPage(plan));
         return;
       }
+      // Chrome asks for an http page over https first, and takes the http one only where that fails.
+      if (url.replace(/^https/, 'http') === plan.page) { q.socket.destroy(); return; }
       if (q.url === '/favicon.ico') { r.statusCode = 404; r.end(); return; }
       const serve = plan.serves.find((s) => new URL(s.url).href === url && (s.method === q.method || q.method === 'OPTIONS'));
-      this.requests.push({ method: q.method, url, dest: q.headers['sec-fetch-dest'], answered: !!serve });
+      this.requests.push({ method: q.method, url, dest: q.headers['sec-fetch-dest'], answered: !!serve, own: (q.headers.referer ?? '').startsWith(new URL(plan.page).origin + '/') });
       r.setHeader('access-control-allow-origin', q.headers.origin ?? '*');
       r.setHeader('access-control-allow-credentials', 'true');
       r.setHeader('access-control-allow-headers', q.headers['access-control-request-headers'] ?? '*');
@@ -230,32 +224,24 @@ class Devtools {
     return targetInfos.find((t) => t.type === 'page' && match(t));
   }
 
-  // Watches the network log of the pages `session`'s opens, from their first request. The answer finds a request by
-  // `method` that carries the witness. A navigation to `opened` itself is the attacker's own, or a reload of it, unless the
-  // page asked for that address: Chrome says who asked for a navigation, and why, before it sends one.
-  async watchRequests(session) {
-    await this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+  // Takes each dialog that a page opened from here on shows, from its first script on. One that knows no opener (`noopener`) is no
+  // target of the page that opened it, so the browser's own session watches.
+  async watchDialogs() {
+    const from = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
     const ready = async (id) => {
-      await this.send('Network.enable', {}, id);
       await this.send('Page.enable', {}, id).catch(() => {});   // a worker has none
-      await this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, id);
+      await this.send('Target.setAutoAttach', from, id);
       await this.send('Runtime.runIfWaitingForDebugger', {}, id);
     };
-    this.onEvent = (e) => { if (e.method === 'Target.attachedToTarget') ready(e.params.sessionId).catch(() => {}); };
-    return (method, opened) => {
-      const plain = (u) => { try { return decodeURIComponent(u); } catch { return u; } };
-      const own = (e) => e.params.type === 'Document' && !e.params.redirectResponse &&
-        new URL(e.params.request.url).href.split('#')[0] === new URL(opened).href.split('#')[0] &&
-        plain(e.params.request.urlFragment ?? '') === plain(new URL(opened).hash);
-      // The opening's own reason is `other`.
-      const asked = (e) => /^(scriptInitiated|anchorClick|formSubmissionGet|formSubmissionPost)$/.test(
-        this.events.slice(0, this.events.indexOf(e)).findLast((a) => a.method === 'Page.frameRequestedNavigation' &&
-          a.sessionId === e.sessionId && a.params.url.split('#')[0] === e.params.request.url.split('#')[0])?.params.reason);
-      const hit = this.events.find((e) => e.method === 'Network.requestWillBeSent' && e.params.request.method === method &&
-        (plain(e.params.request.url + (e.params.request.urlFragment ?? '')) + (e.params.request.postData ?? '')).includes(WITNESS) &&
-        !(own(e) && !asked(e)));
-      return hit && { url: hit.params.request.url };
+    this.onEvent = (e) => {
+      if (e.method === 'Target.attachedToTarget') ready(e.params.sessionId).catch(() => {});
+      if (e.method === 'Page.javascriptDialogOpening') this.send('Page.handleJavaScriptDialog', { accept: true }, e.sessionId).catch(() => {});
     };
+    await this.send('Target.setAutoAttach', { ...from, filter: [{ type: 'page' }] });
+  }
+
+  dialog(message) {
+    return this.events.find((e) => e.method === 'Page.javascriptDialogOpening' && e.params.message === message)?.params;
   }
 
   async attach(target) {
@@ -266,6 +252,24 @@ class Devtools {
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, session);
     for (const type of ['mousePressed', 'mouseReleased'])
       await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, session);
+  }
+
+  // Goes with Tab until `selector` has the focus and presses `key` there, or says why not.
+  async press(session, selector, key) {
+    const type = async (key, code, text) => {
+      const of = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: code, text };
+      await this.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...of }, session);
+      await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...of, text: undefined }, session);
+    };
+    for (let tabs = 0; tabs < 500; tabs++) {
+      await type('Tab', 9);
+      const { root } = await this.send('DOM.getDocument', {}, session);
+      const { nodeId } = await this.send('DOM.querySelector', { nodeId: root.nodeId, selector: `:is(${selector}):focus` }, session);
+      if (!nodeId) continue;
+      await (key === 'Space' ? type(' ', 32, ' ') : type('Enter', 13, '\r'));
+      return {};
+    }
+    return { why: `Tab does not come to ${selector}` };
   }
 
   // Turns the wheel until the middle of `selector`'s first box stands in the window, and answers it, or says why not.
@@ -308,25 +312,26 @@ async function victimLog(devtools, session) {
   }).filter(Boolean).map((t) => t.slice(0, 200));
 }
 
-async function perform(o, attacker, serverPort, row, id) {
+async function perform(o, attacker, [secure, plain], row, id) {
   const f = row.finding, open = f.attack.find((s) => s.step === 'open');
   const no = unperformable(f);
   if (no) return { fired: false, performed: false, why: no };
-  const marker = markerOf(f.poc), posts = f.attack.filter((s) => s.step === 'post');
+  const shows = shownBy(f), posts = f.attack.filter((s) => s.step === 'post');
   const page = open.referrer ?? (posts.length && posts[0].origin ? posts[0].origin + '/' : `https://${ATTACKER_SITE}/start`);
+  // Another host than the usual one is a name that the record says somebody has to register.
+  const hosts = [ATTACKER_SITE, `*.${ATTACKER_SITE}`, new URL(page).hostname];
   const plan = { id, page: new URL(page).href, address: open.address, name: open.name, referrer: !!open.referrer, posts: posts.map(({ data, after, windows = [] }) => ({ data, after, windows })),
                  serves: f.attack.filter((s) => s.step === 'serve'),
                  opens: personActs(f).filter((a) => a.kind === 'open').map(({ address, window }) => ({ address, window })) };
-  if (!marker && !/^(request-observed|witness-request)$/.test(f.firesOn)) throw new Error(`${row.page}: a payload with no marker: ${f.poc}`);
   attacker.start(plan);
   const port = await freePort();
   const proxy = process.env.HTTPS_PROXY ? [`--proxy-server=${new URL(process.env.HTTPS_PROXY).host}`,
-    `--proxy-bypass-list=${ATTACKER_SITE};*.${ATTACKER_SITE}`] : [];
+    `--proxy-bypass-list=${hosts.join(';')}`] : [];
   const chrome = launchChrome(o.chrome, 'about:blank', [`--remote-debugging-port=${port}`, ...proxy,
     `--ignore-certificate-errors-spki-list=${attacker.spki}`,
     // The attacker's server is a public one, which Local Network Access would not take a loopback address for.
-    `--ip-address-space-overrides=127.0.0.1:${serverPort}=public`,
-    `--host-resolver-rules=MAP ${ATTACKER_SITE}:443 127.0.0.1:${serverPort},MAP *.${ATTACKER_SITE}:443 127.0.0.1:${serverPort}`]);
+    `--ip-address-space-overrides=127.0.0.1:${secure}=public,127.0.0.1:${plain}=public`,
+    `--host-resolver-rules=${hosts.flatMap((h) => [`MAP ${h}:443 127.0.0.1:${secure}`, `MAP ${h}:80 127.0.0.1:${plain}`]).join(',')}`]);
   try {
     const devtools = await Devtools.connect(port);
     const blank = await devtools.page((t) => t.url === 'about:blank');
@@ -334,14 +339,14 @@ async function perform(o, attacker, serverPort, row, id) {
     await devtools.send('Page.enable', {}, session);
     await devtools.send('Page.navigate', { url: plan.page }, session);
     await sleep(1500);
-    const seen = f.firesOn === 'witness-request' ? await devtools.watchRequests(session) : null;
+    if (shows) await devtools.watchDialogs();
     await devtools.mouse(session, 50, 50);
     const opened = () => attacker.told.find((t) => 'opened' in t);
     for (let i = 0; i < 40 && !opened(); i++) await sleep(250);
     if (!opened()) return { fired: false, performed: false, why: 'the attacker page never saw the click' };
     if (!opened().opened) return { fired: false, performed: true, why: 'Chrome blocked the window' };
-    const did = () => seen ? seen(f.method, open.address) : marker ? attacker.told.find((t) => t.message === marker)
-                             : attacker.requests.find((q) => q.method === f.requestLeft.method && q.url === new URL(f.requestLeft.url).href);
+    const did = () => shows ? devtools.dialog(shows)
+                             : attacker.requests.find((q) => !q.own);
     const wait = async (ms) => { for (const end = Date.now() + ms; Date.now() < end && !did();) await sleep(200); };
     const victim = async () => devtools.page((t) => t.targetId !== blank.targetId);
     const acts = [], person = personActs(f);
@@ -369,10 +374,10 @@ async function perform(o, attacker, serverPort, row, id) {
           await posted(n + 1);
           continue;
         }
-        const at = await devtools.reach(v, a.kind === 'activation' ? 'html' : a.target);
+        const at = a.kind === 'press' ? await devtools.press(v, a.target, a.key) : await devtools.reach(v, a.kind === 'activation' ? 'html' : a.target);
         if (at.why) { acts.push(at.why); break; }
-        if (a.kind !== 'scroll') await devtools.mouse(v, at.x, at.y);
-        acts.push(`${a.kind} at ${Math.round(at.x)},${Math.round(at.y)}`);
+        if (a.kind === 'click' || a.kind === 'activation') await devtools.mouse(v, at.x, at.y);
+        acts.push(a.kind === 'press' ? `Tab and ${a.key}` : `${a.kind} at ${Math.round(at.x)},${Math.round(at.y)}`);
         attacker.acted();
         await posted(n + 1);
         await sleep(400);
@@ -380,7 +385,7 @@ async function perform(o, attacker, serverPort, row, id) {
     }
     await wait(FIRE_WAIT);
     const hit = did();
-    if (hit) return { fired: true, performed: true, acts, origin: hit.origin, request: hit.url };
+    if (hit) return { fired: true, performed: true, acts, at: hit.url };
     const v = await victim();
     const log = v ? await victimLog(devtools, await devtools.attach(v)) : ['the victim window is gone'];
     return { fired: false, performed: true, acts, why: [person.length ? acts.join(', ') : 'its record states no act of the person', ...log].join(' | '), url: v?.url,
@@ -392,11 +397,11 @@ async function perform(o, attacker, serverPort, row, id) {
 
 const o = parseArgs(process.argv.slice(2));
 const { list, pages } = findings(o);
-const attacker = new Attacker(), serverPort = await attacker.listen(), rows = [];
+const attacker = new Attacker(), ports = await attacker.listen(), rows = [];
 console.log(`${list.length} attacks to open from ${pages} results, in ${execFileSync(o.chrome, ['--version']).toString().trim()}`);
 for (const [i, row] of list.entries()) {
-  const r = await perform(o, attacker, serverPort, row, i);
-  const { recipe, ...finding } = row.finding;
+  const r = await perform(o, attacker, ports, row, i);
+  const { finding } = row;
   rows.push({ page: row.page, more: row.more, ...r, finding });
   writeFileSync(o.out, JSON.stringify(rows, null, 1));
   console.log(`${r.fired ? 'FIRED   ' : r.performed ? 'NOT     ' : 'NOT DONE'} ${row.page} | ${finding.sink} <- ${finding.source.slice(0, 60)}${row.more ? ` (+${row.more} like it)` : ''}${r.why ? ' | ' + r.why : ''}`);

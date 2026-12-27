@@ -1,0 +1,43 @@
+t0	1280,0,0,0 0,0,1280,0 0,0,1280,20 hidden block none none true false 0,20,100,30
+t1	50,60,60,60 0,0,50,60 0,65,1280,20 hidden inline-block none 50px 60px true false 0,20,100,30
+t2	50,0,0,0 0,15,50,0 0,20,1280,20 hidden inline-block none auto 50px none true  
+t3	39,50,50,50 0,0,39,50 0,0,1280,20 hidden block none auto 33px 44px true  
+t4	1280,70,70,70 0,0,1280,70 0,70,1280,20 hidden grid none none 70px true  
+t5	1280,70,70,70 0,0,1280,70 0,70,1280,20 hidden flex none none 70px true  
+t6	1280,30,30,30 0,0,1280,30 0,30,1280,20 hidden grid none none true false 0,0,30,10
+t7	106,19,0,0 0,0,106,19 0,20,1280,20 hidden inline none none true true 67.4,0,38.5,19
+t8	45,26,26,26 0,0,44.5,26 0,26,1280,20 hidden table none none true true 2,2,40.5,22
+t9	2,2,2,2 2,2,2,2 0,6,1280,20 hidden table-cell none 20px true  
+t10	100,40,40,40 0,0,100,40 0,40,1280,20 hidden block none none true  
+t11	1280,25,25,25 0,0,1280,25 0,25,1280,20 hidden block size 5px 25px true  
+t12	1280,0,0,20 0,0,1280,0 0,0,1280,20 visible block size auto 5px auto none true  
+t13	5,16,16,20 0,0,5,16 0,16,1280,20 visible block size auto 5px 16px true  
+t14	1280,20,20,20 0,0,1280,20 0,20,1280,20 visible block none 5px 25px true  
+t15	1280,0,0,0 0,0,1280,0 0,0,1280,20 hidden block none none true false 0,20,100,30
+t16	58,19,0,0 0,0,57.8,19 0,20,1280,20 hidden inline none none true true 48.2,0,9.6,19
+t17	30,0,0,0 0,0,30,0 0,0,1280,20 hidden block none 30px none true false 0,0,30,20
+t18	33,19,17,17 0,0,33,19 0,0,1280,20 hidden block none 31px 17px true false 1,1,31,20
+t19	1280,0,0,0 0,0,1280,0 0,30,1280,20 hidden block none none true false 0,20,1280,20
+i0	0 0
+i1	12 13
+i2	30 13
+s0	true,false,true,false,false,false,false,false,true,false
+v0	contain-intrinsic-size: 1px;|1px|1px|1px|1px|1px
+v1	contain-intrinsic-size: 1px;|1px|1px|1px|1px|1px
+v2	contain-intrinsic-size: auto 1px 2px;|auto 1px 2px|auto 1px|2px|auto 1px|2px
+v3	contain-intrinsic-size: auto 1px;|auto 1px|auto 1px|auto 1px|auto 1px|auto 1px
+v4	contain-intrinsic-size: none;|none|none|none|none|none
+v5	contain-intrinsic-size: auto none;|auto none|auto none|auto none|auto none|auto none
+v6	contain-intrinsic-size: none 3em;|none 48px|none|48px|none|48px
+v7	contain-intrinsic-size: calc(1em + 1px) auto 2em;|17px auto 32px|17px|auto 32px|17px|auto 32px
+v8	contain-intrinsic-size: inherit;|none|none|none|none|none
+v9	|none|none|none|none|none
+v10	contain-intrinsic-size: auto 1px none;|auto 1px none|auto 1px|none|auto 1px|none
+l0	contain-intrinsic-inline-size: 3px; contain-intrinsic-block-size: auto 4px;|3px auto 4px
+x0	["outerafter","","","inner"]
+f0	BODY,BODY,f
+e0	f,D,BODY,HTML
+z0	40,0
+c0	true,false,false,false,false,true,false,false,0
+n0	40,16,1240,20 0,52,1280,0
+y0	true,true,false,true,false

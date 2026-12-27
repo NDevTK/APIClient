@@ -1,0 +1,34 @@
+# Google Chrome for Testing 159.0.8154.112
+name,value v
+a throw in the second throws RangeError stop
+first false
+bc offset as a number,count as a number
+bc true cdef a
+a symbol throws TypeError Failed to execute 'getAttribute' on 'Element': Cannot convert a Symbol value to a string
+a bigint throws TypeError Failed to execute 'substringData' on 'CharacterData': Cannot convert a BigInt value to a number
+nothing throws TypeError Failed to execute 'setAttribute' on 'Element': 2 arguments required, but only 1 present.
+null for a node throws TypeError Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.
+undefined for one that may be null gives string I
+one that is missing throws TypeError Failed to execute 'insertBefore' on 'Node': 2 arguments required, but only 1 present.
+a text for a node throws TypeError Failed to execute 'insertBefore' on 'Node': parameter 2 is not of type 'Node'.
+a call of the constructor throws TypeError Failed to construct 'Text': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+an interface without one throws TypeError Failed to construct 'Element': Illegal constructor
+an HTML one throws TypeError Failed to construct 'HTMLDivElement': Illegal constructor
+a method on nothing throws TypeError Illegal invocation
+a getter on another throws TypeError Illegal invocation
+a method on the wrong interface throws TypeError Illegal invocation
+a setter on the wrong interface throws TypeError Illegal invocation
+true true true 1 appendChild
+true true get nodeValue set nodeValue 0 1
+true false false 1
+false true true 0 Node
+false false false
+true true true true true
+function Node() { [native code] } Node after,append,before,prepend,remove,replaceChildren,replaceWith,slot true true
+AbortError m 20 20 20 AbortError: m Error 0 [object DOMException]
+function true false 0
+1 own undefined
+false
+2 2
+undefined P
+still 1 true

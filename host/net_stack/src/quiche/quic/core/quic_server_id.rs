@@ -1,10 +1,6 @@
 //! quiche/quic/core/quic_server_id.cc at ac027f30: the id a QUIC session and its cached crypto state are known
 //! by, a host and port, and the cache key that orders and compares them.
 
-use crate::url::third_party::mozilla::url_parse::{
-    Component, ParserMode, parse_authority, parse_port,
-};
-
 /// QuicServerId. Its order is (port, host, cache key), as operator< ties them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct QuicServerId {
@@ -17,37 +13,15 @@ pub struct QuicServerId {
 impl QuicServerId {
     /// ParseFromHostPortString: "host:port" and nothing more or less, the port above 0.
     pub fn parse_from_host_port_string(host_port_string: &str) -> Option<QuicServerId> {
-        let spec = host_port_string.as_bytes();
-        let mut username_component = Component::default();
-        let mut password_component = Component::default();
-        let mut host_component = Component::default();
-        let mut port_component = Component::default();
-        // quiche_googleurl's ParseAuthority over a char pointer parses as a special URL's authority.
-        parse_authority(
-            spec,
-            Component::whole(spec),
-            ParserMode::SpecialUrl,
-            &mut username_component,
-            &mut password_component,
-            &mut host_component,
-            &mut port_component,
-        );
-        if username_component.is_valid()
-            || password_component.is_valid()
-            || !host_component.is_nonempty()
-            || !port_component.is_nonempty()
-        {
+        // The host stands as it is written, so no parser of an address reads it.
+        let (hostname, port) = host_port_string.rsplit_once(':')?;
+        let is_authority = !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit());
+        let has_more = hostname.contains(['@', '/', '\\', '?', '#']);
+        if hostname.is_empty() || !is_authority || has_more {
             return None;
         }
-        let begin = usize::try_from(host_component.begin)
-            .expect("a component that is there starts in the spec");
-        let hostname = &host_port_string[begin..host_component.checked_end()];
-        // A negative port is invalid or unspecified; port 0 is reserved and refused too.
-        let parsed_port_number = parse_port(spec, port_component);
-        if parsed_port_number <= 0 {
-            return None;
-        }
-        let port = u16::try_from(parsed_port_number).expect("ParsePort answers at most 65535");
+        // Port 0 is reserved and refused.
+        let port = port.trim_start_matches('0').parse().ok()?;
         Some(QuicServerId::new(hostname, port))
     }
 

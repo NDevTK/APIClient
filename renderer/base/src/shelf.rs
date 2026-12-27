@@ -38,6 +38,13 @@ impl<T> Shelf<T> {
             .expect("a store number was given out before its content stood")
     }
 
+    /// The value at `index`, if one was put there.
+    #[inline]
+    pub fn find(&self, index: u32) -> Option<&T> {
+        let (segment, at) = place(index);
+        self.segments[segment].get().and_then(|s| s[at].get())
+    }
+
     /// Puts `value` at `index`, the first free one; who adds holds the lock of the index that gave the number out.
     pub fn put(&self, index: u32, value: T) {
         let (segment, at) = place(index);

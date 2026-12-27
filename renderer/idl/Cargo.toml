@@ -1,0 +1,9 @@
+# The web's interfaces as the Web IDL files declare them, in tables that idl.mjs writes.
+[package]
+name = "renderer-idl"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
