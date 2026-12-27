@@ -14,7 +14,7 @@ use apiclient_messages::records::{
     self, Behind, Content, Finding, Held, Long, Record, Runs, Sighting, Step, Text, Words,
 };
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Size, Target, Window};
+use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Scheme, Size, Target, Window};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, Filter, List, Mode, On, Paths,
     Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -780,6 +780,7 @@ fn a_visit_finds_what_another_left() {
             page: size(700, 500),
             whole: size(710, 600),
             screen: size(1600, 900),
+            scheme: Scheme::LIGHT,
         },
         referrer: text("https://b.test/"),
         cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),
@@ -968,6 +969,7 @@ fn stand_in(mode: &str) -> ! {
             layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).expect("short"),
             backdrops: List::new(Vec::new()).expect("none"),
+            embeds: List::new(Vec::new()).expect("none"),
         };
         frame(&ToHost::Drawn {
             document,

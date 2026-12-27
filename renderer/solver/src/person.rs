@@ -35,7 +35,7 @@ pub enum Input {
         number: u32,
         text: Option<String>,
     },
-    Pointer(Pointer),
+    Pointer(u32, Pointer),
     Key(Typed),
     /// So many entries on in the session history.
     Goes(i32),
@@ -95,11 +95,12 @@ pub struct Typed {
 impl Input {
     /// Takes a move of the pointer into the one before it, which the page has not come to: Pointer Events §10 "coalesced events".
     fn goes_on_with(&mut self, next: &Input) -> bool {
-        let (Input::Pointer(own), Input::Pointer(next)) = (self, next) else {
+        let (Input::Pointer(window, own), Input::Pointer(of, next)) = (self, next) else {
             return false;
         };
         let is_move = |of: &Pointer| of.act == Act::Move;
         let is_one = is_move(own) && is_move(next) && own.buttons == next.buttons;
+        let is_one = is_one && window == of;
         if !is_one || own.keys != next.keys {
             return false;
         }
@@ -113,7 +114,7 @@ impl Input {
         match self {
             Input::Window(window, sizes) => Changed::Window(*window, *sizes),
             Input::Retires(window) => Changed::Retires(*window),
-            Input::Pointer(pointer) => Changed::Pointer(*pointer),
+            Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
                 is_down: of.is_down,
                 key: &of.key,

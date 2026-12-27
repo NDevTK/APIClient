@@ -238,11 +238,13 @@ choice! {
 record! {
     /// Pointer Events 4 §11.1 MouseEvent interface, in CSS pixels.
     pub struct Pointer {
+        /// By this the page names it: see `Did::Passes`.
+        pub number: u32,
         pub act: Act,
         /// Where it is in the page's window, and on the screen.
         pub at: Place,
         pub screen: Place,
-        /// How far it came since the act before.
+        /// How far it came since the act before, by the window's count: a page has its own.
         pub moved: Place,
         /// `buttons` behind the act.
         pub buttons: u32,
@@ -351,6 +353,9 @@ choice! {
         Tabs { window: Navigable, is_on: bool, } = 16,
         /// The wheel was turned so far, for which the page has no use: it is for the document around it.
         Turns { by: Place, } = 17,
+        /// The pointer is over a container whose document another renderer has, at this place of its content box, so that the act of this number
+        /// is for that document: it comes there first, or leaves where `leaves`.
+        Passes { act: u32, window: Navigable, at: Place, enters: bool, leaves: bool, } = 18,
     }
 }
 

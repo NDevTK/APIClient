@@ -3,8 +3,8 @@
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
-    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Scheme, Size, Target,
-    Window as Sizes,
+    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Scheme, Size,
+    Target, Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
@@ -150,7 +150,7 @@ pub fn done(own: u32, input: &Given) -> Input {
     match input {
         Given::Window { window } => Input::Window(own, sizes(window)),
         Given::Retires => Input::Retires(own),
-        Given::Pointer { pointer } => Input::Pointer(points(pointer)),
+        Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
         Given::Windows { change } => Input::Windows(became(change)),
         Given::FrameGoes { window, number } => Input::FrameGoes {
@@ -286,6 +286,7 @@ fn held(of: &told::Keys) -> Keys {
 fn points(of: &told::Pointer) -> Pointer {
     let pair = |of: Place| [of.0, of.1];
     Pointer {
+        number: of.number,
         act: match of.act {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
@@ -411,6 +412,19 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::Turns([across, down]) => Did::Turns {
             by: Place(across, down),
+        },
+        Happened::Passes {
+            act,
+            window,
+            at: [across, down],
+            enters,
+            leaves,
+        } => Did::Passes {
+            act,
+            window: Navigable(window),
+            at: Place(across, down),
+            enters,
+            leaves,
         },
         Happened::Port(does) => Did::Ports {
             does: match does {

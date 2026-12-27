@@ -133,7 +133,9 @@ impl Explorer<'_> {
             return;
         };
         let (pages, world) = (&mut self.pages, &mut self.world);
-        pictures.of.retain(|number, _| pages.has_document(world, *number));
+        pictures
+            .of
+            .retain(|number, _| pages.has_document(world, *number));
     }
 
     /// Those of a document, while it is there.

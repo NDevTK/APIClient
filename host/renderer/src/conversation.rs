@@ -877,6 +877,7 @@ mod tests {
             layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
+            embeds: List::new(Vec::new()).unwrap(),
         };
         ToHost::Drawn {
             document: Document(document),

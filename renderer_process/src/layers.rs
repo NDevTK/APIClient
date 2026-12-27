@@ -448,9 +448,9 @@ fn layered(
     // The picture of another renderer is in no group, or alone in one that the window fades.
     let mut left = EMBEDS;
     for run in runs.iter_mut().filter(|run| run.shows.is_some()) {
-        let is_alone = run.root.is_none_or(|root| {
-            is_plain(&root) && list.items[run.items.start].group == Some(root)
-        });
+        let is_alone = run
+            .root
+            .is_none_or(|root| is_plain(&root) && list.items[run.items.start].group == Some(root));
         if !is_alone || left == 0 {
             run.shows = None;
             continue;

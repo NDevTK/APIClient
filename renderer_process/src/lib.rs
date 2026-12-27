@@ -14,6 +14,7 @@ mod vectors;
 mod visit;
 
 use ::raster::spare as raster_memory;
+use apiclient_messages::visit::Input as Given;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
@@ -29,7 +30,6 @@ use std::num::NonZero;
 use std::process::exit;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use apiclient_messages::visit::Input as Given;
 use visit::Told;
 
 /// The solver ends where its paths take all the memory that there is for them, and does not wait for the system to refuse some.

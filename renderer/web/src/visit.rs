@@ -155,6 +155,8 @@ impl Default for Window {
 /// Pointer Events 4 §11.1 MouseEvent interface, of what the person does: places are in CSS pixels, of the window and of the screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pointer {
+    /// Who runs the page knows it by this: see `Happened::Passes`.
+    pub number: u32,
     pub act: Act,
     pub at: [f64; 2],
     pub screen: [f64; 2],
@@ -277,6 +279,15 @@ pub enum Happened {
     },
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
+    /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
+    /// `enters`: it was not over it before. `leaves`: it is over it no more.
+    Passes {
+        act: u32,
+        window: u32,
+        at: [f64; 2],
+        enters: bool,
+        leaves: bool,
+    },
     /// Tab goes on into this window of another renderer, or behind one whose container is there, or before them where it goes back.
     Tabs {
         window: u32,
@@ -351,7 +362,8 @@ pub enum Changed<'a> {
     /// Nothing is at the other end of the port of this number any more.
     PortCloses(u32),
     /// The person did something with the pointer, or with a key.
-    Pointer(Pointer),
+    /// In the window of this number, whose container is in another renderer, or in the first document with 0.
+    Pointer(u32, Pointer),
     Key(Key<'a>),
     /// The person made the browser's window larger or smaller, or its container is of another size, or what is around the page in it.
     Window(u32, Window),
@@ -394,7 +406,9 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Turns { window, delta } => pointer::turned(interpreter, mem, window, delta),
         Changed::Touched => window::touches(interpreter, mem),
         Changed::PortCloses(number) => channel::is_closed(interpreter, mem, number),
-        Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
+        Changed::Pointer(window, what) => at_root(interpreter, mem, window, |interpreter, mem| {
+            pointer::queue(interpreter, mem, &what);
+        }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);

@@ -646,21 +646,24 @@ impl Session {
 
     /// Hands the window the pictures that are due. When the next one is.
     fn take_pictures(&mut self) -> Option<Instant> {
+        for root in self.solving.lost() {
+            if let Some(view) = &self.view {
+                (view.link.lets_go)(root);
+            }
+        }
         loop {
             match self.solving.next_picture(Instant::now()) {
                 Ok(picture) => match &self.view {
-                    Some(view) if view.panel_page.own.page() == Some(picture.page) => {
+                    Some(view) if view.panel_page.own.page() == Some(picture.of.0) => {
                         (view.link.show_panel)(Some(picture));
                     }
-                    Some(view) if view.title_page.own.page() == Some(picture.page) => {
+                    Some(view) if view.title_page.own.page() == Some(picture.of.0) => {
                         (view.link.show_title)(Some(picture));
                     }
                     Some(view) => (view.link.show_page)(Some(picture)),
                     // Nobody looks, and the next one may be drawn.
                     None => {
-                        let mut unseen = page_view::PageView::default();
-                        unseen.show(Some(picture));
-                        let sees = unseen.sees().expect("it has a picture now");
+                        let sees = page_view::Sees::nothing(&picture);
                         self.solving.sees(&sees);
                     }
                 },
@@ -692,6 +695,23 @@ impl Session {
             Did::Focuses { window, is_left } => return self.solving.focuses(page, window, is_left),
             Did::Tabs { window, is_on } => return self.solving.tabs(page, window, is_on),
             Did::Turns { by } => return self.solving.turns(page, of, by),
+            Did::Passes {
+                act,
+                window,
+                at,
+                enters,
+                leaves,
+            } => {
+                let passed = solving::Passed {
+                    act,
+                    window,
+                    at,
+                    enters,
+                    leaves,
+                };
+                return self.solving.passes((page, of), passed);
+            }
+            Did::Cursor { name } => return self.points(page, &name),
             Did::Leaves { to } => return self.leaves((page, of), to, document, false),
             did => did,
         };
@@ -711,12 +731,6 @@ impl Session {
             Did::Icon { address } => {
                 let due = self.icon.is(address.to_string());
                 self.ask_icon(due, &document);
-            }
-            Did::Cursor { name } => {
-                let cursor = solving::cursor(&name).expect("no other was heard");
-                if let Some(view) = &self.view {
-                    (view.link.point)(pointer::Area::Page, cursor);
-                }
             }
             Did::Loaded => {
                 eprintln!("[host] @LOADED {}", json_object!("url": &document.url));
@@ -760,6 +774,8 @@ impl Session {
             | Did::Leaves { .. }
             | Did::Focuses { .. }
             | Did::Tabs { .. }
+            | Did::Passes { .. }
+            | Did::Cursor { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 if let Some((navigation, entry)) = self.history.traverse_by_delta(delta.0, false) {
@@ -769,7 +785,16 @@ impl Session {
         }
     }
 
-    /// The document that a frame shows did something. Its title, its icon and the pointer over it are nothing of the page's.
+    /// The pointer looks so over a page, or over what is in its frames.
+    fn points(&self, page: solving::PageId, name: &str) {
+        let cursor = solving::cursor(name).expect("no other was heard");
+        let is_seen = self.solved == Some(self.solving.top_of(page));
+        if let Some(view) = self.view.as_ref().filter(|_| is_seen) {
+            (view.link.point)(pointer::Area::Page, cursor);
+        }
+    }
+
+    /// The document that a frame shows did something. Its title and its icon are nothing of the page's.
     ///
     /// Residual. Not covered: its entries are none of the page's session history, `history.back()` in it does nothing, and one that a form brought is
     /// loaded again without what the form sent. The next diff builds: the one history of all the documents of a page. Absence shows as: a person

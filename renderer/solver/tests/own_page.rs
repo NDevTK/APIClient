@@ -9,7 +9,8 @@ use renderer_solver::{
 
 fn click(at: [f64; 2]) -> [Input; 2] {
     let act = |act, buttons| {
-        Input::Pointer(Pointer {
+        Input::Pointer(0, Pointer {
+            number: 0,
             act,
             at,
             screen: at,

@@ -211,6 +211,7 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
         name => panic!("no button is {name:?}"),
     };
     let mut pointer = Pointer {
+        number: 0,
         act: Act::Move,
         at: [0.0; 2],
         screen: [0.0; 2],
@@ -255,7 +256,7 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
             "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
             name => panic!("nobody does {name}"),
         };
-        Changed::Pointer(pointer)
+        Changed::Pointer(0, pointer)
     };
     named.map_or(Vec::new(), |(all, _)| {
         all.split(';').map(&mut act).collect()
