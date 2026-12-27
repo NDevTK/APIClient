@@ -41,6 +41,17 @@ pub enum Became {
         window: u32,
         origin: String,
     },
+    /// It is that of a tab, which a document opened that this window shows: see `auxiliary`.
+    Opens {
+        window: u32,
+        opener: Option<u32>,
+        name: String,
+    },
+    /// Its opener is this one from now on, or none.
+    Opener {
+        window: u32,
+        opener: Option<u32>,
+    },
 }
 
 /// Where a message goes.
@@ -115,18 +126,20 @@ pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
     others.iter(mem).map(frames::at).collect()
 }
 
-/// How many windows of the page are known here whose containers are not, but for the outermost, which has none.
+/// How many windows of the page that the one that runs is in are known here whose containers are not, but for the outermost, which has none.
 pub fn count(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
-    let others = *mem.get(window::site(interpreter, mem)).others;
-    others.len().saturating_sub(1)
+    let own = frames::outermost(interpreter, mem);
+    let its = |of: &Ref<Frame>| *of != own && frames::outermost_of(mem, *of) == own;
+    all(interpreter, mem).iter().filter(|of| its(of)).count() as u32
 }
 
 /// The window of this number, if it is there.
 pub fn find(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Option<Ref<Frame>> {
-    let all = match number {
-        0 | OTHERS.. => all(interpreter, mem),
-        _ => frames::all(interpreter, mem),
-    };
+    let mut all = all(interpreter, mem);
+    // One of its own numbers may be of a window that it opened.
+    if (1..OTHERS).contains(&number) {
+        all.extend(frames::all(interpreter, mem));
+    }
     let mut found = all
         .into_iter()
         .filter(|frame| mem.get(*frame).number == number);
@@ -165,6 +178,24 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
             let all = List::default().extend(mem, all.into_iter().map(frames::value));
             mem.edit(site).others = all;
         }
+        Became::Opens {
+            window,
+            opener,
+            name,
+        } => {
+            let opener = opener.and_then(|of| find(interpreter, mem, of));
+            let frame = frames::other(mem, Ref::NONE, *window);
+            mem.edit(frame).name = Value::name(interpreter.store.name(name).0);
+            frames::has_opener(mem, frame, opener.unwrap_or(Ref::NONE));
+            let all = std::mem::take(&mut mem.edit(site).others);
+            mem.edit(site).others = all.push(mem, frames::value(frame));
+        }
+        Became::Opener { window, opener } => {
+            let opener = opener.and_then(|of| find(interpreter, mem, of));
+            if let Some(frame) = find(interpreter, mem, *window) {
+                frames::has_opener(mem, frame, opener.unwrap_or(Ref::NONE));
+            }
+        }
         Became::Named { window, name } => {
             if let Some(frame) = find(interpreter, mem, *window) {
                 mem.edit(frame).name = Value::name(interpreter.store.name(name).0);
@@ -188,13 +219,34 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
     }
 }
 
-/// A frame came into the document whose realm runs.
-pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+/// The next number for a window that this renderer has the container of, or opens.
+fn next(interpreter: &Interpreter<'_>, mem: &mut Mem) -> u32 {
     let site = window::site(interpreter, mem);
     let of = mem.edit(site);
     of.windows += 1;
-    let window = of.windows;
-    debug_assert!(window < OTHERS, "a page has no room for so many frames");
+    debug_assert!(of.windows < OTHERS, "there is no room for so many windows");
+    of.windows
+}
+
+/// The window of a new tab, of this opener and this name. Nothing is in it yet.
+pub fn opens(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    (opener, name): (Ref<Frame>, Value),
+) -> Ref<Frame> {
+    let number = next(interpreter, mem);
+    let frame = frames::other(mem, Ref::NONE, number);
+    mem.edit(frame).name = name;
+    frames::has_opener(mem, frame, opener);
+    let site = window::site(interpreter, mem);
+    let all = std::mem::take(&mut mem.edit(site).others);
+    mem.edit(site).others = all.push(mem, frames::value(frame));
+    frame
+}
+
+/// A frame came into the document whose realm runs.
+pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let window = next(interpreter, mem);
     mem.edit(frame).number = window;
     if !thread(interpreter).notes {
         return;
