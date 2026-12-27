@@ -4,10 +4,11 @@
 //! Each turn of the wheel is the page's to have, whose next frame says how many it had. The others move the window's picture at once,
 //! but where the page says that one may be for something else in it, which then waits for the page.
 //!
-//! Residual. Not covered: a scroll bar that is drawn and cannot be dragged; the thumb of a box in the page, which follows what it scrolls once
-//! the page has the turn; and a frame of another renderer that scrolls, which has the turn once the page around it gave it on. The next diff
-//! builds: the bars of such a box from the frame's `Scroller`, as those of the window are, and the turn of such a frame here. Absence shows as:
-//! a thumb that comes behind its list in a page whose scripts run long.
+//! Residual. Not covered: a thumb that the person drags, of the window or of a box in the page, which goes on once the page has the pointer's
+//! move, as the thumb of such a box does after a turn of the wheel; and a frame of another renderer that scrolls, which has the turn once the
+//! page around it gave it on. The next diff builds: the bars of a box from the frame's `Scroller`, as those of the window are, the thumb that
+//! is held as a turn that waits, and the turn of such a frame here. Absence shows as: a thumb that comes behind the pointer or its list in a
+//! page whose scripts run long.
 
 use std::collections::VecDeque;
 use std::sync::Arc;

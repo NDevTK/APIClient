@@ -115,6 +115,7 @@ pub mod scan;
 pub mod scheduler;
 pub mod scheme;
 pub mod script;
+pub mod scroll_bar;
 pub mod search_params;
 pub mod security_policy;
 pub mod select;
