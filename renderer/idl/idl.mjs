@@ -49,6 +49,7 @@ const INTERFACES = `
   CaretPosition
   CacheStorage
   CharacterData
+  ClipboardEvent
   CloseEvent
   CloseWatcher
   CommandEvent
@@ -93,7 +94,14 @@ const INTERFACES = `
   CSSViewTransitionRule
   CustomElementRegistry
   CustomEvent
+  DataTransfer
+  DataTransferItem
+  DataTransferItemList
   DeprecatedStorageQuota
+  DeviceMotionEvent
+  DeviceMotionEventAcceleration
+  DeviceMotionEventRotationRate
+  DeviceOrientationEvent
   Document
   DocumentFragment
   DocumentTimeline
@@ -111,6 +119,7 @@ const INTERFACES = `
   DOMStringMap
   DOMStringList
   DOMTokenList
+  DragEvent
   Element
   ErrorEvent
   Event
@@ -233,10 +242,14 @@ const INTERFACES = `
   TextDecoderStream
   TextEncoder
   TextEncoderStream
+  TextEvent
   TextMetrics
   TimeRanges
   VideoPlaybackQuality
   ToggleEvent
+  Touch
+  TouchEvent
+  TouchList
   TransformStream
   TransformStreamDefaultController
   TransitionEvent

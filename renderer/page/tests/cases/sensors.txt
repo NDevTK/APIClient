@@ -1,0 +1,43 @@
+# Google Chrome for Testing 159.0.8154.112
+TouchEvent NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('TouchEvent') is invalid.
+touchevent NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('touchevent') is invalid.
+TextEvent [object TextEvent]
+DragEvent [object DragEvent]
+DeviceMotionEvent [object DeviceMotionEvent]
+DeviceOrientationEvent [object DeviceOrientationEvent]
+ClipboardEvent NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('ClipboardEvent') is invalid.
+WheelEvent NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('WheelEvent') is invalid.
+PointerEvent NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('PointerEvent') is invalid.
+TextEvents NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('TextEvents') is invalid.
+KeyEvents NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('KeyEvents') is invalid.
+MutationEvent NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('MutationEvent') is invalid.
+MutationEvents NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('MutationEvents') is invalid.
+ErrorEvent NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('ErrorEvent') is invalid.
+ProgressEvent NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('ProgressEvent') is invalid.
+TouchEvents NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('TouchEvents') is invalid.
+["","",null,0]
+textInput true true true typed
+"undefined" null TypeError: Failed to construct 'TextEvent': Illegal constructor TypeError: Failed to execute 'initTextEvent' on 'TextEvent': 1 argument required, but only 0 present.
+null 0 false
+alpha null,beta null,gamma null,absolute false false
+acceleration null,accelerationIncludingGravity null,rotationRate null,interval 0
+[object DeviceOrientationEvent] alpha 1.5,beta 2,gamma null,absolute true TypeError: Failed to construct 'DeviceOrientationEvent': Failed to read the 'alpha' property from 'DeviceOrientationEventInit': The provided double value is non-finite. alpha null,absolute false
+[object DeviceMotionEvent] [object DeviceMotionEventAcceleration] x 1,y null,z null null [object DeviceMotionEventRotationRate] alpha null,beta 2,gamma null 16 true true
+acceleration null,accelerationIncludingGravity null,rotationRate null,interval 0 [object DeviceMotionEventAcceleration] TypeError: Failed to construct 'DeviceMotionEvent': Failed to read the 'acceleration' property from 'DeviceMotionEventInit': The provided value is not of type 'DeviceMotionEventAccelerationInit'. TypeError: Failed to construct 'DeviceMotionEventAcceleration': Illegal constructor
+[object Touch] identifier 3,clientX 1.5,clientY 0,screenX 0,pageX 0,pageY 7,radiusX 2.25,radiusY 0,rotationAngle 0,force 0.30000001192092896,altitudeAngle undefined true TypeError: Failed to construct 'Touch': Failed to read the 'identifier' property from 'TouchInit': Required member is undefined. TypeError: Failed to construct 'Touch': Failed to read the 'target' property from 'TouchInit': Required member is undefined. TypeError: Failed to construct 'Touch': 1 argument required, but only 0 present.
+[object TouchEvent] [object TouchList] 1 0 2 true true null undefined true true false false false true 0 null false function 0
+TypeError: Failed to construct 'TouchEvent': Failed to read the 'touches' property from 'TouchEventInit': Failed to convert value to 'Touch'. 0 false false false false,true false false false,true false false false,true true false true,true true false true,false true false true,false true false true
+function 0
+[object Promise]
+function 0
+[object Promise]
+touchstart 1 false
+turned 1.5
+DeviceOrientationEvent granted
+DeviceMotionEvent granted
+devicemotion: acceleration [object DeviceMotionEventAcceleration],accelerationIncludingGravity [object DeviceMotionEventAcceleration],rotationRate [object DeviceMotionEventRotationRate],interval 16true,false,false,true
+deviceorientation: alpha null,beta null,gamma null,absolute falsetrue,false,false,true
+deviceorientationabsolute: alpha null,beta null,gamma null,absolute truetrue,false,false,true
+then
+again devicemotion: acceleration [object DeviceMotionEventAcceleration],accelerationIncludingGravity [object DeviceMotionEventAcceleration],rotationRate [object DeviceMotionEventRotationRate],interval 16true,false,false,true; again deviceorientation: alpha null,beta null,gamma null,absolute falsetrue,false,false,true; devicemotion: acceleration [object DeviceMotionEventAcceleration],accelerationIncludingGravity [object DeviceMotionEventAcceleration],rotationRate [object DeviceMotionEventRotationRate],interval 16true,false,false,true; deviceorientation: alpha null,beta null,gamma null,absolute falsetrue,false,false,true
+4

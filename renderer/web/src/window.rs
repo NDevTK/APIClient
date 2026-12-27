@@ -56,6 +56,9 @@ record! {
                 pub timeline_is_queued: u32,
         /// 1 once its document is no longer looked at: HTML §6.2 "visibility state".
         pub is_hidden: u32,
+        /// See `sensors`: by their places those that are about to say something.
+        pub senses: u32,
+        gap: u32,
         /// HTML §7.4.1 "session history entries".
         pub past: Ref<Past>,
         /// The body element whose event handlers for the window it has.
