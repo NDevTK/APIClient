@@ -642,7 +642,7 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             of.script = before;
             of.keeps -= u32::from(is_outside || is_module);
             if !is_outside {
-                return Next::Return(Value::UNDEFINED);
+                return s.to(ENDED);
             }
             let load = Value::name(s.interpreter.store.name("load").0);
             let given = [s.at(A), load];

@@ -39,10 +39,10 @@ pub mod trace;
 pub mod unknown;
 pub mod wasm;
 
-use object::Row;
+use crate::object::Row;
 use renderer_base::{Text, Work};
 use renderer_compile::compiler::{Compiler, Step};
-use renderer_content::source::{Entry, Source};
+use renderer_content::source::{self, Entry};
 use renderer_heap::{Heap, Kind, List, Value, World};
 use std::sync::Arc;
 
@@ -147,18 +147,18 @@ pub fn read(
     entry: Entry,
     quantum: u32,
 ) -> Result<(), &'static str> {
-    let mut compiler = Compiler::text(text.clone(), entry);
+    let mut compiler = Compiler::text(Arc::clone(&text), entry);
     let made = loop {
         match compiler.step(store, &mut Work::new(quantum)) {
             Step::More => {}
             Step::Done(code) => break Value::int(code as i32),
             Step::Gap(gap) => return Err(gap.what),
             Step::Wrong(error) => {
+                let (line, column) = source::position(&source::lines(&text), error.at as u32);
                 let reason = text::of_str(&mut world.mem, &error.reason);
-                let (line, column) = Source::position_in(&text, error.at as u32);
                 let place = [line, column].map(|of| Value::int(of as i32));
-                let cells = List::default().extend(&mut world.mem, [reason, place[0], place[1]]);
-                break Row::value(Row::of(&mut world.mem, cells));
+                let made = List::default().extend(&mut world.mem, [reason, place[0], place[1]]);
+                break Row::value(Row::of(&mut world.mem, made));
             }
         }
     };

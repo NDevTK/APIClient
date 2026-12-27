@@ -51,6 +51,28 @@ fn make(
     platform::make(interpreter, mem, Home::ImageData, state)
 }
 
+pub fn data_of(mem: &Mem, of: Ref<Object>) -> Ref<Object> {
+    cell(mem, of, DATA)
+        .as_object()
+        .expect("the array of its bytes")
+}
+
+/// §4.12.5.1.16, the serialization steps and back: the same with this array.
+pub fn same_data(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: Ref<Object>,
+    data: Value,
+) -> Ref<Object> {
+    let cells = [WIDTH, HEIGHT, DATA, FORMAT, SPACE].map(|at| match at {
+        DATA => data,
+        at => cell(mem, of, at),
+    });
+    let cells = List::default().extend(mem, cells);
+    let state = Row::value(Row::of(mem, cells));
+    platform::make(interpreter, mem, Home::ImageData, state)
+}
+
 /// One of so many pixels that let all through.
 fn blank(s: &mut Step<'_, '_>, [width, height]: [u32; 2]) -> Result<Ref<Object>, Next> {
     let length = u128::from(width) * u128::from(height) * 4;

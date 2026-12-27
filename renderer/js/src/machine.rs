@@ -1256,7 +1256,8 @@ pub fn answer(stack: &mut Stack, value: Value) {
     frame[C] = value;
 }
 
-/// Gives the machine that rests on top of the stack what it had read.
+/// Gives the machine that rests on top of the stack what it had read: the number of a code, or a `Row` of why the text is wrong with the
+/// line and the column.
 pub fn give_code(stack: &mut Stack, code: Value) {
     let frame = stack.frame();
     let into = frame[cell::INTO as usize].as_int();

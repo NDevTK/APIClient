@@ -1,9 +1,10 @@
 //! HTML §2.7 Safe passing of structured data. A value goes from a script to the same world, so what StructuredSerialize reads is
 //! made at once: the two halves see the same objects in the same order, and nothing runs between them that could tell.
 
+use crate::canvas::{self, Stays};
 use crate::member::web;
 use crate::platform;
-use crate::{canvas, exception};
+use crate::{blob, exception};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::bytes::{Bytes, Window};
@@ -13,7 +14,7 @@ use renderer_js::map::Map;
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
-use renderer_js::store::{ACCESSOR, HIDDEN, Name, PLAIN};
+use renderer_js::store::{HIDDEN, Name, PLAIN};
 use renderer_js::trace::Trace;
 
 /// What is still to be copied into an object that was made, its first cell.
@@ -25,7 +26,7 @@ enum Filling {
     /// The entries of a Map or a Set, as they were at first.
     Entries,
     Values,
-    /// The `name` of an error is read, and then its `cause` is copied; its message is there.
+    /// The `name` of an error is read, and the `cause` copied; its message is there.
     Error,
 }
 
@@ -78,18 +79,15 @@ pub fn clone(s: &mut Step<'_, '_>) -> Next {
     let items = cell(s.mem, ITEMS);
     match s.stage() {
         FILL if kind == Value::int(Filling::Error as i32) => {
+            cells.set(s.mem, PLACE, Value::int(place as i32 + 1));
             if place == 0 {
-                cells.set(s.mem, PLACE, Value::int(1));
                 return s.get_name(old, Name::NAME, NOW, NAMED);
             }
             let from = old.as_object().expect("what is copied is an object");
             let cause = s.interpreter.own_name(s.mem, from, Name::CAUSE);
-            let cause = cause.filter(|own| own.attributes & ACCESSOR == 0);
-            match cause.filter(|_| place == 1) {
-                Some(cause) => {
-                    cells.set(s.mem, PLACE, Value::int(2));
-                    s.give(NOW, cause.value, GOT)
-                }
+            let cause = cause.filter(|own| place == 1 && !own.is_accessor());
+            match cause {
+                Some(cause) => s.give(NOW, cause.value, GOT),
                 None => close(s, OPEN),
             }
         }
@@ -129,7 +127,9 @@ pub fn clone(s: &mut Step<'_, '_>) -> Next {
             if kind == Value::int(Filling::Error as i32) {
                 let key = Key::Name(Name::CAUSE);
                 s.interpreter.define_own(s.mem, r, key, made, HIDDEN);
-            } else if kind == Value::int(Filling::Properties as i32) {
+                return s.to(FILL);
+            }
+            if kind == Value::int(Filling::Properties as i32) {
                 let key = item(s.mem, place - 1);
                 let key = s.interpreter.key(s.mem, key);
                 s.interpreter.define_own(s.mem, r, key, made, PLAIN);
@@ -199,7 +199,10 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
         .as_handle::<{ tag::STATE }, Map>()
         .expect("a map");
     if let Some(known) = Map::get(store, s.mem, seen, v) {
-        return Ok(known.value);
+        return match canvas_stays(s, r, known.value) {
+            Some(next) => Err(next),
+            None => Ok(known.value),
+        };
     }
     let class = s.mem.get(r).class();
     let intrinsic = |s: &Step<'_, '_>, of| s.interpreter.intrinsic(s.mem, of);
@@ -262,7 +265,7 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
                 s.interpreter.set_field(s.mem, new, Name::TRACE, trace);
             }
             if let Some(message) = message
-                && message.attributes & ACCESSOR == 0
+                && !message.is_accessor()
             {
                 let text = s.show(message.value);
                 let text = Value::name(store.name(&text).0);
@@ -294,6 +297,14 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
         }
         Class::TypedArray | Class::DataView => {
             let window = Window::of(s.mem, r);
+            let is_detached = s.mem.get(Bytes::at(s.mem, window.buffer)).is_detached();
+            if window.now(s.mem).is_none() && !is_detached {
+                let what = match class {
+                    Class::TypedArray => "[object Object]",
+                    _ => "#<DataView>",
+                };
+                return Err(refuse(s, what));
+            }
             let window = Window {
                 buffer: buffer(s, seen, window.buffer)?,
                 ..window
@@ -308,11 +319,7 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             (new, None, Value::HOLE)
         }
         Class::Platform if platform::implements(store, s.mem, r, Home::Blob) => {
-            let (state, home) = (
-                platform::state(s.mem, r),
-                platform::interface_of(store, s.mem, r),
-            );
-            let new = platform::make(s.interpreter, s.mem, home.expect("a Blob"), state);
+            let new = same_blob(s, r).as_object().expect("a Blob");
             (new, None, Value::HOLE)
         }
         Class::Platform if platform::implements(store, s.mem, r, Home::CryptoKey) => {
@@ -328,9 +335,44 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
         }
         Class::Platform if platform::interface_of(store, s.mem, r) == Some(Home::ImageBitmap) => {
             let Some(new) = canvas::same_bitmap(s.interpreter, s.mem, r) else {
-                return Err(refuse_by(s, canvas::GONE));
+                return Err(refuse_by(s, CLOSED));
             };
             (new, None, Value::HOLE)
+        }
+        Class::Platform if platform::interface_of(store, s.mem, r) == Some(Home::ImageData) => {
+            let data = canvas::data_of(s.mem, r);
+            let window = Window::of(s.mem, data);
+            if s.mem.get(Bytes::at(s.mem, window.buffer)).is_detached() {
+                // Chrome 159 has null for one whose bytes went.
+                return Ok(Value::NULL);
+            }
+            // Its bytes are its own, whatever else the value has of them.
+            let own = Map::new(s.mem);
+            let window = Window {
+                buffer: buffer(s, own, window.buffer)?,
+                ..window
+            };
+            let data = Value::object(s.interpreter.typed_array(s.mem, window));
+            (
+                canvas::same_data(s.interpreter, s.mem, r, data),
+                None,
+                Value::HOLE,
+            )
+        }
+        Class::Platform if platform::interface_of(store, s.mem, r) == Some(Home::FileList) => {
+            let files = s.mem.get(Row::at(platform::state(s.mem, r))).cells;
+            let mut all = Vec::new();
+            for file in Vec::from_iter(files.iter(s.mem)) {
+                if let Some(known) = Map::get(store, s.mem, seen, file) {
+                    all.push(known.value);
+                    continue;
+                }
+                let copy = same_blob(s, file.as_object().expect("a File"));
+                Map::add(store, s.mem, seen, file, copy, Value::HOLE);
+                all.push(copy);
+            }
+            let new = blob::list(s.interpreter, s.mem, &all);
+            (new.as_object().expect("a FileList"), None, Value::HOLE)
         }
         _ => {
             let what = match platform::interface_of(store, s.mem, r) {
@@ -361,6 +403,45 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
     }
     s.work.charge(4);
     Ok(new)
+}
+
+/// The words for an ImageBitmap that has no picture any more.
+const CLOSED: &str = "An ImageBitmap is detached and could not be cloned.";
+
+/// Refuses an ImageBitmap or an OffscreenCanvas that is transferred and cannot be, where the value has it. What stands for one has
+/// nothing until it goes.
+fn canvas_stays(s: &mut Step<'_, '_>, r: Ref<Object>, new: Value) -> Option<Next> {
+    let is = |home| platform::is_made_as(s.mem, r, home);
+    let is_bitmap = is(Home::ImageBitmap);
+    if !is_bitmap && !is(Home::OffscreenCanvas) {
+        return None;
+    }
+    let new = new.as_object().expect("a copy is an object");
+    let is_copied = is_bitmap && canvas::stays(s.interpreter, s.mem, new).is_none();
+    let stays = canvas::stays(s.interpreter, s.mem, r).filter(|_| !is_copied)?;
+    let (error, why) = match (is_bitmap, stays) {
+        (true, _) => ("DataCloneError", CLOSED),
+        (false, Stays::Detached) => (
+            "DataCloneError",
+            "An OffscreenCanvas could not be transferred because it was detached.",
+        ),
+        (false, Stays::HasContext) => (
+            "InvalidStateError",
+            "An OffscreenCanvas could not be transferred because it had a rendering context.",
+        ),
+    };
+    let context = s.at(B).as_int().expect("the member's context");
+    Some(exception::next_of(s, context, error, why))
+}
+
+/// A Blob or a File with the same bytes.
+fn same_blob(s: &mut Step<'_, '_>, r: Ref<Object>) -> Value {
+    let (state, home) = (
+        platform::state(s.mem, r),
+        platform::interface_of(s.interpreter.store, s.mem, r),
+    );
+    let new = platform::make(s.interpreter, s.mem, home.expect("a Blob"), state);
+    Value::object(new)
 }
 
 /// The buffer that stands for this one: what was transferred, or a copy.

@@ -28,7 +28,7 @@ record! {
         pub message: Value,
         /// What `stack` is once someone asked for it or wrote it, and before that a hole.
         pub shown: Value,
-        /// Of the SyntaxError of a text: a `Row` of its address, the line and the column, and else a hole.
+        /// Of the SyntaxError of a script or a module a `Row` of its [[HostDefined]], its address and the line and the column, or else a hole.
         place: Value,
     }
 }
@@ -120,7 +120,7 @@ impl Interpreter<'_> {
             }
         }
         let (trace, new) = mem.make::<Trace>(0);
-        (new.message, new.shown) = (message, Value::HOLE);
+        (new.message, new.shown, new.place) = (message, Value::HOLE, Value::HOLE);
         let trace = Value::handle::<{ tag::STATE }, _>(trace);
         self.set_field(mem, r, Name::TRACE, trace);
     }
@@ -161,34 +161,33 @@ impl Interpreter<'_> {
         }
     }
 
-    /// The SyntaxError is of the text that `shown` says, as `Interpreter::root` has it, at this place in it.
-    pub fn stands_at(&mut self, mem: &mut Mem, error: Value, shown: Value, place: (u32, u32)) {
+    /// Says where in a text the SyntaxError is.
+    pub fn place(&mut self, mem: &mut Mem, error: Value, place: Value) {
         let trace = error.as_object().and_then(|r| Trace::of(self, mem, r));
-        let shown = Shown::of(mem, shown);
-        if let (Some(trace), Some(address)) = (trace, shown.address()) {
-            let (line, column) = shown.shift(place);
-            let address = text::of_str(mem, &self.address_text(mem, address));
-            let cells = [address, Value::int(line as i32), Value::int(column as i32)];
-            let cells = List::default().extend(mem, cells);
-            let place = Row::value(Row::of(mem, cells));
-            mem.edit(trace).place = place;
-        }
+        let trace = trace.expect("an error of the engine's own has one");
+        mem.edit(trace).place = place;
     }
 
-    /// Where a value was thrown, if it was the last one that was, or where the text stands whose SyntaxError it is.
-    pub fn thrown_place(&mut self, mem: &mut Mem, thrown: Value) -> Option<Place> {
+    /// Where a value was thrown, if it was the last one that was, or where the text is wrong that it is the SyntaxError of, and the
+    /// [[HostDefined]] of that text.
+    pub fn thrown_place(&mut self, mem: &mut Mem, thrown: Value) -> Option<(Place, Value)> {
         let trace = thrown.as_object().and_then(|r| Trace::of(self, mem, r));
-        let place = trace.map(|trace| mem.get(trace).place);
-        if let Some(place) = place.filter(|place| *place != Value::HOLE) {
+        let place = trace.map_or(Value::HOLE, |trace| mem.get(trace).place);
+        if place != Value::HOLE {
             let cells = mem.get(Row::at(place)).cells;
-            let [address, line, column] = [0, 1, 2].map(|i| cells.get(mem, i).expect("a place"));
+            let [host, shown, line, column] =
+                [0, 1, 2, 3].map(|i| cells.get(mem, i).expect("each part of a place"));
             let number = |of: Value| of.as_int().expect("a line or a column") as u32;
-            return Some(Place {
-                address: Some(self.address_text(mem, address)),
-                line: number(line),
-                column: number(column),
+            let shown = Shown::of(mem, shown);
+            let address = shown.address().map(|of| self.address_text(mem, of));
+            let (line, column) = shown.shift((number(line), number(column)));
+            let place = Place {
+                address,
+                line,
+                column,
                 ..Place::default()
-            });
+            };
+            return Some((place, host));
         }
         let path = mem.get(self.path);
         let next = path.thrown_at.as_int().filter(|_| path.thrown == thrown)?;
@@ -198,7 +197,19 @@ impl Interpreter<'_> {
             op: Some(next.saturating_sub(1) as u32),
             constructs: false,
         };
-        self.place_in_trace(mem, call)
+        let host = self.host_of(mem, call.callee);
+        Some((self.place_in_trace(mem, call)?, host))
+    }
+
+    /// The [[HostDefined]] of the text that made an error.
+    pub fn made_by(&mut self, mem: &mut Mem, error: Value) -> Option<Value> {
+        let trace = Trace::of(self, mem, error.as_object()?)?;
+        let calls = mem.get(trace).calls;
+        let functions = (0..mem.get(trace).count()).filter_map(|i| calls.get(mem, i * CELLS));
+        let by = functions
+            .filter_map(Value::as_object)
+            .find(|r| mem.get(*r).is(Class::Function))?;
+        Some(self.host_of(mem, Value::object(by)))
     }
 
     /// Gives a trace the calls that stand on the stack, `Error.stackTraceLimit` of them, below the last one of `below` where that is a

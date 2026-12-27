@@ -1,4 +1,5 @@
 //! Draws each page of `pictures/` with its frames and its canvases and expects the pixels that Chrome had: renderer/paint/tests/pictures.mjs asked it.
+//! What is drawn here is written to the file that the environment names `PICTURE`, to be looked at beside Chrome's.
 
 use raster::Tile;
 use raster::list::{List, Picture};
@@ -125,7 +126,7 @@ impl<'s> Opened<'s> {
 
 /// Each colour is off by so much at most.
 fn check(markup: &str, expected: &str, most: u8) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut opened = Opened::new(&store, markup);
     opened.run(&store);
     for quantum in [1 << 20, 1] {
@@ -147,6 +148,11 @@ fn check(markup: &str, expected: &str, most: u8) {
                 }
             }
         }
+        if let Some(to) = std::env::var_os("PICTURE") {
+            let bytes: Vec<u8> = tile.pixels.iter().flat_map(|of| of[..3].to_vec()).collect();
+            let head = format!("P6 {} {} 255\n", SIZE[0], SIZE[1]).into_bytes();
+            std::fs::write(to, [head, bytes].concat()).expect("written");
+        }
         let first = wrong[..wrong.len().min(20)].join("\n");
         assert!(wrong.is_empty(), "{} pixels\n{first}", wrong.len());
     }
@@ -159,7 +165,7 @@ fn a_focus_that_moves_draws_two_rings_again() {
     let markup = "<!doctype html><style>body { margin: 0; font: 10px/1 Ahem } button { position: absolute; width: 40px; height: 20px; border: 0 }</style>
         <p>xxxx xxxx xxxx</p><button id=a style='left: 41px; top: 41px'>a</button><button id=b style='left: 141px; top: 161px'>b</button>
         <script>a.focus({ focusVisible: true }); setTimeout(() => b.focus({ focusVisible: true }), 50)</script>";
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut opened = Opened::new(&store, markup);
     opened.run(&store);
     let old = opened.painted(1 << 20);
@@ -214,6 +220,27 @@ fn canvases_show_what_was_drawn_on_them() {
     let markup = include_str!("pictures/canvas.html");
     // Chrome lays the picture of a canvas on a page by SkRasterPipeline, which rounds the products of what can be seen through otherwise.
     check(markup, include_str!("pictures/canvas.txt"), 1);
+}
+
+#[test]
+fn controls_are_drawn_in_both_schemes() {
+    let markup = include_str!("pictures/controls.html");
+    // The edges of their round corners, and those of a field that is not enabled.
+    check(markup, include_str!("pictures/controls.txt"), 14);
+}
+
+#[test]
+fn ranges_and_progresses_are_drawn_in_both_schemes() {
+    let markup = include_str!("pictures/gauges.html");
+    // Their round ends.
+    check(markup, include_str!("pictures/gauges.txt"), 28);
+}
+
+#[test]
+fn a_dark_scheme_has_a_dark_ground() {
+    let markup = include_str!("pictures/schemes.html");
+    // See raster/src/scroll_bar.rs for the round ends of a thumb.
+    check(markup, include_str!("pictures/schemes.txt"), 5);
 }
 
 #[test]

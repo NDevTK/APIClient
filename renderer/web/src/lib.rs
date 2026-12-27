@@ -110,6 +110,7 @@ pub mod request;
 pub mod resize;
 pub mod scan;
 pub mod scheduler;
+pub mod scheme;
 pub mod script;
 pub mod search_params;
 pub mod security_policy;
@@ -373,7 +374,10 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SpeechSynthesisVoice, &[]),
     (Home::StyleMedia, &[browser::STYLE_MEDIA]),
     (Home::SubtleCrypto, &[subtle::MEMBERS]),
-    (Home::DedicatedWorkerGlobalScope, &[worker::DEDICATED]),
+    (
+        Home::DedicatedWorkerGlobalScope,
+        &[worker::DEDICATED, tasks::FRAMES],
+    ),
     (Home::Worker, &[worker::WORKER]),
     (Home::WorkerGlobalScope, &[worker::GLOBAL, fonts::SOURCE]),
     (Home::WorkerLocation, &[]),
@@ -468,6 +472,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::File, &[blob::FILE]),
     (Home::FileList, &[blob::LIST]),
     (Home::FileReader, &[file_reader::MEMBERS]),
+    (Home::FileReaderSync, &[file_reader::SYNC]),
     (Home::FontFace, &[fonts::FACE, fonts::DESCRIPTORS]),
     (Home::FontFaceSet, &[fonts::SET]),
     (Home::FontFaceSetLoadEvent, &[event::NEW_ONE]),
@@ -657,6 +662,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         storage::WINDOW,
         fetch::WINDOW,
         tasks::TIMERS,
+        tasks::FRAMES,
         canvas::CREATES,
         crypto::WINDOW,
         trusted_types::WINDOW,

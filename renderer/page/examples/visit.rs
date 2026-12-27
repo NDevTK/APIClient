@@ -29,7 +29,7 @@ fn main() {
     let sources = given.iter().filter_map(|given| given.split_once('='));
     let sources: Vec<(&str, &str)> = sources.collect();
     let markup = std::fs::read(&file).expect("a file that is read");
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(ahem::Ahem::read()));
     pages.prints_errors = true;

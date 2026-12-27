@@ -1,0 +1,5 @@
+<!doctype html><style> * { margin: 0 } body { font: 10px/1 Ahem; overflow: hidden } div { height: 118px; width: 200px } input, progress { display: block; float: left; margin: 1px 2px; width: 60px; height: 16px } .s { width: 26px }</style><body>
+<script>
+const all = "<input type=range><input type=range value=0><input type=range value=150 max=200 min=100><input type=range disabled value=30><input type=range dir=rtl value=20><input type=range style='accent-color:#fc8;height:24px;padding:2px 5px'><progress value=.3></progress><progress value=0></progress><progress dir=rtl value=.6 style='height:8px'></progress><progress value=.98 style='accent-color:green;height:20px'></progress><progress></progress><progress class=s value=.01></progress><input class=s type=range value=70 style='height:6px'>";
+for (const scheme of ["light", "dark"]) { const div = document.createElement("div"); div.style.colorScheme = scheme; div.innerHTML = all; document.body.append(div); }
+</script>

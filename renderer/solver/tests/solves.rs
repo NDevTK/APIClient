@@ -28,7 +28,7 @@ fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
 }
 
 fn explore_for(source: &str, quantum: u32, most: usize) -> (Vec<End>, Counts) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut explorer = Explorer::new(&store, &document(source), &Visit::of(&VISIT));
     let mut turns = 0;
     while turns < most && !matches!(explorer.turn(quantum), Waits::Nothing | Waits::Again(4..)) {
@@ -117,7 +117,7 @@ fn solve(source: &str) -> (Vec<(String, String)>, Counts, usize) {
         assert!(new.is_empty(), "in turns of {quantum} alone: {new:?}");
     }
     let given = ends.iter().filter(|end| end.given > 0).count();
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut page = Page::new(&store, source);
     let mut free = Vec::new();
     for end in ends.iter().filter(|end| end.given == 0) {
@@ -634,7 +634,7 @@ fn texts(most: u32) -> Vec<String> {
 /// answer given.
 fn only_given(source: &str, held: &[Vec<(String, String)>]) -> (usize, Counts) {
     let (ends, counts) = explore(source, 1000);
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut page = Page::new(&store, source);
     for end in ends.iter().filter(|end| end.given == 0) {
         let printed = page.visit(&end.held);
@@ -890,7 +890,7 @@ fn worlds_that_have_no_room_are_made_again() {
         {flags} print(s, kept.length, kept[119999].s);"
     );
     let ends = |ceiling| {
-        let store = renderer_page::store();
+        let store = renderer_page::asked_store();
         let mut explorer = Explorer::within(ceiling, &store, &document(&source), &Visit::of(&[]));
         let mut turns = 0;
         while explorer.turn(1000) == Waits::New {
@@ -913,7 +913,7 @@ fn worlds_that_have_no_room_are_made_again() {
 /// A path that takes all there is ends and says so. The others go on.
 #[test]
 fn a_path_that_takes_all_memory_ends() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let source = "var h = unknown('h', ''), kept = []; if (h === 'a') print('a');
         if (h !== 'b') for (;;) kept.push({ kept: kept }); else print('b');";
     let mut explorer = Explorer::within(1 << 27, &store, &document(source), &Visit::of(&[]));
@@ -1292,7 +1292,7 @@ fn finds(source: &str, expected: &[(&str, &str)]) {
     let ends = explore_for(source, 1000, 500).0;
     let gap = ends.iter().find_map(|end| end.gap);
     assert_eq!(gap, None, "{source}");
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut page = Page::new(&store, source);
     let mut free = Vec::new();
     for end in ends.iter().filter(|end| end.given == 0) {
@@ -1708,7 +1708,7 @@ const DONE: &[&str] = &[
 /// Runs the script on some of its paths. Each that was given no answer prints what a page does that finds its texts.
 fn holds_together(source: &str) {
     let ends = explore_for(source, 1000, 40).0;
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut page = Page::new(&store, source);
     for end in ends.iter().filter(|end| end.given == 0) {
         let printed = page.visit(&end.held);

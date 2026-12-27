@@ -946,6 +946,8 @@ fn stand_in(mode: &str) -> ! {
             down: 0,
             holds: List::new(Vec::new()).expect("short"),
             ground: 0,
+            thumb: 0,
+            track: 0,
             stills: 0,
             tiles: List::new(vec![tile]).expect("short"),
             backdrops: List::new(Vec::new()).expect("none"),

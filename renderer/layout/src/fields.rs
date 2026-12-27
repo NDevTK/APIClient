@@ -37,16 +37,20 @@ pub enum Drawn {
     Select,
     Checkbox,
     Radio,
+    Range,
+    Progress,
 }
 
 /// What a control is to be drawn as, where its box says no more than how large it is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look {
     pub kind: Drawn,
     pub is_on: bool,
     /// Neither on nor off.
     pub is_mixed: bool,
     pub is_disabled: bool,
+    /// How far a range or a progress is, of 1, or none for one that does not say it.
+    pub share: Option<f32>,
 }
 
 /// What a control has in its box.

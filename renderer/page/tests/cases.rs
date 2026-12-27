@@ -18,8 +18,8 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Comes, Destination, Ends, Heard, ImageFile, Images, Key, Keys,
-    Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Wants, Window,
+    Act, Answer, Asked, Changed, Comes, Destination, Ends, Filter, Heard, ImageFile, Images, Key,
+    Keys, Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Wants, Window,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -308,7 +308,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let (units, encoding) = encoding::text(&bytes, Kind::Html, None, None);
     let markup = String::from_utf16(&units).expect("whole characters");
     let mut acts = acts(&markup).into_iter();
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
@@ -440,10 +440,14 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 }
                 if first <= until {
                     let (at, asked, sent) = open.remove(0);
-                    // No other server answers: its addresses are the names of no file.
+                    // No other server answers but far.test a classic script: the addresses of the others are the names of no file.
                     // The server asks nobody for a name and a password.
                     let asks = sent.address.replace("//user:word@", "//");
-                    let address = asks.strip_prefix(origin);
+                    let is_opaque =
+                        asked.purpose == Use::Async && asks.starts_with("http://far.test/");
+                    let address = asks
+                        .strip_prefix(origin)
+                        .or(asks.strip_prefix("http://far.test").filter(|_| is_opaque));
                     let address = address.filter(|address| address.starts_with('/'));
                     let is_own = address.is_some();
                     let address = address.unwrap_or("/of another server")[1..]
@@ -508,6 +512,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             let mut reply = good(url, &kind_of(&address), source);
                             reply.headers.extend(headers);
                             (reply.violates, reply.redirected) = (violates, led.is_some());
+                            if is_opaque {
+                                reply.kind = Filter::Opaque;
+                            }
                             Answer::Reply(reply)
                         }
                     };
@@ -782,6 +789,7 @@ fn a_request_says_its_referrer_as_in_chrome() {
 fn a_worker_runs_beside_the_page_as_in_chrome() {
     check("worker");
     check("worker_module");
+    check("worker-more");
 }
 
 #[test]
@@ -832,6 +840,21 @@ fn a_fragment_is_scrolled_to_and_a_place_given_back() {
 #[test]
 fn a_document_that_loads_with_a_fragment_stays_at_its_target() {
     check("fragment-loads");
+}
+
+#[test]
+fn errors_and_pictures_are_cloned_as_in_chrome() {
+    check("clone-more");
+}
+
+#[test]
+fn what_is_transferred_goes_once_the_value_is_copied() {
+    check("transfer-order");
+}
+
+#[test]
+fn a_fragment_scrolls_no_picture_in_a_frame() {
+    check("fragment-svg");
 }
 
 #[test]
@@ -1058,6 +1081,16 @@ fn the_policies_of_headers_hold_as_in_chrome() {
 #[test]
 fn an_inline_script_stands_in_its_document_as_in_chrome() {
     check("inline-places");
+}
+
+#[test]
+fn errors_of_a_script_from_elsewhere_are_muted() {
+    check("muted");
+}
+
+#[test]
+fn an_inline_module_has_its_events() {
+    check("inline-modules");
 }
 
 #[test]
@@ -1618,6 +1651,11 @@ fn the_units_of_a_font_come_to_what_they_do_in_chrome() {
 #[test]
 fn an_outline_changes_no_layout() {
     check("outlines");
+}
+
+#[test]
+fn colours_are_those_of_the_scheme_as_in_chrome() {
+    check("color-schemes");
 }
 
 #[test]

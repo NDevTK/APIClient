@@ -1,0 +1,34 @@
+# Google Chrome for Testing 159.0.8154.112
+Error [object Error],Error,Error,said,message,cause,1,true,
+EvalError [object Error],EvalError,EvalError,said,message,cause,1,true,
+RangeError [object Error],RangeError,RangeError,said,message,cause,1,true,
+ReferenceError [object Error],ReferenceError,ReferenceError,said,message,cause,1,true,
+SyntaxError [object Error],SyntaxError,SyntaxError,said,message,cause,1,true,
+TypeError [object Error],TypeError,TypeError,said,message,cause,1,true,
+URIError [object Error],URIError,URIError,said,message,cause,1,true,
+circular true
+a getter [object Error],Error,Error,x,message,,false,
+undefined [object Error],Error,Error,x,message,cause,,true,
+a function DataCloneError Failed to execute 'structuredClone' on 'Window': () => 1 could not be cloned.
+all [object Error],Error,Error,x,message,,false,,
+ImageData true,true,false,false,2,1,srgb,1,2,3,4,5,6,7,8
+ImageData moved 1,2,3,4,5,6,7,8,0,2
+ImageData gone null
+FileList [object FileList],0,true,false
+Files 1,a.txt,3,text/plain,5,false
+Uint8Array DataCloneError Failed to execute 'structuredClone' on 'Window': [object Object] could not be cloned.
+Uint8Array moved DataCloneError Failed to execute 'structuredClone' on 'Window': [object Object] could not be cloned.
+DataView DataCloneError Failed to execute 'structuredClone' on 'Window': #<DataView> could not be cloned.
+DataView moved DataCloneError Failed to execute 'structuredClone' on 'Window': #<DataView> could not be cloned.
+of a length DataCloneError Failed to execute 'structuredClone' on 'Window': [object Object] could not be cloned.
+of a length moved DataCloneError Failed to execute 'structuredClone' on 'Window': [object Object] could not be cloned.
+DataView of a length DataCloneError Failed to execute 'structuredClone' on 'Window': #<DataView> could not be cloned.
+DataView of a length moved DataCloneError Failed to execute 'structuredClone' on 'Window': #<DataView> could not be cloned.
+tracking 0
+tracking moved 0
+tracks 7,1
+a port [object MessagePort]
+a port again DataCloneError Failed to execute 'structuredClone' on 'Window': Port at index 0 is already neutered.
+a port again, posted DataCloneError Failed to execute 'postMessage' on 'MessagePort': Port at index 0 is already neutered.
+a port twice DataCloneError Failed to execute 'postMessage' on 'MessagePort': Port at index 1 contains the source port.
+a Blob DataCloneError Failed to execute 'structuredClone' on 'Window': Value at index 0 does not have a transferable type.

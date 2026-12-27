@@ -70,7 +70,7 @@ fn handle(r: Ref<Module>) -> Value {
 }
 
 /// The environment that a script begins with, whichever of its functions this one is of.
-fn outermost(mem: &Mem, mut at: Ref<Environment>) -> Ref<Environment> {
+pub(crate) fn outermost(mem: &Mem, mut at: Ref<Environment>) -> Ref<Environment> {
     while let Some(outer) = mem.get(at).outer.some() {
         at = outer;
     }

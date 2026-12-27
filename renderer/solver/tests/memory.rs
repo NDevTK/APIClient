@@ -9,7 +9,7 @@ static MEMORY: Counting = Counting;
 
 /// The bytes that the explorer has once the visit asked one source this many questions, behind its reads of so many others.
 fn takes(sources: u32, questions: u32) -> usize {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let reads = (0..sources).map(|i| format!("unknown('of{i}', '');"));
     let asks = (0..questions).map(|i| format!("if (h === 'a{i}') print({i});"));
     let source: String = reads
@@ -41,7 +41,7 @@ fn an_arm_takes_what_it_adds() {
 /// Each path is short and there are 2^60, so what waits outgrows the one that runs.
 #[test]
 fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let asks = (0..60).map(|i| format!("if (unknown('h{i}', '') === 'a') n++;"));
     let source: String = asks.collect();
     let markup = format!("<script>var n = 0; {source} print(n);</script>");
@@ -63,7 +63,7 @@ fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
 /// With more it goes on.
 #[test]
 fn a_limit_that_falls_takes_worlds_first() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let source: String = (0..20)
         .map(|i| {
             format!("if (unknown('h{i}', '') === 'a') {{ var own = new Array(200000).fill({i}); for (var n = 0; n < 30000; n++); throw print(own[7]); }}")

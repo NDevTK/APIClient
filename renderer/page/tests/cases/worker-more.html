@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+print(["absent", "createRealm", "write", "FileReaderSync"].filter(name => name in self));
+const short = text => String(text).replaceAll(/blob:[^ ,]*/g, "blob").replaceAll(/http:[^ ,]*\//g, "");
+onerror = (...of) => { print("window.onerror", of.map(short).join()); return String(of[0]).includes("text"); };
+const broken = URL.createObjectURL(new Blob(["self.none = 1;\nlet a = ;\n"], { type: "text/javascript" }));
+document.head.append(Object.assign(document.createElement("script"), { src: broken }));
+const worker = new Worker("worker_more.js");
+worker.onmessage = e => print("said", short(e.data));
+worker.onerror = e => print("worker.onerror", [e.message, e.filename, e.lineno, e.colno, e.error].map(short).join());
+setTimeout(() => { const wrong = new Worker(broken); wrong.onerror = e => { print("wrong", [e.message, e.filename, e.lineno, e.colno, e.error].map(short).join()); e.preventDefault(); }; }, 500);
+</script>
+<script>addEventListener("load", () => setTimeout(() => print("end"), 900))</script>

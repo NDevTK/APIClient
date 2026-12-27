@@ -177,16 +177,32 @@ pub struct Source {
     said: OnceLock<Option<String>>,
 }
 
-impl Source {
-    /// The line and the column of a unit, each from 1 on: ECMAScript §12.3 Line Terminators.
-    pub fn position(&self, at: u32) -> (u32, u32) {
-        let lines = self.lines.get_or_init(|| lines_of(&self.text));
-        position_in(lines, at)
+/// Where each line of a text begins: ECMAScript §12.3 Line Terminators.
+pub fn lines(text: &Text) -> Vec<u32> {
+    let mut begin = vec![0];
+    let mut before = 0;
+    for (i, unit) in (0..).zip(text.units()) {
+        if before == 0x0D && unit == 0x0A {
+            begin.pop();
+        }
+        if matches!(unit, 0x0A | 0x0D | 0x2028 | 0x2029) {
+            begin.push(i + 1);
+        }
+        before = unit;
     }
+    begin
+}
 
-    /// The same of a text that is no source.
-    pub fn position_in(text: &Text, at: u32) -> (u32, u32) {
-        position_in(&lines_of(text), at)
+/// The line and the column of a unit among these lines, each from 1 on.
+pub fn position(lines: &[u32], at: u32) -> (u32, u32) {
+    let line = lines.partition_point(|begin| *begin <= at);
+    (line as u32, at - lines[line - 1] + 1)
+}
+
+impl Source {
+    /// The line and the column of a unit, each from 1 on.
+    pub fn position(&self, at: u32) -> (u32, u32) {
+        position(self.lines.get_or_init(|| lines(&self.text)), at)
     }
 
     /// What the text says that it is called: ECMA-426 §11 Extracting source map URLs has the comment's form, and Chrome reads
@@ -331,27 +347,6 @@ pub fn compare(a: &Text, b: &Text, at: &mut usize, work: &mut Work) -> Option<bo
         *at = to;
     }
     Some(true)
-}
-
-/// The unit that each line of the text begins at.
-fn lines_of(text: &Text) -> Vec<u32> {
-    let mut begin = vec![0];
-    let mut before = 0;
-    for (i, unit) in (0..).zip(text.units()) {
-        if before == 0x0D && unit == 0x0A {
-            begin.pop();
-        }
-        if matches!(unit, 0x0A | 0x0D | 0x2028 | 0x2029) {
-            begin.push(i + 1);
-        }
-        before = unit;
-    }
-    begin
-}
-
-fn position_in(lines: &[u32], at: u32) -> (u32, u32) {
-    let line = lines.partition_point(|begin| *begin <= at);
-    (line as u32, at - lines[line - 1] + 1)
 }
 
 #[cfg(test)]
