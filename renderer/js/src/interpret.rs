@@ -745,7 +745,7 @@ impl<'s> Interpreter<'s> {
             let mut step = Step {
                 interpreter: self,
                 mem,
-                frame: stack.frame(),
+                frame: stack.cells(),
                 work,
             };
             let next = machine.step(&mut step);
