@@ -63,6 +63,8 @@ pub struct Link {
     pub point: Box<dyn Fn(Area, Cursor) + Send>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn() + Send>,
+    /// Gives it the whole screen, or as much as it had before.
+    pub full_screen: Box<dyn Fn(bool) + Send>,
     /// Closes it, or lets it go where the zone's thread is held.
     pub quit: Arc<QuitWatch>,
     pub acts: Receiver<PersonAct>,
@@ -182,7 +184,8 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
-    let (goes, raises, picks) = (teller(), window.clone(), teller());
+    let (goes, picks) = (teller(), teller());
+    let (raises, fills) = (window.clone(), window.clone());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
@@ -194,6 +197,9 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
             raises.raise();
+        }),
+        full_screen: Box::new(move |is_full| {
+            fills.fills_screen(is_full);
         }),
         quit: quit.clone(),
         acts,
@@ -269,7 +275,8 @@ impl Ui {
     }
 
     fn lay_out(&mut self, width: u32, height: u32) {
-        let parts = Parts::of([width, height], self.scale, self.panel_width);
+        let is_full = self.shown.as_ref().is_some_and(|(shown, _)| shown.is_full);
+        let parts = Parts::of([width, height], self.scale, self.panel_width, is_full);
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
@@ -702,7 +709,7 @@ impl Shell for Ui {
                         self.cursors[0] = PLAIN;
                     }
                     self.shown = Some((shown, screen));
-                    self.place_pages();
+                    self.lay_out(self.width, self.height);
                 }
                 Told::Page(picture) => {
                     let is_front = self.front == Some(picture.top);
