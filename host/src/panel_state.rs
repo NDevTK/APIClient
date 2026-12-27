@@ -160,6 +160,8 @@ pub struct RowView {
 pub struct Detail {
     pub title: String,
     pub lines: Vec<DetailLine>,
+    /// The rows that `Act::List` lines go to.
+    pub lists: Vec<RowKey>,
     /// Whether the record has left the store since it was selected.
     pub gone: bool,
     /// The refusal group whose grant the detail's Grant control asks the zone to confirm; None hides it.

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::asked::Trail;
 use crate::attack::Step;
 use crate::body::Composed;
 use crate::endpoint::{GroupKey, GroupRow, ObservedRow, Operation, RequestKind};
@@ -201,6 +202,8 @@ pub struct ApiRow {
     pub made_up: Vec<String>,
     /// The function of the page whose call its path began with, where nothing in the page was seen to call it.
     pub uncalled: Option<String>,
+    /// What its path was asked on its way.
+    pub asked: Trail,
     pub door: String,
     pub attacker: Option<AttackerRoots>,
     /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.
