@@ -1370,6 +1370,33 @@ fn jobs_run_in_the_order_they_were_made() {
 }
 
 #[test]
+fn a_variable_keeps_its_value_where_what_it_waits_for_throws() {
+    check(
+        r#"
+            (async () => {
+              let x = 'old'; try { x = await Promise.reject('new') } catch {} print('await', x);
+              x = 'old'; try { x = (await Promise.reject('new')).z } catch {} print('member', x);
+              x = 'old'; try { x += await Promise.reject('new') } catch {} print('sum', x);
+              try { let y = await Promise.reject('new'); print(y) } catch {}
+              let one = (function* () { let x = 'old'; try { x = yield } catch {} print('yield', x) })(); one.next(); one.throw('new');
+              let two = (function* () { let x = 'old'; try { x = yield* (function* () { yield })() } catch {} print('yield*', x) })(); two.next(); two.throw('new');
+              let three = (async function* () { let x = 'old'; try { x = yield } catch {} print('async yield', x) })(); await three.next(); await three.throw('new');
+              let four = (function* () { let x = 'old'; try { x = yield } finally { print('return', x) } })(); four.next(); four.return('new');
+            })();
+            "#,
+        &[
+            "await old",
+            "member old",
+            "sum old",
+            "yield old",
+            "yield* old",
+            "async yield old",
+            "return old",
+        ],
+    );
+}
+
+#[test]
 fn json_is_read_and_written() {
     check(
         r#"
