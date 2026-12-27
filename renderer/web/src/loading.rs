@@ -68,47 +68,72 @@ pub fn begin(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>
         }
     }
     let of = mem.edit(frame);
-    (of.parser, of.xml) = (html, xml);
+    (of.parser, of.xml, of.has_text) = (html, xml, 0);
 }
 
-/// That parser gets the whole text of its document, or what the browser writes for a picture, of which the reply is given that brought it.
+/// That parser gets the next piece of the text of its document. Of a picture it gets what the browser writes for that, and `given` is the
+/// reply that brought it.
 pub fn feed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, given: Value) {
     let store = interpreter.store;
-    if comes(interpreter, mem, frame) == Comes::Picture {
+    let comes = comes(interpreter, mem, frame);
+    if comes == Comes::Picture {
         let markup = frames::inside(interpreter, mem, frame, |interpreter, mem| {
             picture_document::begins(interpreter, mem, given)
         });
         let markup = text::of_str(mem, &markup);
-        return Reads::of(mem, frame).takes(mem, markup);
+        return Reads::of(mem, frame).feed(mem, markup);
     }
     // Half of a pair is no character of the bytes that a document comes in.
     let whole = text::whole(store, mem, given);
+    if whole.is_empty() {
+        return;
+    }
     let sent = Text::from(&whole.to_string()[..]);
-    let comes = comes(interpreter, mem, frame);
+    let is_first = std::mem::replace(&mut mem.edit(frame).has_text, 1) == 0;
     let given = match comes {
         Comes::Html | Comes::Xml if sent == whole => given,
         Comes::Html | Comes::Xml => Value::name(store.intern(sent).0),
-        Comes::Text | Comes::Json => text::of_str(mem, &around(comes, &sent.to_string())),
+        Comes::Text | Comes::Json => {
+            let ahead = if is_first { ahead(comes) } else { "" };
+            let sent = sent.to_string().replace('&', "&amp;").replace('<', "&lt;");
+            text::of_str(mem, &format!("{ahead}{sent}"))
+        }
         Comes::Picture => unreachable!("it has no text"),
     };
-    Reads::of(mem, frame).takes(mem, given);
+    Reads::of(mem, frame).feed(mem, given);
 }
 
-/// §7.5.4 Loading text documents, its "start tag" of a pre element, and what Chrome 159 has around
-/// that.
-fn around(comes: Comes, whole: &str) -> String {
-    if whole.is_empty() {
-        return String::new();
+/// It had all of it.
+pub fn close(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let reads = Reads::of(mem, frame);
+    if comes(interpreter, mem, frame) == Comes::Json && mem.get(frame).has_text != 0 {
+        let behind = "</pre><div class=\"json-formatter-container\"></div>";
+        let behind = text::of_str(mem, behind);
+        reads.feed(mem, behind);
     }
-    let whole = whole.replace('&', "&amp;").replace('<', "&lt;");
-    let scheme = "<meta name=\"color-scheme\" content=\"light dark\">";
-    // The first line feed is none of the text's.
+    reads.close(mem);
+}
+
+/// Both for one whose text is there as a whole.
+///
+/// Residual. Not covered: a frame's document of a server, whose text comes in pieces to the page's own alone. The next diff builds: the
+/// answer to the request of a frame as it comes. Absence shows as: a frame that is empty until the last byte of a slow document.
+pub fn takes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, given: Value) {
+    feed(interpreter, mem, frame, given);
+    close(interpreter, mem, frame);
+}
+
+/// §7.5.4 Loading text documents, its "start tag" of a pre element, and what Chrome 159 has around that, ahead of the first of the text. The
+/// first line feed is none of the text's.
+fn ahead(comes: Comes) -> &'static str {
     match comes {
-        Comes::Json => format!(
-            "{scheme}<meta charset=\"utf-8\"><pre>\n{whole}</pre><div class=\"json-formatter-container\"></div>"
+        Comes::Json => concat!(
+            "<meta name=\"color-scheme\" content=\"light dark\"><meta charset=\"utf-8\">",
+            "<pre>\n"
         ),
-        _ => format!(
-            "{scheme}<pre style=\"word-wrap: break-word; white-space: pre-wrap;\">\n{whole}</pre>"
+        _ => concat!(
+            "<meta name=\"color-scheme\" content=\"light dark\">",
+            "<pre style=\"word-wrap: break-word; white-space: pre-wrap;\">\n"
         ),
     }
 }
@@ -155,12 +180,6 @@ impl Reads {
             Reads::Html(parser) => Some(parser),
             _ => None,
         }
-    }
-
-    /// Has the whole of its input.
-    fn takes(self, mem: &mut Mem, text: Value) {
-        self.feed(mem, text);
-        self.close(mem);
     }
 
     pub fn feed(self, mem: &mut Mem, text: Value) {

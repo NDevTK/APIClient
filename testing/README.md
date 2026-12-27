@@ -40,8 +40,8 @@ Eight more read what a server is asked by a session without a window, each run a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's
 requests. `connections_native` compares over how many connections they go. `wire_websocket_native` compares a page's WebSockets over either,
-`wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of replies as
-they come, and `wire_scripts_native` what its modules and its workers ask for and see. `testing/ci/wire_beside_chrome.sh` runs these seven, as each night does in `.github/workflows/wpt.yml`.
+`wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of itself and of
+replies as they come, and `wire_scripts_native` what its modules and its workers ask for and see. `testing/ci/wire_beside_chrome.sh` runs these seven, as each night does in `.github/workflows/wpt.yml`.
 
 ## The host against who it cannot trust
 
