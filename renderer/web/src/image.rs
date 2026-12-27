@@ -3,7 +3,7 @@
 
 use crate::address::{self, Resolved};
 use crate::given::Given;
-use crate::member::{Act, Built, FACTORY, does, steps, thread, web};
+use crate::member::{Act, Built, FACTORY, Thread, does, steps, thread, web};
 use crate::rendering;
 use crate::request::{self, How, ImageFile, Request, Use, request};
 use crate::script::{self, attribute_of, trimmed};
@@ -143,30 +143,100 @@ fn listed(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value, how: How
             new
         }
     };
-    let address = text::whole(interpreter.store, mem, address);
-    let key = format!("{} {} {address}", how.mode, how.credentials);
-    let key = Value::name(interpreter.store.name(&key).0);
+    let key = text::whole(interpreter.store, mem, address).to_string();
+    let key = Value::name(interpreter.store.name(&key_of(&key, how)).0);
     let found = Map::get(interpreter.store, mem, all, key);
     let found = found.map(|entry| (entry.value, request::request(entry.beside)));
     (all, key, found)
 }
 
-/// Who asked for the image first, if that is under way still: HTML has each ask for itself, and Chrome 159 one for all.
-pub fn under_way(
+/// By what the image of an address is listed that was asked for so.
+fn key_of(address: &str, how: How) -> String {
+    format!("{} {} {address}", how.mode, how.credentials)
+}
+
+/// The address of a request without its fragment, and that.
+fn parts(store: &Store, mem: &Mem, r: Ref<Request>) -> (String, String) {
+    let address = text::whole(store, mem, mem.get(r).address).to_string();
+    let (file, fragment) = address.split_once('#').unwrap_or((&address, ""));
+    (file.to_owned(), fragment.to_owned())
+}
+
+/// Who asked for the file of the image, if that is under way still or an image: HTML has each ask for itself, and Chrome 159 one for
+/// all, whatever fragment each names.
+pub fn asked_by(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Request>,
 ) -> Option<Ref<Request>> {
-    let (address, how) = (mem.get(r).address, mem.get(r).how());
-    let (_, _, found) = listed(interpreter, mem, address, how);
-    let (_, first) = found?;
-    (mem.get(first).answer == Value::HOLE).then_some(first)
+    let (file, _) = parts(interpreter.store, mem, r);
+    let file = text::of_str(mem, &file);
+    let (_, _, found) = listed(interpreter, mem, file, mem.get(r).how());
+    let (image, first) = found?;
+    (image != Value::HOLE || mem.get(first).answer == Value::HOLE).then_some(first)
 }
 
-/// Notes that this request is under way, or what its answer is.
-pub fn list(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
+/// The answer of `other` as this request has it, whose address may name another part of the same file.
+pub fn part(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    (r, other): (Ref<Request>, Ref<Request>),
+    answer: Value,
+) -> Value {
+    let store = interpreter.store;
+    let ((_, own), (_, others)) = (parts(store, mem, r), parts(store, mem, other));
+    let row = answer.as_handle::<{ tag::STATE }, Row>();
+    let Some(row) = row.filter(|_| own != others) else {
+        return answer;
+    };
+    let whole = ImageFile::read(mem, mem.get(row).cells);
+    let reads = interpreter.thread.downcast_ref::<Thread>();
+    let reads = reads.and_then(|thread| thread.images.as_ref());
+    match reads.filter(|_| whole.sides.is_some()) {
+        Some(reads) => {
+            let part = reads.part(whole.name, &own);
+            part.map_or(Value::NULL, |part| request::image(mem, &part))
+        }
+        None => answer,
+    }
+}
+
+/// Notes that the request is under way. `is_first`: nobody asked for its file before.
+pub fn begins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_first: bool) {
+    if is_first {
+        return list(interpreter, mem, r, Value::HOLE);
+    }
     let (address, how) = (mem.get(r).address, mem.get(r).how());
-    let (all, key, _) = listed(interpreter, mem, address, how);
+    let (all, key, found) = listed(interpreter, mem, address, how);
+    if found.is_none() {
+        Map::add(
+            interpreter.store,
+            mem,
+            all,
+            key,
+            Value::HOLE,
+            request::value(r),
+        );
+    }
+}
+
+/// Notes the answer of a request by its address and by its file, or that it is under way.
+pub fn list(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
+    let (file, fragment) = parts(interpreter.store, mem, r);
+    if !fragment.is_empty() {
+        let file = text::of_str(mem, &file);
+        note(interpreter, mem, (r, file), answer);
+    }
+    note(interpreter, mem, (r, mem.get(r).address), answer);
+}
+
+fn note(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    (r, address): (Ref<Request>, Value),
+    answer: Value,
+) {
+    let (all, key, _) = listed(interpreter, mem, address, mem.get(r).how());
     let size = match answer {
         Value::NULL => Value::HOLE,
         answer => answer,
@@ -471,8 +541,7 @@ fn entry(
 ) -> Option<(Value, Value)> {
     let all = images.some()?;
     let how = How::of_element(by_cors.then_some("anonymous"));
-    let key = format!("{} {} {address}", how.mode, how.credentials);
-    let key = Value::name(store.name(&key).0);
+    let key = Value::name(store.name(&key_of(address, how)).0);
     let found = Map::get(store, mem, all, key)?;
     Some((found.value, found.beside))
 }

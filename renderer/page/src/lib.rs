@@ -27,7 +27,7 @@ pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Destination, Filter, ImageFile, Parts, Reply, Sent, Sides, Use,
+    Aim, Destination, Filter, ImageFile, Parts, Reply, Sent, Sides, Use, fragment_of,
 };
 use renderer_web::script::{self, Prepared};
 use renderer_web::sheets::{self, Beside};
