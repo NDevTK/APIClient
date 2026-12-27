@@ -11,6 +11,7 @@ use crate::member::thread;
 use crate::own_page;
 use crate::pointer;
 use crate::refresh;
+use crate::security_policy;
 use crate::storage::{self, Kind};
 use crate::window;
 use encoding::Encoding;
@@ -37,6 +38,8 @@ pub struct Visit<'a> {
     pub entry: Entry<'a>,
     /// The value of the header `Refresh`, or nothing.
     pub refresh: &'a str,
+    /// See `security_policy::state`.
+    pub policies: &'a [(bool, &'a str)],
     pub browser: Browser<'a>,
     pub window: Window,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
@@ -339,6 +342,7 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);
     node::set_encoding(mem, document, visit.encoding);
+    security_policy::state(interpreter, mem, visit.policies);
     refresh::plan(interpreter, mem, visit.refresh);
     document
 }

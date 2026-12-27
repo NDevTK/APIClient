@@ -64,6 +64,8 @@ record! {
         pub senses: u32,
         /// What a script of its document stated for it: see `referrer`.
         pub policy: u32,
+        /// Those of `security_policy`, in the order in which they came.
+        pub policies: List<Value>,
         /// HTML §7.4.1 "session history entries".
         pub past: Ref<Past>,
         /// The body element whose event handlers for the window it has.
@@ -393,13 +395,14 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let of = mem.get(old);
     let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
+    let policies = of.policies;
     let sizes = mem.get(extent).sizes();
     let tasks = tasks::new(interpreter, mem);
     let new = make(interpreter, mem, document, held, (tasks, past, site));
     let extent = Extent::new(mem, sizes);
     let new = mem.edit(new);
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
-    new.extent = extent;
+    (new.extent, new.policies) = (extent, policies);
     mem.edit(frame).realm = interpreter.realm;
     frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
@@ -428,6 +431,7 @@ pub fn begin(
     let of = mem.get(above);
     let (browser, hints) = (of.browser, of.hints);
     let creator = creator(interpreter, mem, above, address);
+    let policies = policies_of(mem, creator);
     let extent = Extent::new(
         mem,
         Sizes {
@@ -437,7 +441,7 @@ pub fn begin(
     );
     let of = mem.edit(new);
     (of.browser, of.hints, of.frame) = (browser, hints, frame);
-    (of.creator, of.extent) = (creator, extent);
+    (of.creator, of.extent, of.policies) = (creator, extent, policies);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
     }
@@ -511,10 +515,11 @@ pub fn begin_again(
     let agent = mem.get(mem.get(window).site).agent;
     shows(interpreter, mem, document, kept, agent);
     let creator = creator(interpreter, mem, above, address);
+    let policies = policies_of(mem, creator);
     let of = mem.edit(window);
     (of.document, of.held, of.past) = (document, held, past);
     (of.address, of.refresh, of.body) = (Value::HOLE, Value::HOLE, Ref::NONE);
-    (of.creator, of.fonts) = (creator, Ref::NONE);
+    (of.creator, of.fonts, of.policies) = (creator, Ref::NONE, policies);
     let tasks = of.tasks;
     tasks::begins_again(mem, tasks);
     if text::has_parts(interpreter.store, mem, address) {
@@ -573,6 +578,12 @@ fn creator(
     } else {
         Ref::NONE
     }
+}
+
+/// HTML §7.1.7 "determining navigation params policy container", as far as the document has the one of its creator.
+fn policies_of(mem: &Mem, creator: Ref<Window>) -> List<Value> {
+    let creator = creator.some();
+    creator.map_or(List::default(), |creator| mem.get(creator).policies)
 }
 
 fn make(

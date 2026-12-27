@@ -111,6 +111,7 @@ pub mod scan;
 pub mod scheduler;
 pub mod script;
 pub mod search_params;
+pub mod security_policy;
 pub mod select;
 pub mod selection;
 mod sensors;
@@ -205,6 +206,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
+    Kind::of::<security_policy::Policy>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
