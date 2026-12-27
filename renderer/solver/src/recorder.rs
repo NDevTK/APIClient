@@ -3,11 +3,13 @@
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
-use crate::record::{At, Body, Kept, Need, Place, Record, Run, Runs, Sighting, Source, What};
+use crate::record::{
+    At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What,
+};
 use crate::sources;
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
-use renderer_base::json;
+use renderer_base::{Text, json};
 use renderer_content::code::Compare;
 use renderer_heap::Value;
 use renderer_js::assumed::words;
@@ -18,6 +20,7 @@ use renderer_js::text;
 use renderer_page::Asked;
 use renderer_string_domain::{Place as Stands, Test};
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -43,7 +46,7 @@ struct Said {
     number: u32,
     paths: Vec<(Marks, bool)>,
     /// What the sources of its texts held.
-    held: HashSet<Vec<String>>,
+    held: HashSet<Vec<Text>>,
 }
 
 #[derive(Default)]
@@ -52,6 +55,54 @@ pub(crate) struct Recorder {
     count: u32,
     /// Where requests went, each with the names in them: see [`names`].
     names: HashSet<(String, String)>,
+    questions: Questions,
+}
+
+/// What the path was asked, as it keeps that.
+#[derive(Clone)]
+enum Kind {
+    Text(Rc<Fact>),
+    Value(Rc<Wanted>),
+}
+
+impl Kind {
+    fn number(&self) -> Option<u32> {
+        match self {
+            Kind::Text(of) => of.number,
+            Kind::Value(of) => of.number,
+        }
+    }
+
+    fn given(&self) -> bool {
+        match self {
+            Kind::Text(of) => of.given,
+            Kind::Value(of) => of.given,
+        }
+    }
+
+    fn address(&self) -> usize {
+        match self {
+            Kind::Text(of) => Rc::as_ptr(of).addr(),
+            Kind::Value(of) => Rc::as_ptr(of).addr(),
+        }
+    }
+}
+
+/// The questions that were said.
+#[derive(Default)]
+struct Questions {
+    count: u32,
+    /// Each by the one before it and by where the path keeps it, which it does for as long as this does.
+    known: HashMap<(Option<u32>, usize), (Kind, Rc<Known>)>,
+    /// The same by a digest of all that is said of it: a path that was made again keeps its own.
+    alike: HashMap<(Option<u32>, u64), Rc<Known>>,
+}
+
+struct Known {
+    number: u32,
+    /// The sources that it is about, and whether as a text or as the JSON that has a value.
+    sources: Vec<(Name, bool)>,
+    bound: Bound,
 }
 
 /// A text whose values from outside are left out.
@@ -120,6 +171,14 @@ fn names(
     (format!("{} {path}", plain(method)), all)
 }
 
+fn spelled(runs: Vec<Run<Text>>) -> Runs {
+    let spelled = |run: Run<Text>| Run {
+        text: run.text.map(|text| text.to_string()),
+        from: run.from,
+    };
+    runs.into_iter().map(spelled).collect()
+}
+
 /// How many of the replies that were made up a record names, the last first.
 const MADE_SAID: usize = 16;
 
@@ -130,6 +189,8 @@ struct Named<'w> {
     names: Vec<Name>,
     /// Those of which it names units, and not only values in JSON.
     whole: HashSet<Name>,
+    /// What was asked of them.
+    bounds: HashMap<Name, Bound>,
     /// Whether one of the values in JSON is not there.
     lacks: bool,
     /// Where each source that is a value in JSON stands in the one that has it: a text may have thousands of them, and each fact about it.
@@ -159,19 +220,37 @@ struct Read {
     is_absent: bool,
 }
 
-impl Named<'_> {
-    fn place(&mut self, of: &Read) -> Place {
-        let (source, path) = (of.of.source, of.path.clone());
-        let known = self.names.iter().position(|name| *name == source);
+impl<'w> Named<'w> {
+    fn of(store: &'w Store, way: &'w Way) -> Named<'w> {
+        Named {
+            store,
+            way,
+            names: Vec::new(),
+            whole: HashSet::new(),
+            bounds: HashMap::new(),
+            lacks: false,
+            inside: HashMap::new(),
+        }
+    }
+
+    /// Its place among those that are named.
+    fn name(&mut self, name: Name) -> u32 {
+        let known = self.names.iter().position(|of| *of == name);
         let known = known.unwrap_or_else(|| {
-            self.names.push(source);
+            self.names.push(name);
             self.names.len() - 1
         });
+        known as u32
+    }
+
+    fn place(&mut self, of: &Read) -> Place {
+        let (source, path) = (of.of.source, of.path.clone());
+        let known = self.name(source);
         if path.is_none() {
             self.whole.insert(source);
         }
         Place {
-            source: known as u32,
+            source: known,
             from: of.of.units.start,
             to: of.of.units.end,
             kept: of.of.kept,
@@ -261,32 +340,30 @@ impl Named<'_> {
             || values.any(|of| of.held.name == value.name && is_found(of))
     }
 
-    fn runs(&mut self, parts: Vec<Part>) -> Runs {
+    fn runs(&mut self, parts: Vec<Part>) -> Vec<Run<Text>> {
         let run = |part: Part| {
             let read: Vec<Read> = part.from.iter().map(|of| self.read(of)).collect();
             let is_absent = read.iter().any(|of| of.is_absent);
             self.lacks |= is_absent;
             let is_built = is_absent || read.iter().any(|of| of.is_built);
             Run {
-                text: part.text.filter(|_| !is_built).map(|text| text.to_string()),
+                text: part.text.filter(|_| !is_built),
                 from: read.iter().map(|of| self.place(of)).collect(),
             }
         };
         parts.into_iter().map(run).collect()
     }
 
-    fn need(&mut self, fact: &Fact) -> Need {
-        let held = |name| self.way.source(name).map(|of| of.held.clone());
-        let parts = units::of_steps(&fact.steps, &held);
-        Need {
-            of: self.runs(parts),
-            what: what(self.store, fact),
-            yes: fact.yes,
-            given: fact.given,
-        }
-    }
-
-    fn need_of_value(&mut self, of: &Wanted) -> Need {
+    /// What the question is about, and what it asks.
+    fn asked(&mut self, of: &Kind) -> (Vec<Run<Text>>, What) {
+        let of = match of {
+            Kind::Text(fact) => {
+                let held = |name| self.way.source(name).map(|of| of.held.clone());
+                let parts = units::of_steps(&fact.steps, &held);
+                return (self.runs(parts), what(self.store, fact));
+            }
+            Kind::Value(of) => of,
+        };
         let from = Stretch {
             source: of.held.name,
             units: 0..0,
@@ -296,32 +373,46 @@ impl Named<'_> {
             text: of.is.clone(),
             from: vec![from],
         }];
-        Need {
-            of: self.runs(parts),
-            what: what_of_value(&of.what),
-            yes: of.yes,
-            given: of.given,
+        (self.runs(parts), what_of_value(&of.what))
+    }
+
+    /// The names that it has now, from this one on.
+    fn takes(&mut self, known: &Known) {
+        for (name, is_whole) in &known.sources {
+            self.name(*name);
+            if *is_whole {
+                self.whole.insert(*name);
+            }
+            let bound = self.bounds.entry(*name).or_insert(Bound::Nothing);
+            *bound = known.bound.max(*bound);
         }
+    }
+
+    fn text(&self, name: Name) -> Option<Text> {
+        let of = self.way.source(name).expect("a path has read its sources");
+        let is_known = !of.is_made || self.whole.contains(&name);
+        is_known.then(|| of.held.clone())
     }
 
     fn sources(&self) -> Vec<Source> {
         let sources = self.names.iter().map(|name| {
             let of = self.way.source(*name).expect("a path has read its sources");
-            let texts = self.whole.contains(name);
-            let texts = texts.then(|| (of.visit.to_string(), of.held.to_string()));
+            let texts = self.text(*name);
+            let texts = texts.map(|held| (of.visit.clone(), held));
             Source {
                 name: self.store.text(*name).to_string(),
                 class: of.class,
                 is_visits: of.held == of.visit,
                 texts,
+                bound: *self.bounds.get(name).unwrap_or(&Bound::Nothing),
             }
         });
         sources.collect()
     }
 
-    fn held(&self) -> Vec<String> {
+    fn held(&self) -> Vec<Text> {
         let sources = self.names.iter().filter_map(|name| self.way.source(*name));
-        sources.map(|of| of.held.to_string()).collect()
+        sources.map(|of| of.held.clone()).collect()
     }
 
     fn bits(&self, runs: &Runs) -> Vec<Bit> {
@@ -336,17 +427,96 @@ impl Named<'_> {
     }
 }
 
+impl Questions {
+    /// What is kept of it, and the question itself where it was not said behind this one.
+    fn of(
+        &mut self,
+        named: &mut Named<'_>,
+        before: Option<u32>,
+        of: Kind,
+    ) -> (Rc<Known>, Option<Question>) {
+        let at = (before, of.address());
+        if let Some((_, known)) = self.known.get(&at) {
+            return (known.clone(), None);
+        }
+        let mut own = Named::of(named.store, named.way);
+        own.inside = std::mem::take(&mut named.inside);
+        let (about, what) = own.asked(&of);
+        named.inside = std::mem::take(&mut own.inside);
+        let yes = match &of {
+            Kind::Text(of) => of.yes,
+            Kind::Value(of) => of.yes,
+        };
+        let digest = {
+            let mut hasher = DefaultHasher::new();
+            (&own.names, &about, yes, of.given()).hash(&mut hasher);
+            what.hash(&mut hasher);
+            hasher.finish()
+        };
+        if let Some(known) = self.alike.get(&(before, digest)) {
+            let known = known.clone();
+            self.known.insert(at, (of, known.clone()));
+            return (known, None);
+        }
+        let known = Rc::new(Known {
+            number: self.count,
+            sources: (own.names.iter())
+                .map(|name| (*name, own.whole.contains(name)))
+                .collect(),
+            bound: match (&what, yes) {
+                (What::Equals(_), true) => Bound::Exact,
+                _ => Bound::Something,
+            },
+        });
+        self.count += 1;
+        let sources = own.names.iter();
+        let sources = sources.map(|name| (own.store.text(*name).to_string(), own.text(*name)));
+        let question = Question {
+            number: known.number,
+            before,
+            sources: sources.collect(),
+            of: about,
+            what,
+            yes,
+            given: of.given(),
+        };
+        self.alike.insert((before, digest), known.clone());
+        self.known.insert(at, (of, known.clone()));
+        (known, Some(question))
+    }
+}
+
+impl Hash for What {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            What::Equals(text) => text.hash(state),
+            What::Has { text, at } => (text, at).hash(state),
+            What::Length { least, most } => (least, most).hash(state),
+            What::Number {
+                least,
+                most,
+                with_least,
+                with_most,
+            } => (least.to_bits(), most.to_bits(), with_least, with_most).hash(state),
+            What::Matches { pattern, flags } => (pattern, flags).hash(state),
+            What::Json => {}
+            What::Other(words) => words.hash(state),
+        }
+    }
+}
+
 fn what(store: &Store, fact: &Fact) -> What {
     if let Some(pattern) = fact.pattern {
         if pattern == reads::spells(store) {
             return What::Other("it has a decoding, as decodeURIComponent reads it".to_owned());
         }
         let of = store.pattern(pattern);
-        let [source, flags] = [of.source, of.flags].map(|name| store.text(name).to_string());
+        let [source, flags] = [of.source, of.flags].map(|name| store.text(name));
         return match of.group {
             0 => What::Matches {
-                pattern: source,
-                flags,
+                pattern: source.clone(),
+                flags: flags.to_string(),
             },
             group => What::Other(format!(
                 "a match of /{source}/{flags} has its group {group}"
@@ -354,9 +524,8 @@ fn what(store: &Store, fact: &Fact) -> What {
         };
     }
     match &fact.test {
-        Test::Equal(text) => What::Equals(text.to_string()),
+        Test::Equal(text) => What::Equals(text.clone()),
         Test::Holds { text, place } => {
-            let text = text.to_string();
             let at = match place {
                 Stands::At(0) => At::Start,
                 Stands::First {
@@ -373,11 +542,17 @@ fn what(store: &Store, fact: &Fact) -> What {
                         &u32::MAX => String::new(),
                         most => format!(" and at {most} at the latest"),
                     };
+                    let text = text.to_string();
                     return What::Other(format!("it has {text:?} at {least} or later{until}"));
                 }
-                Stands::At(at) => return What::Other(format!("it has {text:?} at {at}")),
+                Stands::At(at) => {
+                    return What::Other(format!("it has {:?} at {at}", text.to_string()));
+                }
             };
-            What::Has { text, at }
+            What::Has {
+                text: text.clone(),
+                at,
+            }
         }
         Test::Length { least, most } => What::Length {
             least: *least,
@@ -475,15 +650,8 @@ impl Explorer<'_> {
         let mut way = here.way.clone();
         values.all.iter().for_each(|value| way.know(value));
         let way = &way;
-        let mut named = Named {
-            store,
-            way,
-            names: Vec::new(),
-            whole: HashSet::new(),
-            lacks: false,
-            inside: HashMap::new(),
-        };
-        let mut runs = |v: Value| named.runs(made[&v].clone());
+        let mut named = Named::of(store, way);
+        let mut runs = |v: Value| spelled(named.runs(made[&v].clone()));
         let (method, address) = (runs(parts.method), runs(parts.address));
         let headers = parts.headers.into_iter();
         let headers =
@@ -559,27 +727,22 @@ impl Explorer<'_> {
         said.paths.push((marks, lacks));
         said.number = next;
         self.recorder.count += 1;
+        let facts = way.sources.iter().flat_map(|of| of.facts.iter());
+        let facts = facts.map(|fact| Kind::Text(fact.clone()));
+        let values = way.values.iter().map(|of| Kind::Value(of.clone()));
+        let mut asked: Vec<Kind> = facts.chain(values).collect();
+        asked.retain(|of| matches!(of, Kind::Value(_)) || of.number().is_some());
+        asked.sort_by_key(Kind::number);
         // A fact about two sources is in the list of each.
-        let mut facts: Vec<&Rc<Fact>> = way.sources.iter().flat_map(|of| of.facts.iter()).collect();
-        facts.retain(|fact| fact.number.is_some());
-        facts.sort_by_key(|fact| fact.number);
-        facts.dedup_by_key(|fact| fact.number);
-        let values: Vec<&Rc<Wanted>> = way.values.iter().collect();
-        let given = facts.iter().filter(|fact| fact.given).count();
-        let given = given + values.iter().filter(|of| of.given).count();
-        let mut needs: Vec<(Option<u32>, Need)> = Vec::new();
-        needs.extend(
-            facts
-                .into_iter()
-                .map(|fact| (fact.number, named.need(fact))),
-        );
-        needs.extend(
-            values
-                .into_iter()
-                .map(|of| (of.number, named.need_of_value(of))),
-        );
-        needs.sort_by_key(|need| need.0);
-        let needs = needs.into_iter().map(|need| need.1).collect();
+        asked.dedup_by(|a, b| a.address() == b.address());
+        let given = asked.iter().filter(|of| of.given()).count() as u32;
+        let mut needs = None;
+        for of in asked {
+            let (known, new) = self.recorder.questions.of(&mut named, needs, of);
+            self.questions.extend(new);
+            named.takes(&known);
+            needs = Some(known.number);
+        }
         self.records.push(Record {
             number: next,
             asked: number,
@@ -590,7 +753,8 @@ impl Explorer<'_> {
             body,
             at: None,
             needs,
-            unexplained: way.given() - given as u32,
+            given: way.given(),
+            unexplained: way.given() - given,
             assumed: words(way.assumed).collect(),
             uncalled: way.called().map(|of| of.words(self.store)),
             made_up: way

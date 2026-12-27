@@ -9,7 +9,7 @@
 
 use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    Class, Content, Finding, Kept, Key, Need, Record, Run, SourceOf, Step, What,
+    Bound, Class, Content, Finding, Kept, Key, Record, Run, SourceOf, Step,
 };
 use apiclient_view::attack;
 use apiclient_view::endpoint::{Operation, RequestKind};
@@ -346,12 +346,12 @@ fn param(field: &[Span], provenance: Provenance) -> Option<Param> {
 }
 
 /// The weakest constraint that the path had on what an attacker's source holds.
-fn input_class(needs: &[&Need]) -> InputClass {
-    let of = needs.iter().map(|need| match (&need.what, need.yes) {
-        (What::Equals { .. }, true) => InputClass::Exact,
-        _ => InputClass::Domain,
-    });
-    of.max().unwrap_or(InputClass::Any)
+fn input_class(of: &Bound) -> InputClass {
+    match of {
+        Bound::Nothing => InputClass::Any,
+        Bound::Something => InputClass::Domain,
+        Bound::Exact => InputClass::Exact,
+    }
 }
 
 /// What the request that a record became was asked for, where it became one.
@@ -372,7 +372,7 @@ fn credentials(of: &Credentials) -> &'static str {
 }
 
 pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> ApiRow {
-    let is_forced = record.unexplained > 0 || record.needs.iter().any(|need| need.given);
+    let is_forced = record.given > 0;
     let is_own = record.sources.iter().all(|of| of.is_visits);
     let provenance = match (is_forced, is_own) {
         (true, _) => Provenance::Forced,
@@ -505,22 +505,10 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         },
         safe_method: is_safe,
         input_class: Some(
-            (0..)
-                .zip(record.sources.iter())
-                .filter(|(_, of)| is_attackers(of))
-                .map(|(i, of)| {
-                    let needs: Vec<&Need> = record
-                        .needs
-                        .iter()
-                        .filter(|need| {
-                            let mut places = need.of.iter().flat_map(|run| run.from.iter());
-                            places.any(|place| place.source == i)
-                        })
-                        .collect();
-                    SourceInput {
-                        source: of.name.to_string(),
-                        class: input_class(&needs),
-                    }
+            (record.sources.iter().filter(|of| is_attackers(of)))
+                .map(|of| SourceInput {
+                    source: of.name.to_string(),
+                    class: input_class(&of.bound),
                 })
                 .collect(),
         ),

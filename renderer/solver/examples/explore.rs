@@ -232,15 +232,16 @@ fn main() {
         if is_idle {
             break;
         }
+        explorer.questions.clear();
         for record in explorer.records.drain(..) {
             count += 1;
             if says_json {
                 println!("{}", in_json(&record, done));
                 continue;
             }
-            let needs = record.needs.len();
+            let needs = record.needs.map_or(0, |last| last + 1);
             let (method, address) = (whole(&record.method), whole(&record.address));
-            println!("record at {done}: {method} {address}, {needs} needs");
+            println!("record at {done}: {method} {address}, {needs} questions so far");
         }
     }
     println!(
