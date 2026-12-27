@@ -1,0 +1,36 @@
+<!DOCTYPE html><meta charset=utf-8>
+<style>html { overflow-anchor: none } body { margin: 0; font: 20px/20px Ahem } :target { color: rgb(1, 2, 3) } p { margin: 0 }</style>
+<script>/*print*/</script>
+<div id="field" tabindex="0" style="height:22px"></div><div id="first" style="height:1000px">t</div><p id="a">a</p><div style="height:1000px">t</div><p id="b c" tabindex="0">b</p><div style="height:500px">t</div><a name="n">n</a><div style="height:500px">t</div>
+<details id="outer"><summary>s</summary><div style="height:300px">t</div><p id="in">in</p></details><div hidden="until-found" id="found"><div style="height:200px">t</div><p id="inside">x</p></div>
+<p id="Case">t</p><p id="100%">c</p><p id="ä">u</p><details id="one"><summary>s</summary><div id="two" hidden="until-found"><details id="three"><summary>s</summary><p id="deep">d</p></details></div></details><p id="none" style="display:none">q</p>
+<div id="box" style="height:100px;overflow:auto"><div style="height:400px"></div><p id="boxed">x</p><div style="height:400px"></div></div><p id="edge" style="scroll-margin-top:30px">e</p><div style="height:3000px">t</div>
+<script>
+const at = () => { const target = document.querySelector(":target"); return `y ${Math.round(scrollY)} target ${target ? target.id || target.name : "-"} focus ${document.activeElement.id || document.activeElement.tagName} at ${location.hash || "none"}`; };
+const say = what => print(what, at());
+for (const kind of ["popstate", "focusin", "focusout", "beforematch"]) addEventListener(kind, () => say("  " + kind), true);
+// The order of these is that of their tasks and the frames, which differs from run to run.
+const later = new Set();
+for (const kind of ["scroll", "hashchange", "toggle"]) addEventListener(kind, () => later.add(`${kind} ${at()}`), true);
+const until = async () => {
+  for (let i = 0; i < 4; i++) await new Promise(done => requestAnimationFrame(done));
+  await new Promise(done => setTimeout(done, 20));
+  for (const event of [...later].sort()) print("  " + event);
+  later.clear();
+};
+const goes = async to => { location.hash = to; say("goes to " + to); await until(); say("is at"); };
+const back = async by => { const popped = new Promise(done => addEventListener("popstate", done, { once: true })); history.go(by); await popped; await until(); say("went " + by); };
+addEventListener("load", async () => {
+  await until(); field.focus(); say("begins");
+  for (const to of ["a", "b c", "#n", "in", "inside", "nothing", "a", "TOP", "a", "", "a"]) await goes(to);
+  scrollTo(0, 77); await until(); await goes("#a"); field.focus({ preventScroll: true }); await goes("case");
+  history.pushState(1, "", "#a"); say("pushState"); location.hash = "Case"; say("back"); await until();
+  for (const to of ["100%", "100%25", "%C3%A4", "deep", "none", "boxed", "edge"]) { scrollTo(0, 0); await until(); await goes(to); }
+  print(outer.open, found.hidden, one.open, two.hidden, three.open, box.scrollTop);
+  const link = document.createElement("a"); link.href = "#a"; document.body.append(link); link.click(); say("a click"); await until(); scrollTo(0, 9); await until(); const length = history.length; link.click(); say("another click"); await until(); print(history.length - length);
+  const a = document.getElementById("a"); a.remove(); say("removed"); first.after(a); say("put back"); a.id = "other"; say("renamed"); history.replaceState(1, "", location.pathname); say("replaceState"); a.id = "a";
+  scrollTo(0, 50); await until(); location.hash = "n"; await until(); scrollTo(0, 1500); await until(); location.hash = "a"; await until(); await back(-1); scrollTo(0, 1300); await until(); await back(1); await back(-1); await back(-1);
+  history.scrollRestoration = "manual"; scrollTo(0, 5); await back(1); await back(-1);
+  first.style.height = "10px"; document.documentElement.style.scrollPaddingTop = "10%"; await goes("b c"); print(document.activeElement.matches(":focus-visible"), innerHeight > 0);
+});
+</script>

@@ -1,0 +1,119 @@
+# Google Chrome for Testing 159.0.8154.112
+1280 720
+SyntaxError Failed to construct 'IntersectionObserver': rootMargin must be specified in absolute length units or percent.
+SyntaxError Failed to construct 'IntersectionObserver': rootMargin must be specified in absolute length units or percent.
+SyntaxError Failed to construct 'IntersectionObserver': Extra text found at the end of rootMargin.
+SyntaxError Failed to construct 'IntersectionObserver': scrollMargin must be specified in absolute length units or percent.
+RangeError Failed to construct 'IntersectionObserver': Threshold values must be numbers between 0 and 1
+RangeError Failed to construct 'IntersectionObserver': Threshold values must be numbers between 0 and 1
+TypeError Failed to construct 'IntersectionObserver': Failed to read the 'root' property from 'IntersectionObserverInit': The provided value is not of type '(Document or Element)'.
+made 0px 0px 0px 0px 0 0 null
+SyntaxError Failed to construct 'IntersectionObserver': rootMargin must be specified in absolute length units or percent.
+made 96px 2px 96px 2px 0 0 null
+made -2px 2.5% -33.3% 2.5% 0 0 null
+NotSupportedError Failed to construct 'IntersectionObserver': To enable the 'trackVisibility' option, you must also use a 'delay' option with a value of at least 100. Visibility is more expensive to compute than the basic intersection; enabling this option may negatively affect your page's performance. Please make sure you *really* need visibility tracking before enabling the 'trackVisibility' option.
+made 0px 0px 0px 0px 0 100 null
+made 0px 0px 0px 0px 0 0 null
+made 0px 0px 0px 0px 0.10000000149011612,1 0 null
+made 0px 0px 0px 0px 0 0 #document
+TypeError Failed to construct 'IntersectionObserver': Failed to read the 'threshold' property from 'IntersectionObserverInit': The provided double value is non-finite.
+Failed to construct 'IntersectionObserver': 1 argument required, but only 0 present.
+Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.
+Failed to execute 'observe' on 'ResizeObserver': parameter 1 is not of type 'Element'.
+Failed to execute 'observe' on 'ResizeObserver': Failed to read the 'box' property from 'ResizeObserverOptions': The provided value 'x' is not a valid enum value of type ResizeObserverBoxOptions.
+-- sizes
+frame
+sizes true true 6 true
+  s 4,4,185,100 212x112 185x100 185x100 true DOMRectReadOnly
+  u 0,0,40,20 40x20 40x20 40x20 true DOMRectReadOnly
+  i 0,0,0,0 0x0 0x0 0x0 true DOMRectReadOnly
+  none 0,0,0,0 0x0 0x0 0x0 true DOMRectReadOnly
+  zero 0,0,1249,0 1249x0 1249x0 1249x0 true DOMRectReadOnly
+  a 1.296875,5,100.390625,50.59375 114.6875x63.59375 100.390625x50.59375 100x51 true DOMRectReadOnly
+error ResizeObserver loop completed with undelivered notifications. null
+sizes true true 2 true
+  s 4,4,285,100 312x112 285x100 285x100 true DOMRectReadOnly
+  a 1.296875,5,20,50.59375 34.296875x63.59375 20x50.59375 20x51 true DOMRectReadOnly
+-- shown
+sizes true true 2 true
+  none 0,0,1249,7 1249x7 1249x7 1249x7 true DOMRectReadOnly
+  zero 0,0,0,0 0x0 0x0 0x0 true DOMRectReadOnly
+-- nested
+nest 1 s
+error ResizeObserver loop completed with undelivered notifications. null
+sizes true true 1 true
+  s 4,4,307,100 334x112 307x100 307x100 true DOMRectReadOnly
+nest 1 s
+-- deeper
+deep s 307
+deep u 40
+sizes true true 1 true
+  u 0,0,33,20 33x20 33x20 33x20 true DOMRectReadOnly
+deep u 33
+-- plain
+null 0px 0px 0px 0px 0px 0px 0px 0px 0 true false 0 false
+0
+plain true 5
+  a true 1 8,8,34.296875,63.59375 | 8,8,34.296875,63.59375 | 0,0,1265,720 false number DOMRectReadOnly
+  u false 0 14,227.59375,33,20 | 0,0,0,0 | 0,0,1265,720 false number DOMRectReadOnly
+  i true 1 8,183.59375,40,20 | 8,183.59375,40,20 | 0,0,1265,720 false number DOMRectReadOnly
+  none true 1 8,203.59375,1249,7 | 8,203.59375,1249,7 | 0,0,1265,720 false number DOMRectReadOnly
+  far false 0 8,1110.59375,1249,40 | 0,0,0,0 | 0,0,1265,720 false number DOMRectReadOnly
+-- scrolls
+plain true 4
+  a false 0 8,-431,34.296875,63.59375 | 0,0,0,0 | 0,0,1265,720 false number DOMRectReadOnly
+  i false 0 8,-255.40625,40,20 | 0,0,0,0 | 0,0,1265,720 false number DOMRectReadOnly
+  none false 0 8,-235.40625,1249,7 | 0,0,0,0 | 0,0,1265,720 false number DOMRectReadOnly
+  far true 1 8,671.59375,1249,40 | 8,671.59375,1249,40 | 0,0,1265,720 false number DOMRectReadOnly
+-- taken
+plain true 4
+  a true 1 8,8,34.296875,73 | 8,8,34.296875,73 | 0,0,1265,720 false number DOMRectReadOnly
+  i true 1 8,193,40,20 | 8,193,40,20 | 0,0,1265,720 false number DOMRectReadOnly
+  none true 1 8,213,1249,7 | 8,213,1249,7 | 0,0,1265,720 false number DOMRectReadOnly
+  far false 0 8,1120,1249,40 | 0,0,0,0 | 0,0,1265,720 false number DOMRectReadOnly
+nothing twice
+-- hidden
+plain true 1
+  none false 0 0,0,0,0 | 0,0,0,0 | 0,0,0,0 false number DOMRectReadOnly
+-- gone
+plain true 1
+  i false 0 0,0,0,0 | 0,0,0,0 | 0,0,0,0 false number DOMRectReadOnly
+-- margins
+10% 5px 500px 5px 0,0.25,0.5,1
+margins true 2
+  far true 1 8,1093,1249,40 | 8,1093,1249,40 | -5,-72,1275,1292 false number DOMRectReadOnly
+  a true 1 8,8,34.296875,73 | 8,8,34.296875,73 | -5,-72,1275,1292 false number DOMRectReadOnly
+-- negative
+negative true 3
+  a true 1 8,8,34.296875,73 | 8,8,34.296875,73 | -31,2,1327,479 false number DOMRectReadOnly
+  s true 1 8,81,334,112 | 8,81,334,112 | -31,2,1327,479 false number DOMRectReadOnly
+  far false 0 8,1093,1249,40 | 0,0,0,0 | -31,2,1327,479 false number DOMRectReadOnly
+-- inner
+s 50px 50px 50px 50px
+inner true 2
+  u false 0.20000000298023224 14,237,33,20 | 14,237,33,4 | -40,33,415,208 false number DOMRectReadOnly
+  a false 0 0,0,0,0 | 0,0,0,0 | 0,0,0,0 false number DOMRectReadOnly
+-- innerScrolls
+inner true 1
+  u true 1 14,177,33,20 | 14,177,33,20 | -40,33,415,208 false number DOMRectReadOnly
+-- scrollMargins
+scroll margins true 2
+  u true 0.699999988079071 14,237,33,20 | 14,237,33,14 | 0,0,1265,720 false number DOMRectReadOnly
+  s true 1 8,81,334,112 | 8,81,334,112 | 0,0,1265,720 false number DOMRectReadOnly
+-- dropped
+dropped true 1
+  s true 1 8,81,334,112 | 8,81,334,112 | 0,0,1265,720 false number DOMRectReadOnly
+-- shrinks
+-- many
+many true 1
+  far false 0 8,1093,1249,40 | 0,0,0,0 | 0,0,1265,720 false number DOMRectReadOnly
+-- half
+many true 1
+  far true 0.699999988079071 8,692,1249,40 | 8,692,1249,28 | 0,0,1265,720 false number DOMRectReadOnly
+-- whole
+many true 1
+  far true 1 8,672,1249,40 | 8,672,1249,40 | 0,0,1265,720 false number DOMRectReadOnly
+-- back
+many true 1
+  far false 0 8,1093,1249,40 | 0,0,0,0 | 0,0,1265,720 false number DOMRectReadOnly
+-- end

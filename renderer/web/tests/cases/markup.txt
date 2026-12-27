@@ -1,0 +1,168 @@
+# Google Chrome for Testing 159.0.8154.112
+DIV('a' B('b' I('i')) I('c') BR !k)
+a<b class="x" title="&quot;&lt;">b<i>i</i></b><i>c</i><br><!--k-->
+<div>a<b class="x" title="&quot;&lt;">b<i>i</i></b><i>c</i><br><!--k--></div>
+true true 3 true
+div 
+&lt;&amp;&nbsp;"&gt; <div>
+&lt;&amp;&nbsp;"&gt;</div>
+DIV('
+' P('<')) 2 
+<p>&lt;</p>
+style 
+<& "> <style>
+<& "></style>
+STYLE('
+<p>&lt;') 1 
+<p>&lt;
+script 
+<& "> <script>
+<& "></script>
+SCRIPT('
+<p>&lt;') 1 
+<p>&lt;
+xmp 
+<& "> <xmp>
+<& "></xmp>
+XMP('
+<p>&lt;') 1 
+<p>&lt;
+iframe 
+<& "> <iframe>
+<& "></iframe>
+IFRAME('
+<p>&lt;') 1 
+<p>&lt;
+noembed 
+<& "> <noembed>
+<& "></noembed>
+NOEMBED('
+<p>&lt;') 1 
+<p>&lt;
+noframes 
+<& "> <noframes>
+<& "></noframes>
+NOFRAMES('
+<p>&lt;') 1 
+<p>&lt;
+plaintext 
+<& "> <plaintext>
+<& "></plaintext>
+PLAINTEXT('
+<p>&lt;') 1 
+<p>&lt;
+noscript 
+<& "> <noscript>
+<& "></noscript>
+NOSCRIPT('
+<p>&lt;') 1 
+<p>&lt;
+textarea 
+&lt;&amp;&nbsp;"&gt; <textarea>
+&lt;&amp;&nbsp;"&gt;</textarea>
+TEXTAREA('
+<p><') 1 
+&lt;p&gt;&lt;
+title 
+&lt;&amp;&nbsp;"&gt; <title>
+&lt;&amp;&nbsp;"&gt;</title>
+TITLE('
+<p><') 1 
+&lt;p&gt;&lt;
+pre 
+&lt;&amp;&nbsp;"&gt; <pre>
+&lt;&amp;&nbsp;"&gt;</pre>
+PRE('
+' P('<')) 2 
+<p>&lt;</p>
+listing 
+&lt;&amp;&nbsp;"&gt; <listing>
+&lt;&amp;&nbsp;"&gt;</listing>
+LISTING('
+' P('<')) 2 
+<p>&lt;</p>
+template  <template></template>
+TEMPLATE('
+' P('<')) 0 
+<p>&lt;</p>
+<area> <base> <basefont> <bgsound> <br> <col> <command>t</command>t <embed> <frame> <hr> <image>t</image>t <img> <input> <keygen> <link> <menuitem>t</menuitem>t <meta> <param> <source> <track> <wbr> <nextid>t</nextid>t <spacer>t</spacer>t
+<a title="&lt;&quot;&amp;&nbsp;'&gt;" empty="" xml:lang="l" xml:space="s" xlink:href="h" xmlns="n" xmlns:q="n" p:q="o" r="o"></a>
+<p:Q></p:Q> <p:Q></p:Q> <s:G></s:G> <br></br> <br></br>
+<!--<&-->--><?t d<&?><?t ?>
+<?t d?><?php echo 1 ?> 2 ?&gt;<!--[CDATA[c]]--><!-- x-->
+table TABLE(TBODY(TR(TD('1') TD('2x'))))
+tr TR(TD('1') 'x')
+tbody TBODY('x' TR(TD('1')))
+select SELECT(OPTION('1') OPTION('2' P('3') DIV(OPTGROUP)))
+div DIV('1')
+html HTML(HEAD(TITLE('t')) BODY(P('1')))
+head HEAD(P('1'))
+body BODY(P('1'))
+frameset FRAMESET(FRAME)
+colgroup COLGROUP(COL)
+template TEMPLATE(TR(TD('1')))
+form FORM(P('1') FORM)
+p P(P('1') P('2') P)
+button BUTTON(BUTTON('1'))
+a A(A('1'))
+option OPTION(OPTION('1'))
+noscript NOSCRIPT('<p>1</p>')
+br BR('x')
+textarea TEXTAREA('a</textarea>b')
+title TITLE('a</title>b')
+caption CAPTION('x')
+svg(linearGradient foreignObject(P('1' TITLE('<b>t</b>') ![CDATA[<]]) P('x'))) <linearGradient viewBox="1"></linearGradient><foreignObject><p>1<title>&lt;b&gt;t&lt;/b&gt;</title><!--[CDATA[<]]--></p><p>x</p></foreignObject> http://www.w3.org/2000/svg
+annotation-xml(svg P('1'))
+mi(mglyph B('1')) http://www.w3.org/1998/Math/MathML http://www.w3.org/1999/xhtml
+TEMPLATE(P('1') NOSCRIPT(B('2'))) false 0 <p>1</p><noscript><b>2</b></noscript> <template><p>1</p><noscript><b>2</b></noscript></template>
+<p>1</p><noscript><b>2</b></noscript> 1
+<template>1<template>2</template>3</template>4 DIV(TEMPLATE('1' TEMPLATE('2') '3') '4')
+DIV
+DIV('undefined')
+DIV('5')
+asked
+DIV(B)
+DIV 0
+a symbol throws TypeError Failed to set the 'innerHTML' property on 'Element': Cannot convert a Symbol value to a string
+null P('1') DIV(P('2'))
+false
+DIV('1x' U('y') 'z3' I('4')) 4 null B('2')
+DIV('1x' U('y') 'z3') 3
+DIV('1x5z3') 1
+B('2')
+the document's element throws NoModificationAllowedError Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified.
+#('1' P('2'))
+#('1' P('2'))
+TABLE(TBODY(TR(TD('2')) TR))
+<table><!--y--></table>
+beforebegin undefined
+AfterBegin undefined
+beforeEND undefined
+afterend undefined
+DIV(B('0') '0' P(B('1') '1' '1' B('2') '2') B('3') '3')
+a place there is not throws SyntaxError Failed to execute 'insertAdjacentHTML' on 'Element': The value provided ('before') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.
+beside no parent throws NoModificationAllowedError Failed to execute 'insertAdjacentHTML' on 'Element': The element has no parent.
+beside the root throws NoModificationAllowedError Failed to execute 'insertAdjacentHTML' on 'Element': The element has no parent.
+one argument throws TypeError Failed to execute 'insertAdjacentHTML' on 'Element': 2 arguments required, but only 1 present.
+the root gives P('1')
+#(TR '1' P('2'))
+TR(TD('1') 'x')
+2 <p>1</p><noscript><b>2</b></noscript> I
+FORM(P(B('1')))
+#document(html HTML(HEAD(TITLE('t')) BODY(P TABLE NOSCRIPT(B('1'))))) CSS1Compat CSS1Compat <html><head><title>t</title></head><body><p></p><table></table><noscript><b>1</b></noscript></body></html>
+BODY(P TABLE)
+TEMPLATE(P TABLE NOSCRIPT(B('1')))
+300 i299 299 < 300 299
+60912 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</b></li>
+true 47332
+512 21000
+512 33000
+44000 &amp;&lt;&gt;&nbsp;"é中&amp;&lt;&gt;&nbsp
+54020 <div title="&amp;&lt;&gt;&nbsp;&quot;é中&amp;&lt;&gt;&nbsp;&q
+3390 95&lt;496&lt;497&lt;498&lt;499
+TEMPLATE(P('1') TEMPLATE(I('2')) '3') true true TEMPLATE #(P('1') TEMPLATE(I('2')) '3') I
+#(P('1') TEMPLATE(I('2')) '3') true false
+DIV(SECTION(TEMPLATE('a' TEMPLATE('b')) P('c')) 'd') DIV(SECTION(TEMPLATE('a' TEMPLATE('b')) P('c')) 'd') true
+0 undefined null
+true false false true true true
+true true

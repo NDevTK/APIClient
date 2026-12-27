@@ -29,7 +29,7 @@ use apiclient_net_stack::http::http_response_info::HttpResponseInfo;
 use apiclient_net_stack::http::proxy_client_socket::{
     handle_proxy_auth_challenge, proxy_authorization_for_round,
 };
-use apiclient_net_stack::url::gurl::Gurl;
+use url::Url;
 
 use crate::protocol::ConnectCause;
 
@@ -164,7 +164,7 @@ impl ProxyAuth {
                 let tunnel = Tunnel {
                     auth: HttpAuthController::new(
                         Target::Proxy,
-                        &Gurl::new(proxy),
+                        &Url::parse(proxy, None).expect("an address"),
                         &NetworkAnonymizationKey::create_same_site(partition),
                         cache,
                         self.factory.clone(),
@@ -284,9 +284,9 @@ impl ProxyAuth {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_net_stack::base::scheme_host_port::SchemeHostPort;
     use apiclient_net_stack::http::http_auth::Scheme;
     use apiclient_net_stack::http::http_util::assemble_raw_headers;
-    use apiclient_net_stack::url::scheme_host_port::SchemeHostPort;
 
     const PROXY: &str = "http://proxy.test:3128";
 
@@ -350,7 +350,7 @@ mod tests {
             None
         );
         z.cache().borrow_mut().add(
-            &SchemeHostPort::from_url(&Gurl::new(PROXY)),
+            &SchemeHostPort::from_url(&Url::parse(PROXY, None).expect("an address")),
             Target::Proxy,
             "MyRealm1",
             Scheme::Basic,
@@ -371,7 +371,7 @@ mod tests {
     fn an_uncredentialed_send_carries_nothing() {
         let mut z = ProxyAuth::default();
         z.cache().borrow_mut().add(
-            &SchemeHostPort::from_url(&Gurl::new(PROXY)),
+            &SchemeHostPort::from_url(&Url::parse(PROXY, None).expect("an address")),
             Target::Proxy,
             "MyRealm1",
             Scheme::Basic,

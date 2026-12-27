@@ -1,0 +1,21 @@
+//! From boxes and where they are to what is drawn (docs/renderer-design.md §15): the boxes of a page in the painting order of CSS 2
+//! Appendix E Elaborate description of Stacking Contexts, as the display list that `raster` draws.
+#![forbid(unsafe_code)]
+
+mod background;
+mod bars;
+mod border;
+mod control;
+mod corners;
+mod decoration;
+mod glyphs;
+mod gradient;
+mod image;
+mod paint;
+mod server;
+mod shadow;
+mod style;
+mod svg;
+mod table;
+
+pub use paint::{Canvases, Caret, Hole, Page, Painted, Painter};

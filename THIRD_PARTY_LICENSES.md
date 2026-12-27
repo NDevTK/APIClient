@@ -1,9 +1,7 @@
 # Third-party licenses
 
 APIClient is licensed under the GNU General Public License version 3 (`LICENSE`). This file collects the
-licenses of the work it draws on, with the revision used and where in this tree it is used. `engine/qjs`,
-`engine/lexbor` and the fonts in `engine/host/browser/core/fonts` keep their own license files beside them and
-are not repeated here.
+licenses of the work it draws on, with the revision used and where in this tree it is used.
 
 ## Code and test data
 
@@ -13,33 +11,45 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 
 | Work | Revision | Used in | License |
 |---|---|---|---|
-| Chromium | 159.0.8154.112 | `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, `url`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump; `host/browser/core/animation/css_interpolation.c`'s interpolable property list, from `third_party/blink/renderer/core/css/css_properties.json5`; `host/browser/core/css/css_shipped_property.c`'s property name list, from that file and `third_party/blink/renderer/platform/runtime_enabled_features.json5` | BSD-3-Clause |
-| Chromium | 159.0.8154.112 | `host/images/src/color.rs`'s choice of a colour space, from `skia/ext/color_profile.cc`; `host/images/src/{jpeg,exif}.rs`'s order of a decode and density-corrected size, from `third_party/blink/renderer/platform/image-decoders/{image_decoder,jpeg/jpeg_image_decoder}.cc`; `host/browser/core/html/inner_text.c`'s algorithm, from `third_party/blink/renderer/core/editing/element_inner_text.cc`; `host/browser/core/loader/http_refresh.c`, from `third_party/blink/renderer/core/loader/http_refresh_scheduler.cc` and `third_party/blink/renderer/platform/network/http_parsers.cc`; `host/browser/core/intl/case_map.cc` and `host/browser/core/layout/text_transform.c`, from `third_party/blink/renderer/platform/wtf/text/{case_map,math_transform}.cc`; `host/browser/core/layout/text_run.c`'s letter and word spacing, from `third_party/blink/renderer/platform/fonts/shaping/{shape_result,shape_result_spacing}.cc`; `host/browser/core/fonts/font_features.c` and `host/browser/core/fonts/small_caps.c`, from `third_party/blink/renderer/platform/fonts/{shaping/font_features,opentype/open_type_caps_support,small_caps_iterator,simple_font_data}.cc`; `host/browser/core/css/css_font_selector.c`'s instance of a variable face, from `third_party/blink/renderer/platform/fonts/font_custom_platform_data.cc`; `host/browser/core/paint/native_theme.c`, from `ui/native_theme/native_theme_base.cc`, `ui/color/color_provider_utils.cc` and `third_party/blink/renderer/core/paint/{theme_painter,theme_painter_default,scrollable_area_painter}.cc`; `host/browser/core/layout/box_resizer.c` and `host/browser/core/input/element_resize.c`, from `third_party/blink/renderer/core/paint/paint_layer_scrollable_area.cc`; `host/browser/core/layout/list_box.c`, from `third_party/blink/renderer/core/layout/layout_box.cc`; `host/browser/core/layout/{table_column_distribution,table_height_distribution}.c`, from `third_party/blink/renderer/core/layout/table/table_layout_utils.cc`; `host/browser/core/paint/table_border_paint.c`, from `third_party/blink/renderer/core/paint/table_painters.cc`; `host/browser/core/layout/justification_opportunity.c` and `host/browser/core/layout/text_run.c`'s expansion of a justified line, from `third_party/blink/renderer/platform/text/{justification_opportunity.cc,character_property_data.h}`, `third_party/blink/renderer/platform/fonts/shaping/shape_result_spacing.cc` and `third_party/blink/renderer/core/layout/inline/justification_utils.cc`; `host/browser/core/layout/{score_line_breaker,line_break_strategy}.c`, from `third_party/blink/renderer/core/layout/inline/{score_line_breaker,line_break_candidate,paragraph_line_breaker,inline_layout_algorithm}.cc`; `host/browser/core/paint/text_decoration.c`, from `third_party/blink/renderer/core/paint/{decoration_line_painter,text_decoration_info}.cc`, `third_party/blink/renderer/core/layout/text_decoration_offset.cc` and `third_party/blink/renderer/platform/graphics/styled_stroke_data.cc`; `host/browser/core/canvas/{canvas_rendering_context_2d,canvas_state,canvas_op,canvas_gradient,canvas_pattern,canvas_text,text_metrics}.c`, from `third_party/blink/renderer/modules/canvas/canvas2d/{base_rendering_context_2d,canvas_2d_recorder_context,canvas_rendering_context_2d_state,canvas_gradient,canvas_pattern}.cc` and `third_party/blink/renderer/core/html/canvas/text_metrics.cc`; `host/browser/core/html/number_text.c` and `host/browser/core/html/input_value.c`'s input_value_spin, from `third_party/blink/renderer/core/html/forms/{number_input_type,input_type}.cc` and `third_party/blink/renderer/platform/text/platform_locale.cc`; `host/browser/core/html/validation_message.c`, from `third_party/blink/renderer/core/html/forms/{input_type,email_input_type}.cc` and `third_party/blink/public/strings/blink_strings.grd`; `host/window/src/x11_key_code.rs`, from `ui/events/keycodes/keyboard_code_conversion_x.cc`; `host/src/process_singleton.rs`, after `chrome/browser/{process_singleton.h,process_singleton_posix.cc}`; `host/browser/core/css/css_transform_interpolation.c`, from `third_party/blink/renderer/platform/transforms/{transform_operations,rotation,translate_transform_operation,scale_transform_operation,rotate_transform_operation}.cc` and `ui/gfx/geometry/{matrix44,transform_util,quaternion}.cc`; `host/browser/core/animation/css_component_interpolation.c`, after `third_party/blink/renderer/core/animation/{list_interpolation_functions,css_shadow_list_interpolation_type,interpolable_filter,basic_shape_interpolation_functions,css_aspect_ratio_interpolation_type}.cc`; `host/browser/core/paint/scrollbar_theme.c`, from `ui/native_theme/native_theme_fluent.cc`, `ui/color/core_default_color_mixer.cc`, `ui/color/ui_color_mixer.cc`, `ui/gfx/color_utils.cc` and `third_party/blink/renderer/core/scroll/{scrollbar_theme,scrollbar_theme_aura,scrollbar_theme_fluent}.cc`; `host/browser/core/input/scrollbar_press.c`, from `cc/input/{scrollbar_controller,scroll_utils}.cc`; `host/browser/core/paint/scrollable_area_painter.c`, from `third_party/blink/renderer/core/paint/scrollable_area_painter.cc`; `host/browser/core/layout/custom_scrollbar.c`, from `third_party/blink/renderer/core/scroll/{custom_scrollbar,custom_scrollbar_theme}.cc` and `third_party/blink/renderer/core/layout/custom_scrollbar/layout_custom_scrollbar_part.cc`; `engine/lexbor`'s scroll bar pseudo-classes, from `third_party/blink/renderer/core/css/selector_checker.cc`; `host/browser/core/layout/svg_text_layout.c`, from `third_party/blink/renderer/core/layout/svg/{svg_text_layout_algorithm,svg_text_layout_attributes_builder}.cc`, `third_party/blink/renderer/core/layout/inline/inline_box_state.cc` and `third_party/blink/renderer/platform/fonts/font_metrics.cc`; `host/browser/core/fonts/font_matching.c`, from `third_party/blink/renderer/platform/fonts/{font_fallback_list,font_cache,font_description,generic_font_family_settings,alternate_font_family.h}`, `third_party/blink/renderer/platform/fonts/{skia/font_cache_skia,linux/font_cache_linux}.cc` and `chrome/app/resources/locale_settings_linux.grd`; `host/fonts/src/matching.rs`, from `ui/gfx/font_fallback_linux.cc` and `components/services/font/fontconfig_matching.cc` | BSD-3-Clause |
-| Mozilla's `dom.properties` form validation messages, as Chromium's `blink_strings.grd` carries them | 159.0.8154.112 | twelve of the messages of `host/browser/core/html/validation_message.c` | MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later |
-| Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`, `glyph.rs` and `glyph/embedded.rs`, from `src/ports/SkTypeface_fontations.cpp` and `src/ports/fontations/src/bitmap.rs`, and `glyph/sample.rs`, from `src/core/{SkMipmap,SkMipmapAccessor,SkMipmapHQDownSampler,SkBitmapProcState,SkBitmapProcState_matrixProcs}.cpp` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `host/fonts/src/windows.rs`'s families of a character, from `third_party/blink/renderer/platform/fonts/win/{font_fallback_win,font_cache_skia_win}.cc`, and with `macos.rs` those of the generic families, from `chrome/app/resources/locale_settings_{win,mac}.grd`; `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump; `renderer/paint/src`: `background.rs`'s place and size of a layer, from `third_party/blink/renderer/core/paint/box_background_paint_context.cc` and `background_image_geometry.cc`, `control.rs`'s shapes and colours, from `ui/native_theme/native_theme_base.cc`, `shadow.rs`'s order and areas, from `third_party/blink/renderer/core/paint/box_painter_base.cc`, `svg.rs`, from `core/paint/svg_{root,shape,object}_painter.cc`, `core/svg/svg_{path_builder,rect_element,ellipse_element,preserve_aspect_ratio}.cc` and `core/paint/clip_path_clipper.cc` there, and `server.rs`, from `core/layout/svg/layout_svg_resource_gradient.cc` there | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `renderer/css/src/easing.rs`'s Bézier curve beyond its ends, after `ui/gfx/geometry/cubic_bezier.cc`; `renderer/canvas/src/{path,draw}.rs` and `renderer/web/src/canvas`'s calls of a context as Skia gets them, after `third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc` and `third_party/blink/renderer/platform/graphics/path.cc` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `host/images/src/color.rs`'s choice of a colour space, from `skia/ext/color_profile.cc`; `host/images/src/{jpeg,exif}.rs`'s order of a decode and density-corrected size, from `third_party/blink/renderer/platform/image-decoders/{image_decoder,jpeg/jpeg_image_decoder}.cc`; `host/window/src/x11_key_code.rs`, from `ui/events/keycodes/keyboard_code_conversion_x.cc`; `host/src/process_singleton.rs`, after `chrome/browser/{process_singleton.h,process_singleton_posix.cc}`; `engine/lexbor`'s scroll bar pseudo-classes, from `third_party/blink/renderer/core/css/selector_checker.cc`; `renderer/paint/src`, from `third_party/blink/renderer/core/paint`: `border.rs`, from `box_border_painter.cc`, `box_decoration_data.cc` and `../style/border_edge.cc`, `corners.rs`, from `contoured_border_geometry.cc`, `decoration.rs`, from `{text_decoration_info,text_decoration_offset,decoration_line_painter,text_painter}.cc`, and `paint.rs`'s folding of an opacity, from `cc/paint/paint_op_buffer_iterator.cc`; `host/fonts/src/matching.rs`, from `ui/gfx/font_fallback_linux.cc` and `components/services/font/fontconfig_matching.cc` | BSD-3-Clause |
+| V8 | ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `renderer/js/src/date.rs`'s reading of the dates that are not in the standard's format, from `src/date/{dateparser-inl.h,dateparser.cc,dateparser.h}` | BSD-3-Clause |
+| Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`, and `style.rs`'s scales, from `src/ports/SkFontMgr_fontconfig.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`, `glyph.rs` and `glyph/embedded.rs`, from `src/ports/SkTypeface_fontations.cpp` and `src/ports/fontations/src/bitmap.rs`, and `glyph/sample.rs`, from `src/core/{SkMipmap,SkMipmapAccessor,SkMipmapHQDownSampler,SkBitmapProcState,SkBitmapProcState_matrixProcs}.cpp`; `fonts/src/drawing.rs`'s pen, from `src/ports/fontations/src/verbs_points_pen.rs`; `raster/src`: `fixed.rs`, from `include/private/SkFixed.h` and `src/core/SkFDot6.h`, `matrix.rs`, from `src/core/SkMatrix.cpp`, `curve.rs`, from `src/core/SkGeometry.cpp`, `cut.rs`, from `src/core/{SkEdgeClipper,SkLineClipper}.cpp`, `root.rs`, from `src/core/{SkCubics,SkQuads,SkBezierCurves}.cpp`, `path.rs`'s convexity, from `src/core/SkPathPriv.cpp`, `edge.rs`, from `src/core/{SkAnalyticEdge,SkEdgeBuilder}.cpp`, `fill.rs` and `rows.rs`, from `src/core/{SkScan_AAAPath,SkBlitter}.cpp`, `sort.rs`, from `src/core/SkTSort.h`, `rect.rs` and `hair.rs`, from `src/core/{SkScan_Antihair,SkScan_Hairline}.cpp`, `stroke.rs`, from `src/core/{SkStroke,SkStrokerPriv}.cpp`, `bend.rs`, from `src/core/SkGeometry.cpp`, `arc.rs`, from `src/core/SkPathBuilder.cpp`, `clip.rs`, from `src/core/{SkRasterClip,SkAAClip}.cpp`, `gradient.rs`, from `src/shaders/gradients/{SkGradientBaseShader,SkLinearGradient,SkRadialGradient,SkSweepGradient}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `rounded.rs`, from `src/core/{SkRRect,SkPathRawShapes}.cpp` and `src/core/SkScaleToSides.h`, `text.rs`, from `src/core/SkMaskGamma.cpp`, `tile.rs`, from `src/core/{SkBlitter_ARGB32,SkRasterPipelineBlitter}.cpp`, `src/core/SkColorData.h` and `src/opts/SkBlitMask_opts.h`, `shadow.rs`, from `src/core/{SkBlurMask,SkMaskBlurFilter,SkGaussFilter}.cpp`, `repeat.rs`, from `src/shaders/SkPictureShader.cpp`, `mode.rs`, from `src/core/SkBlendMode.cpp` and `src/opts/SkRasterPipeline_opts.h`, `dash.rs`, from `src/utils/SkDashPath.cpp` and `src/core/SkContourMeasure.cpp`, `circles.rs`, from `src/shaders/gradients/SkConicalGradient.cpp`, `middle.rs`, from `src/core/{SkScan_Path,SkEdge}.cpp`, `tiled.rs` and `image.rs`'s smaller copies, from `src/core/{SkMipmap,SkBitmapProcState}.cpp`, and `holds.rs`, from `src/core/SkPath.cpp`; `renderer/canvas/src/arcs.rs`, from `src/core/{SkGeometry,SkPath}.cpp`; `renderer/paint/src/glyphs.rs`'s place of a glyph, from `src/core/SkGlyph.cpp`; `renderer/css/src/color_space.rs`'s matrices and curves of colour spaces, from `include/core/SkColorSpace.h` | BSD-3-Clause |
+| fdlibm, as V8 carries it | V8 ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `math/src/lib.rs`'s asinh, acosh and atanh, from `src/base/ieee754.cc` | Sun's, below |
 | emoji-segmenter | 0.4.0 | `host/images/src/emoji.rs`, whose grammar is `emoji_presentation_scanner.rl`'s | Apache-2.0, as BoringSSL's text below |
 | skcms, as Skia carries it | Skia 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/images/src/color/{convert,curve,matrix}.rs`, whose arithmetic follows `modules/skcms/{skcms.cc,src/Transform_inl.h}`, and the sample bytes of `host/images/src/color.rs`'s `TRIED` | BSD-3-Clause |
-| fontconfig | 2.15.0 | `host/fonts/src/{face,font_list,languages,matching,pattern,rules,settings,sfnt,text}.rs`, from `src/{fccfg,fcdefault,fcdir,fcfreetype,fclang,fclist,fcmatch,fcname,fcstr,fcweight,fcxml}.c`; `host/fonts/src/orthographies.txt`, made from `fc-lang/*.orth` | fontconfig's, below |
-| Chromium `url/third_party/mozilla` | 159.0.8154.112 | `host/net_stack/src/url/third_party/mozilla` | BSD-3-Clause; `url_parse` MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later |
-| web-platform-tests, as Chromium vendors it | 159.0.8154.112 | `host/net_stack/src/url/testdata/urltestdata.json` | BSD-3-Clause |
+| fontconfig | 2.15.0 | `host/fonts/src/{face,folding,font_list,languages,matching,pattern,rules,settings,sfnt,text}.rs`, from `src/{fccfg,fcdefault,fcdir,fcfreetype,fclang,fclist,fcmatch,fcname,fcstr,fcweight,fcxml}.c`; `host/fonts/src/orthographies.txt`, made from `fc-lang/*.orth` | fontconfig's, below |
+| The Web IDL files of the web's standards, as W3C's `@webref/idl` extracts them | 3.81.3 | `renderer/idl/src/table.rs`, which `renderer/idl/idl.mjs` writes from them | WHATWG's: BSD-3-Clause for code; W3C's: the W3C Software and Document License, both under the texts below |
+| The definitions of properties of the CSS Working Group's and other W3C groups' drafts, as W3C's `@webref/css` extracts them | 8.8.4 | `renderer/css/src/properties.rs` and `renderer/css/src/types.rs`, whose syntaxes begin from theirs | the W3C Software and Document License, whose text is below |
+| HTML Living Standard, §15 Rendering | fetched 2026-12-24 | `renderer/css/src/browser.css`, whose rules are the section's, and `renderer/css/src/hints.rs` | BSD-3-Clause, as WHATWG licenses what goes into source code; the notice is below |
+| CSS Color Module Level 4, §19 Sample code for Color Conversions | fetched 2026-12-24 | the conversions of `renderer/css/src/color_space.rs` | the W3C Software and Document License, whose text is below |
+| WOFF File Format 2.0, §4.1 Table directory format and §5.2 Decoding of variable-length X and Y coordinates: its known table tags and the encoding of points | fetched 2026-12-26 | `fonts/src/unpack.rs` | the W3C Software and Document License, whose text is below |
+| Ahem (Todd Fahrner and Myles C. Maxfield), as web-platform-tests carries it | 1.50 | `renderer/layout/tests/Ahem.ttf` | public domain; CC0-1.0 where that is not recognised, as the font says itself |
+| Fontations | skrifa 0.49.0 and read-fonts 0.46.0, which Chromium 159.0.8154.112 carries | `fonts/src`: `lib.rs`'s rounding of advances and its measures, `fixed.rs`, `variations.rs`, from `src/tables/{fvar,avar,gvar,gvar/deltas,variations}.rs`, `glyf.rs`, from `src/outline/glyf/mod.rs` and `src/tables/glyf/outline/path.rs`, `cff.rs` and `charstring.rs`, from `src/outline/cff/mod.rs` and `src/ps` | MIT OR Apache-2.0, of which MIT is taken |
+| css-parsing-tests (Simon Sapin) | 203ce36bffd617db7f118c551e32794561fb273d | `renderer/css/tests/css-parsing-tests` | CC0-1.0, its `LICENSE` beside it |
 | quiche | ac027f3065b8dcdf268386040785a5dc759f79a9 | `host/net_stack/src/quiche` | BSD-3-Clause |
-| BoringSSL | 7968531b8f882e3ab4c38fac8d8674231f40442e | `host/net_stack/src`: `crypto`, `pki`, `ssl` (the handshake), and their test data; `testing/native/bogo_shim.rs`, `testing/bogo_config.json` | Apache-2.0, with the notices for its support code |
-| Fiat Cryptography, as BoringSSL carries it | 6ccc6638716d4632304baf1adbb5c47c3a12ea6f | `host/net_stack/src/third_party/fiat` | MIT OR Apache-2.0 OR BSD-1-Clause |
-| Brotli | cfa184a997ac19454d5a3ae97f6d600aac2445a6 | `host/compression/src/brotli` and its test data; `host/browser/core/compression/brotli_tables.h` and `brotli_dictionary.bin` | MIT |
+| BoringSSL | 7968531b8f882e3ab4c38fac8d8674231f40442e | `crypto/`; `host/net_stack/src`: `pki`, `ssl` (the handshake); and their test data; `testing/native/bogo_shim.rs`, `testing/bogo_config.json` | Apache-2.0, with the notices for its support code |
+| Fiat Cryptography, as BoringSSL carries it | 6ccc6638716d4632304baf1adbb5c47c3a12ea6f | `crypto/src/third_party/fiat` | MIT OR Apache-2.0 OR BSD-1-Clause |
+| Brotli | cfa184a997ac19454d5a3ae97f6d600aac2445a6 | `host/compression/src/brotli` and its test data | MIT |
 | png (the image-rs crate) | 0.18.1, at Chromium 159.0.8154.112 | `host/images/src/png`, whose reading of damaged and cut files follows `src/decoder/{mod,stream,zlib,unfiltering_buffer}.rs` and `src/adam7.rs` | MIT OR Apache-2.0; used under MIT |
 | zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.4 (99623ef7097352da7993ba614161fd6a311e046e), at Chromium 159.0.8154.112 | `host/compression/src/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
-| libjpeg-turbo (the Independent JPEG Group's library), as Chromium carries it | 3.1.0 (640f254ad0fa03f6b1f29f89b7dd9366f2f6e533), at Chromium 159.0.8154.112 | `host/images/src/jpeg`, whose reading of whole, cut and damaged files follows `src/{jdapimin,jdapistd,jdcoefct,jdcolor,jddiffct,jdhuff,jdinput,jdlhuff,jdlossls,jdmainct,jdmarker,jdmaster,jdphuff,jdsample,jstdhuff}.c` and `simd/x86_64/jidctint-avx2.asm`; `host/browser/core/image/jpeg_image_encoder.c`, whose colour conversion, downsampling, integer DCT, quantization and optimal Huffman tables follow `jccolor.c`, `jcsample.c`, `jfdctint.c`, `jcdctmgr.c`, `jccoefct.c` and `jchuff.c` | IJG |
+| libjpeg-turbo (the Independent JPEG Group's library), as Chromium carries it | 3.1.0 (640f254ad0fa03f6b1f29f89b7dd9366f2f6e533), at Chromium 159.0.8154.112 | `host/images/src/jpeg`, whose reading of whole, cut and damaged files follows `src/{jdapimin,jdapistd,jdcoefct,jdcolor,jddiffct,jdhuff,jdinput,jdlhuff,jdlossls,jdmainct,jdmarker,jdmaster,jdphuff,jdsample,jstdhuff}.c` and `simd/x86_64/jidctint-avx2.asm` | IJG |
+| libwebp, as Chromium carries it | 68dd1c3040d500f56fe7ffb754b1813fb64b5887, at Chromium 159.0.8154.112 | `host/images/src/webp`, whose arithmetic and reading of damaged and cut files follow `src/dec`, `src/dsp`, `src/utils` and `src/demux/demux.c`, and `tables.rs`, whose numbers are those files' | BSD-3-Clause, with its patent grant |
 | Zstandard (zstd, with its xxHash), as Chromium's DEPS pins it | 10da6ba6de05e29169261fa4b68eb99239f770dd, at Chromium 159.0.8154.112 | `host/compression/src/zstd` | BSD-3-Clause OR GPL-2.0-only; used under BSD-3-Clause |
 | serde_json_lenient | 0.2.4 (ec5b6e7782647f8e165e3d2e619dbe4541071cf7) | `host/net_stack/src/third_party/serde_json_lenient` | MIT OR Apache-2.0 |
 | GNU C Library `resolv/inet_ntop.c` and `resolv/inet_pton.c` | glibc-2.39 | `host/net_stack/src/quiche/common/quiche_ip_address.rs` | ISC; `inet_pton.c` also LGPL-2.1-or-later |
 | GNU C Library `resolv/resolv.h` and `resolv/bits/types/res_state.h`: the option bits and limits res_ninit uses | glibc-2.39 | `host/net_stack/src/dns/public/res_state.rs` | LGPL-2.1-or-later |
 | Linux man-pages, resolv.conf(5) | man-pages-6.20 | `host/net_stack/src/dns/public/res_state.rs`, written from its description of the format | BSD-4-Clause-UC-style (the man page's PERMISSIVE_MISC notice, below) |
 | IETF RFC 9001 Appendix A, Sample Packet Protection (its test vectors) | RFC 9001, May 2021 | `host/net_stack/src/quiche/quic/core/quic_framer_test.rs`, `host/net_stack/src/quiche/quic/core/crypto/crypto_utils_test.rs` | BSD-3-Clause (the IETF Trust Legal Provisions' Revised BSD License for Code Components) |
-| The Unicode Character Database, with its emoji sequences and its IDNA mapping table | 17.0.0 | `renderer/unicode/src`: `tables.bin` and `names.rs`; `engine/host/browser/core/layout/line_break_class.c`; `engine/host/browser/core/url/idna_table.h` | Unicode-3.0 |
+| The Unicode CLDR | 48.1 | `renderer/locale/src/collation.bin`, from `common/uca` and `common/collation` of core.zip | Unicode-3.0 |
+| The Unicode CLDR, in the npm packages cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full and cldr-cal-{buddhist,japanese,persian,roc}-full | 48.1.0 | `renderer/locale/src/data.bin` | Unicode-3.0 |
+| ICU | as Chromium 159.0.8154.112 carries it | `renderer/locale/src`: `pattern.rs`'s distances and order of patterns, after `i18n/dtptngen.cpp`, and the order of `date.rs`'s and `number.rs`'s choices, after `i18n/smpdtfmt.cpp` and `i18n/number_*.cpp` | Unicode-3.0 |
+| The Unicode Character Database, with its emoji sequences and its IDNA mapping table | 17.0.0 | `unicode/src`: `tables.bin` and `names.rs` | Unicode-3.0 |
 
 ## Specification text
 
-`engine/specindex` holds the text of the specifications the engine cites, reduced to lowercase words for
+`tools/specindex` holds the text of the specifications the engine cites, reduced to lowercase words for
 searching; each file names its specification, its address and the date it was fetched. This software includes
 material copied from or derived from the documents below.
 
@@ -68,16 +78,20 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-59 drafts of the CSS Working Group and other W3C groups, each
+70 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
+- Compositing and Blending Level 1, <https://drafts.csswg.org/compositing-1/> (fetched 2026-12-26)
 - Content Security Policy Level 3, <https://w3c.github.io/webappsec-csp/> (fetched 2026-09-03)
 - CSS Anchor Positioning Module Level 1, <https://drafts.csswg.org/css-anchor-position-1/> (fetched 2026-09-07)
+- CSS Animations Level 1, <https://drafts.csswg.org/css-animations-1/> (fetched 2026-12-24)
+- CSS Animations Level 2, <https://drafts.csswg.org/css-animations-2/> (fetched 2026-12-24)
 - CSS Backgrounds and Borders Module Level 3, <https://drafts.csswg.org/css-backgrounds-3/> (fetched 2026-09-03)
 - CSS Basic User Interface Module Level 4, <https://drafts.csswg.org/css-ui-4/> (fetched 2026-10-11)
 - CSS Box Alignment Module Level 3, <https://drafts.csswg.org/css-align-3/> (fetched 2026-10-31)
 - CSS Box Sizing Module Level 3, <https://drafts.csswg.org/css-sizing-3/> (fetched 2026-10-11)
+- CSS Box Sizing Module Level 4, <https://drafts.csswg.org/css-sizing-4/> (fetched 2026-12-26)
 - CSS Cascading and Inheritance Level 5, <https://drafts.csswg.org/css-cascade-5/> (fetched 2026-09-03)
 - CSS Color Adjustment Module Level 1, <https://drafts.csswg.org/css-color-adjust-1/> (fetched 2026-09-07)
 - CSS Color Module Level 4, <https://drafts.csswg.org/css-color-4/> (fetched 2026-11-15)
@@ -85,6 +99,8 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Conditional Rules Module Level 5, <https://drafts.csswg.org/css-conditional-5/> (fetched 2026-09-06)
 - CSS Custom Functions and Mixins Module Level 1, <https://drafts.csswg.org/css-mixins-1/> (fetched 2026-09-07)
 - CSS Display Module Level 3, <https://drafts.csswg.org/css-display-3/> (fetched 2026-09-03)
+- CSS Display Module Level 4, <https://drafts.csswg.org/css-display-4/> (fetched 2026-12-24)
+- CSS Easing Functions Level 2, <https://drafts.csswg.org/css-easing-2/> (fetched 2026-12-24)
 - CSS Extensions Module Level 1, <https://drafts.csswg.org/css-extensions-1/> (fetched 2026-09-07)
 - CSS Flexible Box Layout Module Level 1, <https://drafts.csswg.org/css-flexbox-1/> (fetched 2026-09-03)
 - CSS Fonts Module Level 4, <https://drafts.csswg.org/css-fonts-4/> (fetched 2026-09-03)
@@ -107,12 +123,16 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Text Module Level 3, <https://drafts.csswg.org/css-text-3/> (fetched 2026-09-03)
 - CSS Text Module Level 4, <https://drafts.csswg.org/css-text-4/> (fetched 2026-09-03)
 - CSS Transforms Module Level 1, <https://drafts.csswg.org/css-transforms-1/> (fetched 2026-09-03)
+- CSS Transforms Module Level 2, <https://drafts.csswg.org/css-transforms-2/> (fetched 2026-12-24)
+- CSS Transitions Level 1, <https://drafts.csswg.org/css-transitions-1/> (fetched 2026-12-24)
+- CSS Transitions Level 2, <https://drafts.csswg.org/css-transitions-2/> (fetched 2026-12-24)
 - CSS Typed OM Level 1, <https://drafts.css-houdini.org/css-typed-om-1/> (fetched 2026-09-06)
 - CSS Values and Units Module Level 4, <https://drafts.csswg.org/css-values-4/> (fetched 2026-09-07)
 - CSS Writing Modes Level 4, <https://drafts.csswg.org/css-writing-modes-4/> (fetched 2026-09-03)
 - CSSOM View Module, <https://drafts.csswg.org/cssom-view/> (fetched 2026-09-06)
 - DOM Parsing and Serialization, <https://w3c.github.io/DOM-Parsing/> (fetched 2026-09-06)
 - File API, <https://w3c.github.io/FileAPI/> (fetched 2026-09-06)
+- Geometry Interfaces Module Level 1, <https://drafts.csswg.org/geometry-1/> (fetched 2026-12-24)
 - High Resolution Time, <https://w3c.github.io/hr-time/> (fetched 2026-09-03)
 - Indexed Database API, <https://w3c.github.io/IndexedDB/> (fetched 2026-09-03)
 - Mixed Content, <https://w3c.github.io/webappsec-mixed-content/> (fetched 2026-09-06)
@@ -130,6 +150,7 @@ Copyright © 2026 World Wide Web Consortium.
 - UI Events, <https://w3c.github.io/uievents/> (fetched 2026-09-06)
 - User Timing, <https://w3c.github.io/user-timing/> (fetched 2026-09-04)
 - Web Animations Module Level 1, <https://drafts.csswg.org/web-animations-1/> (fetched 2026-09-28)
+- Web Animations Module Level 2, <https://drafts.csswg.org/web-animations-2/> (fetched 2026-12-24)
 - Web Cryptography API Level 2, <https://w3c.github.io/webcrypto/> (fetched 2026-09-06)
 
 The license's notice:
@@ -160,7 +181,7 @@ The name and trademarks of copyright holders may NOT be used in advertising or p
 
 ### W3C technical reports
 
-3 documents from <https://www.w3.org/TR/>, under the W3C Document License,
+4 documents from <https://www.w3.org/TR/>, under the W3C Document License,
 <https://www.w3.org/copyright/document-license-2023/>, with their own copyright notices:
 
 - Cascading Style Sheets Level 2 Revision 1 (CSS 2.1) Specification, <https://www.w3.org/TR/CSS2/>. Copyright © 2011
@@ -169,6 +190,8 @@ The name and trademarks of copyright holders may NOT be used in advertising or p
   2016 W3C® (MIT, ERCIM, Keio, Beihang). Status: W3C First Public Working Draft.
 - Extensible Markup Language (XML) 1.0 (Fifth Edition), <https://www.w3.org/TR/xml/>. Copyright © 2008 W3C® (MIT,
   ERCIM, Keio), All Rights Reserved. Status: W3C Recommendation.
+- Portable Network Graphics (PNG) Specification (Third Edition), <https://www.w3.org/TR/png-3/>. Copyright © 1996-2025
+  World Wide Web Consortium. Status: W3C Recommendation.
 
 The license's notice:
 
@@ -315,6 +338,48 @@ OF SUCH DAMAGE.
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+### V8
+
+```text
+Copyright 2006-2011, the V8 project authors. All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+    * Neither the name of Google Inc. nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### fdlibm
+
+```text
+Copyright (C) 1993-2004 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunSoft, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+```
+
 ### Skia
 
 ```text
@@ -347,6 +412,36 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Fontations
+
+```text
+Copyright (c) 2019 Fontations Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 ### skcms
@@ -941,6 +1036,66 @@ software".
 We specifically permit and encourage the use of this software as the basis of
 commercial products, provided that all warranty or liability claims are
 assumed by the product vendor.
+```
+
+### libwebp
+
+```
+Copyright (c) 2010, Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google nor the names of its contributors may
+    be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+```
+Additional IP Rights Grant (Patents)
+------------------------------------
+
+"These implementations" means the copyrightable works that implement the WebM
+codecs distributed by Google as part of the WebM Project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive, no-charge,
+royalty-free, irrevocable (except as stated in this section) patent license to
+make, have made, use, offer to sell, sell, import, transfer, and otherwise
+run, modify and propagate the contents of these implementations of WebM, where
+such license applies only to those patent claims, both currently owned by
+Google and acquired in the future, licensable by Google that are necessarily
+infringed by these implementations of WebM. This grant does not include claims
+that would be infringed only as a consequence of further modification of these
+implementations. If you or your agent or exclusive licensee institute or order
+or agree to the institution of patent litigation or any other patent
+enforcement activity against any entity (including a cross-claim or
+counterclaim in a lawsuit) alleging that any of these implementations of WebM
+or any code incorporated within any of these implementations of WebM
+constitute direct or contributory patent infringement, or inducement of
+patent infringement, then any patent rights granted to you under this License
+for these implementations of WebM shall terminate as of the date such
+litigation is filed.
 ```
 
 ### Zstandard

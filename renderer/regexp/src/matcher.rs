@@ -8,7 +8,7 @@ use crate::flags::Flags;
 use crate::program::{Instruction, Program};
 use crate::set::Set;
 use renderer_base::{Text, Work};
-use renderer_unicode::Case;
+use unicode::Case;
 
 /// What a match goes over, and the list of words it keeps: it reads the one while it changes the other, and both may lie in
 /// one memory.

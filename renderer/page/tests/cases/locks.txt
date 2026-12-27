@@ -1,0 +1,20 @@
+# Google Chrome for Testing 159.0.8154.112
+[object LockManager] constructor,query,request constructor,mode,name true
+request ["a", "exclusive", "[object Lock]"]
+query "{\"held\":[{\"clientId\":32,\"mode\":\"shared\",\"name\":\"b\"}],\"pending\":[{\"clientId\":32,\"mode\":\"exclusive\",\"name\":\"b\"}]}"
+in turn ["one", "of another name", "one ends", "two", "three", "three ends", "two ends", "four"]
+free "c"
+not free "null"
+dash threw NotSupportedError: Failed to execute 'request' on 'LockManager': Names cannot start with '-'.
+steal shared threw NotSupportedError: Failed to execute 'request' on 'LockManager': The 'steal' option may only be used with 'exclusive' locks.
+steal if free threw NotSupportedError: Failed to execute 'request' on 'LockManager': The 'steal' and 'ifAvailable' options cannot be used together.
+signal and steal threw NotSupportedError: Failed to execute 'request' on 'LockManager': The 'signal' and 'steal' options cannot be used together.
+signal if free threw NotSupportedError: Failed to execute 'request' on 'LockManager': The 'signal' and 'ifAvailable' options cannot be used together.
+no callback threw TypeError: Failed to execute 'request' on 'LockManager': 2 arguments required, but only 1 present.
+no mode threw TypeError: Failed to execute 'request' on 'LockManager': Failed to read the 'mode' property from 'LockOptions': The provided value 'zz' is not a valid enum value of type LockMode.
+throws threw RangeError: q
+rejects threw RangeError: r
+stolen ["thief", "AbortError: Lock broken by another request with the 'steal' option."]
+aborted threw AbortError: signal is aborted without reason
+aborted while it waits ["AbortError", "next"]
+aborted while it holds "kept"

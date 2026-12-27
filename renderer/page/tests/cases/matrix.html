@@ -1,0 +1,43 @@
+<!doctype html>
+<script>/*print*/</script>
+<script>
+"use strict";
+const tries = (name, run) => {
+  let answer;
+  try { answer = run(); } catch (error) { answer = `${error.name}: ${error.message}`; }
+  print(name, answer);
+};
+const round = v => Math.round(v * 1e9) / 1e9 + 0;
+const all = m => `${m.is2D} ${[m.m11, m.m12, m.m13, m.m14, m.m21, m.m22, m.m23, m.m24, m.m31, m.m32, m.m33, m.m34, m.m41, m.m42, m.m43, m.m44].map(round)}`;
+const m = () => new DOMMatrix([1, 2, 3, 4, 5, 6]);
+tries("identity", () => `${new DOMMatrix} ${new DOMMatrixReadOnly().isIdentity} ${m().isIdentity}`);
+tries("text", () => `${m()} ${new DOMMatrix(Array.from({ length: 16 }, (_, i) => i))}`);
+for (const text of ["matrix(1, 2, 3, 4, 5, 6)", "none", "", "translate(3px, 4px) scale(2)", "rotate(90deg) translateZ(2px)", "translate(1em)", "nonsense",
+  "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,2,3,4,1)", "translate(50%)", "rotate3d(0, 0, 1, 90deg)", "initial"]) {
+  tries(`of ${text}`, () => all(new DOMMatrix(text)));
+}
+for (const given of [[1, 2], [1, 2, 3, 4, 5, NaN], 7, null]) {
+  tries(`of ${JSON.stringify(given)}`, () => `${new DOMMatrix(given)}`);
+}
+for (const given of [{ a: 2, m22: 3 }, { a: 1, m11: 2 }, { m13: 5 }, { is2D: true, m13: 5 }, { is2D: false }, { a: NaN, m11: NaN }, undefined]) {
+  tries(`from ${JSON.stringify(given)}`, () => all(DOMMatrix.fromMatrix(given)));
+}
+for (const [name, ...given] of [["translate", 1, 2], ["translate", 1, 2, 3], ["scale", 2], ["scale", 2, 3, 1, 4, 5], ["scale", 2, 3, 4], ["scaleNonUniform", 2],
+  ["scale3d", 2, 1, 1, 1], ["rotate", 30], ["rotate", 30, 40], ["rotate", 10, 20, 30], ["rotateFromVector", 1, 1], ["rotateAxisAngle", 1, 1, 0, 45],
+  ["skewX", 30], ["skewY", 30], ["flipX"], ["flipY"], ["inverse"], ["multiply", { a: 2, f: 3 }], ["multiply", { m13: 1 }]]) {
+  tries(`${name} ${JSON.stringify(given)}`, () => all(m()[name](...given)));
+}
+for (const [name, ...given] of [["translateSelf", 1, 2], ["scaleSelf", 2, 3], ["preMultiplySelf", { a: 2, f: 3 }], ["invertSelf"], ["setMatrixValue", "scale(3)"], ["skewXSelf", 10]]) {
+  tries(name, () => { const of = m(), same = of[name](...given); return `${same === of} ${all(of)}`; });
+}
+tries("no inverse", () => all(new DOMMatrix([1, 1, 1, 1, 0, 0]).inverse()));
+tries("text of none", () => `${new DOMMatrix([1, 1, 1, 1, 0, 0]).inverse()}`);
+tries("arrays", () => `${m().toFloat32Array()} ${m().toFloat64Array().length} ${DOMMatrix.fromFloat64Array(new Float64Array([1, 2, 3, 4, 5, 6]))}`);
+tries("an array of five", () => DOMMatrix.fromFloat32Array(new Float32Array(5)));
+tries("set", () => { const of = m(); of.a = 9; of.m42 = 8; const flat = of.is2D; of.m13 = 0; const still = of.is2D; of.m13 = 1; return `${flat} ${still} ${all(of)}`; });
+tries("read only", () => new DOMMatrixReadOnly().translateSelf);
+tries("kept", () => JSON.stringify(m()));
+tries("point", () => JSON.stringify([new DOMPoint(1, 2), DOMPoint.fromPoint({ x: 3, w: 2 }), m().transformPoint({ x: 1, y: 1 }), new DOMPoint(1, 2).matrixTransform(m())]));
+tries("point set", () => { const p = new DOMPoint; p.x = "4"; p.w = 0; return `${p.x} ${p.y} ${p.z} ${p.w} ${p instanceof DOMPointReadOnly}`; });
+tries("names", () => `${m() instanceof DOMMatrixReadOnly} ${Object.prototype.toString.call(m())} ${window.WebKitCSSMatrix === DOMMatrix}`);
+</script>

@@ -12,7 +12,7 @@ use super::parse_certificate::{ParseCertificateOptions, RDNA_TRUST_ANCHOR_ID_OID
 use super::parsed_certificate::ParsedCertificate;
 use super::signature_algorithm::SignatureAlgorithm;
 use super::string_util::split_string;
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_GENERALIZEDTIME,
     CBS_ASN1_OBJECT, CBS_ASN1_RELATIVE_OID, CBS_ASN1_SEQUENCE, CBS_ASN1_SET, Cbb, Cbs,
 };

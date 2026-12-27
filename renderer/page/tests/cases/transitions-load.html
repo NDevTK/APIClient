@@ -1,0 +1,17 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/
+// Which of those that run at once is told of first is no rule.
+const told = [];
+for (const kind of ["transitionrun", "transitionend"]) addEventListener(kind, event => told.push(`${kind} ${event.target.id} ${event.propertyName}`), true);
+document.documentElement.className = "ready";
+</script>
+<link rel="stylesheet" href="transitions-load.css?200">
+<script>print("sheets", document.styleSheets.length);</script>
+<body><button id="first">1</button><script>print("script", getComputedStyle(first).borderTopColor);</script>
+<button id="second">2</button><input type="checkbox" id="third"><a id="fourth" href="#x">4</a>
+<button id="fifth">5</button>
+<link rel="stylesheet" href="transitions-late.css?300">
+<script>
+print("running", document.getAnimations().length);
+addEventListener("load", () => setTimeout(() => { print(told.sort().join(", ")); print("loaded", document.getAnimations().length, getComputedStyle(second).borderTopColor, getComputedStyle(fifth).borderTopColor); second.className = "on"; }, 400));
+</script>

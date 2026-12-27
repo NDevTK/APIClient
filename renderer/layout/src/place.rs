@@ -1,0 +1,632 @@
+//! Where the boxes of an element are: cssom-view-1 §6 getClientRects(), found by the way from the root's fragment down to them.
+//!
+//! Residual. Not covered: an inline box that sticks, which stays in its line. The next diff builds: `Within::stuck` for the parts of it.
+//! Absence shows as: a `span` with `position: sticky` that scrolls out of sight.
+
+use crate::flow::{Layouter, Run};
+use crate::fragment::{Away, Fragment, Parts, Piece, Point, Shows};
+use crate::store::{BoxId, Contents};
+use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
+use crate::tree::{self, Boxes, Content, Inline, Item, Path};
+use crate::unit::LayoutUnit;
+use renderer_css::style::Style;
+use renderer_css::transform::{self, Flat};
+use renderer_dom::node::Node;
+use renderer_dom::{Kind, Tree, shadow};
+use renderer_heap::{Mem, Ref};
+use renderer_js::store::Store;
+use renderer_js::text;
+use std::ops::Range;
+use std::sync::Arc;
+
+/// The corner of a box on the page, and its width and height.
+pub type Area = [Point; 2];
+
+/// The same as pixels: left, top, width and height.
+pub type Rect = [f64; 4];
+
+/// What says the style that an element would have in one with another style.
+pub type StyleIn<'a> = dyn Fn(Ref<Node>, &Arc<Style>) -> Arc<Style> + 'a;
+
+/// The boxes of a document, laid out.
+#[derive(Clone, Copy)]
+pub struct Laid<'a> {
+    pub store: &'a Store,
+    pub mem: &'a Mem,
+    pub contents: &'a Contents,
+    pub boxes: &'a Boxes,
+    pub layouter: &'a Layouter,
+    /// The one that laid out these boxes.
+    pub run: &'a Run,
+    pub style: &'a dyn Fn(Ref<Node>) -> Arc<Style>,
+    /// The style that an element would have in one with this style.
+    pub style_in: &'a StyleIn<'a>,
+    /// How far what is in an element's box was scrolled, asked of those that scroll.
+    pub scrolled: &'a dyn Fn(Ref<Node>) -> Point,
+    /// Places are asked for as if nothing were scrolled, but for how far a box that sticks was moved by it.
+    pub is_resting: bool,
+}
+
+/// An element's own box.
+#[derive(Clone, Copy)]
+pub struct Own<'a> {
+    pub area: Area,
+    pub style: &'a BoxStyle,
+    pub fragment: &'a Fragment,
+    /// Its containing block, which percentages are of: its corner from that of the border box around, and its size.
+    pub around: Area,
+    /// Where it is from the same corner.
+    pub by: Point,
+    /// Of one that sticks, what its insets are shares of.
+    pub port: Point,
+}
+
+/// What moves a box that sticks: css-position-3 §3.4 Scroll Position of Sticky Positioned Boxes. All of it is on the page.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Within {
+    /// "Nearest scrollport", without the paddings of what scrolls, as Chrome 159 has it.
+    pub port: Area,
+    /// The containing block.
+    pub block: Area,
+}
+
+impl Within {
+    /// For the children of a box, which are from an `origin` and scrolled so far.
+    pub fn child(self, style: &BoxStyle, own: &Fragment, origin: Point, by: Point) -> Within {
+        let ([start, size], scrolls) = (inner(style, own), style.scrolls());
+        // css-position-3 §2.1: of a box that scrolls it is all that it scrolls.
+        let end = [RIGHT, BOTTOM].map(|side| own.padding[side]);
+        let area = |axis: usize| own.inside[axis] - end[axis] - start[axis];
+        let whole = [0, 1].map(|axis: usize| match scrolls {
+            true => size[axis].max(area(axis)),
+            false => size[axis],
+        });
+        Within {
+            port: if scrolls {
+                [moved(moved(origin, by), start), size]
+            } else {
+                self.port
+            },
+            block: if style.is_anonymous {
+                self.block
+            } else {
+                [moved(origin, start), whole]
+            },
+        }
+    }
+
+    /// Where a box is that would be `at` a place.
+    pub fn stuck(self, style: &BoxStyle, size: Point, at: Point) -> Point {
+        if style.position != Position::Sticky {
+            return at;
+        }
+        let ([port, seen], [block, whole]) = (self.port, self.block);
+        let zero = LayoutUnit::ZERO;
+        let inset = |side: usize, axis: usize| {
+            let inset = style.inset[side].as_ref();
+            inset.map(|inset| inset.get(seen[axis]))
+        };
+        let margin = |side: usize| {
+            let margin = style.margin[side].as_ref();
+            margin.map_or(zero, |margin| margin.get(whole[0]))
+        };
+        [(LEFT, RIGHT), (TOP, BOTTOM)].map(|(start, end)| {
+            let axis = usize::from(start == TOP);
+            let mut at = at[axis];
+            if let Some(inset) = inset(end, axis) {
+                let over = port[axis] + seen[axis] - inset - size[axis] - at;
+                let room = block[axis] + margin(start) - at;
+                at += over.min(zero).max(room.min(zero));
+            }
+            if let Some(inset) = inset(start, axis) {
+                let over = port[axis] + inset - at;
+                let room = block[axis] + whole[axis] - margin(end) - size[axis] - at;
+                at += over.or_zero().min(room.or_zero());
+            }
+            at
+        })
+    }
+}
+
+/// The content box of a box, from the corner of its border.
+fn inner(style: &BoxStyle, own: &Fragment) -> Area {
+    let start = [LEFT, TOP].map(|side| style.border[side] + own.padding[side]);
+    let end = [RIGHT, BOTTOM].map(|side| style.border[side] + own.padding[side]);
+    let size = |axis: usize| own.size[axis] - start[axis] - end[axis] - own.bars[axis];
+    [start, [size(0), size(1)].map(LayoutUnit::or_zero)]
+}
+
+/// The transform of a box on the way from the page to one in it.
+#[derive(Clone, Copy)]
+struct Stage {
+    /// From its own corner to that of the box around.
+    map: Flat,
+    /// Where the two are without any transform.
+    at: Point,
+    around: Point,
+}
+
+/// The rectangle around what transforms make of one, the innermost last, from a corner on the page. Each makes single floats of it, as in
+/// Chrome 159, which a page sees in the last digit.
+fn staged([at, size]: Area, stages: &[Stage], corner: Point) -> Rect {
+    let float = |from: Point, to: Point| [0, 1].map(|axis: usize| (from[axis] - to[axis]).float());
+    let size = size.map(LayoutUnit::float);
+    let corners = [[0.0, 0.0], [size[0], 0.0], [0.0, size[1]], size];
+    let moved = |p: [f32; 2], by: [f32; 2]| [p[0] + by[0], p[1] + by[1]];
+    let mut from = at;
+    let mut corners = corners.map(|p| moved(p, [0.0; 2]));
+    for stage in stages.iter().rev() {
+        let by = float(from, stage.at);
+        let map = |p: [f32; 2]| stage.map.point(moved(p, by).map(f64::from));
+        corners = corners.map(|p| map(p).map(|side| side as f32));
+        from = stage.around;
+    }
+    let by = float(from, corner);
+    let corners = corners.map(|p| moved(p, by));
+    let ends = |axis: usize| {
+        let sides = corners.iter().map(|p| (p[axis], p[axis]));
+        let ends = sides.reduce(|was, new| (was.0.min(new.0), was.1.max(new.1)));
+        ends.expect("four corners")
+    };
+    let ((left, right), (top, bottom)) = (ends(0), ends(1));
+    [left, top, right - left, bottom - top].map(f64::from)
+}
+
+/// What an element or a text has, with the transforms around it.
+enum Found<'a> {
+    Box(Own<'a>, Vec<Stage>),
+    Inline(Vec<Area>, Vec<Stage>, Texts<'a>),
+}
+
+/// The text that a node in lines is of, its items there, and the pieces whose areas were found.
+struct Texts<'a> {
+    of: &'a Inline,
+    items: (u32, u32),
+    pieces: Vec<&'a Piece>,
+}
+
+/// How many units stand in the lines before each unit of a node's text, and behind its last, by its items there. None where it has none.
+pub fn text_places(
+    laid: Laid<'_>,
+    r: Ref<Node>,
+    inline: &Inline,
+    items: Range<u32>,
+) -> Option<Vec<u32>> {
+    let items = &inline.items[items.start as usize..items.end as usize];
+    let texts = items.iter().filter_map(|item| match item {
+        Item::Text(start, end, style) => Some((*start, *end, style)),
+        _ => None,
+    });
+    let (first, _, style) = texts.clone().next()?;
+    let is_break = |item: &&Item| matches!(item, Item::Break(_));
+    let breaks = items.iter().filter(is_break).count() as u32;
+    let count = texts.map(|(start, end, _)| end - start).sum::<u32>() + breaks;
+    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
+    // Those before its first text are breaks.
+    let begins = first - items.iter().take_while(is_break).count() as u32;
+    let places = tree::places(&units, style, count).into_iter();
+    Some(places.map(|at| begins + at).collect())
+}
+
+/// How wide the units of a text are, each character's width with its first.
+pub type Advances<'a> = &'a mut dyn FnMut(&TextStyle, &[u16]) -> Vec<f32>;
+
+impl<'a> Laid<'a> {
+    /// The border boxes of an element, one for each line that its inline box goes through, and none where it has no box: the rectangles
+    /// around what the transforms make of them, from a corner on the page. At rest there are no transforms.
+    pub fn rects(self, element: Ref<Node>, corner: Point) -> Vec<Rect> {
+        let mut all = Vec::new();
+        let rect = |area: Area, stages: &[Stage]| match stages.is_empty() || self.is_resting {
+            true => {
+                let [at, size] = area;
+                let side = |axis: usize| (at[axis] - corner[axis]).pixels();
+                [side(0), side(1), size[0].pixels(), size[1].pixels()]
+            }
+            false => staged(area, stages, corner),
+        };
+        let mut lines = None;
+        // Those that are next, the first one last.
+        let mut open = vec![element];
+        while let Some(r) = open.pop() {
+            let is_text = self.mem.get(r).is_a(Kind::Text);
+            let mut enters = |r: Ref<Node>| {
+                let start = open.len();
+                open.extend(shadow::flat_children(self.store, self.mem, r));
+                open[start..].reverse();
+            };
+            match self.find(r) {
+                Some(Found::Inline(..)) if !is_text && !self.has_box(r) => enters(r),
+                Some(Found::Inline(own, stages, _)) => {
+                    all.extend(own.into_iter().map(|area| rect(area, &stages)));
+                }
+                // What is out of the lines is no part of an inline box around it.
+                Some(Found::Box(Own { style, .. }, _))
+                    if r != element && (style.is_floating() || style.is_out_of_flow()) => {}
+                // A block in an inline box is in a line of its own, which the box goes through from side to side.
+                Some(Found::Box(own, stages))
+                    if r != element && own.style.outer != Outer::Inline =>
+                {
+                    // Both go from the first to the last.
+                    let lines = lines.get_or_insert_with(|| {
+                        let lines = match self.find(element) {
+                            Some(Found::Inline(lines, ..)) => lines,
+                            _ => Vec::new(),
+                        };
+                        lines.into_iter()
+                    });
+                    let end = |[at, size]: Area| at[1] + size[1];
+                    let line = lines
+                        .find(|line| end(*line) == end(own.area) && line[0][1] <= own.area[0][1]);
+                    all.push(rect(line.unwrap_or(own.area), &stages));
+                }
+                Some(Found::Box(own, mut stages)) => {
+                    stages.extend(self.stage(own.style, own.fragment, r, own.area[0], own.by));
+                    all.push(rect(own.area, &stages));
+                }
+                // One in it that is `contents`: what is in that stands in the lines all the same.
+                None if r != element && !is_text => enters(r),
+                None => {}
+            }
+        }
+        // One without anything in it has a place all the same.
+        if all.is_empty()
+            && let Some(Found::Inline(own, stages, _)) = self.find(element)
+        {
+            return own.into_iter().map(|area| rect(area, &stages)).collect();
+        }
+        all
+    }
+
+    /// What the lines have that a text is in.
+    pub fn lines_of(self, r: Ref<Node>) -> Option<&'a Inline> {
+        match self.find(r)? {
+            Found::Inline(.., texts) => Some(texts.of),
+            Found::Box(..) => None,
+        }
+    }
+
+    /// cssom-view-1 §8 of a Range: the rectangles of a text's units from the one to before the other, one for each line that they go through,
+    /// from a corner on the page. As Chrome 159 has it, pieces that the units only touch count where they are in none, and a part of a
+    /// piece goes from the 64th of a pixel before its first unit.
+    pub fn text_rects(
+        self,
+        r: Ref<Node>,
+        [from, to]: [u32; 2],
+        corner: Point,
+        advances: Advances<'_>,
+    ) -> Vec<Rect> {
+        let Some(Found::Inline(areas, stages, texts)) = self.find(r) else {
+            return Vec::new();
+        };
+        let Some(places) = text_places(self, r, texts.of, texts.items.0..texts.items.1) else {
+            return Vec::new();
+        };
+        let place = |at: u32| places[(at as usize).min(places.len() - 1)];
+        let (from, to) = (place(from), place(to));
+        let rect = |area: Area| match stages.is_empty() || self.is_resting {
+            true => {
+                let side = |axis: usize| (area[0][axis] - corner[axis]).pixels();
+                [side(0), side(1), area[1][0].pixels(), area[1][1].pixels()]
+            }
+            false => staged(area, &stages, corner),
+        };
+        let (mut full, mut touched) = (Vec::new(), Vec::new());
+        for (piece, [at, size]) in texts.pieces.iter().zip(areas) {
+            let (start, end, style) = match (piece.shows, &texts.of.items[piece.item as usize]) {
+                (Shows::Text(start, end), Item::Text(.., style)) => (start, end, style),
+                (Shows::Text(own, _), Item::Break(_)) => {
+                    if (from..to).contains(&own) {
+                        full.push(rect([at, size]));
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            // A space that the end of a line took has no place.
+            if from > end || to < start || start == end {
+                continue;
+            }
+            let (from, to) = (from.max(start), to.min(end));
+            let units = &texts.of.units[start as usize..end as usize];
+            let widths = advances(style, units);
+            let width = |to: u32| widths[..(to - start) as usize].iter().sum::<f32>();
+            let left = LayoutUnit::floor_of(width(from));
+            let right = match to == end {
+                true => size[0],
+                false => LayoutUnit::ceil_of(width(to)),
+            };
+            let area = |right: LayoutUnit| [[at[0] + left, at[1]], [right - left, size[1]]];
+            match from < to {
+                true => full.push(rect(area(right))),
+                false => touched.push(rect(area(left))),
+            }
+        }
+        match full.is_empty() {
+            true => touched,
+            false => full,
+        }
+    }
+
+    /// Whether Chrome 159 makes a box for an inline element. One without is where what is in it is.
+    fn has_box(self, r: Ref<Node>) -> bool {
+        let style = (self.style)(r);
+        let children = shadow::flat_children(self.store, self.mem, r);
+        let mut children = children.filter(|r| self.mem.get(*r).is_a(Kind::Element));
+        style::shows(&style)
+            || children.any(|child| {
+                let own = (self.style)(child);
+                match self.find(child) {
+                    Some(Found::Inline(..)) => style::asks_around(&own, &style),
+                    Some(Found::Box(..)) => BoxStyle::of(&own).outer == Outer::Inline,
+                    None => false,
+                }
+            })
+    }
+
+    /// An element's box, unless it has none or lies in lines as the text around it does.
+    pub fn own(self, element: Ref<Node>) -> Option<Own<'a>> {
+        match self.find(element)? {
+            Found::Box(own, _) => Some(own),
+            Found::Inline(..) => None,
+        }
+    }
+
+    /// Whether the element has a box, be it one in lines.
+    pub fn is_shown(self, element: Ref<Node>) -> bool {
+        self.boxes.way(element).is_some()
+    }
+
+    fn find(self, r: Ref<Node>) -> Option<Found<'a>> {
+        // From its own out to that of the root, which is in none.
+        let mut way = self.boxes.way(r)?;
+        way.pop();
+        let root = self.layouter.get(self.run.fragment());
+        let corner = self.run.corner(self.contents, root);
+        let mut stand = Stand {
+            id: self.boxes.root?,
+            fragment: root,
+            at: corner,
+            around: [Point::default(), self.run.room()],
+            by: corner,
+            within: self.outside(self.mem.get(r).owner()),
+            depth: 0,
+        };
+        let mut stages: Vec<Stage> = Vec::new();
+        // Those that it goes through, each with its element and the number of the next one in it.
+        let mut path: Vec<(Stand<'a>, Ref<Node>, u32)> = Vec::new();
+        for (left, place) in way.iter().enumerate().rev() {
+            for kid in place.at.iter().flat_map(Path::steps).copied() {
+                stand = self.child(stand, (place.of, kid), &mut stages, &mut path);
+            }
+            let Some((first, last)) = place.items else {
+                continue;
+            };
+            let (Parts::Lines(lines), Content::Lines(inline)) =
+                (&stand.fragment.parts, &self.contents.get(stand.id).content)
+            else {
+                unreachable!("an item is of lines");
+            };
+            let pieces = lines.iter().flat_map(|line| &line.pieces);
+            let mut pieces = pieces
+                .filter(|piece| (first..last).contains(&piece.item))
+                .peekable();
+            let piece = pieces.peek()?;
+            if !matches!(piece.shows, Shows::Text(..) | Shows::Inline) {
+                let (Item::Atomic(kid) | Item::Aside(kid) | Item::Block(kid)) =
+                    &inline.items[first as usize]
+                else {
+                    unreachable!("only a box is shown as one");
+                };
+                self.enter(&stand, place.of, &mut stages);
+                path.push((stand, place.of, first));
+                stand = match piece.shows {
+                    Shows::Box(into) => {
+                        let into = (*kid, &**self.layouter.get(into));
+                        self.go(stand, place.of, into, piece.at, stages.len())
+                    }
+                    _ => self.away(&path),
+                };
+                for kid in place.inner.iter().flat_map(Path::steps).copied() {
+                    stand = self.child(stand, (place.of, kid), &mut stages, &mut path);
+                }
+                continue;
+            }
+            assert_eq!(
+                left, 0,
+                "what is in an inline box is of the box around its lines"
+            );
+            self.enter(&stand, place.of, &mut stages);
+            let (origin, _) = self.inside(&stand, place.of);
+            let pieces: Vec<&Piece> = pieces.collect();
+            let areas = pieces.iter();
+            let areas = areas.map(|piece| [moved(origin, piece.at), piece.size]);
+            let texts = Texts {
+                of: inline,
+                items: (first, last),
+                pieces: pieces.clone(),
+            };
+            return Some(Found::Inline(areas.collect(), stages, texts));
+        }
+        stages.truncate(stand.depth);
+        let own = Own {
+            area: [stand.at, stand.fragment.size],
+            style: &self.contents.get(stand.id).style,
+            fragment: stand.fragment,
+            around: stand.around,
+            by: stand.by,
+            port: stand.within.port[1],
+        };
+        Some(Found::Box(own, stages))
+    }
+
+    /// From where one that the window holds stands on the page: css-position-3 §2.1, what is fixed goes with the window.
+    pub fn window(self, away: &Away, document: Ref<Node>) -> Point {
+        match away.is_fixed && !self.is_resting {
+            true => (self.scrolled)(document),
+            false => Point::default(),
+        }
+    }
+
+    /// The box at the end of a path, which is out of the flow: the nearest one on it that holds it has it.
+    fn away(self, path: &[(Stand<'a>, Ref<Node>, u32)]) -> Stand<'a> {
+        let is_at = |from: usize| {
+            move |away: &&Away| {
+                let steps = path[from..].iter().map(|(.., step)| *step);
+                away.way.steps().eq(steps)
+            }
+        };
+        let around = path.iter().enumerate().rev();
+        let mut around = around.filter_map(|(at, (stand, of, _))| {
+            let away = stand.fragment.away.iter().find(is_at(at))?;
+            let depth = stand.depth + usize::from(self.has_stage(stand, *of));
+            Some((away, self.inside(stand, *of), depth))
+        });
+        let (away, (origin, within), depth) = around.next().unwrap_or_else(|| {
+            let away = self.run.away.iter().find(is_at(0));
+            let away = away.expect("the window holds what nothing else does");
+            let document = self.mem.get(path[0].1).owner();
+            let origin = self.window(away, document);
+            (away, (origin, self.outside(document)), 0)
+        });
+        Stand {
+            id: away.id,
+            fragment: self.layouter.get(away.fragment),
+            at: moved(origin, away.at),
+            around: away.around,
+            by: away.at,
+            within,
+            depth,
+        }
+    }
+
+    /// For a box that is in no other.
+    pub fn outside(self, document: Ref<Node>) -> Within {
+        let window = [(self.scrolled)(document), self.run.room()];
+        Within {
+            port: window,
+            block: window,
+        }
+    }
+
+    /// The transform of an element's own box, which stands `by` so far from what is around it. An anonymous one has none.
+    fn stage(
+        self,
+        style: &BoxStyle,
+        fragment: &Fragment,
+        of: Ref<Node>,
+        at: Point,
+        by: Point,
+    ) -> Option<Stage> {
+        if style.is_anonymous || style.holds != Holds::All || self.is_resting {
+            return None;
+        }
+        let own = transform::of(&(self.style)(of), fragment.size.map(LayoutUnit::pixels))?;
+        let by = by.map(LayoutUnit::pixels);
+        Some(Stage {
+            map: Flat::shift(by).after(&own.flat()),
+            at,
+            around: [0, 1].map(|axis: usize| at[axis] - LayoutUnit::of(by[axis] as f32)),
+        })
+    }
+
+    fn has_stage(self, stand: &Stand<'_>, of: Ref<Node>) -> bool {
+        self.stage_of(stand, of).is_some()
+    }
+
+    fn stage_of(self, stand: &Stand<'_>, of: Ref<Node>) -> Option<Stage> {
+        let style = &self.contents.get(stand.id).style;
+        self.stage(style, stand.fragment, of, stand.at, stand.by)
+    }
+
+    /// Goes from a box on the way to that of the element `of` to the child of this number.
+    fn child(
+        self,
+        stand: Stand<'a>,
+        (of, kid): (Ref<Node>, u32),
+        stages: &mut Vec<Stage>,
+        path: &mut Vec<(Stand<'a>, Ref<Node>, u32)>,
+    ) -> Stand<'a> {
+        let (Parts::Blocks(kids), Some(ids)) = (
+            &stand.fragment.parts,
+            self.contents.get(stand.id).content.kids(),
+        ) else {
+            unreachable!("a child is among blocks");
+        };
+        self.enter(&stand, of, stages);
+        path.push((stand, of, kid));
+        let (by, Some(into)) = kids[kid as usize] else {
+            return self.away(path);
+        };
+        let into = (ids[kid as usize], &**self.layouter.get(into));
+        let drawn = stand.fragment.drawn.as_ref();
+        let area = drawn.map(|drawn| drawn.areas[kid as usize]);
+        let own = self.go(stand, of, into, by, stages.len());
+        Stand {
+            around: area.unwrap_or(own.around),
+            ..own
+        }
+    }
+
+    /// Goes into a box of the element.
+    fn enter(self, stand: &Stand<'_>, of: Ref<Node>, stages: &mut Vec<Stage>) {
+        stages.truncate(stand.depth);
+        stages.extend(self.stage_of(stand, of));
+    }
+
+    /// Where the parts of a box of the element are from, and what sticks among them goes by.
+    fn inside(self, stand: &Stand<'_>, of: Ref<Node>) -> (Point, Within) {
+        let style = &self.contents.get(stand.id).style;
+        let by = match style.scrolls() {
+            true => (self.scrolled)(of),
+            false => Point::default(),
+        };
+        let origin = match self.is_resting {
+            true => stand.at,
+            false => [0, 1].map(|axis: usize| stand.at[axis] - by[axis]),
+        };
+        let within = stand.within.child(style, stand.fragment, origin, by);
+        (origin, within)
+    }
+
+    /// From a box of the element to one in it.
+    fn go(
+        self,
+        from: Stand<'a>,
+        of: Ref<Node>,
+        (id, fragment): (BoxId, &'a Fragment),
+        by: Point,
+        depth: usize,
+    ) -> Stand<'a> {
+        let (origin, within) = self.inside(&from, of);
+        let style = &self.contents.get(id).style;
+        let at = within.stuck(style, fragment.size, moved(origin, by));
+        Stand {
+            id,
+            fragment,
+            at,
+            around: inner(&self.contents.get(from.id).style, from.fragment),
+            by: [at[0] - origin[0], at[1] - origin[1]],
+            within,
+            depth,
+        }
+    }
+}
+
+/// A box on the way from the root.
+#[derive(Clone, Copy)]
+struct Stand<'a> {
+    id: BoxId,
+    fragment: &'a Fragment,
+    at: Point,
+    /// As in `Own`.
+    around: Area,
+    by: Point,
+    /// What it is in.
+    within: Within,
+    /// How many transforms are around it.
+    depth: usize,
+}
+
+fn moved(at: Point, by: Point) -> Point {
+    [at[0] + by[0], at[1] + by[1]]
+}

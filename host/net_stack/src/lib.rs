@@ -9,7 +9,6 @@
 pub mod base;
 pub mod cert;
 pub mod components;
-pub mod crypto;
 pub mod dns;
 pub mod filter;
 pub mod http;
@@ -21,7 +20,6 @@ pub mod socket;
 pub mod spdy;
 pub mod ssl;
 pub mod third_party;
-pub mod url;
 pub mod url_request;
 
 #[cfg(test)]

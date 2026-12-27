@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}.g{width:200px;position:relative}i{font:inherit}</style><body><div id=r></div>
+<script>/*print*/
+const r = document.getElementById("r");
+const num=n=>+n.toFixed(3);
+const t=(css,kids)=>{const d=document.createElement("div");d.className="g";d.style.cssText=css;d.innerHTML=kids;r.append(d);const b=d.getBoundingClientRect();
+print(css,"|",kids,"=>",num(b.height),"|",[...d.children].map(k=>{const q=k.getBoundingClientRect();return [q.x-b.x,q.y-b.y,q.width,q.height].map(num).join(",")}).join("; "));d.remove();};
+const T='<div style="height:30px"></div>', W='<div style="height:5px;width:90px"></div>';
+for(const own of ["","padding:4px 6px","padding:4px 6px;box-sizing:border-box"]) for (const ratio of ["2","auto 2"]) for(const css of ["","height:40px","width:40px","max-height:40px","min-height:120px","max-width:50px","height:40px;max-width:50px","height:40px;min-width:100px","width:40px;min-height:0","width:40px;overflow:hidden","width:40px;min-height:25px","width:40px;max-height:10px","height:10px","height:10px;min-width:0","height:10px;overflow:hidden","float:left","float:left;height:40px","float:left;width:40px","float:left;height:10px","float:left;max-height:20px","position:absolute","position:absolute;height:40px","position:absolute;top:0;bottom:0;","position:absolute;left:0;right:0","width:fit-content;height:40px","width:max-content;height:10px","width:100px;height:50px"]) t("height:80px",`<div style="aspect-ratio:${ratio};${own};${css}">${T}${W}</div>`);
+for (const css of ["width:max-content", "width:min-content", "width:fit-content", "width:max-content;min-width:0", "overflow:clip hidden", "overflow:hidden clip"]) for (const h of ["height:0", "height:10px", "height:40px", "width:40px"]) t("", `<div style="aspect-ratio:2;padding:4px 6px;${h};${css}">${T}${W}</div>`);
+for (const ratio of ["auto", "1", "auto 1"]) for (const css of ["", "width:40px", "height:40px", "width:min-content", "max-width:30px", "max-height:30px", "min-width:110px", "min-height:70px", "width:40px;height:20px"]) for (const box of ["content-box", "border-box"]) t("", `<svg width=100 height=50 style="aspect-ratio:${ratio};padding:4px 6px;width:auto;height:auto;box-sizing:${box};${css}"></svg>`);
+for (const v of ["clip hidden", "hidden clip", "visible hidden", "hidden visible", "clip visible", "auto clip", "clip scroll"]) {
+  r.innerHTML = `<div style="width:50px;height:50px;overflow:${v}"><div style="width:90px;height:90px"></div></div>`; const d = r.firstChild; d.scrollTo(9, 9);
+  print(v, "=>", getComputedStyle(d).overflow, d.scrollLeft, d.scrollTop, d.scrollWidth, d.scrollHeight, d.clientWidth, d.clientHeight);
+}
+</script>

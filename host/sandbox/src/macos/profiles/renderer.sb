@@ -1,0 +1,53 @@
+; What the renderer's role leaves out beyond common.sb. Its program is Rust alone: it makes no code, opens nothing, and speaks over
+; the channel it holds from its start.
+;
+; What the default does not deny, by name, and only where this system knows the name.
+(when (defined? 'darwin-notification-post) (deny darwin-notification-post))
+(when (defined? 'dynamic-code-generation) (deny dynamic-code-generation))
+(when (defined? 'file-link) (deny file-link))
+(when (defined? 'file-map-executable) (deny file-map-executable))
+(when (defined? 'file-test-existence) (deny file-test-existence))
+(when (defined? 'fs-snapshot-mount) (deny fs-snapshot-mount))
+(when (defined? 'iokit-open-service) (deny iokit-open-service))
+(when (defined? 'mach-bootstrap) (deny mach-bootstrap))
+(when (defined? 'mach-cross-domain-lookup) (deny mach-cross-domain-lookup))
+(when (defined? 'mach-derive-port) (deny mach-derive-port))
+(when (defined? 'mach-task-exception-port-set) (deny mach-task-exception-port-set))
+(when (defined? 'mach-task-special-port-get) (deny mach-task-special-port-get))
+(when (defined? 'mach-task-special-port-set) (deny mach-task-special-port-set))
+(when (defined? 'process-exec-update-label) (deny process-exec-update-label))
+(when (defined? 'process-info-codesignature) (deny process-info-codesignature))
+(when (defined? 'socket-ioctl) (deny socket-ioctl))
+(when (defined? 'socket-option-get) (deny socket-option-get))
+(when (defined? 'socket-option-set) (deny socket-option-set))
+(when (defined? 'system-fcntl) (deny system-fcntl))
+; The sandbox answers what it holds a process to (seatbelt.rs) by a policy's own system call.
+(when (defined? 'system-mac-syscall)
+  (deny system-mac-syscall)
+  (allow system-mac-syscall (mac-policy-name "Sandbox")))
+(when (defined? 'system-memorystatus-control) (deny system-memorystatus-control))
+(when (defined? 'system-necp-client-action) (deny system-necp-client-action))
+(when (defined? 'system-privilege) (deny system-privilege))
+
+; The system calls that the program and its libraries make behind the lockdown, as the Linux policy lists them; any other
+; answers EPERM. Reading and writing the channel, memory, threads and their locks, the clock, randomness, signals to itself,
+; the wait for its spawner's end, and the end.
+;
+; Named residual. Not covered: Mach traps (syscall-mach) and the kernel's Mach routines (syscall-mig), of which WebKit's profile
+; lists the ones it needs. Next diff builds: the same for this role, by what a run with each denied stops at. Absence shows as: both
+; names among those that the hostile engine's sweep finds allowed.
+(disable-syscall-inference)
+(deny syscall-unix)
+(allow syscall-unix (syscall-number
+  SYS_read SYS_read_nocancel SYS_write SYS_write_nocancel SYS_writev SYS_close SYS_close_nocancel
+  SYS_recvfrom SYS_recvfrom_nocancel SYS_sendto SYS_sendto_nocancel
+  SYS_fcntl SYS_fcntl_nocancel SYS_fstat64
+  SYS_mmap SYS_munmap SYS_mprotect SYS_madvise
+  SYS_bsdthread_create SYS_bsdthread_ctl SYS_bsdthread_terminate SYS_thread_selfid SYS_sigaltstack
+  SYS___disable_threadsignal SYS___semwait_signal SYS___semwait_signal_nocancel
+  SYS_ulock_wait SYS_ulock_wait2 SYS_ulock_wake
+  SYS_psynch_cvbroad SYS_psynch_cvclrprepost SYS_psynch_cvsignal SYS_psynch_cvwait
+  SYS_psynch_mutexdrop SYS_psynch_mutexwait SYS_psynch_rw_rdlock SYS_psynch_rw_unlock SYS_psynch_rw_wrlock
+  SYS_gettimeofday SYS_getentropy SYS_sysctl SYS_sysctlbyname SYS_getpid SYS_issetugid SYS_getrlimit
+  SYS___pthread_kill SYS___pthread_sigmask SYS_sigaction SYS_sigprocmask SYS_sigreturn
+  SYS_kevent SYS___mac_syscall SYS_exit))

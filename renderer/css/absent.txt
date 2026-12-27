@@ -1,0 +1,97 @@
+# What the standards' editors' texts have in the syntax of properties and Chrome 159.0.8154.112 does not take: the parts of
+# https://github.com/w3c/webref (css, fetched 2026-12-24) of which none of the values asked was one. The tables in `src` leave
+# them out. A line is a property and those parts; then come the properties that this Chrome does not have at all.
+
+align-items	anchor-origin
+align-self	anchor-origin
+animation-delay	<'animation-delay-end'>
+appearance	base
+background-position-x	x-start  x-end
+background-position-y	y-start  y-end
+baseline-shift	top  center  bottom
+border-block-end-color	<image-1D>
+border-block-start-color	<image-1D>
+border-bottom-color	<image-1D>
+border-inline-end-color	<image-1D>
+border-inline-start-color	<image-1D>
+border-left-color	<image-1D>
+border-right-color	<image-1D>
+border-top-color	<image-1D>
+break-after	always  all  avoid-region  region
+break-before	always  all  avoid-region  region
+break-inside	avoid-region
+clear	block-start  block-end  top  bottom  both-inline  both-block
+color-interpolation	<color-interpolation-method>
+column-fill	balance-all
+column-rule-color	<auto-line-color-list>
+column-span	<integer [1,∞]>  auto
+content	<element()>
+counter-reset	<reversed-counter-name>
+d	<string>
+display	grid-lanes  inline-grid-lanes
+float	block-start  block-end  snap-block  <snap-block()>  snap-inline  <snap-inline()>  top  bottom  footnote
+font-style	left  right
+font-synthesis-style	oblique-only
+image-orientation	<angle>  flip
+image-rendering	smooth  high-quality
+justify-items	anchor-origin
+justify-self	anchor-origin
+max-height	<anchor-size()>
+min-height	<anchor-size()>
+outline-color	auto
+outline-offset	inset
+position	spatial-absolute  <running()>
+position-anchor	match-parent
+position-area	front  back  span-front  span-back  origin
+reading-flow	grid-lanes-flow  grid-lanes-track  grid-lanes-order
+ruby-position	alternate  inter-character
+speak	auto  never  always
+stroke-linejoin	crop  arcs  fallback
+text-align	<string>  match-parent  justify-all
+text-align-last	match-parent
+text-autospace	auto
+text-combine-upright	digits  <integer [2,4]>
+text-justify	ruby  no-compress
+text-overflow	fade  <fade()>
+text-spacing-trim	auto
+text-transform	full-width  full-size-kana
+text-wrap-style	avoid-short-last-line
+timeline-scope	all
+user-select	contain
+vector-effect	non-scaling-size  non-rotation  fixed-position
+vertical-align	first  last
+visibility	force-hidden
+white-space-collapse	discard  preserve-spaces
+word-break	keep-hangul  manual
+
+animation-delay-end animation-delay-start animation-range-center background-position-block background-position-inline
+background-repeat-block background-repeat-inline background-repeat-x background-repeat-y block-ellipsis block-step
+block-step-align block-step-insert block-step-round block-step-size bookmark-label bookmark-level bookmark-state
+border-block-clip border-block-end-clip border-block-end-radius border-block-start-clip border-block-start-radius
+border-bottom-clip border-bottom-radius border-boundary border-clip border-inline-clip border-inline-end-clip
+border-inline-end-radius border-inline-start-clip border-inline-start-radius border-left-clip border-left-radius
+border-limit border-right-clip border-right-radius border-top-clip border-top-radius box-shadow-blur box-shadow-color
+box-shadow-offset box-shadow-position box-shadow-spread box-snap caret color-adjust continue copy-into corner
+corner-block-end corner-block-start corner-bottom corner-bottom-left corner-bottom-right corner-end-end corner-end-start
+corner-inline-end corner-inline-start corner-left corner-right corner-start-end corner-start-start corner-top
+corner-top-left corner-top-right cue cue-after cue-before display-visibility environment environment-intensity
+environment-map environment-rotate event-trigger event-trigger-name event-trigger-source fill-break fill-color fill-image
+fill-origin fill-position fill-repeat fill-size fit-tolerance float-defer float-offset float-reference flow-from flow-into
+font-synthesis-position font-width footnote-display footnote-policy front-limit glyph-orientation-vertical
+hanging-punctuation hyphenate-limit-last hyphenate-limit-lines hyphenate-limit-zone image-animation image-resolution
+initial-letter-align initial-letter-wrap inline-sizing input-security inset-back inset-bottom inset-front inset-left
+inset-right inset-top line-clamp line-fit-edge line-grid line-height-step line-padding line-snap link-parameters
+margin-break marker-side mask-border mask-border-mode mask-border-outset mask-border-repeat mask-border-slice
+mask-border-source mask-border-width max-lines max-size min-intrinsic-sizing min-size nav-down nav-left nav-right nav-up
+overflow-clip-margin-block overflow-clip-margin-block-end overflow-clip-margin-block-start overflow-clip-margin-bottom
+overflow-clip-margin-inline overflow-clip-margin-inline-end overflow-clip-margin-inline-start overflow-clip-margin-left
+overflow-clip-margin-right overflow-clip-margin-top overscroll-container-type path-length pause pause-after pause-before
+pointer-timeline pointer-timeline-axis pointer-timeline-name portal-action portal-stage portal-transform position-context
+region-fragment rest rest-after rest-before ruby-merge shape-inside shape-padding slider-orientation spatial
+spatial-navigation-action spatial-navigation-contain spatial-navigation-function speak-as string-set stroke-align
+stroke-alignment stroke-break stroke-color stroke-dash-corner stroke-dash-justify stroke-dashadjust stroke-dashcorner
+stroke-image stroke-origin stroke-position stroke-repeat stroke-size text-align-all text-autospace-size text-decoration-skip
+text-decoration-skip-box text-decoration-skip-self text-decoration-skip-spaces text-emphasis-skip text-group-align
+text-spacing timeline-trigger-range voice-balance voice-duration voice-family voice-pitch voice-range voice-rate
+voice-stress voice-volume white-space-trim word-space-transform wrap-after wrap-before wrap-flow wrap-inside wrap-through
+z-align-items z-align-self

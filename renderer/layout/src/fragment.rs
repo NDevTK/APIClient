@@ -1,0 +1,280 @@
+//! What layout gives: where the parts of a box are, each from the corner of the box's own border. It is written once, and boxes that are
+//! alike in one space have one (docs/renderer-design.md §15).
+
+use crate::floats::Float;
+use crate::grid::Drawn;
+use crate::place::Area;
+use crate::store::BoxId;
+use crate::style::{BoxStyle, Holds, Position, Sides, TextStyle};
+use crate::unit::LayoutUnit;
+use std::sync::Arc;
+
+/// From the left, and from above.
+pub type Point = [LayoutUnit; 2];
+
+/// CSS 2 §8.3.1 Collapsing margins: the greatest of adjoining margins, and the least of the negative ones.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Strut {
+    most: LayoutUnit,
+    least: LayoutUnit,
+}
+
+impl Strut {
+    pub fn of(margin: LayoutUnit) -> Strut {
+        Strut {
+            most: margin.or_zero(),
+            least: margin.min(LayoutUnit::ZERO),
+        }
+    }
+
+    pub fn with(self, other: Strut) -> Strut {
+        Strut {
+            most: self.most.max(other.most),
+            least: self.least.min(other.least),
+        }
+    }
+
+    pub fn sum(self) -> LayoutUnit {
+        self.most + self.least
+    }
+}
+
+/// The number of a fragment in the `Layouter` that made it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FragmentId(pub(crate) u32);
+
+#[derive(Debug)]
+pub struct Fragment {
+    /// Width and height of the border box.
+    pub size: Point,
+    pub parts: Parts,
+    /// The width of the scroll bar at its right, and the height of that at its lower edge.
+    pub bars: Point,
+    /// How far right and down from its corner what is in it goes, where that is further than its own border.
+    pub reach: Point,
+    /// The same for itself, where it is a box that scrolls or cuts off what is in it: nothing of that reaches out of it.
+    pub inside: Point,
+    pub padding: Sides<LayoutUnit>,
+    /// Where the margins of what is in its flow end.
+    pub ends: Point,
+    /// Its height, or that of something in it, is a share of the height of the space around: another height, another fragment.
+    pub asks_height: bool,
+    /// The height of something in it is a share of its own.
+    pub is_asked: bool,
+    /// The margins that stand before it and behind it, its own with those of its children that collapse with them.
+    pub before: Strut,
+    pub behind: Strut,
+    /// CSS 2 §8.3.1: all its margins collapse with each other, since nothing is between them.
+    pub is_through: bool,
+    /// How far below its upper edge its first and its last baseline are.
+    pub baselines: [Option<LayoutUnit>; 2],
+    /// The boxes in it that are out of the flow and that something around it holds.
+    pub loose: Vec<Loose>,
+    /// It shows something of its own: CSS 2 §9.5 has no float overlap it.
+    pub is_replaced: bool,
+    /// Those that it holds, or that an inline box in its lines does.
+    pub away: Vec<Away>,
+    /// The floats in it that what stands behind it is beside as well, of a box that begins no formatting context of its own.
+    pub floats: Vec<Float>,
+    /// Of a table: the part without its captions, which its borders are around. css-tables-3 §5.3.1.
+    pub frame: Option<Area>,
+    /// Of a table whose borders are collapsed: from where to where its columns go and its rows, from its corner.
+    pub slots: Option<Arc<[Vec<[LayoutUnit; 2]>; 2]>>,
+    /// Of a part of a table with cells: where those are that begin in it, which its background is seen in. §5.3.2.
+    pub seen: Vec<Area>,
+    /// The tracks of a grid container.
+    pub drawn: Option<Arc<Drawn>>,
+}
+
+impl Fragment {
+    /// One that has nothing of its own but its size and what stands in it.
+    pub(crate) fn of_kids(size: Point, kids: Vec<(Point, Option<FragmentId>)>) -> Fragment {
+        let zero = [LayoutUnit::ZERO; 2];
+        Fragment {
+            size,
+            parts: Parts::Blocks(kids),
+            bars: zero,
+            reach: zero,
+            inside: zero,
+            padding: [LayoutUnit::ZERO; 4],
+            ends: size,
+            asks_height: false,
+            is_asked: false,
+            before: Strut::default(),
+            behind: Strut::default(),
+            is_through: false,
+            baselines: [None; 2],
+            is_replaced: false,
+            loose: Vec::new(),
+            away: Vec::new(),
+            floats: Vec::new(),
+            frame: None,
+            slots: None,
+            seen: Vec::new(),
+            drawn: None,
+        }
+    }
+
+    /// The boxes in it, none where it has lines.
+    pub(crate) fn kids(&self) -> &[(Point, Option<FragmentId>)] {
+        match &self.parts {
+            Parts::Blocks(kids) => kids,
+            Parts::Lines(_) => &[],
+        }
+    }
+}
+
+/// An edge of a box, or its middle, as it stands in what is around it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Edge {
+    Start,
+    Center,
+    End,
+}
+
+/// css-position-3 §3.5.3 "static-position rectangle": where a box that is out of the flow would stand, and which of its edges is there.
+#[derive(Clone, Copy, Debug)]
+pub struct Stand {
+    pub at: Point,
+    pub size: Point,
+    pub ends: [Edge; 2],
+}
+
+/// The way from a box down to one in it: the number among the children or the items of each that is on it. A longer one shares its end.
+#[derive(Clone, Default, Debug)]
+pub struct Way(Option<Arc<(u32, Way)>>);
+
+impl Way {
+    /// The same from the box around, which has the beginning of this as its child of a number.
+    pub(crate) fn behind(&self, step: u32) -> Way {
+        Way(Some(Arc::new((step, self.clone()))))
+    }
+
+    pub fn steps(&self) -> impl Iterator<Item = u32> + '_ {
+        let mut next = &self.0;
+        std::iter::from_fn(move || {
+            let (step, rest) = &**next.as_ref()?;
+            next = &rest.0;
+            Some(*step)
+        })
+    }
+}
+
+impl Drop for Way {
+    /// One step after the other, since the page decides how many there are.
+    fn drop(&mut self) {
+        let mut next = self.0.take();
+        while let Some(step) = next {
+            next = Arc::into_inner(step).and_then(|(_, mut rest)| rest.0.take());
+        }
+    }
+}
+
+/// A box that is out of the flow and waits for its containing block.
+#[derive(Clone, Debug)]
+pub struct Loose {
+    /// From the box of the fragment.
+    pub way: Way,
+    pub id: BoxId,
+    pub is_fixed: bool,
+    pub stand: Stand,
+}
+
+impl Loose {
+    /// For a child of a number that would begin at a place, in a text that begins at its left or its right.
+    pub(crate) fn new(
+        step: u32,
+        id: BoxId,
+        style: &BoxStyle,
+        text: &TextStyle,
+        at: Point,
+    ) -> Loose {
+        let across = if text.is_rtl { Edge::End } else { Edge::Start };
+        Loose {
+            way: Way::default().behind(step),
+            id,
+            is_fixed: style.position == Position::Fixed,
+            stand: Stand {
+                at,
+                size: [LayoutUnit::ZERO; 2],
+                ends: [across, Edge::Start],
+            },
+        }
+    }
+
+    /// The same for the box around the one of the fragment, whose child of a number that is and stands at a place.
+    pub(crate) fn within(&self, step: u32, at: Point) -> Loose {
+        Loose {
+            way: self.way.behind(step),
+            ..self.moved(at)
+        }
+    }
+
+    pub(crate) fn moved(&self, by: Point) -> Loose {
+        let at = [0, 1].map(|axis: usize| self.stand.at[axis] + by[axis]);
+        Loose {
+            stand: Stand { at, ..self.stand },
+            ..self.clone()
+        }
+    }
+}
+
+impl Holds {
+    pub(crate) fn takes(self, loose: &Loose) -> bool {
+        match self {
+            Holds::None => false,
+            Holds::Absolute => !loose.is_fixed,
+            Holds::All => true,
+        }
+    }
+}
+
+/// A box that is out of the flow, in the one that holds it.
+#[derive(Clone, Debug)]
+pub struct Away {
+    /// As that of `Loose`.
+    pub way: Way,
+    pub id: BoxId,
+    pub is_fixed: bool,
+    pub at: Point,
+    /// Its containing block: the corner and the size.
+    pub around: [Point; 2],
+    pub fragment: FragmentId,
+}
+
+#[derive(Debug)]
+pub enum Parts {
+    /// Each with its place. One that is out of the flow has none here: see `Fragment::away`.
+    Blocks(Vec<(Point, Option<FragmentId>)>),
+    Lines(Vec<Line>),
+}
+
+#[derive(Debug)]
+pub struct Line {
+    pub top: LayoutUnit,
+    pub height: LayoutUnit,
+    /// From the box's upper edge.
+    pub baseline: LayoutUnit,
+    pub pieces: Vec<Piece>,
+}
+
+/// What a line has of an item.
+#[derive(Debug)]
+pub struct Piece {
+    /// The item's number.
+    pub item: u32,
+    pub at: Point,
+    pub size: Point,
+    pub shows: Shows,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shows {
+    /// Units of the text from the one to before the other.
+    Text(u32, u32),
+    /// A part of an inline box.
+    Inline,
+    Box(FragmentId),
+    /// One that is out of the flow would stand here.
+    Away,
+}

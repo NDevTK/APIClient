@@ -1,0 +1,111 @@
+# Google Chrome for Testing 159.0.8154.112
+Animation function 0 cancel,commitStyles,constructor,currentTime,effect,finish,finished,id,oncancel,onfinish,onremove,overallProgress,pause,pending,persist,play,playState,playbackRate,ready,replaceState,reverse,startTime,timeline,updatePlaybackRate
+KeyframeEffect function 1 composite,constructor,getKeyframes,pseudoElement,setKeyframes,target
+AnimationEffect function 0 constructor,getComputedTiming,getTiming,updateTiming
+AnimationTimeline function 0 constructor,currentTime,duration
+DocumentTimeline function 0 constructor
+CSSAnimation function 0 animationName,constructor
+CSSTransition function 0 constructor,transitionProperty
+AnimationEvent function 1 animation,animationName,constructor,elapsedTime,pseudoElement
+TransitionEvent function 1 animation,constructor,elapsedTime,propertyName,pseudoElement
+AnimationPlaybackEvent function 1 constructor,currentTime,timelineTime
+function 1 0 function function 
+-- keyframes
+[{"offset":null,"easing":"linear","composite":"auto","left":"0px","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","left":"9px","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","left":"5px","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","left":"1px","opacity":"0","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","opacity":"1","computedOffset":0.5},{"offset":null,"easing":"linear","composite":"auto","left":"2px","opacity":"0.5","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":0.2,"easing":"ease-in","composite":"add","opacity":"0","computedOffset":0.2},{"offset":0.8,"easing":"steps(2)","composite":"replace","opacity":"1","computedOffset":0.8}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"ease","composite":"auto","opacity":"0","computedOffset":0},{"offset":null,"easing":"ease","composite":"auto","opacity":"1","computedOffset":0.5},{"offset":null,"easing":"ease","composite":"auto","opacity":"0","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":0.5,"easing":"linear","composite":"auto","opacity":"0","computedOffset":0.5},{"offset":null,"easing":"linear","composite":"auto","opacity":"1","computedOffset":0.75},{"offset":null,"easing":"linear","composite":"auto","opacity":"0","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","left":"0px","computedOffset":0},{"offset":0.3,"easing":"linear","composite":"auto","left":"10px","computedOffset":0.3},{"offset":null,"easing":"linear","composite":"auto","opacity":"1","computedOffset":0.6499999999999999},{"offset":null,"easing":"cubic-bezier(0.1, 0.2, 0.3, 0.4)","composite":"auto","left":"1em","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","backgroundColor":"red","margin":"1px 2px","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","backgroundColor":"rgba(0, 0, 0, 0.5)","marginTop":"3px","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","cssFloat":"left","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","width":"calc(3px)","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","--x":"1","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","--x":"a b","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","transform":"translateX(10px)","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","transform":"none","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","left":"0px","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","left":"1px","computedOffset":1}] {"delay":0,"direction":"normal","duration":100,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","left":"0px","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","left":"1px","computedOffset":1}] {"delay":0,"direction":"normal","duration":50,"easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","left":"0px","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","left":"1px","computedOffset":1}] {"delay":0,"direction":"normal","duration":"auto","easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","left":"0px","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","left":"1px","computedOffset":1}] {"delay":0,"direction":"normal","duration":"auto","easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[{"offset":null,"easing":"linear","composite":"auto","left":"0px","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","left":"1px","computedOffset":1}] {"delay":-5,"direction":"alternate","duration":10,"easing":"ease-in-out","endDelay":3,"fill":"both","iterationStart":0.5,"iterations":null}
+[{"offset":null,"easing":"linear","composite":"auto","left":"0px","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","left":"1px","computedOffset":1}] {"delay":0,"direction":"normal","duration":"auto","easing":"linear","endDelay":0,"fill":"auto","iterationStart":0,"iterations":1}
+[[{"offset":0.5},{"offset":0.2}],null] TypeError Failed to execute 'animate' on 'Element': Offsets must be monotonically non-decreasing.
+[[{"offset":2}],null] TypeError Failed to execute 'animate' on 'Element': Offsets must be null or in the range [0,1].
+[[{"offset":-1}],null] TypeError Failed to execute 'animate' on 'Element': Offsets must be null or in the range [0,1].
+[[{"easing":"bad"}],null] TypeError Failed to execute 'animate' on 'Element': 'bad' is not a valid value for easing
+[{"easing":"","left":["1px","2px"]},null] TypeError Failed to execute 'animate' on 'Element': Easing may not be the empty string
+[5,null] TypeError Failed to execute 'animate' on 'Element': parameter 1 is not of type 'object'.
+["x",null] TypeError Failed to execute 'animate' on 'Element': parameter 1 is not of type 'object'.
+[[5],null] TypeError Failed to execute 'animate' on 'Element': Keyframes must be objects, or null or undefined
+[{"left":"1px"},{"duration":-1}] TypeError Failed to execute 'animate' on 'Element': duration must be non-negative or auto
+[{"left":"1px"},{"duration":"x"}] TypeError Failed to execute 'animate' on 'Element': duration must be non-negative or auto
+[{"left":"1px"},{"iterations":-1}] TypeError Failed to execute 'animate' on 'Element': iterationCount must be non-negative
+[{"left":"1px"},{"iterations":null}] TypeError Failed to execute 'animate' on 'Element': iterationCount must be non-negative
+[{"left":"1px"},{"iterationStart":-1}] TypeError Failed to execute 'animate' on 'Element': iterationStart must be non-negative
+[{"left":"1px"},{"easing":"bad"}] TypeError Failed to execute 'animate' on 'Element': 'bad' is not a valid value for easing
+[{"left":"1px"},{"fill":"x"}] TypeError Failed to execute 'animate' on 'Element': Failed to read the 'fill' property from 'EffectTiming': The provided value 'x' is not a valid enum value of type FillMode.
+[[{"composite":"x"}],null] TypeError Failed to execute 'animate' on 'Element': Failed to read the 'composite' property from 'BaseKeyframe': The provided value 'x' is not a valid enum value of type CompositeOperationOrAuto.
+[{"left":"1px"},{"duration":null}] TypeError Failed to execute 'animate' on 'Element': duration must be non-negative or auto
+[{"left":"1px"},{"delay":null}] TypeError Failed to execute 'animate' on 'Element': Failed to read the 'delay' property from 'EffectTiming': The provided double value is non-finite.
+-- plays
+running true  0 1 one true  replace true active 0
+running false number t 1 true true
+  p finished
+finished false number 200 1 0px 0
+  p finish AnimationPlaybackEvent 200 number false false true
+-- controls
+paused true  0 1
+paused false  0 1 0px
+paused false  300 1 30px 0.3
+0px paused
+paused false  1500 1 100px
+paused false  1500 -2 100px
+running true 
+true running
+true paused,false,
+finished false  1000 1 100px
+  c finished
+running true 1 1000
+  c finish AnimationPlaybackEvent 1000 number false false true
+10px
+-1 true
+idle false   3 0px 0
+  c cancel AnimationPlaybackEvent  number false false true
+running true  0 3
+  c cancel AnimationPlaybackEvent  number false false true
+-- start
+false true 25px
+paused false  250 1
+paused false  10 1
+time TypeError Failed to set the 'currentTime' property on 'Animation': currentTime may not be changed from resolved to unresolved
+endless InvalidStateError Failed to execute 'finish' on 'Animation': Cannot finish Animation with an infinite target effect end.
+zero InvalidStateError Failed to execute 'finish' on 'Animation': Cannot finish Animation with a playbackRate of 0.
+back InvalidStateError Failed to execute 'reverse' on 'Animation': Cannot play reversed Animation with infinite target effect end.
+-- effects
+idle false   1 true true 0
+paused false  50 1 20px 0.5 1
+30px {"delay":0,"direction":"reverse","duration":200,"easing":"linear","endDelay":0,"fill":"forwards","iterationStart":0,"iterations":2,"activeDuration":400,"currentIteration":0,"endTime":400,"localTime":50,"progress":0.75}
+60px 1
+0px 60px 0.5 1
+true [{"offset":null,"easing":"linear","composite":"auto","left":"0px","computedOffset":0},{"offset":null,"easing":"linear","composite":"auto","left":"80px","computedOffset":1}] true
+0px paused 50
+60px
+idle   ::before
+true
+-- stack
+0.3 2
+0.3
+1
+0.5
+0.25
+0.05
+opacity: 0.05;
+60 60 60px 0px
+-- events
+TransitionEvent t a  2 ::before   true
+AnimationEvent t  k 0    false
+AnimationPlaybackEvent t     3  false
+80
+heard 80

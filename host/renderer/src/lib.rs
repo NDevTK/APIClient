@@ -1,0 +1,189 @@
+//! The zone's side of a renderer process (docs/renderer-design.md §12). Nothing here waits for a renderer: what it says comes through
+//! the zone's pump like every other peer's bytes, and a renderer that says what it must not is ended.
+#![forbid(unsafe_code)]
+
+mod conversation;
+mod requests;
+
+pub use conversation::{Broken, Conversation, Heard};
+pub use requests::{Answer, Asked, Reply};
+
+use apiclient_messages::fonts::File;
+use apiclient_messages::picture::MEMORY;
+use apiclient_messages::records::Long;
+use apiclient_messages::visit::Opens;
+use apiclient_messages::{Bytes, Document, Paths, ToHost, ToRenderer, frame};
+use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
+use apiclient_sandbox::region::Region;
+use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
+use std::ffi::OsStr;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// What came of a renderer's event.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Event {
+    /// Each names a document that this renderer was given and that was not at rest, but for a gap and a frame.
+    Said(ToHost),
+    /// A page asks for something: [`Renderer::answer`] is owed.
+    Asked(Box<Asked>),
+    Long(Document, Box<Long>),
+    /// It said what it must not. It is being ended, and nothing more that it says is read.
+    Broke(Broken),
+    Ended(Exit),
+}
+
+pub struct Renderer {
+    peer: Peer,
+    conversation: Conversation,
+    is_broken: bool,
+    /// The greatest number that a document has here.
+    last: u32,
+    paths: Paths,
+    memory: Option<Arc<Region>>,
+}
+
+impl Renderer {
+    /// Starts `program`, which is the renderer, with these arguments behind its name, for these paths of its documents. The one for the
+    /// visit has what the person waits for, and memory to draw in.
+    pub fn start(
+        pump: &Pump,
+        program: &Path,
+        args: &[&OsStr],
+        paths: Paths,
+    ) -> Result<Renderer, Refused> {
+        let (priority, memory) = match paths {
+            Paths::Visit => (Priority::UserBlocking, Some(Region::new(MEMORY))),
+            Paths::All => (Priority::BestEffort, None),
+        };
+        let (ours, theirs) = channel();
+        let args: Vec<_> = [program.as_os_str()]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        let child = Sandboxed::spawn(Spec {
+            role: Role::Renderer,
+            program,
+            args: &args,
+            env: &[],
+            read: &[],
+            channel: theirs,
+            region: memory.as_ref(),
+            priority,
+        })?;
+        Ok(Renderer {
+            peer: pump.add(child, ours),
+            conversation: Conversation::default(),
+            is_broken: false,
+            last: 0,
+            paths,
+            memory: memory.map(Arc::new),
+        })
+    }
+
+    /// Where it draws its pages. What a frame names there stays until a later one is said to be shown, or the renderer spoils its own.
+    pub fn memory(&self) -> &Arc<Region> {
+        let memory = self.memory.as_ref();
+        memory.expect("the renderer of a visit draws")
+    }
+
+    /// The peer's id, by which the pump names it in what it reports.
+    pub fn id(&self) -> u64 {
+        self.peer.id()
+    }
+
+    pub fn say(&mut self, message: &ToRenderer) {
+        self.conversation.say(message);
+        self.peer.send(frame(message));
+    }
+
+    /// Gives it a document whole, with what that finds, to run for as much work.
+    pub fn open(&mut self, document: Document, work: u32, opens: &Opens, body: &[u8]) {
+        self.last = self.last.max(document.0);
+        self.say(&ToRenderer::Commit {
+            document,
+            paths: self.paths.clone(),
+            work,
+        });
+        self.pieces(&opens.bytes(), |bytes, last| ToRenderer::Opens {
+            document,
+            bytes,
+            last,
+        });
+        self.pieces(body, |bytes, last| ToRenderer::Body {
+            document,
+            bytes,
+            last,
+        });
+    }
+
+    /// Gives the bytes of a font file that it asked for, none of one that is there no more.
+    pub fn font(&mut self, file: File, bytes: &[u8]) {
+        self.pieces(bytes, |bytes, last| ToRenderer::FontBytes {
+            file,
+            bytes,
+            last,
+        });
+    }
+
+    /// Says bytes in as many messages as they take, one where there are none.
+    fn pieces(
+        &mut self,
+        bytes: &[u8],
+        message: impl Fn(Bytes<{ ToRenderer::BODY }>, bool) -> ToRenderer,
+    ) {
+        let mut pieces = bytes.chunks(ToRenderer::BODY).peekable();
+        loop {
+            let bytes = Bytes::new(pieces.next().unwrap_or_default());
+            let last = pieces.peek().is_none();
+            self.say(&message(bytes.expect("a chunk is no longer"), last));
+            if last {
+                return;
+            }
+        }
+    }
+
+    /// Answers a request of this renderer, which took so many milliseconds. The number of the document, where the answer is one of a frame.
+    pub fn answer(&mut self, asked: &Asked, answer: Answer, took: u32) -> Option<Document> {
+        let request = asked.request;
+        let is_one = asked.frame.is_some() && matches!(answer, Answer::Reply(_));
+        let document = is_one.then(|| Document(self.last + 1));
+        if let Some(document) = document {
+            self.last = document.0;
+            self.say(&ToRenderer::FrameIs { request, document });
+        }
+        for message in requests::messages(request, answer, took) {
+            self.say(&message);
+        }
+        document
+    }
+
+    /// What this event of its peer says.
+    pub fn hear(&mut self, event: PeerEvent) -> Vec<Event> {
+        let heard = match event {
+            PeerEvent::Ended(exit) => return vec![Event::Ended(exit)],
+            _ if self.is_broken => return Vec::new(),
+            PeerEvent::Bytes(bytes) => self.conversation.hear(&bytes),
+            PeerEvent::Closed => (Vec::new(), self.conversation.closed()),
+        };
+        let (said, broken) = heard;
+        let said = said.into_iter().map(|heard| match heard {
+            Heard::Said(message) => Event::Said(*message),
+            Heard::Asked(asked) => Event::Asked(asked),
+            Heard::Long(document, long) => Event::Long(document, long),
+        });
+        let mut events: Vec<_> = said.collect();
+        if let Err(broken) = broken {
+            self.is_broken = true;
+            self.peer.end(Duration::ZERO);
+            events.push(Event::Broke(broken));
+        }
+        events
+    }
+
+    /// Lets it end by itself, for as long as the zone lets any process.
+    pub fn end(&self) {
+        self.peer.end(END_GRACE);
+    }
+}

@@ -1,0 +1,66 @@
+length 0 false true false
+name Segmenter false true false
+prototype [object Intl.Segmenter] false false false
+supportedLocalesOf supportedLocalesOf1 false true true
+constructor Segmenter0 false true true
+resolvedOptions resolvedOptions0 false true true
+segment segment1 false true true
+Symbol(Symbol.toStringTag) Intl.Segmenter false true false
+containing containing1 false true true
+Symbol(Symbol.iterator) [Symbol.iterator]0 false true true
+next next0 false true true
+Symbol(Symbol.toStringTag) Segmenter String Iterator false true false
+true true [object Object] [object Segmenter String Iterator] [object Intl.Segmenter] 0
+{"value":{"segment":"Hi","index":0,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true},"done":false}
+[{"segment":" ","index":2,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false},{"segment":"there","index":3,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true},{"segment":",","index":8,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false},{"segment":" ","index":9,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false},{"segment":"3.14","index":10,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true},{"segment":" ","index":14,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false},{"segment":"é","index":15,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true},{"segment":"👨‍👩","index":17,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false},{"segment":"!","index":22,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false}]
+{"done":true} 10
+undefined {"segment":"Hi","index":0,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true}
+0 {"segment":"Hi","index":0,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true}
+1 {"segment":"Hi","index":0,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true}
+2 {"segment":" ","index":2,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false}
+3 {"segment":"there","index":3,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true}
+8 {"segment":",","index":8,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false}
+9.9 {"segment":" ","index":9,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false}
+14 {"segment":" ","index":14,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false}
+15 {"segment":"é","index":15,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true}
+17 {"segment":"👨‍👩","index":17,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false}
+18 {"segment":"👨‍👩","index":17,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false}
+21 {"segment":"👨‍👩","index":17,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false}
+22 {"segment":"!","index":22,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":false}
+23 undefined
+24 undefined
+-1 undefined
+NaN {"segment":"Hi","index":0,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true}
+3 {"segment":"there","index":3,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true}
+Infinity undefined
+null {"segment":"Hi","index":0,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true}
+{"segment":"Hi","index":0,"input":"Hi there, 3.14 é👨‍👩!","isWordLike":true}
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a BigInt value to a number
+{}
+[{"segment":"undefined","index":0,"input":"undefined","isWordLike":true}]
+[]
+undefined undefined
+TypeError: Cannot convert a Symbol value to a string
+[{"segment":"a","index":0,"input":"a b","isWordLike":true},{"segment":" ","index":1,"input":"a b","isWordLike":false},{"segment":"b","index":2,"input":"a b","isWordLike":true}]
+TypeError: Constructor Intl.Segmenter requires 'new'
+RangeError: Invalid language tag: en_US
+TypeError: invalid_argument
+TypeError: invalid_argument
+RangeError: Value line out of range for Intl.Segmenter options property granularity
+RangeError: Value x out of range for Intl.Segmenter options property localeMatcher
+{"locale":"en-US","granularity":"grapheme"}
+{"locale":"de-AT","granularity":"sentence"}
+["en","ja"]
+locales,localeMatcher,granularity
+TypeError: Method Intl.Segmenter.prototype.segment called on incompatible receiver #<Object>
+TypeError: Method Intl.Segmenter.prototype.resolvedOptions called on incompatible receiver 1
+TypeError: Method %Segments.prototype%.containing called on incompatible receiver [object Segmenter String Iterator]
+TypeError: Method %SegmentIsPrototype%[@@iterator] called on incompatible receiver #<Object>
+TypeError: Method %SegmentIterator.prototype%.next called on incompatible receiver #<Object>
+e\u301|x|\ud\ua|\ud83c\uddeb\ud83c\uddf7|\ud83c\udde9|\u915\u94d\u937|\ud83d
+Mr. |Smith went. |He (3.5 m) left! |"Why?" |ok; no
+Mr. |Smith; |no? \u37e |x
+a|.|b| |it's| |1,000.5| |_x_| |\ud55c\uad6d\uc5b4| |a|@|b|.|c
+601 2260 1500 0 1999
+Hi there

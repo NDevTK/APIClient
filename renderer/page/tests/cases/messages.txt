@@ -1,0 +1,40 @@
+# Google Chrome for Testing 159.0.8154.112
+[object MessageChannel] [object MessagePort] true true null
+undefined
+what cannot be copied throws DataCloneError Failed to execute 'postMessage' on 'MessagePort': function () {} could not be cloned.
+a port in the message throws DataCloneError Failed to execute 'postMessage' on 'MessagePort': A MessagePort could not be cloned because it was not transferred.
+a port that goes along throws DataCloneError Failed to execute 'postMessage' on 'MessagePort': Port at index 0 contains the source port.
+twice throws DataCloneError Failed to execute 'postMessage' on 'MessagePort': Message port at index 1 is a duplicate of an earlier port.
+no port throws DataCloneError Failed to execute 'postMessage' on 'MessagePort': Value at index 0 does not have a transferable type.
+no handler throws TypeError Failed to execute 'setTimeout' on 'Window': 1 argument required, but only 0 present.
+a job comes first
+onerror Uncaught Error: in a job
+port1 one MessageEvent true null 0 true true false
+a timer that was set later
+port1 [object Object] MessageEvent true null 0 true true false
+started
+quiet before the start
+quiet behind it
+carried true 1
+on the new port early
+on the new port late
+undefined
+no origin throws SyntaxError Failed to execute 'postMessage' on 'Window': Invalid target origin 'nothing' in a call to 'postMessage'.
+no message throws TypeError Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.
+window "text" true same true 0
+window {"b":2} true same true 0
+window [3] true same true 0
+window 4 true same true 0
+window 5 true same true 0
+window "with a port" true same true 1
+onerror Uncaught 1
+frame,number,second
+a text that is run
+onerror Uncaught Error: in a timer
+onerror Uncaught Error: by hand
+reports undefined
+timeout true TimeoutError signal timed out true
+interval a 2 1 true
+interval a 2 2 true
+interval a 2 3 true
+idle [object IdleDeadline] false true true

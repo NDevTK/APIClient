@@ -24,7 +24,6 @@ use crate::base::url_util::{canonicalize_host, is_hostname_non_unique};
 use crate::pki::ocsp::{OcspVerifyResponseStatus, OcspVerifyResult, check_ocsp_der};
 use crate::pki::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
 use crate::pki::signature_algorithm::{SignatureAlgorithm, parse_signature_algorithm};
-use crate::url::url_canon_ip::CanonHostInfo;
 
 /// VerifyFlags.
 pub type VerifyFlags = i32;
@@ -161,11 +160,11 @@ fn inspect_signature_algorithms_in_chain(verified_cert: &X509Certificate) -> boo
 /// private registry ends in one of `domains`, each of the form `.suffix`, with at least one label before it.
 fn check_name_constraints(dns_names: &[impl AsRef<[u8]>], domains: &[&str]) -> bool {
     for host in dns_names {
-        let mut host_info = CanonHostInfo::default();
-        let dns_name = canonicalize_host(host.as_ref(), &mut host_info);
-        if host_info.is_ip_address() {
+        let host = canonicalize_host(host.as_ref()).filter(|host| host.ip().is_none());
+        let Some(host) = host else {
             continue;
-        }
+        };
+        let dns_name = host.to_string().into_bytes();
         // A name outside every known registry is an internal server name, which the limit permits.
         if !host_has_registry_controlled_domain(
             &dns_name,

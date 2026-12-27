@@ -1,0 +1,60 @@
+# Google Chrome for Testing 159.0.8154.112
+[object TreeWalker] [object NodeIterator] true 4294967295 null true true true 4294967295 1
+P "1" B "2" #comment UL LI "4" LI I "5" "6" S U
+U S "6" "5" I LI "4" LI UL #comment "2" B "1" P DIV
+DIV P "1" | P DIV | S U |  | 
+DIV P "1" B "2" #comment UL LI "4" LI I "5" "6" S U
+U false U S "6" "5" I LI "4" LI UL #comment "2" B "1" P DIV true undefined
+"1" "2" "4" "5" "6" DIV P B UL LI LI I S U "1" "2" #comment "4" "5" "6"
+UL,2 | P "1" B "2" #comment "6" S U | S "6" #comment "2" B "1" P DIV | DIV P "1" B "2" #comment LI "4" LI I "5" "6" S U
+firstChild P #comment "6" S | "6" #comment P | DIV
+lastChild S  | "6" #comment P | DIV
+LI "6" #comment "6" #comment
+UL,3 | P "1" B "2" #comment LI "4" LI I "5" "6" S U | S "6" "5" I LI "4" LI #comment "2" B "1" P DIV | DIV P "1" B "2" #comment LI "4" LI I "5" "6" S U
+firstChild P #comment LI LI "6" S | "6" LI LI #comment P | DIV
+lastChild S  | "6" LI LI #comment P | DIV
+LI "6" LI I LI
+P,2 | #comment UL LI "4" LI I "5" "6" S U | S "6" "5" I LI "4" LI UL #comment DIV | DIV "1" B "2" #comment UL LI "4" LI I "5" "6" S U
+firstChild #comment UL "6" S | "6" UL #comment | DIV
+lastChild S  | "6" UL #comment | DIV
+LI null LI "4" LI
+P,3 | "1" B "2" #comment UL LI "4" LI I "5" "6" S U | S "6" "5" I LI "4" LI UL #comment "2" B "1" DIV | DIV "1" B "2" #comment UL LI "4" LI I "5" "6" S U
+firstChild "1" B #comment UL "6" S | "6" UL #comment B "1" | DIV
+lastChild S  | "6" UL #comment B "1" | DIV
+LI null LI "4" LI
+LI,3 | P "1" B "2" #comment UL "4" I "5" "6" S U | S "6" "5" I "4" UL #comment "2" B "1" P DIV | DIV P "1" B "2" #comment UL "4" I "5" "6" S U
+firstChild P #comment UL "6" S | "6" UL #comment P | DIV
+lastChild S  | "6" UL #comment P | DIV
+UL "6" UL "4" UL
+LI,2 | P "1" B "2" #comment UL "6" S U | S "6" UL #comment "2" B "1" P DIV | DIV P "1" B "2" #comment UL "4" I "5" "6" S U
+firstChild P #comment UL "6" S | "6" UL #comment P | DIV
+lastChild S  | "6" UL #comment P | DIV
+UL "6" UL "6" UL
+DIV,2 | P "1" B "2" #comment UL LI "4" LI I "5" "6" S U | S "6" "5" I LI "4" LI UL #comment "2" B "1" P | P "1" B "2" #comment UL LI "4" LI I "5" "6" S U
+firstChild P #comment UL "6" S | "6" UL #comment P | null
+lastChild S  | "6" UL #comment P | null
+LI null LI "4" LI
+DIV,3 | P "1" B "2" #comment UL LI "4" LI I "5" "6" S U | S "6" "5" I LI "4" LI UL #comment "2" B "1" P | P "1" B "2" #comment UL LI "4" LI I "5" "6" S U
+firstChild P #comment UL "6" S | "6" UL #comment P | null
+lastChild S  | "6" UL #comment P | null
+LI null LI "4" LI
+P B P,true,1,B,true,1 true
+no root throws TypeError Failed to execute 'createTreeWalker' on 'Document': 1 argument required, but only 0 present.
+null throws TypeError Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'.
+a filter that is none throws TypeError Failed to execute 'createNodeIterator' on 'Document': parameter 3 is not of type 'Object'.
+no function throws TypeError Failed to execute 'nextNode' on 'TreeWalker': Failed to execute 'acceptNode' on 'NodeFilter': The provided callback is not callable.
+one that throws throws RangeError mine
+one that walks throws InvalidStateError Failed to execute 'nextNode' on 'TreeWalker': Filter function can't be recursive
+and again throws InvalidStateError Failed to execute 'nextNode' on 'TreeWalker': Filter function can't be recursive
+no node throws TypeError Failed to set the 'currentNode' property on 'TreeWalker': Failed to convert value to 'Node'.
+null P
+"1" B "2" #comment UL LI "4" LI I "5" "6" S U
+null null
+function 4294967295 3 16
+"1" false B true
+P false B true
+DIV false #comment true #comment #comment
+U false U true
+"6" false "6" false
+UL false
+#comment false null

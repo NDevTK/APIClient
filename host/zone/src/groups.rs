@@ -5,9 +5,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::egress_url::origin_serialization;
 use apiclient_view::endpoint::{GroupKey, GroupParam, GroupRow, Operation, Part, RequestKind};
 use apiclient_view::identity::Identity;
-use apiclient_view::surface::{ApiRow, Provenance, RecordClass, Root};
+use apiclient_view::surface::{ApiRow, Provenance, RecordClass};
+use apiclient_view::unknown::Unknown;
 use url::Url;
 
 use crate::splits::{self, Splits};
@@ -85,31 +87,20 @@ fn relabel(label: &mut GroupKey, with: &GroupKey) {
     }
 }
 
-/// The first example of the path param the hole spelled `text` stands for.
-fn examples<'a>(a: &'a ApiRow, text: &str) -> impl Iterator<Item = &'a str> {
-    let name = text.trim_start_matches('{').trim_end_matches('}');
-    let of = a
-        .params
-        .iter()
-        .find(|p| p.location == "path" && p.name == name);
-    of.into_iter()
-        .flat_map(|p| p.examples.iter().map(|e| e.text.as_str()))
-}
-
 /// The origin `a`'s request goes to and the pieces of its path. An address that begins with an unknown is read with its
 /// example there; where it has none, or the example is no URL, that unknown stands for the origin.
 fn address(a: &ApiRow) -> (String, Vec<Piece>) {
-    let mut spans = a.address_spans.iter();
+    let mut spans = a.address.iter();
+    let first = a.address.first();
     let start = match &a.resolved {
         Some(r) => {
             spans.next();
-            Url::parse(r).ok()
+            Url::parse(r, None)
         }
         None => {
-            let base = Url::parse(&a.partition).ok();
-            let first = a.address_spans.first();
-            let example = first.and_then(|s| examples(a, &s.text).next());
-            let url = example.and_then(|e| Url::options().base_url(base.as_ref()).parse(e).ok());
+            let base = Url::parse(&a.partition, None);
+            let example = first.and_then(|of| of.text.as_deref());
+            let url = example.and_then(|e| Url::parse(e, base.as_ref()));
             if url.is_some() {
                 spans.next();
             }
@@ -117,21 +108,24 @@ fn address(a: &ApiRow) -> (String, Vec<Piece>) {
         }
     };
     let mut pieces = Vec::new();
-    let first = a.address_spans.first();
-    let unknown = first.filter(|s| s.root != Root::Literal);
-    let unknown = unknown.map_or(String::new(), |s| s.text.clone());
-    let origin = start.map_or(unknown, |u| {
-        let path = u.path();
-        pieces.push(Piece::Text(
-            path.strip_prefix('/').unwrap_or(path).to_owned(),
-        ));
-        u.origin().ascii_serialization()
-    });
-    pieces.extend(spans.map(|s| match s.root {
-        Root::Literal => Piece::Text(s.text.clone()),
-        _ => Piece::Hole {
-            text: s.text.clone(),
-            values: examples(a, &s.text).map(str::to_owned).collect(),
+    let origin = match start {
+        Some(u) => {
+            let path = u.path();
+            pieces.push(Piece::Text(
+                path.strip_prefix('/').unwrap_or(path).to_owned(),
+            ));
+            origin_serialization(&u)
+        }
+        None => {
+            let first = first.and_then(|of| of.unknown.as_ref());
+            first.map(Unknown::spelled).unwrap_or_default()
+        }
+    };
+    pieces.extend(spans.map(|of| match &of.unknown {
+        None => Piece::Text(of.spelled()),
+        Some(unknown) => Piece::Hole {
+            name: unknown.member().map(str::to_owned),
+            values: of.text.iter().cloned().collect(),
         },
     }));
     (origin, pieces)
@@ -144,7 +138,7 @@ pub fn key_of(a: &ApiRow, splits: &Splits) -> (GroupKey, Vec<Vec<String>>) {
     let (template, mut values) = template::of_pieces(&pieces, a.kind == RequestKind::Asset);
     let mut key = GroupKey {
         origin,
-        method: a.method.clone(),
+        method: a.method.spelled(),
         template,
         operation: None,
     };

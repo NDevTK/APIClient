@@ -1,0 +1,18 @@
+<!doctype html>
+<style>
+body { margin: 0; width: 600px; font: 10px/1.2 Ahem; }
+:is(input, textarea, select, button) { font: 10px/1 Ahem; }
+.high input { line-height: 30px; }
+</style>
+<div><input><input size="5"><input size="5" value="aaaaaaaaaaaa"><input size="1" placeholder="bbb"></div>
+<div><input style="width: 77px"><input style="height: 40px"><input style="padding: 5px 7px; border: 3px solid"><input style="box-sizing: border-box; width: 50px; height: 9px"></div>
+<div><input style="display: block"><input style="display: block; width: 100%"><input style="min-width: 300px"><input style="max-width: 30px"></div>
+<div class="high"><input><input style="height: 12px">a</div>
+<div>a<input type="password" value="aa"><input type="search"><input type="email"><input type="tel"><input type="url"><input type="number">b</div>
+<div><textarea></textarea><textarea rows="3" cols="4">aaaaaa bb</textarea><textarea style="width: 50px; height: 20px">aaaa aaaa aaaa</textarea><textarea style="overflow: hidden" cols="3"></textarea></div>
+<div><input type="checkbox"><input type="radio"><input type="submit"><input type="submit" value="aaa"><input type="button" value="aaa"><input type="button"><input type="reset"></div>
+<div>a<select><option>aa<option>aaaa</select><select></select>b</div>
+<div><input type="hidden"><input type="range"><input type="color"><progress></progress><meter></meter></div>
+<div><button>aa</button><button style="height: 40px; width: 50px">aa<br>b</button><button style="height: 40px"><div>aa</div></button><button style="display: block">a a</button><button></button></div>
+<div style="display: flex"><input><input style="flex: 1"><select><option>a</select></div>
+<div><input><input style="font: 16px Ahem"></div>

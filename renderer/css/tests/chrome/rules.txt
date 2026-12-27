@@ -1,0 +1,106 @@
+# Google Chrome for Testing 159.0.8154.112
+= .a{color:red}
+".a { color: red; }"
+= .a , .b>c{}
+".a, .b > c { }"
+= .a{color:red;margin:1px 2px;color:blue!important;--x: 1 ;foo:bar}
+".a { margin: 1px 2px; --x: 1; color: blue !important; }"
+= .a{color:red; & .b{top:1px} left:2px; .c &{right:1px}}
+".a {\n  color: red;\n  & .b { top: 1px; }\n  left: 2px;\n  .c & { right: 1px; }\n}"
+= .a{.b{}}
+".a {\n  & .b { }\n}"
+= .a{@media (min-width:1px){color:red; .b{top:0}}}
+".a {\n  @media (min-width: 1px) {\n  color: red;\n  & .b { top: 0px; }\n}\n}"
+= .a{.b{.c{.d{top:1px} top:2px}}}
+".a {\n  & .b {\n  & .c {\n  & .d { top: 1px; }\n  top: 2px;\n}\n}\n}"
+= @media screen and (min-width: 100px),PRINT{.a{color:red}.b{}}
+"@media screen and (min-width: 100px), print {\n  .a { color: red; }\n  .b { }\n}"
+= @media{}
+"@media  {\n}"
+= @media print{}
+"@media print {\n}"
+= @media (width>=100px) and (not (color)){a{}}
+"@media (width >= 100px) and (not (color)) {\n  a { }\n}"
+= @media not all{a{}}
+"@media not all {\n  a { }\n}"
+= @media only screen and (max-width:10PX){a{}}
+"@media only screen and (max-width: 10px) {\n  a { }\n}"
+= @media (foo){a{}}
+"@media (foo) {\n  a { }\n}"
+= @media foo(bar),print{a{}}
+"@media foo(bar), print {\n  a { }\n}"
+= @media print{@media screen{a{top:0}}}
+"@media print {\n  @media screen {\n  a { top: 0px; }\n}\n}"
+= @supports (display:grid) and (not (foo:bar)){a{top:0}}
+"@supports (display:grid) and (not (foo:bar)) {\n  a { top: 0px; }\n}"
+= @supports not (  display : grid  ){}
+"@supports not ( display : grid ) {\n}"
+= @layer a.b , c;
+"@layer a.b, c;"
+= @layer a.b{a{top:0}}
+"@layer a.b {\n  a { top: 0px; }\n}"
+= @layer{a{}}
+"@layer {\n  a { }\n}"
+= @import url(x.css);
+"@import url(\"x.css\");"
+= @import 'x.css' layer screen;
+"@import url(\"x.css\") layer screen;"
+= @import 'x.css' layer(a.b) supports(display:grid) screen,print;
+"@import url(\"x.css\") layer(a.b) supports(display:grid) screen, print;"
+= @import url( 'x.css' ) supports( (top:0) ) ;
+"@import url(\"x.css\") supports((top:0) );"
+= @namespace svg url(http://x/);
+"@namespace svg url(\"http://x/\");"
+= @namespace 'http://y/';
+"@namespace url(\"http://y/\");"
+= @keyframes x{from{top:0}50%,60%{top:1px!important;left:2px}to{top:2px}}
+"@keyframes x { \n  0% { top: 0px; }\n  50%, 60% { left: 2px; }\n  100% { top: 2px; }\n}"
+= @keyframes y{12.5%{top:0}33.333333%{}}
+"@keyframes y { \n  12.5% { top: 0px; }\n  33.3333% { }\n}"
+= @-webkit-keyframes 'none'{0%{}}
+"@-webkit-keyframes none { \n  0% { }\n}"
+= @keyframes "a b"{}
+"@keyframes a\\ b { \n}"
+= @scope (.a) to (.b){:scope{top:0} color:red; img{left:0}}
+"@scope (.a) to (.b) {\n  :scope { top: 0px; }\n  color: red;\n  img { left: 0px; }\n}"
+= @scope{a{}}
+"@scope {\n  a { }\n}"
+= @starting-style{a{top:0}}
+"@starting-style {\n  a { top: 0px; }\n}"
+= @container foo{a{}}
+"@container foo {\n  a { }\n}"
+= @container (min-width: 100px){a{top:0}}
+"@container (min-width: 100px) {\n  a { top: 0px; }\n}"
+= @page{margin:1cm}
+"@page { margin: 1cm; }"
+= @page :first{margin:1cm}
+"@page :first { margin: 1cm; }"
+= @position-try --p{top:1px;left:anchor(right)}
+"@position-try --p { top: 1px; left: anchor(right); }"
+= @property --x{syntax:'<length>';inherits:true;initial-value:1px}
+"@property --x { syntax: \"<length>\"; inherits: true; initial-value: 1px; }"
+= @font-face{}
+"@font-face { }"
+= @view-transition{navigation:auto;types:a b}
+"@view-transition { navigation: auto; types: a b; }"
+= a::before{content:'\201C'}
+"a::before { content: \"“\"; }"
+= a:hover:not(.b,.c):nth-child(2n+1){top:0}
+"a:hover:not(.b, .c):nth-child(2n+1) { top: 0px; }"
+= a{background:url(x.png) no-repeat,red;font:12px/1 a,b}
+"a { background: url(\"x.png\") no-repeat, red; font: 12px / 1 a, b; }"
+= a{color:var(--x,red);width:calc(1px + 2%);transform:translate( 1px )}
+"a { color: var(--x,red); width: calc(2% + 1px); transform: translate(1px); }"
+= a{all:unset}
+"a { all: unset; }"
+= a{margin:var(--m)}
+"a { margin: var(--m); }"
+= a{color:red} b{top:1px
+"a { color: red; }"
+"b { top: 1px; }"
+= a{.b{top:1px;.c{left:2px
+"a {\n  & .b {\n  top: 1px;\n  & .c { left: 2px; }\n}\n}"
+= @layer a
+"@layer a;"
+= .\31 a, #\#, [x="a\"b"]{top:0}
+".\\31 a, #\\#, [x=\"a\\\"b\"] { top: 0px; }"

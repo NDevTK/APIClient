@@ -15,6 +15,7 @@ use std::rc::{Rc, Weak};
 
 use crate::base::net_errors::*;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::weak_ptr::WeakPtr;
 use crate::http::alternative_service::AlternativeServiceInfoVector;
@@ -24,7 +25,6 @@ use crate::socket::stream_socket::StreamSocket;
 use crate::socket::stream_socket_handle::StreamSocketHandle;
 use crate::spdy::spdy_session::{self, SpdySession};
 use crate::spdy::spdy_session_key::SpdySessionKey;
-use crate::url::scheme_host_port::SchemeHostPort;
 
 /// What the process's sessions learn of servers. Each write is to return in the Reply of the send that learnt
 /// it, for the zone's HttpServerProperties of the sending world (docs/net-stack-design.md §4 step 9, What a send

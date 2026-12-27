@@ -106,6 +106,7 @@ impl Reader {
             density_corrected: None,
             frames: self.left,
             plays: self.chunks.plays,
+            is_multiplied: false,
         }))
     }
 

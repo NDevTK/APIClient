@@ -7,13 +7,21 @@ publish.workspace = true
 
 [dependencies]
 renderer-base = { workspace = true }
+renderer-compile = { workspace = true }
 renderer-content = { workspace = true }
+renderer-faces = { workspace = true }
 renderer-heap = { workspace = true }
+renderer-html = { workspace = true }
 renderer-js = { workspace = true }
+renderer-page = { workspace = true }
+renderer-regexp = { workspace = true }
 renderer-string-domain = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
-renderer-compile = { workspace = true }
+fonts.workspace = true
+renderer-layout = { workspace = true }
+renderer-dom = { workspace = true }
 
 [lints]
 workspace = true

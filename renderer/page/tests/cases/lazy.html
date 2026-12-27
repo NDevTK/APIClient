@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<body style="margin: 0; overflow: hidden">
+<script>/*print*/</script>
+<script>
+const later = time => new Promise(done => setTimeout(done, time)), loaded = [], shown = what => print(what, loaded.splice(0).sort().join(" "));
+const at = (tag, x, y, more = "") => { const e = document.createElement(tag), name = tag + " " + [x, y, more].join(); e.loading = "lazy"; e.style = `position: absolute; left: ${x}px; top: ${y}px; width: 10px; height: 10px; border: 0; ${more}`; e.onload = () => loaded.push(name); e.src = tag === "img" ? `wide.png?0&${encodeURIComponent(name)}` : `plain.html?0&${encodeURIComponent(name)}`; document.body.append(e); return e; };
+for (const y of [1900, 1960, 1980, 3000, 3210, 3230]) { at("img", 0, y); at("iframe", 0, y); } for (const x of [1800, 1890, 1920, 3000, 3700, 3800]) { at("img", x, 0); at("iframe", x, 0); }
+const hidden = at("img", 1, 0, "display: none"); at("img", 2, 0, "visibility: hidden"); at("img", 3, -1240); at("img", 3, -1270); const far = at("img", 4, 5000), frame = at("iframe", 5, 5000), moved = at("img", 6, 5000), eager = at("img", 7, 5000);
+print(far.complete, far.currentSrc === far.src, far.naturalWidth, frame.contentDocument.URL, frame.contentDocument.readyState);
+const box = document.createElement("div"); box.style = "position: absolute; top: 0; left: 0; height: 100px; width: 100px; overflow: auto"; box.innerHTML = `<div style="height: 1300px"></div><img loading=lazy src="wide.png?0&near" onload="loaded.push('near')" width=5 height=5><div style="height: 1300px"></div><img loading=lazy src="wide.png?0&far" onload="loaded.push('far')" width=5 height=5>`; document.body.append(box);
+const loose = new Image; loose.loading = "lazy"; loose.onload = () => loaded.push("loose"); loose.src = "wide.png?0&loose";
+addEventListener("load", async () => { print("load", document.readyState); await later(300); shown("first");
+  hidden.style.display = "block"; moved.style.top = "0"; eager.loading = "eager"; await later(100); shown("changed"); box.scrollTop = 1200; await later(200); shown("scrolled"); far.src = "wide.png?0&other"; frame.loading = "eager"; await later(200); shown("frame"); document.body.style.height = "9000px"; document.body.style.overflow = "visible"; document.documentElement.scrollTop = 4000; scrollTo(0, 4000); await later(300); shown("down"); print(far.complete, far.naturalWidth); });
+</script>

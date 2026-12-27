@@ -1,8 +1,7 @@
 //! The questions a page asks of a string, but for those of a pattern, as automata over its units.
 
-use crate::json;
 use crate::number::{Interval, Number};
-use renderer_base::Text;
+use renderer_base::{Text, json};
 use renderer_regexp::Program;
 use std::sync::Arc;
 
@@ -21,7 +20,7 @@ pub enum Place {
 }
 
 /// A question about a string that is answered yes or no.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Test {
     /// It is the text.
     Equal(Text),

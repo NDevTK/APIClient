@@ -1,0 +1,420 @@
+//! What the host gives a page as it opens, and what of it the host hears while the person has it before them. Both are longer than
+//! a message may be, and go in parts of it.
+
+use crate::field::{choice, record};
+use crate::{Bytes, Field, List, Piece, Str, Wrong};
+
+/// The most bytes of one thing that a page did, and so of a text in it: an item that fills Chrome's quota of 5 Mi units
+/// (renderer/web/src/storage.rs), three bytes each.
+pub const LONGEST: usize = 16 * 1024 * 1024;
+
+type Text = Str<LONGEST>;
+
+record! {
+    /// What the page finds: HTML §7.4.1.1 "document state" and "session history entry", and the stores of its origin.
+    pub struct Opens {
+        /// As URL §4.5 "URL serializing" writes it, with its fragment.
+        pub address: Text,
+        /// HTML §7.3.1: the target name of the navigable that shows it.
+        pub name: Text,
+        /// `document.referrer`, empty without one.
+        pub referrer: Text,
+        /// A set-cookie-string for each cookie that a script of the page may see.
+        pub cookies: List<Text, 4096>,
+        pub local: List<Item, { 1 << 20 }>,
+        pub session: List<Item, { 1 << 20 }>,
+        /// The entry's "classic history API state" as `Did::Entry` gave it, empty for null.
+        pub state: Bytes<LONGEST>,
+        /// How many entries of the session history are before and behind it.
+        pub before: u32,
+        pub behind: u32,
+        pub browser: Browser,
+        pub window: Window,
+        /// When the page begins, in milliseconds since 1970, which its clock counts from.
+        pub time: u64,
+        /// The value of the response's header `Refresh`, or empty.
+        pub refresh: Text,
+        /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
+        /// of the former tells.
+        pub seed: u64,
+        pub secret: [u64; 4],
+    }
+}
+
+record! {
+    /// What a page can ask of the browser and the machine: the same that its requests say.
+    pub struct Browser {
+        /// `navigator.userAgent` and `navigator.platform`.
+        pub user_agent: Str<1024>,
+        pub platform: Str<64>,
+        /// `navigator.languages`, the most preferred first.
+        pub languages: List<Str<64>, 64>,
+        /// The IANA name of the machine's time zone.
+                pub time_zone: Str<64>,
+        pub hints: Hints,
+    }
+}
+
+record! {
+    /// `navigator.userAgentData`: User-Agent Client Hints §3.
+    pub struct Hints {
+        /// Each with its version and its full version.
+        pub brands: List<Brand, 16>,
+        pub full_version: Str<64>,
+        pub platform: Str<64>,
+        pub platform_version: Str<64>,
+        pub architecture: Str<64>,
+        pub bitness: Str<64>,
+        pub model: Str<64>,
+        /// With a space between two.
+        pub form_factors: Str<256>,
+        pub mobile: bool,
+        pub wow64: bool,
+    }
+}
+
+record! {
+    pub struct Brand {
+        pub name: Str<64>,
+        pub version: Str<64>,
+        pub full_version: Str<64>,
+    }
+}
+
+record! {
+    /// What the person has the page in, in CSS pixels.
+    pub struct Window {
+        /// `innerWidth` and `innerHeight`.
+        pub page: Size,
+        /// `outerWidth` and `outerHeight`.
+        pub whole: Size,
+        pub screen: Size,
+    }
+}
+
+record! {
+    pub struct Size {
+        pub width: u32,
+        pub height: u32,
+    }
+}
+
+impl Window {
+    /// Chrome's window of 1280 by 720 on a common screen: for a page that no window shows.
+    pub const COMMON: Window = Window {
+        page: Size {
+            width: 1280,
+            height: 720,
+        },
+        whole: Size {
+            width: 1280,
+            height: 807,
+        },
+        screen: Size {
+            width: 1920,
+            height: 1080,
+        },
+    };
+}
+
+record! {
+    /// An item of a storage area.
+    pub struct Item {
+        pub key: Text,
+        pub value: Text,
+    }
+}
+
+choice! {
+    /// What the person does to the page that they have before them.
+    pub enum Input {
+        /// The window that the page is in has these sizes from now on.
+        Window { window: Window, } = 1,
+        Pointer { pointer: Pointer, } = 2,
+        Key { key: Key, } = 3,
+        /// They go to another entry of the session history that is of this document.
+        Goes { delta: Delta, } = 4,
+    }
+}
+
+record! {
+    /// Pointer Events 4 §11.1 MouseEvent interface, in CSS pixels.
+    pub struct Pointer {
+        pub act: Act,
+        /// Where it is in the page's window, and on the screen.
+        pub at: Place,
+        pub screen: Place,
+        /// How far it came since the act before.
+        pub moved: Place,
+        /// `buttons` behind the act.
+        pub buttons: u32,
+        pub keys: Keys,
+    }
+}
+
+choice! {
+    pub enum Act {
+        Move = 1,
+        /// It went out of the page.
+        Leave = 2,
+        /// `button`, and how many presses there were in a row with this one.
+        Press { button: u32, clicks: u32, } = 3,
+        Release { button: u32, clicks: u32, } = 4,
+        /// How far the wheel turns, to the right and down.
+        Wheel { by: Place, } = 5,
+    }
+}
+
+record! {
+    /// UI Events §3.5.1 Interface KeyboardEvent.
+    pub struct Key {
+        pub is_down: bool,
+        pub key: Str<32>,
+        pub code: Str<32>,
+        /// `keyCode` and `location`.
+        pub number: u32,
+        pub location: u32,
+        pub repeats: bool,
+        /// What it types, a carriage return for Enter, or nothing.
+        pub text: Str<32>,
+        pub keys: Keys,
+    }
+}
+
+record! {
+    /// The keys that are down and change what another key or the pointer does.
+    pub struct Keys {
+        pub alt: bool,
+        pub control: bool,
+        pub meta: bool,
+        pub shift: bool,
+    }
+}
+
+/// So far to the right and down, or so much further where it is a way: in pixels of any size, so either may have a fraction or be less
+/// than none.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct Place(pub f64, pub f64);
+
+// No place that is read is a NaN.
+impl Eq for Place {}
+
+impl Field for Place {
+    const MOST: usize = 2 * u64::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.to_bits().write(to);
+        self.1.to_bits().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Place, Wrong> {
+        let mut side = || {
+            let side = f64::from_bits(u64::read(from)?);
+            side.is_finite().then_some(side).ok_or(Wrong::Infinite)
+        };
+        Ok(Place(side()?, side()?))
+    }
+}
+
+choice! {
+    /// What the page did on the path that is the visit.
+    pub enum Did {
+        /// `document.title` is another.
+        Title { title: Text, } = 1,
+        /// The same document has this address and state now.
+        Entry { address: Text, state: Bytes<LONGEST>, how: How, } = 2,
+        /// Its DOMContentLoaded event and its load event were fired.
+        ContentLoaded = 3,
+        Loaded = 4,
+        /// A script gave `document.cookie` this set-cookie-string.
+        Cookie { cookie: Text, } = 5,
+        /// A script wrote an item, took it away where there is no value, or took all away where there is no key.
+        Stored { area: Area, key: Option<Text>, value: Option<Text>, } = 6,
+        /// It asks for another document. Nothing changes for it before that one is there.
+        Leaves { to: Target, } = 7,
+        /// `location.reload()`
+        Reloads = 8,
+        /// It goes so many entries on, or back, to one of another document.
+        Goes { delta: Delta, } = 9,
+        /// The page's icon is another, or it has none where the address is empty.
+        Icon { address: Text, } = 10,
+        /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`.
+        Cursor { name: Str<16>, } = 11,
+    }
+}
+
+choice! {
+    /// How an entry of the session history came to be the active one.
+    pub enum How {
+        /// Behind the one that was, and those that were there are gone.
+        Pushed = 1,
+        Replaced = 2,
+        Went { delta: Delta, } = 3,
+    }
+}
+
+/// So many entries on, or back where it is less than none.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Delta(pub i32);
+
+impl Field for Delta {
+    const MOST: usize = u32::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.cast_unsigned().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Delta, Wrong> {
+        u32::read(from).map(|is| Delta(is.cast_signed()))
+    }
+}
+
+choice! {
+    pub enum Area {
+        Local = 1,
+        Session = 2,
+    }
+}
+
+record! {
+    /// HTML §7.4.2.2 "navigate", as far as the page decides it.
+    pub struct Target {
+        pub method: Str<256>,
+        pub address: Text,
+        pub headers: List<Header, 64>,
+        pub body: Option<Bytes<LONGEST>>,
+        /// "History handling behavior" is "replace".
+        pub replaces: bool,
+        /// The name of the navigable that gets the document, `_blank` for a new one, or empty for the page's own.
+        pub window: Text,
+        /// The referrer policy that the element states, or empty.
+        pub policy: Str<64>,
+        /// HTML §4.6.6 Downloading resources: the document is to be kept as a file.
+        pub is_download: bool,
+    }
+}
+
+record! {
+    /// A header that the page itself sets, as a form does with its `Content-Type`.
+    pub struct Header {
+        pub name: Str<1024>,
+        pub value: Str<{ 8 * 1024 }>,
+    }
+}
+
+impl Opens {
+    /// A page at this address that nobody was at before, or none where the address is longer than there may be.
+    pub fn at(address: &str) -> Option<Opens> {
+        let none = || Str::new("").expect("it is short");
+        let empty = || List::new(Vec::new()).expect("it is short");
+        Some(Opens {
+            address: Str::new(address)?,
+            name: none(),
+            referrer: none(),
+            cookies: List::new(Vec::new())?,
+            local: empty(),
+            session: empty(),
+            state: Bytes::new([])?,
+            before: 0,
+            behind: 0,
+            time: 0,
+            browser: Browser {
+                user_agent: Str::new("")?,
+                platform: Str::new("")?,
+                languages: List::new(Vec::new())?,
+                time_zone: Str::new("UTC")?,
+                hints: Hints {
+                    brands: List::new(Vec::new())?,
+                    full_version: Str::new("")?,
+                    platform: Str::new("")?,
+                    platform_version: Str::new("")?,
+                    architecture: Str::new("")?,
+                    bitness: Str::new("")?,
+                    model: Str::new("")?,
+                    form_factors: Str::new("")?,
+                    mobile: false,
+                    wow64: false,
+                },
+            },
+            window: Window::COMMON,
+            refresh: none(),
+            seed: 0,
+            secret: [0; 4],
+        })
+    }
+
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Opens, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::records::Long;
+
+    #[test]
+    fn a_page_opens_with_what_was_said() {
+        let text = |of: &str| Str::new(of).expect("it is short");
+        let item = Item {
+            key: text("k"),
+            value: text("\u{e9}"),
+        };
+        let opens = Opens {
+            cookies: List::new(vec![text("a=1; Path=/")]).expect("it is short"),
+            session: List::new(vec![item]).expect("it is short"),
+            state: Bytes::new([1, 2]).expect("it is short"),
+            before: 3,
+            secret: [1, 2, 3, u64::MAX],
+            ..Opens::at("https://a.test/").expect("it is short")
+        };
+        let bytes = opens.bytes();
+        assert_eq!(Opens::of(&bytes), Ok(opens));
+        assert!(Opens::of(&bytes[1..]).is_err());
+    }
+
+    /// What a page did may be as long as an item of its storage, and a record as long as it was.
+    #[test]
+    fn a_long_act_has_its_own_limit() {
+        let title = |length: usize| Long::Did {
+            at: 7,
+            did: Did::Title {
+                title: Str::new("a".repeat(length)).expect("it is no longer"),
+            },
+        };
+        let bytes = title(LONGEST - 100).bytes().expect("it fits");
+        assert_eq!(Long::of(&bytes), Ok(title(LONGEST - 100)));
+        assert_eq!(title(LONGEST).bytes(), None);
+        assert!(Long::most(1) < Long::most(3));
+    }
+
+    #[test]
+    fn a_place_is_somewhere() {
+        let read = |place: Place| {
+            let mut bytes = Vec::new();
+            place.write(&mut bytes);
+            Piece::whole::<Place>(&bytes)
+        };
+        assert_eq!(read(Place(-1.5, 40.0)), Ok(Place(-1.5, 40.0)));
+        for nowhere in [f64::NAN, f64::INFINITY] {
+            assert_eq!(read(Place(0.0, nowhere)), Err(Wrong::Infinite));
+        }
+    }
+
+    #[test]
+    fn a_page_goes_back_as_well() {
+        let went = Long::Did {
+            at: 0,
+            did: Did::Goes { delta: Delta(-3) },
+        };
+        let bytes = went.bytes().expect("it is short");
+        assert_eq!(Long::of(&bytes), Ok(went));
+    }
+}

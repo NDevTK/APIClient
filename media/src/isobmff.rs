@@ -1,0 +1,124 @@
+//! ISO/IEC 14496-12 ISO base media file format: the movie box.
+
+use crate::{Facts, number};
+
+/// The boxes of a run of bytes: the name of each, and what is in it.
+struct Boxes<'a>(&'a [u8]);
+
+impl<'a> Iterator for Boxes<'a> {
+    type Item = (&'a [u8], &'a [u8]);
+
+    /// §4.2 Object Structure. A box that says more than there is holds what there is.
+    fn next(&mut self) -> Option<Self::Item> {
+        let (size, name) = (number(self.0, 0, 4)?, self.0.get(4..8)?);
+        let (size, head) = match size {
+            0 => (self.0.len() as u64, 8),
+            1 => (number(self.0, 8, 8)?, 16),
+            size => (size, 8),
+        };
+        let end = usize::try_from(size).ok()?.min(self.0.len());
+        let content = self.0.get(head..end)?;
+        self.0 = &self.0[end..];
+        Some((name, content))
+    }
+}
+
+/// The first box of that way of names.
+fn find<'a>(mut bytes: &'a [u8], way: &[&[u8; 4]]) -> Option<&'a [u8]> {
+    for name in way {
+        bytes = Boxes(bytes).find(|of| of.0 == *name)?.1;
+    }
+    Some(bytes)
+}
+
+/// Units and units of a second, where a box has them behind two dates: §8.2.2 Movie Header Box, §8.4.2 Media Header Box.
+fn length(header: &[u8]) -> Option<(u64, u64)> {
+    let (at, wide) = match header.first()? {
+        1 => (20, 8),
+        _ => (12, 4),
+    };
+    let (scale, units) = (number(header, at, 4)?, number(header, at + 4, wide)?);
+    let is_unknown = units == u64::MAX >> (64 - 8 * wide);
+    Some((if is_unknown { 0 } else { units }, scale))
+}
+
+/// The codecs that Chrome 159 has a decoder for on Linux, by the names of their sample entries.
+const VIDEOS: [&[u8; 4]; 6] = [b"avc1", b"avc3", b"av01", b"vp08", b"vp09", b"encv"];
+const SOUNDS: [&[u8; 4]; 5] = [b"mp4a", b"fLaC", b"Opus", b".mp3", b"enca"];
+
+pub fn facts(bytes: &[u8]) -> Option<Facts> {
+    let first = Boxes(bytes).next()?.0;
+    if !matches!(
+        first,
+        b"ftyp" | b"styp" | b"moov" | b"wide" | b"free" | b"mdat" | b"skip"
+    ) {
+        return None;
+    }
+    let movie = find(bytes, &[b"moov"])?;
+    let (_, movie_scale) = length(find(movie, &[b"mvhd"])?)?;
+    let (mut facts, mut end) = (Facts::default(), 0f64);
+    for (_, track) in Boxes(movie).filter(|of| of.0 == b"trak") {
+        let Some(entry) = find(track, &[b"mdia", b"minf", b"stbl", b"stsd"]) else {
+            continue;
+        };
+        let codec = entry.get(8..).and_then(|entries| Boxes(entries).next());
+        let Some((codec, _)) = codec else {
+            continue;
+        };
+        let is_video = VIDEOS.iter().any(|of| *of == codec);
+        if !is_video && !SOUNDS.iter().any(|of| *of == codec) {
+            continue;
+        }
+        if is_video && facts.size.is_none() {
+            facts.size = find(track, &[b"tkhd"]).and_then(size);
+        }
+        facts.has_sound |= !is_video;
+        let header = find(track, &[b"mdia", b"mdhd"]).and_then(length);
+        if let Some((units, scale)) = header.filter(|of| of.1 != 0) {
+            let shown = find(track, &[b"edts", b"elst"]).and_then(edited);
+            let shown = shown.map(|of| (of * scale as f64 / movie_scale.max(1) as f64).round());
+            let units = units as f64;
+            end = end.max(shown.map_or(units, |shown| shown.min(units)) / scale as f64);
+        }
+    }
+    // §8.8.2 Movie Extends Header Box: how long the fragments are together.
+    if end == 0.0
+        && let Some(more) = find(movie, &[b"mvex", b"mehd"])
+    {
+        let wide = if more.first() == Some(&1) { 8 } else { 4 };
+        let units = number(more, 4, wide).unwrap_or(0);
+        end = units as f64 / movie_scale.max(1) as f64;
+    }
+    // Chrome counts in microseconds.
+    let end = (end * 1e6).round() / 1e6;
+    facts.duration = if end > 0.0 { end } else { f64::INFINITY };
+    Some(facts)
+}
+
+/// §8.6.6 Edit List Box: how long the edits are together, in the units of the movie.
+fn edited(list: &[u8]) -> Option<f64> {
+    let wide = if list.first()? == &1 { 8 } else { 4 };
+    let count = number(list, 4, 4)?;
+    let mut all = 0.0;
+    for entry in list
+        .get(8..)?
+        .chunks_exact(2 * wide + 4)
+        .take(usize::try_from(count).ok()?)
+    {
+        all += number(entry, 0, wide)? as f64;
+    }
+    (all > 0.0).then_some(all)
+}
+
+/// §8.3.2 Track Header Box: the size, on its side where the matrix turns the picture by a quarter.
+fn size(header: &[u8]) -> Option<[u32; 2]> {
+    let at = if header.first() == Some(&1) { 52 } else { 40 };
+    let turns = number(header, at, 4)? == 0 && number(header, at + 4, 4)? != 0;
+    let side = |at| number(header, at, 4).map(|side| (side >> 16) as u32);
+    let (width, height) = (side(at + 36)?, side(at + 40)?);
+    Some(if turns {
+        [height, width]
+    } else {
+        [width, height]
+    })
+}

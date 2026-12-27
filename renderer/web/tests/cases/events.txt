@@ -1,0 +1,165 @@
+# Google Chrome for Testing 159.0.8154.112
+ x c window 1 true
+ x c document 1 true
+ x c html 1 true
+ x c body 1 true
+ x c a 1 true
+ x c b 1 true
+ x c c 2 true
+ x c c 2 true
+ x c b 3 true
+ x c a 3 true
+ x c body 3 true
+ x c html 3 true
+ x c document 3 true
+ x c window 3 true
+true
+ x b window 1 true
+ x b document 1 true
+ x b html 1 true
+ x b body 1 true
+ x b a 1 true
+ x b b 2 true
+ x b b 2 true
+true
+ x window window 2 true
+ x window window 2 true
+undefined true
+true true
+true
+y null null null 0 true true true false true false false number 0 [object Event] 2 3
+c b a body html document window
+again throws InvalidStateError Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.
+y
+true false true
+false 0 c null 0 true
+z false true false [object HTMLElement] true
+false
+true
+false
+true
+false
+1 true null [object CustomEvent]
+m true false 5
+AT_TARGET,BUBBLING_PHASE,CAPTURING_PHASE,NONE,bubbles,cancelBubble,cancelable,composed,composedPath,currentTarget,defaultPrevented,eventPhase,initEvent,preventDefault,returnValue,srcElement,stopImmediatePropagation,stopPropagation,target,timeStamp,type detail,initCustomEvent
+no type throws TypeError Failed to construct 'Event': 1 argument required, but only 0 present.
+no new throws TypeError Failed to construct 'Event': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+no event throws TypeError Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.
+null throws TypeError Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.
+a dictionary that is none throws TypeError Failed to construct 'Event': The provided value is not of type 'EventInit'.
+null for one gives false
+c b1 b2
+down
+
+t
+first
+first late
+once more more
+w w w w
+false
+false true
+windowfalse documentfalse htmlfalse bodyfalse atrue
+true h
+another
+a text throws TypeError Failed to execute 'addEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.
+one argument throws TypeError Failed to execute 'addEventListener' on 'EventTarget': 2 arguments required, but only 1 present.
+got
+called
+capture
+once
+passive
+signal
+true
+next t
+true
+5 | Uncaught TypeError: bad | TypeError: bad
+ErrorEvent Uncaught 5 5 true false true window true
+Event undefined undefined true false false window false
+ErrorEvent Uncaught 6 6 true false false window true
+string 5 undefined
+object 1 undefined
+ErrorEvent m undefined true false false window false
+ErrorEvent Uncaught 6 6 true false false window true
+string 5 undefined
+string 5 undefined
+true false
+a 1
+true
+ErrorEvent Uncaught InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('') is not a valid name. InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('') is not a valid name. true false false window true
+Uncaught InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('') is not a valid name.
+ErrorEvent Uncaught [object Object] [object Object] true false false window true
+Uncaught [object Object]
+ErrorEvent Uncaught null null true false false window true
+Uncaught null
+ErrorEvent Uncaught 1,2 1,2 true false false window true
+Uncaught 1,2
+ErrorEvent Uncaught [object HTMLDocument] [object HTMLDocument] true false false window true
+Uncaught [object HTMLDocument]
+true 
+true 
+true 
+ErrorEvent Uncaught 8 8 true false false window true
+true Uncaught 8
+null true true true true 0
+changed two
+null
+two behind
+null
+object
+two
+false
+true
+false
+two two m click object listener
+function onclick(event) {
+order.push(this.id, event.type, typeof event.target); return false
+} 1 onclick true
+
+set listener
+null
+listener
+listener last
+order.push('last')
+listener over
+ErrorEvent true true true false false window true
+null
+true
+listener
+true null null null
+load
+true resize
+function
+null
+own
+null null
+shown clicked
+shown
+document
+ x EventTarget EventTarget 2 false
+true [object EventTarget]
+ x mine mine 2 false
+true true
+true false undefined [object AbortSignal] [object AbortController]
+q
+onabort abort true true false false
+
+AbortError signal is aborted without reason 20 AbortError: signal is aborted without reason
+
+a reason throws AbortError signal is aborted without reason
+no signal throws TypeError Failed to execute 'addEventListener' on 'EventTarget': Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'.
+a new signal throws TypeError Failed to construct 'AbortSignal': Illegal constructor
+true 7
+two true r
+either true r
+nested true r
+one true r
+late r false 7
+throwIfAborted gives undefined
+a member that has to be throws TypeError Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.
+a member of another type gives 1
+3 true 0 [object UIEvent]
+v 4 null
+true o true 5
+1 o  null 0 true true [object MessageEvent]
+d p l true 0
+isTrusted {"isTrusted":false} false false true

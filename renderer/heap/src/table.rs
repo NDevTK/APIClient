@@ -37,7 +37,7 @@ pub fn entry(arena: &Arena, node: u32, index: usize) -> u32 {
 }
 
 pub fn set_entry(arena: &Arena, at: Entry, unit: u32) {
-    debug_assert!(arena.alone(at.node), "a shared node is written");
+    assert!(arena.alone(at.node), "a shared node is written");
     let word = &arena.words(at.node)[at.index / 2];
     let shift = at.index % 2 * 32;
     word.store(
@@ -130,16 +130,23 @@ impl Table {
         at
     }
 
-    /// The entry of `block`, with every node above it the caller's alone. It may be written until the table is next
-    /// shared, swept or released.
-    pub fn entry(&mut self, arena: &Arena, units: &mut Units, block: u64) -> Entry {
-        while !self.covers(block) {
+    /// Makes it so many levels high, if it is lower.
+    pub fn raise(&mut self, arena: &Arena, units: &mut Units, height: u32) {
+        while self.height < height {
             if self.top != ZERO {
                 let node = new_node(arena, units);
                 set_entry(arena, Entry { node, index: 0 }, self.top);
                 self.top = node;
             }
             self.height += 1;
+        }
+    }
+
+    /// The entry of `block`, with every node above it the caller's alone. It may be written until the table is next
+    /// shared, swept or released.
+    pub fn entry(&mut self, arena: &Arena, units: &mut Units, block: u64) -> Entry {
+        while !self.covers(block) {
+            self.raise(arena, units, self.height + 1);
         }
         let own = |units: &mut Units, unit, level| match unit {
             ZERO => new_node(arena, units),

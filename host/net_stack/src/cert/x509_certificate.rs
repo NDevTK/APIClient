@@ -1,6 +1,8 @@
 //! Chromium net/cert/x509_certificate.cc at 159.0.8154.112: X509Certificate, a leaf with the intermediates sent
 //! beside it, as //net passes a chain between its layers.
 
+use std::net::IpAddr;
+
 use std::sync::Arc;
 
 use public_suffix::{PrivateRegistryFilter, UnknownRegistryFilter, get_canonical_host_registry};
@@ -23,7 +25,6 @@ use crate::pki::parse_name::PrintableStringHandling;
 use crate::pki::parsed_certificate::ParsedCertificate;
 use crate::pki::verify_certificate_chain::verify_certificate_is_self_signed;
 use crate::ssl::ssl_privkey::{PeerKey, ssl_parse_peer_subject_public_key_info};
-use crate::url::url_canon_ip::CanonHostInfo;
 
 /// SplitOnChar: `src` split before the first `c`, the right part keeping it; the whole of `src` and an empty
 /// right part when there is none.
@@ -219,16 +220,16 @@ impl X509Certificate {
         if cert_san_dns_names.is_empty() && cert_san_ip_addrs.is_empty() {
             return false;
         }
-        let mut host_info = CanonHostInfo::default();
-        let mut reference_name = canonicalize_host_supports_bare_ipv6(hostname, &mut host_info);
-        if reference_name.is_empty() {
+        let Some(host) = canonicalize_host_supports_bare_ipv6(hostname) else {
             return false;
+        };
+        if let Some(address) = host.ip() {
+            return cert_san_ip_addrs.iter().any(|presented| match address {
+                IpAddr::V4(address) => presented.as_ref() == address.octets(),
+                IpAddr::V6(address) => presented.as_ref() == address.octets(),
+            });
         }
-        if host_info.is_ip_address() {
-            return cert_san_ip_addrs
-                .iter()
-                .any(|addr| addr.as_ref() == host_info.address_span());
-        }
+        let mut reference_name = host.to_string().into_bytes();
         // Only DNS names remain, in the preferred name syntax, absolute or relative, and not the root.
         if reference_name == b"." || !is_canonicalized_host_compliant(&reference_name) {
             return false;

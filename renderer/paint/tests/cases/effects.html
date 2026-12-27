@@ -1,0 +1,7 @@
+<!doctype html><style>
+html { overflow: hidden } body { margin: 0; background: #ffd } div { width: 40px; height: 24px; background: #06c; margin: 8px }
+.half { opacity: .5 } .half div, .both div { background: #c00; margin: 12px } .both { opacity: .7 } .both div { opacity: .4 }
+.moved { transform: translate(100px, -40px) scale(1.5, 2) } .turned { transform: rotate(90deg); transform-origin: 10px 100% } .own { translate: 25% 10px; scale: 2 1; background: #0a0 }
+.cut { overflow: hidden; border-radius: 10px; transform: translateX(110px); height: 30px } .cut div { background: #fa0; width: 80px }
+.hidden { visibility: hidden } .hidden div { visibility: visible; width: 10px; background: #000 }
+</style><body><div class=half><div></div></div><div class=both><div></div></div><div class=moved></div><div class=turned></div><div class=own></div><div class=cut><div></div></div><div class=hidden><div></div></div>

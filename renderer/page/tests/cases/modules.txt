@@ -1,0 +1,49 @@
+# Google Chrome for Testing 159.0.8154.112
+the parser goes on true
+c.js ReferenceError
+b.js
+a.js b object null undefined modules/a.js
+counted 1
+inline a function null undefined modules.html
+counted 2
+a.js b object null undefined modules/a.js?20
+counted 3
+load of a.js
+load of the same
+error of missing.js
+reported Uncaught SyntaxError: The requested module './b.js' does not provide an export named 'nothing'
+load of lacks.js
+reported Uncaught TypeError: Failed to resolve module specifier "bare". Relative references must start with either "/", "./", or "../".
+load of bare.js
+reported Uncaught SyntaxError: Identifier 'twice' has already been declared
+load of leads.js
+throws.js
+reported Uncaught Error: from a module
+load of throws.js
+error of what is no script
+reported Uncaught SyntaxError: Identifier 'twice' has already been declared
+the last undefined undefined
+classic.js
+DOMContentLoaded
+load
+a job
+late.js late.js
+late.js goes on
+late.js gives [object Module] default string
+again gives [object Module] default string
+from a script beside it gives [object Module] default string
+none throws TypeError Failed to fetch dynamically imported module: O/modules/none2.js
+a bare name throws TypeError Failed to resolve module specifier 'bare'
+no address throws TypeError Failed to resolve module specifier 'http://['
+what does not link throws SyntaxError The requested module './b.js' does not provide an export named 'nothing'
+what throws throws Error from a module
+what is wrong throws SyntaxError Identifier 'twice' has already been declared
+JSON gives [object Module] default object
+JSON as a script throws TypeError Failed to fetch dynamically imported module: O/data.json
+another type gives [object Module] default string
+another key throws TypeError Invalid attribute key "kind".
+inserted
+inserted text null
+late.js late.js?1
+late.js goes on
+load of an inserted one

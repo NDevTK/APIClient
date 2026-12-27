@@ -1,0 +1,516 @@
+//! What a page is given when it opens and what it says to who shows it. The order and the texts are those of the standards that each
+//! part names; `page/tests/cases` has what Chrome does within a page.
+
+use renderer_base::Work;
+use renderer_heap::{Value, World};
+use renderer_html::Parser;
+use renderer_js::interpret;
+use renderer_js::store::Store;
+use renderer_page::{Aim, Area, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit};
+
+const ADDRESS: &str = "https://a.test/one/page?q=1#f";
+
+/// What came of a page.
+#[derive(Debug, Default)]
+struct Came {
+    printed: Vec<String>,
+    happened: Vec<Happened>,
+    /// The method and address of each navigation with what else it says, or how far it goes in the history.
+    left: Vec<Result<(String, Aim), i32>>,
+}
+
+/// Gives the page its document.
+fn feed(world: &mut World, store: &Store, markup: &str) {
+    let parser = Pages::parser(world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+}
+
+/// Does what a page rests for that nobody outside of it says anything about.
+fn goes_on(store: &Store, world: &mut World, rest: Rest) {
+    match rest {
+        Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
+        Rest::Script(interpret::Rest::Missing(code)) => {
+            renderer_js::make(store, code, u32::MAX).expect("built")
+        }
+        Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
+            renderer_js::read(store, world, text, entry, u32::MAX).expect("built")
+        }
+        Rest::Script(interpret::Rest::Pattern(id)) => {
+            renderer_js::pattern::make(store, id, u32::MAX >> 1)
+        }
+        Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
+        rest => panic!("{rest:?}"),
+    }
+}
+
+/// Opens the page and gives it `goes`, one after the other, as buttons of who shows it that go so far in the history.
+fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    pages.notes = true;
+    let mut world = World::new(&renderer_page::heap(1 << 30));
+    pages.open(&mut world, visit);
+    feed(&mut world, &store, script);
+    let mut came = Came::default();
+    let mut goes = goes.iter();
+    loop {
+        let rest = pages.run(&mut world, &mut Work::new(1 << 20));
+        let noted = pages.happened(&mut world);
+        came.happened.extend(noted.into_iter().map(|of| of.what));
+        match rest {
+            Rest::Leaves(Leaves::To(asked)) => {
+                let sent = pages.sent(&world, asked);
+                let aim = pages.aim(&world, asked);
+                came.left
+                    .push(Ok((format!("{} {}", sent.method, sent.address), aim)));
+            }
+            Rest::Leaves(Leaves::Reload) => came.left.push(Err(0)),
+            Rest::Leaves(Leaves::Go(delta)) => came.left.push(Err(delta)),
+            Rest::Done => match goes.next() {
+                Some(delta) => pages.go(&mut world, *delta),
+                None => break,
+            },
+            rest => goes_on(&store, &mut world, rest),
+        }
+    }
+    assert_eq!(pages.threw(), [""; 0]);
+    came.printed = std::mem::take(&mut pages.interpreter.printed);
+    came
+}
+
+fn plain<'a>(sources: &'a [(&'a str, &'a str)]) -> Visit<'a> {
+    Visit {
+        is_plain: true,
+        ..Visit::of(sources)
+    }
+}
+
+#[test]
+fn a_visit_finds_what_it_is_given_and_nothing_of_it_is_unknown() {
+    let sources = [
+        ("location.href", ADDRESS),
+        ("window.name", "n"),
+        ("document.referrer", "https://b.test/"),
+    ];
+    let visit = Visit {
+        cookies: &["a=1", "b=2; Path=/one; Domain=a.test"],
+        local: &[("k", "v")],
+        session: &[("s", "t")],
+        time: Some(5000.0),
+        entry: Entry {
+            before: 2,
+            behind: 1,
+            ..Entry::default()
+        },
+        ..plain(&sources)
+    };
+    // Every question would be a rest of its own, which `run` has no answer for.
+    let script = "<script>if (location.hash === '#f' && name.length < 9) { print(document.cookie, localStorage.k, sessionStorage.getItem('s')); }
+        print('k' in localStorage, 'none' in localStorage, localStorage.none, localStorage.getItem('none'), document.referrer, Date.now(), history.length, history.state);
+        document.cookie = 'b=3; path=/one; domain=a.test'; document.cookie = 'a=9; max-age=0'; print(document.cookie);</script>";
+    let found = run(&visit, script, &[]).printed;
+    // RFC 6265bis §5.8.3 step 2.1: the longer path is the first, and `a` has that of the page's directory.
+    let expected = [
+        "a=1; b=2 v t",
+        "true false undefined null https://b.test/ 5000 4 null",
+        "b=3",
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn what_a_page_does_is_noted_in_its_order() {
+    let sources = [("location.href", ADDRESS)];
+    let script = "<title> a\n b </title><a id=l href='#h'></a><script>document.cookie = 'c=\u{e9}; path=/'; localStorage.x = 1; localStorage.removeItem('x'); localStorage.removeItem('x');
+        sessionStorage.setItem('y', ''); sessionStorage.clear(); history.pushState(null, '', 'two'); history.replaceState([1], ''); document.getElementById('l').click();
+        onload = function () { history.back(); setTimeout(function () { document.title = 'c'; }, 5); };</script>";
+    let entry = |address: &str, state: &[u8], how| Happened::Entry {
+        address: format!("https://a.test/one/{address}"),
+        state: state.to_owned(),
+        how,
+    };
+    let stored = |kind, key: Option<&str>, value: Option<&str>| Happened::Stored {
+        kind,
+        key: key.map(str::to_owned),
+        value: value.map(str::to_owned),
+    };
+    let came = run(&plain(&sources), script, &[-1, 5, 2]);
+    let all = came.happened;
+    let Some(Happened::Entry { state, .. }) = all.get(7) else {
+        panic!("{all:?}");
+    };
+    let expected = [
+        Happened::Cookie("c=\u{e9}; path=/".to_owned()),
+        stored(Area::Local, Some("x"), Some("1")),
+        stored(Area::Local, Some("x"), None),
+        stored(Area::Session, Some("y"), Some("")),
+        stored(Area::Session, None, None),
+        entry("two", &[2], How::Pushed),
+        Happened::Title("a b".to_owned()),
+        entry("two", state, How::Replaced),
+        entry("two#h", &[2], How::Pushed),
+        Happened::ContentLoaded,
+        Happened::Loaded,
+        entry("two", state, How::Went(-1)),
+        Happened::Title("c".to_owned()),
+        entry("page?q=1#f", &[2], How::Went(-1)),
+        entry("two#h", &[2], How::Went(2)),
+    ];
+    let icon = |of: &&Happened| matches!(of, Happened::Icon(_));
+    let icons: Vec<_> = all.iter().filter(icon).collect();
+    let expected_icon = Happened::Icon("https://a.test/favicon.ico".to_owned());
+    assert_eq!(icons, [&expected_icon]);
+    let all: Vec<_> = all.iter().filter(|of| !icon(of)).cloned().collect();
+    let sorted = |all: &[Happened]| {
+        let is_title = |of: &&Happened| matches!(of, Happened::Title(_));
+        let (titles, others): (Vec<_>, Vec<_>) = all.iter().partition(is_title);
+        format!("{titles:#?}\n{others:#?}")
+    };
+    assert_eq!(sorted(&all), sorted(&expected));
+    assert_eq!(came.left, []);
+}
+
+#[test]
+fn the_icon_is_the_one_that_fits_best() {
+    let sources = [("location.href", ADDRESS)];
+    let icons = |head: &str| -> Vec<String> {
+        let all = run(&plain(&sources), head, &[]).happened.into_iter();
+        let icon = |of| match of {
+            Happened::Icon(address) => Some(address.replace("https://a.test/one/", "")),
+            _ => None,
+        };
+        all.filter_map(icon).collect()
+    };
+    let link = |rest: &str| format!("<link rel=icon {rest}>");
+    let all = [
+        link("href=a sizes=16x16"),
+        link("href=b sizes='192x192 48x48'"),
+        link("href=c sizes=64x64"),
+        link("href=d"),
+        link("href=e sizes=any type=image/zz"),
+        link("href=f sizes=any media=print"),
+    ];
+    assert_eq!(icons(&all.concat()), ["b"]);
+    assert_eq!(icons(&(link("href=a") + &link("href=b"))), ["b"]);
+    assert_eq!(icons(&(link("href=a") + "<body>" + &link("href=b"))), ["a"]);
+    let script =
+        "<script>setTimeout(() => { document.querySelector('link').href = 'x'; }, 5)</script>";
+    assert_eq!(icons(&(link("href=a") + script)), ["a", "x"]);
+}
+
+/// HTML §7.4.6.2: the state that an entry kept is the one that the document finds that the entry brings back.
+#[test]
+fn a_state_goes_through_its_bytes() {
+    let sources = [("location.href", ADDRESS)];
+    let script = "<script>var o = { a: [1, , 'x\\ud800', -0, NaN], m: new Map([[1, { k: null }], ['s', new Set([true, undefined])]]), d: new Date(5), r: /a+/gi, big: -(2n ** 70n), t: new Object('t'), e: new RangeError('why'), x: new DOMException('m', 'AbortError') };
+        o.self = o; o.a.more = o.m; o.a.length = 9; history.replaceState(o, '');</script>";
+    let came = run(&plain(&sources), script, &[]);
+    let Some(Happened::Entry { state, .. }) = came.happened.first() else {
+        panic!("{:?}", came.happened);
+    };
+    let visit = Visit {
+        entry: Entry {
+            state,
+            ..Entry::default()
+        },
+        ..plain(&sources)
+    };
+    let script = "<script>var o = history.state; print(o === history.state, o.self === o, o.a.more === o.m, o.a.length, 1 in o.a, o.a[2].charCodeAt(1), Object.is(o.a[3], -0), o.a[4]);
+        print(o.m.get(1).k, Array.from(o.m.get('s')).join(), +o.d, o.r, o.r.exec('baa')[0], o.big, typeof o.t, o.t + '', o.e instanceof RangeError, o.e.message, o.x.name, o.x.code, Object.keys(o).join());</script>";
+    let found = run(&visit, script, &[]).printed;
+    let expected = [
+        "true true true 9 false 55296 true NaN",
+        "null true, 5 /a+/gi aa -1180591620717411303424 object t true why AbortError 20 a,m,d,r,big,t,e,x,self",
+    ];
+    assert_eq!(found, expected);
+    for end in (0..state.len()).step_by(17) {
+        let state = &state[..end];
+        let visit = Visit {
+            entry: Entry {
+                state,
+                ..Entry::default()
+            },
+            ..plain(&sources)
+        };
+        let found = run(&visit, "<script>print(history.state)</script>", &[]).printed;
+        assert_eq!(found, ["null"], "of {end} bytes alone");
+    }
+}
+
+/// HTML §7.4.2.2 "navigate", §7.4.3 "reload" and §7.4.4.3: what is not of this document is for who shows the page.
+#[test]
+fn what_leaves_the_page_is_told() {
+    let sources = [("location.href", ADDRESS), ("window.name", "mine")];
+    let visit = Visit {
+        entry: Entry {
+            before: 1,
+            behind: 1,
+            ..Entry::default()
+        },
+        ..plain(&sources)
+    };
+    let script = "<a id=a href='../x' target=other rel='noopener NOREFERRER'></a><a id=b href=y referrerpolicy=origin target=MINE></a><a id=c href=z target=_Blank download=f></a><a id=d href=y target=mine></a>
+        <script>location = 'n'; location.replace('/r'); location.reload(); history.back(); history.go(9);
+        'abcd'.split('').forEach(function (id) { document.getElementById(id).click(); });
+        document.getElementById('d').dispatchEvent(new MouseEvent('click', { ctrlKey: true })); location.hash = 'g'; history.go(0); print('goes on');</script>";
+    let came = run(&visit, script, &[-1, -2, 1, 1]);
+    let to = |address: &str, aim: Aim| Ok((format!("GET https://a.test/{address}"), aim));
+    let window = |window: &str| Aim {
+        window: window.to_owned(),
+        ..Aim::default()
+    };
+    let expected = [
+        // HTML §7.2.4: a document that is still loading is not kept.
+        to(
+            "one/n",
+            Aim {
+                replaces: true,
+                ..Aim::default()
+            },
+        ),
+        to(
+            "r",
+            Aim {
+                replaces: true,
+                ..Aim::default()
+            },
+        ),
+        to(
+            "x",
+            Aim {
+                is_alone: true,
+                policy: "no-referrer".to_owned(),
+                ..window("other")
+            },
+        ),
+        to(
+            "one/y",
+            Aim {
+                policy: "origin".to_owned(),
+                ..window("MINE")
+            },
+        ),
+        to(
+            "one/z",
+            Aim {
+                is_alone: true,
+                download: Some("f".to_owned()),
+                ..window("_blank")
+            },
+        ),
+        to("one/y", Aim::default()),
+        to(
+            "one/y",
+            Aim {
+                is_alone: true,
+                ..window("_blank")
+            },
+        ),
+        Err(0),
+        Err(0),
+        // The script's way back, and those that the buttons ask for: a step of two on either side leads to nothing.
+        Err(-1),
+        Err(-1),
+        Err(1),
+        Err(1),
+    ];
+    let (mut left, mut wanted) = (came.left, expected.to_vec());
+    let key = |of: &Result<(String, Aim), i32>| format!("{of:?}");
+    left.sort_by_key(key);
+    wanted.sort_by_key(key);
+    assert_eq!(left, wanted);
+    assert_eq!(came.printed, ["goes on"]);
+}
+
+/// What comes from outside while a page runs: HTML §12.2.1 "broadcast", and the cookies as their store has them.
+#[test]
+fn a_page_hears_what_changed_outside() {
+    let sources = [("location.href", ADDRESS)];
+    let visit = Visit {
+        cookies: &["a=1"],
+        local: &[("k", "v"), ("gone", "x")],
+        seed: Some(7),
+        secret: Some([1, 2, 3, 4]),
+        ..plain(&sources)
+    };
+    let script = "<script>addEventListener('storage', function (event) { print(event.key, event.oldValue, event.newValue, event.url, event.storageArea === localStorage, event.isTrusted, localStorage.length); });
+        document.cookie = 'b=2'; localStorage.mine = 1; onload = function () { print(document.cookie, localStorage.length); setTimeout(function () { print(document.cookie, localStorage.k, localStorage.mine); }, 1000); };</script>";
+    let stored = |key, value, by| Changed::Stored {
+        kind: Area::Local,
+        key,
+        value,
+        by,
+    };
+    let other = Some("https://a.test/other");
+    let changes = [
+        Changed::Cookies(&["c=3"]),
+        stored(Some("k"), Some("new"), other),
+        stored(Some("mine"), Some("refused"), None),
+        stored(Some("gone"), None, other),
+        stored(None, None, Some("https://a.test/last")),
+    ];
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    let mut world = World::new(&renderer_page::heap(1 << 30));
+    pages.open(&mut world, &visit);
+    feed(&mut world, &store, script);
+    let mut changes = Some(changes);
+    loop {
+        let rest = pages.run(&mut world, &mut Work::new(1 << 20));
+        match rest {
+            Rest::Waits { .. } if changes.is_some() => {
+                for change in changes.take().into_iter().flatten() {
+                    pages.changed(&mut world, &change);
+                }
+            }
+            Rest::Done => break,
+            rest => goes_on(&store, &mut world, rest),
+        }
+    }
+    let expected = [
+        "a=1; b=2 3",
+        "k v new https://a.test/other true true 0",
+        "gone x null https://a.test/other true true 0",
+        "null null null https://a.test/last true true 0",
+        "c=3 undefined undefined",
+    ];
+    assert_eq!(pages.interpreter.printed, expected);
+}
+
+/// HTML §7.5.9 Unloading documents, with Chrome 159's order of the last two events.
+#[test]
+fn a_page_is_asked_before_it_goes() {
+    let sources = [("location.href", ADDRESS)];
+    let run = |script: &str| {
+        let store = renderer_page::store();
+        let mut pages = Pages::new(&store);
+        let mut world = World::new(&renderer_page::heap(1 << 30));
+        pages.open(&mut world, &plain(&sources));
+        feed(&mut world, &store, script);
+        let mut asks = None;
+        loop {
+            match pages.run(&mut world, &mut Work::new(1 << 20)) {
+                Rest::Done => pages.asks_to_leave(&mut world),
+                Rest::MayLeave(is_asked) => {
+                    asks = Some(is_asked);
+                    pages.hides(&mut world);
+                }
+                Rest::Left => break,
+                rest => goes_on(&store, &mut world, rest),
+            }
+        }
+        assert_eq!(pages.run(&mut world, &mut Work::new(1 << 20)), Rest::Left);
+        (asks, std::mem::take(&mut pages.interpreter.printed))
+    };
+    let hears = "<script>['beforeunload', 'pagehide', 'unload'].forEach(function (kind) { addEventListener(kind, function (event) { print(kind, event.target === document, event.constructor.name, event.cancelable, event.returnValue === '', document.visibilityState); Promise.resolve().then(function () { print('a job'); }); }); });
+        document.addEventListener('visibilitychange', function () { print('visibilitychange', document.visibilityState, document.hidden); });";
+    let expected = [
+        "beforeunload true BeforeUnloadEvent true true visible",
+        "a job",
+        "pagehide true PageTransitionEvent true false visible",
+        "a job",
+        "visibilitychange hidden true",
+    ];
+    let (asks, printed) = run(&format!("{hears}</script>"));
+    assert_eq!(
+        (asks, &printed[..]),
+        (Some(false), &expected.map(str::to_owned)[..])
+    );
+    for (script, expected) in [
+        ("onbeforeunload = function () { return 'text'; }", true),
+        ("onbeforeunload = function () { return null; }", false),
+        ("onbeforeunload = function () { return ''; }", true),
+        ("onbeforeunload = function () { return false; }", true),
+        (
+            "onbeforeunload = function (event) { event.returnValue = 'x'; }",
+            true,
+        ),
+        (
+            "addEventListener('beforeunload', function (event) { event.preventDefault(); })",
+            true,
+        ),
+        (
+            "addEventListener('beforeunload', function () { return 'x'; })",
+            false,
+        ),
+        ("onbeforeunload = function () { throw 1; }", false),
+    ] {
+        assert_eq!(
+            run(&format!("<script>{script}</script>")).0,
+            Some(expected),
+            "{script}"
+        );
+    }
+}
+
+/// HTML §4.2.5.3 the refresh state, and `window.open()`.
+#[test]
+fn a_page_goes_where_its_markup_and_open_say() {
+    let sources = [("location.href", ADDRESS), ("window.name", "mine")];
+    let left = |markup: &str, refresh| {
+        let visit = Visit {
+            refresh,
+            ..plain(&sources)
+        };
+        let came = run(&visit, markup, &[]);
+        let left = came.left.into_iter().map(|left| match left {
+            Ok((address, aim)) => {
+                let how = if aim.replaces { "replaces " } else { "" };
+                let alone = if aim.is_alone { " alone" } else { "" };
+                format!("{how}{address} {}{alone}", aim.window)
+                    .trim_end()
+                    .to_owned()
+            }
+            Err(delta) => delta.to_string(),
+        });
+        (left.collect::<Vec<_>>(), came.printed)
+    };
+    let to = |markup: &str, refresh| left(markup, refresh).0;
+    let there = ["replaces GET https://a.test/x"];
+    assert_eq!(
+        to("<meta http-equiv=Refresh content='1; url=/x'>", ""),
+        there
+    );
+    assert_eq!(
+        to(
+            "<meta http-equiv=refresh content='0;/x'><meta http-equiv=refresh content='0;/y'>",
+            ""
+        ),
+        there
+    );
+    assert_eq!(to("", "0; url=/x"), there);
+    assert_eq!(
+        to("<meta http-equiv=refresh content='0;/y'>", "5;url=/x"),
+        there
+    );
+    let script = "<script>var m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;/x'; onload = function () { setTimeout(function () { document.head.append(m); }, 5); };</script>";
+    assert_eq!(to(script, ""), there);
+    assert_eq!(
+        // The address has a fragment, so it is one in the document itself, as in Chrome 159.
+        to("<meta http-equiv=refresh content=0>", ""),
+        [""; 0]
+    );
+    assert_eq!(
+        to(
+            "<meta http-equiv=refresh content='0;javascript:print(1)'><meta name=refresh content='0;/x'>",
+            ""
+        ),
+        [""; 0]
+    );
+    let script = "<script>onload = function () { setTimeout(function () { print(open('/a'), open('b', 'other', 'width=5,noopener'), open(), open('c', 'mine') === window, open('d', '_SELF') === window, closed);
+        try { open('http://['); } catch (error) { print(error.name); } }, 0); };</script>";
+    let (left, printed) = left(script, "");
+    assert_eq!(
+        left,
+        [
+            "GET https://a.test/a _blank",
+            "GET https://a.test/one/b other alone",
+            "GET about:blank _blank",
+            "GET https://a.test/one/c",
+            "GET https://a.test/one/d"
+        ]
+    );
+    assert_eq!(printed, ["null null null true true false", "SyntaxError"]);
+}

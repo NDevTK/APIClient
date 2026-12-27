@@ -1,0 +1,56 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+addEventListener("error", e => { print("error", e.error && e.error.name, e.error && e.error.message); e.preventDefault(); });
+const log = [], say = name => print(name, log.splice(0).join("; "));
+const tries = (name, run) => { try { print(name, String(run())); } catch (error) { print(name, "threw", error.name, error.message); } };
+class Seen extends HTMLElement {
+  static observedAttributes = ["a", "b"];
+  constructor() { super(); log.push("new " + this.outerHTML + this.isConnected + this.childNodes.length); }
+  connectedCallback() { log.push("in " + this.outerHTML + this.childNodes.length); }
+  disconnectedCallback() { log.push("out " + (this.parentNode && this.parentNode.nodeName)); }
+  adoptedCallback(from, to) { log.push("adopted " + (from === document) + (to === document)); }
+  attributeChangedCallback(...of) { log.push("attribute " + of.map(String).join()); }
+}
+</script>
+<body>
+<x-early id=early a=1><b>in</b></x-early>
+<script>
+print(early.constructor.name, early.matches(":defined"), "customElements" in window, customElements === customElements);
+customElements.whenDefined("x-early").then(of => print("defined", of === Early));
+class Early extends Seen {}
+customElements.define("x-early", Early); say("define"); print(early instanceof Early, early.matches(":defined"), customElements.getName(Early), customElements.get("x-early") === Early, customElements.get("x-none"));
+customElements.define("x-a", class A extends Seen {});
+</script>
+<x-a a=1 c=2 b=3>text<i>i</i></x-a><script>say("parsed");</script>
+<p><b>one<x-a a=9><p>two</b>three</x-a></p><script>say("adoption"); Promise.resolve().then(() => say("then"));</script>
+<table><x-a>foster</x-a><tr><td></table><script>say("foster"); print(document.querySelector("table").previousSibling.nodeName);</script>
+<script>document.write("<x-a b=w>written</x-a><i>after</i>"); say("written"); print(document.body.lastChild.nodeName);</script>
+<script>
+const d = document.createElement("div");
+d.innerHTML = "<x-a a=1 b=2>t</x-a><x-a></x-a>"; say("inner");
+document.body.append(d); say("append"); document.body.prepend(d); say("move"); d.replaceChildren(d.lastChild, "t"); say("replace");
+const other = document.implementation.createHTMLDocument(); other.body.append(d); say("adopt"); d.remove(); say("remove"); document.adoptNode(d); say("back");
+const e = d.firstChild; e.setAttribute("a", "1"); say("set"); e.a = 1; e.setAttributeNS("u:v", "p:a", "q"); say("ns"); e.toggleAttribute("b"); say("toggle"); e.removeAttribute("a"); e.removeAttribute("none"); say("removed"); e.id = "id"; e.className = "c"; e.dataset.a = 1; say("others");
+const copy = e.cloneNode(true); say("clone " + copy.constructor.name); const t = document.createElement("template"); t.innerHTML = "<x-a a=t></x-a>"; say("template"); const c = t.content.cloneNode(true); say("content " + c.firstChild.constructor.name); customElements.upgrade(c); say("upgrade " + c.firstChild.constructor.name); document.body.append(document.importNode(t.content, true)); say("import");
+const made = document.createElement("x-a"); say("create " + made.constructor.name); new Early(); say("new"); print(new Early().outerHTML); log.length = 0;
+customElements.define("x-order", class extends Seen { connectedCallback() { super.connectedCallback(); if (!this.done) { this.done = 1; this.setAttribute("a", "n"); this.remove(); log.push("went"); } } }); document.body.append(document.createElement("x-order")); say("nested");
+const bad = { attr: of => { of.id = 1; }, child: of => { of.append("x"); }, parent: of => { document.createElement("p").append(of); }, other: () => document.createElement("p"), object: () => ({}), throws: () => { throw new Error("boo"); }, name: () => document.createElement("x-a") };
+for (const name in bad) { customElements.define("bad-" + name, class extends HTMLElement { constructor() { super(); return bad[name].call(this, this); } }); const one = document.createElement("bad-" + name); print(name, one.constructor.name, one.localName, one.matches(":defined")); }
+d.innerHTML = "<bad-throws a=1></bad-throws><bad-other></bad-other>"; print(d.firstChild.constructor.name, d.firstChild.matches(":defined"));
+document.body.append(d); print(d.firstChild instanceof customElements.get("bad-throws"), d.firstChild.matches(":defined")); log.length = 0;
+class Button extends HTMLButtonElement { constructor() { super(); log.push("button " + this.outerHTML); } connectedCallback() { log.push("button in"); } }
+d.innerHTML = "<button is=x-button>b</button>"; customElements.define("x-button", Button, { extends: "button" }); say("button"); print(d.firstChild instanceof Button, d.firstChild.matches(":defined"), document.createElement("button", { is: "x-button" }).outerHTML, new Button().outerHTML, document.createElement("button", { is: "x-no" }).matches(":defined"), document.createElement("button", "x-button") instanceof Button); log.length = 0;
+const none = { "no name": () => customElements.define("xa", class {}), "no function": () => customElements.define("x-1", {}), "no constructor": () => customElements.define("x-1", () => 1), "a name twice": () => customElements.define("x-a", class {}), "a class twice": () => customElements.define("x-1", Early), "extends custom": () => customElements.define("x-1", class {}, { extends: "x-a" }), "extends unknown": () => customElements.define("x-1", class {}, { extends: "foo" }), "no prototype": () => { const f = function () {}; f.prototype = 1; customElements.define("x-1", f); }, "no callback": () => { class E {} E.prototype.connectedCallback = 1; customElements.define("x-1", E); }, "no list": () => customElements.define("x-1", class { static observedAttributes = 1; attributeChangedCallback() {} }), "in itself": () => customElements.define("x-1", class { static get formAssociated() { customElements.define("x-2", class {}); } }), "illegal": () => new HTMLElement(), "undefined": () => new (class extends HTMLElement {})(), "wrong base": () => { class W extends HTMLElement {} customElements.define("x-wrong", W, { extends: "p" }); new W(); }, "called": () => HTMLElement(), "upgrade": () => customElements.upgrade(1), "is taken": () => customElements.define("font-face", class {}) };
+for (const name in none) tries(name, none[name]);
+const gets = [], mark = (of, name, gives) => Object.defineProperty(of, name, { get() { gets.push(name); return gives; } });
+class Asked extends HTMLElement {} for (const name of ["formStateRestoreCallback", "formDisabledCallback", "formResetCallback", "formAssociatedCallback", "adoptedCallback", "connectedMoveCallback", "disconnectedCallback", "connectedCallback"]) mark(Asked.prototype, name);
+mark(Asked.prototype, "attributeChangedCallback", () => {}); mark(Asked, "observedAttributes"); mark(Asked, "disabledFeatures"); mark(Asked, "formAssociated", 1); customElements.define("x-asked", Asked); print(gets.join());
+{ class Twice extends HTMLElement { constructor(inner) { if (!inner) new Twice(1); super(); } } customElements.define("x-twice", Twice); d.innerHTML = "<x-twice></x-twice>"; print(d.firstChild.matches(":defined")); }
+{ customElements.define("x-write", class extends HTMLElement { constructor() { super(); document.write("w"); } }); document.write("<x-write></x-write>"); }
+{ const lazy = new Proxy(class extends HTMLElement {}, {}); customElements.define("x-proxy", lazy); print(new lazy().localName, Object.getPrototypeOf(new lazy()) === lazy.prototype); }
+{ let calls = 0; customElements.define("x-throws", class extends HTMLElement { connectedCallback() { calls++; throw new TypeError("in"); } disconnectedCallback() { calls++; } }); const one = document.createElement("x-throws"); document.body.append(one); one.remove(); print(calls); }
+customElements.whenDefined("bad").catch(error => print(error.name, error.message)); print(customElements.whenDefined("x-later") === customElements.whenDefined("x-later"), customElements.whenDefined("x-a") === customElements.whenDefined("x-a"));
+print(Object.prototype.toString.call(customElements), CustomElementRegistry.name);
+</script>
+<script>customElements.define("x-writes", class extends HTMLElement { connectedCallback() { document.write("<b>W</b><script>print('in turn')</scr" + "ipt>"); print(document.querySelector("x-writes").nextSibling); } }); document.write("<x-writes>in</x-writes><i>after</i>"); print(document.body.lastChild.outerHTML, document.querySelector("x-writes").outerHTML, document.querySelector("x-writes ~ b") !== null);</script>

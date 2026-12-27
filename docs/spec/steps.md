@@ -1,0 +1,5 @@
+# The machine's stack is not a limit: steps in place of calls
+
+- Every algorithm that can run page code, or walk what a page can grow, is a step machine whose state is a record on the world's own stack (`docs/renderer-design.md` section 3). No function reaches itself over structure a page can grow (nodes, rules, boxes, a value's nested functions, a nested object), because the page then chooses the depth of the machine's stack. `tools/recgate.mjs --renderer` lists the cycles in the built programs, and `renderer/recursion.txt` names each that is allowed with the reason its depth is fixed.
+- A built-in that calls back (array callbacks, `replace`, `stringify`, getters, reactions, Proxy traps with their invariants) and one that is resolved at its call site (`bind`, `call`, `apply`, spread) is such a machine, run by the one driver. No recognizer, allowlist or predicate of a call site.
+- The state of a step is complete before anything can throw, and a callback's frame owns its arguments; exercise callbacks with a rest parameter.

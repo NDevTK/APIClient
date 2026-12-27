@@ -23,7 +23,7 @@ use apiclient_net_stack::pki::parsed_certificate::{ParsedCertificate, ParsedCert
 use apiclient_net_stack::pki::simple_path_builder_delegate::{
     DigestPolicy, SimplePathBuilderDelegate,
 };
-use apiclient_net_stack::ssl::bytestring::{CBS_ASN1_BITSTRING, CBS_ASN1_SEQUENCE, Cbb, Cbs};
+use crypto::bytestring::{CBS_ASN1_BITSTRING, CBS_ASN1_SEQUENCE, Cbb, Cbs};
 
 use libfuzzer_sys::fuzz_target;
 

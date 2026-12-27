@@ -17,8 +17,7 @@
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
 
-use crate::url::gurl::Gurl;
-use crate::url::url_canon_stdurl::default_port_for_scheme;
+use url::Url;
 
 use super::http_chunked_decoder::HttpChunkedDecoder;
 use super::http_connection_info::HttpConnectionInfo;
@@ -149,7 +148,7 @@ enum State {
 
 pub struct HttpStreamParser {
     io_state: State,
-    url: Gurl,
+    url: Url,
     method: Vec<u8>,
     /// The request body, held until the request is sent.
     upload_data_stream: Option<Rc<RefCell<dyn UploadDataStream>>>,
@@ -206,7 +205,7 @@ impl HttpStreamParser {
     /// initialized. `clock` stamps the request and response times.
     pub fn new(
         connection_is_reused: bool,
-        url: Gurl,
+        url: Url,
         method: &[u8],
         upload_data_stream: Option<Rc<RefCell<dyn UploadDataStream>>>,
         read_buffer: GrowableIoBuffer,
@@ -290,7 +289,7 @@ impl HttpStreamParser {
         self.clock
     }
 
-    pub fn url(&self) -> &Gurl {
+    pub fn url(&self) -> &Url {
         &self.url
     }
 
@@ -948,7 +947,7 @@ impl HttpStreamParser {
 
             // A truncated head is refused over HTTPS, where a MITM could otherwise cut a status line to look
             // like a short HTTP/0.9 response at a record boundary.
-            if self.url.scheme_is_cryptographic() {
+            if matches!(self.url.scheme(), "https" | "wss") {
                 self.io_state = State::Done;
                 return ERR_RESPONSE_HEADERS_TRUNCATED;
             }
@@ -972,7 +971,7 @@ impl HttpStreamParser {
         if result < 0 {
             if result == ERR_SSL_CLIENT_AUTH_CERT_NEEDED {
                 assert!(
-                    self.url.scheme_is_cryptographic(),
+                    matches!(self.url.scheme(), "https" | "wss"),
                     "only a TLS socket asks for a client certificate"
                 );
             }
@@ -1107,9 +1106,7 @@ impl HttpStreamParser {
             }
             // HTTP/0.9 is accepted on the scheme's default port only, apart from Shoutcast's "ICY" over http,
             // which relies on it on other ports.
-            if default_port_for_scheme(self.url.scheme().as_bytes())
-                != self.url.effective_int_port()
-            {
+            if self.url.port().is_some() {
                 let start = &self.read_buf.everything()[..self.read_buf.offset().min(3)];
                 if self.read_buf.offset() < 3
                     || self.url.scheme() != "http"

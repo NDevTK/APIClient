@@ -1,0 +1,23 @@
+//! From styles to places: boxes from the tree and its styles, and fragments from boxes (docs/renderer-design.md §15).
+#![forbid(unsafe_code)]
+
+mod away;
+mod breaks;
+pub mod caret;
+pub mod fields;
+mod flex;
+pub mod floats;
+pub mod flow;
+mod form;
+pub mod fragment;
+pub mod grid;
+pub mod hit;
+pub mod lines;
+pub mod order;
+pub mod place;
+pub mod stacking;
+pub mod store;
+pub mod style;
+pub mod table;
+pub mod tree;
+pub mod unit;

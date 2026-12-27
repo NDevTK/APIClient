@@ -232,3 +232,40 @@ fn a_long_text_takes_no_stack_and_work_by_its_length() {
         );
     }
 }
+
+/// ECMAScript §22.2.2.1 Notation: a group that took no part is undefined. Which may be left out, and which texts have a match with
+/// such a group.
+#[test]
+fn a_pattern_can_be_asked_for_a_group() {
+    let optional = |source: &str| {
+        let compiled = Compiler::new(source.into(), "".into()).step(&mut Work::new(1 << 30));
+        let Step::Done(program) = compiled else {
+            panic!("{source}: {compiled:?}");
+        };
+        program.optional.to_vec()
+    };
+    assert_eq!(
+        optional("(a)(?:(b)|c)(d)?(e)*(f)+(?!(g))(?=(h)?)(i){0}"),
+        [2, 3, 4, 7]
+    );
+    assert_eq!(optional("(a)|(b(c))"), [1, 2, 3]);
+    let matches = |source: &str, group: u32, text: &str| {
+        let mut compiler = Compiler::taking(source.into(), "".into(), Some(group));
+        let Step::Done(program) = compiler.step(&mut Work::new(1 << 30)) else {
+            panic!("{source}");
+        };
+        let mut search = Match::new(0);
+        search.step(&program, &text.into(), &mut Work::new(1 << 20)) == Outcome::Found
+    };
+    let source = "[?&]id(=([^&#]*)|&|#|$)";
+    for (text, has) in [
+        ("?id", false),
+        ("?id&", false),
+        ("?id=", true),
+        ("?a&id=7", true),
+    ] {
+        assert_eq!(matches(source, 2, text), has, "{text}");
+        assert!(matches(source, 1, text), "{text}");
+    }
+    assert!(!matches("^(?:(a)|b)*$", 1, "bb") && matches("^(?:(a)|b)*$", 1, "aa"));
+}

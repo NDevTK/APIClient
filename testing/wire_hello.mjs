@@ -12,8 +12,7 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hostExample } from '../engine/native_host.mjs';
-import { objStore } from '../engine/obj_store.mjs';
+import { hostExample } from '../tools/host_build.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CAPTURE = join(ROOT, 'testing', 'wire_capture.mjs');
@@ -33,7 +32,7 @@ const run = (cmd, argv) => new Promise((resolve) => {
   c.on('exit', (code) => resolve({ code, out }));
 });
 
-const sender = hostExample(ROOT, objStore(join(ROOT, 'engine')), 'apiclient-net-stack', 'client_hello_send');
+const sender = hostExample('apiclient-net-stack', 'client_hello_send');
 const work = mkdtempSync(join(tmpdir(), 'wire-hello-'));
 const chromeLog = join(work, 'chrome.jsonl'), nativeLog = join(work, 'native.jsonl');
 if (args.chrome) await run(process.execPath, [CAPTURE, '--chrome', args.chrome, chromeLog, String(PORT)]);

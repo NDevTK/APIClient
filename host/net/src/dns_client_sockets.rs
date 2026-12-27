@@ -75,8 +75,8 @@ impl DnsClientSockets {
             args: &[binary.as_os_str(), "--type=dns-sockets".as_ref()],
             env: &[],
             read: &[],
-            code: None,
             channel: child_end,
+            region: None,
             priority: apiclient_sandbox::Priority::UserBlocking,
         })?;
         let chan = Arc::new(chan);

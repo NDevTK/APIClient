@@ -3,9 +3,9 @@
 //! next stream, and Close. Chromium has no unittest of its own for it at 159.0.8154.112; HttpNetworkTransaction's
 //! tests drive it there.
 
-use crate::url::gurl::Gurl;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use url::Url;
 
 use super::http_basic_stream::HttpBasicStream;
 use super::http_request_headers::HttpRequestHeaders;
@@ -38,9 +38,8 @@ impl Clock for FixedClock {
 
 fn request(spec: &str, method: &str) -> Rc<HttpRequestInfo> {
     Rc::new(HttpRequestInfo {
-        url: Gurl::new(spec),
         method: method.as_bytes().to_vec(),
-        ..HttpRequestInfo::default()
+        ..HttpRequestInfo::new(Url::parse(spec, None).expect("an address"))
     })
 }
 

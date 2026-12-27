@@ -4,12 +4,13 @@
 
 use crate::class::{ClassReader, Fold, Rules};
 use crate::flags::Flags;
+use crate::groups::Groups;
 use crate::program::{Instruction, Program};
 use crate::set::{Members, Ranges, Set};
 use crate::syntax::Syntax;
 use crate::tree::{Captures, Kind, Link, Shorthand};
 use renderer_base::Work;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A place in the code that is known once it is reached.
 type Label = u32;
@@ -86,6 +87,9 @@ pub(crate) struct Emitter {
     own: u32,
     registers: u32,
     stage: Stage,
+    optional: Vec<u32>,
+    /// The nodes around the group that every match is to have.
+    around: BTreeSet<Link>,
 }
 
 #[derive(Debug)]
@@ -109,7 +113,8 @@ struct First {
 }
 
 impl Emitter {
-    pub fn new(mut syntax: Syntax) -> Emitter {
+    pub fn new(mut syntax: Syntax, group: Option<u32>) -> Emitter {
+        let Groups { optional, around } = Groups::of(&syntax, group);
         let registers = syntax.groups.checked_add(1).and_then(|n| n.checked_mul(2));
         let lists = std::mem::take(&mut syntax.lists);
         let mut emitter = Emitter {
@@ -126,6 +131,8 @@ impl Emitter {
             own: 0,
             registers: registers.expect("2^31 groups, more than any text holds"),
             stage: Stage::Tasks,
+            optional,
+            around,
             syntax,
         };
         emitter.tasks.push(Task::Write(Instruction::Match));
@@ -188,6 +195,7 @@ impl Emitter {
         Program {
             flags: self.syntax.flags,
             groups: self.syntax.groups,
+            optional: std::mem::take(&mut self.optional).into(),
             names: std::mem::take(&mut self.syntax.names).into(),
             code: std::mem::take(&mut self.code).into(),
             sets: std::mem::take(&mut self.sets).into(),
@@ -257,12 +265,26 @@ impl Emitter {
         self.tasks.extend(tasks.into_iter().rev());
     }
 
+    /// The alternative with the group that every match is to have, or all of them.
+    fn alternatives(&self, first: Link) -> (Link, bool) {
+        let tree = &self.syntax.tree;
+        let mut at = first;
+        while at != Link::NONE {
+            if self.around.contains(&at) {
+                return (at, true);
+            }
+            at = tree.at(at).next;
+        }
+        (first, tree.at(first).next == Link::NONE)
+    }
+
     /// Puts off a disjunction.
     fn body(&mut self, alternatives: Link, back: bool) {
+        let (alternatives, alone) = self.alternatives(alternatives);
         let Kind::Alternative { terms } = self.syntax.tree.at(alternatives).kind else {
             unreachable!("a disjunction is a list of alternatives")
         };
-        if self.syntax.tree.at(alternatives).next == Link::NONE {
+        if alone {
             self.tasks([Task::Terms { at: terms, back }]);
             return;
         }
@@ -327,10 +349,11 @@ impl Emitter {
                         greedy,
                         captures,
                     } => {
+                        let least = u32::from(self.around.contains(&at));
                         self.repeated(
                             of,
                             Times {
-                                min,
+                                min: min.max(least),
                                 max,
                                 greedy,
                                 captures,

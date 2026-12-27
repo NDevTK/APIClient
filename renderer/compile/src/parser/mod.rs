@@ -11,13 +11,13 @@ mod pattern;
 mod statement;
 
 use crate::lexer::{Legacy, Lexer, SyntaxError, Token, Unit, mark};
-use crate::names::{Conflict, Names, Numbered};
+use crate::names::{Conflict, Names};
 use expression::Paren;
 use goal::{Ends, Goal, Make};
 use member::{Member, OpenClass, OpenObject};
 use module::Clause;
 use pattern::Convert;
-use renderer_base::{Text, Work};
+use renderer_base::{Numbered, Text, Work};
 use renderer_content::source::{Around, Entry};
 use renderer_content::store::{Name, Store};
 use renderer_content::tree::{
@@ -135,6 +135,9 @@ fn is_reserved_in_strict(name: Name) -> bool {
 }
 
 const STRICT_RESERVED: &str = "Unexpected strict mode reserved word";
+/// Parameters a function can have and arguments a call, where Chrome 159 refuses more.
+const MOST_GIVEN: u32 = 65_525;
+
 const STRICT_NAME: &str = "Unexpected eval or arguments in strict mode";
 
 impl<U: Unit> Parser<U> {
@@ -146,7 +149,9 @@ impl<U: Unit> Parser<U> {
         };
         let strict = module || around.strict;
         let (kind, scope) = match entry {
-            Entry::Script | Entry::Function { .. } => (FunctionKind::Script, ScopeKind::Script),
+            Entry::Script | Entry::Valued | Entry::Function { .. } => {
+                (FunctionKind::Script, ScopeKind::Script)
+            }
             Entry::Module => (FunctionKind::Module, ScopeKind::Module),
             Entry::Eval(_) => (FunctionKind::Eval, ScopeKind::Eval),
         };
@@ -167,8 +172,9 @@ impl<U: Unit> Parser<U> {
             from: 0,
             to: number(source.len()),
             this_names: Vec::new(),
+            given_to: 0,
         });
-        let mut names = Names::new(module);
+        let mut names = Names::new(module, around.site.is_some());
         names.open(&mut tree, scope);
         let (start, ends) = (0, Ends::Source);
         let first = match entry {
@@ -260,6 +266,10 @@ impl<U: Unit> Parser<U> {
 
     pub fn take_tree(&mut self) -> Tree {
         assert!(self.finished, "the text is read before its tree is taken");
+        if matches!(self.entry, Entry::Module) {
+            // One without an `await` at its top runs to its end, as a script does.
+            self.tree.functions[0].is_async = self.tree.module.top_level_await;
+        }
         std::mem::take(&mut self.tree)
     }
 
@@ -515,7 +525,16 @@ impl<U: Unit> Parser<U> {
     fn name_value(&mut self, value: At, name: Name) {
         let own = match self.tree.node(self.tree.bare(value)) {
             Node::Function(function) => &mut self.tree.functions[function as usize].name,
-            Node::Class(class) => &mut self.tree.classes[class as usize].name,
+            Node::Class(class) => {
+                let constructor = self.tree.classes[class as usize].constructor;
+                if let Node::Function(function) = self.tree.node(constructor) {
+                    let own = &mut self.tree.functions[function as usize].name;
+                    if *own == Name::EMPTY {
+                        *own = name;
+                    }
+                }
+                &mut self.tree.classes[class as usize].name
+            }
             _ => return,
         };
         if *own == Name::EMPTY {
@@ -526,7 +545,16 @@ impl<U: Unit> Parser<U> {
     /// `name_value` where the target is an identifier.
     fn name_by(&mut self, value: At, target: At) {
         if let Node::Identifier { name, .. } = self.tree.node(target) {
-            self.name_value(value, name);
+            return self.name_value(value, name);
+        }
+        let of = match self.tree.node(self.tree.bare(value)) {
+            Node::Class(class) => self
+                .tree
+                .node(self.tree.classes[class as usize].constructor),
+            of => of,
+        };
+        if let Node::Function(function) = of {
+            self.tree.functions[function as usize].given_to = target;
         }
     }
 

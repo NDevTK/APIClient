@@ -4,6 +4,7 @@
 //! What a step is charged keeps the thread's quantum only. The path that evaluates a text is charged `cost` for all of
 //! it, whether or not another path had it read before, so its clock is a function of the path alone.
 
+use crate::around;
 use crate::emit::State;
 use crate::lexer::{SyntaxError, Unit};
 use crate::parser::Parser;
@@ -69,12 +70,13 @@ pub struct Compiler {
     stage: Stage,
 }
 
-/// Work a path is charged for each unit of a text it evaluates: reading it and making all its code.
-const WORK_PER_UNIT: u64 = 3;
+/// How many units of a text a path evaluates for a unit of work. Reading one took 0.11 to 0.2 microseconds on the scripts of react.dev
+/// (`syntax sources`, 2026-12-26), where a unit of work takes half of one, and the paths that evaluate a text read it once for all.
+const UNITS_PER_WORK: u64 = 4;
 
 /// What a path is charged when it evaluates a text of `length` units.
 pub fn cost(length: usize) -> u64 {
-    1 + length as u64 * WORK_PER_UNIT
+    1 + length as u64 / UNITS_PER_WORK
 }
 
 impl Compiler {
@@ -172,15 +174,14 @@ impl Compiler {
                 tree,
                 planner,
             } => {
-                match planner.step(tree, work) {
-                    Ok(None) => {}
-                    Ok(Some(plan)) => {
-                        let (text, entry) = text().clone();
-                        let tree = std::mem::take(&mut **tree);
-                        let source = store.put_source(*digest, text, entry, tree, plan);
-                        self.top_level(store, source);
-                    }
-                    Err((at, what)) => return Ok(Some(Step::Gap(Gap { at, what }))),
+                if planner.is_new() {
+                    around::declare(store, &text().1, tree)?;
+                }
+                if let Some(plan) = planner.step(tree, work) {
+                    let (text, entry) = text().clone();
+                    let tree = std::mem::take(&mut **tree);
+                    let source = store.put_source(*digest, text, entry, tree, plan);
+                    self.top_level(store, source);
                 }
                 return Ok(None);
             }
@@ -188,7 +189,7 @@ impl Compiler {
                 let code = *code;
                 if store.made(code).is_none() {
                     let (source, _) = store.source_of(code);
-                    match state.step(source, work) {
+                    match state.step(store, source, work) {
                         Ok(None) => return Ok(None),
                         Ok(Some(made)) => store.put_code(code, made),
                         Err(what) => {
@@ -217,6 +218,22 @@ fn read<U: Unit>(
 ) -> Result<Option<Tree>, SyntaxError> {
     let done = parser.step(store, work)?;
     Ok(done.then(|| parser.take_tree()))
+}
+
+/// Whether the text is one of the language, in one go. The store keeps nothing of it but its names.
+pub fn is_program(store: &Store, text: Arc<Text>, entry: Entry) -> bool {
+    fn reads<U: Unit>(mut parser: Parser<U>, store: &Store) -> bool {
+        loop {
+            match parser.step(store, &mut Work::new(u32::MAX)) {
+                Ok(false) => {}
+                read => return read.is_ok(),
+            }
+        }
+    }
+    match &*text {
+        Text::Latin1(_) => reads(Parser::<u8>::new(text, entry), store),
+        Text::Units(_) => reads(Parser::<u16>::new(text, entry), store),
+    }
 }
 
 /// Makes the code of a script's top level without a rest and returns its number.

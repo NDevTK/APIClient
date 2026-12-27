@@ -7,8 +7,9 @@ use url::Url;
 
 use crate::egress_url::EgressUrl;
 
-/// Referrer Policy §3 Referrer Policies; the empty string is the policy container's, substituted before §8.3.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Referrer Policy §3 Referrer Policies; the empty string is the policy container's, substituted before §8.3, and its default is
+/// the "default referrer policy".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ReferrerPolicy {
     NoReferrer,
     NoReferrerWhenDowngrade,
@@ -16,6 +17,7 @@ pub enum ReferrerPolicy {
     Origin,
     StrictOrigin,
     OriginWhenCrossOrigin,
+    #[default]
     StrictOriginWhenCrossOrigin,
     UnsafeUrl,
 }
@@ -50,21 +52,21 @@ impl ReferrerPolicy {
 /// §8.4: a local scheme (about, blob, data) has no referrer; otherwise URL §4.5's serialization without
 /// credentials and fragment, and with `origin_only` also without path and query.
 fn strip_for_referrer(href: &str, origin_only: bool) -> Option<String> {
-    let u = Url::parse(href).unwrap_or_else(|e| {
-        panic!("a referrer source is not a URL ({e}); the zone's document record holds parsed URLs")
+    let u = Url::parse(href, None).unwrap_or_else(|| {
+        panic!("a referrer source is not a URL; the zone's document record holds parsed URLs")
     });
     if matches!(u.scheme(), "about" | "blob" | "data") {
         return None;
     }
     let mut s = format!("{}:", u.scheme());
-    if u.has_authority() {
+    if let Some(host) = u.host_str() {
         s.push_str("//");
-        s.push_str(u.host_str().unwrap_or(""));
+        s.push_str(host);
         if let Some(port) = u.port() {
             s.push_str(&format!(":{port}"));
         }
     }
-    if origin_only && !u.cannot_be_a_base() {
+    if origin_only && !u.has_opaque_path() {
         s.push('/');
     } else {
         s.push_str(u.path());
@@ -119,24 +121,15 @@ pub fn url_potentially_trustworthy(url: &str) -> bool {
         || (h.len() > 11 && h.ends_with(".localhost."))
 }
 
-/// §8.3 for a request whose client is a Window: `referrer` is "client" or an absolute URL, `client_url` the
-/// document's URL, `current_url` the request's. Answers the Referer value, or None for no referrer.
+/// §8.3 for a request whose client is a Window: `referrer` is an absolute URL, `current_url` the request's. Answers the Referer
+/// value, or None for no referrer.
 pub fn request_referrer(
     referrer: &str,
     policy: ReferrerPolicy,
-    client_url: &str,
     current_url: &str,
 ) -> Option<String> {
-    let source = if referrer == "client" {
-        if origin_of(client_url) == "null" {
-            return None;
-        }
-        client_url
-    } else {
-        referrer
-    };
-    let mut url = strip_for_referrer(source, false)?;
-    let origin = strip_for_referrer(source, true)
+    let mut url = strip_for_referrer(referrer, false)?;
+    let origin = strip_for_referrer(referrer, true)
         .expect("a URL with a referrer has an origin-only referrer");
     if url.len() > 4096 {
         url = origin.clone();
@@ -164,16 +157,19 @@ pub fn request_referrer(
 }
 
 /// Fetch §3.2 for a request whose serialized origin is `origin` (already "null" for a tainted redirect): the
-/// Origin value, or None where Fetch appends none. `mode` is the request's mode.
+/// Origin value, or None where Fetch appends none. `mode` is the request's mode. `is_scripted`: `fetch()` or an XMLHttpRequest asks,
+/// whose GET of the page's own origin has none; the standard says so of every request, and Chrome 159 sends it with what an element,
+/// an import or a link asks in CORS mode.
 pub fn request_origin_header(
     origin: &str,
     method: &str,
     mode: &str,
     url: &str,
     policy: ReferrerPolicy,
+    is_scripted: bool,
 ) -> Option<String> {
     let same_origin = origin_of(url) == origin;
-    if !same_origin && mode == "cors" {
+    if mode == "cors" && !(same_origin && is_scripted) {
         return Some(origin.to_owned());
     }
     if method == "GET" || method == "HEAD" {
@@ -211,7 +207,7 @@ mod tests {
     /// same-origin, cross-origin and downgrade answers.
     #[test]
     fn referrer_by_policy() {
-        let r = |p, to: &str| request_referrer("client", p, DOC, to);
+        let r = |p, to: &str| request_referrer(DOC, p, to);
         let full = Some("https://a.test/p/q?x=1".to_owned());
         let origin = Some("https://a.test/".to_owned());
         assert_eq!(r(UnsafeUrl, "http://b.test/"), full);
@@ -229,7 +225,7 @@ mod tests {
         assert_eq!(r(NoReferrerWhenDowngrade, "http://b.test/"), None);
         // A client whose origin is opaque sends no referrer.
         assert_eq!(
-            request_referrer("client", UnsafeUrl, "data:text/html,x", "https://a.test/"),
+            request_referrer("data:text/html,x", UnsafeUrl, "https://a.test/"),
             None
         );
         // A loopback address is potentially trustworthy, so it is no downgrade.
@@ -240,12 +236,18 @@ mod tests {
     /// otherwise sends none; outside cors the policy decides whether it is "null".
     #[test]
     fn origin_header() {
-        let o = |m, mode, url, p| request_origin_header("https://a.test", m, mode, url, p);
+        let o = |m, mode, url, p| request_origin_header("https://a.test", m, mode, url, p, true);
         let a = Some("https://a.test".to_owned());
         let null = Some("null".to_owned());
         assert_eq!(o("GET", "cors", "https://b.test/", NoReferrer), a);
         assert_eq!(o("GET", "cors", "https://a.test/", NoReferrer), None);
         assert_eq!(o("GET", "no-cors", "https://b.test/", UnsafeUrl), None);
+        // What an element asks of the page's own origin: `<script crossorigin>`, a module, a font, and a script without the attribute.
+        let element = |mode| {
+            let to = "https://a.test/";
+            request_origin_header("https://a.test", "GET", mode, to, NoReferrer, false)
+        };
+        assert_eq!((element("cors"), element("no-cors")), (a.clone(), None));
         assert_eq!(o("POST", "cors", "https://a.test/", NoReferrer), a);
         assert_eq!(o("POST", "no-cors", "https://b.test/", NoReferrer), null);
         assert_eq!(

@@ -4,7 +4,7 @@ use crate::flags::Flags;
 use crate::set::{Members, Ranges};
 use crate::tree::{Kind, Link, Operation, Shorthand, Tree};
 use renderer_base::Work;
-use renderer_unicode::{Case, Property, property};
+use unicode::{Case, Property, property};
 
 /// What the flags and the modifiers at a place say of its characters.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

@@ -2,18 +2,17 @@
 //! list of a machine's fonts holds too (machine.rs). The zone takes them as input, since a font file wrote them: a record that is
 //! not of the form is none.
 
-use std::path::Path;
-use std::sync::Arc;
-
 use crate::coverage::{Coverage, LAST};
-use crate::languages::{LangSet, Rows, are_rows};
-use crate::pattern::{Object, Pattern, Truth, Value};
+use crate::languages::{Rows, are_rows};
 
 /// One font of a file: its only one, or one of a collection's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontFace {
     /// Its place in the collection.
     pub place: u16,
+    /// Its sfnt version, and where its tables are in the file.
+    pub kind: [u8; 4],
+    pub tables: Vec<Table>,
     pub coverage: Coverage,
     pub languages: Rows,
     /// OS/2's achVendID, empty where it has none.
@@ -30,6 +29,13 @@ pub struct FontFace {
     pub pixel_sizes: Vec<f64>,
     /// Its default instance, and then the named ones of a variable font.
     pub instances: Vec<Instance>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Table {
+    pub tag: [u8; 4],
+    pub at: u32,
+    pub length: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,7 +57,7 @@ pub struct Instance {
 }
 
 /// The form's own version: a list kept in another one is read anew.
-pub const FORM: u32 = 1;
+pub const FORM: u32 = 2;
 
 struct Writer(Vec<u8>);
 
@@ -79,6 +85,12 @@ pub fn write(faces: &[FontFace]) -> Vec<u8> {
     let mut w = Writer(Vec::new());
     w.list(faces, |w, f| {
         w.n(u32::from(f.place));
+        w.0.extend(f.kind);
+        w.list(&f.tables, |w, t| {
+            w.0.extend(t.tag);
+            w.n(t.at);
+            w.n(t.length);
+        });
         w.list(f.coverage.ranges(), |w, &(a, b)| {
             w.n(a);
             w.n(b);
@@ -173,6 +185,14 @@ pub fn read(record: &[u8]) -> Option<Vec<FontFace>> {
     let faces = r.list(LIST_MAX, |r| {
         let face = FontFace {
             place: r.short()?,
+            kind: r.bytes()?,
+            tables: r.list(LIST_MAX, |r| {
+                Some(Table {
+                    tag: r.bytes()?,
+                    at: r.n()?,
+                    length: r.n()?,
+                })
+            })?,
             coverage: Coverage::checked(r.list(RANGES_MAX, |r| Some((r.n()?, r.n()?)))?)?,
             languages: {
                 let mut rows = Rows::default();
@@ -213,72 +233,38 @@ pub fn read(record: &[u8]) -> Option<Vec<FontFace>> {
 }
 
 impl FontFace {
-    /// The pattern of each instance (FcFreeTypeQueryFaceInternal), of the font in the file at `path`. A font that names no family
-    /// is known by its file's name.
-    pub fn patterns(&self, path: &Path) -> impl Iterator<Item = Pattern> {
-        let file = Value::text(&path.to_string_lossy());
-        let coverage = Value::Coverage(Arc::new(self.coverage.clone()));
-        let languages = Value::Languages(Arc::new(LangSet::of_rows(self.languages)));
-        let flag = |b: bool| Value::Bool(Truth::from(b));
-        self.instances.iter().map(move |i| {
-            let mut p = Pattern::default();
-            let mut texts = |object, all: &[String]| {
-                for s in all {
-                    p.add(object, Value::text(s));
-                }
-            };
-            texts(Object::STYLE, &i.styles);
-            if i.families.is_empty() {
-                let name = path.file_stem().unwrap_or_default().to_string_lossy();
-                let style = i.styles.first().map_or("Regular", String::as_str);
-                texts(Object::FULLNAME, &[format!("{name} {style}")]);
-                texts(Object::POSTSCRIPT_NAME, &[postscript_of(&name)]);
-                texts(Object::FAMILY, &[name.into_owned()]);
-            } else {
-                texts(Object::FAMILY, &i.families);
-                texts(Object::FULLNAME, &i.full_names);
-                texts(Object::POSTSCRIPT_NAME, std::slice::from_ref(&i.postscript));
+    /// The bytes of this font alone, an sfnt of its tables, where `read` fills what is at a place in the file. A record is input: none
+    /// where its tables are not all in the file's `size`, or are more than it together.
+    pub fn alone(
+        &self,
+        size: u64,
+        mut read: impl FnMut(u64, &mut [u8]) -> bool,
+    ) -> Option<Vec<u8>> {
+        let all: u64 = self.tables.iter().map(|t| u64::from(t.length)).sum();
+        let count = u16::try_from(self.tables.len()).ok()?;
+        (all <= size).then_some(())?;
+        let log = count.checked_ilog2()?;
+        let range = 16 << log;
+        let mut b = self.kind.to_vec();
+        let numbers = [count.into(), range, log, 16 * u32::from(count) - range];
+        for n in numbers {
+            b.extend_from_slice(&u16::try_from(n).ok()?.to_be_bytes());
+        }
+        let mut at = 12 + 16 * u32::from(count);
+        for t in &self.tables {
+            b.extend_from_slice(&t.tag);
+            for n in [0, at, t.length] {
+                b.extend_from_slice(&n.to_be_bytes());
             }
-            p.add(Object::FILE, file.clone());
-            let index = i32::from(self.place) | i32::from(i.number) << 16;
-            p.add(Object::INDEX, Value::Integer(index));
-            p.add(Object::SLANT, Value::Integer(i.slant));
-            p.add(Object::WEIGHT, Value::Double(i.weight));
-            p.add(Object::WIDTH, Value::Double(i.width));
-            match i.size {
-                Some((a, b)) if a == b => p.add(Object::SIZE, Value::Double(a)),
-                Some((a, b)) => p.add(Object::SIZE, Value::Range(a, b)),
-                None => {}
-            }
-            for s in &self.pixel_sizes {
-                p.add(Object::PIXEL_SIZE, Value::Double(*s));
-            }
-            let foundry = match self.foundry.as_str() {
-                "" => "unknown",
-                foundry => foundry,
-            };
-            p.add(Object::FOUNDRY, Value::text(foundry));
-            p.add(
-                Object::FONTFORMAT,
-                Value::text(if self.cff { "CFF" } else { "TrueType" }),
-            );
-            p.add(Object::FONT_WRAPPER, Value::text("SFNT"));
-            p.add(Object::FONTVERSION, Value::Integer(self.revision));
-            p.add(Object::ORDER, Value::Integer(0));
-            p.add(Object::OUTLINE, flag(self.outline));
-            p.add(Object::SCALABLE, flag(self.outline || self.color));
-            p.add(Object::COLOR, flag(self.color));
-            p.add(Object::SYMBOL, flag(self.symbol));
-            p.add(Object::DECORATIVE, flag(i.decorative));
-            p.add(Object::VARIABLE, flag(false));
-            p.add(Object::NAMED_INSTANCE, flag(i.number > 0));
-            if !self.outline {
-                p.add(Object::ANTIALIAS, flag(false));
-            }
-            p.add(Object::CHARSET, coverage.clone());
-            p.add(Object::LANG, languages.clone());
-            p
-        })
+            at = at.checked_add(t.length)?.checked_next_multiple_of(4)?;
+        }
+        for t in &self.tables {
+            let from = b.len();
+            b.resize(from + t.length as usize, 0);
+            read(t.at.into(), &mut b[from..]).then_some(())?;
+            b.resize(b.len().next_multiple_of(4), 0);
+        }
+        Some(b)
     }
 }
 
@@ -298,6 +284,12 @@ pub(crate) mod tests {
     pub fn face(families: &[&str], style: &str, chars: (u32, u32)) -> FontFace {
         FontFace {
             place: 0,
+            kind: [0, 1, 0, 0],
+            tables: vec![Table {
+                tag: *b"cmap",
+                at: 28,
+                length: 4,
+            }],
             coverage: Coverage::of(vec![chars]),
             languages: Rows::default(),
             foundry: "TEST".to_owned(),
@@ -349,20 +341,5 @@ pub(crate) mod tests {
             }
         }
         assert!(refused > good.len(), "{refused}");
-    }
-
-    #[test]
-    fn a_font_with_no_family_is_its_file() {
-        let f = face(&[], "Bold", (32, 126));
-        let p = f.patterns(Path::new("/a/My Font.ttf")).next().expect("one");
-        assert_eq!(p.first(Object::FAMILY), Some(&Value::text("My Font")));
-        assert_eq!(
-            p.first(Object::FULLNAME),
-            Some(&Value::text("My Font Bold"))
-        );
-        assert_eq!(
-            p.first(Object::POSTSCRIPT_NAME),
-            Some(&Value::text("My-Font"))
-        );
     }
 }

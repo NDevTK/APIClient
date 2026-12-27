@@ -1,0 +1,1 @@
+var blocked = "ran"; print("block.js", document.currentScript.getAttribute("src"), document.getElementById("late")); document.write("<u id=u></u>"); print(document.getElementById("u") !== null); Promise.resolve().then(function () { print("a job of block.js"); });

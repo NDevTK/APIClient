@@ -1,0 +1,278 @@
+# Google Chrome for Testing 159.0.8154.112
+0 0 "" "" true null true 0 false true null true
+get readystatechange 1 0 Event  false false true
+opened 1
+get loadstart 1 0 ProgressEvent false,0,0 false false true
+sent 1
+get job of readystatechange
+get job of loadstart
+a job
+get readystatechange 2 200 Event  false false true
+get job of readystatechange
+get readystatechange 3 200 Event  false false true
+get job of readystatechange
+get progress 3 200 ProgressEvent true,61,61 false false true
+get job of progress
+get readystatechange 4 200 Event  false false true
+get job of readystatechange
+{"name":"a\u00e9","list":[1,2.5,"x",{"y":true}],"none":null} true 200 OK data.json?5 application/json null ["content-length: 61","content-type: application/json"]
+get load 4 200 ProgressEvent true,61,61 false false true
+get job of load
+get loadend 4 200 ProgressEvent true,61,61 false false true
+get job of loadend
+get behind
+post readystatechange 1 0 Event  false false true
+post loadstart 1 0 ProgressEvent false,0,0 false false true
+post upload loadstart true,0,7
+post job of readystatechange
+post job of loadstart
+post upload progress true,7,7
+post upload load true,7,7
+post upload loadend true,7,7
+post readystatechange 2 200 Event  false false true
+post job of readystatechange
+post readystatechange 3 200 Event  false false true
+post job of readystatechange
+post progress 3 200 ProgressEvent true,119,119 false false true
+post job of progress
+post readystatechange 4 200 Event  false false true
+post job of readystatechange
+post load 4 200 ProgressEvent true,119,119 false false true
+post job of load
+post loadend 4 200 ProgressEvent true,119,119 false false true
+post job of loadend
+{"method":"POST","url":"/echo?5","headers":{"content-type":"text/plain;charset=UTF-8","x-one":"1, 2"},"body":"body é"}
+post behind
+none readystatechange 1 0 Event  false false true
+none loadstart 1 0 ProgressEvent false,0,0 false false true
+none job of readystatechange
+none job of loadstart
+none readystatechange 2 200 Event  false false true
+none job of readystatechange
+none readystatechange 3 200 Event  false false true
+none job of readystatechange
+none progress 3 200 ProgressEvent true,56,56 false false true
+none job of progress
+none readystatechange 4 200 Event  false false true
+none job of readystatechange
+none load 4 200 ProgressEvent true,56,56 false false true
+none job of load
+none loadend 4 200 ProgressEvent true,56,56 false false true
+none job of loadend
+{"method":"POST","url":"/echo?5","headers":{},"body":""}
+none behind
+missing readystatechange 1 0 Event  false false true
+missing loadstart 1 0 ProgressEvent false,0,0 false false true
+missing job of readystatechange
+missing job of loadstart
+missing readystatechange 2 404 Event  false false true
+missing job of readystatechange
+missing readystatechange 4 404 Event  false false true
+missing job of readystatechange
+missing load 4 404 ProgressEvent false,0,0 false false true
+missing job of load
+missing loadend 4 404 ProgressEvent false,0,0 false false true
+missing job of loadend
+404 Not Found ""
+missing behind
+fails readystatechange 1 0 Event  false false true
+fails loadstart 1 0 ProgressEvent false,0,0 false false true
+fails upload loadstart true,0,1
+fails job of readystatechange
+fails job of loadstart
+fails readystatechange 4 0 Event  false false true
+fails job of readystatechange
+fails upload error false,0,0
+fails upload loadend false,0,0
+fails error 4 0 ProgressEvent false,0,0 false false true
+fails job of error
+fails loadend 4 0 ProgressEvent false,0,0 false false true
+fails job of loadend
+0 "" "" 4 true
+fails behind
+aborted readystatechange 1 0 Event  false false true
+aborted loadstart 1 0 ProgressEvent false,0,0 false false true
+aborted upload loadstart true,0,1
+aborted job of readystatechange
+aborted job of loadstart
+aborted readystatechange 4 0 Event  false false true
+aborted upload abort false,0,0
+aborted upload loadend false,0,0
+aborted abort 4 0 ProgressEvent false,0,0 false false true
+aborted loadend 4 0 ProgressEvent false,0,0 false false true
+behind abort 0 0
+aborted job of readystatechange
+aborted job of abort
+aborted job of loadend
+aborted behind
+aborted before readystatechange 1 0 Event  false false true
+1
+aborted before loadstart 1 0 ProgressEvent false,0,0 false false true
+aborted before readystatechange 4 0 Event  false false true
+aborted before abort 4 0 ProgressEvent false,0,0 false false true
+aborted before loadend 4 0 ProgressEvent false,0,0 false false true
+0
+aborted before job of readystatechange
+aborted before job of loadstart
+aborted before job of readystatechange
+aborted before job of abort
+aborted before job of loadend
+aborted before behind
+timed readystatechange 1 0 Event  false false true
+timed loadstart 1 0 ProgressEvent false,0,0 false false true
+timed upload loadstart true,0,1
+timed job of readystatechange
+timed job of loadstart
+timed readystatechange 4 0 Event  false false true
+timed job of readystatechange
+timed upload timeout false,0,0
+timed upload loadend false,0,0
+timed timeout 4 0 ProgressEvent false,0,0 false false true
+timed job of timeout
+timed loadend 4 0 ProgressEvent false,0,0 false false true
+timed job of loadend
+0 4
+timed behind
+timed later readystatechange 1 0 Event  false false true
+timed later loadstart 1 0 ProgressEvent false,0,0 false false true
+timed later job of readystatechange
+timed later job of loadstart
+timed later readystatechange 4 0 Event  false false true
+timed later job of readystatechange
+timed later timeout 4 0 ProgressEvent false,0,0 false false true
+timed later job of timeout
+timed later loadend 4 0 ProgressEvent false,0,0 false false true
+timed later job of loadend
+timed later behind
+in time readystatechange 1 0 Event  false false true
+in time loadstart 1 0 ProgressEvent false,0,0 false false true
+in time job of readystatechange
+in time job of loadstart
+in time readystatechange 2 200 Event  false false true
+in time job of readystatechange
+in time readystatechange 3 200 Event  false false true
+in time job of readystatechange
+in time progress 3 200 ProgressEvent true,61,61 false false true
+in time job of progress
+in time readystatechange 4 200 Event  false false true
+in time job of readystatechange
+in time load 4 200 ProgressEvent true,61,61 false false true
+in time job of load
+in time loadend 4 200 ProgressEvent true,61,61 false false true
+in time job of loadend
+in time behind
+again readystatechange 1 0 Event  false false true
+again loadstart 1 0 ProgressEvent false,0,0 false false true
+1
+again loadstart 1 0 ProgressEvent false,0,0 false false true
+again job of readystatechange
+again job of loadstart
+again job of loadstart
+again readystatechange 2 200 Event  false false true
+again job of readystatechange
+again readystatechange 3 200 Event  false false true
+again job of readystatechange
+again progress 3 200 ProgressEvent true,61,61 false false true
+again job of progress
+again readystatechange 4 200 Event  false false true
+again job of readystatechange
+again load 4 200 ProgressEvent true,61,61 false false true
+again job of load
+opens again {"name":"a\u00e9","list":[1,2.5,"x",{"y":true}],"none":null}
+again readystatechange 1 0 Event  false false true
+1 0 true
+again job of readystatechange
+again loadend 1 0 ProgressEvent false,0,0 false false true
+again job of loadend
+again behind
+sync readystatechange 1 0 Event  false false true
+sync readystatechange 4 200 Event  false false true
+sync load 4 200 ProgressEvent true,61,61 false false true
+sync loadend 4 200 ProgressEvent true,61,61 false false true
+4 200 {"name":"a\u00e9","list":[1,2.5,"x",{"y":true}],"none":null}
+sync readystatechange 1 0 Event  false false true
+sync readystatechange 4 200 Event  false false true
+sync load 4 200 ProgressEvent true,100,100 false false true
+sync loadend 4 200 ProgressEvent true,100,100 false false true
+{"method":"POST","url":"/echo?5","headers":{"content-type":"text/plain;charset=UTF-8"},"body":"a=b"}
+sync readystatechange 1 0 Event  false false true
+sync readystatechange 4 404 Event  false false true
+sync load 4 404 ProgressEvent false,0,0 false false true
+sync loadend 4 404 ProgressEvent false,0,0 false false true
+404
+sync readystatechange 1 0 Event  false false true
+a synchronous one that fails throws NetworkError Failed to execute 'send' on 'XMLHttpRequest': Failed to load 'O/'.
+4 0
+sync readystatechange 1 0 Event  false false true
+a type throws InvalidAccessError Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be changed for synchronous requests made from a document.
+a timeout throws InvalidAccessError Failed to set the 'timeout' property on 'XMLHttpRequest': Timeouts cannot be set for synchronous requests made from a document.
+open with a type throws InvalidAccessError Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests from a document must not set a response type.
+0
+sync job of readystatechange
+a job behind sync
+sync job of readystatechange
+sync job of load
+sync job of loadend
+sync job of readystatechange
+sync job of readystatechange
+sync job of load
+sync job of loadend
+sync job of readystatechange
+sync job of readystatechange
+sync job of load
+sync job of loadend
+sync job of readystatechange
+sync job of readystatechange
+a timer that waited
+sync behind
+sync behind
+sync behind
+json null
+{"name":"aé","list":[1,2.5,"x",{"y":true}],"none":null} false true
+responseText throws InvalidStateError Failed to read the 'responseText' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'text' (was 'json').
+responseXML throws InvalidStateError Failed to read the 'responseXML' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'document' (was 'json').
+responseType throws InvalidStateError Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be set if the object's state is LOADING or DONE.
+overrideMimeType throws InvalidStateError Failed to execute 'overrideMimeType' on 'XMLHttpRequest': MimeType cannot be overridden when the state is LOADING or DONE.
+no JSON null
+[object ArrayBuffer] 61 123 true
+HTMLDocument asked for oneprint("never") asked.html?5 true null CSS1Compat UTF-8
+null 82
+send throws InvalidStateError Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.
+a header throws InvalidStateError Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.
+open throws SyntaxError Failed to execute 'open' on 'XMLHttpRequest': ' ' is not a valid HTTP method.
+open throws SecurityError Failed to execute 'open' on 'XMLHttpRequest': 'trace' HTTP method is unsupported.
+open throws SyntaxError Failed to execute 'open' on 'XMLHttpRequest': Invalid URL
+open throws TypeError Failed to execute 'open' on 'XMLHttpRequest': 2 arguments required, but only 1 present.
+a header throws SyntaxError Failed to execute 'setRequestHeader' on 'XMLHttpRequest': 'a b' is not a valid HTTP header field name.
+a header throws SyntaxError Failed to execute 'setRequestHeader' on 'XMLHttpRequest': 'b c' is not a valid HTTP header field value.
+a header throws TypeError Failed to execute 'setRequestHeader' on 'XMLHttpRequest': String contains non ISO-8859-1 code point.
+a header undefined
+send throws InvalidStateError Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.
+a header throws InvalidStateError Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.
+credentials throws InvalidStateError Failed to set the 'withCredentials' property on 'XMLHttpRequest': The value may only be set if the object's state is UNSENT or OPENED.
+true
+{"method":"PATCH","url":"/echo?5","headers":{"content-type":"text/x; charset=UTF-8; a=b"},"body":"a=1&b=2"}
+{"method":"PATCH","url":"/echo?5","headers":{"content-type":"application/x-www-form-urlencoded;charset=UTF-8"},"body":"a=1&b=2"}
+{"method":"POST","url":"/echo?5","headers":{},"body":"hi"}
+{"method":"POST","url":"/echo?5","headers":{"content-type":"application/json;charset=UTF-8"},"body":"{}"}
+{"method":"POST","url":"/echo?5","headers":{},"body":"hi"}
+{"method":"POST","url":"/echo?5","headers":{"content-type":"text/html;charset=UTF-8"},"body":"<!DOCTYPE html><html><head><title>t</title></head><body></body></html>"}
+TEXT/X; Charset="a b" becomes TEXT/X; Charset="UTF-8 b"
+text/x ; charset="latin1" ; x=1 becomes text/x ; charset="UTF-8" ; x=1
+text/x;charset becomes text/x;charset
+nonsense;charset=x becomes nonsense;charset=UTF-8
+text/x;charset=utf8 becomes text/x;charset=UTF-8
+text/x;charset=Utf-8 becomes text/x;charset=UTF-8
+text/x; charset=x; charset=y becomes text/x; charset=UTF-8; charset=UTF-8
+text/x;charset=utf-8;charset=y becomes text/x;charset=UTF-8;charset=UTF-8
+text/x;a=charset=z becomes text/x;a=charset=z
+a/b becomes a/b
+text/x;charset = x becomes text/x;charset = UTF-8
+a b/c;charset=x becomes a b/c;charset=UTF-8
+4,3,0,1,2 0 2 0 XMLHttpRequestEventTarget XMLHttpRequestUpload
+true [object XMLHttpRequest] null false
+an upload throws TypeError Failed to construct 'XMLHttpRequestUpload': Illegal constructor
+no new throws TypeError Failed to construct 'XMLHttpRequest': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+overridden 82 asked.html?5 text/html
+the fast one
+the slow one

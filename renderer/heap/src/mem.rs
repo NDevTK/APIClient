@@ -11,6 +11,7 @@ use crate::packed;
 use crate::record::{Head, Record, Ref};
 use crate::table::{ENTRIES, Entry, Table, entry, new_block, set_entry};
 use crate::world::Heap;
+use std::any::Any;
 use std::cell::{Cell, OnceCell};
 use std::ptr::{null, without_provenance};
 use std::sync::Arc;
@@ -39,8 +40,8 @@ fn content(kind: u8) -> u32 {
     if kind == RUN_VALUES { VALUES } else { PLAIN }
 }
 
-/// Blocks a world makes between two traces of its young records.
-const YOUNG: usize = 2048;
+/// Blocks a world makes between two traces of its young records, unless most of what it makes lives.
+pub(crate) const YOUNG: usize = 2048;
 
 /// A remembered block and its words. Of a packed one the address is not remembered, only, in its place, how often the
 /// block was read: two words an entry are found by a shift.
@@ -85,9 +86,16 @@ pub struct Mem {
     /// the last one.
     pub(crate) unpacked: u64,
     pub(crate) loose: Vec<u64>,
-    /// Blocks begun since the last trace.
+    /// Blocks begun since the last trace, and how many call for the next.
     pub(crate) fresh: usize,
+    pub(crate) room: usize,
+    /// Places said to be alive that make no whole block yet.
+    alive: usize,
+    pub(crate) derived: Option<Shared>,
 }
+
+/// What is derived from the records of a world and stands beside it: worlds share it from a fork on, and a park leaves it behind.
+pub(crate) type Shared = Arc<dyn Any + Send + Sync>;
 
 #[cold]
 #[inline(never)]
@@ -102,6 +110,18 @@ fn not_a(kind: &'static str, place: u64, found: u8) -> ! {
 fn sound<T: Record + ?Sized>(head: Head, offset: usize) -> bool {
     let places = head.places as usize;
     head.kind == T::KIND && places >= T::FIELDS && offset + places <= WORDS
+}
+
+/// A moment of a path, by the records made before it.
+#[derive(Clone, Copy)]
+pub struct Moment(u64);
+
+impl Moment {
+    /// Whether `r` names a record of this path made since.
+    #[inline(always)]
+    pub fn is_before<T: ?Sized>(self, r: Ref<T>) -> bool {
+        r.place() >= self.0
+    }
 }
 
 impl Mem {
@@ -122,6 +142,9 @@ impl Mem {
             unpacked: 1,
             loose: Vec::new(),
             fresh: 0,
+            room: YOUNG,
+            alive: 0,
+            derived: None,
         }
     }
 
@@ -143,22 +166,22 @@ impl Mem {
         block << RUN_BITS | self.run
     }
 
-    /// The words from `place` on, for reading until the next `&mut self`: at least one, and at least a whole record if one
-    /// begins there.
+    /// The words from `place` on, for reading until the next `&mut self`: at least one, and for a `RECORD` as many as the
+    /// head there says, or those of the rest of a whole block.
     #[inline(always)]
-    fn read(&self, place: u64) -> *const AtomicU64 {
+    fn read<const RECORD: bool>(&self, place: u64) -> *const AtomicU64 {
         let block = place / PLACES;
         let near = self.near[block as usize % WAYS].get();
         if near.tag | MAY_WRITE == self.tag(block) {
             // SAFETY: a remembered block that is not packed has a word for each of its places.
             unsafe { near.at.add((place % PLACES) as usize) }
         } else {
-            self.read_far(place)
+            self.read_far::<RECORD>(place)
         }
     }
 
     #[inline(never)]
-    fn read_far(&self, place: u64) -> *const AtomicU64 {
+    fn read_far<const RECORD: bool>(&self, place: u64) -> *const AtomicU64 {
         let (block, offset) = (place / PLACES, (place % PLACES) as usize);
         let arena = &self.heap.arena;
         let unit = self.table.find(arena, block);
@@ -182,7 +205,12 @@ impl Mem {
             let Some(copy) = copy else {
                 near.set(now);
                 let found = packed::at(arena, unit, offset);
-                return if found.is_empty() {
+                // A handle that is not this world's may name a place inside a record, where any bits are the head.
+                let needs = match found.first() {
+                    Some(head) if RECORD => Head::of(head.load(Relaxed)).places.max(1),
+                    _ => 1,
+                };
+                return if found.len() < usize::from(needs) {
                     arena.words(ZERO).as_ptr()
                 } else {
                     found.as_ptr()
@@ -254,8 +282,17 @@ impl Mem {
         self.remember(block, unit)
     }
 
+    /// Has the world rest soon where the heap is short of memory: called wherever a step may have taken some.
+    #[inline(always)]
+    pub(crate) fn heed(&mut self) {
+        if self.units.short {
+            self.room = 0;
+        }
+    }
+
     /// Remembers `block`, whose unit is whole and this world's alone, as one that may be written.
     fn remember(&mut self, block: u64, unit: u32) -> *const AtomicU64 {
+        self.heed();
         let at = self.heap.arena.words(unit).as_ptr();
         let tag = self.tag(block);
         self.near[block as usize % WAYS].set(Near { tag, at });
@@ -270,9 +307,9 @@ impl Mem {
     #[inline(always)]
     pub fn get<T: Record + ?Sized>(&self, r: Ref<T>) -> &T {
         let place = r.place();
-        let at = self.read(place);
-        // SAFETY: `read` gives a word, which is a head or any bits, and behind it the whole record that `sound` has found
-        // to stand there. Any bits are a `T`, and nobody writes the block until a `&mut self`.
+        let at = self.read::<true>(place);
+        // SAFETY: `read` gives as many words as the first says as a head, or those up to the end of a block, past which
+        // `sound` lets no record reach. Any bits are a `T`, and nobody writes the block until a `&mut self`.
         unsafe {
             let head = Head::of(*at.cast::<u64>());
             if !sound::<T>(head, (place % PLACES) as usize) {
@@ -387,7 +424,7 @@ impl Mem {
             _ => self.table.entry(arena, &mut self.units, first).node,
         };
         self.leaf = Some((node, first));
-        debug_assert_eq!(
+        assert_eq!(
             entry(arena, node, index),
             ZERO,
             "a block number is used twice"
@@ -397,10 +434,57 @@ impl Mem {
         self.remember(block, unit)
     }
 
-    /// Whether enough was made since the last trace for the driver to trace the young records before the next step.
+    /// The heap it is a world of, for what is derived from its records.
+    pub fn heap(&self) -> &Arc<Heap> {
+        &self.heap
+    }
+
+    /// What was derived from the world's records last, if it is of this type. Who keeps it says in it at which change of the records
+    /// it was made: another world of the same fork may have the same one, so it is replaced where they change, and never altered.
+    pub fn derived<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        self.derived.clone()?.downcast().ok()
+    }
+
+    pub fn keep_derived<T: Any + Send + Sync>(&mut self, new: Arc<T>) {
+        self.derived = Some(new);
+    }
+
+    /// Runs what may derive other answers, and has those of before again behind it.
+    pub fn without_trace<R>(&mut self, run: impl FnOnce(&mut Mem) -> R) -> R {
+        let derived = self.derived.clone();
+        let result = run(self);
+        self.derived = derived;
+        result
+    }
+
+    /// What was derived went by what is no longer so.
+    pub fn forget_derived(&mut self) {
+        self.derived = None;
+    }
+
+    /// The moment the path is at: what is made later is told apart from what was there.
+    #[inline(always)]
+    pub fn now(&self) -> Moment {
+        Moment(self.next)
+    }
+
+    /// Whether enough was made since the last trace for the driver to trace the young records before the next step, or the
+    /// heap is close to its ceiling: `Heap::has_room` says after the trace whether anything may go on.
     #[inline(always)]
     pub fn full(&self) -> bool {
-        self.fresh >= YOUNG
+        self.fresh >= self.room
+    }
+
+    /// Says that `places` places made since the last trace are alive for certain, so that the next one waits for as many
+    /// others: who builds a tree knows that a trace of it would find next to nothing dead.
+    #[inline(always)]
+    pub fn lives(&mut self, places: usize) {
+        self.alive += places;
+        if self.alive >= WORDS {
+            self.room += self.alive / WORDS;
+            self.alive %= WORDS;
+            self.heed();
+        }
     }
 
     /// A new run of zeros, of values or of plain numbers, with room for `places` places behind its head, and the place of the first of them. Only its
@@ -425,7 +509,7 @@ impl Mem {
     #[inline(always)]
     pub(crate) fn word(&self, place: u64) -> u64 {
         // SAFETY: `read` gives at least one word, of a block that stays until a `&mut self`.
-        unsafe { (*self.read(place)).load(Relaxed) }
+        unsafe { (*self.read::<false>(place)).load(Relaxed) }
     }
 
     #[inline(always)]
@@ -476,5 +560,75 @@ impl Drop for Mem {
     fn drop(&mut self) {
         self.table.release(&self.heap.arena, &mut self.units);
         self.units.give_all(&self.heap.arena);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::World;
+    use crate::{Kind, List, Value};
+
+    crate::record! {
+        struct Pair = 1 {
+            gap: u16,
+            count: u32,
+            cells: [Value; 3],
+        }
+    }
+    crate::record! {
+        struct Wide = 2 {
+            gap: u16,
+            count: u32,
+            cells: [Value],
+        }
+    }
+    crate::record! {
+        struct Kept = 3 {
+            gap: u16,
+            count: u32,
+            list: List,
+        }
+    }
+
+    /// A handle that is not this world's may name any place, also one whose bits say that a long record begins there. What is
+    /// read of a packed block then ends where the block does.
+    #[test]
+    fn any_place_is_read_as_a_record_inside_its_block() {
+        let heap = Heap::new(
+            &[Kind::of::<Pair>(), Kind::of::<Wide>(), Kind::of::<Kept>()],
+            1 << 32,
+        );
+        let mut world = World::new(&heap);
+        let mut list = List::default();
+        for i in 0..200 {
+            let head = Head {
+                kind: Wide::KIND,
+                places: 1 + (i % 31) as u8,
+            };
+            let (r, pair) = world.mem.make::<Pair>(0);
+            pair.cells = [Value::of(head.word()); 3];
+            list = list.push(&mut world.mem, Value::handle::<1, _>(r));
+            world.mem.make::<Pair>(0);
+        }
+        let (r, kept) = world.mem.make::<Kept>(0);
+        kept.list = list;
+        world.set_anchor(r);
+        let end = world.mem.next;
+        let _other = world.fork();
+        let (mut packed, mut found, mut sum) = (0, 0, 0u64);
+        for place in PLACES..end {
+            let unit = world.mem.table.find(&heap.arena, place / PLACES);
+            packed += usize::from(heap.arena.class(unit) < WHOLE);
+            let r = Ref::<Wide>::at(place);
+            // SAFETY: `read` gives at least one word.
+            let head = Head::of(unsafe { (*world.mem.read::<true>(place)).load(Relaxed) });
+            if sound::<Wide>(head, (place % PLACES) as usize) {
+                found += 1;
+                let cells = &world.mem.get(r).cells;
+                sum = cells.iter().fold(sum, |sum, v| sum.wrapping_add(v.word()));
+            }
+        }
+        assert!(packed > 0 && found > 0 && sum != 0, "{packed} {found}");
     }
 }

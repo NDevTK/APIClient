@@ -46,7 +46,6 @@ use crate::base::net_errors::*;
 use crate::base::time::{Time, TimeDelta};
 use crate::base::version::Version;
 use crate::base::version_info;
-use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::cert_errors::CertErrors;
 use crate::pki::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest};
 use crate::pki::ocsp::{OcspRevocationStatus, OcspVerifyResponseStatus};
@@ -56,6 +55,7 @@ use crate::pki::trust_store::{CertificateTrust, MtcAnchor, TrustStore};
 use crate::pki::trust_store_in_memory::TrustStoreInMemory;
 use crate::pki::verify_certificate_chain::MtcCosigner;
 use crate::test::cert_builder::CertBuilder;
+use crypto::sha::sha256::sha256;
 
 /// The recorded time every case verifies at, where Chrome's read base::Time::Now().
 const NOW: Time = Time::from_time_t(1_765_000_000);

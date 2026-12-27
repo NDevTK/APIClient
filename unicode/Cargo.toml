@@ -1,0 +1,10 @@
+# The Unicode Character Database's properties and case mappings that ECMAScript names, its normalization forms, and UTS #46 for the
+# hosts of addresses. The host and the renderer take it by path. It has no dependency.
+[package]
+name = "unicode"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

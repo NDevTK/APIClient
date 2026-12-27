@@ -2,7 +2,7 @@
 //! at its end, and a group closes, in one step however long it is.
 
 use crate::flags::Flags;
-use renderer_unicode::Property;
+use unicode::Property;
 
 /// A node's place in the tree.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

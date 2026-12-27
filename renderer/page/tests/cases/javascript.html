@@ -1,0 +1,30 @@
+<!DOCTYPE html><meta charset=utf-8><title>one</title>
+<script>/*print*/</script>
+<script>let lexical = 1; var variable = 2; var oldArray = Array;
+addEventListener("error", function (event) { print("reported", event.message); });
+document.addEventListener("DOMContentLoaded", function () { print("DOMContentLoaded"); });
+location.href = "javascript:print('while it loads', document.readyState)"; print("the script goes on");</script>
+<script src="order.js?300"></script>
+<script>
+var steps = [
+  function () { location = "javascript:print('ran', this === window, document.currentScript, lexical, variable);void 0"; print("asked"); Promise.resolve().then(function () { print("a job"); }); setTimeout(function () { print("a timer behind it"); }, 0); },
+  function () { setTimeout(function () { print("a timer before it"); }, 0); location.assign("javascript:print('assign')"); location.replace("javascript:print('replace')"); print(history.length); },
+  function () { location.href = "javascript:print('before the hash')"; location.href = "#there"; print(location.hash); },
+  function () { location.href = "javascript:print('%41%2542', '\u20ac%E2%82%AC', 'q?x#y%20z')"; location.href = "javascript:print(escape('%C3%A9%E9'))"; location.href = "javascript:print(escape('%ED%A0%80'), escape('%EF%BB%BFa'))"; location.href = "javascript:print('%'); print('%2')"; },
+  function () { location.href = "JavaScript:print('case')"; location.href = "java\nscript:print('a line feed')"; location.href = "  javascript:print('spaces')"; location.href = "javascript://comment/%0Aprint('behind a comment')"; location.href = "javascript:%EF%BB%BFprint('a mark')"; },
+  function () { location.href = "javascript:syntax error"; location.href = "javascript:%0A%0A throw new Error('thrown')"; location.href = "javascript:%0A  nothere"; },
+  function () { location.href = "javascript:let made = 5; print('declares')"; }, function () { print(made, typeof window.made); },
+  function () { document.kept = 1; location.href = "javascript:new String('an object')"; location.href = "javascript:5"; location.href = "javascript:"; location.href = "javascript:null"; location.href = "javascript:['x']"; },
+  function () { print(document.kept, document.title); location.href = "javascript:Promise.resolve().then(function () { print('its job'); }); print('its end')"; setTimeout(function () { print("behind its job"); }, 0); },
+  function () { location.protocol = "javascript"; if (location.protocol === "http:") { print("the scheme stays"); } },
+  function () {
+    window.name = "kept"; sessionStorage.setItem("kept", "too"); history.replaceState({ list: [1] }, "", "?renamed#hash");
+    addEventListener("pagehide", function (event) { print("pagehide", event.constructor.name, event.target === document, event.bubbles, event.cancelable, event.persisted, document.visibilityState); location.href = "javascript:'never'"; Promise.resolve().then(function () { print("a job of pagehide"); }); });
+    addEventListener("visibilitychange", function (event) { print("visibilitychange", event.target === document, event.bubbles, event.cancelable, document.visibilityState, document.hidden); setTimeout(function () { print("never"); }, 0); });
+    addEventListener("beforeunload", function () { print("never"); }); addEventListener("unload", function () { print("never"); });
+    setTimeout(function () { print("never"); }, 50); fetch("data.json?20").then(function () { print("never"); });
+    var next = "<title>two</title><b>\ud800\u00e9</b><script src=print.js><\/script><script src=modules/../next.js?10><\/script><p>behind";
+    window.next = next; location.href = "javascript:print('gives a text'); Promise.resolve().then(function () { print('its job'); }); next"; location.href = "javascript:print('never')"; setTimeout(function () { print("never"); }, 0);
+  }];
+addEventListener("load", function () { print("load"); setTimeout(function next() { var step = steps.shift(); if (step) { step(); if (steps.length) { setTimeout(next, 20); } } }, 0); });
+</script>

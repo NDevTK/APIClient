@@ -1,22 +1,29 @@
 //! The person's mouse over the window: the moves, presses and releases the platform reports, as the acts each of the
-//! window's areas (the page, the chrome's band, the docked panel) is handed. An area is told when the pointer leaves
+//! window's areas (the page, and what the browser draws around it) is handed. An area is told when the pointer leaves
 //! it; from a press until every button is up the area it began in keeps the pointer, as a platform's implicit grab and
 //! Chromium's RenderWidgetHostInputEventRouter keep a drag's.
 
 use std::time::{Duration, Instant};
 
-use apiclient_engine::protocol::{PersonPointer, PointerKind};
+use apiclient_messages::visit::{self, Act, Keys, Place};
 use apiclient_window::{Button, Modifiers};
-
-use crate::session::modifier_bits;
 
 /// The longest time between two presses of one double click and the farthest apart they are along either axis, in
 /// window pixels: Chromium's defaults on Linux (ui::kDoubleClickTimeMs, and half of ui's 4-pixel click rectangle).
 const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(500);
 const DOUBLE_CLICK_DISTANCE: f64 = 2.0;
 
-/// An act of the person's mouse in an area, whose points are in CSS pixels: `client` from the area's viewport's origin,
-/// `screen` in the coordinate space the platform places monitors in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PointerKind {
+    Move,
+    /// It left the area.
+    Leave,
+    Press,
+    Release,
+    Wheel,
+}
+
+/// An act of the person's mouse in an area: `client` is where in the window, in its pixels, and `screen` the same in those of CSS.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerInput {
     pub kind: PointerKind,
@@ -30,47 +37,46 @@ pub struct PointerInput {
     pub modifiers: Modifiers,
     /// The click count of a press, and of its release.
     pub clicks: u32,
+    /// How far the wheel turned, in CSS pixels.
+    pub turned: (f64, f64),
 }
 
 impl PointerInput {
-    /// The act as the engine is handed it, the zone's `number`-th.
-    pub fn person(&self, number: u32) -> PersonPointer {
-        PersonPointer {
-            kind: self.kind,
-            client: self.client,
-            screen: self.screen,
-            movement: self.movement,
-            button: self.button,
+    /// The act as the page is told it, whose area's corner is at `corner` of the window in its pixels, which has `scale` to one of CSS and
+    /// stands at `origin` of the screen in those of CSS.
+    pub fn person(&self, corner: (f64, f64), scale: f64, origin: (f64, f64)) -> visit::Pointer {
+        let Modifiers {
+            alt,
+            control,
+            meta,
+            shift,
+            ..
+        } = self.modifiers;
+        let (button, clicks) = (self.button, self.clicks);
+        visit::Pointer {
+            act: match self.kind {
+                PointerKind::Move => Act::Move,
+                PointerKind::Leave => Act::Leave,
+                PointerKind::Press => Act::Press { button, clicks },
+                PointerKind::Release => Act::Release { button, clicks },
+                PointerKind::Wheel => Act::Wheel {
+                    by: Place(self.turned.0, self.turned.1),
+                },
+            },
+            at: Place(
+                (self.client.0 - corner.0) / scale,
+                (self.client.1 - corner.1) / scale,
+            ),
+            screen: Place(origin.0 + self.screen.0, origin.1 + self.screen.1),
+            moved: Place(self.movement.0, self.movement.1),
             buttons: self.buttons,
-            modifiers: modifier_bits(&self.modifiers),
-            clicks: self.clicks,
-            act: number,
+            keys: Keys {
+                alt,
+                control,
+                meta,
+                shift,
+            },
         }
-    }
-
-    /// Whether this act, a move, is one move with `later`, which followed it: Chromium's MainThreadEventQueue
-    /// coalesces the moves a renderer has not taken.
-    pub fn coalesces(&self, later: &PointerInput) -> bool {
-        self.kind == PointerKind::Move
-            && later.kind == PointerKind::Move
-            && self.buttons == later.buttons
-            && self.modifiers == later.modifiers
-    }
-
-    /// `later`, with the way this move had come.
-    pub fn coalesce(&mut self, later: PointerInput) {
-        debug_assert!(
-            self.coalesces(&later),
-            "two acts that are not one move were coalesced"
-        );
-        let way = (
-            self.movement.0 + later.movement.0,
-            self.movement.1 + later.movement.1,
-        );
-        *self = PointerInput {
-            movement: way,
-            ..later
-        };
     }
 }
 
@@ -78,10 +84,8 @@ impl PointerInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Area {
     Page,
-    Chrome,
-    Panel,
-    /// The docked panel's left edge, which the window's own shell drags.
-    Edge,
+    /// What the browser draws itself.
+    Browser,
 }
 
 /// The newest press, which the next one within its time and distance goes on counting.
@@ -109,7 +113,7 @@ pub struct Pointer {
     screen: Option<(f64, f64)>,
 }
 
-/// One act and the area it goes to, its points still in window pixels (`client`) for the window to place.
+/// One act and the area it goes to.
 pub type Routed = (Area, PointerInput);
 
 /// UI Events' `button` and its bit in `buttons`; None for a button Chrome fires no event of a page's click for.
@@ -123,16 +127,6 @@ fn button_of(b: Button) -> Option<(u32, u32)> {
 }
 
 impl Pointer {
-    /// Where the pointer is, in window pixels, while it is over the window.
-    pub fn at(&self) -> Option<(f64, f64)> {
-        self.at.filter(|_| self.inside)
-    }
-
-    /// The area the pointer is over, or the one a press in progress keeps it in; `area_at` as `moved`'s.
-    pub fn area(&self, area_at: impl Fn((f64, f64)) -> Option<Area>) -> Option<Area> {
-        self.grab.unwrap_or_else(|| self.at().and_then(area_at))
-    }
-
     fn act(&mut self, area: Area, kind: PointerKind, modifiers: Modifiers, scale: f64) -> Routed {
         let at = self
             .at
@@ -154,8 +148,25 @@ impl Pointer {
                 buttons: self.buttons,
                 modifiers,
                 clicks: 0,
+                turned: (0.0, 0.0),
             },
         )
+    }
+
+    /// The wheel turned with the pointer at window pixel `at`, by `delta` CSS pixels.
+    pub fn wheel(
+        &mut self,
+        at: (f64, f64),
+        delta: (f64, f64),
+        modifiers: Modifiers,
+        scale: f64,
+    ) -> PointerInput {
+        self.at = Some(at);
+        let (_, act) = self.act(Area::Page, PointerKind::Wheel, modifiers, scale);
+        PointerInput {
+            turned: delta,
+            ..act
+        }
     }
 
     /// The pointer is over `area` now, None for no area or outside the window: the area it left is told.
@@ -287,10 +298,10 @@ mod tests {
         num_lock: false,
     };
 
-    /// The chrome above 100, the page below.
+    /// The toolbar above 100, the page below.
     fn areas(p: (f64, f64)) -> Option<Area> {
         Some(if p.1 < 100.0 {
-            Area::Chrome
+            Area::Browser
         } else {
             Area::Page
         })
@@ -306,10 +317,10 @@ mod tests {
         use {Area::*, PointerKind::*};
         assert_eq!(
             kinds(&p.moved((5.0, 5.0), NONE, 1.0, areas)),
-            [(Chrome, Move)]
+            [(Browser, Move)]
         );
         let v = p.moved((5.0, 105.0), NONE, 1.0, areas);
-        assert_eq!(kinds(&v), [(Chrome, Leave), (Page, Move)]);
+        assert_eq!(kinds(&v), [(Browser, Leave), (Page, Move)]);
         assert_eq!(
             v[1].1.movement,
             (0.0, 0.0),
@@ -347,43 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn the_panels_edge_keeps_the_pointer_that_took_hold_of_it() {
-        use {Area::*, PointerKind::*};
-        /// The page, the panel's edge from 600 to 604, and the panel right of it.
-        fn docked(p: (f64, f64)) -> Option<Area> {
-            Some(match p.0 {
-                x if x < 600.0 => Page,
-                x if x <= 604.0 => Edge,
-                _ => Panel,
-            })
-        }
-        let mut p = Pointer::default();
-        let now = Instant::now();
-        p.moved((602.0, 200.0), NONE, 1.0, docked);
-        let v = p.button(Button::Primary, true, NONE, 1.0, now, docked);
-        assert_eq!(kinds(&v), [(Edge, Press)]);
-        // A drag either way, over the page and over the panel, is the edge's until the button is up.
-        for x in [400.0, 900.0] {
-            let v = p.moved((x, 200.0), NONE, 1.0, docked);
-            assert_eq!(kinds(&v), [(Edge, Move)]);
-            assert_eq!((v[0].1.client.0, v[0].1.buttons), (x, 1));
-        }
-        let v = p.button(Button::Primary, false, NONE, 1.0, now, docked);
-        assert_eq!(kinds(&v), [(Edge, Release), (Edge, Leave), (Panel, Move)]);
-        // One dropped under the button goes to what it lies over, with no button held.
-        p.moved((602.0, 200.0), NONE, 1.0, docked);
-        p.button(Button::Primary, true, NONE, 1.0, now, docked);
-        p.dropped();
-        let v = p.moved((400.0, 200.0), NONE, 1.0, docked);
-        assert_eq!(kinds(&v), [(Edge, Leave), (Page, Move)]);
-        assert_eq!(v[1].1.buttons, 0);
-        assert!(
-            p.button(Button::Primary, false, NONE, 1.0, now, docked)
-                .is_empty()
-        );
-    }
-
-    #[test]
     fn presses_close_together_count_up() {
         let mut p = Pointer::default();
         let now = Instant::now();
@@ -403,18 +377,5 @@ mod tests {
             [click(0), click(400), click(800), click(1000), click(1600)],
             [1, 2, 3, 1, 1]
         );
-    }
-
-    #[test]
-    fn moves_not_yet_taken_are_one() {
-        let mut p = Pointer::default();
-        p.moved((0.0, 200.0), NONE, 1.0, areas);
-        let mut a = p.moved((3.0, 200.0), NONE, 1.0, areas)[0].1;
-        let b = p.moved((9.0, 205.0), NONE, 1.0, areas)[0].1;
-        assert!(a.coalesces(&b));
-        a.coalesce(b);
-        assert_eq!((a.client, a.movement), ((9.0, 205.0), (9.0, 5.0)));
-        let press = p.button(Button::Primary, true, NONE, 1.0, Instant::now(), areas)[0].1;
-        assert!(!a.coalesces(&press));
     }
 }

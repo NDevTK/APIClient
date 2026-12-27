@@ -6,6 +6,7 @@
 //!
 //! `ech 0` mirrors a Chrome whose EncryptedClientHelloEnabled policy is false.
 
+use apiclient_net_stack::base::rand_util::OsRng;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
@@ -29,7 +30,7 @@ fn main() {
     let platform = Platform {
         aes_hardware: has_aes_hardware(),
     };
-    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+    let mut rng = OsRng;
     for _ in 0..count {
         let hello = client_hello(&args[1], &context, &config, platform, &mut rng, &mut || {
             unreachable!("no session is offered, so no clock is read")

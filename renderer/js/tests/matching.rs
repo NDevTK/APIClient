@@ -27,7 +27,7 @@ fn forms(store: &Store, mem: &mut Mem, of: &str) -> Vec<Value> {
         forms.push(text::short(mem, &units));
     }
     let filled = name(&"-".repeat(70));
-    let long = text::join(store, mem, filled, name(of));
+    let long = text::join(store, mem, filled, name(of)).expect("short texts");
     if let Some(join) = text::in_pieces(store, mem, long) {
         let laying = text::lay(store, mem, join);
         while text::lay_next(store, mem, join, laying).is_some() {}
@@ -52,7 +52,7 @@ fn a_match_in_a_world_is_the_match() {
         let (program, of_text) = (compile(pattern, flags), Text::from(of));
         let mut own = Match::new(0);
         let expected = own.step(&program, &of_text, &mut Work::new(1 << 30));
-        let mut world = World::new(&renderer_js::heap());
+        let mut world = World::new(&renderer_js::heap(1 << 32));
         for form in 0..forms(&store, &mut world.mem, of).len() {
             let v = forms(&store, &mut world.mem, of)[form];
             let matching = matching::begin(&mut world.mem, 0);
@@ -102,7 +102,7 @@ fn a_match_of_an_unknown_is_a_question() {
     let store = Store::new();
     let pattern = store.pattern_of(store.name("^#\\d+$"), store.name(""));
     pattern::make(&store, pattern, 1);
-    let mut world = World::new(&renderer_js::heap());
+    let mut world = World::new(&renderer_js::heap(1 << 32));
     let path = Interpreter::new(&store).path(&mut world.mem);
     let mem = &mut world.mem;
     let example = Value::name(store.name("#12").0);

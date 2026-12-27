@@ -1,0 +1,15 @@
+# Google Chrome for Testing 159.0.8154.112
+[object Crypto] true function function
+by hand throws TypeError Failed to construct 'Crypto': Illegal constructor
+nothing throws TypeError Failed to execute 'getRandomValues' on 'Crypto': 1 argument required, but only 0 present.
+a number throws TypeError Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.
+an array throws TypeError Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.
+a buffer throws TypeError Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.
+floats throws TypeMismatchError Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is of type 'Float32', which is not an integer array type.
+doubles throws TypeMismatchError Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is of type 'Float64', which is not an integer array type.
+a DataView throws TypeMismatchError Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is of type 'DataView', which is not an integer array type.
+too many throws QuotaExceededError Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length (65537) exceeds the number of bytes of entropy available via this API (65536).
+too many in fours throws QuotaExceededError Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length (65540) exceeds the number of bytes of entropy available via this API (65536).
+bigints gives 1
+true 0,0,0,0 0,0,0,0 true true 32768
+true true

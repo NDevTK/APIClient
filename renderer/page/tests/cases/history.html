@@ -1,0 +1,34 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<form id="login" name="enter"></form><img name="enter" id="shown"><p id="twice"></p><p id="twice"></p><a name="anchor" id="7"></a><p id="history"></p><iframe id="inner"></iframe>
+<script>
+function tries(what, act) { try { print(what, "gives", String(act())); } catch (error) { print(what, "throws", error.name, error.message.split("'")[0]); } }
+function at() { return location.pathname + location.search + location.hash; }
+function later(act) { setTimeout(act, 50); }
+print(login === document.getElementById("login"), window.shown.name, enter.length, enter instanceof HTMLCollection, twice.length, typeof anchor, typeof window[7], history instanceof History, typeof none, "login" in window, window.hasOwnProperty("login"), Object.prototype.toString.call(Object.getPrototypeOf(Window.prototype)), inner.id);
+</script><script>
+var shown = 1; login = "own"; print(shown, login, delete window.login, typeof login); document.getElementById("twice").remove(); print(twice.nodeName); twice.id = "renamed"; print(typeof twice, renamed.nodeName, document.getElementById("nobody"));
+print(document.hidden, document.visibilityState, document.hasFocus(), document.location === location, innerWidth > 0, screen.width >= screen.availWidth, screen.colorDepth, devicePixelRatio, scrollY, screen);
+
+addEventListener("popstate", function (event) { print("popstate", JSON.stringify(event.state), event.state === history.state, at(), event.bubbles, event.cancelable, event.target === window); Promise.resolve().then(function () { print("a job of it"); }); });
+addEventListener("hashchange", function (event) { print("hashchange", new Event("x").constructor === Event, event.oldURL.split("#")[1], event.newURL.split("#")[1], event.bubbles); });
+print(history, history.length, history.state, history.scrollRestoration, Object.getOwnPropertyNames(History.prototype).sort()); tries("by hand", function () { new History(); }); tries("no state", function () { history.pushState(); }); tries("one argument", function () { history.pushState(1); });
+var state = { x: 1 }; history.pushState({ a: [1] }, "", "/a?b#c"); print(history.length, JSON.stringify(history.state), history.state === history.state, at()); history.pushState(state, "", "/p/q?r#s"); state.x = 2; print(at(), history.state.x, history.length, document.URL === location.href, document.baseURI === location.href); history.state.y = 5; print(JSON.stringify(history.state));
+tries("a function", function () { history.pushState(function () {}, ""); }); tries("another origin", function () { history.pushState(1, "", "http://other.example/"); }); tries("another in place", function () { history.replaceState(1, "", "http://other.example/"); }); tries("null", function () { history.pushState(1, "", null); }); print(at(), history.length); tries("an empty text", function () { history.pushState(1, "", ""); }); print(at(), history.length); history.replaceState("replaced", "", "?z"); print(at(), history.state, history.length); history.scrollRestoration = "manual"; history.scrollRestoration = "none"; print(history.scrollRestoration);
+history.back(); print("called", at());
+var steps = [
+  function () { print(at(), JSON.stringify(history.state), history.length, history.scrollRestoration); history.back(); },
+  function () { print(at(), JSON.stringify(history.state)); history.go(2); },
+  function () { print(at(), history.state, history.scrollRestoration); history.go(50); history.go(-1); },
+  function () { print(at()); history.pushState("new", "", "/n"); print(history.length, at()); history.forward(); },
+  function () { print(at()); location.hash = "h1"; print("set", at(), history.state, history.length); Promise.resolve().then(function () { print("a job"); }); },
+  function () { location.hash = "#h1"; print("the same", history.length); location.hash = ""; print("empty", location.href.slice(-3), history.length); },
+  function () { location.hash = "a b<\u00e9"; print(at()); },
+  function () { location.href = "#href"; print(at(), history.length); location.assign("#assign"); print(at(), history.length); location.replace("#replace"); print(at(), history.length); },
+  function () { location = "#window"; print(at(), history.length); document.location = "#document"; print(at(), history.length); location.href = location.href; print("its own", history.length); },
+  function () { history.replaceState("kept", ""); location.hash = "again"; print(history.state); history.back(); },
+  function () { print(history.state, at()); location.port = "99999"; },
+  function () { tries("no address", function () { location.href = "http://["; }); tries("no protocol", function () { location.protocol = "1:"; }); print(String(location) === location.href, Object.getOwnPropertyDescriptor(location, "href").configurable, Object.getOwnPropertyDescriptor(document, "location").configurable, Object.keys(location).length > 9); },
+];
+(function next() { var step = steps.shift(); if (step) { later(function () { step(); next(); }); } })();
+</script>

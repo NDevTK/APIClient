@@ -1,10 +1,10 @@
 //! What the domain proposes, beside the operations themselves: every text it finds is asked every question for real, and no
 //! shorter one may have the answers.
 
-use renderer_base::{Text, Work};
+use renderer_base::{Text, Work, decode};
 use renderer_regexp::{Compiler, Match, Outcome, Program, Step};
 use renderer_string_domain::{
-    Alphabet, Answer, Cut, Interval, Place, Question, Search, Stage, Test,
+    Alphabet, Answer, Cut, Interval, Place, Question, Search, Split, Stage, Test, is_counted,
 };
 use std::sync::Arc;
 
@@ -714,8 +714,27 @@ fn every_answer_is_the_operations_own() {
     );
 }
 
-/// Applies the stages as a page does.
-fn staged(text: &str, stages: &[Stage]) -> Vec<u16> {
+/// `decodeURIComponent('%' + h)` and `decodeURIComponent(h + '61')`: an escape whose other part is known is not proposed, and that
+/// none was found is no proof.
+#[test]
+fn an_escape_that_is_known_in_part_proves_nothing() {
+    for (before, after) in [("%", ""), ("%6", ""), ("", "61")] {
+        let question = Question {
+            test: Test::Equal("a".into()),
+            yes: true,
+            stages: vec![
+                Stage::Around(before.into(), after.into()),
+                Stage::Decode { plus: false },
+            ],
+        };
+        let mut search = Search::new(Alphabet::any(), [question]);
+        let answer = search.step(&mut Work::new(1 << 24));
+        assert_eq!(answer, Answer::Unproven, "{before:?} {after:?}");
+    }
+}
+
+/// Applies the stages as a page does; `None` where a text spells none.
+fn staged(text: &str, stages: &[Stage]) -> Option<Vec<u16>> {
     let mut text: Vec<u16> = text.encode_utf16().collect();
     for stage in stages {
         text = match stage {
@@ -734,14 +753,42 @@ fn staged(text: &str, stages: &[Stage]) -> Vec<u16> {
                 let units = text.into_iter().enumerate().filter(inside);
                 units.map(|(_, unit)| unit).collect()
             }
+            Stage::Split(split) => {
+                // The places in their order: the start, and before and behind each such unit.
+                let mut places = vec![0];
+                let units = text
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, unit)| **unit == split.unit);
+                places.extend(units.flat_map(|(i, _)| [i, i + 1]));
+                let place = |n: u32| places.get(n as usize).copied().unwrap_or(text.len());
+                let (from, to) = (place(split.from), split.to.map_or(text.len(), place));
+                text[from..to.max(from)].to_vec()
+            }
+            Stage::Decode { plus } => decode::decoded(text, *plus)?,
         };
     }
-    text
+    Some(text)
 }
 
-/// Questions about cuts of texts and of what was joined around them, by chance, against every short text.
 #[test]
 fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
+    ask_by_chance(&["a", "b", "c"], 6, false, 3000);
+}
+
+#[test]
+fn a_question_about_a_decoded_text_is_answered_as_every_text_answers_it() {
+    ask_by_chance(&["a", "b", "%61", "%63", "%C3%A9", "+"], 3, true, 1000);
+}
+
+/// Every text has a decoding as a form, one with a broken escape too, and only spelled ones are proposed.
+#[test]
+fn a_question_about_a_form_is_answered_as_every_text_answers_it() {
+    ask_by_chance(&["a", "%", "6", "1", "+"], 4, true, 1000);
+}
+
+/// Questions by chance about cuts of texts and what was joined around them, against every text of up to `most` of the letters.
+fn ask_by_chance(letters: &[&str], most: usize, decodes: bool, count: usize) {
     let mut state = 0x2545_F491_4F6C_DD1D_u64;
     let mut pick = |most: u32| {
         state ^= state << 13;
@@ -751,20 +798,31 @@ fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
     };
     let mut texts = vec![String::new()];
     let mut from = 0;
-    for _ in 0..6 {
+    for _ in 0..most {
         let to = texts.len();
         for i in from..to {
-            texts.extend(["a", "b", "c"].map(|letter| texts[i].clone() + letter));
+            texts.extend(
+                letters
+                    .iter()
+                    .map(|letter| texts[i].clone() + letter)
+                    .collect::<Vec<_>>(),
+            );
         }
         from = to;
     }
     let (mut found, mut none) = (0, 0);
-    while found + none < 3000 {
+    while found + none < count {
         let questions: Vec<Question> = (0..1 + pick(3))
             .map(|_| {
                 let stages: Vec<Stage> = (0..pick(4))
-                    .map(|_| match pick(3) {
+                    .map(|_| match pick(3 + 2 * u32::from(decodes)) {
+                        3.. => Stage::Decode { plus: pick(2) == 0 },
                         0 => Stage::Around(texts[pick(5) as usize].as_str().into(), "b".into()),
+                        1 if pick(2) == 0 => Stage::Split(Split {
+                            unit: 0x61 + pick(2) as u16,
+                            from: pick(5),
+                            to: (pick(2) == 0).then(|| pick(6)),
+                        }),
                         _ => Stage::Cut(Cut {
                             skip: pick(3),
                             last: (pick(3) == 0).then(|| pick(4)),
@@ -797,10 +855,12 @@ fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
                     stages,
                 }
             })
+            .filter(|question| is_counted(&question.stages))
             .collect();
         let has = |text: &str| {
             questions.iter().all(|question| {
-                real(&question.test, &staged(text, &question.stages)) == question.yes
+                let text = staged(text, &question.stages);
+                text.is_some_and(|text| real(&question.test, &text) == question.yes)
             })
         };
         let mut search = Search::new(Alphabet::any(), questions.iter().cloned());
@@ -810,8 +870,9 @@ fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
                 let text = text.to_string();
                 assert!(has(&text), "{text:?} to {questions:?}");
                 let least = shortest.map_or(usize::MAX, |text| text.len());
+                // An escape is one character to the search, and three units.
                 assert!(
-                    text.chars().count() <= least,
+                    letters.contains(&"%") || text.chars().count() <= least,
                     "{text:?}, not {shortest:?}, to {questions:?}"
                 );
                 found += 1;
@@ -820,8 +881,58 @@ fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
                 assert_eq!(shortest, None, "{questions:?}");
                 none += 1;
             }
+            // Only a decoded text is asked about by escapes that another test looks at.
+            Answer::Unproven if decodes => {}
             answer => panic!("{answer:?} to {questions:?}"),
         }
     }
-    assert!(none > 300, "{found} {none}");
+    assert!(none > count / 10, "{found} {none}");
+}
+
+/// `decodeURIComponent(location.hash.slice(1))`: what the page tests is spelled with escapes in the text sought.
+#[test]
+fn a_decoded_text_is_sought_as_it_is_spelled() {
+    let stages = || {
+        let slice = Cut {
+            skip: 1,
+            ..Cut::default()
+        };
+        vec![Stage::Cut(slice), Stage::Decode { plus: false }]
+    };
+    let fragment = Question::from((matches("^(?:#[!#-;=?-_a-~]+)?$", ""), true));
+    let ask = |test, yes| {
+        let decoded = Question {
+            test,
+            yes,
+            stages: stages(),
+        };
+        Search::new(Alphabet::any(), [fragment.clone(), decoded]).step(&mut Work::new(1 << 24))
+    };
+    let equal = |text: &str| Test::Equal(text.into());
+    assert_eq!(ask(equal("a b"), true), Answer::Text("#a%20b".into()));
+    assert_eq!(ask(equal("<"), true), Answer::Text("#%3C".into()));
+    let Answer::Text(text) = ask(equal("\u{1F600}"), true) else {
+        panic!("an emoji has a spelling");
+    };
+    assert_eq!(text.to_string().to_lowercase(), "#%f0%9f%98%80");
+    assert_eq!(
+        ask(matches("^[<>]{2}$", ""), true),
+        Answer::Text("#%3C%3C".into())
+    );
+    // A lone surrogate has none.
+    let half = Text::from_units(&[0xD83D]);
+    assert_eq!(ask(Test::Equal(half), true), Answer::None);
+    assert_eq!(ask(matches("^\\s?$", ""), true), Answer::Text("".into()));
+    // A test of the escapes themselves is held as far as it goes, and no proof is made of it.
+    let digits = Question::from((matches("%c3", ""), true));
+    let decoded = |yes| Question {
+        test: matches("[^\\0-\\x7f]", ""),
+        yes,
+        stages: vec![Stage::Decode { plus: false }],
+    };
+    let ask = |yes| {
+        let questions = [digits.clone(), decoded(yes)];
+        Search::new(Alphabet::any(), questions).step(&mut Work::new(1 << 24))
+    };
+    assert_eq!(ask(false), Answer::Unproven);
 }

@@ -54,7 +54,7 @@ macro_rules! numbers {
         }
     )* };
 }
-numbers!(u8 u16 u32);
+numbers!(u8 u16 u32 u64);
 
 impl Item for Value {
     const BITS: u32 = u64::BITS;
@@ -146,6 +146,11 @@ impl<T: Item> List<T> {
         (index < self.len).then(|| self.read(mem, index))
     }
 
+    /// The items as they stand now.
+    pub fn iter(self, mem: &Mem) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator {
+        (0..self.len()).map(move |i| self.get(mem, i).expect("inside the list"))
+    }
+
     /// Writes the item at `index`, which is inside the list.
     #[inline(always)]
     pub fn set(self, mem: &mut Mem, index: u32, item: T) {
@@ -166,6 +171,38 @@ impl<T: Item> List<T> {
         list
     }
 
+    /// The list with `items` at its end, a word of them at a time.
+    #[must_use]
+    pub fn extend(self, mem: &mut Mem, items: impl IntoIterator<Item = T>) -> List<T> {
+        let mut list = self;
+        let mut items = items.into_iter();
+        loop {
+            if list.len == list.room {
+                let Some(item) = items.next() else {
+                    return list;
+                };
+                list = list.push(mem, item);
+            }
+            let first = list.len % Self::EACH;
+            let at = list.place + u64::from(list.len / Self::EACH);
+            let mut word = if first == 0 { 0 } else { mem.word(at) };
+            let mut taken = first;
+            while taken < Self::EACH {
+                let Some(item) = items.next() else { break };
+                let shift = taken * T::BITS;
+                word = word & !(Self::MASK << shift) | item.bits() << shift;
+                taken += 1;
+            }
+            if taken > first {
+                mem.set_run_word(list.place, list.len / Self::EACH, word);
+                list.len += taken - first;
+            }
+            if taken < Self::EACH {
+                return list;
+            }
+        }
+    }
+
     /// The first `len` items, with the room of all of them. Values that are cut off let go of what they name.
     #[must_use]
     pub fn cut(self, mem: &mut Mem, len: u32) -> List<T> {
@@ -177,6 +214,14 @@ impl<T: Item> List<T> {
             }
         }
         list
+    }
+
+    /// A list of `len` default items. Only blocks that are written take memory.
+    pub fn of_defaults(mem: &mut Mem, len: u32) -> List<T> {
+        List {
+            len,
+            ..List::with_room(mem, len)
+        }
     }
 
     /// An empty list with room for at least `room` items.

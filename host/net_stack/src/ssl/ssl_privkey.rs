@@ -3,19 +3,21 @@
 //! crypto/evp's decoders), which signature algorithm fits which key (ssl_pkey_supports_algorithm), and the
 //! verification itself (ssl_public_key_verify).
 
-use super::bytestring::{
-    CBS_ASN1_BITSTRING, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbs,
-};
 use super::cipher_suites::Auth;
 use super::ssl_config::{SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, TLS1_3_VERSION};
 use super::tls_record::Reason;
-use crate::crypto::fipsmodule::digest::EvpMd;
-use crate::crypto::fipsmodule::mldsa::{
+use crypto::bytestring::{
+    CBS_ASN1_BITSTRING, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbs,
+};
+use crypto::digest::EvpMd;
+use crypto::ec::{self, EcPublicKey, EcPublicKeyP256, EcPublicKeyP384, EcPublicKeyP521};
+use crypto::ecdsa;
+use crypto::mldsa::{
     Mldsa44PublicKey, Mldsa65PublicKey, Mldsa87PublicKey, mldsa44_parse_public_key, mldsa44_verify,
     mldsa65_parse_public_key, mldsa65_verify, mldsa87_parse_public_key, mldsa87_verify,
 };
-use crate::crypto::fipsmodule::rsa::{PssSaltLen, Rsa, rsa_verify, rsa_verify_pss_mgf1};
-use crate::crypto::rsa::rsa_asn1::rsa_public_key_from_bytes;
+use crypto::rsa::rsa_asn1::rsa_public_key_from_bytes;
+use crypto::rsa::{PssSaltLen, Rsa, rsa_verify, rsa_verify_pss_mgf1};
 
 /// secp521r1's TLS group codepoint (RFC 8422 §5.1.1), which no Chrome configuration lists.
 const SSL_GROUP_SECP521R1: u16 = 25;
@@ -70,9 +72,9 @@ pub enum PointConversion {
 #[derive(Clone, Debug)]
 pub enum PeerKey {
     Rsa(Box<Rsa>),
-    EcP256(p256::ecdsa::VerifyingKey, PointConversion),
-    EcP384(p384::ecdsa::VerifyingKey, PointConversion),
-    EcP521(Box<p521::ecdsa::VerifyingKey>, PointConversion),
+    EcP256(EcPublicKeyP256, PointConversion),
+    EcP384(EcPublicKeyP384, PointConversion),
+    EcP521(Box<EcPublicKeyP521>, PointConversion),
     /// An Ed25519 key parses, as BoringSSL's does, but no verify preference names Ed25519, so it never checks a
     /// signature: tls12_check_peer_sigalg refuses every algorithm for it.
     Ed25519([u8; 32]),
@@ -218,31 +220,15 @@ const OID_ML_DSA_87: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0
 /// EC_POINT_oct2point's encodings (X9.62 §4.3.6): uncompressed (04, x, y) or compressed (02 or 03, x), each
 /// field element the curve's field length, on the curve; no point at infinity.
 fn ec_key_from_bytes(curve: Curve, key: &[u8]) -> Option<PeerKey> {
-    let field_len = match curve {
-        Curve::P256 => 32,
-        Curve::P384 => 48,
-        Curve::P521 => 66,
-    };
-    let well_formed = match key.first() {
-        Some(4) => key.len() == 1 + 2 * field_len,
-        Some(2 | 3) => key.len() == 1 + field_len,
-        _ => false,
-    };
-    if !well_formed {
-        return None;
-    }
-    let form = if key[0] == 4 {
+    let form = if key.first() == Some(&4) {
         PointConversion::Uncompressed
     } else {
         PointConversion::Compressed
     };
     Some(match curve {
-        Curve::P256 => PeerKey::EcP256(p256::ecdsa::VerifyingKey::from_sec1_bytes(key).ok()?, form),
-        Curve::P384 => PeerKey::EcP384(p384::ecdsa::VerifyingKey::from_sec1_bytes(key).ok()?, form),
-        Curve::P521 => PeerKey::EcP521(
-            Box::new(p521::ecdsa::VerifyingKey::from_sec1_bytes(key).ok()?),
-            form,
-        ),
+        Curve::P256 => PeerKey::EcP256(EcPublicKey::from_bytes(key)?, form),
+        Curve::P384 => PeerKey::EcP384(EcPublicKey::from_bytes(key)?, form),
+        Curve::P521 => PeerKey::EcP521(Box::new(EcPublicKey::from_bytes(key)?), form),
     })
 }
 
@@ -399,7 +385,7 @@ fn ecdsa_sig_parse(signature: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut cbs = Cbs::new(signature);
     let mut seq = cbs.get_asn1(CBS_ASN1_SEQUENCE)?;
     let mut integer = || {
-        let i = seq.get_asn1(super::bytestring::CBS_ASN1_INTEGER)?;
+        let i = seq.get_asn1(crypto::bytestring::CBS_ASN1_INTEGER)?;
         let d = i.data();
         i.is_unsigned_asn1_integer()
             .then(|| &d[d.iter().position(|&b| b != 0).unwrap_or(d.len())..])
@@ -408,27 +394,19 @@ fn ecdsa_sig_parse(signature: &[u8]) -> Option<(&[u8], &[u8])> {
     (seq.is_empty() && cbs.is_empty()).then_some((r, s))
 }
 
-/// ECDSA_do_verify over a digest: r and s in [1, n-1], then the verification equation; the digest is used as
-/// FIPS 186-5 §6.4.2 takes it, its leftmost bits up to the order's length.
-fn ecdsa_verify<C>(key: &ecdsa::VerifyingKey<C>, digest: &[u8], r: &[u8], s: &[u8]) -> bool
-where
-    C: ecdsa::EcdsaCurve + elliptic_curve::CurveArithmetic,
-{
-    use ecdsa::signature::hazmat::PrehashVerifier;
-    let field_len = <C::FieldBytesSize as elliptic_curve::array::typenum::Unsigned>::USIZE;
-    if r.len() > field_len || s.len() > field_len {
+/// ECDSA_do_verify over a digest, with r and s as magnitudes of any length.
+fn ecdsa_verify<C: ec::Curve<N>, const N: usize>(
+    key: &EcPublicKey<C, N>,
+    digest: &[u8],
+    r: &[u8],
+    s: &[u8],
+) -> bool {
+    let len = ec::field_len::<C, N>();
+    if r.len() > len || s.len() > len {
         return false;
     }
-    let pad = |v: &[u8]| {
-        let mut out = elliptic_curve::FieldBytes::<C>::default();
-        out[field_len - v.len()..].copy_from_slice(v);
-        out
-    };
-    // from_scalars refuses zero and anything not below the order.
-    let Ok(sig) = ecdsa::Signature::<C>::from_scalars(pad(r), pad(s)) else {
-        return false;
-    };
-    key.verify_prehash(digest, &sig).is_ok()
+    let [r, s] = [r, s].map(|scalar| [&vec![0; len - scalar.len()][..], scalar].concat());
+    ecdsa::ecdsa_verify(key, digest, &r, &s)
 }
 
 /// ssl_public_key_verify: whether `signature` is `key`'s signature of `input` under `sigalg`, which
@@ -498,10 +476,12 @@ pub fn evp_digest_verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssl::bytestring::Cbb;
     use crate::ssl::ssl_cert::{KeyUsage, ssl_cert_check_key_usage, ssl_cert_parse_pubkey};
     use crate::ssl::ssl_config::TLS1_2_VERSION;
     use crate::ssl::test_vector;
+    use crypto::bytestring::Cbb;
+    use crypto::ec::{EcPrivateKeyP256, EcPrivateKeyP384};
+    use crypto::ecdsa::{ecdsa_sig_to_bytes, ecdsa_sign_with_nonce};
 
     const RFC8448: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
 
@@ -719,22 +699,18 @@ mod tests {
     /// and DER signatures with r and s in range.
     #[test]
     fn ecdsa() {
-        use ecdsa::signature::hazmat::PrehashSigner;
-        let sk = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
-        let point = sk.verifying_key().to_sec1_point(false);
-        let key =
-            ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, point.as_bytes()))
-                .unwrap();
-        let compressed = sk.verifying_key().to_sec1_point(true);
+        let sk = EcPrivateKeyP256::from_bytes(&[7u8; 32]).unwrap();
+        let point = sk.public_key().to_bytes(false);
+        let key = ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, &point)).unwrap();
+        let compressed = sk.public_key().to_bytes(true);
         assert!(
-            ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, compressed.as_bytes()))
-                .is_ok()
+            ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, &compressed)).is_ok()
         );
         let input = b"signed bytes";
+        let nonce = EcPrivateKeyP256::from_bytes(&[8u8; 32]).unwrap();
         let sign = |md: EvpMd| {
-            let sig: p256::ecdsa::Signature = sk.sign_prehash(&md.digest(input)).unwrap();
-            let (r, s) = sig.split_bytes();
-            (r.to_vec(), s.to_vec())
+            let [r, s] = ecdsa_sign_with_nonce(&sk, &md.digest(input), &nonce);
+            (r, s)
         };
         let (r, s) = sign(EvpMd::Sha256);
         let sig = ecdsa_der(&r, &s);
@@ -807,27 +783,22 @@ mod tests {
             &ecdsa_der(&order, &s),
             input
         ));
-        // X9.62's hybrid (06) and the sec1 crate's compact (05) forms, and a point off the curve.
+        // X9.62's hybrid (06) and a compact (05) form, and a point off the curve.
         for tag in [5, 6] {
-            let mut p = point.as_bytes().to_vec();
+            let mut p = point.clone();
             p[0] = tag;
             assert!(ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, &p)).is_err());
         }
-        let mut off = point.as_bytes().to_vec();
+        let mut off = point.clone();
         off[64] ^= 1;
         assert!(ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, &off)).is_err());
-        assert!(
-            ssl_parse_peer_subject_public_key_info(&ec_spki(OID_SECP384R1, point.as_bytes()))
-                .is_err()
-        );
+        assert!(ssl_parse_peer_subject_public_key_info(&ec_spki(OID_SECP384R1, &point)).is_err());
 
-        let sk = p384::ecdsa::SigningKey::from_slice(&[9u8; 48]).unwrap();
-        let point = sk.verifying_key().to_sec1_point(false);
-        let key = ssl_parse_peer_subject_public_key_info(&ec_spki(OID_SECP384R1, point.as_bytes()))
-            .unwrap();
-        let sig: p384::ecdsa::Signature = sk.sign_prehash(&EvpMd::Sha384.digest(input)).unwrap();
-        let (r, s) = sig.split_bytes();
-        let sig = ecdsa_der(&r, &s);
+        let sk = EcPrivateKeyP384::from_bytes(&[9u8; 48]).unwrap();
+        let point = sk.public_key().to_bytes(false);
+        let key = ssl_parse_peer_subject_public_key_info(&ec_spki(OID_SECP384R1, &point)).unwrap();
+        let sig = ecdsa_sign_with_nonce(&sk, &EvpMd::Sha384.digest(input), &sk);
+        let sig = ecdsa_sig_to_bytes(&sig);
         assert!(ssl_public_key_verify(
             &key,
             SSL_SIGN_ECDSA_SECP384R1_SHA384,

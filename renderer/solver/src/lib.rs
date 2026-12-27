@@ -3,10 +3,36 @@
 //! with that text in it: its own operations then decide, and nothing on the path was computed from another text.
 #![forbid(unsafe_code)]
 
+mod act;
+mod attack;
+mod breakout;
 mod explorer;
 mod fact;
+mod network;
+mod person;
+mod pictures;
 mod plan;
+mod program;
+mod queue;
+pub mod record;
+mod recorder;
+mod sources;
+mod stand;
+mod step;
+mod table;
 mod trail;
+mod units;
 mod way;
 
-pub use explorer::{Counts, End, Explorer, Waits};
+pub use attack::{Finding, Sink};
+pub use breakout::breakouts;
+pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
+pub use network::{Ask, Came, Left, Marks};
+pub use person::{Input, Typed};
+pub use renderer_heap::Counting;
+pub use renderer_page::picture::Picture;
+pub use renderer_page::{
+    Act, Aim, Answer, Area, Browser, Destination, Entry, Filter, Happened, Hints, How, Images,
+    Keys, Noted, Pointer, Reply, Sent, Visit, Window,
+};
+pub use step::{Key, Step};

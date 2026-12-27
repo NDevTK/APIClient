@@ -8,8 +8,8 @@ use crate::error::{Reason, SyntaxError};
 use crate::flags::Flags;
 use crate::tree::{Captures, Kind, Link, List, Operation, Shorthand, Tree};
 use renderer_base::{Text, Work};
-use renderer_unicode::{Property, is_id_continue, is_id_start, property};
 use std::collections::BTreeMap;
+use unicode::{Property, is_id_continue, is_id_start, property};
 
 /// What is read of a pattern.
 #[derive(Debug)]
@@ -174,7 +174,7 @@ fn wrong<T>(at: usize, reason: Reason) -> Piece<T> {
 /// Chrome's end of a count, which the numbers of a quantifier are held to before they are compared: 159.0.8154.112 takes
 /// `a{99999999999,9999999999}`, which §22.2.1.1 Early Errors refuses. No text is as long.
 const COUNT_END: u32 = i32::MAX as u32;
-/// Longer than every name `renderer_unicode::property` finds.
+/// Longer than every name `unicode::property` finds.
 const PROPERTY_LENGTH: usize = 64;
 
 fn is_lead(unit: u32) -> bool {
@@ -865,9 +865,9 @@ impl Parser {
         work: &mut Work,
     ) -> Piece<Option<(u32, usize)>> {
         if code_points && self.has(at, b'{') {
-            let (value, end) = self.digits(at + 1, 16, renderer_unicode::END, work)?;
+            let (value, end) = self.digits(at + 1, 16, unicode::END, work)?;
             let ends = end > at + 1 && self.has(end, b'}');
-            return Ok((ends && value < renderer_unicode::END).then_some((value, end + 1)));
+            return Ok((ends && value < unicode::END).then_some((value, end + 1)));
         }
         let Some(value) = self.hex(at, 4) else {
             return Ok(None);

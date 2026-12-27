@@ -1,4 +1,4 @@
-//! The engine process's reader of a colour font's pictures, and their drawing at a size. The first bytes ask: the glyph, the size, and
+//! The reader of a colour font's pictures, and their drawing at a size. The first bytes ask: the glyph, the size, and
 //! the pen's place; the rest is the font.
 
 #![no_main]

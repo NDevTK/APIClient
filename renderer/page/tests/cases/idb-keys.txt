@@ -1,0 +1,72 @@
+# Google Chrome for Testing 159.0.8154.112
+number 5
+minus zero -0
+infinity -Infinity
+text "a"
+empty ""
+lone "\ud800"
+date Date 7
+buffer bytes 1,2
+view bytes 2,3
+data view bytes 5
+list [1,"a",[],[Date 1]]
+twice [[1],[1]]
+getter [1,"read",3]
+nan threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+no date threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+undefined threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+null threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+true threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+object threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+boxed threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+boxed text threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+bigint threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+symbol threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+function threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+hole threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+nested threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+loop threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+throws threw RangeError: mine
+element threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+proxy threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+regexp threw DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.
+0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,0,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,0,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,-1 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0
+cmp threw TypeError: Failed to execute 'cmp' on 'IDBFactory': 2 arguments required, but only 1 present.
+cmp bad threw DataError: Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.
+cmp bad first threw DataError: Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.
+only 1 1 false false [object IDBKeyRange]
+lower "a" undefined false true [object IDBKeyRange]
+lower open "a" undefined true true [object IDBKeyRange]
+upper undefined [1] true false [object IDBKeyRange]
+upper open undefined [1] true true [object IDBKeyRange]
+bound 1 2 true false [object IDBKeyRange]
+bound of one 1 1 false false [object IDBKeyRange]
+bound of one open threw DataError: Failed to execute 'bound' on 'IDBKeyRange': The lower key and upper key are equal and one of the bounds is open.
+bound turned threw DataError: Failed to execute 'bound' on 'IDBKeyRange': The lower key is greater than the upper key.
+bound bad threw DataError: Failed to execute 'bound' on 'IDBKeyRange': The parameter is not a valid key.
+bound short threw TypeError: Failed to execute 'bound' on 'IDBKeyRange': 2 arguments required, but only 1 present.
+lower bad threw TypeError: Failed to execute 'lowerBound' on 'IDBKeyRange': 1 argument required, but only 0 present.
+same false
+includes 0 false,false,false,true
+includes 1 true,false,true,true
+includes 1.5 true,true,true,true
+includes 2 true,false,true,true
+includes "a" false,false,true,false
+includes [1] false,false,true,false
+includes nothing threw TypeError: Failed to execute 'includes' on 'IDBKeyRange': 1 argument required, but only 0 present.
+includes bad threw DataError: Failed to execute 'includes' on 'IDBKeyRange': The parameter is not a valid key.
+new threw TypeError: Failed to construct 'IDBKeyRange': Illegal constructor
+new factory threw TypeError: Failed to construct 'IDBFactory': Illegal constructor
+true [object IDBFactory]
+IDBCursor advance,constructor,continue,continuePrimaryKey,delete,direction,key,primaryKey,request,source,update
+IDBCursorWithValue constructor,value
+IDBDatabase close,constructor,createObjectStore,deleteObjectStore,name,objectStoreNames,onabort,onclose,onerror,onversionchange,transaction,version
+IDBFactory cmp,constructor,databases,deleteDatabase,open
+IDBIndex constructor,count,get,getAll,getAllKeys,getAllRecords,getKey,keyPath,multiEntry,name,objectStore,openCursor,openKeyCursor,unique
+IDBKeyRange constructor,includes,lower,lowerOpen,upper,upperOpen
+IDBObjectStore add,autoIncrement,clear,constructor,count,createIndex,delete,deleteIndex,get,getAll,getAllKeys,getAllRecords,getKey,index,indexNames,keyPath,name,openCursor,openKeyCursor,put,transaction
+IDBOpenDBRequest constructor,onblocked,onupgradeneeded
+IDBRecord constructor,key,primaryKey,value
+IDBRequest constructor,error,onerror,onsuccess,readyState,result,source,transaction
+IDBTransaction abort,commit,constructor,db,durability,error,mode,objectStore,objectStoreNames,onabort,oncomplete,onerror
+IDBVersionChangeEvent constructor,dataLoss,dataLossMessage,newVersion,oldVersion

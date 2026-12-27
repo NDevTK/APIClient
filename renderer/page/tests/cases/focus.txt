@@ -1,0 +1,393 @@
+# Google Chrome for Testing 159.0.8154.112
+autofocus
+#first
+events
+a.focus
+  focus #a rel null act #a b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+b.focus
+  blur #a rel #b act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #a rel #b act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #a rel #b act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #b rel #a act #b b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #b rel #a act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #b rel #a act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+b again
+a.blur
+b.blur
+  blur #b rel null act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #b rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #b rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+remove focused
+  focus #a rel null act #a b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+  blur #a rel null act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #a rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #a rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+BODY
+after frame BODY
+disable focused
+  focus #a rel null act #a b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+#a true
+  blur #a rel null act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #a rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #a rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+after frame BODY
+hide focused
+  focus #b rel null act #b b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #b rel null act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #b rel null act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+#b
+#b
+  blur #b rel null act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #b rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #b rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+after frame BODY
+inert
+  focus #w rel null act #w b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #w rel null act #w b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #w rel null act #w b true c false comp true view true det 0 phase 1 true FocusEvent
+#w
+  blur #w rel null act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #w rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #w rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+after frame BODY
+handler moves
+  focus #b rel null act #b b false c false comp true view true det 0 phase 1 true FocusEvent
+->a
+  blur #b rel #a act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #b rel #a act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #b rel #a act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #a rel #b act #a b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #a rel #b act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #a rel #b act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+<-a
+#a
+blur handler moves
+  blur #a rel #b act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+->c
+  focus #c rel null act #c b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #c rel null act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #c rel null act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+<-c
+  focusout #a rel null act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #a rel null act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+#c
+blur handler removes target
+  blur #c rel #b act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #c rel #b act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #c rel #b act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #b rel #c act #b b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #b rel #c act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #b rel #c act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+  blur #b rel #a act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #b rel #a act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #b rel #a act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+BODY
+focusin handler moves
+  focus #b rel null act #b b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #b rel null act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+  blur #b rel #a act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #b rel #a act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #b rel #a act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #a rel #b act #a b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #a rel #b act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #a rel #b act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+#a
+move
+  blur #a rel #c act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #a rel #c act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #a rel #c act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #c rel #a act #c b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #c rel #a act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #c rel #a act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+  blur #c rel null act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #c rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #c rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+BODY
+moveBefore
+  focus #c rel null act #c b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #c rel null act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #c rel null act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+#c
+value change then blur
+  blur #c rel #fi act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #c rel #fi act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #c rel #fi act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #fi rel #c act #fi b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #fi rel #c act #fi b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #fi rel #c act #fi b true c false comp true view true det 0 phase 1 true FocusEvent
+  blur #fi rel null act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #fi rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #fi rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+window.focus
+  focus #a rel null act #a b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+#a
+#a
+focus from non focusable
+  blur #a rel #b act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #a rel #b act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #a rel #b act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #b rel #a act #b b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #b rel #a act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #b rel #a act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+#b
+innerHTML of parent
+  blur #b rel #c act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #b rel #c act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #b rel #c act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #c rel #b act #c b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #c rel #b act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #c rel #b act #c b true c false comp true view true det 0 phase 1 true FocusEvent
+  blur #c rel null act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #c rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #c rel null act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+BODY
+opts
+fv
+ps
+  focus #a rel null act #a b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #a rel null act #a b true c false comp true view true det 0 phase 1 true FocusEvent
+false
+TypeError Failed to execute 'focus' on 'HTMLElement': The provided value is not of type 'FocusOptions'.
+  blur #a rel #b act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #a rel #b act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #a rel #b act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #b rel #a act #b b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #b rel #a act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #b rel #a act #b b true c false comp true view true det 0 phase 1 true FocusEvent
+fv false false
+  blur #b rel #w act BODY b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusout #b rel #w act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusOut #b rel #w act BODY b true c false comp true view true det 0 phase 1 true FocusEvent
+  focus #w rel #b act #w b false c false comp true view true det 0 phase 1 true FocusEvent
+  focusin #w rel #b act #w b true c false comp true view true det 0 phase 1 true FocusEvent
+  DOMFocusIn #w rel #b act #w b true c false comp true view true det 0 phase 1 true FocusEvent
+false
+shadow
+s1
+  focus #h1 rel null path #s1>#document-fragment>#h1>BODY>HTML>document>window
+  r1 focus #s1 rel null
+  focusin #h1 rel null path #s1>#document-fragment>#h1>BODY>HTML>document>window
+active #h1 r1 #s1 r2 null h1 true true h2 false false -1
+s2
+  r1 blur #s1 rel #s2
+  r1 focus #s2 rel #s1
+active #h1 r1 #s2 r2 null h1 true true h2 false false -1
+h1
+active #h1 r1 #s2 r2 null h1 true true h2 false false -1
+h2
+  blur #h1 rel #h2 path #s2>#document-fragment>#h1>BODY>HTML>document>window
+  r1 blur #s2 rel #h2
+  focusout #h1 rel #h2 path #s2>#document-fragment>#h1>BODY>HTML>document>window
+  focus #h2 rel #h1 path #t2>#document-fragment>#h2>BODY>HTML>document>window
+  r2 focus #t2 rel #h1
+  focusin #h2 rel #h1 path #t2>#document-fragment>#h2>BODY>HTML>document>window
+active #h2 r1 null r2 #t2 h1 false false h2 true true -1
+t1
+  r2 blur #t2 rel #t1
+  r2 focus #t1 rel #t2
+active #h2 r1 null r2 #t1 h1 false false h2 true true -1
+h2 again
+active #h2 r1 null r2 #t1 h1 false false h2 true true -1
+h2 blur
+  blur #h2 rel null path #t1>#document-fragment>#h2>BODY>HTML>document>window
+  r2 blur #t1 rel null
+  focusout #h2 rel null path #t1>#document-fragment>#h2>BODY>HTML>document>window
+active BODY r1 null r2 null h1 false false h2 false false -1
+h1 blur
+  focus #h1 rel null path #s1>#document-fragment>#h1>BODY>HTML>document>window
+  r1 focus #s1 rel null
+  focusin #h1 rel null path #s1>#document-fragment>#h1>BODY>HTML>document>window
+  blur #h1 rel null path #s1>#document-fragment>#h1>BODY>HTML>document>window
+  r1 blur #s1 rel null
+  focusout #h1 rel null path #s1>#document-fragment>#h1>BODY>HTML>document>window
+active BODY r1 null r2 null h1 false false h2 false false -1
+click()
+active BODY r1 null r2 null h1 false false h2 false false -1
+active BODY r1 null r2 null h1 false false h2 false false -1
+  focus BODY rel null path BODY>HTML>document>window
+  focusin BODY rel null path BODY>HTML>document>window
+active BODY r1 null r2 null h1 false false h2 false false -1
+  blur BODY rel null path BODY>HTML>document>window
+  focusout BODY rel null path BODY>HTML>document>window
+  focus HTML rel null path HTML>document>window
+  focusin HTML rel null path HTML>document>window
+active HTML r1 null r2 null h1 false false h2 false false -1
+  blur HTML rel null path HTML>document>window
+  focusout HTML rel null path HTML>document>window
+active BODY r1 null r2 null h1 false false h2 false false -1
+active BODY r1 null r2 null h1 false false h2 false false -1
+active BODY r1 null r2 null h1 false false h2 false false -1
+leaving
+ connected
+a.remove
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+done
+w.remove
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+ disconnected
+done
+ connected
+body.append(w)
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+ disconnected
+ connected
+done
+w.textContent
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+ disconnected
+done
+w.innerHTML
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+done
+replaceWith
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+done
+replaceChildren
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+done
+outerHTML
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+done
+handler removes
+ blur conn true parent #w BODY act BODY
+  h
+  /h
+ focusout conn false
+NotFoundErrorFailed to execute 'remove' on 'Element': The node to be removed is no longer a child of this node. Perhaps it was moved in a 'blur' event handler?
+done false
+ blur conn true parent #w BODY act BODY
+  h
+  /h
+ focusout conn false
+NotFoundErrorFailed to execute 'removeChild' on 'Node': The node to be removed is no longer a child of this node. Perhaps it was moved in a 'blur' event handler?
+done false
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+NotFoundErrorFailed to execute 'removeChild' on 'Node': The node to be removed is no longer a child of this node. Perhaps it was moved in a 'blur' event handler?
+done #b
+handler focuses in the same
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+done BODY
+fragment
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+done
+normalize/observer
+ mo 29
+ blur conn true parent #w BODY act BODY
+ focusout conn true
+ mo 1
+able
+fv chain
+#a:false
+#b:true
+#i:true
+#b:true
+#a:true
+same again #a:true
+same true #b:false
+#i:false
+ default after false #i:true
+#t:false
+ default after false #t:true
+#ck:false
+ default after false #ck:true
+#ce:false
+ default after false #ce:true
+#w:false
+ default after false #w:true
+#a:true
+n1 BUTTON 0 BODY
+n2 BUTTON 0 BODY
+n3 BUTTON 0 #n3
+n4 BUTTON 0 BODY
+n5 BUTTON 0 BODY
+n6 VIDEO 0 BODY
+n7 VIDEO 0 #n7
+n8 LABEL -1 BODY
+n9 LABEL -1 #n9i
+n9i INPUT 0 #n9i
+n10 LABEL 0 #n10
+s1 DIV -1 #s1
+s2 DIV -1 #s2
+s3 DIV -1 BODY
+s4 DIV -1 BODY
+s5 DIV -1 #s5
+s6 DIV -1 #s6
+n11 TEXTAREA 0 BODY
+n12 FIELDSET 0 #n12
+n13 BUTTON 0 BODY
+n14 INPUT 0 BODY
+n15 INPUT 0 #n15
+n16 INPUT 0 BODY
+n17 OPTION 0 #n17
+sel SELECT 0 #sel
+n18 OPTION 0 BODY
+n19 IMG 0 #n19
+n20 CANVAS -1 BODY
+n21 BUTTON 0 #n21
+n22 OBJECT 0 BODY
+n23 BUTTON 0 #n23
+n24 EMBED -1 #n24
+n25 IFRAME 0 BODY
+n26 IFRAME -1 #n26
+n27 A 0 #n27
+n28 A 0 #n28
+n29 DIV 3 #n29
+n30 DIV 2 #n30
+n31 DIV -1 BODY
+n32 DIV -1 BODY
+n33 DIV 1 #n33
+n34 DIV -1 BODY
+n35 DIV -1 #n35
+n36 DIV 0 BODY
+n37 SUMMARY -1 BODY
+n38 AUDIO 0 #n38
+n39 DIV 0 #n39
+n40 SPAN 0 #n40
+n41 LEGEND 0 #n41
+n42 SELECT 0 #n42
+n43 PROGRESS -1 BODY
+n44 text 0 #n44
+n45 g 0 BODY
+n46 use 0 #n46
+n47 rect 0 #n47
+n48 SCRIPT 0 BODY
+n49 BR 0 #n49
+n50 NOSCRIPT 0 BODY
+n51 TABLE 0 #n51
+n52 TR 0 #n52
+n53 TD 0 #n53
+n54 COL 0 #n54
+scrolls
+in focus 650,0,0
+b1 650,0,0
+in blur 650,0,0
+b2 650,0,0
+prevent 0,0,0
+again 0,0,0
+partly above 1000,0,0
+b2 exactly at the bottom 320,0,0
+partly below 300,0,0
+b3 2640,0,0
+i1 0,468,418
+i2 0,470,418
+i1 0,470,418

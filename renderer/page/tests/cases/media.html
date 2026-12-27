@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const EVENTS = "abort canplay canplaythrough durationchange emptied ended error loadeddata loadedmetadata loadstart pause play playing progress ratechange resize seeked seeking stalled suspend timeupdate volumechange waiting".split(" ");
+// What it says while it plays depends on the clock.
+const watch = (name, media, log = [], events = EVENTS) => { for (const type of events) media.addEventListener(type, () => { if (type !== "timeupdate" || media.paused) log.push(type); }); media.tell = () => { print(name + ":", log.join()); log.length = 0; }; return media; };
+const state = media => [media.networkState, media.readyState, media.paused, media.ended, media.seeking, media.duration, media.currentSrc.replace(/.*\//, ""), media.videoWidth, media.videoHeight, media.error && media.error.code + " " + media.error.message].join();
+const till = (media, type) => new Promise(done => media.addEventListener(type, done, { once: true })), rest = time => new Promise(done => setTimeout(done, time));
+const how = (name, promise) => promise.then(value => print(name, String(value)), error => print(name, "threw", error.name + ": " + error.message));
+</script>
+<video id=first src=green.webm></video><audio id=second muted><source src=none.webm><source src=silent.wav type="audio/nonsense"><source src=silent.wav type=audio/wav></audio><video id=third style="width: 100px" src="silent.wav" poster="photo.png"></video>
+<script>
+// Whether `loadstart` comes before this script is by chance in Chrome.
+const behind = EVENTS.filter(type => type !== "loadstart"); watch("parser", first, [], behind); watch("sources", second, [], behind);
+for (const source of second.children) source.onerror = () => print("source", [...second.children].indexOf(source));
+addEventListener("load", async () => {
+  await rest(300); first.tell(); second.tell(); print(state(first)); print(state(second), first.clientWidth, first.clientHeight, third.clientWidth, second.muted, second.defaultMuted);
+  for (const type of ["video/mp4", 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', "video/webm;codecs=vp9", 'video/webm; codecs="nonsense"', "audio/mpeg", "audio/wav; codecs=1", "video/ogg; codecs=theora", "application/x-mpegURL", "VIDEO/MP4", "image/png", ""]) print(type, "=>", first.canPlayType(type));
+  let v = document.createElement("video"); print(state(v), [v.volume, v.muted, v.playbackRate, v.defaultPlaybackRate, v.preservesPitch, v.preload, v.buffered.length, v.seekable.length, v.played.length, v.currentTime]);
+  watch("made", v); v.src = "green.webm"; print(state(v)); await till(v, "canplaythrough"); print(state(v), v.buffered.length, v.buffered.start(0), v.buffered.end(0), v.seekable.end(0), String(v.buffered), v.buffered === v.buffered); v.tell();
+  await how("loud", v.play()); v.muted = true; v.muted = true; const played = v.play(); print(state(v)); await how("muted", played); v.tell(); await till(v, "ended"); print(state(v), v.currentTime, v.played.length, v.played.start(0), v.played.end(0)); v.tell();
+  await how("again", v.play()); v.pause(); print(state(v), v.currentTime < .3); await rest(50); v.tell(); v.currentTime = .3; print(v.seeking, v.currentTime, v.readyState); await till(v, "canplaythrough"); print(v.currentTime); v.tell(); v.currentTime = 9; await till(v, "canplaythrough"); print(v.currentTime, v.ended, v.paused); v.currentTime = -9; await till(v, "canplaythrough"); print(v.currentTime, v.ended); v.tell();
+  v.volume = .5; v.volume = .5; v.playbackRate = 2; v.defaultPlaybackRate = 3; await rest(50); v.tell(); print(v.volume, v.playbackRate); v.load(); print(state(v), v.playbackRate); await till(v, "canplaythrough"); v.tell(); v.removeAttribute("src"); await rest(50); v.tell(); v.load(); print(state(v)); await rest(50); print(state(v)); v.tell();
+  v = watch("early", document.createElement("video")); v.muted = true; v.src = "green.webm"; v.currentTime = .4; print(v.currentTime); await till(v, "canplaythrough"); print(v.currentTime); v.tell();
+  v = watch("soon", document.createElement("video")); v.muted = true; v.src = "green.webm"; let soon = v.play(); v.pause(); await how("paused", soon); v.tell(); await till(v, "canplaythrough"); v.tell(); soon = v.play(); v.load(); await how("loaded", soon); await till(v, "canplaythrough"); v.tell();
+  v = watch("other", document.createElement("video")); v.muted = true; v.src = "green.webm"; soon = v.play(); v.src = "silent.wav"; await how("changed", soon); await till(v, "canplaythrough"); print(state(v)); v.tell();
+  for (const src of ["none.webm", "print.js", "", "http://[/"]) { v = watch(src || "empty", document.createElement("audio")); v.muted = true; v.src = src; await how("play", v.play()); await rest(300); print(state(v)); v.tell(); await how("play", v.play()); }
+  v = watch("held", document.createElement("video")); v.preload = "none"; v.src = "green.webm"; await rest(100); print(state(v)); v.tell(); v.preload = "auto"; await till(v, "canplaythrough"); v.tell();
+  v = watch("loop", document.createElement("video")); v.muted = v.loop = true; v.src = "green.webm"; await v.play(); await rest(800); print(v.ended, v.paused); v.pause(); await rest(50); v.tell();
+  v = watch("itself", document.createElement("video")); v.muted = v.autoplay = true; v.src = "green.webm"; await rest(150); print(state(v)); document.body.prepend(v); await till(v, "ended"); v.tell(); v.remove();
+  v = watch("far", document.createElement("video")); v.muted = v.autoplay = true; v.src = "green.webm"; v.style.cssText = "display: block; margin-top: 5000px"; document.body.append(v); await rest(200); print(state(v)); v.tell(); v.remove();
+  v = watch("away", document.createElement("video")); v.muted = true; v.src = "green.webm"; document.body.append(v); await v.play(); v.tell(); v.remove(); await rest(400); print(state(v)); v.tell();
+  for (const [name, does] of Object.entries({ volume: () => v.volume = 2, nan: () => v.volume = NaN, rate: () => v.playbackRate = 100, time: () => v.currentTime = Infinity, start: () => v.buffered.start(5), end: () => v.buffered.end(1), less: () => v.playbackRate = -1 })) try { print(name, does()); } catch (error) { print(name, "threw", error.name + ": " + error.message); }
+  const sound = new Audio("silent.wav"); print(sound.outerHTML, sound.preload, String(new Audio), Audio.length, Audio.name, String(TimeRanges), Object.getOwnPropertyNames(MediaError.prototype).sort().join(), MediaError.MEDIA_ERR_DECODE, v.HAVE_ENOUGH_DATA, navigator.userActivation.hasBeenActive);
+});
+</script>

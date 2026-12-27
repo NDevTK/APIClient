@@ -1,0 +1,983 @@
+//! The boxes of the page's document and where they are, over `sheets::Styled`: made when a size or a place is asked for, and kept with
+//! the styles that they are of (docs/renderer-design.md §15).
+//!
+//! Residual. Not covered: an unknown in a text or a style, whose example is laid out and then measured as a number; and a smooth change
+//! of either. The next diff builds: a fragment that says that an unknown went into it. Absence shows as: a page that takes one arm for
+//! a width that goes by a text it was sent.
+
+use crate::animation::{self, css};
+use crate::focus;
+use crate::fonts;
+use crate::frames;
+use crate::member::thread;
+use crate::select::Answers;
+use crate::sheets::{self, Styled};
+use crate::shown;
+use crate::state::States;
+use crate::tree::is_connected;
+use crate::{image, platform, rendering, window};
+use renderer_base::Work;
+use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::resolved::Used;
+use renderer_css::style::Style;
+use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::{QName, Tree, flag};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{Next, Step};
+use renderer_js::map::Map;
+use renderer_js::object::Row;
+use renderer_js::property;
+use renderer_js::store::{Name, Store};
+use renderer_js::unknown::Question;
+use renderer_layout::caret::{self, Caret};
+use renderer_layout::fields::{self, Drawn, Look};
+use renderer_layout::flow::{Layouter, Run, Window, left_of};
+use renderer_layout::fragment::Point;
+use renderer_layout::hit::Hit;
+use renderer_layout::lines::{Faces, There};
+use renderer_layout::order;
+pub use renderer_layout::place::Rect;
+use renderer_layout::place::{Advances, Laid, Own};
+use renderer_layout::store::Contents;
+use renderer_layout::style::PageFaces;
+use renderer_layout::style::{
+    BOTTOM, BoxStyle, Holds, LEFT, Length, Outer, Overflow, Position, RIGHT, TOP, word,
+};
+use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Pictured, Source, Wants};
+use renderer_layout::unit::LayoutUnit;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
+
+/// What documents of a thread were laid out with, which one alike finds again.
+#[derive(Default)]
+pub struct Layouts {
+    /// How many boxes the last document had when all of them were made.
+    whole: usize,
+    contents: Contents,
+    layouter: Layouter,
+}
+
+/// A store that boxes were put into is left to who still has it where it is so many times as large as the document that comes.
+const GROWTH: usize = 8;
+const LEAST: usize = 1 << 14;
+
+/// How far the boxes of a document are.
+enum Stage {
+    /// What the changes since the last ones reach is not known yet.
+    Begins,
+    Boxes(Builder),
+    /// Until the faces of all texts are there.
+    Faces(Asking, Boxes),
+    Lines(Run, Boxes),
+    Done(Run, Boxes),
+    /// There is no root, or it has no box.
+    Nothing,
+}
+
+/// How far the boxes are to be made.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Until {
+    Styles,
+    Lines,
+}
+
+/// The boxes of one `Styled`.
+pub struct Making {
+    layouts: Arc<Mutex<Layouts>>,
+    stage: Mutex<Option<Stage>>,
+    /// Those of before the changes, without what these reach once it is known: they serve until there are others.
+    before: Mutex<Option<Boxes>>,
+    /// It went by examples that the path has not settled: it serves for the faces that it asks for and for nothing else.
+    by_examples: AtomicBool,
+    /// All was asked for that they want.
+    asked: AtomicBool,
+}
+
+/// The work of one step, which the question paid for: see `Work::rest`.
+const PIECE: u32 = 1 << 15;
+const NO_FONT: &str = "a font, without which nothing has a size";
+/// What a change costs behind which a place is asked for: the boxes that it reaches, their fragments and their lines.
+const CHANGE: u64 = 64;
+
+fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Making {
+    /// For the document as it is now, where the styles go on from those that `before` has the boxes of.
+    pub fn new(kept: &mut Option<Arc<Mutex<Layouts>>>, before: Option<&Making>) -> Making {
+        let old = kept.take_if(|kept| {
+            let Layouts {
+                contents, whole, ..
+            } = &*held(kept);
+            contents.len().max(contents.styles.len()) > LEAST.max(whole * GROWTH)
+        });
+        drop(old);
+        let layouts = kept.get_or_insert_default().clone();
+        let before = before.filter(|before| Arc::ptr_eq(&before.layouts, &layouts));
+        let boxes = before.and_then(|before| match &*held(&before.stage) {
+            Some(Stage::Done(_, boxes)) => Some(boxes.clone()),
+            _ => held(&before.before).clone(),
+        });
+        Making {
+            layouts,
+            stage: Mutex::default(),
+            before: Mutex::new(boxes),
+            by_examples: AtomicBool::new(false),
+            asked: AtomicBool::new(false),
+        }
+    }
+
+    /// Goes on with the boxes of a document. They are made once it is ready with `There::Yes`, and behind `There::Comes` it goes on
+    /// where the faces are there. `Until::Styles`: it is ready once each element that is shown has its style.
+    fn step(
+        &self,
+        source: &mut Sized<'_>,
+        mut faces: Option<&mut (dyn Faces + Send)>,
+        until: Until,
+        work: &mut Work,
+    ) -> Poll<There> {
+        let mut stage = held(&self.stage);
+        let States { store, mem } = source.answers.states;
+        let document = source.document;
+        let mut now = stage.take().unwrap_or(Stage::Begins);
+        let layouts = &mut *held(&self.layouts);
+        let done = loop {
+            now = match now {
+                Stage::Begins => {
+                    let Poll::Ready(told) = source.styled.told(source.answers, work) else {
+                        now = Stage::Begins;
+                        break Poll::Pending;
+                    };
+                    let mut before = held(&self.before);
+                    *before = before.take().zip(told).map(|(mut boxes, told)| {
+                        boxes.changed(store, mem, &told);
+                        boxes
+                    });
+                    match tree::root(mem, document) {
+                        Some(root) => Stage::Boxes(Builder::new(mem, root, before.clone())),
+                        None => Stage::Nothing,
+                    }
+                }
+                Stage::Faces(asking, boxes) if until == Until::Styles => {
+                    now = Stage::Faces(asking, boxes);
+                    break Poll::Ready(There::Yes);
+                }
+                Stage::Faces(mut asking, boxes) => {
+                    let Some(faces) = faces.as_deref_mut() else {
+                        now = Stage::Faces(asking, boxes);
+                        break Poll::Ready(There::Never);
+                    };
+                    let step = asking.step(&boxes, &layouts.contents, faces, work);
+                    let Poll::Ready(There::Yes) = step else {
+                        now = Stage::Faces(asking, boxes);
+                        break step;
+                    };
+                    let window = Window {
+                        size: source.view.map(|side| LayoutUnit::whole(side as i32)),
+                        overflow: boxes.window,
+                        is_quirky: mem.get(document).has(flag::QUIRKS),
+                        ..Window::default()
+                    };
+                    match boxes.root {
+                        Some(root) => Stage::Lines(Run::new(root, window), boxes),
+                        None => Stage::Nothing,
+                    }
+                }
+                Stage::Boxes(mut builder) => {
+                    let step = builder.step(source, &mut layouts.contents, work);
+                    if step.is_pending() {
+                        now = Stage::Boxes(builder);
+                        break Poll::Pending;
+                    }
+                    if held(&self.before).is_none() {
+                        layouts.whole = builder.made;
+                    }
+                    Stage::Faces(Asking::default(), builder.finish())
+                }
+                Stage::Lines(mut run, boxes) => {
+                    let Some(faces) = faces.as_deref_mut() else {
+                        now = Stage::Lines(run, boxes);
+                        break Poll::Ready(There::Never);
+                    };
+                    let Layouts {
+                        contents, layouter, ..
+                    } = &mut *layouts;
+                    if layouter.step(&mut run, contents, faces, work).is_pending() {
+                        now = Stage::Lines(run, boxes);
+                        break Poll::Pending;
+                    }
+                    Stage::Done(run, boxes)
+                }
+                done => {
+                    now = done;
+                    break Poll::Ready(There::Yes);
+                }
+            };
+        };
+        *stage = Some(now);
+        done
+    }
+
+    /// What the boxes ask for, once they are made and unless all of it was asked for.
+    pub fn wants(&self) -> Option<Wants> {
+        if self.asked.load(Ordering::Relaxed) {
+            return None;
+        }
+        match &*held(&self.stage) {
+            Some(Stage::Faces(_, boxes) | Stage::Lines(_, boxes) | Stage::Done(_, boxes)) => {
+                Some(boxes.wants.clone())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn has_asked(&self) {
+        self.asked.store(true, Ordering::Relaxed);
+    }
+
+    pub fn take_examples(&self) {
+        self.by_examples.store(true, Ordering::Relaxed);
+    }
+
+    pub fn took_examples(&self) -> bool {
+        self.by_examples.load(Ordering::Relaxed)
+    }
+
+    fn is_done(&self) -> bool {
+        let stage = held(&self.stage);
+        matches!(&*stage, Some(Stage::Done(..) | Stage::Nothing))
+    }
+}
+
+/// What boxes are made of: the document's styles, and the sizes of what came for its elements.
+struct Sized<'a> {
+    styled: &'a Styled,
+    answers: &'a Answers<'a>,
+    document: Ref<Node>,
+    /// `Thread::image`.
+    image: Name,
+    /// The size of the page's window.
+    view: [u32; 2],
+}
+
+impl Source for Sized<'_> {
+    fn store(&self) -> &Store {
+        self.answers.states.store
+    }
+
+    fn mem(&self) -> &Mem {
+        self.answers.states.mem
+    }
+
+    fn style(&mut self, element: Ref<Node>, work: &mut Work) -> Poll<Arc<Style>> {
+        self.styled.style(self.answers, element, None, work)
+    }
+
+    fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>> {
+        let work = &mut Work::new(u32::MAX);
+        match self.styled.style(self.answers, element, Some(pseudo), work) {
+            Poll::Ready(style) => Some(style),
+            Poll::Pending => unreachable!("the element has its style"),
+        }
+    }
+
+    fn natural(&mut self, element: Ref<Node>) -> Natural {
+        let (store, mem) = (self.store(), self.mem());
+        let size = match image::may_show(mem, element) {
+            true => image::shown_size(store, mem, element, self.image),
+            false => None,
+        };
+        if size.is_none() && mem.get(element).name() != QName::html(Name::IMG) {
+            return tree::natural(store, mem, element);
+        }
+        let size = size.unwrap_or_default();
+        Natural {
+            shows: image::shown_name(store, mem, element, self.image)
+                .map_or(Pictured::Nothing, Pictured::Image),
+            ..Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
+        }
+    }
+
+    fn faces(&self) -> &Arc<PageFaces> {
+        self.styled.faces()
+    }
+
+    fn value(&mut self, element: Ref<Node>) -> Vec<u16> {
+        let states = self.answers.states;
+        if !states.is_one(element, &["select"]) {
+            return states.written_in(element);
+        }
+        let options = states.options(element);
+        let place = states.selected(element, &options).iter().position(|is| *is);
+        let label = |place: usize| fields::label(states.store, states.mem, options[place]);
+        place.map_or(Vec::new(), label)
+    }
+}
+
+/// Has the document's boxes made, or what the machine is to do before it asks again: to wait where a face is asked for. Without any
+/// face the path goes on no further, since any number would be made up, and a page that caught an error would go a way that no browser
+/// takes.
+pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
+    frames::measures(s)?;
+    ready_as_is(s)
+}
+
+/// The same for the window in the size that it was found in last.
+pub fn ready_as_is(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
+    styles_ready(s)?;
+    let styled = made_ready(s, Until::Lines)?;
+    shown::ask(s, &styled)?;
+    Ok(styled)
+}
+
+/// Has each element that is shown have its style as it is now, with the animations and transitions that begin by it.
+pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
+    let document = window::document(s.interpreter, s.mem);
+    loop {
+        animation::tick(s.interpreter, s.mem);
+        made_ready(s, Until::Styles)?;
+        let count = Changes::count(s.mem, document);
+        let styled = css::settled(s.interpreter, s.mem);
+        if Changes::count(s.mem, document) == count {
+            styled.forget_past();
+            return Ok(());
+        }
+        // Something began to move, and has another style by that.
+        s.work.charge(CHANGE);
+    }
+}
+
+fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
+    let document = window::document(s.interpreter, s.mem);
+    let mut styled = sheets::styled(s.interpreter, s.mem);
+    if !styled.boxes.is_done() && fonts::follow(s.interpreter, s.mem, styled.rules()) {
+        styled = sheets::styled(s.interpreter, s.mem);
+    }
+    let count = Changes::count(s.mem, document);
+    let changes = u64::from(count.wrapping_sub(node::laid(s.mem, document)));
+    if changes != 0 {
+        node::set_laid(s.mem, document, count);
+        s.work.charge(changes * CHANGE);
+    }
+    if styled.boxes.took_examples() {
+        sheets::forget(s.mem);
+        return Err(Next::More);
+    }
+    if styled.boxes.is_done() {
+        return Ok(styled);
+    }
+    match go_on(s.interpreter, s.mem, &styled, until, &mut Work::new(PIECE)) {
+        Err(question) => {
+            sheets::forget(s.mem);
+            Err(Next::Ask(question))
+        }
+        Ok(Poll::Pending) => {
+            s.work.rest();
+            Err(Next::More)
+        }
+        Ok(Poll::Ready(There::Comes)) => Err(Next::Outside),
+        Ok(Poll::Ready(There::Never)) => Err(Next::Gap(NO_FONT)),
+        Ok(Poll::Ready(There::Yes)) => Ok(styled),
+    }
+}
+
+/// Has the boxes of a document made for its picture, in a world that nothing else goes on in: where the path has no answer the example's
+/// holds. Without a face there is no picture.
+pub fn for_picture(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    work: &mut Work,
+) -> Poll<There> {
+    animation::tick(interpreter, mem);
+    let styled = sheets::styled(interpreter, mem);
+    while !styled.boxes.is_done() {
+        match go_on(interpreter, mem, &styled, Until::Lines, work) {
+            Err(_) | Ok(Poll::Ready(There::Yes)) => {}
+            Ok(step) => return step,
+        }
+    }
+    Poll::Ready(There::Yes)
+}
+
+/// Has a world that was forked from another make its own boxes, unless those of that one are made: the other's go on by its answers.
+pub fn part_for_picture(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if !sheets::styled(interpreter, mem).boxes.is_done() {
+        mem.forget_derived();
+    }
+}
+
+/// Has the faces come that the document's texts need, for who cannot wait for one: the members of a computed style are read in one step.
+/// Only the first time on a thread, since later texts seldom need others. No path can tell whether it was done, so nothing is charged
+/// and no unknown is asked about.
+pub fn faces_come(s: &mut Step<'_, '_>) -> Result<(), Next> {
+    let of = thread(s.interpreter);
+    if of.has_measured || of.faces.is_none() {
+        return Ok(());
+    }
+    let styled = sheets::styled(s.interpreter, s.mem);
+    let step = go_on(
+        s.interpreter,
+        s.mem,
+        &styled,
+        Until::Lines,
+        &mut Work::new(PIECE),
+    );
+    if step.is_err() {
+        styled.boxes.take_examples();
+    }
+    match step {
+        Ok(Poll::Ready(There::Comes)) => return Err(Next::Outside),
+        Ok(Poll::Ready(_)) => {}
+        Ok(Poll::Pending) | Err(_) => {
+            s.work.rest();
+            return Err(Next::More);
+        }
+    }
+    thread(s.interpreter).has_measured = true;
+    if styled.boxes.took_examples() {
+        sheets::forget(s.mem);
+    }
+    Ok(())
+}
+
+/// One step of the boxes of a document, or the question that the path has no answer to and that they went by.
+fn go_on(
+    interpreter: &mut Interpreter<'_>,
+    mem: &Mem,
+    styled: &Styled,
+    until: Until,
+    work: &mut Work,
+) -> Result<Poll<There>, Question> {
+    let document = window::document(interpreter, mem);
+    let view = window::sizes(interpreter, mem).view;
+    let of = thread(interpreter);
+    let image = of.image;
+    let mut faces = of.faces.take();
+    let answers = Answers::new(interpreter.store, mem);
+    let mut source = Sized {
+        styled,
+        answers: &answers,
+        document,
+        image,
+        view,
+    };
+    let step = styled.boxes.step(
+        &mut source,
+        faces
+            .as_mut()
+            .map(|of| &mut **of as &mut (dyn Faces + Send)),
+        until,
+        work,
+    );
+    let settled = answers.settled();
+    thread(interpreter).faces = faces;
+    settled?;
+    if let Some(Stage::Done(_, boxes)) = &*held(&styled.boxes.stage) {
+        for gap in &boxes.gaps {
+            missed(interpreter, gap);
+        }
+    }
+    Ok(step)
+}
+
+/// What the box of an element has for a computed style, if any, made in one go: none where nothing can be measured.
+pub fn used(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+) -> Option<Option<Used>> {
+    let document = window::document(interpreter, mem);
+    if mem.get(r).owner() != document || !is_connected(mem, r) {
+        return None;
+    }
+    let styled = css::settled(interpreter, mem);
+    while !styled.boxes.is_done() {
+        // Where the path has no answer the example's holds, since nothing can be asked here.
+        let step = go_on(
+            interpreter,
+            mem,
+            &styled,
+            Until::Lines,
+            &mut Work::new(u32::MAX),
+        );
+        match step {
+            Ok(Poll::Ready(There::Comes | There::Never)) => return None,
+            Ok(_) => {}
+            Err(_) => styled.boxes.take_examples(),
+        }
+    }
+    let used = |view: Option<View<'_>>| view.and_then(|view| view.own(r)).map(|own| used_of(&own));
+    Some(view(interpreter, mem, &styled, used))
+}
+
+fn used_of(own: &Own<'_>) -> Used {
+    let (style, whole, room, port) = (own.style, own.area[1], own.around[1], own.port);
+    let padding = own.fragment.padding;
+    let size = match style.by_border {
+        true => whole,
+        false => content_size(own),
+    };
+    let mut margin = [TOP, RIGHT, BOTTOM, LEFT].map(|side| {
+        let own = style.margin[side].as_ref();
+        own.map_or(LayoutUnit::ZERO, |own| own.get(room[0]))
+    });
+    let out = style.is_out_of_flow().then(|| out_of(own));
+    if let Some((_, all)) = out {
+        margin = all;
+    }
+    // CSS 2 §10.3.3: the margins of a block that are `auto` have what is left over.
+    if style.outer == Outer::Block && !style.is_floating() && !style.is_out_of_flow() {
+        margin[LEFT] = left_of(style, whole[0], room[0]);
+        if style.margin[RIGHT].is_none() {
+            margin[RIGHT] = (room[0] - whole[0] - margin[LEFT]).or_zero();
+        }
+    }
+    let inset = |side: usize| {
+        let whole = room[if side == LEFT || side == RIGHT { 0 } else { 1 }];
+        style.inset[side].as_ref().map(|inset| inset.get(whole))
+    };
+    let inset = match style.position {
+        Position::Static => None,
+        Position::Relative => Some([TOP, RIGHT, BOTTOM, LEFT].map(|side| {
+            let other = [BOTTOM, LEFT, TOP, RIGHT][side];
+            let opposite = inset(other).map_or(LayoutUnit::ZERO, |inset| -inset);
+            Some(inset(side).unwrap_or(opposite))
+        })),
+        Position::Sticky => Some([TOP, RIGHT, BOTTOM, LEFT].map(|side| {
+            let axis = usize::from(side == TOP || side == BOTTOM);
+            let own = style.inset[side].as_ref();
+            own.map(|own| own.get(port[axis]))
+        })),
+        Position::Absolute | Position::Fixed => out.map(|(insets, _)| insets.map(Some)),
+    };
+    let inset = inset.map(|sides| sides.map(|side| side.map(LayoutUnit::pixels)));
+    Used {
+        size: size.map(LayoutUnit::pixels),
+        whole: whole.map(LayoutUnit::pixels),
+        margin: margin.map(LayoutUnit::pixels),
+        padding: padding.map(LayoutUnit::pixels),
+        inset,
+        tracks: style
+            .grid
+            .as_ref()
+            .zip(own.fragment.drawn.as_ref())
+            .map(|(grid, drawn)| {
+                [0, 1].map(|axis| {
+                    let listed = drawn.listed(grid, axis).into_iter();
+                    let listed = listed.map(|(names, size)| (names, size.map(LayoutUnit::pixels)));
+                    listed.collect()
+                })
+            }),
+    }
+}
+
+/// The insets and the margins of a box that is out of the flow, as they came to be: css-position-3 §3.5.1 and §4.2. An inset that is
+/// `auto` is what is left at its side, and so is such a margin between two insets that are not.
+fn out_of(own: &Own<'_>) -> ([LayoutUnit; 4], [LayoutUnit; 4]) {
+    let ([corner, room], size) = (own.around, own.area[1]);
+    let (mut insets, mut margins) = ([LayoutUnit::ZERO; 4], [LayoutUnit::ZERO; 4]);
+    for (axis, sides) in [(0, [LEFT, RIGHT]), (1, [TOP, BOTTOM])] {
+        let near = own.by[axis] - corner[axis];
+        let rest = [near, room[axis] - near - size[axis]];
+        let style = |of: &[Option<Length>; 4], whole: LayoutUnit| {
+            sides.map(|side| of[side].as_ref().map(|length| length.get(whole)))
+        };
+        let inset = style(&own.style.inset, room[axis]);
+        let margin = style(&own.style.margin, room[0]);
+        let is_between = inset.iter().all(Option::is_some);
+        for (at, side) in sides.into_iter().enumerate() {
+            margins[side] = margin[at].unwrap_or(match inset[at] {
+                Some(inset) if is_between => rest[at] - inset,
+                _ => LayoutUnit::ZERO,
+            });
+            insets[side] = inset[at].unwrap_or(rest[at] - margins[side]);
+        }
+    }
+    (insets, margins)
+}
+
+/// Tells who runs the page of something that is not built, once until it is taken.
+pub fn missed(interpreter: &mut Interpreter<'_>, gap: &'static str) {
+    let missed = &mut thread(interpreter).missed;
+    if !missed.contains(&gap) {
+        missed.push(gap);
+    }
+}
+
+/// The boxes of a document that are made, and how far each is scrolled on this path.
+pub struct View<'a> {
+    laid: Laid<'a>,
+    store: &'a Store,
+    document: Ref<Node>,
+    scrolled: Name,
+}
+
+/// Asks the boxes of a document, once `ready` has them: `ask` gets none where it has none.
+pub fn view<R>(
+    interpreter: &mut Interpreter<'_>,
+    mem: &Mem,
+    styled: &Styled,
+    ask: impl FnOnce(Option<View<'_>>) -> R,
+) -> R {
+    let document = window::document(interpreter, mem);
+    let scrolled = thread(interpreter).scrolled;
+    let store = interpreter.store;
+    let stage = held(&styled.boxes.stage);
+    let (run, boxes) = match &*stage {
+        Some(Stage::Done(run, boxes)) => (run, boxes),
+        Some(Stage::Nothing) => return ask(None),
+        _ => unreachable!("the boxes are made before they are asked"),
+    };
+    let Layouts {
+        contents, layouter, ..
+    } = &*held(&styled.boxes.layouts);
+    let answers = Answers::new(store, mem);
+    let style = |r| styled.whole_style(&answers, r, None);
+    let style_in = |r, around: &Arc<Style>| styled.style_in(&answers, r, around);
+    let kept = |r| kept(store, mem, scrolled, r);
+    let view = View {
+        laid: Laid {
+            store,
+            mem,
+            contents,
+            boxes,
+            layouter,
+            run,
+            style: &style,
+            style_in: &style_in,
+            scrolled: &kept,
+            is_resting: false,
+        },
+        store,
+        document,
+        scrolled,
+    };
+    ask(Some(view))
+}
+
+/// How far the box of an element is scrolled, or the window for the document, as a script or a person left it.
+fn kept(store: &Store, mem: &Mem, key: Name, r: Ref<Node>) -> Point {
+    let Some(kept) = property::kept(store, mem, r, key) else {
+        return Point::default();
+    };
+    let cells = mem.get(Row::at(kept)).cells;
+    [0, 1].map(|axis| {
+        let side = cells.get(mem, axis).and_then(Value::as_number);
+        LayoutUnit::of(side.expect("a number") as f32)
+    })
+}
+
+/// How far the window was scrolled last, which may be more than there is to scroll by now.
+pub fn window_at(interpreter: &mut Interpreter<'_>, mem: &Mem) -> Point {
+    let key = thread(interpreter).scrolled;
+    let document = window::document(interpreter, mem);
+    kept(interpreter.store, mem, key, document)
+}
+
+/// Whether the box of an element was ever scrolled, or the window for the document.
+pub fn is_scrolled(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
+    let key = thread(interpreter).scrolled;
+    property::kept(interpreter.store, mem, r, key).is_some()
+}
+
+/// The field that has the focus, and the unit of its text that the caret stands in front of: that of a placeholder where it is empty.
+pub fn caret(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<(Ref<Node>, u32)> {
+    let states = States { store, mem };
+    let field = renderer_dom::focus::focused(mem, document)?;
+    let is_one = states.is_one(field, &["input", "textarea"]) && focus::takes_text(states, field);
+    is_one.then(|| {
+        let length = states.written_in(field).len() as u32;
+        let (from, to) = states.chosen(field, length);
+        let is_back = node::control(mem, field)
+            .is_some_and(|held| held.has(renderer_dom::control::flag::BACKWARD));
+        (field, if is_back { from } else { to })
+    })
+}
+
+/// What the element is drawn as, if it is a control that the browser has a look for.
+pub fn look(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Look> {
+    const OTHERS: [&str; 5] = ["color", "file", "hidden", "image", "range"];
+    let states = States { store, mem };
+    let kind = match () {
+        () if states.is_one(r, &["button"]) => Drawn::Button,
+        () if states.is_one(r, &["select"]) => Drawn::Select,
+        () if states.is_one(r, &["textarea"]) => Drawn::Field,
+        () if !states.is_one(r, &["input"]) || states.is_input(r, &OTHERS) => return None,
+        () if states.is_input(r, &["checkbox"]) => Drawn::Checkbox,
+        () if states.is_input(r, &["radio"]) => Drawn::Radio,
+        () if states.is_input(r, &["button", "reset", "submit"]) => Drawn::Button,
+        () => Drawn::Field,
+    };
+    let is_marked = matches!(kind, Drawn::Checkbox | Drawn::Radio);
+    Some(Look {
+        kind,
+        is_on: is_marked && states.is_checked(r),
+        is_mixed: kind == Drawn::Checkbox && states.is_indeterminate(r),
+        is_disabled: states.is_disabled(r),
+    })
+}
+
+/// The images that were asked for in the page.
+pub fn images(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Map> {
+    mem.get(window::site(interpreter, mem)).images
+}
+
+/// What who draws the page knows of an image that a style names: its number and its size.
+pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: &str) -> Option<(u32, [f64; 2])> {
+    image::named(store, mem, images, address)
+}
+
+/// Has the box of an element be scrolled so far, or the window for the document.
+pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: Point) {
+    let to = to.map(|side| Value::number(side.pixels()));
+    rendering::cross_again(interpreter, mem);
+    let frames = rendering::of(interpreter, mem);
+    let frames = mem.edit(frames);
+    frames.scrolled = frames.scrolled.wrapping_add(1);
+    let key = thread(interpreter).scrolled;
+    if let Some(kept) = property::kept(interpreter.store, mem, r, key) {
+        let cells = mem.get(Row::at(kept)).cells;
+        for (axis, side) in to.into_iter().enumerate() {
+            cells.set(mem, axis as u32, side);
+        }
+        return;
+    }
+    let row = List::default().extend(mem, to);
+    let row = Row::value(Row::of(mem, row));
+    platform::keep(interpreter, mem, r, key, row);
+}
+
+/// The box of an element that a scroll moves, or the window's.
+#[derive(Clone, Copy)]
+pub struct Port {
+    /// How large what is in it is, and the part of that that is seen.
+    pub area: Point,
+    pub size: Point,
+    /// How far it is scrolled, and how far it was before what is in it became smaller.
+    pub at: Point,
+    pub was: Point,
+}
+
+impl Port {
+    pub fn most(&self) -> Point {
+        [0, 1].map(|axis: usize| (self.area[axis].round() - self.size[axis].round()).or_zero())
+    }
+
+    /// Whole pixels between the first and the last place that it goes to.
+    pub fn within(&self, to: [f64; 2]) -> Point {
+        let most = self.most();
+        [0, 1].map(|axis: usize| {
+            let to = LayoutUnit::of(to[axis].clamp(-1e6, 1e8) as f32).round();
+            to.min(most[axis]).or_zero()
+        })
+    }
+}
+
+impl<'a> View<'a> {
+    pub fn laid(&self) -> Laid<'a> {
+        self.laid
+    }
+
+    /// See `Laid::is_resting`.
+    pub fn resting(&self) -> Laid<'a> {
+        Laid {
+            is_resting: true,
+            ..self.laid
+        }
+    }
+
+    /// `rects` as if nothing were scrolled.
+    pub fn resting_rects(&self, r: Ref<Node>) -> Vec<Rect> {
+        self.resting().rects(r, Point::default())
+    }
+
+    /// The elements around one in the flat tree, the nearest first.
+    pub fn around(&self, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> + 'a {
+        tree::around(self.laid.store, self.laid.mem, r)
+    }
+
+    pub fn mem(&self) -> &'a Mem {
+        self.laid.mem
+    }
+
+    pub fn style(&self, r: Ref<Node>) -> Arc<Style> {
+        (self.laid.style)(r)
+    }
+
+    /// css-position-3 §2.1: whether the containing block of boxes that are positioned in it is this element's.
+    pub fn contains_positioned(&self, r: Ref<Node>) -> bool {
+        self.holds(r) != Holds::None
+    }
+
+    fn holds(&self, r: Ref<Node>) -> Holds {
+        Holds::of(self.store, &self.style(r))
+    }
+
+    /// The element whose box is the containing block of another's, or none for the window.
+    pub fn container(&self, r: Ref<Node>) -> Option<Ref<Node>> {
+        let mut around = self.around(r);
+        match word(&self.style(r), "position") {
+            "fixed" => around.find(|r| self.holds(*r) == Holds::All),
+            "absolute" => around.find(|r| self.contains_positioned(*r)),
+            _ => around.next(),
+        }
+    }
+
+    pub fn is_quirky(&self) -> bool {
+        self.laid.mem.get(self.document).has(flag::QUIRKS)
+    }
+
+    pub fn is_shown(&self, r: Ref<Node>) -> bool {
+        self.laid.is_shown(r)
+    }
+
+    pub fn own(&self, r: Ref<Node>) -> Option<Own<'a>> {
+        self.laid.own(r)
+    }
+
+    /// cssom-view-1 §6 getClientRects(): from the corner of what the window shows.
+    pub fn rects(&self, r: Ref<Node>) -> Vec<Rect> {
+        self.laid.rects(r, self.window().at)
+    }
+
+    /// "Getting the bounding box".
+    pub fn rect(&self, r: Ref<Node>) -> Rect {
+        around(&self.rects(r))
+    }
+
+    /// The elements that a point of the window lies in, the one on top first: cssom-view-1 §5 "hit test".
+    ///
+    /// Residual: it is found in one go. The diff that gives a pass over the boxes a machine rests in it; until then one step looks at all the
+    /// boxes of a page.
+    pub fn at_point(&self, point: [f64; 2], work: &mut Work) -> Vec<Ref<Node>> {
+        self.hit(point, work).0
+    }
+
+    /// The same, and whether the point lies in a text of the one on top.
+    pub fn hit(&self, point: [f64; 2], work: &mut Work) -> (Vec<Ref<Node>>, bool) {
+        let at = self.window().at;
+        let point = [0, 1].map(|axis: usize| point[axis] + at[axis].pixels());
+        let states = States {
+            store: self.store,
+            mem: self.laid.mem,
+        };
+        let takes = |r: Ref<Node>, style: &Style| {
+            word(style, "visibility") == "visible"
+                && word(style, "pointer-events") != "none"
+                && !states.is_inert(r)
+        };
+        let mut all = Work::new(u32::MAX);
+        let mut hit = Hit::new(self.laid, point);
+        let found = hit.step(self.laid, &takes, &mut all);
+        work.charge(all.charged());
+        match found {
+            Poll::Ready(found) => (found, hit.is_text()),
+            Poll::Pending => unreachable!("a page has fewer boxes than 2^32"),
+        }
+    }
+
+    /// The place in the document that is next to a point of the window: `renderer_layout::caret`.
+    pub fn caret(&self, point: [f64; 2], advances: Advances<'_>, work: &mut Work) -> Option<Caret> {
+        let at = self.window().at;
+        let point = [0, 1].map(|axis: usize| point[axis] + at[axis].pixels());
+        let takes = |_: Ref<Node>, style: &Style| {
+            word(style, "visibility") == "visible" && word(style, "pointer-events") != "none"
+        };
+        let (mut hit, mut all) = (Hit::new(self.laid, point), Work::new(u32::MAX));
+        let found = hit.step(self.laid, &takes, &mut all);
+        work.charge(all.charged());
+        debug_assert!(found.is_ready(), "a page has fewer boxes than 2^32");
+        let (unit, own) = match hit.on() {
+            Some(on) => on,
+            None => (order::root(self.laid)?, point),
+        };
+        caret::at(self.laid, unit, own, advances)
+    }
+
+    /// The window over the document.
+    pub fn window(&self) -> Port {
+        let (run, laid) = (self.laid.run, &self.laid);
+        let root = laid.layouter.get(run.fragment());
+        self.port(self.document, run.area(laid.contents, root), run.room())
+    }
+
+    /// The box of an element that scrolls.
+    pub fn scroller(&self, r: Ref<Node>) -> Option<Port> {
+        let own = self.own(r)?;
+        let (mut area, size) = (scroll_size(&own), client_size(&own));
+        for axis in 0..2 {
+            // There is nothing to scroll along an axis that cuts off.
+            if own.style.overflow[axis] == Overflow::Clip {
+                area[axis] = size[axis];
+            }
+        }
+        own.style.scrolls().then(|| self.port(r, area, size))
+    }
+
+    fn port(&self, r: Ref<Node>, area: Point, size: Point) -> Port {
+        let at = kept(self.store, self.laid.mem, self.scrolled, r);
+        let mut port = Port {
+            area,
+            size,
+            at,
+            was: at,
+        };
+        let most = port.most();
+        port.at = [0, 1].map(|axis: usize| at[axis].min(most[axis]));
+        port
+    }
+}
+
+/// The smallest rectangle around those that have a size, or the first where none has.
+pub fn around(all: &[Rect]) -> Rect {
+    let mut sized = all.iter().filter(|rect| rect[2] != 0.0 && rect[3] != 0.0);
+    let Some(first) = sized.next() else {
+        return all.first().copied().unwrap_or_default();
+    };
+    let of = |[left, top, width, height]: Rect| [left, top, left + width, top + height];
+    let [left, top, right, bottom] = sized.fold(of(*first), |a, rect| {
+        let b = of(*rect);
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    });
+    [left, top, right - left, bottom - top]
+}
+
+/// The size of its content box.
+pub fn content_size(own: &Own<'_>) -> Point {
+    let (inner, padding) = (client_size(own), own.fragment.padding);
+    [
+        (inner[0] - padding[LEFT] - padding[RIGHT]).or_zero(),
+        (inner[1] - padding[TOP] - padding[BOTTOM]).or_zero(),
+    ]
+}
+
+/// The padding box without its scroll bars.
+pub fn client_size(own: &Own<'_>) -> Point {
+    let [top, right, bottom, left] = own.style.border;
+    let (size, bars) = (own.fragment.size, own.fragment.bars);
+    [
+        (size[0] - left - right - bars[0]).or_zero(),
+        (size[1] - top - bottom - bars[1]).or_zero(),
+    ]
+}
+
+/// cssom-view-1 §2 "scrolling area" of an element.
+pub fn scroll_size(own: &Own<'_>) -> Point {
+    let (size, inside) = (client_size(own), own.fragment.inside);
+    let corner = corner(own.style);
+    [0, 1].map(|axis: usize| size[axis].max(inside[axis] - corner[axis]))
+}
+
+/// The corner of the padding box from that of the border box.
+pub fn corner(style: &BoxStyle) -> Point {
+    let [top, _, _, left] = style.border;
+    [left, top]
+}

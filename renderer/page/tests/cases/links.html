@@ -1,0 +1,30 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+function hear(link) { link.onload = function (event) { print("load", link.id, event.bubbles, event.cancelable, event.isTrusted, document.readyState); }; link.onerror = function (event) { print("error", link.id, event.bubbles, document.readyState); }; }
+function add(id, attributes, stays) { var link = document.createElement("link"); link.id = id; hear(link); for (var name in attributes) link.setAttribute(name, attributes[name]); if (!stays) document.head.append(link); return link; }
+</script>
+<link id=marked rel=preload as=script href="link.js?100" onload="print('load', this.id, document.readyState)">
+<script>
+addEventListener("load", function () { print("page loaded"); });
+document.addEventListener("DOMContentLoaded", function () { print("parsed"); });
+add("slow", { rel: "preload", as: "fetch", href: "data.json?200", crossorigin: "" });
+var later, gone, changed, same;
+var steps = [
+  function () { add("fetch", { rel: "preload", as: "fetch", href: "data.json?10", crossorigin: "" }); add("style", { rel: "PRELOAD", as: "Style", href: "one.css?60" }); add("image", { rel: "preload", as: "image", href: "image.svg?110" }); add("font", { rel: "preload", as: "font", href: "data.json?160", crossorigin: "" }); },
+  function () { add("track", { rel: "preload", as: "track", href: "data.json?10" }); add("none", { rel: "preload", as: "script", href: "none.js?60" }); add("nofetch", { rel: "preload", as: "fetch", href: "none.json?110", crossorigin: "" }); add("noimage", { rel: "preload", as: "image", href: "none.svg?160" }); },
+  function () { add("as", { rel: "preload", href: "data.json?90" }); add("video", { rel: "preload", as: "video", href: "data.json?100" }); add("document", { rel: "preload", as: "document", href: "links.html?100" }); add("empty", { rel: "preload", as: "script", href: "" }); add("no address", { rel: "preload", as: "script" }); add("bad address", { rel: "preload", as: "script", href: "http://[" }); add("print", { rel: "preload", as: "script", href: "link.js?1", media: "print" }); add("type", { rel: "preload", as: "script", href: "link.js?2", type: "text/x" }); add("image type", { rel: "preload", as: "image", href: "image.svg?3", type: "image/x" }); add("out", { rel: "preload", as: "script", href: "link.js?4" }, true); },
+  function () { add("screen", { rel: "preload", as: "script", href: "link.js?10", media: "screen" }); add("typed", { rel: "preload", as: "script", href: "link.js?60", type: "text/javascript" }); add("many", { rel: "x preload y", as: " script ", href: " link.js?160 " }); },
+  function () { add("module", { rel: "modulepreload", href: "modules/name.js?10" }); add("no module", { rel: "modulepreload", href: "modules/none.js?60" }); add("module as", { rel: "modulepreload", href: "modules/name.js?150", as: "image" }); add("module as json", { rel: "modulepreload", href: "data.json?15", as: "json" }); add("module as worker", { rel: "modulepreload", href: "modules/name.js?110", as: "worker" }); add("module empty", { rel: "modulepreload", href: "" }); add("module json", { rel: "modulepreload", href: "data.json?160" }); },
+  function () { add("imports", { rel: "modulepreload", href: "modules/a.js?10" }); add("imports none", { rel: "modulepreload", href: "modules/missing.js?60" }); add("wrong", { rel: "modulepreload", href: "modules/wrong.js?110" }); add("module print", { rel: "modulepreload", href: "modules/name.js?1", media: "print" }); add("module type", { rel: "modulepreload", href: "modules/name.js?160", type: "text/x" }); },
+  function () { add("prefetch", { rel: "prefetch", href: "data.json?10" }); add("no prefetch", { rel: "prefetch", href: "none.json?60" }); add("prefetch as", { rel: "prefetch", href: "link.js?110", as: "script" }); add("prefetch print", { rel: "prefetch", href: "link.js?160", media: "print" }); },
+  function () { add("both", { rel: "preload stylesheet", as: "style", href: "two.css?10" }); later = add("later", { rel: "preload", as: "script" }); later.href = "link.js?60"; gone = add("gone", { rel: "preload", as: "script", href: "link.js?120" }); gone.remove(); },
+  function () { changed = add("changed", { rel: "preload", as: "script", href: "link.js?31" }); changed.href = "link.js?32"; same = add("same", { rel: "preload", as: "script", href: "link.js?70" }); same.setAttribute("href", "link.js?70"); add("same too", { rel: "preload", as: "script", href: "link.js?70" }).onload = null; },
+  function () { later.rel = "x"; later.rel = "preload"; same.as = "style"; changed.setAttribute("media", "screen"); },
+  function () { same.remove(); document.head.append(same); add("again", { rel: "preload", as: "script", href: "link.js?70" }).onload = null; },
+  function () { var script = document.createElement("script"); script.src = "link.js?70"; script.onload = function () { print("script loaded"); }; document.head.append(script); },
+  function () { import("./modules/name.js?10").then(function () { print("imported"); }); },
+  function () { fetch("data.json?10").then(function (reply) { print("fetched", reply.status); }); }
+];
+setTimeout(function next() { print("--"); steps.shift()(); if (steps.length) setTimeout(next, 300); }, 300);
+</script>

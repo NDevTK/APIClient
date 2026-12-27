@@ -33,6 +33,7 @@ pub mod proxy_server;
 pub mod rand_util;
 pub mod registry_controlled_domains;
 pub mod request_priority;
+pub mod scheme_host_port;
 pub mod session_usage;
 pub mod single_thread_task_runner;
 pub mod string_number_conversions;

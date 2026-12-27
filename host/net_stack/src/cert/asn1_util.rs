@@ -2,7 +2,7 @@
 //! Basic Certificate Fields) without parsing the whole of it.
 
 use crate::pki::parser::Parser;
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_INTEGER, CBS_ASN1_SEQUENCE,
 };
 

@@ -1,38 +1,28 @@
 // The cleartext HTTP/1.1 head against real Chrome's: one loopback server serves a page that fetches a GET, a
-// bodyless DELETE and POST, and a cross-origin PUT with a page field `X-A` (preflighted), then `/end`. Chrome
+// bodyless DELETE and POST, a POST with a body, and a cross-origin PUT with a page field `X-A` (preflighted), then `/end`. Chrome
 // loads it headed from a fresh profile (chrome_launch.mjs), then apiclient-host --seed loads it, on the same
 // port, and each request's head (Node's rawHeaders: names as sent, in order, with their values) is compared
-// between the two. Chrome's `/favicon.ico` has no host counterpart and is not compared.
+// between the two, that of the page's icon too.
 //
-//   (`--log <file>` writes the host's stderr there)
-//   node testing/wire_h1_native.mjs --chrome <binary> --host <apiclient-host> --engine <qjs.wasm>
-//                                   --store <object store> [--additional-trust-anchors <pem>]
+//   node testing/wire_h1_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
+import { hostArguments, hostSession, report } from './host_session.mjs';
 
-const args = {};
-for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
-if (!args.chrome || !args.host || !args.engine || !args.store) {
-  console.log('usage: node testing/wire_h1_native.mjs --chrome <binary> --host <apiclient-host> --engine <qjs.wasm> ' +
-              '--store <object store> [--additional-trust-anchors <pem>]');
-  process.exit(2);
-}
+const args = hostArguments('wire_h1_native.mjs', ['chrome', 'host']);
 
 let port = 0;
 let run = null;
 const server = createServer((req, res) => {
-  if (run && req.url !== '/favicon.ico') run.push([`${req.method} ${req.url}`, req.rawHeaders]);
+  if (run) run.push([`${req.method} ${req.url}`, req.rawHeaders]);
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'DELETE, PUT',
                  'Access-Control-Allow-Headers': 'x-a', 'Cache-Control': 'no-store' };
   if (req.url === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
     res.end('<script>fetch("/g").then(function () { return fetch("/d", {method: "DELETE"}); })' +
             '.then(function () { return fetch("/p", {method: "POST"}); })' +
+            '.then(function () { return fetch("/pb", {method: "POST", body: "a=1&b=2"}); })' +
             `.then(function () { return fetch("http://localhost:${port}/u", {method: "PUT", headers: {"X-A": "1"}}); })` +
             '.then(function () { return fetch("/end"); });</script>');
   } else {
@@ -43,7 +33,7 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 port = server.address().port;
 const seed = `http://127.0.0.1:${port}/`;
-const ended = () => run.some(([k]) => k === 'GET /end');
+const ended = () => ['GET /end', 'GET /favicon.ico'].every((of) => run.some(([k]) => k === of));
 
 const chrome = [];
 run = chrome;
@@ -55,22 +45,8 @@ run = chrome;
 }
 const host = [];
 run = host;
-let err = '', code;
-{
-  // The host's profile, fresh for this case (testing/README.md).
-  const userData = mkdtempSync(join(tmpdir(), 'wire-h1-host-'));
-  const h = spawn(args.host, ['--engine', args.engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'),
-                              ...(args['additional-trust-anchors'] ? ['--additional-trust-anchors', args['additional-trust-anchors']] : []),
-                              '--store', args.store, '--user-data-dir', userData, '--seed', seed],
-                  { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NO_PROXY: '127.0.0.1,localhost',
-                                                              no_proxy: '127.0.0.1,localhost' } });
-  h.stdout.resume();
-  h.stderr.on('data', (d) => { err += d; });
-  code = await new Promise((r) => h.on('close', (c, sig) => r(sig || c)));
-  rmSync(userData, { recursive: true, force: true });
-}
+const session = await hostSession(args, seed, { done: ended });
 server.close();
-if (args.log) writeFileSync(args.log, err);
 
 const head = (raw) => {
   const out = [];
@@ -93,6 +69,5 @@ for (const [k, raw] of chrome) {
 }
 rows.push(['the host sent no request Chrome did not', host.every(([k]) => chrome.some(([ck]) => ck === k)),
            `host: ${JSON.stringify(host.map(([k]) => k))}`]);
-for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
-console.log(`  host ended ${code}; its last line: ${err.trim().split('\n').pop()}`);
-process.exit(chrome.length > 0 && rows.every((r) => r[1]) ? 0 : 1);
+rows.push(['Chrome reached the page\'s end', chrome.some(([k]) => k === 'GET /end'), `${chrome.length} requests`]);
+report(rows, session);

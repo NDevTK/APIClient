@@ -30,11 +30,11 @@ use super::x509_certificate::{PublicKeyType, X509Certificate};
 use super::x509_util::parse_all_valid_certs;
 use crate::base::net_errors::*;
 use crate::base::time::{Time, TimeDelta};
-use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::ocsp::{OcspRevocationStatus, OcspVerifyResponseStatus};
 use crate::pki::pem::PemTokenizer;
 use crate::pki::signature_algorithm::SignatureAlgorithm;
 use crate::test::cert_builder::CertBuilder;
+use crypto::sha::sha256::sha256;
 
 const NOW: Time = Time::from_time_t(1_765_000_000);
 

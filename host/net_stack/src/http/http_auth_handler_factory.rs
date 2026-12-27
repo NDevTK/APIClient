@@ -17,8 +17,8 @@ use super::http_auth_handler_basic;
 use super::http_auth_preferences::HttpAuthPreferences;
 use crate::base::net_errors::{ERR_INVALID_RESPONSE, ERR_UNSUPPORTED_AUTH_SCHEME, NetError};
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::scheme_host_port::SchemeHostPort;
 
 /// The lower-case names of the schemes (http_auth_scheme.h).
 pub const K_BASIC_AUTH_SCHEME: &str = "basic";

@@ -33,7 +33,7 @@ use super::verify_certificate_chain::{
 };
 use super::verify_error::{StatusCode, VerifyError};
 use super::verify_signed_data::SignatureVerifyCache;
-use crate::crypto::fipsmodule::sha::sha256::sha256;
+use crypto::sha::sha256::sha256;
 
 /// FingerPrintParsedCertificate: the hex SHA-256 of the certificate's DER.
 fn finger_print_parsed_certificate(cert: &ParsedCertificate) -> String {

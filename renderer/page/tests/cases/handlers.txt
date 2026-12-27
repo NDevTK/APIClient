@@ -1,0 +1,25 @@
+# Google Chrome for Testing 159.0.8154.112
+vv true tt string true true i1
+changed string
+vv vv nn
+1 onclick "function onclick(event) {\nprint(value, f"
+string string true
+undefined 
+string button
+string
+string
+undefined string
+undefined string string 5
+5 undefined
+string object string
+undefined late
+undefined late
+string true
+undefined late
+undefined late
+string c
+string true
+string c
+w BUTTON
+BUTTON true function
+load undefined function undefined true

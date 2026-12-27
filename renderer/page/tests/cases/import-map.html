@@ -1,0 +1,32 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>addEventListener("error", function (event) { if (event.target === window) { print("reported", event.message.replace(/http:\/\/127\.0\.0\.1(:\d+)?/g, "O")); } });</script>
+<script>/* Resolved before the first map is there: what it says of the same stays as it was. */
+function told(what, of) { return of.then(function (gives) { print(what, "gives", gives.default); }, function (error) { print(what, "throws", error.name, error.message.replace(/http:\/\/127\.0\.0\.1(:\d+)?/g, "O")); }); }
+told("before", import("./modules/name.js?0&before")); told("a name before", import("name"));</script>
+<script type="importmap" onload="print('never')" onerror="print('never')">
+{ "imports": { "name": "./modules/name.js?0&name", "other": "./modules/name.js?0&other", "./modules/name.js?0&before": "./modules/name.js?0&never", "dir/": "./modules/", "dir/scope/": "./modules/scope/",
+  "slash/": "./modules/name.js", "null": null, "number": 1, "bad": "bare", "./modules/other.js": "./modules/name.js?0&mapped", "": "./modules/name.js", "data/": "data:text/javascript,/" },
+  "scopes": { "./modules/scope/": { "name": "./modules/name.js?0&scoped" }, "./modules/scope/uses.js?0&exact": { "name": "./modules/name.js?0&exact" }, "http://[": { "name": null } }, "unknown": 1, "integrity": { "./modules/name.js?0&other": 1, "./modules/name.js?0&guarded": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "modules/name.js?0&new": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }
+</script>
+<script type="importmap">{ "imports": { "name": "./modules/name.js?0&again", "new": "./modules/name.js?0&new" }, "scopes": { "./modules/scope/": { "name": null, "other": "./modules/name.js?0&other-scoped" } } }</script>
+<script type="importmap">{ nothing</script><script type="importmap">[]</script><script type="importmap">null</script><script type="importmap">{ "imports": 1 }</script><script type="importmap">{ "scopes": [] }</script>
+<script type="importmap">{ "integrity": "" }</script><script type="importmap">{ "imports": { "partly": "./modules/name.js" }, "scopes": { "a": 1 } }</script>
+<script type="importmap" src="data.json" onload="print('never')" onerror="print('a map from outside')"></script>
+<script type="module">import name from "name"; import mapped from "./modules/other.js"; import { a } from "dir/a.js"; print("static", name, mapped, a);
+var meta = import.meta, resolve = meta.resolve, own = Object.getOwnPropertyDescriptor(meta, "resolve"); print(Object.keys(meta), own.writable, own.enumerable, own.configurable, resolve.name, resolve.length, "prototype" in resolve);
+["./a b", "name", "dir/x", "null", "b", "https://[", "../../..", "data:x", { toString: function () { return "other"; } }, { toString: function () { throw 7; } }, undefined].forEach(function (specifier) { try { print("resolves", resolve(specifier).replace(/http:\/\/127\.0\.0\.1(:\d+)?/g, "O")); } catch (error) { print("throws", error); } });</script>
+<script type="module">import "null";</script><script type="module">import "number";</script><script type="module">import "bad";</script><script type="module">import "slash/x";</script><script type="module">import "dir/../x.js";</script>
+<script type="module">import "data/x";</script><script type="module">import "unknown";</script><script type="module">import "partly";</script>
+<script>
+addEventListener("load", function () { setTimeout(function () {
+  var all = ["name", "other", "new", "null", "dir/name.js?0&dir", "dir/scope/uses.js", "dir/scope/uses.js?0&exact", "./modules/name.js?0&before", "./modules/other.js", "", "./modules/name.js?0&guarded", "late", "later/x"], at = 0;
+  (function next() {
+    if (at < all.length) { return told(all[at], import(all[at++])).then(next); }
+    var map = document.createElement("script"); map.type = "importmap"; map.text = JSON.stringify({ imports: { late: "./modules/name.js?0&late", "dir/scope/": "./", "new/er": "./modules/name.js?0&newer", "newer": "./modules/name.js?0&newer", "z": "./modules/name.js?0&z", "./modules/scope/": "./modules/", "./modules/": "./modules/scope/" }, scopes: { "./modules/": { "name": "./modules/name.js?0&deep" }, "./": { "z": "./modules/name.js?0&z-scoped", "late": null } } });
+    document.head.append(map); print("inserted", document.currentScript);
+    told("late", import("late")).then(function () { return told("newer", import("newer")); }).then(function () { return told("z", import("z")); }).then(function () { return told("again", import("dir/scope/uses.js?0&2")); }).then(function () { return told("above what was resolved", import("./modules/scope/uses.js?0&3")); }).then(function () { return told("beside what was resolved", import("./modules/name.js?0&4")); });
+  })();
+  print(["classic", "module", "importmap", "speculationrules", "text/javascript", "", "Module"].map(function (kind) { return HTMLScriptElement.supports(kind); }).join());
+}, 0); });
+</script>

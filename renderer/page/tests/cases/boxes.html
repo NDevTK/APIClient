@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset=utf-8>
+<style>
+body { margin: 8px; font: 20px/1 Ahem; }
+#a { width: 100.4px; height: 50.6px; border: 3px solid; padding: 5% 7px 2px 1.3px; margin-left: 10.3px; }
+#s { width: 200px; height: 100px; overflow: auto; border: 2px solid; padding: 4px; position: relative; margin-top: 11px; }
+#t { height: 300.5px; width: 400px; }
+#u { width: 40px; height: 20px; margin: 3.5px; }
+#r { position: relative; left: 5px; top: 2px; padding: 6px; border: 1px solid; }
+#hidden { display: none; }
+#h { overflow: hidden; width: 50px; height: 30px; }
+#h div { width: 90px; height: 70px; }
+</style>
+<div id=a>xx</div>
+<div id=s><div id=t><div id=u></div></div></div>
+<div id=r>xxx <span id=i>xx <b id=b>xx</b></span> <br id=br><span id=e></span> <img id=m width=20 height=30> x</div>
+<div id=hidden><p id=p>x</p></div>
+<div id=h><div></div></div>
+<div id=w style="width: 60px">x <span id=l style="border: 1px solid">xx xx xx</span></div>
+<table id=no hidden><tr><td></table>
+<script>/*print*/
+const $ = id => document.getElementById(id);
+const rect = r => [r.x, r.y, r.width, r.height].join(",");
+const all = e => [...e.getClientRects()].map(rect).join(" ");
+const names = ["a", "s", "t", "u", "r", "i", "b", "br", "e", "m", "p", "hidden", "h", "w", "l"];
+const show = e => {
+  print(e.id || e.localName, rect(e.getBoundingClientRect()), "|", all(e));
+  print(" client", e.clientLeft, e.clientTop, e.clientWidth, e.clientHeight, "scroll", e.scrollLeft, e.scrollTop, e.scrollWidth, e.scrollHeight,
+    "offset", e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, e.offsetParent && (e.offsetParent.id || e.offsetParent.localName));
+};
+for (const name of names) show($(name));
+show(document.documentElement);
+show(document.body);
+const r = $("a").getBoundingClientRect();
+print(Object.prototype.toString.call(r), r instanceof DOMRectReadOnly, JSON.stringify(r), r.right === r.x + r.width, Object.keys(DOMRect.prototype).join());
+r.width = -5; r.x = "7"; print(r.left, r.right, r.top, r.bottom, r.x);
+const list = $("a").getClientRects();
+print(Object.prototype.toString.call(list), list.length, list[0] === list[0], list.item(0) === list[0], list.item(1), list[1], Object.keys(list).join(), 0 in list, 1 in list);
+print(list !== $("a").getClientRects(), [...$("hidden").getClientRects()].length, document.createElement("div").getClientRects().length);
+print(rect(document.createElement("p").getBoundingClientRect()), document.createElement("p").offsetWidth, document.createElement("p").offsetParent);
+const made = new DOMRect(1, 2, -3); print(rect(made), made.left, made.right, made.top, made.bottom, JSON.stringify(DOMRectReadOnly.fromRect({ x: 4, height: NaN })), DOMRect.fromRect().constructor.name);
+print(typeof scrollTo(0, 0), String($("s").scrollTo(0, 0)), String($("s").scrollIntoView()));
+print(String(scroll(0, 1)), scrollY, pageYOffset, scrollX, innerWidth, document.documentElement.clientWidth, document.scrollingElement.localName);
+scrollTo(0, 0);
+const s = $("s");
+s.scrollTop = 30.7; s.scrollLeft = 1000; print(s.scrollTop, s.scrollLeft, rect($("u").getBoundingClientRect()), $("u").offsetTop, $("u").offsetLeft);
+s.scrollTop = -5; s.scrollLeft = "x"; print(s.scrollTop, s.scrollLeft);
+s.scrollTo({ top: 12 }); print(s.scrollTop, s.scrollLeft); s.scrollBy(3, 4); print(s.scrollTop, s.scrollLeft); s.scroll(5, Infinity); print(s.scrollTop, s.scrollLeft);
+s.scrollTo({ top: 20, left: 21, behavior: "instant" }); print(s.scrollTop, s.scrollLeft);
+s.scrollTo({ top: 60, behavior: "smooth" }); print(s.scrollTop);
+$("h").scrollTop = 9; print($("h").scrollTop, $("h").scrollHeight, $("h").scrollWidth, $("h").clientHeight); $("a").scrollTop = 9; print($("a").scrollTop);
+$("t").style.height = "10px"; print(s.scrollTop, s.scrollLeft, s.scrollHeight, s.clientHeight, s.clientWidth); $("t").style.height = "300px"; print(s.scrollTop);
+document.body.style.height = "3000px";
+print(document.documentElement.clientWidth, document.documentElement.scrollHeight, document.body.clientWidth, document.body.scrollHeight, document.documentElement.offsetHeight, document.documentElement.scrollWidth);
+scrollTo(0, 100.6); print(scrollY, scrollX, document.documentElement.scrollTop, document.body.scrollTop, rect($("a").getBoundingClientRect()), $("a").offsetTop, rect(document.documentElement.getBoundingClientRect()));
+document.documentElement.scrollTop = 50; print(scrollY); scrollBy(0, 10); print(scrollY); scrollBy({ top: 1e9 }); print(scrollY);
+$("w").scrollIntoView(); print(scrollY); $("s").scrollIntoView({ block: "center" }); print(scrollY); $("a").scrollIntoView(false); print(scrollY); $("u").scrollIntoView({ block: "nearest", inline: "end" }); print(scrollY, s.scrollTop, s.scrollLeft);
+scrollTo(0, 0);
+for (const name of ["checkVisibility"]) print(names.map(id => $(id)[name]()).join());
+$("r").style.visibility = "hidden"; print($("i").checkVisibility(), $("i").checkVisibility({ checkVisibilityCSS: true }), $("i").checkVisibility({ visibilityProperty: true }));
+$("r").style.cssText = "opacity: 0"; print($("i").checkVisibility(), $("i").checkVisibility({ checkOpacity: true }), $("i").checkVisibility({ opacityProperty: true }));
+const css = getComputedStyle($("a")); print(css.width, css.height, css.paddingTop, css.paddingLeft, css.marginLeft, css.marginRight, css.top, css.inlineSize, css.blockSize);
+$("a").style.cssText = "margin: 0 auto; box-sizing: border-box; position: relative; top: 10%; left: 5px"; print(css.width, css.height, css.marginLeft, css.marginRight, css.top, css.left, css.right, css.bottom);
+print(getComputedStyle($("i")).width, getComputedStyle($("p")).width, getComputedStyle($("s")).width, getComputedStyle($("s")).height, getComputedStyle($("m")).width);
+const share = document.createElement("div"); share.innerHTML = "<div id=q style='height:25%'><i id=k style='display:inline-block;height:50%;width:9px'></i></div>x<i id=o style='display:inline-block;height:10%;width:9px'></i><div></div>"; document.body.append(share);
+print($("q").offsetHeight, $("k").offsetHeight, $("o").offsetHeight, share.offsetHeight);
+share.style.height = "200px"; print($("q").offsetHeight, $("k").offsetHeight, $("o").offsetHeight, share.offsetHeight);
+</script>

@@ -457,6 +457,19 @@ pub struct Function {
     pub to: u32,
     /// Names of properties it assigns to `this`: the room an object it constructs starts with.
     pub this_names: Vec<Name>,
+    /// The member that a function without a name is assigned to, by which the stack of an error names it, or 0.
+    pub given_to: At,
+}
+
+impl Function {
+    /// Whether it has [[Construct]]: ECMAScript §10.2.5 MakeConstructor and §10.2.6 MakeClassConstructor.
+    pub fn constructs(&self) -> bool {
+        match self.kind {
+            FunctionKind::Normal => !self.is_async && !self.generator,
+            FunctionKind::Constructor | FunctionKind::Derived => true,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -525,6 +538,8 @@ pub struct Hoist {
 pub struct Global {
     pub name: Name,
     pub function: bool,
+    /// Whether nothing but the copy of a block's function declares it.
+    pub is_copy: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -603,6 +618,17 @@ impl Tree {
         self.nodes.push(node);
         self.places.push(place);
         at
+    }
+
+    /// The binding that a declaration's name is.
+    pub fn declared(&self, at: At) -> Option<u32> {
+        match self.node(at) {
+            Node::Identifier {
+                meaning: Meaning::Binding(binding),
+                ..
+            } => Some(binding),
+            _ => None,
+        }
     }
 
     /// The node inside of any parentheses.

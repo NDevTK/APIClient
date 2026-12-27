@@ -18,8 +18,8 @@ if (!chrome) throw new Error('usage: check.mjs <chrome> [<row id>...]');
 const rows = JSON.parse(readFileSync(join(here, 'rows.json'), 'utf8')).rows.filter((r) => !only.length || only.includes(r.id));
 if (only.length && rows.length !== new Set(only).size) throw new Error(`an unknown row among: ${only}`);
 
-// The witness names its row, so a late one is never another row's.
-const filled = (value, id) => JSON.parse(JSON.stringify(value).replaceAll('W', `opener.postMessage('${id}','*')`));
+// The witness names its row, so a late one is never another row's. It may run in a frame of the page.
+const filled = (value, id) => JSON.parse(JSON.stringify(value).replaceAll('W', `top.opener.postMessage('${id}','*')`));
 
 async function attacker(rows, wait) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,8 +28,10 @@ async function attacker(rows, wait) {
   for (const r of rows) {
     const w = open('about:blank');
     for (const s of r.steps) {
-      if (s.open) w.location = s.open;
-      else (s.frame === undefined ? w : w.frames[s.frame]).postMessage(s.post, '*');
+      if (s.open) {
+        if (s.name !== undefined) w.name = s.name;
+        w.location = s.open;
+      } else (s.frame === undefined ? w : w.frames[s.frame]).postMessage(s.post, '*');
       await sleep(wait);
     }
     w.close();

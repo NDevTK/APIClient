@@ -8,7 +8,7 @@
 //! composition, from winit's Ime events. Absence shows as `^` then `e` entering its composed letter with a keypress and no composition,
 //! and a text only an input method writes entering nothing.
 //! Named residual. Not covered: the control character a press with Control held carries (Chromium's KeyEvent::GetText),
-//! whose keypress Chrome fires where no editing command took the keydown. Next diff: that character here, once the engine
+//! whose keypress Chrome fires where no editing command took the keydown. Next diff: that character here, once a field of the page
 //! enters no text of it. Absence shows as Ctrl+Enter firing no keypress of charCode 10.
 
 use winit::event::{ElementState, KeyEvent};

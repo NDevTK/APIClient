@@ -4,13 +4,11 @@
 //! url_util_unittest.cc does not test directly.
 
 use super::url_util::{
-    canonicalize_file_host, canonicalize_host, canonicalize_host_supports_bare_ipv6,
-    host_string_is_localhost, is_canonicalized_host_compliant, is_hostname_non_unique,
-    is_local_hostname,
+    canonicalize_host, canonicalize_host_supports_bare_ipv6, host_string_is_localhost,
+    is_canonicalized_host_compliant, is_hostname_non_unique, is_local_hostname,
 };
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
-use crate::url::url_canon_ip::{CanonHostInfo, Family};
+use crate::base::scheme_host_port::SchemeHostPort;
+use url::Url;
 
 #[rustfmt::skip]
 const COMPLIANT_HOST_CASES: &[(&[u8], bool)] = &[
@@ -83,44 +81,34 @@ fn compliant_host() {
 
 #[test]
 fn canonicalize_host_entry_points() {
-    // (host, bare IPv6 supported, canonical host, family)
-    let cases: &[(&[u8], bool, &[u8], Family)] = &[
-        (
-            b"WWW.Example.COM",
-            false,
-            b"www.example.com",
-            Family::Neutral,
-        ),
-        (b"", false, b"", Family::Neutral),
-        (b"exa mple.com", false, b"exa%20mple.com", Family::Neutral),
-        (b"ex<ample.com", false, b"", Family::Broken),
-        (b"0x7f.1", false, b"127.0.0.1", Family::Ipv4),
-        (b"::1", false, b"", Family::Broken),
-        (b"[::1]", false, b"[::1]", Family::Ipv6),
-        (b"::1", true, b"[::1]", Family::Ipv6),
-        (b"FEED::BEEF", true, b"[feed::beef]", Family::Ipv6),
-        (b"[::1]", true, b"", Family::Broken),
-        (
-            b"M\xc3\x9cNCHEN.de",
-            true,
-            b"xn--mnchen-3ya.de",
-            Family::Neutral,
-        ),
+    /// The canonical host and whether it is an IP address; none for an empty or a broken one.
+    type Found<'a> = Option<(&'a str, bool)>;
+    // (host, bare IPv6 supported, what is found).
+    #[rustfmt::skip]
+    let cases: &[(&[u8], bool, Found<'_>)] = &[
+        (b"WWW.Example.COM", false, Some(("www.example.com", false))),
+        (b"", false, None),
+        (b"exa mple.com", false, Some(("exa%20mple.com", false))),
+        (b"ex<ample.com", false, None),
+        (b"0x7f.1", false, Some(("127.0.0.1", true))),
+        (b"::1", false, None),
+        (b"[::1]", false, Some(("[::1]", true))),
+        (b"::1", true, Some(("[::1]", true))),
+        (b"FEED::BEEF", true, Some(("[feed::beef]", true))),
+        (b"[::1]", true, None),
+        (b"M\xc3\x9cNCHEN.de", true, Some(("xn--mnchen-3ya.de", false))),
+        (b"M\xdcNCHEN.de", true, None),
     ];
-    for &(host, bare_ipv6, expected, family) in cases {
-        let mut host_info = CanonHostInfo::default();
-        let canonical = if bare_ipv6 {
-            canonicalize_host_supports_bare_ipv6(host, &mut host_info)
+    for &(host, bare_ipv6, expected) in cases {
+        let found = if bare_ipv6 {
+            canonicalize_host_supports_bare_ipv6(host)
         } else {
-            canonicalize_host(host, &mut host_info)
+            canonicalize_host(host)
         };
-        let name = String::from_utf8_lossy(host);
-        assert_eq!(canonical, expected, "{name}");
-        assert_eq!(host_info.family, family, "{name}");
+        let found = found.map(|host| (host.to_string(), host.ip().is_some()));
+        let expected = expected.map(|(host, is_ip)| (host.to_owned(), is_ip));
+        assert_eq!(found, expected, "{}", String::from_utf8_lossy(host));
     }
-    // A file host canonicalizes as a special one while the space feature is at its default.
-    let mut host_info = CanonHostInfo::default();
-    assert_eq!(canonicalize_file_host(b"A B", &mut host_info), b"a%20b");
 }
 
 /// kNonUniqueNameTestData: (is_unique, hostname).
@@ -223,8 +211,8 @@ fn simplify_url_for_request_cases() {
         ),
     ];
     for (input, expected) in cases {
-        let input = Gurl::new(input);
-        let expected = Gurl::new(expected);
+        let input = Url::parse(input, None).expect("an address");
+        let expected = Url::parse(expected, None).expect("an address");
         assert_eq!(
             super::url_util::simplify_url_for_request(&input),
             expected,
@@ -243,7 +231,7 @@ fn get_host_and_port() {
         ("http://[::a]:33/x", "[::a]:33"),
     ];
     for (url, expected_host_and_port) in cases {
-        let url = Gurl::new(url);
+        let url = Url::parse(url, None).expect("an address");
         assert_eq!(
             expected_host_and_port,
             super::url_util::get_host_and_port(&url)
@@ -264,7 +252,7 @@ fn get_host_and_optional_port() {
         ("http://[::a]:33/x", "[::a]:33"),
     ];
     for (url, expected_host_and_port) in cases {
-        let url = Gurl::new(url);
+        let url = Url::parse(url, None).expect("an address");
         assert_eq!(
             expected_host_and_port,
             super::url_util::get_host_and_optional_port(&url),
@@ -285,7 +273,7 @@ fn get_host_and_optional_port() {
 #[test]
 #[should_panic(expected = "assertion `left == right` failed")]
 fn negative_control_host_and_port_without_default() {
-    let url = Gurl::new("https://www.foo.com/x");
+    let url = Url::parse("https://www.foo.com/x", None).expect("an address");
     assert_eq!("www.foo.com", super::url_util::get_host_and_port(&url));
 }
 
@@ -356,7 +344,9 @@ fn get_identity_from_url() {
         ),
     ];
     for (input_url, expected_username, expected_password) in tests {
-        let (username, password) = super::url_util::get_identity_from_url(&Gurl::new(input_url));
+        let (username, password) = super::url_util::get_identity_from_url(
+            &Url::parse(input_url, None).expect("an address"),
+        );
         assert_eq!(username, expected_username, "{input_url}");
         assert_eq!(password, expected_password, "{input_url}");
     }
@@ -364,7 +354,7 @@ fn get_identity_from_url() {
 
 #[test]
 fn get_identity_from_url_utf8() {
-    let url = Gurl::new("http://foo:\u{4f60}\u{597d}@blah.com");
+    let url = Url::parse("http://foo:\u{4f60}\u{597d}@blah.com", None).expect("an address");
     assert_eq!(url.username(), "foo");
     assert_eq!(url.password(), "%E4%BD%A0%E5%A5%BD");
     let (username, password) = super::url_util::get_identity_from_url(&url);

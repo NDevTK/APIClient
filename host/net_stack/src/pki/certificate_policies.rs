@@ -7,7 +7,7 @@ use super::cert_error_params::create_cert_error_params_1_der;
 use super::cert_errors::CertErrors;
 use super::parse_values::parse_uint8;
 use super::parser::Parser;
-use crate::ssl::bytestring::{CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OBJECT};
+use crypto::bytestring::{CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OBJECT};
 
 static POLICY_QUALIFIERS_EMPTY_SEQUENCE: CertErrorId =
     CertErrorId::new("The policy qualifiers SEQUENCE is empty");

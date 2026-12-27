@@ -1,0 +1,148 @@
+# Google Chrome for Testing 159.0.8154.112
+- 25
+12 "" 0 text/x [object Blob]
+97,195,169,1,2,3,4,120,53,239,191,189
+"aé\u0001\u0002\u0003\u0004x5�"
+Uint8Array 12
+- 24
+text throws TypeError Failed to construct 'Blob': The provided value cannot be converted to a sequence.
+null throws TypeError Failed to construct 'Blob': The provided value cannot be converted to a sequence.
+none 0
+object throws TypeError Failed to construct 'Blob': The object must have a callable @@iterator property.
+a set 3
+options throws TypeError Failed to construct 'Blob': The provided value is not of type 'BlobPropertyBag'.
+endings throws TypeError Failed to construct 'Blob': Failed to read the 'endings' property from 'BlobPropertyBag': The provided value 'x' is not a valid enum value of type EndingType.
+call throws TypeError Failed to construct 'Blob': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+7 8
+- 23
+ gives 0123456789 10 ""
+2 gives 23456789 8 ""
+2,4 gives 23 2 ""
+-3 gives 789 3 ""
+-3,-1 gives 78 2 ""
+8,2 gives  0 ""
+0,99 gives 0123456789 10 ""
+,3 gives 012 3 ""
+1.9,3 gives 2 1 ""
+2,,X/Y gives 23456789 8 "x/y"
+2,3,é gives 2 1 ""
+NaN gives 0123456789 10 ""
+Infinity gives  0 ""
+- 22
+File(n/a:m e,3,x/y,true) 5 true [object File] Blob(2,) 5
+one throws TypeError Failed to construct 'File': 2 arguments required, but only 1 present.
+two File(,0,,true)
+three File(5,1,,true)
+true
+abc
+- 21
+0 null null 0 1 2
+asked 1 null
+again throws InvalidStateError Failed to execute 'readAsText' on 'FileReader': The object is already busy reading Blobs.
+a job
+loadstart ProgressEvent 1 true 0 6 object
+progress ProgressEvent 1 true 6 6 object
+load ProgressEvent 2 true 6 6 string
+loadend ProgressEvent 2 true 6 6 string
+"aé"
+- 20
+readAsText "é\u0001"
+readAsDataURL "data:a/b;c;base64,w6kB"
+readAsBinaryString "Ã©\u0001"
+readAsArrayBuffer buffer 3
+- 19
+no blob throws TypeError Failed to execute 'readAsText' on 'FileReader': parameter 1 is not of type 'Blob'.
+nothing throws TypeError Failed to execute 'readAsText' on 'FileReader': 1 argument required, but only 0 present.
+data:application/octet-stream;base64,
+"�A"
+- 18
+nothing 0
+abort 2 null
+loadend 2 AbortError
+behind 2 null AbortError
+- 17
+load first 2
+load second 2
+loadend second
+- 16
+"a"="1" "b"=File(blob,1,t/t,true) "a"="null" "c"=File(f.txt,1,,true) "c"=File(g.txt,1,,true)
+1 1,null null 0 true File(blob,1,t/t,true) true
+"a"="é" "b"=File(blob,1,t/t,true) "c"=File(h,0,,true) "d"="new"
+"a"="é" "c"=File(h,0,,true) "d"="new" [object FormData]
+a "é" true true
+c File(h,0,,true) true true
+d "new" true true
+a,c,d "é",File(h,0,,true),"new" true FormData Iterator
+- 15
+append throws TypeError Failed to execute 'append' on 'FormData': 2 arguments required, but only 1 present.
+append throws TypeError Failed to execute 'append' on 'FormData': parameter 2 is not of type 'Blob'.
+append throws TypeError Failed to execute 'append' on 'FormData': parameter 2 is not of type 'Blob'.
+set throws TypeError Failed to execute 'set' on 'FormData': parameter 2 is not of type 'Blob'.
+new throws TypeError Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.
+new throws TypeError Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.
+new throws TypeError Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.
+new 
+new throws TypeError Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.
+call throws TypeError Failed to construct 'FormData': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+submitter throws TypeError Failed to construct 'FormData': The specified element is not a submit button.
+submitter throws NotFoundError Failed to construct 'FormData': The specified element is not owned by this form element.
+submitter throws TypeError Failed to construct 'FormData': The specified element is not a submit button.
+
+- 14
+"a"="1" "a"="2 & é" "c"="on" "e"="r" "f"=File(,0,application/octet-stream,true) "h"="p" "h"="q" "i"="one\ntwo" "_charset_"="UTF-8" "m"="a\rb" "n"="" "o"="o" "o.dir"="ltr" "q\nr"="1"
+"a"="1" "a"="2 & é" "c"="on" "e"="r" "f"=File(,0,application/octet-stream,true) "h"="p" "h"="q" "i"="one\ntwo" "j"="b" "_charset_"="UTF-8" "m"="a\rb" "n"="" "o"="o" "o.dir"="ltr" "q\nr"="1"
+"a"="1" "a"="2 & é" "c"="on" "e"="r" "f"=File(,0,application/octet-stream,true) "h"="p" "h"="q" "i"="one\ntwo" "l.x"="0" "l.y"="0" "_charset_"="UTF-8" "m"="a\rb" "n"="" "o"="o" "o.dir"="ltr" "q\nr"="1"
+"a"="1" "a"="2 & é" "c"="on" "e"="r" "f"=File(,0,application/octet-stream,true) "h"="p" "h"="q" "i"="one\ntwo" "_charset_"="UTF-8" "m"="a\rb" "n"="" "o"="o" "o.dir"="ltr" "q\nr"="1"
+- 13
+formdata FormDataEvent true true false false true true
+inside throws InvalidStateError Failed to construct 'FormData': The form is constructing entry list.
+true false
+event throws TypeError Failed to construct 'FormDataEvent': 2 arguments required, but only 1 present.
+event true
+- 12
+form data multipart/form-data; boundary=MARK "--MARK\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n2\r\n3\r\n--MARK\r\nContent-Disposition: form-data; name=\"b%22%0D%0Ac%0D%0A\"\r\n\r\né\r\n--MARK\r\nContent-Disposition: form-data; name=\"f\"; filename=\"n%22%0D%0Aé.txt\"\r\nContent-Type: t/x\r\n\r\nx\ny\r\n--MARK\r\nContent-Disposition: form-data; name=\"g\"; filename=\"blob\"\r\nContent-Type: application/octet-stream\r\n\r\nz\r\n--MARK--\r\n"
+- 11
+no entries multipart/form-data; boundary=MARK "--MARK--\r\n"
+- 10
+a form multipart/form-data; boundary=MARK "--MARK\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--MARK\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n2 & é\r\n--MARK\r\nContent-Disposition: form-data; name=\"c\"\r\n\r\non\r\n--MARK\r\nContent-Disposition: form-data; name=\"e\"\r\n\r\nr\r\n--MARK\r\nContent-Disposition: form-data; name=\"f\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--MARK\r\nContent-Disposition: form-data; name=\"h\"\r\n\r\np\r\n--MARK\r\nContent-Disposition: form-data; name=\"h\"\r\n\r\nq\r\n--MARK\r\nContent-Disposition: form-data; name=\"i\"\r\n\r\none\r\ntwo\r\n--MARK\r\nContent-Disposition: form-data; name=\"_charset_\"\r\n\r\nUTF-8\r\n--MARK\r\nContent-Disposition: form-data; name=\"m\"\r\n\r\na\r\nb\r\n--MARK\r\nContent-Disposition: form-data; name=\"n\"\r\n\r\n\r\n--MARK\r\nContent-Disposition: form-data; name=\"o\"\r\n\r\no\r\n--MARK\r\nContent-Disposition: form-data; name=\"o.dir\"\r\n\r\nltr\r\n--MARK\r\nContent-Disposition: form-data; name=\"q%0D%0Ar\"\r\n\r\n1\r\n--MARK--\r\n"
+- 9
+a blob a/b "b"
+- 8
+a blob without a type none "b"
+- 7
+a type of its own x/y "--MARK\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nb\r\n--MARK--\r\n"
+- 6
+Blob(61,application/json)
+r/s
+Blob(1,r/s)
+Blob(1,a/b; c=d)
+Blob(0,)
+- 5
+"a"="1" "b"="é x" "a"="2"
+"a"="1\r\n2" "é"=File(n,1,t/u,true) "b"=File(blob,1,application/octet-stream,true)
+TypeError Failed to fetch
+TypeError Failed to fetch
+"k"="v"
+- 4
+Blob(61,application/json) true
+text throws InvalidStateError Failed to read the 'responseText' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'text' (was 'blob').
+multipart/form-data; boundary= 133
+- 3
+true false true
+200 basic true a/b 8
+in a url
+TypeError Failed to fetch
+- 2
+a script of a blob true
+loaded
+200 65 "content-length: 65\r\ncontent-type: \r\n"
+- 1
+Blob(1,d/e) File(g,1,,true) 7
+FormData throws DataCloneError Failed to execute 'structuredClone' on 'Window': FormData object could not be cloned.
+true 0 FileList true null undefined
+- 0
+200 basic text/plain;charset=x data:text/plain;charset=x,a%20b%C3%A9
+a bé
+text/plain;charset=US-ASCII
+ab
+TypeError Failed to fetch

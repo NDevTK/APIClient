@@ -43,6 +43,10 @@ pub(crate) struct Stood {
     pub top: u64,
 }
 
+/// A frame of the stack while no call is made: the depth of its first cell.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame(u64);
+
 impl Stack {
     pub(crate) fn new() -> Stack {
         Stack {
@@ -69,6 +73,33 @@ impl Stack {
     #[inline(always)]
     pub fn size(&self) -> usize {
         self.top - self.base
+    }
+
+    pub fn running(&self) -> Frame {
+        Frame(self.low + self.base as u64)
+    }
+
+    /// The frame that waits for this one to return.
+    pub fn caller(&self, mem: &Mem, frame: Frame) -> Option<Frame> {
+        let link = self.cell(mem, frame, LINK).as_int();
+        let size = link.expect("a frame's link is its caller's size");
+        (size != 0).then(|| Frame(frame.0 - size as u64))
+    }
+
+    /// A cell of a frame that is on the stack.
+    pub fn cell(&self, mem: &Mem, frame: Frame, index: usize) -> Value {
+        let depth = frame.0 + index as u64;
+        if depth >= self.low {
+            return self.cells[(depth - self.low) as usize];
+        }
+        self.saved(mem, depth)
+    }
+
+    /// What the table holds of a cell below the window.
+    fn saved(&self, mem: &Mem, depth: u64) -> Value {
+        let unit = self.table.find(&mem.heap.arena, depth / PLACES);
+        let at = (depth % PLACES) as usize;
+        Value::of(packed::word(&mem.heap.arena, unit, at))
     }
 
     /// Whether the running frame is the first.
@@ -164,14 +195,8 @@ impl Stack {
         self.base = 0;
         self.top = (top - base) as usize;
         self.clean = 0;
-        for (i, cell) in self.cells[..self.top].iter_mut().enumerate() {
-            let depth = base + i as u64;
-            let unit = self.table.find(&mem.heap.arena, depth / PLACES);
-            *cell = Value::of(packed::word(
-                &mem.heap.arena,
-                unit,
-                (depth % PLACES) as usize,
-            ));
+        for i in 0..self.top {
+            self.cells[i] = self.saved(mem, base + i as u64);
         }
     }
 
@@ -202,6 +227,7 @@ impl Stack {
             set_entry(arena, at, unit);
         }
         self.whole = Some(self.whole.map_or(block, |least| least.min(block)));
+        mem.heed();
         unit
     }
 

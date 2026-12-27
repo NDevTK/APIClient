@@ -619,7 +619,8 @@ impl HttpNetworkTransaction {
                     .as_ref()
                     .expect("the request is held until the final head")
                     .url
-                    .scheme_is("http")
+                    .scheme()
+                    == "http"
         };
         self.build_request_headers(using_http_proxy_without_tunnel)
     }

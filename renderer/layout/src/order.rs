@@ -1,0 +1,712 @@
+//! CSS 2 Appendix E Elaborate description of Stacking Contexts: in which order the boxes of a stacking context are painted.
+//!
+//! One walk over the boxes of a context gives its groups. A group is what is painted without anything between: the context's own blocks,
+//! or a box that is painted as if it made a context, with what is positioned in it left to the real one. A context among them is walked
+//! when its turn comes, so a page is walked once, and no walk is deeper in this machine's own stack than another.
+
+use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
+use crate::place::{Laid, Within};
+use crate::stacking::{is_decorated, is_out, stacks};
+use crate::store::BoxId;
+use crate::style::{BoxStyle, Overflow, Position};
+use crate::tree::{Content, Inline, Item, Shown, ShownId};
+use crate::unit::LayoutUnit;
+use renderer_base::Work;
+use renderer_base::hash::Seeded;
+use renderer_css::transform::{self, Flat};
+use renderer_dom::Tree;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+/// A box at its place on the page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Unit {
+    pub of: BoxId,
+    pub fragment: FragmentId,
+    pub shown: ShownId,
+    pub at: Point,
+    /// The clip that it is painted in, by its number among those of the picture.
+    pub clip: Option<u32>,
+    /// The innermost decoration of its text, by its number likewise.
+    pub decoration: Option<u32>,
+    pub space: Space,
+    /// What it is in, for a box that sticks.
+    pub within: Within,
+}
+
+/// The transform and the group of the picture's list that a stacking context is painted in.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Space {
+    pub transform: Option<u32>,
+    pub group: Option<u32>,
+}
+
+/// What a stacking context's own transform does to the space around it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Transform {
+    pub parent: Option<u32>,
+    pub map: Flat,
+}
+
+/// css-text-decor-3 §2.1: a box whose `text-decoration` is drawn along the texts in it, and the decoration around it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Decoration {
+    pub parent: Option<u32>,
+    /// That of the box.
+    pub shown: ShownId,
+}
+
+/// What the walks over a page's contexts find that stands apart from the boxes.
+#[derive(Default, Debug)]
+pub struct Found {
+    /// Those of the contexts that were entered.
+    pub transforms: Vec<Transform>,
+    /// The one among them, from the window's corner to where it stands on the page, that all is in which stands still as the page goes by:
+    /// css-position-3 §2.1.
+    pub still: Option<u32>,
+    pub clips: Vec<Clip>,
+    pub decorations: Vec<Decoration>,
+    /// Where the boxes are that are out of the flow, found with what holds them, which is around them. The walk meets each later, where
+    /// it is in the tree.
+    away: HashMap<ShownId, Placed, Seeded>,
+}
+
+/// As in its `Unit`.
+#[derive(Clone, Copy, Debug)]
+struct Placed {
+    fragment: FragmentId,
+    at: Point,
+    clip: Option<u32>,
+    within: Within,
+    is_still: bool,
+}
+
+/// The box that leaves of what is in it only what is inside of its borders, or of its paddings too, in the clip around it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Clip {
+    pub parent: Option<u32>,
+    pub of: Unit,
+    pub is_of_content: bool,
+}
+
+/// What a line's box, by its item, is painted as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Atomic {
+    Group(u32),
+    /// It is painted with what is positioned.
+    Elsewhere,
+}
+
+/// A box that has lines.
+#[derive(Debug)]
+pub struct Lines {
+    pub unit: Unit,
+    /// How each box in them is painted, by its item.
+    pub atomics: Vec<(u32, Atomic)>,
+    /// The decoration of each item's text, or none at all where all have that of the unit.
+    pub decorations: Vec<Option<u32>>,
+}
+
+/// What is painted of a box among the blocks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Block {
+    Own(Unit),
+    /// The collapsed borders of a table: css-tables-3 §5.3.3.1.
+    Rules(Unit),
+}
+
+#[derive(Default, Debug)]
+pub struct Group {
+    /// The boxes whose backgrounds are painted, in the order of the tree, the group's own box first.
+    pub blocks: Vec<Block>,
+    /// The groups of what floats.
+    pub floats: Vec<u32>,
+    pub contents: Vec<Contents>,
+}
+
+/// What stands before the blocks and floats.
+#[derive(Debug)]
+pub enum Contents {
+    Lines(Lines),
+    /// The group of an item of a flex container, which is painted as one in a line is: css-flexbox-1 §4.3 Flex Item Z-Ordering.
+    Item(u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Positioned {
+    /// One that makes no context: what is positioned in it is of the context around it.
+    Group(u32),
+    Context(Unit),
+}
+
+/// A stacking context.
+#[derive(Default, Debug)]
+pub struct Context {
+    /// The first is that of its own box.
+    pub groups: Vec<Group>,
+    /// With the level of each, in the order of the levels and then of the tree.
+    pub positioned: Vec<(i32, Positioned)>,
+}
+
+/// The walk over one context.
+pub struct Walk {
+    context: Context,
+    /// The boxes that are next, the first one last.
+    open: Vec<(Unit, Of)>,
+}
+
+/// What a box is to a group.
+#[derive(Clone, Copy)]
+enum Of {
+    /// Its own.
+    Own(u32),
+    /// A child of one of its blocks.
+    Child(u32),
+    /// One in a line, by the place of the lines in the group and the item.
+    Item(u32, u32, u32),
+    /// An item of a flex container.
+    Flexed(u32),
+    /// A table, behind what is in it: its collapsed borders lie on the backgrounds of its cells.
+    Rules(u32),
+}
+
+impl Unit {
+    pub fn fragment(self, laid: Laid<'_>) -> &Fragment {
+        laid.layouter.get(self.fragment)
+    }
+
+    pub fn shown(self, laid: Laid<'_>) -> &Shown {
+        laid.boxes.shown(self.shown)
+    }
+
+    pub fn style(self, laid: Laid<'_>) -> &BoxStyle {
+        &laid.contents.get(self.of).style
+    }
+
+    pub fn inline(self, laid: Laid<'_>) -> &Inline {
+        match &laid.contents.get(self.of).content {
+            Content::Lines(inline) => inline,
+            _ => unreachable!("a box with lines has a text"),
+        }
+    }
+}
+
+fn moved(at: Point, by: Point) -> Point {
+    [at[0] + by[0], at[1] + by[1]]
+}
+
+impl Walk {
+    /// Begins with the box that makes the context.
+    pub fn new(root: Unit) -> Walk {
+        let context = Context {
+            groups: vec![Group::default()],
+            positioned: Vec::new(),
+        };
+        Walk {
+            context,
+            open: vec![(root, Of::Own(0))],
+        }
+    }
+
+    /// Goes on by one box. Ready with the context once there is none.
+    pub fn step(&mut self, laid: Laid<'_>, found: &mut Found) -> Option<Context> {
+        let Some((unit, of)) = self.open.pop() else {
+            let mut context = std::mem::take(&mut self.context);
+            context.positioned.sort_by_key(|(level, _)| *level);
+            return Some(context);
+        };
+        if let Of::Rules(group) = of {
+            let blocks = &mut self.context.groups[group as usize].blocks;
+            blocks.push(Block::Rules(unit));
+            return None;
+        }
+        let group = self.group(laid, unit, of)?;
+        let blocks = &mut self.context.groups[group as usize].blocks;
+        blocks.push(Block::Own(unit));
+        let (style, fragment) = (unit.style(laid), unit.fragment(laid));
+        if style.skips {
+            return None;
+        }
+        let clip = match style.overflow {
+            [Overflow::Visible, Overflow::Visible] => unit.clip,
+            _ => {
+                let parent = unit.clip;
+                found.clips.push(Clip {
+                    parent,
+                    of: unit,
+                    is_of_content: false,
+                });
+                Some(found.clips.len() as u32 - 1)
+            }
+        };
+        let decoration = found.decorate(laid, unit.decoration, unit.shown);
+        let kids = &unit.shown(laid).kids;
+        // cssom-view-1 §4 "scrolled": what is in it stands so much higher and more to the left.
+        let by = match style.scrolls() {
+            true => (laid.scrolled)(unit.shown(laid).of),
+            false => Point::default(),
+        };
+        let origin = [0, 1].map(|axis: usize| unit.at[axis] - by[axis]);
+        let within = unit.within.child(style, fragment, origin, by);
+        found.hold(
+            laid,
+            unit.shown,
+            &fragment.away,
+            |_| (origin, false),
+            (clip, within),
+        );
+        let inside =
+            |found: &Found, of: BoxId, fragment: Option<FragmentId>, kid: usize, by: Point| {
+                let shown = kids[kid].expect("a box says what it shows");
+                let placed = match fragment {
+                    Some(fragment) => Placed {
+                        fragment,
+                        at: {
+                            let size = laid.layouter.get(fragment).size;
+                            let style = &laid.contents.get(of).style;
+                            within.stuck(style, size, moved(origin, by))
+                        },
+                        clip,
+                        within,
+                        is_still: false,
+                    },
+                    None => found.away[&shown],
+                };
+                Unit {
+                    of,
+                    fragment: placed.fragment,
+                    shown,
+                    at: placed.at,
+                    clip: placed.clip,
+                    decoration: None,
+                    space: Space {
+                        transform: match placed.is_still {
+                            true => found.still,
+                            false => unit.space.transform,
+                        },
+                        ..unit.space
+                    },
+                    within: placed.within,
+                }
+            };
+        match (&laid.contents.get(unit.of).content, &fragment.parts) {
+            (
+                content @ (Content::Blocks(_) | Content::Table(_) | Content::Part(_)),
+                Parts::Blocks(parts),
+            ) => {
+                let boxes = content.kids().expect("they are boxes");
+                debug_assert_eq!(boxes.len(), parts.len(), "each box has its fragment");
+                if fragment.slots.is_some() {
+                    self.open.push((unit, Of::Rules(group)));
+                }
+                let start = self.open.len();
+                let kids = boxes.iter().zip(parts).enumerate();
+                self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
+                    let kid = inside(found, *of, *fragment, kid, *by);
+                    let style = kid.style(laid);
+                    // Not to what floats or is out of the flow.
+                    let is_in_flow = !style.is_floating() && !style.is_out_of_flow();
+                    let decoration = decoration.filter(|_| is_in_flow);
+                    (Unit { decoration, ..kid }, Of::Child(group))
+                }));
+                self.open[start..].reverse();
+            }
+            (Content::Flex(boxes) | Content::Grid(boxes), Parts::Blocks(parts)) => {
+                debug_assert_eq!(boxes.len(), parts.len(), "each item has its fragment");
+                let start = self.open.len();
+                let kids = boxes.iter().zip(parts).enumerate();
+                self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
+                    let kid = inside(found, *of, *fragment, kid, *by);
+                    let is_in_flow = !kid.style(laid).is_out_of_flow();
+                    let decoration = decoration.filter(|_| is_in_flow);
+                    (Unit { decoration, ..kid }, Of::Flexed(group))
+                }));
+                let kids = &mut self.open[start..];
+                kids.sort_by_key(|(kid, _)| {
+                    let style = kid.style(laid);
+                    // css-flexbox-1 §5.4: what is out of the flow stands as with `order: 0`.
+                    if style.is_out_of_flow() {
+                        0
+                    } else {
+                        style.item.order
+                    }
+                });
+                kids.reverse();
+            }
+            (Content::Lines(inline), Parts::Lines(lines)) => {
+                let decorations = found.decorate_items(laid, inline, kids, decoration);
+                let of_group = &mut self.context.groups[group as usize].contents;
+                let own = of_group.len() as u32;
+                of_group.push(Contents::Lines(Lines {
+                    unit: Unit {
+                        at: origin,
+                        clip,
+                        decoration,
+                        ..unit
+                    },
+                    atomics: Vec::new(),
+                    decorations,
+                }));
+                let start = self.open.len();
+                for piece in lines.iter().flat_map(|line| &line.pieces) {
+                    let fragment = match piece.shows {
+                        Shows::Box(fragment) => Some(fragment),
+                        Shows::Away => None,
+                        Shows::Text(..) | Shows::Inline => continue,
+                    };
+                    let item = &inline.items[piece.item as usize];
+                    let (Item::Atomic(of) | Item::Aside(of) | Item::Block(of)) = item else {
+                        unreachable!("a box in a line is of an item that is one");
+                    };
+                    let kid = inside(found, *of, fragment, piece.item as usize, piece.at);
+                    self.open.push((kid, Of::Item(group, own, piece.item)));
+                }
+                self.open[start..].reverse();
+            }
+            // One without anything in it, or a picture.
+            _ => {}
+        }
+        None
+    }
+
+    /// The group that a box is painted in, or none where it makes a context.
+    fn group(&mut self, laid: Laid<'_>, unit: Unit, of: Of) -> Option<u32> {
+        let (Of::Own(group)
+        | Of::Child(group)
+        | Of::Item(group, ..)
+        | Of::Flexed(group)
+        | Of::Rules(group)) = of;
+        if matches!(of, Of::Own(_)) {
+            return Some(group);
+        }
+        let position = unit.style(laid).position;
+        let style = unit.shown(laid).style.as_deref();
+        let is_positioned = position != Position::Static;
+        // css-flexbox-1 §4.3 Flex Item Z-Ordering: a `z-index` applies to an item that is not positioned as well.
+        let has_level = is_positioned || matches!(of, Of::Flexed(_));
+        let level = style.and_then(|style| stacks(laid.store, style, has_level, is_out(position)));
+        let new = self.context.groups.len() as u32;
+        let (inside, atomic) = match level {
+            Some(level) => {
+                let context = Positioned::Context(unit);
+                self.context.positioned.push((level, context));
+                (None, Atomic::Elsewhere)
+            }
+            None if is_positioned => {
+                self.context.positioned.push((0, Positioned::Group(new)));
+                (Some(new), Atomic::Elsewhere)
+            }
+            None => (Some(new), Atomic::Group(new)),
+        };
+        let contents = &mut self.context.groups[group as usize].contents;
+        if let Of::Item(_, lines, item) = of {
+            let Contents::Lines(lines) = &mut contents[lines as usize] else {
+                unreachable!("the box is in lines");
+            };
+            lines.atomics.push((item, atomic));
+        } else if let (Of::Flexed(_), Atomic::Group(item)) = (of, atomic) {
+            contents.push(Contents::Item(item));
+        } else if inside.is_some() && !is_positioned {
+            if !unit.style(laid).is_floating() {
+                return Some(group);
+            }
+            self.context.groups[group as usize].floats.push(new);
+        }
+        self.context.groups.extend(inside.map(|_| Group::default()));
+        inside
+    }
+}
+
+impl Found {
+    /// Notes those that a box holds, or the window by the root, each from a corner of its own and with whether it stands still.
+    pub fn hold(
+        &mut self,
+        laid: Laid<'_>,
+        shown: ShownId,
+        all: &[Away],
+        origin: impl Fn(&Away) -> (Point, bool),
+        (clip, within): (Option<u32>, Within),
+    ) {
+        for away in all {
+            let shown = away.way.steps().fold(shown, |shown, step| {
+                let next = laid.boxes.shown(shown).kids[step as usize];
+                next.expect("a box says what it shows")
+            });
+            let (corner, is_still) = origin(away);
+            // Such a one is in the space of the window, whose corner is that of its port.
+            let within = match is_still {
+                true => Within {
+                    port: [Point::default(), within.port[1]],
+                    block: [Point::default(), within.block[1]],
+                },
+                false => within,
+            };
+            let placed = Placed {
+                fragment: away.fragment,
+                at: moved(corner, away.at),
+                clip,
+                within,
+                is_still,
+            };
+            self.away.insert(shown, placed);
+        }
+    }
+
+    /// The decoration of the texts in a box: one of its own, or that around it.
+    fn decorate(&mut self, laid: Laid<'_>, around: Option<u32>, shown: ShownId) -> Option<u32> {
+        let style = &laid.boxes.shown(shown).style;
+        if !style.as_deref().is_some_and(is_decorated) {
+            return around;
+        }
+        self.decorations.push(Decoration {
+            parent: around,
+            shown,
+        });
+        Some(self.decorations.len() as u32 - 1)
+    }
+
+    fn decorate_items(
+        &mut self,
+        laid: Laid<'_>,
+        inline: &Inline,
+        kids: &[Option<ShownId>],
+        around: Option<u32>,
+    ) -> Vec<Option<u32>> {
+        let mut open = vec![around];
+        let all = inline.items.iter().zip(kids).map(|(item, kid)| {
+            let around = *open.last().expect("the lines' own stays");
+            match (item, kid) {
+                (Item::Open(..), Some(kid)) => open.push(self.decorate(laid, around, *kid)),
+                (Item::Close, _) => {
+                    open.pop();
+                }
+                _ => {}
+            }
+            around
+        });
+        let all: Vec<Option<u32>> = all.collect();
+        match all.iter().all(|of| *of == around) {
+            true => Vec::new(),
+            false => all,
+        }
+    }
+}
+
+/// Who a page's boxes are shown to, in the order in which they are painted.
+pub trait Eye {
+    /// A stacking context begins, in the space of its own transform. The unit as it is to be gone through, or none where nothing of it is
+    /// seen.
+    fn enter(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) -> Option<Unit>;
+
+    /// A box, before the lines in it. What it shows itself may have a clip of its own, which joins those that were found.
+    fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
+
+    /// The collapsed borders of a table, behind its cells.
+    fn rules(&mut self, _laid: Laid<'_>, _unit: Unit) {}
+
+    /// A piece of a line that is no box of its own.
+    fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
+}
+
+#[derive(Clone, Copy)]
+pub struct PieceOf<'a> {
+    pub own: &'a Lines,
+    /// All lines of the box, and the one that it is in.
+    pub lines: &'a [Line],
+    pub line: usize,
+    pub piece: &'a Piece,
+}
+
+/// What is next, one box or one piece of a line at a time.
+enum Task {
+    Walk(Box<Walk>),
+    /// The blocks of a group from the one to before the other.
+    Blocks(Rc<Context>, u32, Range<usize>),
+    Floats(Rc<Context>, u32, usize),
+    /// Of a group the box with lines, the line and the piece.
+    Lines(Rc<Context>, u32, [usize; 3]),
+    Positioned(Rc<Context>, Range<usize>),
+}
+
+/// Goes through a page's boxes in the order in which they are painted, and rests between any two.
+pub struct Order {
+    pub found: Found,
+    /// The next one last.
+    tasks: Vec<Task>,
+}
+
+/// The box of the root element.
+pub fn root(laid: Laid<'_>) -> Option<Unit> {
+    let (of, shown) = (laid.boxes.root?, laid.boxes.first_shown);
+    let document = laid.mem.get(laid.boxes.shown(shown).of).owner();
+    let root = laid.layouter.get(laid.run.fragment());
+    Some(Unit {
+        of,
+        fragment: laid.run.fragment(),
+        shown,
+        at: laid.run.corner(laid.contents, root),
+        clip: None,
+        decoration: None,
+        space: Space::default(),
+        within: laid.outside(document),
+    })
+}
+
+impl Order {
+    pub fn new(laid: Laid<'_>) -> Order {
+        let mut found = Found::default();
+        let mut tasks = Vec::new();
+        if let Some(root) = root(laid) {
+            if laid.run.away.iter().any(|away| away.is_fixed) {
+                let (parent, map) = (
+                    None,
+                    Flat::shift(root.within.port[0].map(LayoutUnit::pixels)),
+                );
+                found.transforms.push(Transform { parent, map });
+                found.still = Some(0);
+            }
+            let origin = |away: &Away| (Point::default(), away.is_fixed);
+            let around = (None, root.within);
+            found.hold(laid, root.shown, &laid.run.away, origin, around);
+            tasks.push(Task::Walk(Box::new(Walk::new(root))));
+        }
+        Order { found, tasks }
+    }
+
+    /// Goes on by one step. Whether there is another.
+    pub fn step(&mut self, laid: Laid<'_>, eye: &mut impl Eye, work: &mut Work) -> bool {
+        if let Some(task) = self.tasks.pop() {
+            work.charge(1);
+            self.go(laid, task, eye, work);
+        }
+        !self.tasks.is_empty()
+    }
+
+    fn go(&mut self, laid: Laid<'_>, task: Task, eye: &mut impl Eye, work: &mut Work) {
+        match task {
+            Task::Walk(mut walk) => match walk.step(laid, &mut self.found) {
+                None => self.tasks.push(Task::Walk(walk)),
+                Some(context) => self.begin(context.into()),
+            },
+            Task::Blocks(context, group, mut range) => {
+                let Some(block) = range.next() else {
+                    return;
+                };
+                let unit = context.groups[group as usize].blocks[block];
+                self.tasks.push(Task::Blocks(context, group, range));
+                match unit {
+                    Block::Own(unit) => eye.block(laid, &mut self.found, unit),
+                    Block::Rules(unit) => eye.rules(laid, unit),
+                }
+            }
+            Task::Floats(context, group, float) => {
+                let floats = &context.groups[group as usize].floats;
+                if let Some(of) = floats.get(float).copied() {
+                    self.tasks
+                        .push(Task::Floats(context.clone(), group, float + 1));
+                    self.group(context, of);
+                }
+            }
+            Task::Positioned(context, mut range) => {
+                let Some(next) = range.next() else {
+                    return;
+                };
+                let (_, of) = context.positioned[next];
+                self.tasks.push(Task::Positioned(context.clone(), range));
+                match of {
+                    Positioned::Group(group) => self.group(context, group),
+                    Positioned::Context(unit) => {
+                        let Some(unit) = self.enter(laid, unit, eye) else {
+                            return;
+                        };
+                        self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
+                    }
+                }
+            }
+            Task::Lines(context, group, [lines, line, piece]) => {
+                let own = match context.groups[group as usize].contents.get(lines) {
+                    None => return,
+                    Some(Contents::Lines(own)) => own,
+                    Some(Contents::Item(item)) => {
+                        let item = *item;
+                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
+                        self.tasks.push(next);
+                        return self.group(context, item);
+                    }
+                };
+                let Parts::Lines(all) = &own.unit.fragment(laid).parts else {
+                    unreachable!("a box with a text has lines");
+                };
+                let next = match all.get(line) {
+                    None => [lines + 1, 0, 0],
+                    Some(of) if piece >= of.pieces.len() => [lines, line + 1, 0],
+                    Some(_) => [lines, line, piece + 1],
+                };
+                self.tasks.push(Task::Lines(context.clone(), group, next));
+                let Some(of) = all.get(line).and_then(|line| line.pieces.get(piece)) else {
+                    return;
+                };
+                if let Shows::Box(_) | Shows::Away = of.shows {
+                    let atomic = own.atomics.iter().find(|(item, _)| *item == of.item);
+                    match atomic.expect("a box in a line was walked over").1 {
+                        Atomic::Group(group) => self.group(context, group),
+                        Atomic::Elsewhere => {}
+                    }
+                    return;
+                }
+                let of = PieceOf {
+                    own,
+                    lines: all,
+                    line,
+                    piece: of,
+                };
+                eye.piece(laid, &self.found, of, work);
+            }
+        }
+    }
+
+    /// Appendix E.2: the context's own box, what is below it, its blocks, floats and lines, and what is above.
+    fn begin(&mut self, context: Rc<Context>) {
+        let below = context.positioned.partition_point(|(level, _)| *level < 0);
+        let (blocks, all) = (context.groups[0].blocks.len(), context.positioned.len());
+        self.tasks.extend([
+            Task::Positioned(context.clone(), below..all),
+            Task::Lines(context.clone(), 0, [0; 3]),
+            Task::Floats(context.clone(), 0, 0),
+            Task::Blocks(context.clone(), 0, 1..blocks),
+            Task::Positioned(context.clone(), 0..below),
+            Task::Blocks(context, 0, 0..1),
+        ]);
+    }
+
+    fn group(&mut self, context: Rc<Context>, group: u32) {
+        let blocks = context.groups[group as usize].blocks.len();
+        self.tasks.extend([
+            Task::Lines(context.clone(), group, [0; 3]),
+            Task::Floats(context.clone(), group, 0),
+            Task::Blocks(context, group, 0..blocks),
+        ]);
+    }
+
+    /// css-transforms-2 §3: a context stands in the space of its own transform. There its box begins at a whole pixel, as
+    /// PaintPropertyTreeBuilder has it (CanPropagateSubpixelAccumulation), unless the transform only moves it.
+    fn enter(&mut self, laid: Laid<'_>, mut unit: Unit, eye: &mut impl Eye) -> Option<Unit> {
+        let shown = unit.shown(laid).style.as_deref();
+        let style = shown.expect("a box that makes a context has a style");
+        let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
+        let own = transform::of(style, size);
+        let mut space = unit.space;
+        if let Some(own) = own {
+            let own = own.flat();
+            if !own.is_shift() {
+                unit.at = unit.at.map(LayoutUnit::round);
+            }
+            let map = own.at(unit.at.map(LayoutUnit::pixels));
+            let parent = space.transform;
+            self.found.transforms.push(Transform { parent, map });
+            space.transform = Some(self.found.transforms.len() as u32 - 1);
+        }
+        eye.enter(laid, &self.found, Unit { space, ..unit })
+    }
+}

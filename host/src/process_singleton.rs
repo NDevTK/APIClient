@@ -14,9 +14,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use apiclient_net_stack::base::json::json_reader::{ABSOLUTE_MAX_DEPTH, JSON_PARSE_RFC, read_dict};
+use apiclient_net_stack::base::values::Value;
+use apiclient_net_stack::json_object;
 use apiclient_sandbox::local_socket::{Listener, Stream, connect};
 use apiclient_sandbox::pump::Waker;
-use serde_json::{Value, json};
 
 /// How long a second start waits for the holder's answer, and for a holder that has just taken the lock to name its
 /// socket: process_singleton_posix.cc's kTimeoutInSeconds.
@@ -29,7 +31,6 @@ const FINISHING: &str = "finishing";
 const MESSAGE_MAX: u64 = 2 << 20;
 
 const OPENED: &str = "opened";
-const WAIT: &str = "wait";
 const REFUSED: &str = "refused ";
 
 /// What a start asks for, which the holder does in its place.
@@ -43,18 +44,18 @@ pub struct Start {
 
 impl Start {
     fn message(&self) -> String {
-        format!("{}\n", json!({"window": self.window, "seed": self.seed}))
+        json_object!("window": self.window, "seed": self.seed.as_deref()) + "\n"
     }
 
     /// A message as `message` writes it, or None.
     fn parse(line: &str) -> Option<Start> {
-        let v: Value = serde_json::from_str(line).ok()?;
-        let seed = match v.get("seed")? {
-            Value::Null => None,
-            s => Some(s.as_str()?.to_owned()),
+        let v = read_dict(line.as_bytes(), JSON_PARSE_RFC, ABSOLUTE_MAX_DEPTH)?;
+        let seed = match v.find("seed")? {
+            Value::None => None,
+            s => Some(s.get_if_string()?.to_owned()),
         };
         Some(Start {
-            window: v.get("window")?.as_bool()?,
+            window: v.find_bool("window")?,
             seed,
         })
     }
@@ -126,8 +127,7 @@ enum Answer {
     Silent,
 }
 
-/// `start` handed to the holder at `s`, and its answer. A holder that says to wait has the start and does it once
-/// its person decided what they are asked.
+/// `start` handed to the holder at `s`, and its answer.
 fn hand(mut s: Stream, start: &Start) -> Answer {
     let (tx, rx) = channel();
     let message = start.message();
@@ -143,11 +143,7 @@ fn hand(mut s: Stream, start: &Start) -> Answer {
             }
         }
     });
-    let mut said = rx.recv_timeout(ANSWER_TIMEOUT);
-    while said.as_deref() == Ok(WAIT) {
-        said = rx.recv().map_err(|_| RecvTimeoutError::Disconnected);
-    }
-    match said {
+    match rx.recv_timeout(ANSWER_TIMEOUT) {
         Ok(l) if l == OPENED => Answer::Opened,
         Ok(l) => Answer::Refused(l.strip_prefix(REFUSED).unwrap_or(&l).to_owned()),
         Err(RecvTimeoutError::Disconnected) => Answer::Ended,
@@ -166,11 +162,6 @@ impl SecondStart {
     // A start whose process ended meanwhile reads no answer.
     fn say(&mut self, line: &str) {
         let _ = self.stream.write_all(format!("{line}\n").as_bytes());
-    }
-
-    /// It waits on something the person was asked, for as long as they take.
-    pub fn wait(&mut self) {
-        self.say(WAIT);
     }
 
     pub fn opened(mut self) {
@@ -251,7 +242,8 @@ impl ProcessSingleton {
         if connect(&l.address).is_ok() {
             l.thread.join().expect("the singleton's thread panicked");
         }
-        while self.next().is_some() {}
+        // With its receiver every start goes that was handed over and not taken, and one whose thread still reads it goes as it is sent.
+        self.starts = channel().1;
     }
 }
 
@@ -322,33 +314,6 @@ fn try_lock(f: &File) -> bool {
     }
 }
 
-/// The lock on a store that a finishing host still writes after it let go of the user data directory. Held until it
-/// is dropped, or its process ends.
-pub struct StoreLock(#[allow(dead_code, reason = "held, never read")] File);
-
-impl StoreLock {
-    /// The lock at `path`, held by this process now, or once its holder let go of it: then a thread that waits
-    /// hands it on and wakes `waker`.
-    pub fn take(path: &Path, waker: Waker) -> Result<StoreLock, Receiver<StoreLock>> {
-        let f = open_lock(path);
-        if try_lock(&f) {
-            return Ok(StoreLock(f));
-        }
-        let (tx, rx) = channel();
-        std::thread::Builder::new()
-            .name("store lock".to_owned())
-            .spawn(move || {
-                f.lock()
-                    .unwrap_or_else(|e| panic!("the store's lock cannot be waited for: {e}"));
-                if tx.send(StoreLock(f)).is_ok() {
-                    waker.wake();
-                }
-            })
-            .expect("the OS refused the lock's thread");
-        Err(rx)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,8 +370,7 @@ mod tests {
         assert!(matches!(second.join().expect("the start"), Asked::Handed));
         let dir = d.0.clone();
         let second = std::thread::spawn(move || ask(&dir, &start("b")));
-        let mut s = next(&p);
-        s.wait();
+        let s = next(&p);
         s.refused("no window\nhere");
         let Asked::Refused(why) = second.join().expect("the start") else {
             panic!("a refused start states why")
@@ -433,28 +397,26 @@ mod tests {
     }
 
     #[test]
+    fn a_start_that_is_read_as_the_host_finishes_is_let_go_of() {
+        let d = Dir::new("late");
+        let mut p = held(ask(&d.0, &start("a")));
+        let address = p.listening.as_ref().expect("it listens").address.clone();
+        let late = connect(&address).expect("it listens");
+        // Connections are accepted in their order, so the one before this answer is with its thread.
+        let dir = d.0.clone();
+        let second = std::thread::spawn(move || ask(&dir, &start("b")));
+        next(&p).opened();
+        assert!(matches!(second.join().expect("the start"), Asked::Handed));
+        p.finishing();
+        assert!(matches!(hand(late, &start("c")), Answer::Ended));
+    }
+
+    #[test]
     fn a_dead_holders_directory_is_taken_over() {
         let d = Dir::new("dead");
         std::fs::create_dir_all(&d.0).expect("the directory");
         std::fs::write(d.0.join("SingletonLock"), "").expect("a lock nobody holds");
         std::fs::write(d.0.join("SingletonSocket"), "/nowhere/at/all\n1\n").expect("its socket");
         held(ask(&d.0, &start("a")));
-    }
-
-    #[test]
-    fn a_store_lock_is_waited_for() {
-        let d = Dir::new("store");
-        std::fs::create_dir_all(&d.0).expect("the directory");
-        let path = d.0.join("Park Documents Lock");
-        let pump = apiclient_sandbox::pump::Pump::new();
-        let Ok(first) = StoreLock::take(&path, pump.waker()) else {
-            panic!("a free lock is taken at once")
-        };
-        let Err(rx) = StoreLock::take(&path, pump.waker()) else {
-            panic!("a held lock is waited for")
-        };
-        assert!(rx.try_recv().is_err());
-        drop(first);
-        rx.recv().expect("the lock, once it is free");
     }
 }

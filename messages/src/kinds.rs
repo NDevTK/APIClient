@@ -1,0 +1,264 @@
+//! The messages, by who reads them. Every one names the document it is about, or a request that was made for one; none states an
+//! origin, which the host takes from its own record of the document.
+
+use crate::field::choice;
+use crate::fonts::{File, Font, Question};
+use crate::picture::{Area, Frame};
+use crate::requests::{
+    Cache, Credentials, Destination, End, Filter, FrameOf, Mode, Redirect, Request, Way,
+};
+use crate::visit::Input;
+use crate::{Bytes, Field, Piece, Str, Wrong};
+
+/// The number that the host gave a document of this renderer. A renderer names one that it was given, or it breaks the conversation.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Document(pub u32);
+
+impl Field for Document {
+    const MOST: usize = u32::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Document, Wrong> {
+        u32::read(from).map(Document)
+    }
+}
+
+choice! {
+    /// What the host says to a renderer, which ends where the stream does.
+    pub enum ToRenderer {
+        /// A document stands in this renderer from here on, and what it finds and its bytes follow. The renderer solves it for `work`
+        /// and then rests: a page may have paths without end, so how much of the machine it is worth is the host's to say.
+        Commit {
+            document: Document,
+            paths: Paths,
+            /// In the solver's units (renderer/base/src/work.rs).
+            work: u32,
+        } = 1,
+        /// The next bytes of the `visit::Opens` of a document, before any of its own, and whether they are the last.
+        Opens {
+            document: Document,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 8,
+        /// The next bytes of a document, and whether they are its last.
+        Body {
+            document: Document,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 2,
+        /// A document that rests goes on for as much work.
+        Solve {
+            document: Document,
+            work: u32,
+            /// How many milliseconds are gone since the page began: the clock of a visit goes no further.
+            at: u32,
+        } = 3,
+        /// The head of the answer to a request, which so many `AnswerHeader`s follow and then its body in `AnswerBytes`.
+        Answered {
+            request: Request,
+            /// The last of its "URL list".
+            address: Str<{ ToRenderer::ADDRESS }>,
+            /// Whether that has more than one.
+            redirected: bool,
+            filter: Filter,
+            status: u32,
+            /// As the server's bytes are, one unit for each.
+            status_text: Bytes<{ ToRenderer::HEADER_NAME }>,
+            headers: u32,
+        } = 4,
+        AnswerHeader {
+            request: Request,
+            name: Str<{ ToRenderer::HEADER_NAME }>,
+            value: Bytes<{ ToRenderer::HEADER_VALUE }>,
+        } = 5,
+        AnswerBytes {
+            request: Request,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+        } = 6,
+        /// Nothing more comes for the request. Where it failed or did not leave, an answer that began is none.
+        Ended {
+            request: Request,
+            end: End,
+            /// How many milliseconds it took from the first of its messages on.
+            took: u32,
+        } = 7,
+        /// The answer to the `AskFace` of this number: none where the machine has no such font.
+        Face {
+            ask: u32,
+            font: Option<Font>,
+        } = 9,
+        /// The next bytes of a font file that was asked for, and whether they are its last. One that is there no more has none.
+        FontBytes {
+            file: File,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 10,
+        /// The window shows this frame, and this part of the page is to be drawn from now on: what is seen, and what lies around it.
+        Shown {
+            document: Document,
+            /// 0 before the first.
+            frame: u32,
+            wants: Area,
+        } = 11,
+        /// The person does this to the document, which is a visit, now: so many milliseconds after the page began. One that rests goes on
+        /// with it once it has work again.
+        Input {
+            document: Document,
+            at: u32,
+            input: Input,
+        } = 12,
+        /// The document that this request of a frame asks for is of this renderer, and has this number once all of its answer came. It runs
+        /// in the page of the document that asked, with the paths of that, and is no page of its own: it rests and ends with that one.
+        FrameIs { request: Request, document: Document, } = 13,
+        /// The document that this request led to in another renderer is loaded, so many milliseconds behind the request's end.
+        FrameLoaded { request: Request, took: u32, } = 14,
+    }
+}
+
+impl ToRenderer {
+    pub const ADDRESS: usize = 32 * 1024;
+    pub const BODY: usize = 48 * 1024;
+    pub const HEADER_NAME: usize = 1024;
+    pub const HEADER_VALUE: usize = 48 * 1024;
+}
+
+choice! {
+    /// What a renderer says to the host.
+    pub enum ToHost {
+        /// The document came to what is not built: what else is said of it may lack what lies behind. Said once of each, and again
+        /// where the visit comes to it behind another path.
+        Gap {
+            document: Document,
+            what: Str<256>,
+            on: On,
+        } = 1,
+        /// On a path of the document a script threw this and nothing caught it, so what lies behind was not run there. Said once
+        /// of each, as a gap is, of which the text is cut to what fits.
+        Threw {
+            document: Document,
+            what: Str<256>,
+            on: On,
+        } = 2,
+        /// The document did its work, or has none left. What waits is what `Solve` would go on with.
+        Resting {
+            document: Document,
+            waits: Waits,
+            /// How far the visit is, in milliseconds since the page began, by its own clock: what it did before was said.
+            at: u32,
+            /// How many `Input`s of the document it had by then.
+            inputs: u32,
+        } = 3,
+        /// The renderer ends at a check of its own, which it states with its place.
+        Crashed {
+            what: Str<4096>,
+        } = 4,
+        /// A path of the document asks for something, and every path that asks the same has the answer. So many `AskHeader`s and so
+        /// many bytes in `AskBytes` follow, and nothing else before them.
+        Ask {
+            document: Document,
+            request: Request,
+            way: Way,
+            /// When the path asked, in milliseconds since the page began, by the page's own clock, which may be ahead of the
+            /// zone's: the request leaves no sooner.
+            at: u32,
+            method: Str<256>,
+            address: Str<{ ToRenderer::ADDRESS }>,
+            mode: Mode,
+            credentials: Credentials,
+            cache: Cache,
+            redirect: Redirect,
+            destination: Destination,
+            /// The document's earlier request that brought the style sheet which names this one. The zone has its address.
+            sheet: Option<Request>,
+            /// Fetch §2.2.5 "initiator" is "prefetch".
+            is_prefetch: bool,
+            /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer.
+            frame: Option<FrameOf>,
+            integrity: Str<{ 8 * 1024 }>,
+            headers: u32,
+            /// None for a request without a body.
+            bytes: Option<u32>,
+        } = 5,
+        AskHeader {
+            request: Request,
+            name: Str<{ ToRenderer::HEADER_NAME }>,
+            value: Bytes<{ ToRenderer::HEADER_VALUE }>,
+        } = 6,
+        AskBytes {
+            request: Request,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+        } = 7,
+        /// The renderer asks the machine's fonts something, by a number that is greater than those before it. The answer holds for all
+        /// its paths, whenever they ask the same.
+        AskFace {
+            ask: u32,
+            question: Question,
+        } = 9,
+        /// It asks for the bytes of a file that a `Face` named, once of each.
+        AskFont {
+            file: File,
+        } = 10,
+        /// The next bytes of a `records::Long` about the document, and whether they are its last. Nothing else comes between them.
+        Part {
+            document: Document,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 8,
+        /// The document has this picture now. It stands between any two others, those of a request or a `records::Long` too, since it is
+        /// drawn while they are said.
+        Drawn {
+            document: Document,
+            frame: Frame,
+        } = 11,
+        /// No frame of the visit shows any more what this request led to in another renderer.
+        FrameGone { document: Document, request: Request, } = 12,
+    }
+}
+
+choice! {
+    /// Which paths of a document a renderer runs. The person's page is in one renderer and the solver's work on it in another, so that
+    /// neither holds the other up, or ends with it.
+    pub enum Paths {
+        /// The visit alone: it says what the page did and what it shows, and nothing of what a solver learns.
+        Visit = 1,
+        /// All of them, that of the visit too, whose requests have the answers that the visit was given.
+        All = 2,
+    }
+}
+
+choice! {
+    /// Where a page came to something. What a visit comes to is a defect of the browser or the page's own; on another path it may be
+    /// that no visit goes there.
+    pub enum On {
+        /// The path that is the visit.
+        Visit = 1,
+        /// The same, behind another path of which it was said.
+        VisitToo = 2,
+        /// A path that other answers or other texts lead to.
+        Other = 3,
+        /// No path: it is so of the page.
+        Page = 4,
+    }
+}
+
+choice! {
+    /// What of a document waits, the first of these that there is.
+    pub enum Waits {
+        /// Paths that no run has taken yet.
+        Paths = 1,
+        /// Searches for texts that lead where a path has been already, the next of them given so many texts so far.
+        Searches { tried: u32, } = 2,
+        Nothing = 3,
+        /// The answers to requests that were asked, and no other path.
+        Answers = 4,
+        /// Paths that do one more thing to the page from outside, the next of them behind so many.
+        Acts { behind: u32, } = 5,
+        /// The moment at which the visit does something by itself, in milliseconds since the page began.
+        Time { at: u32, } = 6,
+        /// More memory than there is for its paths: none goes on.
+        Memory = 7,
+    }
+}

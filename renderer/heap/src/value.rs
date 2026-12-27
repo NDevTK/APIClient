@@ -1,5 +1,5 @@
 //! ECMAScript §6.1 ECMAScript Language Types in 64 bits: a double, an int32, a handle of one of six kinds, the number of a
-//! name in the store, or one of the few values that are only themselves. Which record a handle's kind stands for is the
+//! name or a symbol in the store, or one of the few values that are only themselves. Which record a handle's kind stands for is the
 //! JavaScript engine's to say; the heap has to know only that it is a handle, to trace it.
 //!
 //! The top 16 bits tell them apart: 0 a value that is only itself, 1 to 6 a handle, 7 a name, 0xFFFF an int32, and from 8
@@ -108,9 +108,16 @@ impl Value {
         }
     }
 
+    /// The name's number, if the value is a text of the store. A number of the upper half is a symbol's.
     #[inline(always)]
     pub fn as_name(self) -> Option<u32> {
-        (self.tag() == NAME).then_some(self.0 as u32)
+        (self.0 >> 31 == NAME << 17).then_some(self.0 as u32)
+    }
+
+    /// The number of a symbol of the store, its highest bit set.
+    #[inline(always)]
+    pub fn as_symbol(self) -> Option<u32> {
+        (self.0 >> 31 == NAME << 17 | 1).then_some(self.0 as u32)
     }
 
     #[inline(always)]
@@ -151,7 +158,7 @@ impl std::fmt::Debug for Value {
         if let Some(v) = self.as_number() {
             return write!(f, "{v}");
         }
-        match (self.place(), self.as_name()) {
+        match (self.place(), self.as_name().or(self.as_symbol())) {
             (Some(place), _) => write!(f, "record {place} under tag {}", self.tag()),
             (_, Some(id)) => write!(f, "name {id}"),
             _ => write!(f, "value {}", self.0),

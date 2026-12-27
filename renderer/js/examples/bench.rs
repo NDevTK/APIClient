@@ -1,4 +1,4 @@
-//! Runs each script given and writes the processor time it took: this engine's half of js/bench/compare.mjs.
+//! Runs each script given and writes the processor time it took, such as those of js/bench.
 
 use renderer_compile::compiler;
 use renderer_heap::World;
@@ -18,7 +18,7 @@ fn main() {
     for file in std::env::args().skip(1) {
         let source = std::fs::read_to_string(&file).expect("a script");
         let store = Store::new();
-        let mut world = World::new(&heap());
+        let mut world = World::new(&heap(1 << 32));
         let mut interpreter = Interpreter::new(&store);
         let before = processor();
         let code = compiler::compile(&store, &source).expect("a script that is read");

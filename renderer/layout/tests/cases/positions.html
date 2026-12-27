@@ -1,0 +1,234 @@
+<!doctype html>
+<meta charset=utf-8>
+<style>
+body { margin: 8px; font: 10px/1 Ahem; }
+.p { position: relative; width: 300px; margin-bottom: 5px; }
+.a { position: absolute; }
+</style>
+<body>
+<div class=p style="height:50px"><div class=a style="left:5px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="left:5px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="right:5px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="right:5px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="left:5px;right:7px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="left:5px;right:7px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="left:5px;right:7px;width:40px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="left:5px;right:7px;width:40px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="top:3px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="top:3px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="bottom:3px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="bottom:3px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="top:3px;bottom:4px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="top:3px;bottom:4px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="top:3px;bottom:4px;height:20px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="top:3px;bottom:4px;height:20px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="left:10%;top:20%">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="left:10%;top:20%">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="right:10%;bottom:20%">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="right:10%;bottom:20%">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="inset:0">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="inset:0">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="inset:2px 4px 6px 8px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="inset:2px 4px 6px 8px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="top:-20px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="top:-20px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="bottom:-20px;left:-30px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="bottom:-20px;left:-30px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="left:50%;width:50%">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="left:50%;width:50%">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="width:100%">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="width:100%">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="height:100%">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="height:100%">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="height:50%;width:50%;bottom:0;right:0">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="height:50%;width:50%;bottom:0;right:0">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="left:5px;right:400px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="left:5px;right:400px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="top:80px;bottom:80px">xx</div></div>
+<div class=p style="padding:7px;border:3px solid;height:50px"><div class=a style="top:80px;bottom:80px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto;inset:0;width:50px;height:20px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto;left:0;right:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto;left:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto;inset:0">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto;inset:0;width:500px;height:90px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto;left:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto;right:4px;bottom:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:0 auto;inset:0;width:50px;height:20px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:0 auto;left:0;right:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:0 auto;left:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:0 auto;inset:0">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:0 auto;inset:0;width:500px;height:90px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:0 auto;left:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:0 auto;right:4px;bottom:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-left:auto;inset:0;width:50px;height:20px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-left:auto;left:0;right:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-left:auto;left:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-left:auto;inset:0">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-left:auto;inset:0;width:500px;height:90px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-left:auto;left:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-left:auto;right:4px;bottom:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-right:auto;inset:0;width:50px;height:20px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-right:auto;left:0;right:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-right:auto;left:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-right:auto;inset:0">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-right:auto;inset:0;width:500px;height:90px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-right:auto;left:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-right:auto;right:4px;bottom:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:3px;inset:0;width:50px;height:20px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:3px;left:0;right:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:3px;left:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:3px;inset:0">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:3px;inset:0;width:500px;height:90px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:3px;left:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:3px;right:4px;bottom:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto 5px;inset:0;width:50px;height:20px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto 5px;left:0;right:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto 5px;left:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto 5px;inset:0">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto 5px;inset:0;width:500px;height:90px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto 5px;left:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:auto 5px;right:4px;bottom:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:5%;inset:0;width:50px;height:20px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:5%;left:0;right:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:5%;left:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:5%;inset:0">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:5%;inset:0;width:500px;height:90px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:5%;left:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin:5%;right:4px;bottom:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-top:auto;inset:0;width:50px;height:20px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-top:auto;left:0;right:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-top:auto;left:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-top:auto;inset:0">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-top:auto;inset:0;width:500px;height:90px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-top:auto;left:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-top:auto;right:4px;bottom:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-bottom:auto;inset:0;width:50px;height:20px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-bottom:auto;left:0;right:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-bottom:auto;left:0;width:50px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-bottom:auto;inset:0">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-bottom:auto;inset:0;width:500px;height:90px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-bottom:auto;left:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="margin-bottom:auto;right:4px;bottom:4px">xx</div></div>
+<div class=p style="height:50px"><div class=a style="min-width:80px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="max-width:20px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="width:min-content">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="width:max-content">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="width:fit-content">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="min-width:50%">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="max-width:30%">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="box-sizing:border-box;padding:5px;width:50px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="padding:5px;border:2px solid">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="left:0;right:0;max-width:60px;margin:auto">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="top:0;bottom:0;max-height:15px;margin:auto">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="top:0;bottom:0;min-height:70px">xx xxx x</div></div>
+<div class=p style="height:50px"><div class=a style="height:10px;min-height:20px">xx xxx x</div></div>
+<div class=p style="">xx<div class=a style="">xx</div></div>
+<div class=p style="">xx<span class=a style="">xx</span></div>
+<div class=p style="">xx <span class=a style="">xx</span> xxx</div>
+<div class=p style=""><span class=a style="">xx</span> xxx</div>
+<div class=p style="">xxx xxx<br>x<span class=a style="">x</span>x</div>
+<div class=p style="">xxx xxx<br>x<div class=a style="">x</div>x</div>
+<div class=p style=""><div style="margin:7px">x</div><div class=a style="">xx</div></div>
+<div class=p style=""><div style="margin:7px">x</div><div class=a style="margin:4px">xx</div></div>
+<div class=p style=""><div class=a style="margin:4px">xx</div><div style="margin:7px">x</div></div>
+<div class=p style="padding:5px"><div class=a style="">xx</div><div>x</div><div class=a style="">xx</div><div>x</div><div class=a style="right:0">xx</div></div>
+<div class=p style=""><div style="margin:7px 0"></div><div class=a style="">xx</div>x</div>
+<div class=p style="text-align:center"><span class=a style="">x</span></div>
+<div class=p style="text-align:center"><div class=a style="">x</div></div>
+<div class=p style="text-align:center">xx<span class=a style="">x</span></div>
+<div class=p style="text-align:center">xx<div class=a style="">x</div></div>
+<div class=p style="text-align:center"><span class=a style="">x</span>xx</div>
+<div class=p style="text-align:right"><span class=a style="">x</span></div>
+<div class=p style="text-align:right"><div class=a style="">x</div></div>
+<div class=p style="text-align:right">xx<span class=a style="">x</span></div>
+<div class=p style="text-align:right">xx<div class=a style="">x</div></div>
+<div class=p style="text-align:right"><span class=a style="">x</span>xx</div>
+<div class=p style="text-align:left"><span class=a style="">x</span></div>
+<div class=p style="text-align:left"><div class=a style="">x</div></div>
+<div class=p style="text-align:left">xx<span class=a style="">x</span></div>
+<div class=p style="text-align:left">xx<div class=a style="">x</div></div>
+<div class=p style="text-align:left"><span class=a style="">x</span>xx</div>
+<div class=p style="direction:rtl"><div class=a style="">xx</div></div>
+<div class=p style="direction:rtl"><span class=a style="">x</span></div>
+<div class=p style="direction:rtl"><div class=a style="left:5px;right:5px;width:50px">xx</div></div>
+<div class=p style="direction:rtl">xx<span class=a style="">x</span></div>
+<div class=p style="direction:rtl"><div class=a style="margin:auto;left:0;right:0;width:400px">xx</div></div>
+<div class=p style="direction:rtl"><div class=a style="width:400px">xx</div></div>
+<div class=p style="direction:rtl"><div class=a style="left:4px">xx</div></div>
+<div class=p style=""><div style="width:80px;direction:rtl"><div class=a style="">xx</div></div></div>
+<div class=p style=""><div style="width:80px;padding:4px;text-align:center"><span class=a style="">x</span><div class=a style="">x</div></div></div>
+<div class=p style=""><div style="width:80px;height:30px;overflow:hidden"><div class=a style="">x x x x x x x x x x</div><div class=a style="width:30px;height:60px">xx</div></div></div>
+<div class=p style=""><div style="margin-left:250px;width:30px"><div class=a style="">xx xxx xxx xxx xxx xxx xxx xxx x</div></div></div>
+<div class=p style="height:50px"><div style="padding:9px"><div style="padding:9px"><div class=a style="right:0;bottom:0">xx</div><div class=a style="">xx</div></div></div></div>
+<div class=p style="height:50px"><div style="padding:9px;position:relative;left:3px"><div style="padding:9px"><div class=a style="right:0;bottom:0">xx</div><div class=a style="">xx</div></div></div></div>
+<div class=p style="height:50px"><div style="padding:9px;position:sticky"><div style="padding:9px"><div class=a style="right:0;bottom:0">xx</div><div class=a style="">xx</div></div></div></div>
+<div class=p style="height:50px"><div class=a style="left:20px;top:5px;padding:5px">x<div class=a style="left:0;top:0">xx</div><div class=a style="">xx</div><div class=a style="right:0;bottom:-10px;width:300px">xx</div></div></div>
+<div class=p style="height:50px"><div class=a style="inset:3px;padding:5px"><div style="height:50%">x</div><div class=a style="inset:1px;height:50%">xx</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;transform:translate(0)">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;filter:blur(0)">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;will-change:transform">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;contain:layout">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;contain:paint">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;contain:size;height:10px">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;perspective:10px">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;container-type:inline-size">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;backdrop-filter:blur(0)">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;opacity:.5">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;will-change:opacity">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;clip-path:inset(0)">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;isolation:isolate">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;translate:0">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;rotate:0deg">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px"><div style="margin:6px;contain:strict;height:9px">x<div class=a style="right:0;bottom:0">xx</div><div style="position:fixed;left:1px;top:1px">f</div></div></div>
+<div class=p style="height:50px;overflow:hidden"><div class=a style="right:0;top:0">xx</div><div style="height:90px">x</div><div class=a style="bottom:0">xx</div></div>
+<div class=p style="height:50px;overflow:scroll"><div class=a style="right:0;top:0">xx</div><div style="height:90px">x</div><div class=a style="bottom:0">xx</div><div class=a style="inset:0">xx</div></div>
+<div class=p style="height:50px;overflow:auto"><div class=a style="top:70px;left:310px">xx</div></div>
+<div class=p style="height:50px;overflow:auto"><div class=a style="top:20px;left:10px;height:200px;width:10px">xx</div></div>
+<div class=p style="height:50px;overflow:auto"><div class=a style="top:-20px;left:-10px">xx</div></div>
+<div class=p style="min-height:20px;height:auto"><div class=a style="height:100%;width:10px">xx</div>xx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx x</div>
+<div class=p style="height:auto"><div class=a style="top:50%">xx</div>x<br>x<br>x</div>
+<div class=p style="">xxx <span style="position:relative;">xx<i class=a style="left:0;top:0">a</i><i class=a style="right:0;bottom:0">a</i><i class=a style="left:50%;width:50%">a</i><i class=a style="">a</i>x</span> xx</div>
+<div class=p style="width:80px">xxx <span style="position:relative;">xx xx xx xxx<i class=a style="left:0;top:0">a</i><i class=a style="right:0;bottom:0">a</i><i class=a style="inset:0">a</i> xx</span> xx</div>
+<div class=p style="">xxx <span style="position:relative;padding:2px 5px;border:1px solid">xx<i class=a style="left:0;top:0">a</i><i class=a style="right:0;bottom:0">a</i><i class=a style="left:50%;width:50%">a</i><i class=a style="">a</i>x</span> xx</div>
+<div class=p style="width:80px">xxx <span style="position:relative;padding:2px 5px;border:1px solid">xx xx xx xxx<i class=a style="left:0;top:0">a</i><i class=a style="right:0;bottom:0">a</i><i class=a style="inset:0">a</i> xx</span> xx</div>
+<div class=p style="">xxx <span style="position:relative;margin:0 6px">xx<i class=a style="left:0;top:0">a</i><i class=a style="right:0;bottom:0">a</i><i class=a style="left:50%;width:50%">a</i><i class=a style="">a</i>x</span> xx</div>
+<div class=p style="width:80px">xxx <span style="position:relative;margin:0 6px">xx xx xx xxx<i class=a style="left:0;top:0">a</i><i class=a style="right:0;bottom:0">a</i><i class=a style="inset:0">a</i> xx</span> xx</div>
+<div class=p style="">x<span style="position:relative">y<span>z<div class=a style="left:0">a</div></span></span></div>
+<div class=p style="">x<span>y<span style="position:relative">z<div class=a style="left:100%;top:100%">a</div></span></span></div>
+<div class=p style="height:50px;display:flex;"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;justify-content:center;align-items:center"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;justify-content:flex-end;align-items:flex-end"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;flex-direction:column;align-items:center"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;flex-direction:column;justify-content:center"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;justify-content:space-between"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;justify-content:space-around"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;flex-direction:row-reverse"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;flex-direction:column-reverse"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;padding:4px;align-items:center"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;direction:rtl"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;flex-wrap:wrap-reverse"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;align-items:stretch"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;align-items:baseline"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px;display:flex;justify-content:center;align-items:center;direction:rtl"><div class=a style="">xx</div><div>x</div><div class=a style="left:3px">xx</div><div class=a style="align-self:flex-end">xxxx</div><div class=a style="margin:auto;inset:0;width:10px;height:10px">xx</div><div class=a style="margin:3px">xx</div></div>
+<div class=p style="height:50px"><canvas width=40 height=20 class=a style=""></canvas></div>
+<div class=p style="height:50px"><canvas width=40 height=20 class=a style="left:0;right:0"></canvas></div>
+<div class=p style="height:50px"><canvas width=40 height=20 class=a style="inset:0"></canvas></div>
+<div class=p style="height:50px"><canvas width=40 height=20 class=a style="inset:0;margin:auto"></canvas></div>
+<div class=p style="height:50px"><canvas width=40 height=20 class=a style="width:50%"></canvas></div>
+<div class=p style="height:50px"><canvas width=40 height=20 class=a style="height:50%"></canvas></div>
+<div class=p style="height:50px"><canvas width=40 height=20 class=a style="left:0;right:0;width:auto;height:20px"></canvas></div>
+<div class=p style="height:50px"><canvas width=40 height=20 class=a style="inset:0;width:100%;height:100%"></canvas></div>
+<div class=p style="height:50px"><canvas width=40 height=20 class=a style="right:0;bottom:0;max-width:20px"></canvas></div>
+<div class=p style="height:50px"><div class=a style="width:30px;aspect-ratio:2">x</div></div>
+<div class=p style="height:50px"><div class=a style="height:30px;aspect-ratio:2">x</div></div>
+<div class=p style="height:50px"><div class=a style="inset:0 auto;aspect-ratio:2">x</div></div>
+<div class=p style="height:50px"><div class=a style="inset:auto 0;aspect-ratio:2">x</div></div>
+<div class=p style="height:50px"><div class=a style="inset:0;aspect-ratio:2">x</div></div>
+<div class=a style="left:0;top:0">xx</div>
+<div class=a style="right:0;bottom:0">xx</div>
+<div class=a style="">xx</div>
+<div style="position:fixed;right:0;bottom:0">f</div>
+<div style="position:fixed">f</div>
+<div style="position:fixed;inset:10px 20px">f<div style="position:absolute;right:0">g</div><div style="position:fixed;left:0">h</div></div>
+<div style="position:absolute;left:100px;top:50px"><div style="position:fixed;left:7px">f</div><div style="position:fixed">f</div></div>
+<div style="position:absolute;width:100%;height:100%"></div>

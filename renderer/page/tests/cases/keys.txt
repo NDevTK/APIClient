@@ -1,0 +1,140 @@
+# Google Chrome for Testing 159.0.8154.112
+keydown body KeyboardEvent "x" KeyX 88 0 88 0 false false false 0 true true true true body 
+keypress body KeyboardEvent "x" KeyX 120 120 120 0 false false false 0 true true true true body 
+keyup body KeyboardEvent "x" KeyX 88 0 88 0 false false false 0 true true true true body 
+keydown body KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true body 
+focus field FocusEvent false false true true field "" 0 0
+keyup field KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true field "" 0 0
+keydown field KeyboardEvent "a" KeyA 65 0 65 0 false false false 0 true true true true field "" 0 0
+keypress field KeyboardEvent "a" KeyA 97 97 97 0 false false false 0 true true true true field "" 0 0
+beforeinput field InputEvent insertText "a" false true true true true field "" 0 0
+input field InputEvent insertText "a" false true false true true field "a" 1 1
+keyup field KeyboardEvent "a" KeyA 65 0 65 0 false false false 0 true true true true field "a" 1 1
+keydown field KeyboardEvent "b" KeyB 66 0 66 0 false false false 0 true true true true field "a" 1 1
+keypress field KeyboardEvent "b" KeyB 98 98 98 0 false false false 0 true true true true field "a" 1 1
+beforeinput field InputEvent insertText "b" false true true true true field "a" 1 1
+input field InputEvent insertText "b" false true false true true field "ab" 2 2
+keyup field KeyboardEvent "b" KeyB 66 0 66 0 false false false 0 true true true true field "ab" 2 2
+keydown field KeyboardEvent "ArrowLeft" ArrowLeft 37 0 37 0 false false false 0 true true true true field "ab" 2 2
+keyup field KeyboardEvent "ArrowLeft" ArrowLeft 37 0 37 0 false false false 0 true true true true field "ab" 1 1
+keydown field KeyboardEvent "c" KeyC 67 0 67 0 false false false 0 true true true true field "ab" 1 1
+keypress field KeyboardEvent "c" KeyC 99 99 99 0 false false false 0 true true true true field "ab" 1 1
+beforeinput field InputEvent insertText "c" false true true true true field "ab" 1 1
+input field InputEvent insertText "c" false true false true true field "acb" 2 2
+keyup field KeyboardEvent "c" KeyC 67 0 67 0 false false false 0 true true true true field "acb" 2 2
+keydown field KeyboardEvent "Backspace" Backspace 8 0 8 0 false false false 0 true true true true field "acb" 2 2
+beforeinput field InputEvent deleteContentBackward null false true true true true field "acb" 2 2
+input field InputEvent deleteContentBackward null false true false true true field "ab" 1 1
+keyup field KeyboardEvent "Backspace" Backspace 8 0 8 0 false false false 0 true true true true field "ab" 1 1
+keydown field KeyboardEvent "Delete" Delete 46 0 46 0 false false false 0 true true true true field "ab" 1 1
+beforeinput field InputEvent deleteContentForward null false true true true true field "ab" 1 1
+input field InputEvent deleteContentForward null false true false true true field "a" 1 1
+keyup field KeyboardEvent "Delete" Delete 46 0 46 0 false false false 0 true true true true field "a" 1 1
+keydown field KeyboardEvent "Enter" Enter 13 0 13 0 false false false 0 true true true true field "a" 1 1
+keypress field KeyboardEvent "Enter" Enter 13 13 13 0 false false false 0 true true true true field "a" 1 1
+beforeinput field InputEvent insertLineBreak null false true true true true field "a" 1 1
+change field Event true false false true field "a" 1 1
+click button PointerEvent 0 -1 false true 0 0 true true true true field "" undefined undefined
+submit form SubmitEvent true true true true field 
+by button
+keyup field KeyboardEvent "Enter" Enter 13 0 13 0 false false false 0 true true true true field "a" 1 1
+keydown field KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true field "a" 1 1
+blur field FocusEvent false false true true body "a" 1 1
+focus area FocusEvent false false true true area "" 0 0
+keyup area KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true area "" 0 0
+keydown area KeyboardEvent "a" KeyA 65 0 65 0 false false false 0 true true true true area "" 0 0
+keypress area KeyboardEvent "a" KeyA 97 97 97 0 false false false 0 true true true true area "" 0 0
+beforeinput area InputEvent insertText "a" false true true true true area "" 0 0
+input area InputEvent insertText "a" false true false true true area "a" 1 1
+keyup area KeyboardEvent "a" KeyA 65 0 65 0 false false false 0 true true true true area "a" 1 1
+keydown area KeyboardEvent "Enter" Enter 13 0 13 0 false false false 0 true true true true area "a" 1 1
+keypress area KeyboardEvent "Enter" Enter 13 13 13 0 false false false 0 true true true true area "a" 1 1
+beforeinput area InputEvent insertLineBreak null false true true true true area "a" 1 1
+input area InputEvent insertLineBreak null false true false true true area "a\n" 2 2
+keyup area KeyboardEvent "Enter" Enter 13 0 13 0 false false false 0 true true true true area "a\n" 2 2
+keydown area KeyboardEvent "b" KeyB 66 0 66 0 false false false 0 true true true true area "a\n" 2 2
+keypress area KeyboardEvent "b" KeyB 98 98 98 0 false false false 0 true true true true area "a\n" 2 2
+beforeinput area InputEvent insertText "b" false true true true true area "a\n" 2 2
+input area InputEvent insertText "b" false true false true true area "a\nb" 3 3
+keyup area KeyboardEvent "b" KeyB 66 0 66 0 false false false 0 true true true true area "a\nb" 3 3
+keydown area KeyboardEvent "Home" Home 36 0 36 0 false false false 0 true true true true area "a\nb" 3 3
+keyup area KeyboardEvent "Home" Home 36 0 36 0 false false false 0 true true true true area "a\nb" 2 2
+keydown area KeyboardEvent "c" KeyC 67 0 67 0 false false false 0 true true true true area "a\nb" 2 2
+keypress area KeyboardEvent "c" KeyC 99 99 99 0 false false false 0 true true true true area "a\nb" 2 2
+beforeinput area InputEvent insertText "c" false true true true true area "a\nb" 2 2
+input area InputEvent insertText "c" false true false true true area "a\ncb" 3 3
+keyup area KeyboardEvent "c" KeyC 67 0 67 0 false false false 0 true true true true area "a\ncb" 3 3
+keydown area KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true area "a\ncb" 3 3
+change area Event true false false true body "a\ncb" 3 3
+blur area FocusEvent false false true true body "a\ncb" 3 3
+focus button FocusEvent false false true true button "" undefined undefined
+keyup button KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true button "" undefined undefined
+keydown button KeyboardEvent "Enter" Enter 13 0 13 0 false false false 0 true true true true button "" undefined undefined
+keypress button KeyboardEvent "Enter" Enter 13 13 13 0 false false false 0 true true true true button "" undefined undefined
+click button PointerEvent 0 -1 false true 0 0 true true true true button "" undefined undefined
+submit form SubmitEvent true true true true button 
+by button
+keyup button KeyboardEvent "Enter" Enter 13 0 13 0 false false false 0 true true true true button "" undefined undefined
+keydown button KeyboardEvent " " Space 32 0 32 0 false false false 0 true true true true button "" undefined undefined
+keypress button KeyboardEvent " " Space 32 32 32 0 false false false 0 true true true true button "" undefined undefined
+keyup button KeyboardEvent " " Space 32 0 32 0 false false false 0 true true true true button "" undefined undefined
+click button PointerEvent 0 -1 false true 0 0 true true true true button "" undefined undefined
+submit form SubmitEvent true true true true button 
+by button
+keydown button KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true button "" undefined undefined
+blur button FocusEvent false false true true body "" undefined undefined
+focus box FocusEvent false false true true box "on" null null
+keyup box KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true box "on" null null
+keydown box KeyboardEvent " " Space 32 0 32 0 false false false 0 true true true true box "on" null null
+keypress box KeyboardEvent " " Space 32 32 32 0 false false false 0 true true true true box "on" null null
+keyup box KeyboardEvent " " Space 32 0 32 0 false false false 0 true true true true box "on" null null
+click box PointerEvent 0 -1 false true 0 0 true true true true box "on" null null
+input box Event true false true true box "on" null null
+change box Event true false false true box "on" null null
+keydown box KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true box "on" null null
+blur box FocusEvent false false true true body "on" null null
+focus link FocusEvent false false true true link 
+keyup link KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true link 
+keydown link KeyboardEvent "Enter" Enter 13 0 13 0 false false false 0 true true true true link 
+click link PointerEvent 0 -1 false true 0 0 true true true true link 
+hashchange window HashChangeEvent false false false true link 
+keyup link KeyboardEvent "Enter" Enter 13 0 13 0 false false false 0 true true true true link 
+keydown link KeyboardEvent "Shift" ShiftLeft 16 0 16 0 false true false 0 true true true true link 
+keydown link KeyboardEvent "Tab" Tab 9 0 9 0 false true false 0 true true true true link 
+blur link FocusEvent false false true true body 
+focus box FocusEvent false false true true box "on" null null
+keyup box KeyboardEvent "Tab" Tab 9 0 9 0 false true false 0 true true true true box "on" null null
+keyup box KeyboardEvent "Shift" ShiftLeft 16 0 16 0 false false false 0 true true true true box "on" null null
+keydown box KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true box "on" null null
+blur box FocusEvent false false true true body "on" null null
+focus link FocusEvent false false true true link 
+keyup link KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true link 
+keydown link KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true link 
+blur link FocusEvent false false true true body 
+focus short FocusEvent false false true true short "" 0 0
+keyup short KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true short "" 0 0
+keydown short KeyboardEvent "1" Digit1 49 0 49 0 false false false 0 true true true true short "" 0 0
+keypress short KeyboardEvent "1" Digit1 49 49 49 0 false false false 0 true true true true short "" 0 0
+beforeinput short InputEvent insertText "1" false true true true true short "" 0 0
+input short InputEvent insertText "1" false true false true true short "1" 1 1
+keyup short KeyboardEvent "1" Digit1 49 0 49 0 false false false 0 true true true true short "1" 1 1
+keydown short KeyboardEvent "2" Digit2 50 0 50 0 false false false 0 true true true true short "1" 1 1
+keypress short KeyboardEvent "2" Digit2 50 50 50 0 false false false 0 true true true true short "1" 1 1
+beforeinput short InputEvent insertText "2" false true true true true short "1" 1 1
+input short InputEvent insertText "2" false true false true true short "12" 2 2
+keyup short KeyboardEvent "2" Digit2 50 0 50 0 false false false 0 true true true true short "12" 2 2
+keydown short KeyboardEvent "3" Digit3 51 0 51 0 false false false 0 true true true true short "12" 2 2
+keypress short KeyboardEvent "3" Digit3 51 51 51 0 false false false 0 true true true true short "12" 2 2
+beforeinput short InputEvent insertText "3" false true true true true short "12" 2 2
+keyup short KeyboardEvent "3" Digit3 51 0 51 0 false false false 0 true true true true short "12" 2 2
+keydown short KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true short "12" 2 2
+change short Event true false false true body "12" 2 2
+blur short FocusEvent false false true true body "12" 2 2
+focus last FocusEvent false false true true last 
+keyup last KeyboardEvent "Tab" Tab 9 0 9 0 false false false 0 true true true true last 
+keydown last KeyboardEvent "n" KeyN 78 0 78 0 false false false 0 true true true true last 
+keyup last KeyboardEvent "n" KeyN 78 0 78 0 false false false 0 true true true true last 
+keydown last KeyboardEvent "Control" ControlLeft 17 0 17 0 false false true 0 true true true true last 
+keydown last KeyboardEvent "b" KeyB 66 0 66 0 false false true 0 true true true true last 
+keyup last KeyboardEvent "b" KeyB 66 0 66 0 false false true 0 true true true true last 
+keyup last KeyboardEvent "Control" ControlLeft 17 0 17 0 false false false 0 true true true true last 

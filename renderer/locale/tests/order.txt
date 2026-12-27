@@ -1,0 +1,1000 @@
+bn	ignorePunctuation true	"WnV"	"ŐSDü"	1
+sr	sensitivity variant	"chプ҄"	"chプ҄"	0
+ko		"i0"	"0i"	1
+zh-Hant		"ü2ch"	"ü2ch"	0
+bg		"üzẺằcs"	"szẺằcü"	1
+ru	sensitivity case	"sd"	"Sd"	-1
+ja		"ツAAҜc"	"ツAAҜc"	0
+et	ignorePunctuation true	"džAÃG̃"	"7ö1"	1
+gu		"iChÿ"	"iCCHhÿ"	1
+zh		"kbO"	"kbO"	0
+ml	sensitivity base numeric true ignorePunctuation false	"CH́"	"HĆ"	-1
+zh-Hant	numeric true	"I豚"	"VI豚"	-1
+zh-Hant	sensitivity accent numeric true	"蓫靑"	"靑蓫"	1
+sk		"üK"	"ÜK"	-1
+ca		"̉̉"	"»̉"	-1
+ru		"J̉w"	"bVs"	1
+sv	sensitivity variant	"ngh"	"nYgh"	-1
+it	ignorePunctuation true	"l"	"llOCHPn"	-1
+ml	sensitivity variant numeric true	"èÀll̅o"	"èÀlcsl̅o"	1
+lv	caseFirst false usage search	"FŚ̉AAß"	"īôĳ"	-1
+ar	numeric true caseFirst upper ignorePunctuation true	"yٔoΫر"	"ë̌ϋum"	1
+id	sensitivity case	"ænghC"	"ængHC"	-1
+ja	numeric true	"ß"	"旵"	-1
+et		"ßxċ"	"chxċ"	1
+zh	caseFirst false	"CH䤐TV图"	"CH䤐TVu"	-1
+vi		"Z̅angh"	"Z̅̈ngh"	-1
+ja	ignorePunctuation false	"々̊がi"	"ガ"	-1
+sk		">̆¬"	"haauAZ"	-1
+lt	sensitivity accent ignorePunctuation true	"7ü5"	"Úrt"	-1
+vi		"ṈṰŝddz"	"dṰŝdṈz"	1
+ta	caseFirst upper ignorePunctuation true	"bB庘k"	"bB庘k"	0
+vi		";dž"	";dž"	0
+en-US	caseFirst false	"ghÅu"	"ņѓE"	-1
+th	sensitivity variant ignorePunctuation false	"1เ"	"1เ"	0
+th	numeric true	"H"	"H"	0
+lt	sensitivity accent	"Chิ"	"้hิ"	-1
+et	sensitivity accent numeric true	"džijY"	"džijcsY"	1
+hr	numeric true	"0qijKq"	"čÅj̊"	-1
+it	sensitivity case numeric true	"Wऊœ"	"WCœ"	1
+sr	numeric true	"DzиTe"	"TzиDe"	-1
+vi		"̀"	"ß"	-1
+gu	sensitivity base	"ev̅Į"	"ĔzH½"	-1
+id		"P–hĲ"	"#LjÁk"	1
+fa		"eتz"	"̇eتz"	-1
+de	usage search	"ll®"	"ĘAAq"	1
+zh	sensitivity base usage search	"v"	"V"	0
+cs	numeric true	"䎑㻒8r"	"䎑㻒Ňr"	-1
+el	sensitivity base	"uV\""	"uV\""	0
+bn		"ŀô"	"ŀÔ"	-1
+zh-Hant		"b槮"	"槮b"	1
+ru	ignorePunctuation true	"tӦ⇮"	"tӦ⇮"	0
+tr	sensitivity accent	"iÇ"	"iÇ"	0
+ar	usage search	"szg"	"ـszg"	-1
+gu		"AAqٓlr"	"J"	-1
+ko	ignorePunctuation true	"踼攽c뒮"	"踼攽c뒮"	0
+es	caseFirst upper collation trad	"džW"	"ždW"	-1
+lt		"9p"	"9p"	0
+zh-TW		"jg"	"Ż"	-1
+sk		"mFqMCh"	"mFqMCCH"	1
+fr		"ljŔ×q鲆"	"ljŔ«×q鲆"	1
+ta		"aR̂ðt"	"̃R̂ðt"	-1
+zh	sensitivity variant	"䇳㬆Ŀ"	"䮙QŒ㬂g"	-1
+kn		"רæ"	"רųæ"	-1
+pt-BR		"𤻺chªef"	"𤻺chªef"	0
+fa	sensitivity accent usage search	"n³"	"n³"	0
+vi	sensitivity accent	"ßई"	"ßv"	1
+bg		"ך"	"ך"	0
+fr		"ऒ´ll"	"ÜEt"	1
+en-US		"©"	"©"	0
+te	sensitivity accent	"Vľ9ö2"	":dž8AAcs"	1
+fr-CA		"0"	"0"	0
+sr	numeric true	"ØŢŶ"	"ØŢcŶ"	1
+sv	caseFirst false	"R"	"÷zjD"	1
+es		"æcs7AAk"	"scæ7AAk"	-1
+sl		"q"	"q"	0
+el	usage search	"ͷ|ν̄s"	"ͷ|νps"	1
+hi	sensitivity case	"B"	"B"	0
+bn	sensitivity accent	"lj"	"lj"	0
+uk	sensitivity base numeric true	"ӡиqQt"	"wЙ৻҈౤"	-1
+he	sensitivity accent	"u"	"u"	0
+mr		"æ"	"æ"	0
+sr	sensitivity base	"ӵ"	"Ӵ"	0
+fi		"æiij"	"æiij"	0
+uk	caseFirst false ignorePunctuation false	"ЌaÙ"	"ŦGв"	-1
+ta		"ll¨§ij"	"dI{ "	1
+el	sensitivity base	"΋"	"΋"	0
+uk	ignorePunctuation true	"C"	"a"	1
+id	usage search	"nrch"	"nrch"	0
+hi	sensitivity base caseFirst lower	"ddzijChkF"	"ddzijChkF"	0
+sl	usage search	"jಣzķz"	"௸AA"	1
+fr-CA	numeric true	"vß"	"Ȯß"	1
+fr	numeric true caseFirst lower	"i§9q"	"Å"	1
+bg		"Ebc"	"ӦҮ"	1
+ro		"ßĔ̆ij"	"ßĔ̆ij"	0
+zh	sensitivity case	"UY"	"?UY"	1
+zh-Hant	sensitivity case numeric true ignorePunctuation false	"lj"	"蜍*飈捞k"	1
+pl	caseFirst lower	"Q̋œJaa"	"Q̋œllaa"	-1
+tr		"ঞZY"	"ঞZY"	0
+hr		"ö"	"d"	1
+en-GB	ignorePunctuation false usage search	"ö0"	"xDz"	-1
+ro	caseFirst lower	"tAAĔ"	"TAAĔ"	-1
+de	numeric true ignorePunctuation true	"ßö૘"	"ßö૘"	0
+pt-BR	usage search	"q"	"k"	1
+fr-CA	ignorePunctuation true usage search	"xYüij"	"xYüij"	0
+en-US	sensitivity accent	"ĳB"	"ĳB"	0
+id	caseFirst false ignorePunctuation false usage search	"kß"	"tZ"	-1
+fa		"まvヶr"	"まnghvヶr"	1
+hr		"Sű"	"œ±Û"	1
+ca		"̅lKll⁘"	"öÚ"	-1
+sl		"Å𢤼CHb"	"AACHdž"	1
+it	sensitivity base numeric true	"ऺS¯ड"	"ऺS¯ड"	0
+te	numeric true	"csCHddzX"	"vlláh൰"	-1
+bn		"ddz¥qĢ"	"ddz¥qAĢ"	1
+ro		"æ𧁽ŷv"	"æ𧁽ŷv"	0
+hi		"aa"	"aa"	0
+ca		"aaĠxœD"	"̅"	1
+nb		"ླྀ"	"ijù"	1
+lt	numeric true	"ÅljdžW¸"	"ÅljdžW¸"	0
+pl	sensitivity accent ignorePunctuation true	"2VC^z"	"2VC^Z"	0
+fr-CA	numeric true	"ĂIí㖭s"	"ĂIí㖭dž"	1
+hu	caseFirst false	"ÒeƊů"	"ÒeæƊů"	1
+vi	sensitivity variant	"N"	"vÅ"	-1
+en-GB		"üĥ8R"	"üs8R"	-1
+it		"CHहन"	"CHहन"	0
+fr	ignorePunctuation true	"Dzüギ"	"Dzüœギ"	1
+uk	ignorePunctuation false	"n"	"n"	0
+ko		"殧j墼웪뀉"	"c"	-1
+pl		"¡gĻr"	"¡GĻr"	-1
+el		"§"	"Α"	-1
+de		"‒"	"cspĲEń"	-1
+mr	usage search	"झ#अ౔"	"झ2अ౔"	-1
+lt	sensitivity case numeric true usage search	"àvṆ̃"	"N"	-1
+lt	numeric true ignorePunctuation false	"CHdžæddz"	"d"	-1
+es	numeric true	"ġzd"	"dzġ"	1
+de	caseFirst lower ignorePunctuation false	"̅Bw"	"̅BŸw"	-1
+bg	numeric true	"̇ҍs"	"ҍ̇s"	1
+zh-Hant	caseFirst lower	"O复mý祯"	"O复mЎý祯"	-1
+sk	sensitivity variant	"hYÖxH"	"¥YÖxH"	1
+sv	numeric true caseFirst upper	"æÅnghht"	"æ̇Ånghht"	-1
+zh-TW	caseFirst lower	"铬欗"	"њ欗"	-1
+hu		"FDz"	"FDZ"	-1
+vi	caseFirst upper	"CHf"	"fHC"	-1
+hu		"ljp"	"džllĀCh"	1
+kn		"j̈l"	"j̈l"	0
+tr	sensitivity accent ignorePunctuation false	"MddzDz₤aa"	"M⅕dzDz₤aa"	1
+ro	sensitivity case	"ங"	"̄ங"	0
+en-GB	caseFirst lower	"ē"	"ē"	0
+kn		"Dlj"	"DDlj"	1
+zh		"㧟㨠㤎W"	"㧟㨠㤎贡"	1
+lv	sensitivity variant numeric true	"ti"	"Ti"	-1
+nl	sensitivity base ignorePunctuation false	"ĉÀaa"	"ĉÀaĦa"	-1
+el	numeric true caseFirst lower ignorePunctuation true	"Ί"	"ω༎ཡကၺ"	-1
+zh-Hant	numeric true	"̂曢ö"	"̂曢ö"	0
+fr		"Ch䘢5Å5"	"̋Ej"	-1
+fi	caseFirst false	"̊HZ"	"̊HyZ"	1
+ar	sensitivity base	"üxAAǳe"	"üxŞAAǳe"	-1
+zh-TW	usage search	"炙Lv"	"炙Lv"	0
+ru	numeric true usage search	"KCr?"	"æҠÅ"	1
+ml	sensitivity accent numeric true	"AA"	"ğp"	-1
+bg	ignorePunctuation false	"्O"	"्ĬO"	1
+fa		"qļဪٌ٪"	"qļဪٌ٪"	0
+hu	sensitivity case	"M"	"j6"	1
+tr	numeric true	"chW٪cs"	"shW٪cc"	-1
+nb	numeric true	"Z"	"O"	1
+fr	ignorePunctuation true	"űŪŤdžö"	"΢Ξl"	-1
+zh-Hant		"cAAϯ扰"	"cAAh扰"	1
+fi	caseFirst upper	"iŗ"	"ijŗ"	1
+lt	sensitivity variant numeric true usage search	"Gľœll"	"\\üDzt"	1
+pl		"cscř"	"csĬcř"	-1
+pl	caseFirst lower	"llGp"	"BllGp"	1
+fr-CA		"M"	"E"	1
+de	caseFirst false	"nghijßæAA"	"nghijßæAA"	0
+bn	ignorePunctuation true	"="	"b"	-1
+zh-Hant	caseFirst false	"启d"	"̇mwz༫"	-1
+it	sensitivity accent caseFirst lower usage search	"䯨ŀxjœ"	"䯨ŀxjœ"	0
+he	numeric true	"i̋"	"E̅"	1
+fr	caseFirst false	"Feel"	"Fezel"	-1
+id		"CHt97"	"tHC97"	-1
+de	collation phonebk	"̀S¡"	"̀S¡"	0
+tr	sensitivity accent numeric true ignorePunctuation true	"̅ŭ̆"	"a"	1
+cs	sensitivity variant numeric true usage search	"Ąv+"	"bljngh]"	-1
+ta		"ljŞ"	"ch"	1
+ca	numeric true	"jỡ"	"øjỡ"	-1
+nb	sensitivity case	"wnghϝÁ;"	";nghϝÁw"	1
+bn	ignorePunctuation false	"œ1öchv"	"œ1öcHv"	-1
+bg	sensitivity base numeric true usage search	"у"	"kTUX"	1
+fr	numeric true	"iwnpx"	"iWnpx"	-1
+el		"œ"	"ö"	1
+es		"Jy"	"yJ"	-1
+id	caseFirst lower	"1"	"õnghv1²"	-1
+zh	ignorePunctuation false	"n㽍展b"	"t㽍展b"	-1
+zh	sensitivity variant caseFirst lower	"uă䎨uc"	"uă䎨Uc"	-1
+hr		"ù"	"cs"	1
+de		"rkü"	"ükr"	-1
+zh-Hant		"̋öo"	"̋öo"	0
+da	sensitivity case caseFirst upper	"ŕy"	"ŕĝ"	1
+hr		"ch"	"ch"	0
+de	ignorePunctuation true	"aaJ#ijll"	"aaJ#ijll"	0
+nb	ignorePunctuation true	"ļĂ"	"ĻĂ"	-1
+pl		"A]engh"	"A]engh"	0
+fi	sensitivity accent numeric true	"ú"	"Ú"	0
+ta	sensitivity variant ignorePunctuation true	"ušaaÅi"	"Ņß7"	1
+ko		"1Rn"	"zk벻"	-1
+el	numeric true	"Ͽnϣ"	"Ͽνϣ"	1
+fr-CA		"ुddz"	"llुddz"	1
+nb	caseFirst upper	"k"	"K"	1
+ca	numeric true	"IÅĶ!m"	"g"	1
+en-US	ignorePunctuation false	"ŉy"	"by"	1
+fr	sensitivity case numeric true	"R9nghll"	"nghà๊lje"	1
+gu		"¦"	"¦"	0
+mr	sensitivity base	"ेNtR"	"ेNtR"	0
+cs	caseFirst false	"aaaCHŖ"	"aaaCHŖ"	0
+tr	caseFirst lower	"n̊̋"	"n̊̋"	0
+mr		"nÌdt"	"tÌdn"	-1
+sl	ignorePunctuation false	"ıに"	"ıに"	0
+de		"5ü"	"ンü"	-1
+vi	usage search	"ddz"	"d1z"	1
+zh	sensitivity variant numeric true	"7ÅAA䢪"	"7eAA䢪"	-1
+kn	ignorePunctuation true	"Dzal"	"ijgü"	-1
+en-US		"aa"	"I"	-1
+te	numeric true	"6ó"	"kcCS)"	-1
+fr	numeric true	"x"	"x"	0
+tr	usage search	"Æű̅̉aa"	"ÆŰ̅̉aa"	-1
+en-US	numeric true	"Äၛ$"	"Ä၀$"	1
+te	sensitivity variant	"ņöaa"	"ņÜaa"	-1
+ja		"Ãを"	"Ã3"	1
+ca		"ykchöq"	"ökchyq"	1
+fi	numeric true caseFirst upper	"ß̇"	"ß̇"	0
+fr-CA	sensitivity base	"ḇs"	"Dzḇs"	-1
+sk	sensitivity case usage search	"y"	"DzAA"	1
+sk	usage search	"Å"	"VÅ"	-1
+te		"3ḧT;"	"ḧ3T;"	-1
+hi	sensitivity base ignorePunctuation false	"ड̄P"	"चY"	1
+gu	sensitivity accent caseFirst false	"Cö6x"	"wæö2"	-1
+he	sensitivity variant	">n"	">n"	0
+ml		"ėΣßngh"	"ėΣßngh"	0
+it	sensitivity base	"Kngh"	"ðňijlj"	1
+hi	caseFirst upper	"dž"	"mdž"	-1
+cs		"CHy஡Ch"	"yHC஡Ch"	-1
+hi	sensitivity accent ignorePunctuation true	"ऋqpऌ"	"pqऋऌ"	-1
+kn	caseFirst false ignorePunctuation true	"1ĢuHU"	"1ĢCHU"	1
+sr	numeric true caseFirst false	"ҐҲӑӃ"	"ҲҐӑӃ"	-1
+zh	ignorePunctuation false	"x糶lw"	"x糶Lw"	-1
+ro		"Dzpb"	"QÅij"	-1
+uk	sensitivity case usage search	"ŅӜCŷІ"	"Ďš"	1
+es		"Åę"	"?Zchⅷ"	1
+en-US		"Y"	"⁓nghlld"	1
+ja	caseFirst false ignorePunctuation false	"刯は椯ガ々"	"₾dhIc"	1
+uk	sensitivity accent numeric true ignorePunctuation true	"27ӵRӂ"	"åcnņw"	-1
+et	sensitivity variant	"ij́d"	"ij́d"	0
+te	sensitivity accent numeric true	"́qdžsZ"	"Cm"	1
+el	numeric true	"b䤂XϠ"	"b䤂aϠ"	1
+zh	sensitivity accent usage search	"œǫb"	"肸"	-1
+zh-Hant	sensitivity base caseFirst upper	"y"	"y"	0
+vi	sensitivity case numeric true	"ìddzCH"	"ìdАzCH"	-1
+hr	sensitivity base	"2ÿcsnL"	"2ÿcsnL"	0
+ta	sensitivity variant	"aaCh"	"haCa"	-1
+bn		"ẼddznghH"	"dž"	1
+it	usage search	"aaœ́"	"aaœĹ"	-1
+el	numeric true	"Χ"	"J"	-1
+zh-TW	sensitivity accent	"̌椯駱c顂"	"̌椯駱c顂"	0
+lt	sensitivity case	"tv®zē"	"tvaazē"	-1
+fr-CA		"ũ̀"	"̀ũ"	-1
+cs	numeric true	"laaLĸdž"	"laaLĸdŽ"	-1
+zh-TW	sensitivity variant numeric true	"佢"	"佢"	0
+cs		"ubîüü"	"ub😞îüü"	1
+hu	ignorePunctuation true	"FWòF"	"WFòF"	-1
+sr	sensitivity variant caseFirst upper	"ҌѠ"	"Ҍz"	-1
+ca	sensitivity variant	"ßÀעllch"	"ßÀĽllch"	1
+da	sensitivity base caseFirst lower	"ljml"	"ฦ"	-1
+bg		"gAA12"	"̄̂"	1
+id		"llš"	"Llš"	-1
+fi		"O TIl"	"l TIO"	1
+uk		"!wҚd"	"䑱b_2"	-1
+mr	usage search	"k{Aग"	"bÓ"	1
+vi		"ऐ"	"giRß"	1
+tr	numeric true	"ɁÅaa"	"ɁÅaa"	0
+zh-Hant		"x3*樮z"	"xt*樮z"	-1
+en-US	numeric true	"zlllj"	"zlllj"	0
+ru	ignorePunctuation true	"ҹæ"	"nghaöѸJ"	-1
+sr	ignorePunctuation true	"bnghoŰ"	"ll"	-1
+el	numeric true	"Ϛ"	"ύϚ"	-1
+nb		"ÓqfchB"	"æ"	-1
+nb		"bvoă"	"dž"	-1
+et		"ljӤdžüq"	"ljӤdžüq"	0
+te	sensitivity variant caseFirst upper	"vŽģคบ"	"vŽฒģคบ"	-1
+te	caseFirst lower	"บtSษ"	"ælj฻ก"	1
+lv	usage search	"n"	"n"	0
+id	sensitivity variant	"̄j"	"̄̈"	1
+lv	sensitivity variant	"̈Q"	"Q̈"	1
+fr-CA		"mľ"	"mĽ"	-1
+sr	caseFirst lower	"㡧bNdž㶲"	"㡧bUdž㶲"	-1
+uk		"Ӧ"	"dž"	-1
+id	ignorePunctuation true	"̀̆ź"	"̀̆z"	1
+he	numeric true	"CH"	"CKH"	-1
+te		"ßDzch⁉ü"	"ijßllg"	1
+sl		"CŐ"	"CŐ"	0
+sl	caseFirst upper usage search	"lÅ7òœ"	"7Ålòœ"	1
+de	numeric true caseFirst lower	"œד0"	"œד0"	0
+ko	sensitivity variant	"밃̉öllآ"	"Uo咄̀"	-1
+lv		"⁉b⁃"	"ZC‾uAA"	-1
+th	sensitivity accent	"œऍddz"	"œऍddरz"	-1
+ja		"鮿くァj"	"̈あ"	1
+ca		"="	"ĥt໰C¥"	-1
+sk		"̆̋́m"	"ü̋́m"	-1
+hr	numeric true	"DRà́Ą"	"DRà́Ą"	0
+es		"iŢ"	"Ţi"	-1
+ar	sensitivity accent usage search	"l٭O𢺎٥"	"įDشSp"	1
+fr	ignorePunctuation true	"BCh"	"igngĥG"	-1
+ko	sensitivity base	"뺑Uv"	"鼟爻"	-1
+sk	sensitivity variant	"vKD"	"®䦃ö"	1
+he	sensitivity base numeric true	"gaĬ©ß"	"aŰJ"	1
+ja		"Lガ"	"Lカ"	1
+id	caseFirst upper	"ngh"	"ngh"	0
+zh	sensitivity case	"٘ßj"	"䰡㳶ėةN"	1
+el	caseFirst false	"jUTľ"	"ϙUTľ"	1
+pt-BR	usage search	"¹̄"	"nghÅ̂æ"	-1
+he	sensitivity accent	"חדתA"	"Ŝėeרu"	-1
+cs		"ædDzCh"	"uHÐj"	-1
+he		"ףn஭"	"Åoל"	-1
+zh	caseFirst lower	"ńM⁅X⁘"	"ńM⁅X⁘"	0
+zh	caseFirst false	"h"	"t"	-1
+it		"b"	"cs"	-1
+zh-Hant	sensitivity variant ignorePunctuation false	"曏骁xQF"	"曏骁xQF"	0
+id		"GPAAA്"	"C£"	1
+zh-TW	sensitivity base	"Wljddzijp"	"Wljddzijp"	0
+zh		"䁄Ƈo"	"um"	-1
+zh	caseFirst upper	"r"	"慖r"	1
+kn	ignorePunctuation true	"vgŻ6lj"	"P2ddz"	1
+bg	numeric true ignorePunctuation true	"CHشT"	"CHشT"	0
+da	usage search	"̃̄Ådž"	"Å̄̃dž"	1
+nb	numeric true	"8llddz"	"8sllddz"	-1
+id		"gnghDYngh"	"gnghDYngH"	-1
+vi		"Dzïüず"	"ijšÅ"	-1
+lt		"čҐdž"	"dҐčž"	-1
+sk	ignorePunctuation false	"ΘhŦr"	"ΘhŦr"	0
+zh-Hant	ignorePunctuation true	"̀"	"̉婩疥iX"	-1
+sl	sensitivity base	"jCHo"	"Åſall"	1
+fr-CA	numeric true caseFirst false	"džddz N"	"džDdz N"	-1
+fa	sensitivity accent numeric true	"džo"	"fỗق"	-1
+it		"føæich"	"føæãich"	1
+el	sensitivity case	"x"	"Θx"	1
+bg	sensitivity variant	"4½"	"H4½"	-1
+lt	numeric true	"±k"	"أk"	-1
+sk	ignorePunctuation false	"Ěß"	"Eß"	1
+lt	sensitivity base	"K"	"z"	-1
+es		"p"	"œ"	1
+ko	sensitivity base	"달A"	"달A"	0
+th		"เŐst"	"ljŢu"	-1
+ko	sensitivity case numeric true	"𨓝𦺺q"	"j𦺺q"	-1
+ru	ignorePunctuation true	"ѠmX9"	"IӏMo"	-1
+zh-TW	numeric true ignorePunctuation false	"潈ъ"	"潈浦ъ"	1
+lt		"éË"	"éüË"	-1
+bg		"̃N"	"ŷN"	-1
+en-US		"ěVൟk"	"ěVnk"	1
+bn	sensitivity accent ignorePunctuation false	"ěDzeĘq"	"ĘDzeěq"	-1
+da	caseFirst lower	"jDcs"	"jDjs"	-1
+et	sensitivity base numeric true caseFirst false	"ŧ"	"ŧ"	0
+bn	ignorePunctuation true	"Ūlk̊"	"Ūlk̊"	0
+ml	numeric true ignorePunctuation true	"ŜFď"	"ŜFs"	-1
+fa	numeric true	"٣ى"	"خUؽ"	-1
+lv	sensitivity case	"æCHG"	"CæHG"	-1
+mr	caseFirst lower	"nrßt"	"nrKßt"	1
+kn		"CH"	"cDz"	1
+vi		"ľü̂"	"džSÅŜ"	1
+fr-CA	ignorePunctuation false	"Žß"	"Žß"	0
+lv		"あ"	"ß6ł"	1
+id	numeric true	"üdlnghċ"	"hdlngüċ"	1
+cs		"csÍ"	"cSÍ"	-1
+hu	usage search	"DzCHDze"	"DzCHDze"	0
+da	ignorePunctuation false	"8Å"	"u̅"	-1
+zh	sensitivity variant	"綒嫷Q"	"e䭤榮Aψ"	-1
+fa	sensitivity case	":nط"	"n:ط"	-1
+bn	ignorePunctuation false	"ar"	"ar"	0
+bg		"re"	"qre"	1
+pl	ignorePunctuation false	"öM ij"	"CHvü^"	1
+da		"༈æcsU"	"Bq"	-1
+mr	sensitivity accent ignorePunctuation false	"ङ"	"+ӯ"	1
+fr		"Řz5"	"Ŧ̉😠Ch😆"	-1
+id		"ß"	"ļß"	1
+it	usage search	"טÅt"	"Á"	1
+hu	sensitivity variant	"āeFæy"	"œMΒùngh"	-1
+ml	numeric true	"x"	"o"	1
+ta		"ḱbCHAẢ"	"̌ŗċ̉ŧ"	-1
+el		"ch"	"ch"	0
+en-US		"AAæcH"	"AAæcH"	0
+et	ignorePunctuation true	"̇"	"̇"	0
+fi		"‘NdžSddz"	"‘NdžSddz"	0
+de	numeric true	"ęAAz9"	"ĘAAz9"	-1
+ru	sensitivity accent	"3gZ "	"3gZk"	-1
+pt-BR		"œdžÒ"	"ü"	-1
+tr	sensitivity case	"æc"	"Ĕæc"	-1
+ja	numeric true	"かi癬あ"	"かiめ癬あ"	1
+ml		"ń"	"n"	1
+zh	sensitivity base caseFirst lower usage search	"a赠"	"a赠"	0
+zh	sensitivity variant numeric true	"J㞳"	"J㞳"	0
+sk	usage search	"öAAĻxœ"	"ijijdžSj"	1
+sl	numeric true ignorePunctuation false	"ÅhoQ"	"Åh6oQ"	1
+tr		"Ăſ"	"Ăſ"	0
+sl	caseFirst upper	"c2ecf"	"f2ecc"	-1
+tr		"Dz"	"Dz"	0
+fr-CA	sensitivity case	"ZCH"	"ngh"	1
+nb		"b‗"	"ßqcsaaDz"	-1
+hr	usage search	"咤aaneö"	"咤aAneö"	-1
+fr	sensitivity case numeric true caseFirst upper	"nghĪBddz"	"nghĪBdDz"	1
+zh		"冗n"	"ゞ䯑C̉嫟"	1
+vi	sensitivity variant	"ddzばWAA"	"ddZばWAA"	-1
+sv		"œv"	"œV"	-1
+pt-BR	sensitivity base usage search	"Āｶß"	"Āｶß"	0
+hr	usage search	"NCH:"	"̉Åi"	1
+te	sensitivity base	"qÉ"	"dž"	1
+te		"Ӈœůb"	"Ӈёůb"	-1
+mr	sensitivity variant	"eऻढĉ"	"Eऻढĉ"	-1
+gu	sensitivity case numeric true usage search	"X"	"ీcscAA৾"	-1
+ko	caseFirst false	"m탌븸n녩"	"n탌븸m녩"	-1
+de	sensitivity base collation phonebk	"ŅCh"	"yŅCh"	-1
+ja		"ろわCHｶ"	"CわろHｶ"	1
+lt	sensitivity base	"0"	"CH"	-1
+ja		"々夈つ"	"々夈つ"	0
+mr	numeric true caseFirst false	"jxMÅऽ"	"B"	1
+zh-TW		"¾"	"Ū"	-1
+te		"ћ®"	"ћ®"	0
+da		"r¢ŽŜÐ"	"r¢ŽŜÐ"	0
+zh-Hant	numeric true usage search	"̌bž"	"̌bž"	0
+nb		"u"	"疨ll"	-1
+tr	sensitivity accent	"ªഹ̈"	"ªഹ̈"	0
+hr	numeric true caseFirst false ignorePunctuation false	"tddz"	"tdDz"	-1
+kn		"Ïŉyüf"	"ÏŉyŌüf"	1
+en-US	usage search	"`ฝChĕ"	"`ฝChĕ"	0
+mr		"घkoף̆"	"kघoף̆"	-1
+kn	caseFirst upper	"̈dž"	"Â̈dž"	1
+ru	sensitivity variant usage search	"뜧DzĊfs"	"fDzĊ뜧s"	1
+de	numeric true caseFirst upper	"ĶĪ"	"ĶĪ"	0
+kn	sensitivity accent	"o"	"o"	0
+lv		"ěcs"	"ěcs"	0
+vi	sensitivity variant	"aa"	"̂Áaaü"	-1
+he		"Y̌ピנa"	"Y̌ピנA"	-1
+fi		"s»Čd"	"S»Čd"	-1
+da		"ŗæNÔĩ"	"ŗéæNÔĩ"	1
+et		"csş̇"	"Csş̇"	-1
+en-US		"CHy"	"ϺªGϺT"	-1
+el		"7"	"37"	1
+pt-BR	numeric true caseFirst false	"Dzc̋i⇪"	"Dzc̋i⇪"	0
+el		"ĕw"	"ĕw"	0
+ja	sensitivity case	"げo"	"げO"	-1
+lv		"csAA"	"csA<A"	1
+da		"eíogj"	"eíċogj"	1
+ja	caseFirst upper	"WD"	"Wに"	-1
+zh		"r"	"r"	0
+ar		"Q"	"IQ"	1
+pt-BR		"ngh"	"ĸ"	-1
+hu		"Chcchb"	"ß"	-1
+hu		"⅌7"	"ūw20g"	-1
+fa	sensitivity base	"gM5Zy"	"Mg5Zy"	-1
+ml		"ÿ"	"yÿ"	-1
+et	numeric true	"ö"	"Kö"	1
+pl	ignorePunctuation true	"WChDœij"	"bR"	1
+hu		"±T"	"±4T"	1
+bg		"eтehO"	"Ѷ"	1
+cs	numeric true	"ngh"	"hgn"	1
+te	ignorePunctuation true	"x,èaa"	"űtpll"	1
+ca	numeric true	"P×vQñ"	"ddzyTkx"	1
+fa	numeric true	"ز"	"ب̃xφ"	1
+he		"lpįķj"	"Vדמmō"	-1
+ar	sensitivity variant caseFirst false	"َ4鎀7"	"ن٠azـ"	-1
+ca		"AAÉ"	"AAÉ"	0
+gu	caseFirst lower ignorePunctuation true	"𨦰ljuijr"	"wĈ"	1
+da	sensitivity accent numeric true caseFirst false	"ŹChcŐ"	"ŹaahcŐ"	-1
+kn		"I"	"œI"	-1
+vi	ignorePunctuation true usage search	"̀ddzbB"	"̀IdzbB"	-1
+ca		"dij"	"z"	-1
+id	sensitivity base numeric true usage search	"5ṅ̇"	"bḃ"	-1
+pl	ignorePunctuation false	"¯"	"pĔ"	-1
+fi		"DzÇæ"	"DzüÇæ"	-1
+tr	caseFirst upper	"żYuŽ"	"żYuZČ"	-1
+lt	sensitivity base numeric true	"d"	"D"	0
+zh-Hant	numeric true	"禵Ẕg"	"禵Ẕg"	0
+ko	sensitivity case numeric true	"l귋宫룙"	"l귋宫룙"	0
+da	usage search	"ndžn"	"ndžn"	0
+bn	caseFirst false	"wz"	"wllz"	1
+bg		"KeDp"	"KEDp"	-1
+zh-Hant		"k忁ŅTB"	"k忁ŅTB"	0
+pt-BR	usage search	"Å̃̊c"	"Å̃̊c"	0
+ca		"zCHAß𦞠"	"ZCHAß𦞠"	-1
+ml	sensitivity accent	"öq"	"h̉p̂"	1
+vi	caseFirst lower	"Ṿu"	"ehæĄḗ"	1
+zh-Hant	numeric true ignorePunctuation true	"o鲖llwm"	"o鲖llwm"	0
+en-US	usage search	"́wF̄̅"	"ẃF̄̅"	1
+fa		"oE"	"oE"	0
+mr	sensitivity accent	"ग"	"xÌĆoU"	-1
+he	numeric true usage search	"Dv"	"7v"	1
+he	ignorePunctuation true usage search	"edžc"	"xQ"	-1
+sk	sensitivity case numeric true	"wZ"	"chpv"	1
+sv	ignorePunctuation false	"AAה̉́"	"̅̃̃"	1
+pl	numeric true	"ą"	"Ą"	-1
+vi		"joſ(Z"	"joſ(©Z"	1
+bg		"Ӥת"	"ӿӤת"	-1
+bn	numeric true ignorePunctuation false	"Q"	"AA"	1
+et	sensitivity base ignorePunctuation true	"chśi0D"	"cHśi0D"	0
+pl	caseFirst lower	"9pem"	"hnddzX"	-1
+ta		"ll"	"öüij"	-1
+ml		"\\7̌"	"Ď\\7̌"	-1
+zh	numeric true	"㲌1r"	"d䝄E"	-1
+kn		"xザl#"	"xザl#"	0
+gu	caseFirst lower	"bij"	"haaÅdž"	-1
+zh-Hant	caseFirst upper	"¤oy攳"	"酄5mq"	-1
+ko	ignorePunctuation true	"g퉸ō"	"퉸gō"	1
+vi	sensitivity accent ignorePunctuation false	"ÅnghAA"	"inghAA"	-1
+hr		"iæ"	"V"	-1
+el	numeric true ignorePunctuation false	"ohסמ"	"ohסמ"	0
+fi	ignorePunctuation true	"̆d̂l"	"H"	-1
+zh	ignorePunctuation true	"㭇Ĩ̈"	"㔸㿋"	1
+sl	numeric true caseFirst upper	"dž"	"rž"	-1
+it		"ďllEü"	"ďllEijü"	1
+kn	numeric true ignorePunctuation false	"7;y"	"7Ëy"	-1
+hi	caseFirst lower	"rग้"	"rๆग้"	1
+zh	sensitivity accent	"坾ÒÖ㵀䞀"	"坾ÒO㵀䞀"	1
+zh-Hant	numeric true	"zĂÕw"	"ŕ殎"	1
+te	numeric true	"⇦Ŧ̆"	"̆Ŧ⇦"	-1
+ko		"朣Yċ嚾"	"朣Yhċ嚾"	-1
+id	caseFirst upper ignorePunctuation true	"öq9R"	"öq9R"	0
+zh	caseFirst lower	"̆Y㞣㤂"	"̊ß"	1
+nb	ignorePunctuation true	"llCH"	"llCH"	0
+sv		"töCH"	"t­öCH"	0
+ta		"ß"	"Slj"	1
+nb		"¡wDzv"	"¡WDzv"	-1
+ko	numeric true	"X"	"X"	0
+el		"jỻϟe"	"jỻϟ·"	1
+fa	caseFirst upper ignorePunctuation false	"Řؠౣૠ"	"Řؠౣૠ"	0
+bn		"ÅRt"	"êddz"	-1
+he		"̅יכ"	"̅יכ"	0
+nl		"x-Chf"	"s"	1
+hr	caseFirst lower	"ĄŮnghœs"	"qy"	-1
+zh-TW	numeric true ignorePunctuation false	"td"	"tg"	-1
+ml	ignorePunctuation true	"hÅqll"	"a̋aaIg"	1
+zh-TW		"̋"	"鲚"	-1
+uk	sensitivity case	"е"	"Е"	-1
+sk		"ljxpi"	"lWjxpi"	-1
+ko	caseFirst lower ignorePunctuation true	"콟l"	"콟l"	0
+fr-CA	caseFirst upper	"9"	"9"	0
+lv		"ßChĲÇ"	"ßChĲÇ"	0
+hu		"15"	"Sdžæ"	-1
+es		"係æ"	"係æ"	0
+et		"p4s"	"ij4s"	1
+it	sensitivity variant numeric true ignorePunctuation false	"dAA"	"zjv̌P"	-1
+sl	numeric true caseFirst lower	"Bf"	"g1"	-1
+ar	sensitivity accent	"aあアr"	"aあアط"	1
+he	sensitivity case	"̅བྷג"	"༩"	1
+fa		"̇e"	"̇e"	0
+gu		"x"	"ßx"	1
+es	sensitivity variant	"ق±Chå"	"7X"	1
+he		"xĕ"	"xp"	-1
+vi		"ddzlOö"	"ælj"	1
+uk		"Ӧp"	"Ӧtp"	-1
+hu	numeric true	"©Bx"	"ÅAA"	-1
+ta		"DzCH"	"c"	1
+bg		"̇dѵ"	")i"	1
+fr-CA		"¬"	"uü"	-1
+zh-TW		"㼉"	"if䀮"	-1
+ta	numeric true	"œ"	"œ"	0
+fa	sensitivity variant numeric true ignorePunctuation true	"䓷m"	"ٖVoJ䵍"	1
+pl	sensitivity case numeric true	"ZO½aaQ"	"ZO½aaQ"	0
+el		"udϨpv"	"εudϨpv"	1
+fa	sensitivity accent caseFirst lower	"Qس"	"سQ"	1
+et		"AA{ÅkÑ"	"x csZf"	-1
+pl		"¢Üa"	"gįij"	-1
+tr	numeric true	"ľ̄iņ"	"ľ̄in"	1
+te	ignorePunctuation true	"üecsข"	"üecsCHข"	1
+lt	sensitivity base caseFirst false	"̋ij"	"̋ij"	0
+mr		"zၓैရŴ"	"zChैရŴ"	1
+he		"k"	"lk"	-1
+lv	numeric true	"Ṍĸờ¶ẖ"	"ºd"	1
+nb		"śE"	"ŚE"	-1
+hi	sensitivity accent	"ृnषેू"	"भl8"	1
+en-GB	sensitivity variant caseFirst upper	"ijyddz"	"ijyddZ"	1
+id		"Dz"	"D̀z"	-1
+es	collation trad	"xęaa"	"aęxa"	1
+gu		"¨Ò"	"¨Ò"	0
+ta		"¼æ"	"¼Æ"	-1
+ja	sensitivity base	"Oトq"	"ペ洝t"	-1
+it		"ŻcüÄ䶅"	"ŻcüÄ䶅"	0
+id	numeric true	"džqllCh"	"LÔŭyy"	-1
+sv	ignorePunctuation false	"üĬ"	"ap"	1
+sv	sensitivity accent numeric true caseFirst false	"Aüjddz"	"̂QœZaa"	-1
+fr-CA	sensitivity case	"Cy"	"`Kæljw"	1
+th	ignorePunctuation true	"䞦"	"䞦"	0
+te	numeric true	"d㭣aao"	"ÎĔ"	-1
+nl	usage search	"ẁ̂"	"̀ŵ"	-1
+tr		"cchUöq"	"cchUöq"	0
+ta		"XoUqk"	"XoUqk"	0
+it	sensitivity base	"çm"	"çaa"	1
+fi	sensitivity variant numeric true ignorePunctuation false	"SS"	"SS"	0
+sl		"T©"	"gT©"	1
+ml	caseFirst lower usage search	"uRüӵ"	"üRuӵ"	-1
+pl		"ÓŚ8"	"ŚÓ8"	-1
+lv		"k̈"	"nř̄s"	-1
+ko	caseFirst lower	"昇"	"昇"	0
+sv		"P"	"P"	0
+sl	caseFirst lower ignorePunctuation false usage search	"ddzledžx"	"ddzledžx"	0
+ml		"oÅ̉ゝ"	"oÅ̉ゝ"	0
+zh-TW	sensitivity case	"羣̀朱"	"4́xJ"	1
+gu	sensitivity accent	"5Ù7œ"	"5⁑7œ"	1
+pt-BR		"AA"	"AA"	0
+it		"DzGČCH"	"HzGČCD"	-1
+es	caseFirst upper	"ddzQlj"	"AA"	1
+fa		"ٜg ‚e"	"ٜg ‚‥"	1
+nb	numeric true	"džËddz"	"DžËddz"	-1
+cs	sensitivity accent	"yČĖ"	"yČtĖ"	-1
+it	sensitivity accent ignorePunctuation false	"Chĭ"	"ychR"	-1
+it	sensitivity variant	"ChJ̆p"	"CHJ̆p"	-1
+de		"ュČE"	"HRllムcs"	1
+vi	numeric true	"̀s"	"us"	-1
+ru		"i"	"I"	-1
+ru	sensitivity accent	"Ѯ्̇pz"	"Ѯ्̇pz"	0
+ru	numeric true caseFirst lower	"n"	"n"	0
+sl		"4aaz"	"4aaz"	0
+nl	ignorePunctuation true	"LB̈kch"	"̇tメ"	-1
+id	sensitivity case caseFirst false	"AvH"	"Avcs"	1
+gu	usage search	"üeü"	"üEü"	-1
+vi	sensitivity case	"œF̂"	"̋ŋdžġ"	1
+ko	sensitivity accent	"h솤vh"	"핫솤vh"	1
+sv	sensitivity base usage search	"§"	"§"	0
+lt	caseFirst lower	"llcæ"	"lluæ"	-1
+ru		"Ӎȧcij"	"Ӎȧcaj"	1
+pl		"̊Ch"	"@dž"	1
+fa	usage search	"y"	"032̀"	1
+zh	sensitivity variant usage search	"渡挟"	"k<"	1
+sr	caseFirst upper	"їa"	"іa"	1
+de	caseFirst false ignorePunctuation true	"ȕ"	"u"	1
+id	ignorePunctuation true	"pŌzI"	"⇯mņVß"	1
+sk		"aaf"	"Aaf"	-1
+zh-Hant	sensitivity accent	"v́xr"	"濄́xr"	1
+he		"ٍqFs"	"ٍqFs"	0
+th	ignorePunctuation false	"pÅDot"	"DzpÅDot"	1
+ta	numeric true usage search	"ا"	"3"	1
+da		"œw"	"pŤk"	-1
+kn		"nghnTxE"	"RnBdž-"	-1
+pl		"Chଏ̆"	"Yਸib"	-1
+it	sensitivity case	"ij😭ę"	"L😕"	-1
+fi		"æ㫈yC"	"csO½vcs"	1
+en-GB		"ųŔöl1"	"´ü3"	1
+fi	ignorePunctuation true	"ŹÛdž"	"ŹÛdž"	0
+sk		"`"	"`"	0
+ja	sensitivity base numeric true ignorePunctuation true	"/gり"	"アあd"	-1
+mr	usage search	"x"	"x"	0
+da	ignorePunctuation true	"aŃinĤ"	"ïææQ"	-1
+lt	numeric true	"öSNS"	"SSNö"	-1
+kn	ignorePunctuation true	"ďdž"	"Ch1ๅ"	1
+fi	caseFirst false ignorePunctuation true	"csg"	" ĵ"	-1
+vi	caseFirst upper	"mึiņ"	"7mึiņ"	1
+lv	sensitivity base numeric true	"睸q"	"džddzwlj"	1
+ar	sensitivity case	"oYćm"	"oYCm"	-1
+sl		"3aa"	"Dz "	-1
+mr	numeric true usage search	"üDसÅ"	"üDसEÅ"	-1
+bg		",ҏө"	",ҏө"	0
+id	caseFirst lower	"qtFV"	"qtF9"	1
+ar	numeric true	"ٛa녬شؼ"	"ٛa녬شؼ"	0
+bg	ignorePunctuation false	"m"	"m"	0
+zh-TW	numeric true caseFirst false	"zFImK"	"̆̀"	1
+mr		"Ĺऌिऻऍ"	"jFOsļ"	1
+bn	caseFirst upper ignorePunctuation true	"wljŏcsp"	"džゝTあ"	1
+te		"4bļdž"	"6bļdž"	-1
+hi	sensitivity accent numeric true ignorePunctuation true	"uCqiण"	"uCqiण"	0
+lt	numeric true caseFirst lower usage search	"ĥU"	"vĥU"	-1
+te	numeric true	"̆AA😯r̊"	"cMüNm"	-1
+te	numeric true caseFirst false	"u"	"+"	1
+te		"1qw9ij"	"૛9"	-1
+te	numeric true caseFirst lower	"7zddzz"	"7zddzZ"	-1
+te	sensitivity accent	"ætjđ"	"ætjüđ"	-1
+sl		"Ch壬"	"ÅcsxźŌ"	1
+th		"٥฿ÇF"	"٥฿́ÇF"	-1
+nb		"jólG"	"jóllG"	-1
+zh-Hant		"H⁘̂̈"	"H⁘̂̈"	0
+lt	sensitivity accent numeric true	"ťijĢſæ"	"DzÕįo"	1
+ml	numeric true usage search	"̃Rthf"	"̉NĖrll"	1
+lt	sensitivity accent usage search	"훭µ찻"	"훭µ찻"	0
+ro	sensitivity variant caseFirst upper	"x̀ű"	"ux̀ű"	1
+gu	caseFirst upper	"Zaau"	"ȼDzeű"	1
+nl	sensitivity case	"'Ϋ"	"Ϋ'"	-1
+he		"חĥמח"	"חĥמ¸ח"	1
+sr		"ϵllß"	"Bҷҕ"	1
+et	numeric true	"䇶ľ"	"G䇶ľ"	1
+ro	numeric true	"cßJ"	"cBßJ"	1
+sr		"A"	"A"	0
+it	numeric true	"cL"	"ァcL"	-1
+ro	usage search	"ddzÏßsń"	"ddZÏßsń"	-1
+sv		"̊chljchŪ"	"⃹¼IM"	-1
+tr		"AA"	"AdžA"	-1
+vi		"eḵ"	"eḴ"	-1
+bg	caseFirst lower	"gӋO"	"ȉdҍaaӉ"	-1
+cs	sensitivity variant caseFirst lower	"ü¬ż"	"Dzv"	1
+ko	sensitivity case	"g蓣뀖뜹"	"욵鷗̋"	1
+fi	caseFirst upper	"cs"	"'"	1
+hr		"䟡#œP"	"䟡ch#œP"	-1
+mr		"़च6Yै"	"़च6Yœ"	-1
+hr		"KগX৳"	"dt௕"	1
+ru		"ৰhҖ8"	"ұqU1"	1
+fi	sensitivity variant	"chณ́"	"Chณ́"	-1
+hr	caseFirst lower usage search	"ðH"	"ch"	1
+hr		"üLł"	"üLŁ"	-1
+lv	sensitivity variant	"ň"	"ň"	0
+da	sensitivity accent usage search	"ö"	"̆"	1
+it	sensitivity variant	"̅̋ngh"	"̅̋ngh"	0
+bg		"ϪEw"	"ϪEw"	0
+de		"chö"	"ccshö"	1
+fa	numeric true	"و̀5e̅"	"iص"	-1
+zh	usage search	"䴏玘"	"䴏玘"	0
+fa	numeric true	"kņÖq"	"kņÖq"	0
+hi	usage search	"̀zऒ̈s"	"̀zऒ̈s"	0
+en-US	sensitivity accent	"AAįDüï"	"a"	1
+zh-Hant	sensitivity variant	"臕Ⱥ̂"	"a谕荮Ch"	-1
+zh-TW	sensitivity variant	"ZK"	"ZK"	0
+zh-Hant	caseFirst false	"̇"	"̇"	0
+gu		"m"	"ž"	-1
+gu		"qQ"	"TdžNvÅ"	-1
+bg		"Ӹp"	"ҜД́Ḳ"	1
+bn		"ü×"	"ChsÅPí"	1
+fr-CA	usage search	"Ŧ²jĮ"	"Ŧ²jĮ"	0
+ta	caseFirst upper	"ngh"	"⁝­"	1
+zh	ignorePunctuation true usage search	"㧴"	"pg"	1
+nl		"ksDz"	"B"	1
+lv	sensitivity accent ignorePunctuation true	"ddzÅchcsg"	"ku🙉ngh"	-1
+en-US		"Z"	"Z"	0
+bg	sensitivity variant numeric true caseFirst upper	"B먊Ҍ!p"	"Е_U"	1
+zh		"和B1l砱"	"和B䛁1l砱"	-1
+es	sensitivity variant	"llßÅœ"	"wßßcsö"	-1
+kn	caseFirst upper	"À↑"	"kÀ↑"	-1
+ru	usage search	"טѺ"	"טѺ"	0
+he		"B"	"פٝלux"	1
+lt	caseFirst lower	"ngh"	"ngddz"	1
+vi	sensitivity variant numeric true caseFirst false	"̅k"	"̅k"	0
+tr		"Ŗ"	"5ÉhŲ"	1
+de	sensitivity base caseFirst upper	"รŷĿ"	"รŷĿ"	0
+id	caseFirst lower usage search	"wѧv"	"wkv"	1
+et		"AA7eD"	"AA7ED"	-1
+en-US		"ü"	"Ńü"	1
+ru	numeric true	"Ӷ4"	"П4"	-1
+hr	ignorePunctuation true	"झ®s"	"yĐ"	1
+gu	sensitivity variant numeric true ignorePunctuation false	"CHN"	"CHö"	-1
+sk	sensitivity variant	"镜cslj"	"zS"	1
+ru	ignorePunctuation false	"Fї"	"Fї"	0
+fa	usage search	"٣fch"	"٣fch"	0
+zh-TW	sensitivity variant caseFirst false	"̆甡薺h痍"	"痍甡薺h̆"	-1
+kn	caseFirst lower usage search	"øabH"	"ØabH"	-1
+tr	numeric true caseFirst false	"̌"	"÷"	-1
+nb		"ŞœAAn"	"ŞœAAn"	0
+it		"dt"	"ȊYǺAAǺ"	-1
+zh-TW		"鮢l"	"~'p"	1
+es	ignorePunctuation true	"Ũ¡"	"¡Ũ"	0
+hi		"iddzB̆dž"	"iddzB̆dz"	1
+ca	sensitivity base caseFirst false	"1j"	"1ljj"	-1
+fi	numeric true	"Sdž"	"SChdž"	1
+zh-TW	numeric true	"讲樜Ec"	"e藸"	-1
+ja		"W蹕"	"W蹕"	0
+zh-TW	sensitivity case caseFirst false	"ലVഠફ"	"25"	1
+ja		"讂朙Ď"	"讂朙Ď"	0
+pt-BR	sensitivity case	"chャ"	"hcャ"	-1
+sk		"Í⇌>ddz"	"ÍCH⇌>ddz"	-1
+fr	numeric true	"Ch"	"daah"	-1
+fi		"kĕ"	"ke"	1
+fi	ignorePunctuation true	"eUヽŨT"	"eUヽŨT"	0
+de	numeric true usage search	"Ičw"	"AA"	1
+ml	sensitivity accent caseFirst false ignorePunctuation true	"Śklj"	"ŚklJ"	0
+nl	caseFirst lower	"wÁllo"	"N"	1
+lt	sensitivity base	"Um"	"Uő"	-1
+zh-TW	caseFirst upper usage search	"\\u"	"u\\"	-1
+lt	numeric true	"nz"	"Nz"	-1
+ru	numeric true	"Tӫӫ"	"ӫTӫ"	1
+th		"Ż4"	"Zq̇4"	-1
+fr-CA		"😌"	"ll😌"	-1
+tr		"뮉ßdž5"	"ŃDz"	1
+sl	numeric true ignorePunctuation false	"btqßx"	"Ţbtqßx"	-1
+zh-Hant		"Ub"	"wa奡遡U"	-1
+ta	caseFirst lower	"ĸs"	"ĸs"	0
+sk		"ngh"	"jX×"	1
+uk		"𣋨𩌠ѫ30"	"ҙZ"	1
+hu		"Ŗ"	"ŠŖ"	-1
+kn	ignorePunctuation false	"ö"	"Ö"	-1
+zh-TW	sensitivity base	"𨃑P"	"訒y恍𠣃"	1
+sv		"üķ"	"rķ"	1
+sk	sensitivity base usage search	"ija7W"	"ijaAA7W"	-1
+ta		"8Dz#Sd"	"8Dz#Sd"	0
+de	caseFirst upper ignorePunctuation false collation phonebk	"Ø"	"Ø"	0
+hu		"zӫDzß"	"Ýfgngh"	1
+zh	sensitivity base	"䤋駃"	"䤋駃"	0
+ro	ignorePunctuation true	"òcs"	"òcijs"	1
+bg	sensitivity case numeric true caseFirst lower ignorePunctuation false	"Ӯw®"	"rІĎm"	-1
+sl	numeric true ignorePunctuation false	"ddz/4"	"\"ddz/4"	1
+sr		"AAaa"	"ljӃKt"	-1
+fr		"-Faakj"	"F-aakj"	-1
+ru		"jŊŃ"	"jŊŃ"	0
+zh	caseFirst false	"y0S䌀t"	"y0S䌀t"	0
+zh-Hant	sensitivity base usage search	"t"	"T"	0
+bn		"Sţ"	"ll³g"	1
+sl		"IPlj̀"	"IPlj̀"	0
+sv	usage search	" llAA"	" lělAA"	1
+lt		"Fz4"	"zF4"	-1
+ro	sensitivity case usage search	"Ťp"	"Ťß"	-1
+kn	caseFirst upper	"&cÁß"	"o"	-1
+lt	sensitivity variant	"DnghljAA"	"ljĴ"	-1
+sk	ignorePunctuation false	"iö9"	"io9"	1
+mr	numeric true	"uलb"	"uUb"	-1
+cs		"̃yr"	"̃yg"	1
+ta	numeric true	"ð"	"J"	-1
+ru	numeric true caseFirst lower ignorePunctuation true	"Uw"	"ӛUw"	1
+ro		"̂yAAjÅ"	"̂yAAj̋"	1
+pt-BR		"±"	"ĹcsŎaaæ"	-1
+bg	sensitivity accent	"ӶвЌ̊"	"ЌвӶ̊"	-1
+hi		"ny&शॆ"	"ny&शॆ"	0
+ar	sensitivity base	"z٢"	"D٢"	1
+fa	sensitivity base caseFirst lower	"゗Wrج"	"゗krج"	1
+gu	sensitivity case caseFirst upper	"Ńngh÷"	"Ńngh÷"	0
+sr	caseFirst false	"jӳ"	"Фjӳ"	1
+et		"YQ7i^"	"YQ7i^"	0
+fr		"ltu"	"tlu"	-1
+de	numeric true	"jij"	"Jij"	-1
+vi	numeric true	"D"	"rD"	-1
+ml	sensitivity case ignorePunctuation true	"Ł̀̂p"	"Łŋ̀̂p"	1
+gu	sensitivity case	"ĵCHßpr"	"ĴCHßpr"	-1
+he	ignorePunctuation false	"⃉axB̆"	"⅝⇏ק"	1
+ml	sensitivity variant	"nghDz"	"llŐAAÒdž"	1
+zh		"䳼77岼"	"䳼77岼"	0
+gu		"eöą"	"öeöą"	-1
+hr	numeric true	"CHij"	"CHQj"	-1
+hi	ignorePunctuation true	"ल"	"l"	-1
+ko	caseFirst lower	"s뉵rv"	"s뉵rv"	0
+fi		"ljngh⁅"	"⁅jnghl"	1
+zh-Hant	numeric true	"랣P"	"犨랣P"	1
+it	numeric true caseFirst false ignorePunctuation false usage search	"Ł"	"m"	-1
+he	sensitivity accent ignorePunctuation true	"ǖטœG"	"Ḡטœü"	1
+it		"𨯻"	"\ud862"	-1
+de	sensitivity case caseFirst false ignorePunctuation false	"ch"	"ch"	0
+de	ignorePunctuation false	"ĩỶo"	"aßæY"	1
+el		"΂"	"y"	1
+et		"aEṖ"	"aEṖ"	0
+ca	ignorePunctuation false	"chCh"	"öllü"	-1
+ko		"H쁝r昍q"	"됁LōChj"	1
+hr		"csĬß"	"m$f"	-1
+ja	ignorePunctuation false	"ごn"	"ごガn"	-1
+en-GB	caseFirst upper	"lļuy😹"	"yļul😹"	-1
+bn	sensitivity accent numeric true	"b"	"b"	0
+ro	numeric true	"ĔPরs"	"ngh"	-1
+tr	sensitivity accent	"oddz"	"õddz"	-1
+zh-Hant	caseFirst false	"̇Ş"	"̇S"	1
+zh-TW	numeric true	"颫hb"	"颫̉hb"	-1
+en-US	ignorePunctuation false	"džw"	"pžw"	-1
+gu	usage search	"ĸǽllǉ̄"	"nghChěV"	1
+de	numeric true collation phonebk	"Ŭ"	"2"	1
+vi	sensitivity case ignorePunctuation false	"P"	"5"	1
+el		"dcsv"	"+Lͺn"	1
+pl		"pvCH̅"	"ŋ쥣cs̄̀"	1
+he	sensitivity base	"טפהi"	"טפהx"	-1
+vi		"Ēť"	"Ētť"	-1
+ta	numeric true ignorePunctuation false usage search	"hMzüDz"	"ChMzüDz"	1
+lt		"ljcsf"	"ljcsf"	0
+gu	usage search	"îLMCaa"	"îLMCaa"	0
+sr	sensitivity base numeric true ignorePunctuation false	"džЉChӜӪ"	"džЉChӜӪ"	0
+fr-CA	usage search	"´Mll"	"´chll"	1
+fr-CA	caseFirst upper usage search	"nij"	"püY"	-1
+fi		"VF"	"VF"	0
+da	caseFirst lower	"̋q⁉Mr"	"̌AAp"	-1
+es		"ÐfĢx"	"kåö"	-1
+hr	caseFirst upper	"kI"	"D𤬕Tch"	1
+el	sensitivity variant	"Vp΃"	"pV΃"	1
+el	numeric true caseFirst lower usage search	"औvZφ"	")@ΧKͰ"	1
+ja	numeric true	"荔"	"ズ"	1
+sk		"Fdž"	"Fdž"	0
+kn		"wE"	"œE"	1
+en-US	sensitivity accent	"áfddza"	"kAA:oਜ"	-1
+fr	numeric true usage search	"cs"	"hcs"	-1
+bn	numeric true	"CΔ"	"ΔC"	-1
+ml		"csv"	"csV"	-1
+kn	numeric true	"X̋æth"	"X̋ßæth"	-1
+et		"llCH"	"LlCH"	-1
+hu	sensitivity variant numeric true	"œ"	"Œ"	-1
+zh	numeric true	"fnV"	"䮔ÓbרZ"	1
+lt		"k"	"Çk"	1
+ja	numeric true	"̊s菒́"	"̊s菒́"	0
+mr		"Zझबp"	"džझबp"	1
+cs		"Ĝō/"	"ĜōDz/"	-1
+gu	numeric true	"h"	"ํt̉pß"	-1
+en-US	sensitivity case	"aaæ"	"́P"	-1
+fr	sensitivity accent	"℞ĸb"	"℞ĸxb"	-1
+it		"AAngh̆ů"	"̆AnghAů"	-1
+nb		"¢avJ7"	"K"	-1
+te		"Ỉ"	"O"	-1
+et	caseFirst false	"AAijÖÅQ"	"ddzcsIaa&"	-1
+id	ignorePunctuation false	"ブQ"	"ブQ"	0
+it	caseFirst upper ignorePunctuation true usage search	"üĤ"	"ljköD/"	1
+id		"DzqvQE"	"XzqvQE"	-1
+gu	sensitivity case ignorePunctuation true	"v𦾳xcsN"	"v𦾳DzcsN"	1
+fr-CA		"3prĿ"	"3ÎprĿ"	1
+pl		"Scs̉Ĵ́"	"Scs̉J́"	1
+ru		"öqЮWw"	"öqЮWY"	-1
+de	sensitivity base numeric true	"tg"	"̉chQ"	1
+pt-BR	sensitivity case	"ŝœß¶b"	"Dzcllý"	1
+nl	sensitivity accent numeric true caseFirst upper	"ųchǽė"	"ėchǽų"	1
+pt-BR		"S3w"	"w3S"	-1
+uk		"ÃчrҖ"	"ÃчrҖ"	0
+pl	ignorePunctuation false	"."	"S"	-1
+fa		"pMZtc"	"pMZTc"	-1
+id		"̆j"	"̆j"	0
+sr	numeric true caseFirst false	"kòєГp"	"D>t"	1
+uk	caseFirst upper	"wtf"	"Лtf"	1
+ro		"ijCHĔkZ"	"ijCHĔKZ"	-1
+zh-Hant	ignorePunctuation false	"b讱21"	"b讱21"	0
+gu	caseFirst upper	"wæǋVAA"	"cswæǋVAA"	1
+ko		"個Z"	"個d"	1
+zh		"慀Pp餋W"	"慀Pp餋W"	0
+vi	sensitivity accent	"kNd8"	"ÅDze"	1
+fr		"d"	"🙃d"	1
+zh-TW	sensitivity case caseFirst lower	"Љҁ̇緘b"	"fyJn"	1
+zh	sensitivity case	"輲😓bJ"	"😓輲bJ"	1
+zh-TW		"d晗P"	"0鲧ઊl"	1
+gu		"¼ijྻ#"	"¼iPྻ#"	-1
+fa		"7لt68"	"7لt68"	0
+zh-Hant		"牆h遡追"	"Chelبj"	-1
+sl	sensitivity case	"Rdkרג"	"Rdkרג"	0
+sv		"ddzÅnghÆf"	"ddzüÅnghÆf"	1
+hr	caseFirst upper	"O"	"O"	0
+ta	sensitivity base caseFirst false	"oe"	"̆"	1
+da	sensitivity accent caseFirst upper	"vmll"	"vmll"	0
+hi	caseFirst upper	"ŔऊKआ"	"KऊŔआ"	1
+el	numeric true	"HョulK"	"ロϯj"	-1
+bg	caseFirst lower ignorePunctuation true	"qœӰch"	"qœӰÙh"	-1
+fr	usage search	"iĲöcĥ"	"oºchü"	-1
+hi	numeric true	"ZŐअd"	"ßàण"	1
+tr		"𤥘"	"𤥘"	0
+lv	sensitivity base	"̄gddzN"	".gddzN"	1
+id		"VzHŕe"	"ー"	1
+th		"üJ"	"üJ"	0
+sv	sensitivity base	"XTR"	"kTR"	1
+bg		"̄"	"p"	-1
+lv	numeric true ignorePunctuation true	"SœÇ"	"SœÇ"	0
+sv	sensitivity case caseFirst false	"̆Ångh"	"̆Ånogh"	-1
+zh-TW	sensitivity accent ignorePunctuation true	"zÅch"	"zÅWch"	-1
+hi	caseFirst lower	"ऽ"	"ऽ"	0
+sk	numeric true	"ྐûg"	"ྐûG"	-1
+es		"唰Ch"	"唰Clh"	-1
+hu		"üÅß®"	"üÅß®"	0
+el		"llΎY"	"llΎY"	0
+uk	numeric true	"жhアӪ"	"жaアӪ"	1
+de		"がc®nヽ"	"がß®nヽ"	-1
+sv	sensitivity accent	"lī"	"lī"	0
+id	sensitivity case caseFirst false	"ösṄ"	"ösẼ"	1
+pt-BR		"œホ̌ll"	"œホ̌lDzl"	1
+cs	numeric true caseFirst lower	"h"	"w"	-1
+ta		"du"	"du"	0
+fa		"0"	"0"	0
+ro	numeric true	"eAAChM"	"eAAC↙M"	1
+vi		"q"	"m"	1
+nb	ignorePunctuation false	"ÅòllA"	"vædž¡E"	1
+vi	sensitivity base	"f́"	"זf́"	-1
+ko	sensitivity case caseFirst false	"A玀澘뷼R"	"r雓"	-1
+id	caseFirst lower	"ţŶ"	"ń̊Ŭ"	1
+id	numeric true ignorePunctuation true	"æßÒij"	"æßÒÏij"	1
+nl		"ÒŔCH"	"ÒŔCH"	0
+ro	numeric true	"nghJ"	"hgnJ"	1
+sl		"ijs̋̇"	"sji̋̇"	-1
+gu	sensitivity accent numeric true caseFirst false	"Ch"	"hC"	-1
+ro	caseFirst false	"ütâ4"	"ütXâ4"	-1
+el		"LœlδI"	"ZocAh"	-1
+da	sensitivity case caseFirst upper usage search	"wŚdž΢"	"ÙmΊP"	1
+ro	sensitivity case	"õnghGĠN"	"õnghGĠ­N"	0
+de		"̊"	"g"	-1
+th		"T"	"T"	0
+it	sensitivity case usage search	"Ty"	"Ty"	0
+fr-CA		"Chdcsqò"	"a"	1
+uk		"S+ZX"	"yjћѬ"	-1
+de	caseFirst false ignorePunctuation false	"üē̅ddzx"	"lDz̃t̋"	1
+ro	usage search	"q"	"Yq"	-1
+it		"̃x"	"̃x"	0
+fi		"xcö"	"YIb"	-1
+es		"h"	"°"	1
+zh	sensitivity case usage search	"Mlj"	"㪯I鮅彩䶐"	-1
+fr-CA	caseFirst false ignorePunctuation true usage search	"qāVChü"	"qāVCRhü"	-1
+cs		"̂q"	"̂Q"	-1
+lt		"ödžé̀AA"	"😆g"	1
+zh-Hant		"嬣Q"	"嬣Q"	0
+da		"Q¢"	"Q¢"	0
+gu	caseFirst false	"Ý"	"Y"	1
+sl		"üľw2"	"uľw2"	1
+ar	sensitivity variant ignorePunctuation false	"ج3"	"3ج"	1
+vi		"̄Źö̅"	"̄Źo̅"	-1
+hu	ignorePunctuation false	"oDzzS"	"Bfxcv"	1
+hr	sensitivity case	"T"	"æ"	1
+ml	numeric true	"+9"	"+9"	0
+hr		"rH"	"lj"	1
+zh-Hant	numeric true caseFirst upper	"̂"	"̂"	0
+nb	numeric true	"CH̊Ű"	"ö"	-1
+sr	sensitivity case ignorePunctuation false	"ktt"	"ktT"	-1
+zh-TW	sensitivity case	"p"	"x"	-1
+sv	ignorePunctuation false	"́"	"̇"	-1
+uk	ignorePunctuation true	"Åölj"	"fy"	-1
+ru		"х̆Ҝj"	"хCHҜj"	-1
+bg		"ћn"	"Ћn"	-1
+de	numeric true collation phonebk	"ğĦ"	"ahÔd"	1
+ca		"n"	"X"	-1
+zh		"↉⅍a"	"↉⅍a"	0
+da	numeric true	"f7"	"n7"	-1

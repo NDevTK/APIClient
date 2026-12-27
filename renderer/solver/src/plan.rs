@@ -1,12 +1,13 @@
 //! From the facts of a path to searches for a text: which units of which source are sought, and what every fact says of them.
 
 use crate::fact::{Fact, Step};
-use crate::way::Source;
-use renderer_base::Text;
-use renderer_js::origin::{ALL, Places};
+use crate::sources::{Source, Sources};
+use renderer_base::{Text, decode};
+use renderer_js::origin::{ALL, Bound, Cutting, Places};
 use renderer_js::store::Name;
 use renderer_js::unknown::Holds;
-use renderer_string_domain::{Cut, Question, Stage, Test};
+use renderer_string_domain::{Cut, Question, Split, Stage, Test, is_counted};
+use std::rc::Rc;
 
 /// Some units of what a source holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -16,6 +17,14 @@ struct Part {
 }
 
 impl Part {
+    /// What stands in its place in `text`, where that is `held` but for the part.
+    fn of(self, held: &Text, text: &Text) -> Option<Text> {
+        let (held, text): (Vec<u16>, Vec<u16>) = (held.units().collect(), text.units().collect());
+        let (before, after) = (&held[..self.from as usize], &held[self.to as usize..]);
+        let inside = text.strip_prefix(before)?.strip_suffix(after)?;
+        Some(Text::from_units(inside))
+    }
+
     fn is_apart(self, other: Part) -> bool {
         self.to <= other.from || other.to <= self.from
     }
@@ -42,14 +51,53 @@ pub(crate) struct Plan {
     left: Vec<Part>,
     /// Whether finding none proves that no text leads there, whatever the other sources hold.
     pub proves: bool,
+    /// The one thing that is asked, for a source whose text is to make a given one: with that all other facts are given.
+    only: Option<Rc<Fact>>,
+    /// What is asked beside, though no path has to have it: another plan seeks without.
+    wish: Option<Rc<Fact>>,
 }
 
 impl Plan {
+    /// Seeks nothing: the text is found.
+    pub fn ready(source: Name) -> Plan {
+        Plan {
+            source,
+            kind: Kind::Whole,
+            left: Vec::new(),
+            proves: false,
+            only: None,
+            wish: None,
+        }
+    }
+
+    /// The same with this beside.
+    pub fn wishing(&self, wish: Rc<Fact>) -> Plan {
+        Plan {
+            proves: false,
+            wish: Some(wish),
+            ..self.clone()
+        }
+    }
+
+    /// Seeks the text of the first source of the fact with nothing but that and what the source can hold.
+    pub fn only(fact: Fact, of: &Sources) -> Option<Plan> {
+        let source = fact.sources().next()?;
+        let to = self::source(of, source).held.len() as u32;
+        Some(Plan {
+            source,
+            kind: Kind::Whole,
+            left: vec![Part { from: 0, to }],
+            proves: false,
+            only: Some(Rc::new(fact)),
+            wish: None,
+        })
+    }
+
     /// What is sought for the last fact, one plan after the other: in each source it is about, the others staying as they are.
     ///
     /// Residual: a pair of texts that leads there only together is not found, and the arm runs with its answer given. The diff
     /// that seeks the texts of a fact's sources at once finds it; the tests over scripts made by chance count such pages.
-    pub fn all(last: &Fact, of: &[Source]) -> Vec<Plan> {
+    pub fn all(last: &Fact, of: &Sources) -> Vec<Plan> {
         let mut plans: Vec<Plan> = Vec::new();
         for source in last.sources() {
             if plans.iter().all(|plan| plan.source != source) {
@@ -59,7 +107,7 @@ impl Plan {
         plans
     }
 
-    fn of(last: &Fact, name: Name, of: &[Source]) -> Vec<Plan> {
+    fn of(last: &Fact, name: Name, of: &Sources) -> Vec<Plan> {
         let source = source(of, name);
         let whole = Part {
             from: 0,
@@ -77,7 +125,8 @@ impl Plan {
                 continue;
             };
             all &= sought.holds == Holds::ForEvery;
-            if fact.given && parts.iter().all(|part| part.is_apart(sought.run)) {
+            let is_new = |part: &Part| part.is_apart(sought.run) && *part != sought.run;
+            if fact.given && parts.iter().all(is_new) {
                 parts.push(sought.run);
             }
         }
@@ -87,6 +136,8 @@ impl Plan {
             kind,
             left,
             proves,
+            only: None,
+            wish: None,
         };
         let mut plans = Vec::new();
         if parts != [whole] {
@@ -99,12 +150,14 @@ impl Plan {
         plans
     }
 
-    /// The questions about the next part to be found, where the source holds this text.
-    pub fn questions(&self, held: &Text, of: &[Source]) -> Vec<Question> {
+    /// The questions about the next part to be found, where the source holds this text. None of the texts that were tried has it.
+    pub fn questions(&self, held: &Text, of: &Sources, tried: &[(Name, Text)]) -> Vec<Question> {
         let part = *self.left.last().expect("a plan that is not at its end");
         let source = source(of, self.source);
         let mut questions = Vec::new();
-        for fact in source.facts.iter() {
+        let is_asked = |fact: &&Rc<Fact>| self.only.is_none() || fact.number.is_none();
+        let facts = source.facts.iter().filter(is_asked);
+        for fact in facts.chain(&self.only).chain(&self.wish) {
             let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
                 continue;
             };
@@ -125,6 +178,16 @@ impl Plan {
                 stages: sought.stages,
             });
         }
+        if let [part] = self.left[..] {
+            let tried = tried.iter().filter(|(source, _)| *source == self.source);
+            questions.extend(tried.filter_map(|(_, text)| {
+                Some(Question {
+                    test: Test::Equal(part.of(held, text)?),
+                    yes: false,
+                    stages: Vec::new(),
+                })
+            }));
+        }
         questions
     }
 
@@ -141,7 +204,7 @@ impl Plan {
     }
 
     /// A few units that the facts about the source name, and one that they do not.
-    pub fn letters(&self, of: &[Source]) -> Vec<u16> {
+    pub fn letters(&self, of: &Sources) -> Vec<u16> {
         let source = source(of, self.source);
         let known = source.facts.iter().flat_map(|fact| {
             let test = match &fact.test {
@@ -169,9 +232,9 @@ impl Plan {
     }
 }
 
-fn source(of: &[Source], name: Name) -> &Source {
-    let source = of.iter().find(|source| source.name == name);
-    source.expect("a text says it came from a source the path has read")
+fn source(of: &Sources, name: Name) -> &Source {
+    of.get(name)
+        .expect("a text says it came from a source the path has read")
 }
 
 /// How the text of a fact comes from the units that are sought.
@@ -179,15 +242,20 @@ struct Sought {
     stages: Vec<Stage>,
     /// `ForEvery` where the fact asks this of every text the source may hold, whatever other sources do.
     holds: Holds,
-    /// How long it is as the sources stand, and which units of the source it has there, from the unit numbered `at` on.
-    length: u32,
+    /// The text as the sources stand, and which units of the source it has there, from the unit numbered `at` on.
+    ///
+    /// Residual: it is copied whole at each search. The diff that gives the solver's own work a machine does so at the quantum;
+    /// until then a question about a text of megabytes holds the driver up for as long.
+    units: Vec<u16>,
+    /// Whether they spell the text, so that places in the one are none in the other.
+    is_decoded: bool,
     at: u32,
     run: Part,
 }
 
 impl Sought {
     /// `None` where the text is not made of these units and others that are known.
-    fn of(fact: &Fact, name: Name, part: Part, held: &Text, of: &[Source]) -> Option<Sought> {
+    fn of(fact: &Fact, name: Name, part: Part, held: &Text, of: &Sources) -> Option<Sought> {
         /// Of a text put together so far.
         enum Made {
             Known(Vec<u16>),
@@ -196,7 +264,8 @@ impl Sought {
         let mut made: Vec<Made> = Vec::new();
         for step in &fact.steps {
             let next = match step {
-                Step::Known(text) => Made::Known(text.units().collect()),
+                // Of units that were made the fact holds for the text at hand alone, and so do they.
+                Step::Known(text) | Step::Made(text) => Made::Known(text.units().collect()),
                 Step::Of(other) if *other != name => {
                     Made::Known(source(of, *other).held.units().collect())
                 }
@@ -213,7 +282,8 @@ impl Sought {
                         } else {
                             Holds::AtHand
                         },
-                        length,
+                        units: held.units().collect(),
+                        is_decoded: false,
                         at: 0,
                         run: Part {
                             from: 0,
@@ -223,7 +293,6 @@ impl Sought {
                     sought.stage_around(units(0, part.from), units(part.to, length));
                     Made::Sought(sought)
                 }
-                Step::Made => return None,
                 Step::Join => match (made.pop()?, made.pop()?) {
                     (Made::Known(right), Made::Known(mut left)) => {
                         left.extend(right);
@@ -239,14 +308,18 @@ impl Sought {
                     }
                     (Made::Sought(_), Made::Sought(_)) => return None,
                 },
-                Step::Cut(places) => match made.pop()? {
+                Step::Decode { plus } => match made.pop()? {
+                    Made::Known(units) => Made::Known(decode::decoded(units, *plus)?),
+                    Made::Sought(sought) => Made::Sought(sought.decoded(*plus)?),
+                },
+                Step::Cut(cutting) => match made.pop()? {
                     Made::Known(units) => {
-                        let (start, count) = places.of(units.len() as u32);
+                        let (start, count) = cutting.of(&units);
                         let from = start as usize;
                         Made::Known(units[from..from + count as usize].to_vec())
                     }
                     Made::Sought(mut sought) => {
-                        sought.cut(*places);
+                        sought.cut(*cutting);
                         Made::Sought(sought)
                     }
                 },
@@ -266,20 +339,36 @@ impl Sought {
     }
 
     fn around(&mut self, before: &[u16], after: &[u16]) {
-        self.length += (before.len() + after.len()) as u32;
+        self.units = [before, &self.units[..], after].concat();
         self.at += before.len() as u32;
         self.stage_around(Text::from_units(before), Text::from_units(after));
     }
 
-    fn cut(&mut self, places: Places) {
-        let (start, count) = places.of(self.length);
-        let count_of = |units: u32| (units != ALL).then_some(units);
-        self.stages.push(Stage::Cut(Cut {
-            skip: places.skip,
-            last: count_of(places.last),
-            first: count_of(places.first),
-            drop: places.drop,
-        }));
+    /// `None` where a search cannot count the stages.
+    fn decoded(mut self, plus: bool) -> Option<Sought> {
+        self.stages.push(Stage::Decode { plus });
+        // Where the text at hand spells none, nothing of it says where units would be.
+        self.units = decode::decoded(self.units, plus).unwrap_or_default();
+        self.is_decoded = true;
+        is_counted(&self.stages).then_some(self)
+    }
+
+    fn cut(&mut self, cutting: Cutting) {
+        let (start, count) = cutting.of(&self.units);
+        self.stages.push(stage(cutting));
+        if !is_counted(&self.stages) {
+            // It is taken to be counted from the start, as it lies in this text.
+            let at_hand = Places::between(Bound::Start(start), Bound::Start(start + count));
+            self.stages.pop();
+            self.stages.push(stage(Cutting::Places(at_hand)));
+            self.holds = Holds::AtHand;
+        }
+        if self.is_decoded {
+            // Which units spell those inside only the decoding knows, so all of them are sought.
+            let from = start as usize;
+            self.units = self.units[from..from + count as usize].to_vec();
+            return;
+        }
         // The units of the source that are inside, or the place between two where they would be.
         let (begin, end) = (self.at, self.at + self.run.to - self.run.from);
         let inside = |at: u32| at.clamp(start, start + count).clamp(begin, end);
@@ -289,6 +378,24 @@ impl Sought {
             to: self.run.from + to - begin,
         };
         self.at = from.saturating_sub(start);
-        self.length = count;
+        let from = start as usize;
+        self.units = self.units[from..from + count as usize].to_vec();
+    }
+}
+
+fn stage(cutting: Cutting) -> Stage {
+    let count_of = |units: u32| (units != ALL).then_some(units);
+    match cutting {
+        Cutting::Places(places) => Stage::Cut(Cut {
+            skip: places.skip,
+            last: count_of(places.last),
+            first: count_of(places.first),
+            drop: places.drop,
+        }),
+        Cutting::Split(split) => Stage::Split(Split {
+            unit: split.unit,
+            from: split.from,
+            to: count_of(split.to),
+        }),
     }
 }

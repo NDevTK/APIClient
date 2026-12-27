@@ -2,13 +2,15 @@
 //! (docs/spec/tool-output.md). An endpoint holds one request for each set of names the page sent it, so an exchange that
 //! repeats one changes a count and adds nothing.
 
+use fetch_metadata::Destination;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::egress_url::origin_serialization;
 use apiclient_view::body::{Composed, NodeValue};
 use apiclient_view::endpoint::{
     Basis, GroupKey, ObservedRequest, ObservedRow, Outcome, Part, RequestKind,
 };
-use apiclient_view::surface::{Body, BodyContent, Domain, Example, Param, Provenance};
+use apiclient_view::surface::{Body, BodyContent, Domain, Example, Location, Param, Provenance};
 use url::Url;
 
 use crate::operation::Stated;
@@ -25,7 +27,8 @@ pub struct Exchange {
     pub method: String,
     /// The URL as the zone's parser serialized it, with no fragment.
     pub url: String,
-    pub destination: String,
+    pub destination: Destination,
+    pub is_prefetch: bool,
     pub redirected: bool,
     pub requester: Option<(String, String)>,
     pub headers: Vec<(String, String)>,
@@ -36,24 +39,26 @@ pub struct Exchange {
 }
 
 fn kind_of(x: &Exchange) -> RequestKind {
-    match x.destination.as_str() {
+    // A file of a page that may come next, or that page itself: no script reads the answer.
+    if x.is_prefetch {
+        return RequestKind::Asset;
+    }
+    match x.destination {
         // A form's POST is composed by the page; a link's address and a form's GET name a document.
-        "document" | "embed" | "frame" | "iframe" | "object" if x.body.is_none() => {
-            RequestKind::Page
-        }
-        "document" | "embed" | "frame" | "iframe" | "object" => RequestKind::Call,
+        of if of.is_navigation() && x.body.is_none() => RequestKind::Page,
+        of if of.is_navigation() => RequestKind::Call,
         // Fetch §2.2.5 Requests: `fetch()`, XMLHttpRequest, sendBeacon() and EventSource have the empty destination. The
         // page's own code reads what they answer, a script's text too, so the reply's type decides nothing.
-        "" | "websocket" => RequestKind::Call,
+        Destination::None => RequestKind::Call,
         _ => RequestKind::Asset,
     }
 }
 
-fn param(name: &str, location: &str, value: &str) -> Param {
+fn param(name: &str, location: Location, value: &str) -> Param {
     Param {
         name: name.to_owned(),
-        location: location.to_owned(),
-        value_class: "concrete".to_owned(),
+        location,
+        unknown: None,
         examples: vec![example(value)],
         domain: Domain::default(),
     }
@@ -66,7 +71,7 @@ fn query(q: Option<&str>) -> Vec<Param> {
         .filter(|p| !p.is_empty())
         .map(|p| {
             let (name, value) = p.split_once('=').unwrap_or((p, ""));
-            param(name, "query", value)
+            param(name, Location::Query, value)
         })
         .collect()
 }
@@ -94,7 +99,7 @@ fn path_params(template: &[Part], address: &str) -> Vec<Param> {
                     .and_then(|v| v.strip_suffix(&**behind));
                 let own =
                     own.expect("an address of the template holds the bytes around its unknown");
-                Some(param(name, "path", own))
+                Some(param(name, Location::Path, own))
             }
         })
         .collect()
@@ -116,7 +121,7 @@ enum Place {
 
 impl Place {
     fn of(p: &Param) -> Place {
-        if p.location == "path" {
+        if p.location == Location::Path {
             Place::Path
         } else {
             Place::Query
@@ -150,7 +155,7 @@ fn composed(b: &mut Option<Body>) -> Option<&mut Composed> {
 /// What makes two requests to one endpoint the same one: what they are for and the names they carry.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Shape {
-    destination: String,
+    destination: Destination,
     redirected: bool,
     credentialed: bool,
     headers: BTreeSet<String>,
@@ -221,12 +226,13 @@ pub fn read(x: &Exchange, splits: &Splits) -> Vec<SentTo> {
         .find(|(n, _)| n.eq_ignore_ascii_case("content-type"));
     let body = x.body.as_ref().filter(|b| !b.is_empty());
     let body = body.map(|b| sent_body::read(mime.map(|(_, v)| v.as_str()), b));
-    let url = Url::parse(&x.url).expect("an exchange's URL is one the zone's parser serialized");
+    let url =
+        Url::parse(&x.url, None).expect("an exchange's URL is one the zone's parser serialized");
     let path = url.path();
     let file = kind_of(x) == RequestKind::Asset;
     let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path), file);
     let mut key = GroupKey {
-        origin: url.origin().ascii_serialization(),
+        origin: origin_serialization(&url),
         method: x.method.clone(),
         template,
         operation: None,
@@ -303,7 +309,7 @@ impl Endpoint {
         let at = composed(&mut body).map(|c| places(c)).unwrap_or_default();
         let named = |p: &Param| (Place::of(p), vec![p.name.clone()]);
         let shape = Shape {
-            destination: x.destination.clone(),
+            destination: x.destination,
             redirected: x.redirected,
             credentialed: x.credentialed,
             headers: x
@@ -370,7 +376,7 @@ impl Endpoint {
         let request = ObservedRequest {
             kind,
             exchanges: was + new.times,
-            destination: x.destination,
+            destination: x.destination.name().to_owned(),
             redirected: x.redirected,
             requester: x.requester,
             address,
@@ -424,11 +430,12 @@ pub mod tests {
         parts.remove(0).key
     }
 
-    pub fn exchange(method: &str, url: &str, destination: &str, mime: &str) -> Exchange {
+    pub fn exchange(method: &str, url: &str, destination: Destination, mime: &str) -> Exchange {
         Exchange {
             method: method.to_owned(),
             url: url.to_owned(),
-            destination: destination.to_owned(),
+            destination,
+            is_prefetch: false,
             redirected: false,
             requester: Some((
                 "https://www.a.test/".to_owned(),
@@ -453,7 +460,12 @@ pub mod tests {
                 "text/plain;charset=UTF-8".to_owned(),
             )],
             body: Some(body.as_bytes().to_vec()),
-            ..exchange("POST", "https://gql.a.test/gql", "", "application/json")
+            ..exchange(
+                "POST",
+                "https://gql.a.test/gql",
+                Destination::None,
+                "application/json",
+            )
         }
     }
 
@@ -529,7 +541,7 @@ pub mod tests {
             exchange(
                 "GET",
                 &format!("https://a.test/users/{id}/posts?n=1"),
-                "",
+                Destination::None,
                 "",
             )
         };
@@ -538,13 +550,20 @@ pub mod tests {
         assert!(!add(&mut e, at(8), None));
         let p = &e.row.requests[0].params[0];
         let values: Vec<&str> = p.examples.iter().map(|e| e.text.as_str()).collect();
-        assert_eq!((p.name.as_str(), p.location.as_str()), ("users id", "path"));
+        assert_eq!((p.name.as_str(), p.location), ("users id", Location::Path));
         assert_eq!(values, ["8", "7"]);
     }
 
     #[test]
     fn a_query_keeps_its_spelling() {
-        let at = |q: &str| exchange("GET", &format!("https://a.test/s/?{q}"), "", "text/html");
+        let at = |q: &str| {
+            exchange(
+                "GET",
+                &format!("https://a.test/s/?{q}"),
+                Destination::None,
+                "text/html",
+            )
+        };
         let mut e = Endpoint::new(key_of(&at("")), vec![]);
         add(&mut e, at("q=a%20b&q=c&flag"), None);
         assert!(!add(&mut e, at("q=d&flag&q=c"), None));
@@ -566,14 +585,24 @@ pub mod tests {
     /// What a request is follows from who asks for it, never from its address or its reply's type.
     #[test]
     fn a_kind_is_a_fact_of_the_exchange() {
-        let k = |d: &str, mime: &str| kind_of(&exchange("GET", "https://a.test/api.js", d, mime));
-        assert_eq!(k("", "application/json"), RequestKind::Call);
-        assert_eq!(k("", ""), RequestKind::Call);
-        assert_eq!(k("", "text/javascript"), RequestKind::Call);
-        assert_eq!(k("", "image/svg+xml"), RequestKind::Call);
-        assert_eq!(k("script", "application/json"), RequestKind::Asset);
-        assert_eq!(k("iframe", "text/html"), RequestKind::Page);
-        let mut post = exchange("POST", "https://a.test/login", "document", "text/html");
+        let k = |d: Destination, mime: &str| {
+            kind_of(&exchange("GET", "https://a.test/api.js", d, mime))
+        };
+        assert_eq!(k(Destination::None, "application/json"), RequestKind::Call);
+        assert_eq!(k(Destination::None, ""), RequestKind::Call);
+        assert_eq!(k(Destination::None, "text/javascript"), RequestKind::Call);
+        assert_eq!(k(Destination::None, "image/svg+xml"), RequestKind::Call);
+        assert_eq!(
+            k(Destination::Script, "application/json"),
+            RequestKind::Asset
+        );
+        assert_eq!(k(Destination::IFrame, "text/html"), RequestKind::Page);
+        let mut post = exchange(
+            "POST",
+            "https://a.test/login",
+            Destination::Document,
+            "text/html",
+        );
         post.body = Some(b"a=b".to_vec());
         assert_eq!(kind_of(&post), RequestKind::Call);
         post.outcome = Outcome::NetworkError("refused".to_owned());

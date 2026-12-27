@@ -1,14 +1,14 @@
 //! Sets of characters: as they are made, member by member, and as a program holds them.
 
-use renderer_unicode::Case;
 use std::collections::{BTreeMap, BTreeSet};
+use unicode::Case;
 
 /// A set that grows, as ranges with a gap between any two: the first of each, with its last.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub(crate) struct Ranges(BTreeMap<u32, u32>);
 
 /// Ends the code points a range may reach.
-const LAST: u32 = renderer_unicode::END - 1;
+const LAST: u32 = unicode::END - 1;
 
 impl Ranges {
     pub fn of(ranges: impl IntoIterator<Item = (u32, u32)>) -> Ranges {

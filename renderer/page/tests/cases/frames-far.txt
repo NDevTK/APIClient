@@ -1,0 +1,47 @@
+# Google Chrome for Testing 159.0.8154.112
+before about:blank about:blank
+after null true true true
+href threw SecurityError: Failed to read a named property 'href' from 'Location': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+document threw SecurityError: Failed to read a named property 'document' from 'Window': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+any threw SecurityError: Failed to read a named property 'foo' from 'Window': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+early threw SecurityError: Failed to read a named property 'early' from 'Window': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+set threw SecurityError: Failed to set a named property 'foo' on 'Window': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+closed false
+parent true
+top true
+self true,true,true
+opener null
+postMessage function,true,
+focus function
+text [object Object]
+above null
+names window,self,location,closed,frames,length,top,opener,parent,blur,close,focus,postMessage,then
+symbols Symbol(Symbol.toStringTag),Symbol(Symbol.hasInstance),Symbol(Symbol.isConcatSpreadable)
+then undefined
+symbol undefined
+another symbol threw SecurityError: Failed to read a named property '[Symbol.iterator]' from 'Window': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+in threw SecurityError: Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+in it true
+as text threw SecurityError: Failed to read a named property from 'Window': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+name threw SecurityError: Failed to read a named property 'name' from 'Window': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+delete threw SecurityError: Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+define threw SecurityError: Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+descriptor {"enumerable":false,"configurable":true}
+of a method {"writable":false,"enumerable":false,"configurable":true}
+of none threw SecurityError: Failed to read a named property 'foo' from 'Window': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+location threw SecurityError: Failed to read a named property from 'Location': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+assign threw SecurityError: Failed to read a named property 'assign' from 'Location': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+replace function
+its names href,replace,then
+extensible true
+prevent threw SecurityError: Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+keys 0
+prototype threw SecurityError: Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+another threw SecurityError: Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true
+back true child 1 /child.html?b undefined false
+hides visible
+hidden hidden
+far null true
+gone true,,
+sandbox null allow-scripts
+its document threw SecurityError: Failed to read a named property 'document' from 'Window': Blocked a frame with origin "ORIGIN" from accessing a cross-origin frame. true

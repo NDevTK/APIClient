@@ -75,7 +75,6 @@ use super::quic_types::{
 use super::quic_versions::{
     ParsedQuicVersion, all_supported_versions, create_quic_version_label, unsupported_quic_version,
 };
-use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::quiche::common::quiche_endian::QuicheVariableLengthIntegerLength;
 use crate::quiche::quic::test_tools::quic_test_utils::{
     TaggingDecrypter, TaggingEncrypter, build_unsized_data_packet, build_unsized_data_packet_sized,
@@ -83,6 +82,7 @@ use crate::quiche::quic::test_tools::quic_test_utils::{
     test_connection_id,
 };
 use crate::quiche::quic::test_tools::simple_data_producer::SimpleDataProducer;
+use crypto::digest::EvpMd;
 
 const VAR_INT62_ONE_BYTE: u8 = 0x00;
 const VAR_INT62_TWO_BYTES: u8 = 0x40;

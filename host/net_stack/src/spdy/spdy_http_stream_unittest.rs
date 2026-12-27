@@ -28,7 +28,7 @@ use crate::http::http_stream::HttpStream;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::spdy_protocol::{HTTP2_METHOD_HEADER, SpdyErrorCode};
 use crate::socket::socket_test_util::{IoMode, MockRead, MockWrite};
-use crate::url::gurl::Gurl;
+use url::Url;
 
 const LOWEST: RequestPriority = RequestPriority::Lowest;
 
@@ -191,10 +191,9 @@ fn request(
     upload_data_stream: Option<Rc<RefCell<dyn UploadDataStream>>>,
 ) -> Rc<HttpRequestInfo> {
     Rc::new(HttpRequestInfo {
-        url: Gurl::new(url),
         method: method.as_bytes().to_vec(),
         upload_data_stream,
-        ..HttpRequestInfo::default()
+        ..HttpRequestInfo::new(Url::parse(url, None).expect("an address"))
     })
 }
 
@@ -899,7 +898,7 @@ fn spdy_url_test() {
 
     assert_eq!(
         BASE_URL,
-        http_stream.stream().expect("the stream").url().spec()
+        http_stream.stream().expect("the stream").url().as_str()
     );
 
     callback.wait_for_result(&test.env);

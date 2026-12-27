@@ -1,21 +1,24 @@
-//! engine/host/check.h's regimes. `debug_assert!` is DCHECK, `assert!` and `panic!` are CHECK, and `dfail!` is DFAIL:
+//! Chromium's CHECK and DCHECK (base/check.h) in Rust. `debug_assert!` is DCHECK, `assert!` and `panic!` are CHECK, and `dfail!` is DFAIL:
 //! fatal in dev, and in release a record that its site was reached, after which the code beneath it goes on.
 
-use std::sync::OnceLock;
+use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
 
-static SINK: OnceLock<fn(&'static str, u32, &'static str)> = OnceLock::new();
+/// Where control came that should never have, or what is not built: file, line and message.
+pub type Site = (&'static str, u32, &'static str);
 
-/// Says who is told of a site a release run reached: file, line and message. Once a process.
-pub fn route(sink: fn(&'static str, u32, &'static str)) {
-    assert!(SINK.set(sink).is_ok(), "a process routes its records once");
-}
+static CROSSED: Mutex<BTreeSet<Site>> = Mutex::new(BTreeSet::new());
 
 #[cold]
 pub fn reached(file: &'static str, line: u32, message: &'static str) {
-    match SINK.get() {
-        Some(sink) => sink(file, line, message),
-        None => eprintln!("@GAP {file}:{line} {message}"),
-    }
+    let mut crossed = CROSSED.lock().unwrap_or_else(PoisonError::into_inner);
+    crossed.insert((file, line, message));
+}
+
+/// The sites that a release run crossed since this was asked last. Who runs a page asks behind each turn, since a sealed process has
+/// nowhere else to say it.
+pub fn crossed() -> BTreeSet<Site> {
+    std::mem::take(&mut *CROSSED.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// A point control should never reach, or a capability not built.
@@ -28,4 +31,16 @@ macro_rules! dfail {
             $crate::check::reached(file!(), line!(), $message);
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_site_is_said_once_each_time_it_is_asked_for() {
+        let site = ("a.rs", 7, "not built");
+        super::reached(site.0, site.1, site.2);
+        super::reached(site.0, site.1, site.2);
+        assert_eq!(super::crossed().into_iter().collect::<Vec<_>>(), [site]);
+        assert!(super::crossed().is_empty());
+    }
 }

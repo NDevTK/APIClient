@@ -4,10 +4,11 @@
 //! unknown it came from. A text without such a part pays nothing for that.
 
 use crate::object::tag;
-use crate::origin::{Bound, Places, Window};
+use crate::operate::Fault;
+use crate::origin::{Bound, Cutting, Places, Window};
 use crate::store::{Name, Store};
 use crate::unknown::Unknown;
-use renderer_base::Text;
+use renderer_base::{Text, decode};
 use renderer_heap::{List, Mem, Ref, Value, record};
 
 record! {
@@ -76,6 +77,19 @@ record! {
     }
 }
 
+record! {
+    /// The text that another with a part in it spells with escapes.
+    pub struct Decoded = 43 {
+        /// Whether a `+` there is a space.
+        plus: u16,
+        len: u32,
+        /// An unknown that has a part in it.
+        of: Ref<Unknown>,
+        from: Value,
+        units: Value,
+    }
+}
+
 /// In `marks`: a part lies somewhere in the text; some of its units do not fit a byte.
 const PARTS: u16 = 1;
 const WIDE: u16 = 2;
@@ -99,6 +113,7 @@ enum Form {
         start: u32,
     },
     Part(Ref<Part>),
+    Decoded(Ref<Decoded>),
 }
 
 /// A run of units of a text: `len` of them at `at`, which are `from_len` units of `of`'s text at `from`, or were made
@@ -145,6 +160,7 @@ fn form(mem: &Mem, v: Value) -> Form {
             }
         }
         12 => Form::Part(r.cast()),
+        43 => Form::Decoded(r.cast()),
         kind => panic!("a text's handle names a record of kind {kind}"),
     }
 }
@@ -168,6 +184,7 @@ fn head(store: &Store, mem: &Mem, v: Value) -> (u32, u16) {
         }
         // What a part's units are is asked where they are read.
         Form::Part(r) => (mem.get(r).len, PARTS | WIDE),
+        Form::Decoded(r) => (mem.get(r).len, PARTS | WIDE),
     }
 }
 
@@ -186,46 +203,206 @@ pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
     let (r, leaf) = mem.make::<Leaf>(units.len().div_ceil(each));
     leaf.wide = u16::from(wide);
     leaf.len = units.len() as u32;
-    for (i, unit) in units.iter().enumerate() {
-        leaf.words[i / each] |= u64::from(*unit) << (i % each * bits);
+    for (word, units) in leaf.words.iter_mut().zip(units.chunks(each)) {
+        for unit in units.iter().rev() {
+            *word = *word << bits | u64::from(*unit);
+        }
     }
     handle(r)
 }
 
+/// A new short text of these Latin-1 bytes, at most `PIECE`.
+pub fn row(mem: &mut Mem, bytes: &[u8]) -> Value {
+    if bytes.is_empty() {
+        return Value::name(Name::EMPTY.0);
+    }
+    debug_assert!(bytes.len() <= PIECE, "a long text is a flat one");
+    let (r, leaf) = mem.make::<Leaf>(bytes.len().div_ceil(8));
+    leaf.len = bytes.len() as u32;
+    for (word, bytes) in leaf.words.iter_mut().zip(bytes.chunks(8)) {
+        let mut eight = [0; 8];
+        eight[..bytes.len()].copy_from_slice(bytes);
+        *word = u64::from_le_bytes(eight);
+    }
+    handle(r)
+}
+
+/// A new text of these Latin-1 bytes, however many.
+pub fn of_latin1(mem: &mut Mem, bytes: &[u8]) -> Value {
+    if bytes.len() <= PIECE {
+        return row(mem, bytes);
+    }
+    let len = u32::try_from(bytes.len()).expect("a text has at most 2^32 units");
+    let list = List::with_room(mem, len).extend(mem, bytes.iter().copied());
+    let (r, flat) = mem.make::<Flat>(0);
+    (flat.len, flat.latin1) = (len, list);
+    handle(r)
+}
+
+/// A text that a machine writes a piece at a time. It is a value once it ends.
+impl Flat {
+    pub fn begin(mem: &mut Mem) -> Ref<Flat> {
+        mem.make::<Flat>(0).0
+    }
+
+    pub fn write(mem: &mut Mem, r: Ref<Flat>, units: &[u16]) {
+        let flat = mem.get(r);
+        let (mut latin1, mut wide) = (flat.latin1, flat.units);
+        let is_wide = flat.wide != 0;
+        if !is_wide && units.iter().all(|unit| *unit <= 0xFF) {
+            latin1 = latin1.extend(mem, units.iter().map(|unit| *unit as u8));
+        } else {
+            if !is_wide {
+                let narrow = latin1;
+                for i in 0..narrow.len() {
+                    let unit = narrow.get(mem, i).expect("inside the list");
+                    wide = wide.push(mem, unit.into());
+                }
+                latin1 = List::default();
+            }
+            wide = wide.extend(mem, units.iter().copied());
+        }
+        let len = latin1.len() + wide.len();
+        let flat = mem.edit(r);
+        (flat.wide, flat.len) = (u16::from(!wide.is_empty()), len);
+        (flat.latin1, flat.units) = (latin1, wide);
+    }
+
+    pub fn end(mem: &mut Mem, r: Ref<Flat>) -> Value {
+        let len = mem.get(r).len as usize;
+        if len > PIECE {
+            return handle(r);
+        }
+        let view = View::Flat(r, 0);
+        let units: Vec<u16> = (0..len as u32).map(|i| view.unit(mem, i)).collect();
+        short(mem, &units)
+    }
+}
+
+/// A new text of what the engine itself writes.
+pub fn of_str(mem: &mut Mem, text: &str) -> Value {
+    if text.is_ascii() {
+        return of_latin1(mem, text.as_bytes());
+    }
+    of_units(mem, &text.encode_utf16().collect::<Vec<_>>())
+}
+
+/// The code point of a text at a unit inside of it, and how many units it has: ECMAScript §11.1.4 CodePointAt ( string,
+/// position ).
+pub fn character(store: &Store, mem: &Mem, v: Value, at: u32) -> (u32, u32) {
+    let mut units = [0; 2];
+    let count = (len(store, mem, v) - at).min(2);
+    read(store, mem, v, at, &mut units[..count as usize]);
+    match units {
+        [lead @ 0xD800..=0xDBFF, trail @ 0xDC00..=0xDFFF] if count == 2 => {
+            let code = ((u32::from(lead) - 0xD800) << 10) + (u32::from(trail) - 0xDC00) + 0x1_0000;
+            (code, 2)
+        }
+        [unit, _] => (u32::from(unit), 1),
+    }
+}
+
+/// A new text of these units, however many.
+pub fn of_units(mem: &mut Mem, units: &[u16]) -> Value {
+    if units.len() <= PIECE {
+        return short(mem, units);
+    }
+    long(mem, units)
+}
+
+/// `of_units` past `PIECE`.
+#[inline(never)]
+fn long(mem: &mut Mem, units: &[u16]) -> Value {
+    let len = u32::try_from(units.len()).expect("a text has at most 2^32 units");
+    let wide = units.iter().any(|unit| *unit > 0xFF);
+    let (r, flat) = mem.make::<Flat>(0);
+    (flat.wide, flat.len) = (u16::from(wide), len);
+    if wide {
+        let list = List::with_room(mem, len).extend(mem, units.iter().copied());
+        mem.edit(r).units = list;
+    } else {
+        let list = List::with_room(mem, len).extend(mem, units.iter().map(|unit| *unit as u8));
+        mem.edit(r).latin1 = list;
+    }
+    handle(r)
+}
+
+/// The name `v` is, or is a cut of, and which units of it: a text whose units the store keeps in a row.
+pub fn content(store: &Store, mem: &Mem, v: Value) -> Option<(Name, u32, u32)> {
+    let length = len(store, mem, v);
+    match form(mem, v) {
+        Form::Name(name) => Some((name, 0, length)),
+        Form::Cut { of, start } => of.as_name().map(|name| (Name(name), start, length)),
+        _ => None,
+    }
+}
+
+/// Whether some of its units came from an unknown.
+pub fn has_parts(store: &Store, mem: &Mem, v: Value) -> bool {
+    head(store, mem, v).1 & PARTS != 0
+}
+
+/// The length past which Chromium throws "Invalid string length": V8's String::kMaxLength on a machine of 64 bits.
+pub const LONGEST: u32 = 536_870_888;
+
 /// `left` and `right` as one text: ECMAScript §6.1.4 "string-concatenation".
-pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
+pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Result<Value, Fault> {
     let ((a, some), (b, other)) = (head(store, mem, left), head(store, mem, right));
     // An empty part stays: it says where the units would be that another text of its source has.
     if a == 0 && some & PARTS == 0 {
-        return right;
+        return Ok(right);
     }
     if b == 0 && other & PARTS == 0 {
-        return left;
+        return Ok(left);
     }
     let marks = some | other;
-    let len = a
-        .checked_add(b)
-        .expect("ECMAScript §13.15.3 asks for a RangeError past the longest text: 2^32 units here");
+    let len = a.checked_add(b).filter(|len| *len <= LONGEST);
+    let len = len.ok_or(Fault::Range("Invalid string length"))?;
     if len <= SHORT && marks & PARTS == 0 {
         let mut units = [0; SHORT as usize];
         read(store, mem, left, 0, &mut units[..a as usize]);
         read(store, mem, right, 0, &mut units[a as usize..len as usize]);
-        return short(mem, &units[..len as usize]);
+        return Ok(short(mem, &units[..len as usize]));
     }
     let (r, new) = mem.make::<Join>(0);
     (new.marks, new.len, new.left, new.right) = (marks, len, left, right);
-    handle(r)
+    Ok(handle(r))
+}
+
+/// The text that `v` spells with escapes, or `None` where it spells none: see `renderer_base::decode`.
+///
+/// Residual: it is read in one go. The diff that gives the solver's own work a machine does so at the quantum; until then a
+/// text of megabytes is decoded in one step.
+pub fn decode(store: &Store, mem: &mut Mem, v: Value, plus: bool) -> Option<Value> {
+    let units = decode::decoded(whole(store, mem, v).units(), plus)?;
+    let units = of_units(mem, &units);
+    let all = len(store, mem, v);
+    let of = runs(store, mem, v, 0, all).first().map(|run| run.of);
+    let Some(of) = of else {
+        return Some(units);
+    };
+    let len = len(store, mem, units);
+    let (r, new) = mem.make::<Decoded>(0);
+    (new.plus, new.len, new.of, new.from, new.units) = (plus.into(), len, of, v, units);
+    Some(handle(r))
+}
+
+/// The units of `v` between two places.
+pub fn cut_at(store: &Store, mem: &mut Mem, v: Value, from: Bound, to: Bound) -> Value {
+    cut_as(store, mem, v, Cutting::Places(Places::between(from, to)))
 }
 
 /// The units of `v` between two places, which are the same places of any text in its stead.
-pub fn cut_at(store: &Store, mem: &mut Mem, v: Value, from: Bound, to: Bound) -> Value {
+pub fn cut_as(store: &Store, mem: &mut Mem, v: Value, cutting: Cutting) -> Value {
     let (all, marks) = head(store, mem, v);
-    let places = Places::between(from, to);
-    let (start, len) = places.of(all);
+    let (start, len) = match cutting {
+        Cutting::Places(places) => places.of(all),
+        Cutting::Split(split) => split.of(&whole(store, mem, v).units().collect::<Vec<_>>()),
+    };
     if marks & PARTS == 0 {
         return cut(store, mem, v, start, len);
     }
-    // A cut of a cut takes its units from the whole, and is said to be cut from that too where four numbers can say so.
+    // A cut of a cut takes its units from the whole, and is said to be cut from that too where one cut says so.
     let (of, first, window) = match form(mem, v) {
         Form::Cut { of, start: first } => {
             let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
@@ -233,13 +410,13 @@ pub fn cut_at(store: &Store, mem: &mut Mem, v: Value, from: Bound, to: Bound) ->
             (
                 of,
                 first,
-                outer.and_then(|outer| Some((outer.from, outer.places().then(places)?))),
+                outer.and_then(|outer| Some((outer.from, outer.cutting().then(cutting)?))),
             )
         }
         _ => (v, 0, None),
     };
-    let (from, places) = window.unwrap_or((v, places));
-    let window = Window::make(mem, from, places);
+    let (from, cutting) = window.unwrap_or((v, cutting));
+    let window = Window::make(mem, from, cutting);
     let (r, new) = mem.make::<Cut>(0);
     (new.marks, new.len, new.start, new.of) = (marks, len, first + start, of);
     new.window = window;
@@ -274,11 +451,46 @@ pub fn cut(store: &Store, mem: &mut Mem, v: Value, start: u32, len: u32) -> Valu
     handle(r)
 }
 
-/// The text of the unknown `of`, whose units are those of `units`.
+/// `len` units of the name `of` from `start` on, which lie inside it: `cut` for who has the units at hand. `wide` says that
+/// the name has units that do not fit a byte.
+#[inline]
+pub fn cut_name(mem: &mut Mem, of: Name, start: u32, len: u32, wide: bool) -> Value {
+    let (r, new) = mem.make::<Cut>(0);
+    new.marks = if wide { WIDE } else { 0 };
+    (new.len, new.start, new.of) = (len, start, Value::name(of.0));
+    handle(r)
+}
+
+/// The text of the unknown `of`, whose units are those of `units`. Where parts lie in those, they say where each came from.
 pub fn part(store: &Store, mem: &mut Mem, of: Ref<Unknown>, units: Value) -> Value {
     let len = len(store, mem, units);
     let (r, new) = mem.make::<Part>(0);
     (new.len, new.from_len, new.of, new.units) = (len, len, of, units);
+    handle(r)
+}
+
+/// The units of an unknown's text that say themselves where each came from.
+fn parted(store: &Store, mem: &Mem, v: Value) -> Option<Value> {
+    let part = v.as_name().is_none().then(|| form(mem, v));
+    let Some(Form::Part(r)) = part else {
+        return None;
+    };
+    Some(mem.get(r).units).filter(|units| has_parts(store, mem, *units))
+}
+
+/// The unknown whose whole text `v` is, as `part` made it.
+pub fn unknown_of(mem: &Mem, v: Value) -> Option<Ref<Unknown>> {
+    match v.as_name().is_none().then(|| form(mem, v)) {
+        Some(Form::Part(r)) if mem.get(r).made == 0 && mem.get(r).start == 0 => Some(mem.get(r).of),
+        _ => None,
+    }
+}
+
+/// A text of the page that stands in the place of the unknown `of`: the path holds them to be one.
+pub fn in_place_of(store: &Store, mem: &mut Mem, of: Ref<Unknown>, text: Value) -> Value {
+    let len = len(store, mem, text);
+    let (r, new) = mem.make::<Part>(0);
+    (new.made, new.len, new.of, new.units) = (1, len, of, text);
     handle(r)
 }
 
@@ -316,6 +528,14 @@ impl Piece {
                 None,
             )),
             Form::Part(r) => Some((
+                Piece {
+                    of: mem.get(r).units,
+                    start,
+                    len,
+                },
+                None,
+            )),
+            Form::Decoded(r) => Some((
                 Piece {
                     of: mem.get(r).units,
                     start,
@@ -578,8 +798,23 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
         } else if let Form::Join(one, two) = form(mem, piece.of) {
             let halves = with_runs(store, mem, piece, (one, two)).into_iter().rev();
             left.extend(halves.flatten().map(|(half, by)| (half, at + by)));
+        } else if let Form::Decoded(r) = form(mem, piece.of) {
+            // Which unit is spelled by which the other text says, and a run of some names all.
+            let decoded = mem.get(r);
+            runs.push(Run {
+                at,
+                len: piece.len,
+                of: decoded.of,
+                from: 0,
+                from_len: self::len(store, mem, decoded.from),
+                made: true,
+            });
         } else if let Form::Part(r) = form(mem, piece.of) {
             let part = mem.get(r);
+            if let Some(of) = parted(store, mem, piece.of) {
+                left.push((Piece { of, ..piece }, at));
+                continue;
+            }
             let made = part.made != 0;
             // Of units that were made, which one came from which is not known, so a run of some names all.
             let (from, from_len) = if made {
@@ -600,6 +835,17 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
         }
     }
     runs
+}
+
+/// Of a cut that does not say between which places it was made, such as one of a parser: the text, and the unit it begins at.
+pub fn cut_by_hand(store: &Store, mem: &Mem, v: Value) -> Option<(Value, u32)> {
+    if says_places(store, mem, v) {
+        return None;
+    }
+    match form(mem, v) {
+        Form::Cut { of, start } => Some((of, start)),
+        _ => None,
+    }
 }
 
 /// Whether a text says between which places it was cut, or is no cut of an unknown's.
@@ -623,12 +869,18 @@ pub enum Made {
     /// The whole text of an unknown.
     Of(Ref<Unknown>),
     /// Units made of an unknown's, or some of its whole text's.
-    Other,
+    Other(Ref<Unknown>),
     Join(Value, Value),
-    Cut(Value, Places),
+    Cut(Value, Cutting),
+    /// What the text spells, and whether a `+` there is a space.
+    Decoded(Value, bool),
 }
 
 pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
+    let mut v = v;
+    while let Some(units) = parted(store, mem, v) {
+        v = units;
+    }
     if head(store, mem, v).1 & PARTS == 0 {
         return Made::Known;
     }
@@ -637,12 +889,13 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
         Form::Part(r) => {
             let part = mem.get(r);
             if part.made != 0 || part.start != 0 {
-                Made::Other
+                Made::Other(part.of)
             } else {
                 Made::Of(part.of)
             }
         }
         Form::Join(left, right) => Made::Join(left, right),
+        Form::Decoded(r) => Made::Decoded(mem.get(r).from, mem.get(r).plus != 0),
         Form::Laid(_, pieces) => {
             let pieces = pieces
                 .as_handle::<{ tag::STATE }, Pieces>()
@@ -653,7 +906,7 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
             let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
             let cut = mem.get(r);
             if let Some(window) = cut.window.some().map(|r| mem.get(r)) {
-                return Made::Cut(window.from, window.places());
+                return Made::Cut(window.from, window.cutting());
             }
             // Where nobody said how it was counted, from the start, and to the end if that is where it ends.
             let to = if start + cut.len == len(store, mem, of) {
@@ -661,16 +914,29 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
             } else {
                 Bound::Start(start + cut.len)
             };
-            Made::Cut(of, Places::between(Bound::Start(start), to))
+            Made::Cut(
+                of,
+                Cutting::Places(Places::between(Bound::Start(start), to)),
+            )
         }
     }
 }
 
-/// The whole text, for the store and for output.
-pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
+/// All units of a text, in the thread's own memory.
+pub fn units(store: &Store, mem: &Mem, v: Value) -> Vec<u16> {
     let mut units = vec![0; len(store, mem, v) as usize];
     read(store, mem, v, 0, &mut units);
-    Text::from_units(&units)
+    units
+}
+
+/// The text of one unit that the text has.
+pub fn unit_text(store: &Store, mem: &mut Mem, v: Value, index: u32) -> Value {
+    cut(store, mem, v, index, 1)
+}
+
+/// The whole text, for the store and for output.
+pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
+    Text::from_units(&units(store, mem, v))
 }
 
 record! {
@@ -687,13 +953,17 @@ record! {
 /// The join that has to be laid flat before a unit of `v` is found by its index: `v` or what it is cut from, if that is
 /// long and in pieces.
 pub fn in_pieces(store: &Store, mem: &Mem, v: Value) -> Option<Value> {
-    let v = match form(mem, v) {
-        Form::Cut { of, .. } => of,
-        Form::Part(r) => mem.get(r).units,
-        _ => v,
-    };
-    let long = len(store, mem, v) as usize > PIECE;
-    (long && matches!(form(mem, v), Form::Join(..))).then_some(v)
+    let mut v = v;
+    loop {
+        v = match form(mem, v) {
+            // One is of another where a text of an unknown was cut and is an unknown's again.
+            Form::Cut { of, .. } => of,
+            Form::Part(r) => mem.get(r).units,
+            Form::Decoded(r) => mem.get(r).units,
+            Form::Join(..) => return (len(store, mem, v) as usize > PIECE).then_some(v),
+            _ => return None,
+        };
+    }
 }
 
 /// Begins to lay the join `v` flat.

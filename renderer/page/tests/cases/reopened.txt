@@ -1,0 +1,33 @@
+# Google Chrome for Testing 159.0.8154.112
+while it is parsed true loading true
+- 5
+complete 1
+a script loading written 1
+behind <html><head></head><body><p id="new">written</p>S<b>more</b></body></html> loading true BackCompat
+- 4
+false true
+erased 0
+<html><head></head><body><p id="new">written</p>S<b>more<i>and</i>x|</b></body></html>
+- 3
+open loading
+readystatechange interactive
+DOMContentLoaded interactive
+readystatechange complete
+load complete
+closed complete <html><head></head><body><p id="new">written</p>S<b>more<i>and</i>x|</b></body></html>
+once more
+- 2
+complete
+opened none loading 0
+waits <html><head><title>second</title>S</head></html>
+closed loading
+write.js null
+written by it
+the end of write.js
+- 1
+second <html><head><title>second</title>SS</head><body><p>last</p><p>behind it</p></body></html> CSS1Compat complete
+<html><head></head><body>from a click</body></html>
+<html><head></head><body>b</body></html>
+- 0
+true 0 undefined
+<html><head></head><body>one two</body></html>

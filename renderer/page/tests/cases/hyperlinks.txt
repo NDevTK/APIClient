@@ -1,0 +1,91 @@
+# Google Chrome for Testing 159.0.8154.112
+http://u:p@h.test:81/d/to | http: | u | p | h.test:81 | h.test | 81 | /d/to |  |  | http://h.test:81 http://u:p@h.test:81/d/to to
+http://u:p@h.test:81/d/f?q | http: | u | p | h.test:81 | h.test | 81 | /d/f | ?q |  | http://h.test:81 http://u:p@h.test:81/d/f?q 
+http://u:p@h.test:81/d/f?a=b#c | http: | u | p | h.test:81 | h.test | 81 | /d/f | ?a=b | #c | http://h.test:81 http://u:p@h.test:81/d/f?a=b#c ?a=b#c
+http://e.test/ | http: |  |  | e.test | e.test |  | / |  |  | http://e.test http://e.test/ //e.test
+http://e.test/%C3%A9%20%C3%BC?%C3%A9#%C3%A9 | http: |  |  | e.test | e.test |  | /%C3%A9%20%C3%BC | ?%C3%A9 | #%C3%A9 | http://e.test http://e.test/%C3%A9%20%C3%BC?%C3%A9#%C3%A9 http://e.test:80/é ü?é#é
+https://x:y@e.test:444/a/b | https: | x | y | e.test:444 | e.test | 444 | /a/b |  |  | https://e.test:444 https://x:y@e.test:444/a/b https://x:y@e.test:444/../a/./b
+javascript:print(1) | javascript: |  |  |  |  |  | print(1) |  |  | null javascript:print(1) javascript:print(1)
+mailto:a@b | mailto: |  |  |  |  |  | a@b |  |  | null mailto:a@b mailto:a@b
+data:,x#y | data: |  |  |  |  |  | ,x |  | #y | null data:,x#y data:,x#y
+blob:http://e.test/1 | blob: |  |  |  |  |  | http://e.test/1 |  |  | http://e.test blob:http://e.test/1 blob:http://e.test/1
+http:// | : |  |  |  |  |  |  |  |  |  http:// http://
+http://[ | : |  |  |  |  |  |  |  |  |  http://[ http://[
+about:blank | about: |  |  |  |  |  | blank |  |  | null about:blank about:blank
+http://u:p@h.test:81/xy | http: | u | p | h.test:81 | h.test | 81 | /xy |  |  | http://h.test:81 http://u:p@h.test:81/xy   /x	y 
+http://h.test:81/d/f?# | http: |  |  | h.test:81 | h.test | 81 | /d/f |  |  | http://h.test:81 http://h.test:81/d/f?# http://h.test:81/d/f?#
+ | : |  |  |  |  |  |  |  |  |   null
+ | : |  |  |  |  |  |  |  |  |   null
+http://u:p@h.test:81/d/one | http: | u | p | h.test:81 | h.test | 81 | /d/one |  |  | http://h.test:81 http://u:p@h.test:81/d/one one
+false http://u:p@h.test:81/d/one
+protocol "https" https://a.test/p?q#f
+protocol "https:x" https://a.test/p?q#f
+protocol "mailto" http://a.test/p?q#f
+protocol "1" http://a.test/p?q#f
+username "u:" http://u%3A@a.test/p?q#f
+password "@" http://:%40@a.test/p?q#f
+host "b.test:8" http://b.test:8/p?q#f
+host "" http://a.test/p?q#f
+hostname "b.test:8" http://a.test/p?q#f
+port "80" http://a.test/p?q#f
+port "8x" http://a.test:8/p?q#f
+port "" http://a.test/p?q#f
+pathname "x y" http://a.test/x%20y?q#f
+pathname "" http://a.test/?q#f
+search "?" http://a.test/p#f
+search "a b" http://a.test/p?a%20b#f
+search "" http://a.test/p#f
+hash "#" http://a.test/p?q#
+hash "é" http://a.test/p?q#%C3%A9
+hash "" http://a.test/p?q
+origin "x" http://a.test/p?q#f
+protocol "https" https://a/
+protocol "https:x" https://a/
+protocol "mailto" mailto:a
+protocol "1" mailto:a
+username "u:" mailto:a
+password "@" mailto:a
+host "b.test:8" mailto:a
+host "" mailto:a
+hostname "b.test:8" mailto:a
+port "80" mailto:a
+port "8x" mailto:a
+port "" mailto:a
+pathname "x y" mailto:a
+pathname "" mailto:a
+search "?" mailto:a
+search "a b" mailto:a?a%20b
+search "" mailto:a
+hash "#" mailto:a#
+hash "é" mailto:a#%C3%A9
+hash "" mailto:a
+origin "x" mailto:a
+protocol "https" http://[
+protocol "https:x" http://[
+protocol "mailto" http://[
+protocol "1" http://[
+username "u:" http://[
+password "@" http://[
+host "b.test:8" http://[
+host "" http://[
+hostname "b.test:8" http://[
+port "80" http://[
+port "8x" http://[
+port "" http://[
+pathname "x y" http://[
+pathname "" http://[
+search "?" http://[
+search "a b" http://[
+search "" http://[
+hash "#" http://[
+hash "é" http://[
+hash "" http://[
+origin "x" http://[
+function function true
+TypeError Illegal invocation
+xy
+&lt;i&gt;
+null
+https://other.test/x/rel https://other.test
+true true
+3 one,http://u:p@h.test:81/d/one#z,http://u:p@h.test/d/one#z

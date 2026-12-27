@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const show = value => typeof value === "string" ? JSON.stringify(value) : Array.isArray(value) ? "[" + value.map(show).join(", ") + "]" : String(value);
+const tell = async (name, run) => { try { print(name, show(await run())); } catch (error) { print(name, "threw", error.name + ": " + error.message); } };
+const names = object => Object.getOwnPropertyNames(object).sort().join();
+(async () => {
+  print(String(scheduler), names(Scheduler.prototype), names(TaskSignal.prototype), names(TaskController.prototype), Object.getPrototypeOf(TaskSignal.prototype) === AbortSignal.prototype);
+  { const order = []; setTimeout(() => order.push("timeout"), 0); scheduler.postTask(() => order.push("visible")); scheduler.postTask(() => order.push("blocking"), { priority: "user-blocking" }); scheduler.yield().then(() => order.push("yield")); scheduler.postTask(() => order.push("delay"), { delay: 20 }); Promise.resolve().then(() => order.push("job")); await new Promise(done => setTimeout(done, 100)); print(order); }
+  await tell("value", () => scheduler.postTask(() => 5)); await tell("a promise", () => scheduler.postTask(async () => "x")); await tell("throws", () => scheduler.postTask(() => { throw new RangeError("x"); })); await tell("no function", () => scheduler.postTask(5)); await tell("no priority", () => scheduler.postTask(() => 1, { priority: "zz" }));
+  await tell("aborted", () => scheduler.postTask(() => 1, { signal: AbortSignal.abort() })); await tell("aborted for a reason", () => scheduler.postTask(() => 1, { signal: AbortSignal.abort("why") }).catch(error => error));
+  await tell("aborted later", () => { const control = new AbortController; const promise = scheduler.postTask(() => print("runs"), { signal: control.signal, delay: 50 }); control.abort(); return promise; }); await tell("aborted while it runs", () => { const control = new AbortController; return scheduler.postTask(() => { control.abort(); return "done"; }, { signal: control.signal }); });
+  await tell("controller", () => { const control = new TaskController({ priority: "background" }), seen = [control.signal.priority, control.signal instanceof AbortSignal, String(control)]; control.signal.onprioritychange = event => seen.push(event.previousPriority, String(event), event.isTrusted); control.setPriority("user-blocking"); control.setPriority("user-blocking"); return seen.concat(control.signal.priority); });
+  await tell("by its signal", async () => { const order = [], control = new TaskController({ priority: "user-blocking" }); setTimeout(() => order.push("timeout")); await Promise.all([scheduler.postTask(() => order.push("signal"), { signal: control.signal }), scheduler.postTask(() => order.push("priority"), { signal: control.signal, priority: "background" }), new Promise(done => setTimeout(done, 20))]); return order; });
+  await tell("plain", () => new TaskController().signal.priority); await tell("event", () => new TaskPriorityChangeEvent("x", { previousPriority: "background" }).previousPriority); await tell("no event", () => new TaskPriorityChangeEvent("x")); await tell("no signal", () => new TaskSignal);
+})();
+</script>

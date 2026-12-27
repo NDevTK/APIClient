@@ -5,18 +5,18 @@
 //! A decode has the whole file and goes by steps, each of the work its caller gives it. How much that takes is a function of the
 //! file. The bitmap is the caller's: a decode states the size and draws into what it is given.
 //!
-//! An animated file is read frame by frame (`png::Reader`, `animation::Canvas`), and `Decode` gives its first picture alone. The C
-//! engine asks for that one and nothing plays there.
+//! An animated file is read frame by frame (`png::Reader`, `animation::Canvas`), and `Decode` gives its first picture alone.
 
 pub mod animation;
 mod color;
 pub mod crc32;
-pub mod edge;
 pub mod emoji;
 pub mod exif;
+mod gif;
 pub mod glyph;
 mod jpeg;
 pub mod png;
+mod webp;
 
 use std::sync::Arc;
 use std::task::Poll;
@@ -62,6 +62,8 @@ pub struct Image {
     pub exif: exif::Exif,
     /// The size the image is to be shown at, where the file states one that is not its own.
     pub density_corrected: Option<(u32, u32)>,
+    /// Whether the colours of its picture are multiplied by their alpha already.
+    pub is_multiplied: bool,
     /// How many frames the file states it holds, and how often they are played, 0 for without end.
     pub frames: u32,
     pub plays: u32,
@@ -88,6 +90,8 @@ pub struct Decode {
 enum Reader {
     Png(Box<png::Reader>),
     Jpeg(Box<jpeg::Reader>),
+    Gif(Box<gif::Reader>),
+    WebP(Box<webp::Reader>),
 }
 
 impl Reader {
@@ -95,6 +99,8 @@ impl Reader {
         match self {
             Reader::Png(r) => r.open(work),
             Reader::Jpeg(r) => r.open(work),
+            Reader::Gif(r) => r.open(work),
+            Reader::WebP(r) => r.open(work),
         }
     }
 
@@ -103,6 +109,9 @@ impl Reader {
         match self {
             Reader::Png(r) => (r.to_srgb(), rows),
             Reader::Jpeg(r) => (r.to_srgb(), r.drawn()),
+            // It names no colour space.
+            Reader::Gif(_) => (&[], rows),
+            Reader::WebP(r) => (r.to_srgb(), rows),
         }
     }
 }
@@ -129,6 +138,10 @@ impl Decode {
     pub fn new(bytes: Arc<[u8]>, goal: Goal) -> Decode {
         let reader = if jpeg::is(&bytes) {
             Reader::Jpeg(Box::new(jpeg::Reader::new(bytes)))
+        } else if gif::is(&bytes) {
+            Reader::Gif(Box::new(gif::Reader::new(bytes)))
+        } else if webp::is(&bytes) {
+            Reader::WebP(Box::new(webp::Reader::new(bytes)))
         } else {
             Reader::Png(Box::new(png::Reader::new(bytes)))
         };
@@ -161,22 +174,33 @@ impl Decode {
                         }
                     }
                 },
-                At::Sized => match &mut self.reader {
-                    Reader::Jpeg(_) => self.at = At::Draw(animation::Place::default()),
-                    Reader::Png(r) => match r.next_frame(work) {
+                At::Sized => {
+                    let frame = match &mut self.reader {
+                        Reader::Jpeg(_) => {
+                            self.at = At::Draw(animation::Place::default());
+                            continue;
+                        }
+                        Reader::Png(r) => r.next_frame(work),
+                        Reader::Gif(r) => r.next_frame(work),
+                        Reader::WebP(r) => r.next_frame(),
+                    };
+                    match frame {
                         Poll::Pending => return Step::Rest,
                         Poll::Ready(Err(end)) => self.at = At::Ended(end),
                         Poll::Ready(Ok(frame)) => self.at = At::Draw(frame.place),
-                    },
-                },
+                    }
+                }
                 At::Draw(place) => {
                     let image = self.image.expect("a frame of an image");
                     let stride = image.width as usize * 4;
                     assert_eq!(rgba.len(), stride * image.height as usize);
                     let first = place.y as usize * stride + place.x as usize * 4;
+                    let all = rgba.len();
                     let drawn = match &mut self.reader {
                         Reader::Png(r) => r.draw(work, &mut rgba[first..], stride),
                         Reader::Jpeg(r) => r.draw(work, rgba),
+                        Reader::Gif(r) => r.draw(work, &mut rgba[first.min(all)..], stride),
+                        Reader::WebP(r) => r.draw(work, &mut rgba[first..], stride),
                     };
                     match drawn {
                         Poll::Pending => return Step::Rest,

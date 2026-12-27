@@ -1,0 +1,14 @@
+<!DOCTYPE html><meta charset=utf-8>
+<style>html { overflow-anchor: none } body { margin: 0; font: 20px/20px Ahem } p { margin: 0 }</style>
+<script>
+const at = what => parent.print(location.hash, what, `y ${Math.round(scrollY)} target ${document.querySelector(":target")?.id} focus ${document.activeElement.id || document.activeElement.tagName}`);
+for (const kind of ["scroll", "focusin", "DOMContentLoaded", "hashchange", "popstate"]) addEventListener(kind, () => at("  " + kind), true);
+const until = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
+addEventListener("load", async () => {
+  await until(); at("loaded");
+  first.style.height = "700px"; await until(); at("grown behind the load");
+  parent.next();
+});
+</script>
+<div id="first" style="height:500px">t</div><p id="a">a</p><p id="b" tabindex="0">b</p><div style="height:900px">t</div>
+<script>at("script");</script>

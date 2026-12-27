@@ -4,35 +4,11 @@
 //! since a scope opened stands inside of it, and closing costs what the scope binds and what that settles, whatever the
 //! depth. What depends on the scopes between a binding and its identifier is answered once all are closed.
 
-use renderer_base::Work;
+use renderer_base::{Numbered, Work};
 use renderer_content::store::Name;
 use renderer_content::tree::{
     At, Binding, Declared, Global, Hoist, Meaning, Node, Scope, ScopeKind, Tree,
 };
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
-
-/// For keys that are numbers this parse was given: a table's order is never read.
-#[derive(Default)]
-pub struct NumberHasher(u64);
-
-impl Hasher for NumberHasher {
-    fn finish(&self) -> u64 {
-        self.0 ^ self.0 >> 32
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u32(u32::from(*byte));
-        }
-    }
-
-    fn write_u32(&mut self, number: u32) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(number)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-}
-
-pub type Numbered<K, V> = HashMap<K, V, BuildHasherDefault<NumberHasher>>;
 
 /// A declaration that may not stand where it does.
 #[derive(Debug)]
@@ -97,6 +73,8 @@ pub struct Names {
     hoists: Numbered<u32, u32>,
     /// A module's own functions are lexical declarations: ECMAScript §16.2.1.1 Static Semantics: Early Errors.
     module: bool,
+    /// Whether the text is a direct `eval`'s.
+    is_direct: bool,
     placed: Vec<Placed>,
     observing: usize,
     settled: usize,
@@ -116,7 +94,7 @@ fn is_function(kind: ScopeKind) -> bool {
 }
 
 impl Names {
-    pub fn new(module: bool) -> Names {
+    pub fn new(module: bool, is_direct: bool) -> Names {
         Names {
             found: Numbered::default(),
             globals: Numbered::default(),
@@ -128,6 +106,7 @@ impl Names {
             candidates: Vec::new(),
             hoists: Numbered::default(),
             module,
+            is_direct,
             placed: Vec::new(),
             observing: 0,
             settled: 0,
@@ -259,7 +238,7 @@ impl Names {
             if known.is_some() {
                 return conflict;
             }
-            self.declare_global(tree, name, declared == Declared::Function);
+            self.declare_global(tree, name, declared == Declared::Function, false);
             return Ok(None);
         }
         if let Some(known) = known {
@@ -296,13 +275,19 @@ impl Names {
         Ok(Some(self.bind(tree, scope, name, declared, place)))
     }
 
-    fn declare_global(&mut self, tree: &mut Tree, name: Name, function: bool) {
+    fn declare_global(&mut self, tree: &mut Tree, name: Name, function: bool, is_copy: bool) {
         let next = u32::try_from(tree.globals.len()).expect("2^32 globals");
         let at = *self.globals.entry(name).or_insert(next);
         if at == next {
-            tree.globals.push(Global { name, function });
+            tree.globals.push(Global {
+                name,
+                function,
+                is_copy,
+            });
         }
-        tree.globals[at as usize].function |= function;
+        let global = &mut tree.globals[at as usize];
+        global.function |= function;
+        global.is_copy &= is_copy;
     }
 
     fn bind(
@@ -417,7 +402,11 @@ impl Names {
                 (Name::NEW_TARGET, Declared::NewTarget),
                 (Name::HOME, Declared::Home),
             ],
-            ScopeKind::Script | ScopeKind::Module => &[(Name::THIS, Declared::This)],
+            // A direct `eval` has the `this` of what is around it.
+            ScopeKind::Eval if self.is_direct => &[],
+            ScopeKind::Script | ScopeKind::Module | ScopeKind::Eval => {
+                &[(Name::THIS, Declared::This)]
+            }
             _ => &[],
         };
         for &(name, declared) in names {
@@ -453,7 +442,7 @@ impl Names {
         if forbidden {
             tree.hoists[hoist as usize].to = 0;
         } else if Self::is_outside(tree, scope) {
-            self.declare_global(tree, name, false);
+            self.declare_global(tree, name, false, true);
         } else if self
             .found
             .get(&(scope, name))
@@ -671,7 +660,10 @@ impl Names {
                         Declared::Parameter => before,
                         declared => declared.is_late() && (captured || switch || before),
                     };
-                if asks && dynamic.is_some_and(|d| d > self.placed[scope as usize].depth) {
+                // The variables that an `eval` declares come before the name of a function expression.
+                let depth = self.placed[scope as usize].depth;
+                let is_itself = tree.bindings[binding as usize].declared == Declared::Itself;
+                if asks && dynamic.is_some_and(|d| d > depth || is_itself && d == depth) {
                     set_meaning(tree, of.node, Meaning::AskedBinding(binding));
                 }
             }

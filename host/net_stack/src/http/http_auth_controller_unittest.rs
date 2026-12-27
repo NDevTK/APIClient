@@ -18,11 +18,11 @@ use super::http_util::assemble_raw_headers;
 use crate::base::auth::AuthCredentials;
 use crate::base::net_errors::*;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::time::{Clock, Time, TimeTicks};
 use crate::ssl::ssl_info::SslInfo;
 use crate::test::cert_test_util::create_certificate_list_from_file;
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
+use url::Url;
 
 /// A tick clock that stays at zero; none of these cases reads the cache's LRU order.
 struct ZeroClock;
@@ -47,8 +47,7 @@ fn headers_from_string(string: &str) -> HttpResponseHeaders {
 fn request(url: &str) -> HttpRequestInfo {
     HttpRequestInfo {
         method: b"GET".to_vec(),
-        url: Gurl::new(url),
-        ..HttpRequestInfo::default()
+        ..HttpRequestInfo::new(Url::parse(url, None).expect("an address"))
     }
 }
 
@@ -60,7 +59,7 @@ fn controller(
 ) -> HttpAuthController {
     HttpAuthController::new(
         target,
-        &Gurl::new(url),
+        &Url::parse(url, None).expect("an address"),
         &NetworkAnonymizationKey::default(),
         cache,
         factory,
@@ -348,7 +347,7 @@ fn matches_scheme_host_port() {
         dummy_auth_cache(),
         Rc::new(RefCell::new(MockFactory::default())),
     );
-    let shp = |url: &str| SchemeHostPort::from_url(&Gurl::new(url));
+    let shp = |url: &str| SchemeHostPort::from_url(&Url::parse(url, None).expect("an address"));
     assert!(controller.matches_scheme_host_port(&shp("http://proxy.example.com:8080")));
     assert!(!controller.matches_scheme_host_port(&shp("http://proxy.example.com:80")));
     assert!(!controller.matches_scheme_host_port(&shp("http://other.example.com:8080")));

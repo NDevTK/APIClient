@@ -70,7 +70,7 @@ use crate::ssl::ssl_connection_status_flags::{
 };
 use crate::ssl::ssl_info::SslInfo;
 use crate::test::cert_test_util::create_certificate_chain_from_file;
-use crate::url::gurl::Gurl;
+use url::Url;
 
 pub const DEFAULT_URL: &str = "https://www.example.org/";
 
@@ -138,17 +138,12 @@ fn append_to_header_block(extra_headers: &[&str], headers: &mut HttpHeaderBlock)
 
 /// ParseUrl's parts of a test URL: its scheme, host (with a port that is not the default) and path.
 fn parse_url(url: &str) -> (String, String, String) {
-    let gurl = Gurl::new(url);
-    assert!(gurl.is_valid(), "{url} is valid");
-    let mut host = gurl.host().to_string();
-    if gurl.has_port() {
-        host = format!("{host}:{}", gurl.port());
+    let gurl = Url::parse(url, None).expect("an address");
+    let mut host = gurl.host_str().expect("a host").to_owned();
+    if let Some(port) = gurl.port() {
+        host = format!("{host}:{port}");
     }
-    (
-        gurl.scheme().to_string(),
-        host,
-        gurl.path_for_request().to_string(),
-    )
+    (gurl.scheme().to_string(), host, gurl.target().to_string())
 }
 
 /// SpdyTestUtil.
@@ -1163,7 +1158,7 @@ impl TestCompletionCallback {
 pub fn create_stream_synchronously(
     stream_type: SpdyStreamType,
     session: &WeakPtr<SpdySession>,
-    url: &Gurl,
+    url: &Url,
     priority: RequestPriority,
 ) -> WeakPtr<SpdyStream> {
     create_stream_synchronously_detecting(
@@ -1180,7 +1175,7 @@ pub fn create_stream_synchronously(
 pub fn create_stream_synchronously_detecting(
     stream_type: SpdyStreamType,
     session: &WeakPtr<SpdySession>,
-    url: &Gurl,
+    url: &Url,
     priority: RequestPriority,
     detect_broken_connection: bool,
     heartbeat_interval: TimeDelta,

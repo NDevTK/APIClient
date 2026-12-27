@@ -1,0 +1,42 @@
+# The renderer as a program: the page engine and the solver (renderer/) behind the messages (messages/), in the OS sandbox
+# (host/sandbox). It is a crate beside host/ and renderer/, so that neither depends on the other.
+[package]
+name = "apiclient-renderer-process"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "apiclient-renderer-process"
+path = "src/main.rs"
+
+[dependencies]
+apiclient-images.workspace = true
+apiclient-messages.workspace = true
+apiclient-sandbox.workspace = true
+media.workspace = true
+raster.workspace = true
+renderer-base.workspace = true
+renderer-faces.workspace = true
+renderer-html.workspace = true
+renderer-js.workspace = true
+renderer-page.workspace = true
+renderer-solver.workspace = true
+
+[dev-dependencies]
+apiclient-renderer.workspace = true
+serde_json.workspace = true
+
+# The program in its sandbox on the pages of testing/findings, and stand-ins that break the conversation.
+[[test]]
+name = "renderer_process"
+path = "../testing/native/renderer_process.rs"
+harness = false
+
+# What solves nothing, for testing/solving_sends_native.mjs.
+[[example]]
+name = "idle_renderer"
+path = "../testing/native/idle_renderer.rs"
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,270 @@
+//! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
+
+use apiclient_messages::records::Long;
+use apiclient_messages::visit::{
+    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Size, Target,
+    Window as Sizes,
+};
+use apiclient_messages::{Bytes, List, Str};
+use renderer_solver::{
+    Act, Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input,
+    Keys, Left, Noted, Pointer, Sent, Typed, Visit, Window,
+};
+
+/// What the page finds, with what of it the solver borrows.
+pub struct Found<'a> {
+    of: &'a Opens,
+    sources: [(&'static str, &'a str); 3],
+    cookies: Vec<&'a str>,
+    local: Vec<(&'a str, &'a str)>,
+    session: Vec<(&'a str, &'a str)>,
+    languages: Vec<&'a str>,
+    brands: Vec<[&'a str; 3]>,
+}
+
+impl<'a> Found<'a> {
+    pub fn new(of: &'a Opens) -> Found<'a> {
+        let items = |items: &'a [Item]| items.iter().map(|of| (&of.key[..], &of.value[..]));
+        Found {
+            of,
+            // By their names in the renderer (renderer/page/src/source.rs).
+            sources: [
+                ("location.href", &of.address),
+                ("window.name", &of.name),
+                ("document.referrer", &of.referrer),
+            ],
+            cookies: of.cookies.iter().map(|of| &of[..]).collect(),
+            local: items(&of.local).collect(),
+            session: items(&of.session).collect(),
+            languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
+            brands: of
+                .browser
+                .hints
+                .brands
+                .iter()
+                .map(|of| [&of.name[..], &of.version[..], &of.full_version[..]])
+                .collect(),
+        }
+    }
+
+    /// `is_plain`: nothing of it is unknown.
+    pub fn visit(&'a self, is_plain: bool) -> Visit<'a> {
+        Visit {
+            sources: &self.sources,
+            cookies: &self.cookies,
+            local: &self.local,
+            session: &self.session,
+            entry: Entry {
+                state: &self.of.state,
+                before: self.of.before,
+                behind: self.of.behind,
+            },
+            browser: Browser {
+                user_agent: &self.of.browser.user_agent,
+                platform: &self.of.browser.platform,
+                languages: &self.languages,
+                time_zone: &self.of.browser.time_zone,
+                hints: Hints {
+                    brands: &self.brands,
+                    full_version: &self.of.browser.hints.full_version,
+                    platform: &self.of.browser.hints.platform,
+                    platform_version: &self.of.browser.hints.platform_version,
+                    architecture: &self.of.browser.hints.architecture,
+                    bitness: &self.of.browser.hints.bitness,
+                    model: &self.of.browser.hints.model,
+                    form_factors: &self.of.browser.hints.form_factors,
+                    mobile: self.of.browser.hints.mobile,
+                    wow64: self.of.browser.hints.wow64,
+                },
+            },
+            window: sizes(&self.of.window),
+            time: Some(self.of.time as f64),
+            refresh: &self.of.refresh,
+            seed: Some(self.of.seed),
+            secret: Some(self.of.secret),
+            is_plain,
+        }
+    }
+}
+
+fn size(of: &Size) -> [u32; 2] {
+    [of.width, of.height]
+}
+
+fn sizes(of: &Sizes) -> Window {
+    Window {
+        view: size(&of.page),
+        outer: size(&of.whole),
+        screen: size(&of.screen),
+    }
+}
+
+/// What the person did.
+pub fn done(input: &Given) -> Input {
+    match input {
+        Given::Window { window } => Input::Window(sizes(window)),
+        Given::Pointer { pointer } => Input::Pointer(points(pointer)),
+        Given::Goes { delta } => Input::Goes(delta.0),
+        Given::Key { key } => Input::Key(Typed {
+            is_down: key.is_down,
+            key: key.key.to_string(),
+            code: key.code.to_string(),
+            number: key.number,
+            location: key.location,
+            repeats: key.repeats,
+            text: key.text.to_string(),
+            keys: held(&key.keys),
+        }),
+    }
+}
+
+fn held(of: &told::Keys) -> Keys {
+    let told::Keys {
+        alt,
+        control,
+        meta,
+        shift,
+    } = *of;
+    Keys {
+        alt,
+        control,
+        meta,
+        shift,
+    }
+}
+
+fn points(of: &told::Pointer) -> Pointer {
+    let pair = |of: Place| [of.0, of.1];
+    Pointer {
+        act: match of.act {
+            told::Act::Move => Act::Move,
+            told::Act::Leave => Act::Leave,
+            told::Act::Press { button, clicks } => Act::Press(button, clicks),
+            told::Act::Release { button, clicks } => Act::Release(button, clicks),
+            told::Act::Wheel { by } => Act::Wheel(pair(by)),
+        },
+        at: pair(of.at),
+        screen: pair(of.screen),
+        moved: pair(of.moved),
+        buttons: of.buttons,
+        keys: held(&of.keys),
+    }
+}
+
+/// What is said of a document, by the solver's number for it.
+pub enum Told {
+    /// None for what is longer than there may be.
+    Did(u32, Option<Box<Long>>),
+    /// No frame shows any more what the request of this number led to.
+    Gone(u32),
+}
+
+/// What the page did at this moment.
+pub fn did((at, did): (f64, Done)) -> Told {
+    let (document, did) = match did {
+        Done::Here(Noted {
+            what: Happened::FrameGone(number),
+            ..
+        }) => return Told::Gone(number),
+        Done::Here(of) => (of.document, happened(of.what)),
+        Done::Left(of) => {
+            let document = match &of {
+                Left::To { sent, .. } => sent.document,
+                _ => 0,
+            };
+            (document, left(of))
+        }
+    };
+    let at = at as u32;
+    Told::Did(document, did.map(|did| Box::new(Long::Did { at, did })))
+}
+
+fn happened(of: Happened) -> Option<Did> {
+    Some(match of {
+        Happened::Title(title) => Did::Title {
+            title: Str::new(title)?,
+        },
+        Happened::Cursor(name) => Did::Cursor {
+            name: Str::new(name)?,
+        },
+        Happened::Icon(address) => Did::Icon {
+            address: Str::new(address)?,
+        },
+        Happened::Entry {
+            address,
+            state,
+            how,
+        } => Did::Entry {
+            address: Str::new(address)?,
+            state: Bytes::new(state)?,
+            how: match how {
+                Entered::Pushed => How::Pushed,
+                Entered::Replaced => How::Replaced,
+                Entered::Went(delta) => How::Went {
+                    delta: Delta(delta),
+                },
+            },
+        },
+        Happened::ContentLoaded => Did::ContentLoaded,
+        Happened::Loaded => Did::Loaded,
+        Happened::Cookie(cookie) => Did::Cookie {
+            cookie: Str::new(cookie)?,
+        },
+        Happened::Stored { kind, key, value } => Did::Stored {
+            area: match kind {
+                Kind::Local => Area::Local,
+                Kind::Session => Area::Session,
+            },
+            key: maybe(key)?,
+            value: maybe(value)?,
+        },
+        Happened::FrameGone(_) => unreachable!("it has a message of its own"),
+    })
+}
+
+fn left(of: Left) -> Option<Did> {
+    Some(match of {
+        Left::To { sent, aim } => Did::Leaves {
+            to: target(*sent, aim)?,
+        },
+        Left::Reload => Did::Reloads,
+        Left::Go(delta) => Did::Goes {
+            delta: Delta(delta),
+        },
+    })
+}
+
+fn target(sent: Sent, aim: Aim) -> Option<Target> {
+    let header = |(name, value): (String, String)| {
+        Some(Header {
+            name: Str::new(name)?,
+            value: Str::new(value)?,
+        })
+    };
+    let headers: Option<Vec<_>> = sent.headers.into_iter().map(header).collect();
+    Some(Target {
+        method: Str::new(sent.method)?,
+        address: Str::new(sent.address)?,
+        headers: List::new(headers?)?,
+        body: match sent.body {
+            Some(body) => Some(Bytes::new(body)?),
+            None => None,
+        },
+        replaces: aim.replaces,
+        window: Str::new(aim.window)?,
+        policy: Str::new(aim.policy)?,
+        is_download: aim.download.is_some(),
+    })
+}
+
+/// `None` for what is none, and an outer `None` where it is too long.
+#[expect(
+    clippy::option_option,
+    reason = "one says that there is none and one that it is too long"
+)]
+fn maybe<const N: usize>(of: Option<String>) -> Option<Option<Str<N>>> {
+    match of {
+        None => Some(None),
+        Some(of) => Str::new(of).map(Some),
+    }
+}

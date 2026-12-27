@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- person move 20 20; move 25 25; move 60 20; move 60 20; press; release; press left 2; release left 2; move 20 80; press; move 120 80; release;
+  press right; release right; press middle; release middle; move 220 20; press; release; move 220 80; press; release; move 20 150; press; release;
+  move 120 150; press; release; move 220 150; press; release; move 500 500 -->
+<style>
+body { margin: 0; height: 600px }
+#out, #left, #right, #off, #box, #field, #label, #shy, #link { position: absolute; width: 80px; height: 40px }
+#in { margin-left: 40px; height: 40px }
+#left { top: 60px } #right { top: 60px; left: 100px } #off { left: 200px } #box { left: 200px; top: 60px; margin: 0 }
+#field { top: 130px; box-sizing: border-box } #label { left: 100px; top: 130px } #shy { left: 200px; top: 130px }
+#in:hover { color: red } #in:active { color: blue }
+</style>
+<div id="out"><div id="in"></div></div>
+<div id="left"></div><div id="right"></div>
+<button id="off" disabled></button>
+<input type="checkbox" id="box">
+<input id="field">
+<label id="label" for="box">a</label>
+<div id="shy" tabindex="0"></div>
+<script>/*print*/
+const name = of => of === window ? "window" : of === document ? "document" : of?.id || of?.localName || String(of);
+const KINDS = ["pointerover", "pointerenter", "pointerdown", "pointermove", "pointerup", "pointercancel", "pointerout", "pointerleave",
+  "mouseover", "mouseenter", "mousedown", "mousemove", "mouseup", "mouseout", "mouseleave", "click", "dblclick", "auxclick", "contextmenu",
+  "focus", "blur", "focusin", "focusout", "input", "change", "gotpointercapture", "lostpointercapture"];
+for (const kind of KINDS) {
+  const told = event => {
+    // The window has the focus when the browser around it says so.
+    if (event.target === window) return;
+    const more = event instanceof MouseEvent ? [event.clientX, event.clientY, event.movementX, event.button, event.buttons, event.detail,
+      name(event.relatedTarget), event.pointerId, event.pointerType, event.isPrimary, event.bubbles, event.cancelable, event.composed] : [];
+    print(kind, name(event.target), event.constructor.name, ...more, getComputedStyle(document.getElementById("in")).color, name(document.activeElement));
+  };
+  // Chrome fires these where an element or the document listens.
+  if (!/(enter|leave)$/.test(kind)) addEventListener(kind, told, true);
+  else for (const of of [document.body, out, document.getElementById("in"), right]) of.addEventListener(kind, told);
+}
+shy.onpointerdown = event => event.preventDefault();
+</script>

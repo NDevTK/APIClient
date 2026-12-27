@@ -1,0 +1,13 @@
+# The URL Standard: the address parser and serializer, percent-encoding and forms. The zone, the host and the renderer take it by
+# path, so that who decides over a request and who sends it read an address the same. It depends on `unicode` alone.
+[package]
+name = "url"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+unicode.workspace = true

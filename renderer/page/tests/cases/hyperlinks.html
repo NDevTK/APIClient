@@ -1,0 +1,24 @@
+<!DOCTYPE html><meta charset=utf-8><base href="http://u:p@h.test:81/d/f?q#x">
+<script>/*print*/</script>
+<body><script>
+var parts = "href protocol username password host hostname port pathname search hash origin".split(" ");
+function all(of) { print(parts.map(function (name) { return of[name]; }).join(" | "), String(of), of.getAttribute("href")); }
+["to", "", "?a=b#c", "//e.test", "http://e.test:80/é ü?é#é", "https://x:y@e.test:444/../a/./b", "javascript:print(1)", "mailto:a@b", "data:,x#y", "blob:http://e.test/1", "http://", "http://[", "about:blank", "  /x\ty ", "http://h.test:81/d/f?#"].forEach(function (href) {
+  var a = document.createElement("a"); a.href = href; all(a);
+});
+var a = document.createElement("a"); all(a); a.host = "x.test"; a.hash = "y"; all(a);
+a = document.createElement("area"); a.setAttribute("href", "one"); all(a); print("text" in a, a.toString());
+function change(from, name, to) { var a = document.createElement("a"); a.setAttribute("href", from); a[name] = to; print(name, JSON.stringify(to), a.getAttribute("href")); }
+["http://a.test/p?q#f", "mailto:a", "http://["].forEach(function (from) {
+  change(from, "protocol", "https"); change(from, "protocol", "https:x"); change(from, "protocol", "mailto"); change(from, "protocol", "1"); change(from, "username", "u:"); change(from, "password", "@");
+  change(from, "host", "b.test:8"); change(from, "host", ""); change(from, "hostname", "b.test:8"); change(from, "port", "80"); change(from, "port", "8x"); change(from, "port", "");
+  change(from, "pathname", "x y"); change(from, "pathname", ""); change(from, "search", "?"); change(from, "search", "a b"); change(from, "search", ""); change(from, "hash", "#"); change(from, "hash", "é"); change(from, "hash", ""); change(from, "origin", "x");
+});
+new MutationObserver(function (all) { print(all.length, all.map(function (one) { return one.oldValue; }).join()); }).observe(a, { attributes: true, attributeOldValue: true });
+a.hash = "z"; a.port = "80"; a.search = "";
+var keys = Object.getOwnPropertyDescriptor(HTMLAnchorElement.prototype, "search"); print(typeof keys.get, typeof keys.set, "search" in HTMLAreaElement.prototype);
+try { keys.get.call(a); } catch (error) { print(error.name, error.message); }
+a = document.createElement("a"); a.innerHTML = "x<b>y</b><!--c-->"; print(a.text); a.text = "<i>"; print(a.innerHTML); a.text = null; print(a.innerHTML);
+document.querySelector("base").href = "https://other.test/x/"; a.setAttribute("href", "rel"); print(a.href, a.origin);
+document.querySelector("base").remove(); a.href = "rel"; print(a.href === location.origin + "/rel", a.host === location.host);
+</script>

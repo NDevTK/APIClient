@@ -20,6 +20,7 @@ mod dns_sockets;
 mod request_check;
 mod url_loader;
 
+use apiclient_net_stack::base::rand_util::OsRng;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -59,9 +60,9 @@ use apiclient_sandbox::Channel;
 use apiclient_sandbox::socket::Inbox;
 
 fn main() {
-    // The source revision this binary was compiled from (build_revision.rs), as apiclient-host states its own.
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("apiclient-net-process {}", env!("APICLIENT_REVISION"));
+        let revision = option_env!("APICLIENT_REVISION").unwrap_or("unknown");
+        println!("apiclient-net-process {revision}");
         return;
     }
     apiclient_check::install();
@@ -465,7 +466,7 @@ fn connection_inputs() -> ConnectionInputs {
             .expect("the clock is after 1970")
     }
     ConnectionInputs {
-        rng: Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+        rng: Box::new(OsRng),
         current_time: Box::new(|| since_epoch().as_secs()),
         verify_time: Time::from_milliseconds_since_unix_epoch(
             i64::try_from(since_epoch().as_millis()).expect("milliseconds since 1970 fit an i64"),

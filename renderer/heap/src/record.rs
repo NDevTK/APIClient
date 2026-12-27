@@ -68,6 +68,12 @@ impl<T: ?Sized> Ref<T> {
         self.place == 0
     }
 
+    /// Whether this record was made before the other, on one path.
+    #[inline(always)]
+    pub const fn is_older(self, other: Ref<T>) -> bool {
+        self.place < other.place
+    }
+
     /// The same place as that of a record of another type, for a handle that may name one of several: `Mem::kind_of` says
     /// which, and a use as the wrong one is caught like any other.
     #[inline(always)]

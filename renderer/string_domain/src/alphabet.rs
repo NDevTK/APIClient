@@ -61,7 +61,7 @@ const PREFERRED: [(u32, u32); 7] = [
 
 /// Groups the characters by the sets that hold them. Each set has a number drawn from its place, and a character's group is
 /// that of the numbers of its sets taken together, 128 bits, so two groups are never taken for one.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct Classes {
     /// Where the sets that hold a character change, and by which numbers.
     edges: BTreeMap<u32, u128>,
@@ -121,6 +121,18 @@ impl Classes {
                 false => {}
             }
         }
+    }
+
+    /// Whether no set tells these characters apart.
+    pub fn is_one(&self, characters: impl IntoIterator<Item = u32>) -> bool {
+        let group = |c: u32| {
+            self.edges
+                .range(..=c)
+                .fold(0, |group, (_, name)| group ^ name)
+        };
+        let mut groups = characters.into_iter().map(group);
+        let first = groups.next();
+        groups.all(|group| Some(group) == first)
     }
 
     /// One character of each group the alphabet has, the preferred first.
