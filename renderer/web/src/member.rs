@@ -334,6 +334,7 @@ pub struct Web {
     pub calls_in_place: Machine,
     pub points: Machine,
     pub turns: Machine,
+    pub slides: Machine,
     pub types: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
@@ -1063,8 +1064,9 @@ pub fn tables(is_asked: bool) -> Tables {
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let calls_in_place = machine(&mut tables, "calls_in_place", 3, crate::uncalled::in_place);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
-    let points = machine(&mut tables, "points", 6, crate::pointer::points);
+    let points = machine(&mut tables, "points", 7, crate::pointer::points);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
+    let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
@@ -1482,6 +1484,7 @@ pub fn tables(is_asked: bool) -> Tables {
         calls_in_place,
         points,
         turns,
+        slides,
         types,
         notify,
         observe,
