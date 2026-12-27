@@ -629,6 +629,11 @@ fn details_fold_as_in_chrome() {
 }
 
 #[test]
+fn the_frames_of_a_frameset_load_as_in_chrome() {
+    check("frameset");
+}
+
+#[test]
 fn dialogs_open_and_close_as_in_chrome() {
     check("dialogs");
 }

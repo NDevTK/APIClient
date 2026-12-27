@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<script>/*print*/</script>
+<script>
+const name = e => e.id || e.localName;
+const say = (what, f) => print(what, name(f), f.contentWindow === null ? "no window" : `${f.contentWindow.location.href.split("/").pop()} ${f.contentWindow.name} ${f.contentDocument.body && f.contentDocument.body.localName}`);
+document.addEventListener("load", e => { if (e.target.localName === "frame") { say("load", e.target); } }, true);
+addEventListener("load", () => {
+  print("loaded", document.readyState, document.body.localName, length, frames[0] === document.querySelector("frame").contentWindow, frames.two === document.getElementById("b").contentWindow, parent === self);
+  for (const f of document.querySelectorAll("frame")) say("is", f);
+  const b = document.getElementById("b"), set = document.body;
+  print(b.src, b.name, b.scrolling, b.frameBorder, b.noResize, set.cols, set.rows, typeof b.srcdoc, typeof b.getSVGDocument, typeof b.contentDocument);
+  const c = document.createElement("frame"); c.id = "c"; print("alone", c.contentWindow); set.append(c); say("in", c); print(length);
+  c.src = "frameset-part.html"; say("asked", c); c.addEventListener("load", () => {
+    say("came", c); b.remove(); print(length, b.contentWindow); c.setAttribute("src", ""); c.addEventListener("load", () => { say("blank", c); const d = document.createElement("div"); d.innerHTML = "<frame id=e>"; print(d.innerHTML === ""); const e = document.createElement("frame"); e.id = "e"; e.setAttribute("loading", "lazy"); e.src = "frameset-part.html"; d.append(e); document.documentElement.append(d); say("in a div", e); e.onload = () => { say("onload", e); const g = document.createElement("frame"); g.id = "g"; g.setAttribute("srcdoc", "<p>x"); g.onload = () => { say("text", g); print(g.contentDocument.body.innerHTML, length); }; d.append(g); }; }, { once: true });
+  }, { once: true });
+});
+</script>
+</head>
+<frameset cols="50%,*">
+  <frame id="a" src="frameset-part.html" name="one">
+  <frame id="b" name="two" scrolling="no" noresize>
+</frameset>
+</html>
