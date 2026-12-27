@@ -1,6 +1,7 @@
 //! What layout reads of a style, as numbers and words of its own. Two styles that differ in nothing here lay a box out alike, so a box
 //! goes by these and not by its style (docs/renderer-design.md §15).
 
+use crate::columns::style::{Breaks, ColumnStyle};
 use crate::counters::{self, Says};
 use crate::fragment::{Extent, Point};
 use crate::grid::style::{Grid, GridLine, Lines};
@@ -316,6 +317,9 @@ pub struct BoxStyle {
     pub grid: Option<Arc<Grid>>,
     /// Of a table and its parts.
     pub table: Option<Arc<TableStyle>>,
+    /// Of a multi-column container.
+    pub columns: Option<Arc<ColumnStyle>>,
+    pub breaks: Breaks,
     pub item: ItemStyle,
 }
 
@@ -472,6 +476,8 @@ pub struct TextStyle {
     /// `overflow-wrap`: `normal`, `break-word` or `anywhere`.
     pub overflow_wrap: &'static str,
     pub line_break: &'static str,
+    /// css-break-3 §3.3 `orphans` and `widows`.
+    pub kept: [u32; 2],
 }
 
 /// What a face is chosen by, and its size in pixels.
@@ -603,6 +609,10 @@ impl Styles {
         }
         let mut own = BoxStyle::of(style);
         own.table_part(style);
+        // css-multicol-1 §2: a block container, which begins a formatting context then.
+        if matches!(own.inner, Inner::Flow | Inner::FlowRoot) && own.outer != Outer::None {
+            own.columns = ColumnStyle::of(style).map(Arc::new);
+        }
         own.holds = Holds::of(store, style);
         own.grid = (own.inner == Inner::Grid).then(|| Arc::new(Grid::of(store, style)));
         let lines = crate::grid::style::lines(store, style);
@@ -837,6 +847,8 @@ impl BoxStyle {
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
             grid: None,
             table: None,
+            columns: None,
+            breaks: Breaks::of(style),
             item: ItemStyle::of(style),
             align: vertical_align(own("vertical-align")),
             source: match word(style, "baseline-source") {
@@ -910,6 +922,14 @@ impl BoxStyle {
         }
     }
 
+    /// The anonymous box around what flows through the columns of a container: css-multicol-1 §2 "column box", all of them in one.
+    pub fn strip() -> BoxStyle {
+        BoxStyle {
+            inner: Inner::FlowRoot,
+            ..BoxStyle::anonymous()
+        }
+    }
+
     pub fn part(&self) -> Option<Part> {
         match self.inner {
             Inner::Part(part) => Some(part),
@@ -950,6 +970,8 @@ impl BoxStyle {
             flex: None,
             grid: None,
             table: None,
+            columns: None,
+            breaks: Breaks::default(),
             item: ItemStyle::default(),
             align: VerticalAlign::Baseline,
             source: Some(1),
@@ -1239,6 +1261,8 @@ impl TextStyle {
             word_break: word(style, "word-break"),
             overflow_wrap: word(style, "overflow-wrap"),
             line_break: word(style, "line-break"),
+            kept: ["orphans", "widows"]
+                .map(|name| number(name).map_or(2, |(lines, _)| lines as u32)),
         }
     }
 }

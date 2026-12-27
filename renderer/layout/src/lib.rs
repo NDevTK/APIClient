@@ -5,6 +5,7 @@ mod apart;
 mod away;
 mod breaks;
 pub mod caret;
+pub mod columns;
 mod counters;
 pub mod fields;
 mod flex;

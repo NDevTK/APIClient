@@ -933,6 +933,11 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 }
 
 #[test]
+fn columns_break_where_they_do_in_chrome() {
+    check("columns");
+}
+
+#[test]
 fn containers_are_asked_for_their_size_as_in_chrome() {
     check("containers");
 }
