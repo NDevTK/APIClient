@@ -1,0 +1,5 @@
+# Google Chrome for Testing 159.0.8154.112
+loaded false far image/svg+xml
+moved false near image/svg+xml
+300
+300

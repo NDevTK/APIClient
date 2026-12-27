@@ -6,6 +6,8 @@
 
 use crate::element;
 use crate::focus::{self, SCROLLS};
+use crate::frames;
+use crate::loading;
 use crate::member::web;
 use crate::rendering;
 use crate::state::States;
@@ -218,6 +220,13 @@ pub fn applied(s: &mut Step<'_, '_>) -> Next {
             let to = if is_able { s.at(AT) } else { Value::HOLE };
             let given = [to, Value::int(SCROLLS)];
             s.run(web(store).refocus, given, GOT, SCROLLS_TO)
+        }
+        // Chrome 159 scrolls no SVG document in a frame.
+        SCROLLS_TO
+            if !frames::is_top(s.interpreter, s.mem)
+                && loading::is_svg(s.interpreter, s.mem, document) =>
+        {
+            ends
         }
         SCROLLS_TO => {
             if s.at(AT) == Value::HOLE {
