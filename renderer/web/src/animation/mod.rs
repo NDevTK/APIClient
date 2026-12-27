@@ -21,7 +21,7 @@ use crate::member::thread;
 use crate::performance;
 use crate::tasks::{self, FRAME};
 use crate::tree::is_connected;
-use crate::{platform, rendering, sheets, window};
+use crate::{platform, rendering, sheets, smil, window};
 use members::timeline;
 use playback::{bring, plan, tell_playback};
 use renderer_base::Work;
@@ -514,6 +514,7 @@ pub fn ticked(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>
         return Vec::new();
     }
     mem.edit(frames).ticked = now;
+    smil::update(interpreter, mem);
     let document = window::document(interpreter, mem);
     let mut changed = Vec::new();
     for animation in all_of(interpreter.store, mem, document) {
@@ -525,7 +526,7 @@ pub fn ticked(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>
 
 /// What animations make of an element's style: see `Elements::effects`.
 pub fn effects(store: &Store, mem: &Mem, r: Ref<Node>) -> Vec<Layer> {
-    let mut layers = Vec::new();
+    let mut layers = smil::layers(store, mem, r);
     for animation in all_of(store, mem, r) {
         let Some(progress) = number(mem, animation, of::SHOWN) else {
             continue;
@@ -563,7 +564,8 @@ const MOVE: u64 = 32;
 pub fn update_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, work: &mut Work) -> bool {
     let document = window::document(interpreter, mem);
     let all = all_of(interpreter.store, mem, document);
-    work.charge(MOVE * all.len() as u64);
+    work.charge(MOVE * all.len() as u64 + smil::cost(interpreter, mem));
+    smil::update(interpreter, mem);
     for animation in &all {
         bring(interpreter, mem, *animation, false, false);
         plan(interpreter, mem, *animation);

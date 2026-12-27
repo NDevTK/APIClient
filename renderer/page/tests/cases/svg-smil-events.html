@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<svg id="s" width="200" height="200">
+  <rect id="r" width="20" height="20">
+    <animate id="one" attributeName="x" from="0" to="10" dur=".1s" begin="0s" repeatCount="2" onbegin="tell('one begins', evt.type, this === evt.target)" onrepeat="tell('one again', evt.type, evt.detail)" onend="tell('one ends', evt.type)" />
+    <animate id="two" attributeName="y" from="0" to="10" dur=".05s" begin="one.end" fill="freeze" onbegin="tell('two begins')" onend="tell('two ends', document.getElementById('r').y.animVal.value)" />
+    <animate id="three" attributeName="width" from="0" to="10" dur=".05s" begin="r.poke;two.end+.02s" end="r.stop" onbegin="tell('three begins')" onend="tell('three ends')" />
+    <animate id="four" attributeName="height" from="0" to="10" begin="indefinite" dur="5s" onbegin="tell('four begins')" onend="tell('four ends')" />
+    <set id="five" attributeName="fill" to="red" begin="click" onbegin="tell('five begins')" />
+  </rect>
+  <a id="a" href="#six"><text>a</text></a><circle id="c"><set id="six" attributeName="r" to="3" begin="indefinite" onbegin="tell('six begins')" /></circle>
+</svg>
+<div id="d"></div>
+<script>
+  const by = id => document.getElementById(id), tell = (...of) => print(...of), wait = of => new Promise(done => setTimeout(done, of));
+  print(typeof by("one").onbegin, by("d").onbegin, "onend" in by("d"), by("r").onend, typeof by("one").onend);
+  by("one").addEventListener("beginEvent", e => tell("heard", e.type, e.bubbles, e.cancelable, e.constructor.name, e.isTrusted));
+  window.onload = async () => {
+    await wait(500);
+    by("r").dispatchEvent(new Event("poke")); await wait(200);
+    by("four").beginElement(); await wait(60); by("four").endElement(); await wait(60);
+    by("r").dispatchEvent(new MouseEvent("click")); await wait(60); print(getComputedStyle(by("r")).fill);
+    by("a").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); await wait(60); print(by("c").r.animVal.value);
+    const made = document.createElementNS("http://www.w3.org/2000/svg", "set");
+    for (const [name, value] of Object.entries({ attributeName: "x", to: "7", onbegin: "tell('made begins', document.getElementById('r').x.animVal.value)" })) made.setAttribute(name, value);
+    by("r").append(made); await wait(60); print(by("r").x.animVal.value);
+    made.setAttribute("onend", "tell('made ends')"); made.remove(); await wait(60);
+    by("d").innerHTML = "<svg><animate onbegin='tell(`by markup`)' attributeName=x dur=1s></svg>"; await wait(60);
+  };
+</script>

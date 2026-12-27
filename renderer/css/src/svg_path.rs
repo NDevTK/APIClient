@@ -10,6 +10,13 @@ pub struct Segment {
     pub arguments: [f32; 7],
 }
 
+impl Segment {
+    /// Those arguments that its command takes.
+    pub fn command_arguments(&self) -> &[f32] {
+        &self.arguments[..count(self.command).unwrap_or(0)]
+    }
+}
+
 /// How many arguments a command takes.
 fn count(command: u8) -> Option<usize> {
     Some(match command.to_ascii_lowercase() {
