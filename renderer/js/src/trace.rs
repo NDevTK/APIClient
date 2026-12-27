@@ -172,15 +172,19 @@ impl Interpreter<'_> {
     /// [[HostDefined]] of that text.
     pub fn thrown_place(&mut self, mem: &mut Mem, thrown: Value) -> Option<(Place, Value)> {
         let trace = thrown.as_object().and_then(|r| Trace::of(self, mem, r));
-        if let Some(row) = trace.and_then(|trace| row_of(mem.get(trace).place)) {
-            let cells = mem.get(row).cells;
+        let place = trace.map_or(Value::HOLE, |trace| mem.get(trace).place);
+        if place != Value::HOLE {
+            let cells = mem.get(Row::at(place)).cells;
             let [host, shown, line, column] =
                 [0, 1, 2, 3].map(|i| cells.get(mem, i).expect("each part of a place"));
             let number = |of: Value| of.as_int().expect("a line or a column") as u32;
+            let shown = Shown::of(mem, shown);
+            let address = shown.address().map(|of| self.address_text(mem, of));
+            let (line, column) = shown.shift((number(line), number(column)));
             let place = Place {
-                address: Some(self.address_text(mem, shown)),
-                line: number(line),
-                column: number(column),
+                address,
+                line,
+                column,
                 ..Place::default()
             };
             return Some((place, host));
