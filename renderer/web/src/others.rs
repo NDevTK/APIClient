@@ -6,10 +6,10 @@
 use crate::frames::{self, Frame};
 use crate::member::{thread, web};
 use crate::visit::{self, Happened};
-use crate::{boxes, kept, tasks, window};
+use crate::{boxes, channel, kept, tasks, window};
 use renderer_dom::Tree;
 use renderer_dom::shadow;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::realm::Intrinsic;
@@ -43,14 +43,55 @@ pub enum Became {
     },
 }
 
-/// A message from a window to one of another renderer.
+/// Where a message goes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum To {
+    /// From a window to one of another renderer. `target`: the origin that alone is to have it, or `*`.
+    Window { from: u32, to: u32, target: String },
+    /// To the other end of the port of this number.
+    Port(u32),
+}
+
+/// A message to another renderer.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Post {
-    pub from: u32,
-    pub to: u32,
-    /// The origin that alone is to have it, or `*`.
-    pub target: String,
+    pub to: To,
+    pub ports: Vec<PortGoes>,
     pub value: Vec<u8>,
+}
+
+/// A port that goes along with it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PortGoes {
+    /// Its own number, or with `is_new` that of its other end, which stays and had none before.
+    pub number: u32,
+    pub is_new: bool,
+    /// How many messages it had since it came to the page.
+    pub heard: u32,
+}
+
+/// What else happens to a port with a number, which is the first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Does {
+    Starts(u32),
+    Closes(u32),
+    /// It had so many messages since it came.
+    Heard(u32, u32),
+}
+
+record! {
+    /// What the page has to say to other renderers.
+    pub struct Posting = 156 {
+        gap: u16,
+        /// How many of the page's ports were given numbers.
+        pub numbered: u32,
+        /// The MessagePorts whose other end is in none of its documents: see `channel`.
+        pub ports: List<Value>,
+        /// What waits to be said, each a `Row`, and how many bytes of messages were said that were not taken yet.
+        waits: List<Value>,
+        said: u32,
+        gap2: u32,
+    }
 }
 
 /// The windows around the page's own, the innermost first, by their numbers. The page's own is the one of the last.
@@ -211,7 +252,12 @@ pub fn is_named(interpreter: &mut Interpreter<'_>, mem: &Mem, name: Value) {
 /// How many bytes of messages may be with who runs the page, beside a first one of any length.
 const ROOM: u32 = 1 << 20;
 
-/// A script posts a message: `kept` is what `kept::write` laid out.
+/// How many ports a message to another renderer takes along.
+const PORTS: u32 = 1000;
+
+/// A script posts a message: `kept` is what `kept::write` laid out, `to` the number of the port that says it, or the `Row` of a message to a
+/// window (`channel::send`), and `ports` has three `Row`s: what is said of the ports that go along, and the numbers of those that start and that
+/// close once it is said.
 ///
 /// Residual. Not covered: a message of a path that is not the visit, which goes nowhere. The next diff builds: the messages of the visit as
 /// answers of the path that nobody forced, and those of the others as proposals to other solvers. Absence shows as: a page whose embedded
@@ -219,67 +265,158 @@ const ROOM: u32 = 1 << 20;
 pub fn posts(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    [from, to]: [Ref<Frame>; 2],
-    target: Value,
+    to: Value,
     kept: Ref<Row>,
+    ports: Ref<Row>,
 ) {
     if !thread(interpreter).notes {
         return;
     }
-    let [from, to] = [from, to].map(|of| Value::number(mem.get(of).number.into()));
-    let post = List::default().extend(mem, [from, to, target, Row::value(kept)]);
-    let post = Row::value(Row::of(mem, post));
-    let site = window::site(interpreter, mem);
-    let posts = mem.get(site).posts.push(mem, post);
-    mem.edit(site).posts = posts;
+    let [said, starts, closes] = cells(mem, ports);
+    if mem.get(Row::at(said)).cells.len() / 3 > PORTS {
+        return boxes::missed(interpreter, "a message with more than 1000 ports");
+    }
+    let to = match to.as_number() {
+        Some(_) => [to, Value::HOLE, Value::HOLE],
+        None => channel::window_of(mem, Row::at(to)),
+    };
+    waits(
+        interpreter,
+        mem,
+        to.into_iter().chain([Row::value(kept), said]),
+    );
+    let numbers = |mem: &Mem, of: Value| {
+        let of = mem.get(Row::at(of)).cells;
+        Vec::from_iter(of.iter(mem).map(number))
+    };
+    for of in numbers(mem, starts) {
+        port_does(interpreter, mem, Does::Starts(of));
+    }
+    for of in numbers(mem, closes) {
+        port_does(interpreter, mem, Does::Closes(of));
+    }
+}
+
+/// Something of a port is said, behind the messages that wait.
+pub fn port_does(interpreter: &mut Interpreter<'_>, mem: &mut Mem, does: Does) {
+    if !thread(interpreter).notes {
+        return;
+    }
+    let (kind, of, count) = match does {
+        Does::Starts(of) => (0, of, 0),
+        Does::Closes(of) => (1, of, 0),
+        Does::Heard(of, count) => (2, of, count),
+    };
+    let parts = [
+        Value::int(kind),
+        Value::number(of.into()),
+        Value::number(count.into()),
+    ];
+    waits(interpreter, mem, parts);
+}
+
+pub fn posting(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Posting> {
+    mem.get(window::site(interpreter, mem)).posting
+}
+
+fn waits(interpreter: &mut Interpreter<'_>, mem: &mut Mem, parts: impl IntoIterator<Item = Value>) {
+    let parts = List::default().extend(mem, parts);
+    let parts = Row::value(Row::of(mem, parts));
+    let posting = posting(interpreter, mem);
+    let waits = mem.get(posting).waits.push(mem, parts);
+    mem.edit(posting).waits = waits;
     goes_on(interpreter, mem);
+}
+
+fn cells<const N: usize>(mem: &Mem, row: Ref<Row>) -> [Value; N] {
+    let cells = mem.get(row).cells;
+    std::array::from_fn(|i| cells.get(mem, i as u32).expect("each part"))
+}
+
+fn number(v: Value) -> u32 {
+    v.as_number().expect("a number that is held") as u32
 }
 
 /// So many bytes of them went on.
 pub fn taken(interpreter: &mut Interpreter<'_>, mem: &mut Mem, bytes: u32) {
-    let site = window::site(interpreter, mem);
-    let of = mem.edit(site);
-    of.posted = of.posted.saturating_sub(bytes);
+    let of = posting(interpreter, mem);
+    let of = mem.edit(of);
+    of.said = of.said.saturating_sub(bytes);
     goes_on(interpreter, mem);
 }
 
 /// Says those that there is room for.
 fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let site = window::site(interpreter, mem);
-    let all = mem.get(site).posts;
+    let posting = posting(interpreter, mem);
+    let all = mem.get(posting).waits;
     let mut said = 0;
-    while mem.get(site).posted < ROOM
+    while mem.get(posting).said < ROOM
         && let Some(post) = all.get(mem, said)
     {
         said += 1;
-        let cells = mem.get(Row::at(post)).cells;
-        let [from, to, target, kept] =
-            [0, 1, 2, 3].map(|i| cells.get(mem, i).expect("each part of a message"));
-        let number = |v: Value| v.as_number().expect("the number of a window") as u32;
+        if mem.get(Row::at(post)).cells.len() == 3 {
+            let [kind, of, count] = cells(mem, Row::at(post));
+            let (of, count) = (number(of), number(count));
+            let does = match number(kind) {
+                0 => Does::Starts(of),
+                1 => Does::Closes(of),
+                _ => Does::Heard(of, count),
+            };
+            visit::happened(interpreter, mem, || Happened::Port(does));
+            continue;
+        }
+        let [to, from, target, kept, ports] = cells(mem, Row::at(post));
+        let to = match from {
+            Value::HOLE => To::Port(number(to)),
+            from => To::Window {
+                from: number(from),
+                to: number(to),
+                target: text::whole(interpreter.store, mem, target).to_string(),
+            },
+        };
+        let ports = Vec::from_iter(mem.get(Row::at(ports)).cells.iter(mem));
+        let ports = ports.as_chunks::<3>().0.iter();
+        let ports = ports.map(|[of, is_new, heard]| PortGoes {
+            number: number(*of),
+            is_new: *is_new == Value::TRUE,
+            heard: number(*heard),
+        });
         let post = Post {
-            from: number(from),
-            to: number(to),
-            target: text::whole(interpreter.store, mem, target).to_string(),
+            to,
+            ports: ports.collect(),
             value: kept::bytes(interpreter, mem, Row::at(kept)),
         };
-        mem.edit(site).posted += post.value.len() as u32;
+        mem.edit(posting).said += post.value.len() as u32;
         visit::happened(interpreter, mem, || Happened::Posts(post));
     }
     if said > 0 {
         let rest = Vec::from_iter(all.iter(mem).skip(said as usize));
         let rest = List::default().extend(mem, rest);
-        mem.edit(site).posts = rest;
+        mem.edit(posting).waits = rest;
     }
 }
 
-/// A message comes to one of the page's windows, from a document of this origin: §9.3.3, step 8, the task.
+/// Where a message came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum From<'a> {
+    /// From the first of these windows to the second, from a document of this origin.
+    Window([u32; 2], &'a str),
+    /// To the port of this number.
+    Port(u32),
+}
+
+/// A message comes, with ports that have these numbers: §9.3.3 step 8, the task, or §9.4.4 step 7.
 pub fn posted(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    [from, to]: [u32; 2],
-    origin: &str,
+    from: From<'_>,
     value: &[u8],
+    ports: &[u32],
 ) {
+    let ([from, to], origin) = match from {
+        From::Port(number) => return channel::hears(interpreter, mem, number, (value, ports)),
+        From::Window(windows, origin) => (windows, origin),
+    };
     let Some(to) = find(interpreter, mem, to) else {
         return;
     };
@@ -290,23 +427,10 @@ pub fn posted(
     frames::global(interpreter, mem, to);
     frames::inside(interpreter, mem, to, |interpreter, mem| {
         // One that says no value is an event of its own.
-        let data = kept::read(interpreter, mem, value).unwrap_or(Value::HOLE);
+        let (data, ports) = channel::read(interpreter, mem, value, ports);
         let global = Value::object(interpreter.intrinsic(mem, Intrinsic::Global));
-        let ports = Row::value(Row::of(mem, List::default()));
         let deliver = web(interpreter.store).deliver;
-        tasks::queue(
-            interpreter,
-            mem,
-            deliver,
-            [global, data, ports, source, origin],
-        );
+        let given = [global, data, ports, source, origin];
+        tasks::queue(interpreter, mem, deliver, given);
     });
-}
-
-/// What `postMessage` of a window of another renderer is told that it does not do.
-pub fn lacks_ports(interpreter: &mut Interpreter<'_>) {
-    boxes::missed(
-        interpreter,
-        "a port in a message to a document of another origin",
-    );
 }

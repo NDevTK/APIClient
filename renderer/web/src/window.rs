@@ -15,6 +15,7 @@ use crate::indexed_db::Factory;
 use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::others;
+use crate::others::Posting;
 use crate::outside::{self, Outside};
 use crate::platform;
 use crate::rendering;
@@ -135,9 +136,8 @@ record! {
         pub frames: List<Value>,
         /// Those of other renderers, the page's own among them, each behind those before it in its document: see `others`.
         pub others: List<Value>,
-        /// Messages to them that wait, each a `Row`, and how many bytes went that were not taken yet.
-        pub posts: List<Value>,
-        pub posted: u32,
+        pub posting: Ref<Posting>,
+        gap2: u32,
         /// How many frames were made.
         pub windows: u32,
         /// What is around the page, if a frame of another renderer shows it.
@@ -149,7 +149,7 @@ record! {
         pub open: u32,
         /// What `touched` was when the page last kept a close request from doing what it does.
         held: u32,
-        gap2: u32,
+        gap4: u32,
         /// How many tasks were queued.
         pub order: f64,
         /// How often something was drawn on a canvas.
@@ -394,6 +394,8 @@ pub fn open(
     let (frame, _) = mem.make::<Frame>(0);
     let (site, new) = mem.make::<Site>(0);
     new.top = frame;
+    let posting = mem.make::<Posting>(0).0;
+    mem.edit(site).posting = posting;
     let agent = custom_elements::agent(interpreter, mem);
     mem.edit(site).agent = agent;
     mem.edit(frame).realm = interpreter.realm;

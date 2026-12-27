@@ -2,6 +2,7 @@
 //! a message may be, and go in parts of it.
 
 use crate::field::{choice, record};
+use crate::ports::{self, Port};
 use crate::windows::{Change, Navigable, Post};
 use crate::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
 
@@ -199,6 +200,8 @@ choice! {
         FrameGoes { window: Navigable, number: u32, referrer: Str<8192>, } = 7,
         /// A document of another renderer has the page go to this address, which is its own but for the fragment.
         Moves { address: Str<{ ToRenderer::ADDRESS }>, replaces: bool, } = 8,
+        /// The other end of this port, or its owner, is gone, and all that it posted came.
+        PortCloses { port: Port, } = 9,
     }
 }
 
@@ -307,8 +310,9 @@ choice! {
         Cursor { name: Str<16>, } = 11,
         /// A window whose container it has is there, or gone, or has another name, or its own has.
         Windows { change: Change, } = 12,
-        /// It posts a message to a window of another renderer.
+        /// It posts a message to a window or a port of another renderer.
         Posts { post: Post, } = 13,
+        Ports { does: ports::Does, } = 14,
     }
 }
 

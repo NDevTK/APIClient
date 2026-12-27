@@ -5,8 +5,16 @@
 use crate::explorer::{Explorer, Here, Waiting, Waits};
 use crate::network::Given;
 use crate::stand::Stand;
+use renderer_page::others::From;
 use renderer_page::{Act, Became, Changed, Key, Keys, Pages, Pointer, Window};
 use std::collections::VecDeque;
+
+/// Where a message comes from: `others::From` with its text.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Sender {
+    Window([u32; 2], String),
+    Port(u32),
+}
 
 /// What the person does.
 #[derive(Clone, PartialEq, Debug)]
@@ -30,10 +38,11 @@ pub enum Input {
         referrer: String,
     },
     Posted {
-        windows: [u32; 2],
-        origin: String,
+        from: Sender,
         value: Vec<u8>,
+        ports: Vec<u32>,
     },
+    PortCloses(u32),
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
         markup: String,
@@ -101,15 +110,15 @@ impl Input {
                 replaces: *replaces,
             },
             Input::PostsTaken(bytes) => Changed::PostsTaken(*bytes),
-            Input::Posted {
-                windows,
-                origin,
+            Input::Posted { from, value, ports } => Changed::Posted {
+                from: match from {
+                    Sender::Window(windows, origin) => From::Window(*windows, origin),
+                    Sender::Port(number) => From::Port(*number),
+                },
                 value,
-            } => Changed::Posted {
-                windows: *windows,
-                origin,
-                value,
+                ports,
             },
+            Input::PortCloses(number) => Changed::PortCloses(*number),
             Input::Goes(delta) => return Err(*delta),
         })
     }

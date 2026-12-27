@@ -377,8 +377,12 @@ cluster.
 **Messages between them.** `Post` names the document that speaks, the navigable that is to hear, the target origin that the script gave, and
 the value as bytes, in the form in which the state of a history entry is kept. The zone puts the sender's origin on it from its record,
 compares the target origin with the record of the document that the navigable shows when it is delivered, and gives it as `Posted` with the
-number that the sender's window has on that channel. The receiver reads the bytes as input: what is no value is a `messageerror` there. A
-port that goes along is an entry in a table of the zone, with an end in each renderer.
+number that the sender's window has on that channel. The receiver reads the bytes as input: what is no value is a `messageerror` there.
+
+A port that goes along leaves its renderer, and the port at its other end, which stays, is an entry in a table of the zone from then on. The
+zone gives a port one owner at a time and a number on that one's channel. What is posted to a port waits in the zone until its owner starts it,
+so a port that goes on again takes what waits along at no cost. Of a started one the zone keeps what it sent until the owner says that it heard
+it: if the port goes on before that, the next owner has the rest, in its order and nothing twice.
 
 The zone holds so many bytes of `Post` for a receiver that does not read, and no more: past that it reads nothing further of the sender's
 channel until the receiver has read. The sender keeps what it has not sent in its own memory, against its own ceiling, and goes on. A

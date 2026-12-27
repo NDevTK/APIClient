@@ -2,8 +2,9 @@
 //! messaging" between them. The zone has the tree and names each window on each channel, so a renderer knows no name of another one.
 
 use crate::field::{choice, record};
+use crate::ports::{self, Goes, Port};
 use crate::visit::LONGEST;
-use crate::{Bytes, Field, Piece, Str, Wrong};
+use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
 /// A window by its number on one channel: `OWN` for that of the renderer's page, another below `OTHERS` for one whose container is in the
 /// renderer, which gave it that number, and one from `OTHERS` on for any other, whose number the zone gave.
@@ -44,24 +45,43 @@ choice! {
     }
 }
 
+choice! {
+    /// Where a message goes.
+    pub enum To {
+        /// §9.3.3 "window post message steps", from the document of one window to that of another. `target`: the origin that alone is to have it, as
+        /// its serialization, or `*`.
+        Window { from: Navigable, to: Navigable, target: Str<1024>, } = 1,
+        /// §9.4.4 "message port post message steps", to the other end of this port.
+        Port { port: Port, } = 2,
+    }
+}
+
 record! {
-    /// §9.3.3 "window post message steps", from the document of one window to that of another.
     pub struct Post {
-        pub from: Navigable,
-        pub to: Navigable,
-        /// The origin that alone is to have it, as its serialization, or `*`.
-        pub target: Str<1024>,
+        pub to: To,
+        /// Those that it takes along.
+        pub ports: List<Goes, { ports::MOST }>,
         /// What a renderer reads and writes: the zone does not look at it.
         pub value: Bytes<LONGEST>,
     }
 }
 
+choice! {
+    /// The same where the message comes.
+    pub enum From {
+        /// `origin`: the sender's, by the zone's record.
+        Window { from: Navigable, to: Navigable, origin: Str<1024>, } = 1,
+        /// To this port, from its other end.
+        Port { port: Port, } = 2,
+    }
+}
+
 record! {
-    /// A `Post` as it comes to who has it: the origin is the sender's by the zone's record.
+    /// A `Post` as it comes to who has it.
     pub struct Posted {
-        pub from: Navigable,
-        pub to: Navigable,
-        pub origin: Str<1024>,
+        pub from: From,
+        /// The ports that came with it, whose numbers are new.
+        pub ports: List<Port, { ports::MOST }>,
         pub value: Bytes<LONGEST>,
     }
 }
