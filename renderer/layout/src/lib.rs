@@ -27,3 +27,4 @@ pub mod style;
 pub mod table;
 pub mod tree;
 pub mod unit;
+mod visual;

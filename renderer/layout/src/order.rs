@@ -460,7 +460,7 @@ impl Walk {
             let fragment = match piece.shows {
                 Shows::Box(fragment) => Some(fragment),
                 Shows::Away => None,
-                Shows::Text(..) | Shows::Inline => continue,
+                Shows::Text(..) | Shows::Inline(_) => continue,
             };
             let item = &inline.items[piece.item as usize];
             let (Item::Atomic(of) | Item::Aside(of) | Item::Block(of)) = item else {
