@@ -13,6 +13,7 @@ pub mod css;
 pub mod effects;
 pub mod keyframes;
 pub mod members;
+pub mod moving;
 pub mod playback;
 pub mod timing;
 
@@ -482,8 +483,8 @@ fn order_again(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<No
     moves(mem, element);
 }
 
-/// Has the style of its element be made again if the animation makes another of it than when it was asked last.
-fn note(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
+/// Has the style of its element be made again if the animation makes another of it than when it was asked last. That element.
+fn note(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) -> Option<Ref<Node>> {
     let effect = cell(mem, animation, of::EFFECT);
     let progress = (effect != Value::NULL).then(|| {
         let timing = timing(interpreter.store, mem, effect);
@@ -491,26 +492,35 @@ fn note(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
         progress(interpreter, mem, effect, &at)
     });
     let progress = resolved(progress.flatten());
-    if cell(mem, animation, of::SHOWN) != progress {
-        set(mem, animation, of::SHOWN, progress);
-        if let Some(r) = target(mem, animation) {
-            moves(mem, r);
-        }
+    if cell(mem, animation, of::SHOWN) == progress {
+        return None;
     }
+    set(mem, animation, of::SHOWN, progress);
+    let target = target(mem, animation)?;
+    moves(mem, target);
+    Some(target)
 }
 
 /// Before a style is asked: what animations change with the time is of now. What else changes one has it noted then.
 pub fn tick(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    ticked(interpreter, mem);
+}
+
+/// The same, and the elements whose styles are others by that.
+pub fn ticked(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>> {
     let frames = rendering::of(interpreter, mem);
     let now = clock(interpreter, mem) + 1.0;
     if mem.get(frames).ticked == now {
-        return;
+        return Vec::new();
     }
     mem.edit(frames).ticked = now;
     let document = window::document(interpreter, mem);
+    let mut changed = Vec::new();
     for animation in all_of(interpreter.store, mem, document) {
-        note(interpreter, mem, animation);
+        let target = note(interpreter, mem, animation);
+        changed.extend(target.filter(|r| !changed.contains(r)));
     }
+    changed
 }
 
 /// What animations make of an element's style: see `Elements::effects`.

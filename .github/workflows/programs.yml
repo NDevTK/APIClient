@@ -53,6 +53,10 @@ jobs:
       # Real apps, which fixtures do not stand for: a landing whose pages end is red here, with its programs kept for whoever looks.
       - name: Real apps in the window
         run: node testing/apps_window.mjs out "$RUNNER_TEMP/apps" --pictures "$RUNNER_TEMP/pictures"
+      # Two pictures of a page that moves by itself differ, and a page that shows nothing of that takes no time.
+      - name: What moves in the window
+        if: "!cancelled()"
+        run: node testing/moving_window.mjs out
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
         with:

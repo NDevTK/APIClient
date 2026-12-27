@@ -189,6 +189,22 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     }
 }
 
+/// Brings the animations of a document to its time for who looks at it. The page has no frame for that, unless something of it watches what
+/// moves. The elements whose styles are others by that.
+pub fn moves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>> {
+    let (r, document) = (of(interpreter, mem), window::document(interpreter, mem));
+    let is_seen = Changes::count(mem, document) == mem.get(r).seen;
+    animation::begins(interpreter, mem);
+    let changed = animation::ticked(interpreter, mem);
+    let of = mem.get(r);
+    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
+    let count = Changes::count(mem, document);
+    if is_seen && !is_watched && of.seen != count {
+        mem.edit(r).seen = count;
+    }
+    changed
+}
+
 /// Has the next frame fire `close` at a dialog.
 pub fn closes(interpreter: &Interpreter<'_>, mem: &mut Mem, dialog: Ref<Node>) {
     let r = of(interpreter, mem);

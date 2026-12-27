@@ -36,6 +36,8 @@ pub struct Shown {
     /// How many attacks and how many requests the solver has.
     pub findings: usize,
     pub requests: usize,
+    /// Whether it ended before it had run what it could reach, so that there may be more.
+    pub is_early: bool,
 }
 
 /// What of a page there is to show.
@@ -283,6 +285,7 @@ mod tests {
             is_panel_gone: false,
             findings: 0,
             requests: 2,
+            is_early: false,
         }
     }
 

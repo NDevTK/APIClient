@@ -4,7 +4,7 @@
 use renderer_faces::Shared;
 use renderer_page::ImageFile;
 use renderer_solver::{
-    Act, Did, Explorer, Happened, Input, Keys, Noted, Picture, Pointer, Visit, Waits, Window,
+    Act, Did, Explorer, Happened, Input, Keys, Noted, Picture, Pointer, Shown, Visit, Waits, Window,
 };
 
 fn click(at: [f64; 2]) -> [Input; 2] {
@@ -29,7 +29,9 @@ fn runs(page: &mut Explorer<'_>, at: &mut f64) -> Option<Picture> {
         page.clock(*at);
         while matches!(page.turn(100_000), Waits::New) {}
         while page.is_painting() {
-            last = page.paint(1_000_000).map(|(_, picture)| picture).or(last);
+            if let Some((_, Shown::Page(picture))) = page.paint(1_000_000) {
+                last = Some(*picture);
+            }
         }
     }
     last

@@ -59,16 +59,16 @@ pub(super) fn easing(store: &Store, mem: &mut Mem, text: &Text) -> Option<Value>
 
 /// What a keyframe says of one longhand or custom property: its place, the text of the declaration, and the easing function up to the
 /// next one. `of`: which keyframe it is.
-struct Point {
-    place: f64,
+pub(super) struct Point {
+    pub place: f64,
     /// None where the value beneath is meant.
-    text: Option<Text>,
-    easing: Value,
+    pub text: Option<Text>,
+    pub easing: Value,
     composite: Composite,
     of: usize,
 }
 
-type Points = Vec<Point>;
+pub(super) type Points = Vec<Point>;
 
 /// The composite operation of a keyframe or an effect, or none for `auto`.
 pub(super) fn composite(store: &Store, mem: &Mem, name: Value) -> Option<Composite> {
@@ -80,15 +80,8 @@ pub(super) fn composite(store: &Store, mem: &Mem, name: Value) -> Option<Composi
     }
 }
 
-/// §5.3.4 The effect value of a keyframe effect: what each property that it has a value for is between, so far into an iteration.
-pub(super) fn layers(
-    store: &Store,
-    mem: &Mem,
-    of: Value,
-    progress: f64,
-    is_transition: bool,
-    to: &mut Vec<Layer>,
-) {
+/// What the keyframes of an effect say of each longhand and custom property.
+pub(super) fn points(store: &Store, mem: &Mem, of: Value) -> Vec<(Of, Points)> {
     let mut longhands: BTreeMap<u16, Points> = BTreeMap::new();
     let mut customs: Vec<(Name, Points)> = Vec::new();
     let pairs = logical(Flow::default());
@@ -146,7 +139,21 @@ pub(super) fn layers(
     let longhands = longhands.into_iter();
     let longhands = longhands.map(|(of, frames)| (Of::Property(Property(of)), frames));
     let customs = customs.into_iter();
-    for (of, frames) in longhands.chain(customs.map(|(name, frames)| (Of::Custom(name), frames))) {
+    longhands
+        .chain(customs.map(|(name, frames)| (Of::Custom(name), frames)))
+        .collect()
+}
+
+/// §5.3.4 The effect value of a keyframe effect: what each property that it has a value for is between, so far into an iteration.
+pub(super) fn layers(
+    store: &Store,
+    mem: &Mem,
+    of: Value,
+    progress: f64,
+    is_transition: bool,
+    to: &mut Vec<Layer>,
+) {
+    for (of, frames) in points(store, mem, of) {
         let ([from, until], share) = between(store, mem, &frames, progress);
         let composite = |of: Option<&Point>| of.map_or(Composite::Replace, |of| of.composite);
         to.push(Layer {
@@ -201,6 +208,20 @@ pub(super) fn attribute_of(name: &str) -> String {
     }
 }
 
+/// The declarations of each keyframe for these properties.
+pub(super) fn texts(store: &Store, mem: &Mem, of: Value, names: &[&str]) -> Vec<String> {
+    let keyframes = items(mem, cell(mem, of, effect::KEYFRAMES)).into_iter();
+    let texts = keyframes.map(|keyframe| {
+        let values = items(mem, item(mem, keyframe, frame::VALUES));
+        let own = values.chunks(EACH).filter(|value| value[2] != Value::HOLE);
+        let own = own.map(|value| (word(store, mem, value[1]), value[2]));
+        let own = own.filter(|(name, _)| names.contains(&name.as_str()));
+        let own = own.map(|(name, value)| format!("{name}: {};", text::whole(store, mem, value)));
+        own.collect()
+    });
+    texts.collect()
+}
+
 /// The names of what an effect has values for, each longhand of its own.
 pub(super) fn names(store: &Store, mem: &Mem, of: Value) -> Vec<String> {
     let (mut names, pairs) = (Vec::new(), logical(Flow::default()));
@@ -230,7 +251,7 @@ pub(super) fn names(store: &Store, mem: &Mem, of: Value) -> Vec<String> {
 }
 
 /// "Interval endpoints" and the "transformed distance" between them. Where no keyframe stands at an end it is that of the value beneath.
-fn between<'a>(
+pub(super) fn between<'a>(
     store: &Store,
     mem: &Mem,
     points: &'a [Point],
