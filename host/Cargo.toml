@@ -12,6 +12,11 @@ build = "build.rs"
 name = "apiclient-host"
 path = "src/main.rs"
 
+[[test]]
+name = "lying_renderer"
+path = "../testing/native/lying_renderer.rs"
+harness = false
+
 [dependencies]
 apiclient-check.workspace = true
 apiclient-fonts.workspace = true
