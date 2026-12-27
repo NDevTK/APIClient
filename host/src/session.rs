@@ -407,7 +407,11 @@ impl Session {
                 body: document.body,
             };
             let area = self.view.as_ref().map_or([0; 2], |view| view.area);
-            match self.solving.open(&self.pump, page, page_view::first(area)) {
+            let room = platform::commit_room().saturating_sub(RESERVE);
+            match self
+                .solving
+                .open(&self.pump, page, page_view::first(area), room)
+            {
                 Ok(page) => self.solved = Some(page),
                 Err(why) => crate::refused(&why),
             }
@@ -686,7 +690,8 @@ impl Session {
     /// page has: the page that they have before them first, and then the one that had least.
     fn give_work(&mut self) {
         self.solving.end_done(self.solved);
-        if platform::commit_room() < RESERVE && self.solving.end_one(self.solved) {
+        let room = platform::commit_room();
+        if room < RESERVE && self.solving.end_one(self.solved) {
             // The room comes back as the process ends.
             return;
         }
@@ -698,7 +703,7 @@ impl Session {
             else {
                 return;
             };
-            self.solving.solve(page);
+            self.solving.solve(page, room.saturating_sub(RESERVE));
         }
     }
 
