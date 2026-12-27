@@ -503,8 +503,8 @@ fn imports(
 pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<Option<[Value; 3]>> {
     let wanted = interpreter.take_import(mem, interpreter.path)?;
     let store: &Store = interpreter.store;
-    let attributes = wanted.attributes.as_chunks::<2>().0;
-    let attributes: Vec<_> = attributes.iter().map(|pair| (pair[0], pair[1])).collect();
+    let attributes = wanted.attributes.chunks_exact(2);
+    let attributes: Vec<_> = attributes.map(|pair| (pair[0], pair[1])).collect();
     let base = match wanted.script {
         Value::UNDEFINED => {
             let document = window::document(interpreter, mem);

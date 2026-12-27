@@ -29,6 +29,7 @@ pub mod css;
 pub mod custom_elements;
 pub mod details;
 pub mod devices;
+mod direction;
 pub mod document;
 pub mod element;
 pub mod encoding;

@@ -281,7 +281,7 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
     s.set_number(DONE, done + 1.0);
     let removes = cells(s.mem, s.mem.get(signal).removes);
     s.mem.edit(signal).removes = List::default();
-    for pair in removes.as_chunks::<2>().0 {
+    for pair in removes.chunks_exact(2) {
         let list = pair[0].as_handle::<{ tag::STATE }, _>();
         let listener = pair[1].as_handle::<{ tag::STATE }, _>();
         let (list, listener) = (list.expect("a list"), listener.expect("a listener"));

@@ -192,9 +192,17 @@ img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain
 summary { list-style: none; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+details::-webkit-default-summary { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
+details[open]::-webkit-default-summary { list-style-type: disclosure-open; }
+details::details-content { display: block; content-visibility: hidden; }
+details[open]::details-content { content-visibility: visible; }
 marquee { display: inline-block; text-align: initial; overflow: hidden !important; }
 meter { appearance: auto; box-sizing: border-box; display: inline-block; block-size: 1em; inline-size: 5em; vertical-align: -0.2em; }
 progress { appearance: auto; box-sizing: border-box; display: inline-block; block-size: 1em; inline-size: 10em; vertical-align: -0.2em; }
+
+/* MathML Core §2.1.4 */
+math|*[dir=ltr i] { direction: ltr; }
+math|*[dir=rtl i] { direction: rtl; }
 
 /* SVG 2, appendix on the user agent style sheet, and css-transforms-1 §6 Reference box */
 svg|svg:not(:root), svg|image, svg|marker, svg|pattern, svg|symbol, svg|foreignObject { overflow: hidden; }

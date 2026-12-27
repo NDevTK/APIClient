@@ -1071,7 +1071,7 @@ impl Step<'_> {
             return;
         }
         let pairs: Vec<Value> = self.token_values().collect();
-        for pair in pairs.as_chunks::<2>().0 {
+        for pair in pairs.chunks_exact(2) {
             let name = QName::of_value(pair[0]).expect("a name stands before its value");
             let old = node::attributes(self.mem, node);
             if renderer_dom::Attributes::find(self.mem, old, name).is_none() {

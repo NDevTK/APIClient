@@ -91,6 +91,8 @@ pub struct Inline {
     pub items: Vec<Item>,
     /// Quirks Mode §3.3 "The line height calculation quirk": a box without a text of its own does not make its line higher.
     pub counts_texts: bool,
+    /// Blocks stand before it, so its first line is not that of the block container: css-text-3 §7.1 First Line Indentation.
+    pub is_behind: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -106,8 +108,9 @@ pub enum Item {
     Block(BoxId),
     /// One that floats or is positioned, where it would have stood.
     Aside(BoxId),
-    /// A line ends here whatever is behind, for which one line feed stands in the text.
-    Break,
+    /// A line ends here whatever is behind, for which one line feed stands in the text. That is below the floats at these sides: CSS 2
+    /// §9.5.2 `clear`, which Chrome 159 has for a `br` as well.
+    Break([bool; 2]),
 }
 
 /// U+FFFC OBJECT REPLACEMENT CHARACTER, which a box is to the text around it.
@@ -385,9 +388,9 @@ impl Run {
         self.shown.push(shown);
     }
 
-    fn put_break(&mut self, shown: ShownId, of: Ref<Node>) {
+    fn put_break(&mut self, shown: ShownId, of: Ref<Node>, clear: [bool; 2]) {
         self.lines.units.push(LINE_FEED);
-        self.put(Item::Break, Some(shown), of);
+        self.put(Item::Break(clear), Some(shown), of);
         (self.is_filled, self.ends_with_space) = (true, true);
     }
 
@@ -400,7 +403,7 @@ impl Run {
             match becomes(*unit, style.collapse, self.ends_with_space) {
                 Becomes::Break => {
                     self.end_text(start, style, shown);
-                    self.put_break(shown, Ref::NONE);
+                    self.put_break(shown, Ref::NONE, [false; 2]);
                     start = self.lines.units.len() as u32;
                 }
                 Becomes::Space => {
@@ -666,7 +669,8 @@ impl Builder {
             Outer::None => return Poll::Ready(()),
             _ if name.is_html() && tag == "br" => {
                 let shown = self.show(Some(&style), r);
-                self.run().put_break(shown, r);
+                let clear = styled.own.clear;
+                self.run().put_break(shown, r, clear);
                 return Poll::Ready(());
             }
             _ if is_replaced(name, &tag) && styled.own.outer != Outer::Contents => {
@@ -790,7 +794,7 @@ impl Builder {
         for units in all {
             run.put_text(&transformed(units, text), text, shown);
             // The line that a text without any has, and that behind its last line feed.
-            run.put_break(shown, Ref::NONE);
+            run.put_break(shown, Ref::NONE, [false; 2]);
         }
         let new = contents.put(BoxNode {
             style,
@@ -1020,10 +1024,14 @@ impl Builder {
                     return;
                 }
                 let style = contents.styles.anonymous();
+                let lines = Inline {
+                    is_behind: !filled.kids.is_empty() && !filled.is_of_items,
+                    ..run.lines
+                };
                 let new = contents.put(BoxNode {
                     style,
                     text: filled.styled.text.clone(),
-                    content: self.lines(run.lines),
+                    content: self.lines(lines),
                     field: None,
                 });
                 self.boxes.lines.push(new);

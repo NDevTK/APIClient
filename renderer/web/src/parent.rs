@@ -175,7 +175,7 @@ fn beside(s: &mut Step<'_, '_>, side: Side) -> Next {
             _ => s.mem.get(r).next(),
         };
         let mut sibling = step(this);
-        while sibling.some().is_some_and(is_given) {
+        while sibling.some().is_some_and(&is_given) {
             sibling = step(sibling);
         }
         s.set(PARENT, Value::object(parent));

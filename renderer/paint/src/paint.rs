@@ -673,7 +673,7 @@ impl Drawing {
                     .for_each(|(line, color)| self.put(place_in, line, color));
             }
             // The part of a line that ends there.
-            (Shows::Text(..), OfText::Break) => {}
+            (Shows::Text(..), OfText::Break(_)) => {}
             (Shows::Inline, _) => {
                 // CSS 2 §9.2.1.1: a block breaks the inline boxes around it, which have no part beside it.
                 let mut beside = lines[line]

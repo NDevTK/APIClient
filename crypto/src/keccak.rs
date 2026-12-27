@@ -114,7 +114,7 @@ fn keccak_f(state: &mut [u64; 25]) {
         }
 
         // χ step
-        for row in state.as_chunks_mut::<5>().0 {
+        for row in state.chunks_exact_mut(5) {
             let (x0, x1) = (row[0], row[1]);
             row[0] ^= !x1 & row[2];
             row[1] ^= !row[2] & row[3];
@@ -189,8 +189,8 @@ impl KeccakSt {
         // Absorb full blocks.
         while input.len() >= rate_bytes {
             let (block, rest) = input.split_at(rate_bytes);
-            for (lane, word) in self.state.iter_mut().zip(block.as_chunks::<8>().0) {
-                *lane ^= u64::from_le_bytes(*word);
+            for (lane, word) in self.state.iter_mut().zip(block.chunks_exact(8)) {
+                *lane ^= u64::from_le_bytes(word.try_into().expect("an 8-byte lane"));
             }
             keccak_f(&mut self.state);
             input = rest;

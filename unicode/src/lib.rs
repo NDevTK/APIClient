@@ -2,6 +2,7 @@
 //! §22.2.2.9.7 UnicodeMatchProperty and the case mappings of §22.2.2.7.3 Canonicalize. ../generate.mjs writes the tables.
 #![forbid(unsafe_code)]
 
+pub mod bidi;
 pub mod idna;
 pub mod line_break;
 mod names;

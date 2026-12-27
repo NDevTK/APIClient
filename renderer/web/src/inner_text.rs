@@ -4,6 +4,7 @@
 //! once their styles are there. The next diff builds: the walk over the lines that layout made, which has all three. Absence shows as: a
 //! `text-transform` of `::first-letter` that the text does not have, and one step as long as the element has nodes.
 
+use crate::focus::Rendering;
 use crate::given::Given;
 use crate::member::{Act, Built, attribute_of_steps};
 use crate::select::Answers;
@@ -16,7 +17,7 @@ use renderer_content::store::Name;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Node};
 use renderer_dom::ranges::Point;
-use renderer_dom::{Kind, QName, Tree};
+use renderer_dom::{Kind, QName, Tree, shadow};
 use renderer_heap::{Mem, Ref};
 use renderer_js::machine::{B, Early, Next, OWN, Step};
 use renderer_js::need;
@@ -110,7 +111,11 @@ fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>, part: Option<Part>) -> Early<
         is_inside: part.is_none(),
         part,
     };
-    let found = states.is_rendered(this, &style).then(|| {
+    let rendering = states.rendering(this, &style);
+    let found = (rendering != Rendering::None).then(|| {
+        if rendering == Rendering::Skipped {
+            shown.tasks.clear();
+        }
         while let Some(task) = shown.tasks.pop() {
             shown.go_on(task);
         }
@@ -166,8 +171,8 @@ struct Within {
     is_flexible: bool,
     /// A select has options alone.
     is_select: bool,
-    /// The summary of a details element, which had its turn.
-    without: Ref<Node>,
+    /// Of a details element that is closed the summary alone is there.
+    only: Option<Ref<Node>>,
 }
 
 /// What of a style says how a text goes.
@@ -286,7 +291,7 @@ impl Shown<'_> {
                 let Some(at) = at.some() else { return };
                 self.tasks.push(Task::Children(mem.get(at).next(), within));
                 match mem.get(at).kind() {
-                    _ if at == within.without => {}
+                    _ if within.only.is_some_and(|only| only != at) => {}
                     Kind::Text | Kind::CDataSection if within.is_select => {}
                     Kind::Text | Kind::CDataSection if within.is_flexible => {
                         let units = text::units(self.states.store, mem, mem.get(at).data());
@@ -325,7 +330,9 @@ impl Shown<'_> {
             flow,
             is_flexible,
             is_select: self.states.is_one(r, &["select", "optgroup"]),
-            without: Ref::NONE,
+            only: self
+                .is_folded(r)
+                .then(|| shadow::summary_of(self.states.mem, r).unwrap_or(Ref::NONE)),
         };
         let first = self.states.mem.get(r).first();
         self.tasks.push(Task::Children(first, within));
@@ -428,31 +435,16 @@ impl Shown<'_> {
         };
         self.requires(breaks[0]);
         self.tasks.push(Task::Requires(breaks[1]));
-        if is(&["details"]) {
-            self.details(r, flow);
-        } else {
+        if of("content-visibility") != "hidden" {
             self.inside(r, flow, is_flexible);
         }
     }
 
-    /// HTML §4.11.1: the summary, and the rest of an open one in a box of its own.
-    fn details(&mut self, r: Ref<Node>, flow: Flow) {
+    /// HTML §15.5.4: whether it is a details element whose content is skipped, as `::details-content` says.
+    fn is_folded(&self, r: Ref<Node>) -> bool {
         let mem = self.states.mem;
-        let is_summary = |child: &Ref<Node>| self.states.is_one(*child, &["summary"]);
-        let summary = node::children(mem, r).find(is_summary);
-        if self.states.has(r, "open") {
-            let within = Within {
-                flow,
-                is_flexible: false,
-                is_select: false,
-                without: summary.unwrap_or(Ref::NONE),
-            };
-            self.tasks.push(Task::Children(mem.get(r).first(), within));
-            self.tasks.push(Task::Requires(1));
-        }
-        if let Some(summary) = summary {
-            self.tasks.push(Task::Element(summary, false));
-        }
+        let own = shadow::folded_content(mem, r);
+        own.is_some_and(|own| word(&(self.style)(own), "content-visibility") == "hidden")
     }
 
     /// Whether a row of the same table comes behind this one, in it or in a group of rows that follows.

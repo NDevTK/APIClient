@@ -366,7 +366,7 @@ impl<'a> Run<'a> {
         let list = |v: Value| cells(mem, v);
         let number = |v: Value| v.as_int().expect("a number") as u32;
         let loops: Vec<Value> = cells(mem, loops).iter(mem).collect();
-        let loops = loops.as_chunks::<LOOP>().0.iter().map(|of| Loop {
+        let loops = loops.chunks_exact(LOOP).map(|of| Loop {
             walk: number(of[0]) as u16,
             behind: number(of[1]),
             from: of[2],

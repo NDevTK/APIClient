@@ -163,7 +163,7 @@ fn read_public_key(pem: &str) -> Result<super::Rsa, RsaError> {
     let mut der = Vec::new();
     for line in pem.lines().filter(|line| !line.starts_with('-')) {
         // Base64 (RFC 4648 §4), four digits at a time.
-        for digits in line.as_bytes().as_chunks::<4>().0 {
+        for digits in line.as_bytes().chunks_exact(4) {
             let value = |digit: &u8| match digit {
                 b'A'..=b'Z' => digit - b'A',
                 b'a'..=b'z' => digit - b'a' + 26,

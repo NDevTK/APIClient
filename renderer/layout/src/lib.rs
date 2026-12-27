@@ -6,6 +6,7 @@ mod breaks;
 pub mod caret;
 pub mod fields;
 mod flex;
+pub mod floats;
 pub mod flow;
 mod form;
 pub mod fragment;

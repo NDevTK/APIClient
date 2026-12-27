@@ -385,21 +385,7 @@ impl Elements for States<'_> {
     }
 
     fn is_rtl(&self, r: Ref<Node>) -> bool {
-        // §3.2.6.4 "directionality".
-        let says = |r: Ref<Node>| match self.keyword(r, "dir").as_str() {
-            "rtl" => Some(true),
-            "ltr" => Some(false),
-            "auto" => {
-                renderer_base::dfail!(
-                    "HTML §3.2.6.4: the directionality of dir=auto, by the text's first strong character"
-                );
-                Some(false)
-            }
-            _ => None,
-        };
-        says(r)
-            .or_else(|| self.ancestors(r).find_map(says))
-            .unwrap_or(false)
+        self.goes_left(r)
     }
 
     fn has_state(&self, _: Ref<Node>, _: Name) -> bool {

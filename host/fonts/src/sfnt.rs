@@ -107,9 +107,7 @@ fn font<S: Source + ?Sized>(
     let font = Font {
         source,
         tables: rows
-            .as_chunks::<16>()
-            .0
-            .iter()
+            .chunks_exact(16)
             .map(|r| {
                 let tag = *r.first_chunk().expect("sixteen bytes");
                 let n = |at| u32_at(r, at).expect("sixteen bytes");
@@ -185,13 +183,7 @@ fn font<S: Source + ?Sized>(
 fn strike_sizes<S: Source + ?Sized>(font: &Font<'_, S>, strikes: &[u8; 4]) -> Vec<f64> {
     if let Some(b) = font.table(strikes, 8 + 48 * STRIKES_MAX as u32) {
         let count = u32_at(&b, 4).unwrap_or(0) as usize;
-        let sizes = b
-            .get(8..)
-            .unwrap_or_default()
-            .as_chunks::<48>()
-            .0
-            .iter()
-            .take(count);
+        let sizes = b.get(8..).unwrap_or_default().chunks_exact(48).take(count);
         return sizes.map(|s| f64::from(s[45])).collect();
     }
     let Some(&Table { at, .. }) = font.find(b"sbix") else {
@@ -201,13 +193,7 @@ fn strike_sizes<S: Source + ?Sized>(font: &Font<'_, S>, strikes: &[u8; 4]) -> Ve
         .table(b"sbix", 8 + 4 * STRIKES_MAX as u32)
         .unwrap_or_default();
     let count = u32_at(&b, 4).unwrap_or(0) as usize;
-    let offsets = b
-        .get(8..)
-        .unwrap_or_default()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .take(count);
+    let offsets = b.get(8..).unwrap_or_default().chunks_exact(4).take(count);
     offsets
         .filter_map(|o| {
             let mut ppem = [0; 2];
@@ -785,7 +771,7 @@ fn subtable(b: &[u8], glyphs: u32) -> Option<Coverage> {
         }
         format @ (12 | 13) => {
             let count = u32_at(b, 12)? as usize;
-            for group in b.get(16..)?.as_chunks::<12>().0.iter().take(count) {
+            for group in b.get(16..)?.chunks_exact(12).take(count) {
                 let n = |at| u32_at(group, at);
                 let (mut start, mut end, mut glyph) = (n(0)?, n(4)?.min(LAST), n(8)?);
                 if start > end {

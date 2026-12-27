@@ -347,7 +347,7 @@ fn merge(interpreter: &mut Interpreter<'_>, mem: &mut Mem, read: &[Value]) {
         Some(rule) => rule.1 = to,
         None => rules.push((key, to)),
     };
-    for four in read.as_chunks::<4>().0 {
+    for four in read.chunks_exact(4) {
         let key = said(store, mem, four[2]);
         let value = is_text(four[3]).then(|| said(store, mem, four[3]));
         let normal = url_like(&key, base).map(|url| href(&url));

@@ -25,9 +25,7 @@ fn hash_ip(ip: &QuicheIpAddress) -> u32 {
     if ip.is_ipv6() {
         return ip
             .get_ipv6()
-            .as_chunks::<4>()
-            .0
-            .iter()
+            .chunks_exact(4)
             .map(|word| u32::from_ne_bytes([word[0], word[1], word[2], word[3]]))
             .fold(0, |hash, word| hash ^ word);
     }

@@ -14,7 +14,6 @@ step() { echo "[provision] $*"; }
 if [ ! -d node_modules/@babel/parser ]; then
   step "npm ci"
   npm ci --no-audit --no-fund
-  npm cache clean --force >/dev/null 2>&1
 fi
 
 # 2. System packages: certutil for the browser's trust store, unzip for Chrome.
@@ -27,15 +26,8 @@ if [ ${#need[@]} -gt 0 ]; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}"
 fi
 
-# 3. The Rust toolchain that rust-toolchain.toml names, and no other release: the machine's own `stable` is an older one, and each
-#    release that this repository leaves behind is most of a gigabyte. A nightly stays (heap/ runs under Miri with it).
+# 3. The Rust toolchain that rust-toolchain.toml names.
 rustup toolchain install
-rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-[ -n "$rust" ] || { step "REFUSING: rust-toolchain.toml names no channel"; exit 1; }
-rustup default "$rust"
-rustup toolchain list | awk '{print $1}' | while read -r t; do
-  case "$t" in "$rust"-*) ;; stable-* | [0-9]*) step "deleting Rust $t"; rustup toolchain uninstall "$t" ;; esac
-done
 
 # 4. Chrome for Testing, the followed version and current stable, the unprivileged account its sandbox runs under,
 #    and the agent proxy's CA in the store that browser reads.

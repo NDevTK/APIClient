@@ -1,0 +1,78 @@
+# Google Chrome for Testing 159.0.8154.112
+a: 0,0,1280,20, 20 of 20, next 20, ""
+  p: 0,36,1280,20, body, false,false, ""
+b: 0,40,1280,56, 56 of 56, next 112, "x"
+  p: 0,76,1280,20, body, true,true, "x"
+c: 0,132,1280,20, 20 of 20, next 152, "sum"
+  summary: 0,132,1280,20, body, true,true, "sum"
+  p: 0,168,1280,20, body, false,false, ""
+d: 0,172,1280,112, 112 of 112, next 284, "x\n\nsum\nsecond\ntail"
+  p: 0,208,1280,20, body, true,true, "x"
+  summary: 0,172,1280,20, body, true,true, "sum"
+  summary: 0,244,1280,20, body, true,true, "second"
+e: 0,304,1280,20, 20 of 20, next 324, ""
+  p: 0,340,10,20, body, false,false, ""
+f: 0,344,1280,20, 0 of 0, next 364, ""
+  p: 0,380,1280,20, body, false,false, ""
+g: 0,384,1280,0, 0 of 0, next 384, ""
+  summary: 0,0,0,0, null, false,false, "x"
+  p: 0,400,1280,20, body, false,false, ""
+h: 0,404,1280,40, 34 of 34, next 444, ""
+  p: 12,434,1256,20, body, false,false, ""
+around: 0,464,1280,20, 0 of 0, next null, "x"
+  div: 0,464,1280,20, body, true,true, "x"
+skips: 0,484,1280,32, 30 of 30, next null, ""
+  p: 6,501,1273,20, div, false,false, ""
+fits: 0,516,70,30, 30 of 30, next null, ""
+  p: 0,532,70,20, div, false,false, ""
+sized: 0,562,0,0, 0 of 20, next null, "xxxxxxx"
+  p: 0,562,0,20, body, true,true, "xxxxxxx"
+across: 0,578,0,20, 20 of 20, next null, "xx"
+  p: 0,578,0,20, body, true,true, "xx"
+alone: 0,614,1280,52, 52 of 52, next null, "xx"
+  p: 0,630,1280,20, div, true,true, "xx"
+block hidden,block visible
+details#a,div#a2,details#b
+details#b,details#b,p#
+summary#,div#c2,summary#
+summary#,details#d,p#
+what shows it
+null null 1 true <p>x</p>
+null null 2 true <summary>sum</summary><p>x</p>
+NotSupportedError
+a click
+a details details,body,html,#document,window false
+false
+b details details,body,html,#document,window true
+true
+c details details,body,html,#document,window false
+false
+d details details,body,html,#document,window true
+true
+c summary summary,details,body,html,#document,window false
+true 0,132,1280,56
+d summary summary,details,body,html,#document,window true
+d summary summary,details,body,html,#document,window true
+false 0,224,1280,20
+changes
+a: 0,0,1280,56, 56 of 56, next 72, "x"
+  p: 0,36,1280,20, body, true,true, "x"
+a: 0,0,1280,56, 56 of 56, next 72, "x\n\nown"
+  p: 0,36,1280,20, body, true,true, "x"
+  summary: 0,0,1280,20, body, true,true, "own"
+a: 0,0,1280,92, 92 of 92, next 92, "new\n\nx\n\nown"
+  summary: 0,0,1280,20, body, true,true, "new"
+  p: 0,36,1280,20, body, true,true, "x"
+  summary: 0,72,1280,20, body, true,true, "own"
+a: 0,0,1280,56, 56 of 56, next 72, "x"
+  p: 0,36,1280,20, body, true,true, "x"
+a: 0,0,1280,20, 20 of 20, next 20, ""
+  p: 0,36,1280,20, body, false,false, ""
+made: 0,0,1280,56, 56 of 56, next null, "made"
+  p: 0,36,1280,20, body, true,true, "made"
+copy: 0,72,1265,56, 56 of 56, next null, "made"
+  p: 0,108,1265,20, body, true,true, "made"
+copy: 0,80,1265,80, 80 of 80, next null, "made"
+  p: 4,120,1257,20, body, true,true, "made"
+copy: 0,72,1280,20, 20 of 20, next null, ""
+  p: 0,108,1280,20, body, false,false, ""

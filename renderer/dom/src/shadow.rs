@@ -49,6 +49,17 @@ pub mod flag {
     pub const DECLARATIVE: u16 = 32;
     /// "available to element internals".
     pub const INTERNALS: u16 = 64;
+    /// The browser made it for an element of its own, and no script sees it.
+    pub const BROWSER: u16 = 128;
+}
+
+/// What an element is in the tree that the browser makes for a details element.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fold {
+    /// The summary that stands where the page has none.
+    Summary,
+    /// The slot that shows all but the summary.
+    Content,
 }
 
 impl Root {
@@ -143,6 +154,68 @@ fn name_of(store: &Store, mem: &Mem, value: Value) -> Name {
     }
 }
 
+/// HTML §15.5.4 The details and summary elements: the shadow tree of a details element. Its first slot shows the summary, or a summary of
+/// its own where there is none, and the second one the rest. A child is assigned by where it stands and not by a name.
+///
+/// Residual. Not covered: the words of the browser's language, which is English alone. The next diff builds: a table of the browser's own
+/// words by the language. Absence shows as: "Details" in a browser whose `navigator.language` is another.
+pub fn fold(store: &Store, mem: &mut Mem, details: Ref<Node>) {
+    let document = mem.get(details).owner();
+    let root = node::shadow_root(mem, details, flag::CLOSED | flag::BROWSER);
+    let slot = |mem: &mut Mem| {
+        let slot = node::browser_element(store, mem, document, Name::SLOT);
+        node::link(mem, root, slot, Ref::NONE);
+        slot
+    };
+    let first = slot(mem);
+    slot(mem);
+    let summary = node::browser_element(store, mem, document, Name::SUMMARY);
+    let label = node::text(mem, document, Value::name(store.name("Details").0));
+    node::link(mem, summary, label, Ref::NONE);
+    node::link(mem, first, summary, Ref::NONE);
+}
+
+/// What an element of the tree that `fold` made is, or none for any other.
+pub fn folded_as(mem: &Mem, r: Ref<Node>) -> Option<Fold> {
+    let root = tree_of(mem, r).filter(|root| has(mem, *root, flag::BROWSER))?;
+    let first = mem.get(root).first();
+    if mem.get(r).parent() == first {
+        return Some(Fold::Summary);
+    }
+    (mem.get(r).parent() == root && r != first).then_some(Fold::Content)
+}
+
+/// The slot that shows what a details element folds, or none for any other element.
+pub fn folded_content(mem: &Mem, details: Ref<Node>) -> Option<Ref<Node>> {
+    let root = node::shadow(mem, details).some();
+    let root = root.filter(|root| has(mem, *root, flag::BROWSER))?;
+    mem.get(mem.get(root).first()).next().some()
+}
+
+/// HTML §4.11.2 "summary for its parent details": the first summary among its children.
+pub fn summary_of(mem: &Mem, details: Ref<Node>) -> Option<Ref<Node>> {
+    node::children(mem, details).find(|r| is_summary(mem.get(*r)))
+}
+
+fn is_summary(node: &Node) -> bool {
+    node.is_a(Kind::Element) && node.name() == QName::html(Name::SUMMARY)
+}
+
+/// The slot of the browser's tree that shows a child of its host.
+fn folded_slot(mem: &Mem, root: Ref<Node>, r: Ref<Node>) -> Ref<Node> {
+    let first = mem.get(root).first();
+    let is_summary = is_summary(mem.get(r)) && summary_of(mem, mem.get(root).host()) == Some(r);
+    match is_summary {
+        true => first,
+        false => mem.get(first).next(),
+    }
+}
+
+/// Whether the slots of a root show the nodes that ask for their names.
+fn goes_by_name(mem: &Mem, root: Ref<Node>) -> bool {
+    !has(mem, root, flag::MANUAL | flag::BROWSER)
+}
+
 /// §4.2.2.3 "find a slot" for a node, or none.
 pub fn assigned_slot(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Ref<Node>> {
     let of = mem.get(r);
@@ -150,6 +223,9 @@ pub fn assigned_slot(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Ref<Node>
     let root = node::shadow(mem, parent).some()?;
     if !is_slottable(of) {
         return None;
+    }
+    if has(mem, root, flag::BROWSER) {
+        return Some(folded_slot(mem, root, r));
     }
     if has(mem, root, flag::MANUAL) {
         let registry = node::customs(mem, of.owner()).some()?;
@@ -173,6 +249,16 @@ pub fn assigned(store: &Store, mem: &Mem, slot: Ref<Node>) -> Vec<Ref<Node>> {
         return Vec::new();
     };
     let host = mem.get(root).host();
+    if has(mem, root, flag::BROWSER) {
+        let summary = summary_of(mem, host);
+        if mem.get(root).first() == slot {
+            return summary.into_iter().collect();
+        }
+        let all = node::children(mem, host);
+        return all
+            .filter(|r| is_slottable(mem.get(*r)) && Some(*r) != summary)
+            .collect();
+    }
     if has(mem, root, flag::MANUAL) {
         let manual = node::slot(mem, slot).map_or(List::default(), |of| of.manual);
         let all = (0..manual.len()).filter_map(|i| manual.get(mem, i));
@@ -309,6 +395,10 @@ pub fn child_changes(store: &Store, mem: &mut Mem, child: Ref<Node>) {
     if !mem.get(parent).is_a(Kind::Element) || !is_slottable(of) {
         return;
     }
+    let root = node::shadow(mem, parent).some();
+    if let Some(root) = root.filter(|root| has(mem, *root, flag::BROWSER)) {
+        return refolds(mem, root, child);
+    }
     if let Some(slot) = assigned_slot(store, mem, child) {
         signal(mem, slot);
     } else if is_slot(mem.get(parent))
@@ -317,6 +407,20 @@ pub fn child_changes(store: &Store, mem: &mut Mem, child: Ref<Node>) {
     {
         signal(mem, parent);
     }
+}
+
+/// The same in the browser's tree for a details element, whose slots tell no script. Another summary may be the first now.
+fn refolds(mem: &mut Mem, root: Ref<Node>, child: Ref<Node>) {
+    let first = mem.get(root).first();
+    Changes::note(mem, mem.get(first).next());
+    if !is_summary(mem.get(child)) {
+        return;
+    }
+    let host = mem.get(root).host();
+    let summaries = node::children(mem, host).filter(|r| is_summary(mem.get(*r)));
+    let own = node::children(mem, first);
+    let all: Vec<Ref<Node>> = own.chain(summaries).chain([first]).collect();
+    all.into_iter().for_each(|r| Changes::note(mem, r));
 }
 
 /// A subtree came into its parent's tree: the slots in it are the shadow root's, if the tree is one's.
@@ -415,7 +519,7 @@ fn slot_removed(store: &Store, mem: &mut Mem, slot: Ref<Node>, root: Ref<Node>, 
 /// Signals the slots if the host has a child for the name, and says of each such child that another shows it.
 fn shows(store: &Store, mem: &mut Mem, root: Ref<Node>, name: Name, slots: &[Ref<Node>]) {
     let host = mem.get(root).host();
-    if has(mem, root, flag::MANUAL) {
+    if !goes_by_name(mem, root) {
         return;
     }
     let is_for =
@@ -479,7 +583,7 @@ pub fn renamed(
     let Some(root) = root.and_then(|parent| node::shadow(mem, parent).some()) else {
         return;
     };
-    if !has(mem, root, flag::MANUAL) {
+    if goes_by_name(mem, root) {
         let slots = [old, new].map(|name| first_slot(store, mem, root, name));
         for (slot, _) in slots.into_iter().flatten() {
             signal(mem, slot);

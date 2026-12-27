@@ -25,7 +25,8 @@ use renderer_css::style::Style;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, QName, Space, Tree, attributes, shadow};
+use renderer_dom::shadow::{self, Fold};
+use renderer_dom::{Kind, QName, Space, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::machine::{A, B, C, Early, Next, OWN, Step};
@@ -92,6 +93,15 @@ enum Able {
     Scrolls,
 }
 
+/// Whether an element is rendered.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rendering {
+    None,
+    /// css-contain-3 §4 "skips its contents": something around it does.
+    Skipped,
+    Shown,
+}
+
 impl States<'_> {
     /// §6.6.3 "tabindex value".
     fn tab_index(self, r: Ref<Node>) -> Option<i32> {
@@ -124,11 +134,18 @@ impl States<'_> {
         self.is_one(r, &NAMES) || self.is_svg_link(r) || self.is_summary(r)
     }
 
-    /// §4.11.2 "summary for its parent details".
+    /// §4.11.2 "summary for its parent details", or that which the browser has for one without.
     pub fn is_summary(self, r: Ref<Node>) -> bool {
-        let is_one = |r: &Ref<Node>| self.is_one(*r, &["summary"]);
-        let details = self.parent(r).filter(|r| self.is_one(*r, &["details"]));
-        is_one(&r) && details.is_some_and(|of| node::children(self.mem, of).find(is_one) == Some(r))
+        self.folds(r).is_some()
+    }
+
+    /// The details element that a summary opens and closes.
+    pub fn folds(self, r: Ref<Node>) -> Option<Ref<Node>> {
+        if shadow::folded_as(self.mem, r) == Some(Fold::Summary) {
+            return shadow::tree_of(self.mem, r).map(|root| self.mem.get(root).host());
+        }
+        let details = self.parent(r).filter(|r| self.is_one(*r, &["details"]))?;
+        (shadow::summary_of(self.mem, details) == Some(r)).then_some(details)
     }
 
     /// Whether the kind of the element, or its tabindex, lets it have the focus: the first column of §6.6.2's table and what §6.6.3
@@ -182,11 +199,11 @@ impl States<'_> {
         word(&own, "visibility") == "visible"
             && word(&own, "display") != "contents"
             && !self.ancestors(r).any(|r| self.is_one(r, &["select"]))
-            && self.is_rendered(r, style)
+            && self.rendering(r, style) == Rendering::Shown
     }
 
     /// HTML §15.3 "being rendered", where the element may have no box of its own.
-    pub fn is_rendered(self, r: Ref<Node>, style: &dyn Fn(Ref<Node>) -> Arc<Style>) -> bool {
+    pub fn rendering(self, r: Ref<Node>, style: &dyn Fn(Ref<Node>) -> Arc<Style>) -> Rendering {
         const KEEPS: [&str; 9] = [
             "clipPath",
             "defs",
@@ -200,32 +217,30 @@ impl States<'_> {
         ];
         // Chrome 159 makes no box for one whatever its style says.
         if self.is_one(r, &["noscript"]) {
-            return false;
+            return Rendering::None;
         }
         let mut at = r;
+        let mut found = Rendering::Shown;
         loop {
             if word(&style(at), "display") == "none" {
-                return false;
+                return Rendering::None;
             }
             let Some(above) = shadow::flat_parent(self.store, self.mem, at) else {
-                return false;
+                return Rendering::None;
             };
             if self.mem.get(above).is_a(Kind::Document) {
-                return true;
+                return found;
             }
             if !self.mem.get(above).is_a(Kind::Element) {
-                return false;
+                return Rendering::None;
             }
             let name = self.mem.get(above).name();
             let local = self.store.text(name.local()).to_string();
-            let is_folded = self.is_one(above, &["details"])
-                && !self.has(above, "open")
-                && !self.is_summary(at);
-            if is_folded
-                || name.space() == Space::Svg && KEEPS.contains(&&local[..])
-                || word(&style(above), "content-visibility") == "hidden"
-            {
-                return false;
+            if name.space() == Space::Svg && KEEPS.contains(&&local[..]) {
+                return Rendering::None;
+            }
+            if word(&style(above), "content-visibility") == "hidden" {
+                found = Rendering::Skipped;
             }
             at = above;
         }

@@ -463,6 +463,10 @@ impl Resolver {
                 self.round.gone.extend(children(of.mem, host).iter());
             }
         } else if let Some(parent) = of.element(node.parent()) {
+            // A slot may have the direction of a text that it shows.
+            if let Some(slot) = shadow::assigned_slot(of.store, of.mem, r) {
+                self.look_above(rules, of, slot);
+            }
             self.look_at(rules, of, parent);
         }
     }
@@ -791,6 +795,14 @@ impl Resolver {
         let (Some(root), Some(first)) = (root, first) else {
             return;
         };
+        if shadow::has(of.mem, root, shadow::flag::BROWSER) {
+            let summary = children(of.mem, first).first().copied();
+            let content = of.mem.get(first).next().some();
+            for own in [summary, content].into_iter().flatten() {
+                self.mark(own, true);
+            }
+            return;
+        }
         let sets = rules.of(of.mem, first);
         let Some(set) = sets.iter().last() else {
             return;

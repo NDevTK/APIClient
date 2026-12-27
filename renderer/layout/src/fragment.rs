@@ -1,6 +1,7 @@
 //! What layout gives: where the parts of a box are, each from the corner of the box's own border. It is written once, and boxes that are
 //! alike in one space have one (docs/renderer-design.md §15).
 
+use crate::floats::Float;
 use crate::grid::Drawn;
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Holds, Position, Sides, TextStyle};
@@ -68,8 +69,12 @@ pub struct Fragment {
     pub baselines: [Option<LayoutUnit>; 2],
     /// The boxes in it that are out of the flow and that something around it holds.
     pub loose: Vec<Loose>,
+    /// It shows something of its own: CSS 2 §9.5 has no float overlap it.
+    pub is_replaced: bool,
     /// Those that it holds, or that an inline box in its lines does.
     pub away: Vec<Away>,
+    /// The floats in it that what stands behind it is beside as well, of a box that begins no formatting context of its own.
+    pub floats: Vec<Float>,
     /// The tracks of a grid container.
     pub drawn: Option<Arc<Drawn>>,
 }

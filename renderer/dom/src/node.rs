@@ -12,7 +12,7 @@ use crate::name::QName;
 use crate::observe::{self, Watch};
 use crate::pointed::Pointed;
 use crate::ranges;
-use crate::shadow::{Root, Slot};
+use crate::shadow::{self, Root, Slot};
 use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -379,6 +379,24 @@ pub fn has_data(node: &Node) -> bool {
     )
 }
 
+/// An element of a tree that the browser makes for its own use, which no page sees.
+pub(crate) fn browser_element(
+    store: &Store,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    name: Name,
+) -> Ref<Node> {
+    let name = QName::html(name);
+    let (r, new) = make(
+        mem,
+        Class::Element,
+        element_interface(store, name),
+        document,
+    );
+    new.set_own_cell(cell::NAME, name.value());
+    r
+}
+
 /// DOM §4.9 "create an element internal", of an element whose creation runs no script.
 pub fn element(
     store: &Store,
@@ -411,6 +429,9 @@ pub fn element(
         let inert = inert_document(mem, document);
         let contents = fragment(mem, inert, QName::plain(Name::EMPTY));
         set_contents(mem, r, contents);
+    }
+    if name == QName::html(Name::DETAILS) {
+        shadow::fold(store, mem, r);
     }
     r
 }
@@ -1138,9 +1159,14 @@ pub fn unlink_told(mem: &mut Mem, r: Ref<Node>) {
 /// The node behind `at` in the order of a walk over `root` and what is in it, children before siblings, and how many levels it
 /// lies deeper (at most one) or higher.
 pub fn after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<(Ref<Node>, i32)> {
-    if let Some(first) = mem.get(at).first().some() {
-        return Some((first, 1));
+    match mem.get(at).first().some() {
+        Some(first) => Some((first, 1)),
+        None => behind(mem, root, at),
     }
+}
+
+/// The same behind all that is in `at`.
+pub fn behind(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<(Ref<Node>, i32)> {
     let (mut at, mut up) = (at, 0);
     while at != root {
         let node = mem.get(at);

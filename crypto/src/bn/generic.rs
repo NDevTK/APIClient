@@ -52,7 +52,7 @@ pub fn bn_mul_words(rp: &mut [BnUlong], ap: &[BnUlong], w: BnUlong) -> BnUlong {
 pub fn bn_sqr_add_words(r: &mut [BnUlong], a: &[BnUlong]) {
     debug_assert_eq!(r.len(), 2 * a.len());
     let mut carry = 0;
-    for (r, &a) in r.as_chunks_mut::<2>().0.iter_mut().zip(a) {
+    for (r, &a) in r.chunks_exact_mut(2).zip(a) {
         let t = u128::from(a) * u128::from(a);
         r[0] = addc(r[0], t as BnUlong, &mut carry);
         r[1] = addc(r[1], (t >> BN_BITS2) as BnUlong, &mut carry);

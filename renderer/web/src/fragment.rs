@@ -14,7 +14,8 @@ use crate::{details, event, history, view, window};
 use renderer_content::store::Name;
 use renderer_dom::fragment as kept;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, QName, Tree, attributes, shadow};
+use renderer_dom::shadow::{self, Fold};
+use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{Ref, Value};
 use renderer_idl::Home;
 use renderer_js::machine::{A, B, C, Next, OWN, Step};
@@ -194,11 +195,9 @@ pub fn applied(s: &mut Step<'_, '_>) -> Next {
                 return s.to(FOCUSES);
             };
             let states = States { store, mem: s.mem };
-            let is_folded = s.mem.get(above).is_a(Kind::Element)
-                && states.is_one(above, &["details"])
-                && !states.has(above, "open")
-                && !states.is_summary(r);
-            if is_folded {
+            // The slot that shows what the element folds.
+            let is_folded = shadow::folded_as(s.mem, r) == Some(Fold::Content);
+            if is_folded && !states.has(above, "open") {
                 details::set_open(s.interpreter, s.mem, above, true);
             }
             if !s.mem.get(above).is_a(Kind::Element) {

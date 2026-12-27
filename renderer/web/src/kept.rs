@@ -306,8 +306,8 @@ impl Read<'_> {
         let count = u32::from_le_bytes(self.take()?) as usize;
         let (units, rest) = self.bytes.split_at_checked(count.checked_mul(2)?)?;
         self.bytes = rest;
-        let units = units.as_chunks::<2>().0.iter();
-        Some(units.map(|pair| u16::from_le_bytes(*pair)).collect())
+        let unit = |pair: &[u8]| u16::from_le_bytes([pair[0], pair[1]]);
+        Some(units.chunks_exact(2).map(unit).collect())
     }
 
     fn value(&mut self, mem: &mut Mem) -> Option<Value> {

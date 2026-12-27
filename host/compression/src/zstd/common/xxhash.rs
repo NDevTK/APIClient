@@ -70,10 +70,11 @@ impl Xxh64State {
             input = &input[fill..];
             self.memsize = 0;
         }
-        let (stripes, rest) = input.as_chunks::<32>();
-        for stripe in stripes {
+        let mut stripes = input.chunks_exact(32);
+        for stripe in &mut stripes {
             self.consume_stripe(stripe);
         }
+        let rest = stripes.remainder();
         self.mem64[..rest.len()].copy_from_slice(rest);
         self.memsize = rest.len();
     }
