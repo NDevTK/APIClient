@@ -9,8 +9,7 @@ use apiclient_view::endpoint::{
     GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
 };
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, Feed, FindingRow, Location, Param, PartKind, Provenance,
-    RecordClass, Row, RowKey,
+    ApiRow, Body, BodyContent, Feed, FindingRow, Provenance, RecordClass, Row, RowKey,
 };
 use apiclient_view::unknown::spelled;
 
@@ -18,6 +17,7 @@ use crate::panel_state::{Mark, RowRef, RowTone, RowView, Section};
 use crate::poc_steps;
 use crate::record_detail;
 use crate::request_text::RequestText;
+use crate::row_parts;
 
 /// What the list knows of one row.
 #[derive(Debug)]
@@ -41,36 +41,6 @@ pub struct Record {
     pub members: Vec<RowKey>,
 }
 
-/// The names a body holds at its top, or None where it has none: a text, an array or bytes.
-fn fields_sent(b: &Body) -> Option<String> {
-    let BodyContent::Composed(c) = &b.content else {
-        return None;
-    };
-    let top = c.nodes.iter().filter(|n| n.depth == 1);
-    let names: Vec<&str> = top
-        .filter_map(|n| n.name.as_ref())
-        .map(|n| n.text.as_str())
-        .collect();
-    (!names.is_empty()).then(|| format!("sends {}", names.join(", ")))
-}
-
-/// What an attacker can do with `a`: choose parts of it, or make the page send it.
-pub fn attacker_part(a: &ApiRow) -> Option<String> {
-    if a.part.part == PartKind::Triggered {
-        return Some("an attacker can make the page send this".to_owned());
-    }
-    let r = a.attacker.as_ref()?;
-    let mut parts: Vec<String> = Vec::new();
-    if !r.address.is_empty() {
-        parts.push("address".to_owned());
-    }
-    parts.extend(r.headers.iter().map(|(name, _)| format!("header {name}")));
-    if !r.body.is_empty() {
-        parts.push("body".to_owned());
-    }
-    Some(format!("an attacker can choose: {}", parts.join(", ")))
-}
-
 /// Whether the page sends `a`.
 fn mark(a: &ApiRow) -> Mark {
     match a.provenance {
@@ -91,10 +61,9 @@ pub fn marked(mark: &Mark) -> String {
     }
 }
 
-/// What an attacker chooses of `a`, what it sends and whether it spends the person's session, each in a few words.
+/// Whether `a` spends the person's session, in a few words.
 fn says(a: &ApiRow) -> Vec<String> {
-    let mut said: Vec<String> = attacker_part(a).into_iter().collect();
-    said.extend(a.body.as_ref().and_then(fields_sent));
+    let mut said = Vec::new();
     if a.credentials
         .iter()
         .any(|c| c.as_deref() == Some("include"))
@@ -133,7 +102,7 @@ fn body_words(b: &Body) -> Vec<&str> {
     words
 }
 
-/// How often the person's page sent what `sent` holds, what its bodies and cookies were, and what came back.
+/// How often the person's page sent what `sent` holds, whether with cookies, and what came back.
 fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     let mut said = Vec::new();
     let times: u64 = sent.iter().map(|o| o.exchanges).sum();
@@ -148,8 +117,6 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     };
     let requests = || sent.iter().flat_map(|o| &o.requests);
     let answers = requests().map(answer).collect::<BTreeSet<String>>();
-    let fields = requests().filter_map(|r| fields_sent(r.body.as_ref()?));
-    said.extend(fields.collect::<BTreeSet<String>>());
     if requests().any(|r| !r.cookies.is_empty()) {
         said.push("with cookies".to_owned());
     }
@@ -161,11 +128,8 @@ pub fn observed(o: &ObservedRow) -> Record {
     let (said, mark) = page_sent(&[o]);
     let marked = marked(&mark);
     let address = record_detail::observed_address(o);
-    let main = match &o.key.operation {
-        Some(o) => format!("{address} {}", operation(o)),
-        None => address,
-    };
-    let mut words: Vec<&str> = vec![&main, &o.key.origin, &o.key.method];
+    let main = called(&address, o.key.operation.as_ref());
+    let mut words: Vec<&str> = vec![&main, &address, &o.key.origin, &o.key.method];
     words.extend(said.iter().map(String::as_str));
     words.push(&marked);
     for r in &o.requests {
@@ -186,6 +150,8 @@ pub fn observed(o: &ObservedRow) -> Record {
             main,
             mark: Some(mark),
             sub: String::new(),
+            fields: row_parts::sent(o),
+            attacks: Vec::new(),
             tone: RowTone::Plain,
         },
         said,
@@ -225,23 +191,29 @@ pub fn api(a: &ApiRow) -> Record {
         main: if own.is_empty() { "/" } else { own }.to_owned(),
         mark: Some(mark),
         sub: String::new(),
-        tone: if a.class == RecordClass::SecurityApi {
-            RowTone::Attacker
-        } else {
-            RowTone::Plain
-        },
+        fields: row_parts::of(a),
+        attacks: row_parts::attack(a).into_iter().collect(),
+        tone: RowTone::Plain,
     };
     engine.extend([view.lead.as_str(), &view.main, &marked]);
+    engine.extend(view.attacks.iter().map(String::as_str));
+    let roots = a.attacker.iter();
+    let roots = roots.flat_map(|of| {
+        let headers = of.headers.iter().flat_map(|(_, names)| names);
+        of.address.iter().chain(headers).chain(&of.body)
+    });
+    engine.extend(roots.map(String::as_str));
+    engine.extend(view.fields.iter().filter_map(|f| f.example.as_deref()));
     engine.extend(said.iter().map(String::as_str));
     let text = lower(&engine);
     Record {
         section: of_kind(a.kind),
+        attacker: !view.attacks.is_empty(),
         view,
         said,
         learned: 0,
         not_asked: false,
         waits: false,
-        attacker: attacker_part(a).is_some(),
         text,
         members: Vec::new(),
     }
@@ -267,6 +239,8 @@ pub fn finding(f: &FindingRow) -> Record {
         main: record_detail::finding_sentence(f),
         mark: None,
         sub: String::new(),
+        fields: Vec::new(),
+        attacks: Vec::new(),
         tone: RowTone::Proven,
     };
     let text = lower(&[
@@ -296,19 +270,13 @@ pub fn counted(n: u64, thing: &str) -> String {
     format!("{n} {thing}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The address `main` shows with `names` for its query, which its requests do not all carry alike.
-fn with_names(main: &str, names: &BTreeSet<&str>) -> String {
-    let path = main.split('?').next().unwrap_or_default();
-    if names.is_empty() {
-        return path.to_owned();
+/// What a row calls the requests of an address: by it without its query, whose params the row has beside it, and by their operation.
+fn called(address: &str, of: Option<&Operation>) -> String {
+    let path = address.split('?').next().expect("a first part");
+    match of {
+        Some(of) => format!("{path} {}", operation(of)),
+        None => path.to_owned(),
     }
-    let names: Vec<&str> = names.iter().copied().collect();
-    format!("{path}?{}", names.join("&"))
-}
-
-fn query_names(params: &[Param]) -> BTreeSet<&str> {
-    let query = params.iter().filter(|p| p.location == Location::Query);
-    query.map(|p| p.name.as_str()).collect()
 }
 
 /// What tells a request from another a reader is shown: its address, its headers and its body, whoever it was learned from.
@@ -365,12 +333,12 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         let (said, mark) = page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>());
         (said, Some(mark))
     };
-    for line in records.iter().filter_map(|(_, a)| attacker_part(a)) {
-        if !said.contains(&line) {
-            said.push(line);
+    let mut attacks: Vec<String> = Vec::new();
+    for attack in rows.iter().flat_map(|row| &row.view.attacks) {
+        if !attacks.contains(attack) {
+            attacks.push(attack.clone());
         }
     }
-    let requests = || sent.iter().flat_map(|(_, o)| &o.requests);
     let of = |o: &ObservedRow| -> Vec<String> {
         let texts = o.requests.iter();
         let texts = texts.map(|r| as_read(&RequestText::observed(&o.key.method, r)));
@@ -381,19 +349,11 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         said.push(format!("{} requests", read.len()));
     }
 
-    let queries: BTreeSet<BTreeSet<&str>> = records
-        .iter()
-        .map(|(_, a)| query_names(&a.params))
-        .chain(requests().map(|r| query_names(&r.params)))
-        .collect();
-    let main = if queries.len() == 1 && rows.iter().all(|r| r.view.main == best.view.main) {
-        best.view.main.clone()
-    } else {
-        with_names(&best.view.main, &queries.into_iter().flatten().collect())
-    };
-    let main = match &g.key.operation {
-        Some(o) => format!("{main} {}", operation(o)),
-        None => main,
+    let main = called(&best.view.main, g.key.operation.as_ref());
+    let fields = {
+        let records: Vec<&ApiRow> = records.iter().map(|(_, a)| *a).collect();
+        let sent: Vec<&ObservedRow> = sent.iter().map(|(_, o)| *o).collect();
+        row_parts::endpoint(g, &records, &sent)
     };
     let mut words: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
     words.extend(sent.iter().map(|(_, o)| observed(o).text));
@@ -408,6 +368,8 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
             main,
             mark,
             sub: String::new(),
+            fields,
+            attacks,
             tone: best.view.tone,
         },
         said,

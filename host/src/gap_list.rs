@@ -138,6 +138,8 @@ impl GapList {
             ""
         };
         RowView {
+            fields: Vec::new(),
+            attacks: Vec::new(),
             key: RowRef::Gap(c.clone()),
             lead: String::new(),
             main: c.message.clone(),
