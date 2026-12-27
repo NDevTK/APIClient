@@ -744,8 +744,8 @@ pub fn images(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Map> {
     mem.get(window::site(interpreter, mem)).images
 }
 
-/// An image that a style names.
-pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: &str) -> Option<Natural> {
+/// An image that a style names, and whether it was asked for by CORS.
+pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: (&str, bool)) -> Option<Natural> {
     let file = image::named(store, mem, images, address)?;
     let whole = file.size.map(|side| Some(side as f32));
     let size = file.sides.map_or(whole, |sides| sides.size);

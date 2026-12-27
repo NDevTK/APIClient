@@ -1,9 +1,9 @@
 //! css-backgrounds-3 §2 Backgrounds: the layers of a box, each with its place, its size and its repetition, as BackgroundImageGeometry has
-//! them.
+//! them; and the layers of its mask, which css-masking-1 §3.1 has in the same way.
 //!
-//! Residual. Not covered: `background-attachment: fixed` and `local`, and `background-clip: text`. The next diffs build: the window's place
-//! in a page; and the texts of a box as a clip. Absence shows as: a pattern that goes with the page where it should stand, and a name among
-//! the gaps.
+//! Residual. Not covered: `background-attachment: fixed` and `local`, `background-clip: text`, `mask-composite`, a mask by its luminance and
+//! one that is an SVG element. The next diffs build: the window's place in a page; the texts of a box as a clip; the modes of a layer; and the
+//! element as a list. Absence shows as: a pattern that goes with the page where it should stand, and a name among the gaps.
 
 use crate::corners::Rounded;
 use crate::gradient::{self, between_commas};
@@ -19,6 +19,7 @@ use renderer_css::grammar::Grammar;
 use renderer_css::keywords::kw;
 use renderer_css::style::{Computed, Style};
 use renderer_css::value::Item;
+use renderer_layout::stacking::is;
 use renderer_layout::tree::Pictured;
 use std::collections::BTreeSet;
 
@@ -131,15 +132,56 @@ pub fn of_color(style: &Style, ground: Ground) -> Option<Rounded> {
     }
 }
 
+/// Whose layers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Background,
+    Mask,
+}
+
+impl Kind {
+    /// The longhand for what is said of each layer.
+    fn longhand(self, of: &str) -> String {
+        match (self, of) {
+            (Kind::Background, _) => format!("background-{of}"),
+            (Kind::Mask, "position-x" | "position-y") => format!("-webkit-mask-{of}"),
+            (Kind::Mask, _) => format!("mask-{of}"),
+        }
+    }
+}
+
+pub fn has_mask(style: &Style) -> bool {
+    !is(style.named("mask-image"), "none")
+}
+
+/// Why the mask of a style is not drawn, if it is not.
+pub fn unmasked(style: &Style) -> Option<&'static str> {
+    let has = |name: &str, own: &[&str]| {
+        let lists = between_commas(style.named(name).items());
+        lists.iter().any(|items| !own.contains(&word(items)))
+    };
+    let images = style.named("mask-image");
+    let is_element = |item: &Item| matches!(item, Item::Url(at) if images.values().texts[*at as usize].to_string().starts_with('#'));
+    match () {
+        () if images.items().iter().any(is_element) => Some("a mask that is an element"),
+        () if has("mask-mode", &["match-source", "alpha"]) => Some("`mask-mode: luminance`"),
+        () if between_commas(images.items()).len() > 1 && has("mask-composite", &["add"]) => {
+            Some("`mask-composite`")
+        }
+        () => None,
+    }
+}
+
 /// The layers but for the colour, the lowest first. `canvas`: the area that all of them fill where they are the page's own.
 pub fn layers(
-    (style, image): (&Style, Images<'_>),
+    (style, image, kind): (&Style, Images<'_>, Kind),
     ground: Ground,
     canvas: Option<Rect>,
     current: Color,
     gaps: &mut BTreeSet<&'static str>,
 ) -> Vec<(Shape, Paint)> {
-    let images = style.named("background-image");
+    let named = |of: &str| style.named(&kind.longhand(of));
+    let images = named("image");
     let all = between_commas(images.items());
     let mut found = Vec::new();
     for (layer, items) in all.iter().enumerate().rev() {
@@ -147,19 +189,19 @@ pub fn layers(
             [Item::Keyword(kw::NONE)] => continue,
             [Item::Url(at)] => {
                 let address = images.values().texts[*at as usize].to_string();
-                let Some(natural) = image(&address) else {
+                let Some(natural) = image(&address, kind == Kind::Mask) else {
                     continue;
                 };
                 Some(natural)
             }
             _ => None,
         };
-        let of = |name: &str| word(of_layer(style.named(name), layer));
-        if of("background-attachment") != "scroll" {
+        let of = |name: &str| word(of_layer(named(name), layer));
+        if kind == Kind::Background && of("attachment") != "scroll" {
             gaps.insert("`background-attachment`");
         }
-        let area = ground.inside(of("background-origin")).rect;
-        let clip = match (canvas, of("background-clip")) {
+        let area = ground.inside(of("origin")).rect;
+        let clip = match (canvas, of("clip")) {
             (Some(canvas), _) => Rounded::square(canvas),
             (None, "text") => {
                 gaps.insert("`background-clip: text`");
@@ -168,12 +210,12 @@ pub fn layers(
             (None, clip) => ground.inside(clip),
         };
         let room = [area.right - area.left, area.bottom - area.top];
-        let repeat = repeats(of_layer(style.named("background-repeat"), layer));
+        let repeat = repeats(of_layer(named("repeat"), layer));
         let natural = file.as_ref().and_then(|of| own_size(of, room));
         if natural.is_some_and(|size| size.iter().any(|side| *side <= 0.0)) {
             continue;
         }
-        let mut own = size(style.named("background-size"), layer, room, natural);
+        let mut own = size(named("size"), layer, room, natural);
         for axis in 0..2 {
             // §2.9: so many as come next to what there is room for, one at least.
             if repeat[axis] == Repeat::Round && own[axis] > 0.0 {
@@ -184,7 +226,7 @@ pub fn layers(
             continue;
         }
         let place = |axis: usize| {
-            let value = style.named(["background-position-x", "background-position-y"][axis]);
+            let value = named(["position-x", "position-y"][axis]);
             let free = f64::from(room[axis] - own[axis]);
             let place = Computed::length_of(value.values(), of_layer(value, layer), free) as f32;
             // LayoutUnit's parts, and then a whole pixel.

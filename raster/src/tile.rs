@@ -142,7 +142,7 @@ fn lay_row(own: &[Pixel], cover: u8, pixels: &mut [Pixel]) {
     }
 }
 
-/// The same by SkRasterPipeline's stages of low precision.
+/// The same by SkRasterPipeline's stages of low precision, which draw what is turned or repeated.
 fn lay_turned(own: &[Pixel], cover: u8, pixels: &mut [Pixel]) {
     let part = |a: u8, b: u8| (u32::from(a) * u32::from(b)).div_ceil(256) as u8;
     for (pixel, own) in pixels.iter_mut().zip(own) {
@@ -340,7 +340,7 @@ impl Painter<'_> {
             Ink::Repeated(made) => {
                 let mut own = vec![[0; 4]; pixels.len()];
                 made.row([left - self.origin[0], y - self.origin[1]], &mut own);
-                lay_row(&own, cover, pixels);
+                lay_turned(&own, cover, pixels);
             }
             Ink::Tiled(made) => {
                 let mut own = vec![[0; 4]; pixels.len()];

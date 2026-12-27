@@ -473,6 +473,9 @@ pub trait Eye {
     /// seen.
     fn enter(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) -> Option<Unit>;
 
+    /// All that is in it was shown. The unit as `enter` gave it.
+    fn leave(&mut self, _: Laid<'_>, _: Unit) {}
+
     /// A box, before the lines in it. What it shows itself may have a clip of its own, which joins those that were found.
     fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
 
@@ -492,6 +495,8 @@ pub struct PieceOf<'a> {
 /// What is next, one box or one piece of a line at a time.
 enum Task {
     Walk(Box<Walk>),
+    /// The stacking context of a box ends.
+    Leave(Box<Unit>),
     /// The blocks of a group from the one to before the other.
     Blocks(Rc<Context>, u32, Range<usize>),
     Floats(Rc<Context>, u32, usize),
@@ -560,6 +565,7 @@ impl Order {
                 None => self.tasks.push(Task::Walk(walk)),
                 Some(context) => self.begin(context.into()),
             },
+            Task::Leave(unit) => eye.leave(laid, *unit),
             Task::Blocks(context, group, mut range) => {
                 let Some(block) = range.next() else {
                     return;
@@ -588,6 +594,7 @@ impl Order {
                         let Some(unit) = self.enter(laid, unit, eye) else {
                             return;
                         };
+                        self.tasks.push(Task::Leave(Box::new(unit)));
                         self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
                     }
                 }

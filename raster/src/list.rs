@@ -99,6 +99,10 @@ pub struct Clip {
 }
 
 /// Items one behind the other that are drawn as one picture, which is then laid on what is below them with this alpha.
+///
+/// Residual. Not covered: Skia counts in a layer from the layer's own corner, by which a curve at its left edge is rounded another way. The
+/// next diff builds: the corner of what a group shows as the origin of its items. Absence shows as: two pixels of a round corner in a group
+/// that are off by up to 13 of 255.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Group {
     pub parent: Node,
