@@ -9,6 +9,7 @@
 mod answer_record;
 mod backdrop;
 mod confirmation;
+mod data_url;
 mod egress_list;
 mod fetch;
 mod font_service;

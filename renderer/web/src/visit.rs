@@ -8,6 +8,7 @@ use crate::kept;
 use crate::keys;
 use crate::loading;
 use crate::member::thread;
+use crate::outside::{self, Around};
 use crate::own_page;
 use crate::pointer;
 use crate::refresh;
@@ -56,6 +57,8 @@ pub struct Visit<'a> {
     pub is_apart: bool,
     /// What its bytes were in.
     pub encoding: Encoding,
+    /// What is around it, where a frame of another renderer shows it.
+    pub within: Option<Around<'a>>,
 }
 
 /// What the page can ask of the browser and the machine, which is also what the browser's requests say.
@@ -254,6 +257,8 @@ pub enum Happened {
     },
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
+    /// The frame that shows it has a content box of this size from now on: first as it begins to.
+    FrameSized(u32, [u32; 2]),
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -340,6 +345,9 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
             kind => kind,
         },
     );
+    if let Some(around) = &visit.within {
+        outside::begin(interpreter, mem, around);
+    }
     cookie::fill(interpreter, mem, visit.cookies);
     storage::fill(interpreter, mem, Kind::Local, visit.local);
     storage::fill(interpreter, mem, Kind::Session, visit.session);
@@ -347,7 +355,8 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);
     node::set_encoding(mem, document, visit.encoding);
-    security_policy::begin(interpreter, mem, visit.policies, visit.status);
+    let own = visit.within.map_or("", |of| of.own);
+    security_policy::begin(interpreter, mem, (visit.policies, own), visit.status);
     refresh::plan(interpreter, mem, visit.refresh);
     document
 }

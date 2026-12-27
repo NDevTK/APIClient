@@ -3,6 +3,7 @@
 use crate::images::Files;
 use crate::sockets::Socket;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
+use apiclient_messages::visit::Size;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
     Redirect, Request, Str, ToHost, ToRenderer, Way,
@@ -150,6 +151,17 @@ impl Requests {
         let request = self.number(page, number - 1)?;
         let document = self.askers.remove(&request)?;
         Some(ToHost::FrameGone { document, request })
+    }
+
+    /// The message that the frame which shows it has a content box of this size.
+    pub fn sized(&self, page: Document, number: u32, size: Size) -> Option<ToHost> {
+        let request = self.number(page, number - 1)?;
+        let document = *self.askers.get(&request)?;
+        Some(ToHost::FrameSized {
+            document,
+            request,
+            size,
+        })
     }
 
     /// The zone's number of a request, or none for one that was never asked for.

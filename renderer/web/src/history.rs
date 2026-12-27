@@ -13,6 +13,7 @@ use crate::exception;
 use crate::fragment::Why;
 use crate::frames::{self, Frame};
 use crate::given::Given;
+use crate::indexed_db::members;
 use crate::javascript;
 use crate::kept;
 use crate::member::{Act, Built, attribute, does, steps, thread, web};
@@ -651,6 +652,13 @@ const fn part(name: &'static str, get: Act, set: fn(&mut Step<'_, '_>) -> Next) 
 }
 
 pub const LOCATION: &[Built] = &[
+    does("ancestorOrigins", |call| {
+        let own = frames::current(call.interpreter, call.mem);
+        let origins = frames::ancestors(call.interpreter, call.mem, own);
+        let origins = List::default().extend(call.mem, origins);
+        let origins = Row::value(Row::of(call.mem, origins));
+        members::string_list(call, origins)
+    }),
     part("href", Act::Steps(1, window::href), |s| go(s, false)),
     part("protocol", Act::Now(window::fixed::<2>), |s| {
         let given = text::whole(s.interpreter.store, s.mem, s.given(0));

@@ -88,6 +88,7 @@ mod navigation;
 pub mod node;
 pub mod notification;
 pub mod observer;
+pub mod outside;
 pub mod own_page;
 pub mod parent;
 pub mod performance;
@@ -211,6 +212,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<event_source::Source>(),
     Kind::of::<coming::Coming>(),
     Kind::of::<worker::Worker>(),
+    Kind::of::<outside::Outside>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),

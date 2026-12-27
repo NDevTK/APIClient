@@ -247,11 +247,11 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
         "length" => Value::int(0),
         "top" | "parent" if !frames::is_alive(mem, frame) => Value::NULL,
         "top" => {
-            let top = frames::top(interpreter, mem);
+            let top = frames::outermost(interpreter, mem);
             frames::global(interpreter, mem, top)
         }
         "parent" => {
-            let above = frames::above(mem, frame).expect("it is alive");
+            let above = frames::parent(interpreter, mem, frame);
             frames::global(interpreter, mem, above)
         }
         "opener" => Value::NULL,

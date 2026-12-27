@@ -122,7 +122,7 @@ pub struct Document {
 }
 
 /// Content Security Policy §2.2.2 "Parse a response's CSPs": the headers that it reads, those that are to be enforced first.
-fn policies(headers: &[Header]) -> Vec<(bool, String)> {
+pub fn policies(headers: &[Header]) -> Vec<(bool, String)> {
     let names = [
         ("Content-Security-Policy", true),
         ("Content-Security-Policy-Report-Only", false),
@@ -170,6 +170,7 @@ pub fn document(address: &str, response: Response) -> Option<Document> {
                 pinned: false,
             },
             is_worker: false,
+            is_cross_site: false,
         },
         computed_type: response.computed_type,
         body: response.body,
