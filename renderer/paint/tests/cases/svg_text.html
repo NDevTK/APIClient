@@ -1,0 +1,9 @@
+<!doctype html><style>
+html { overflow: hidden; background: #fff } body { margin: 0 } svg { display: block; font: 10px Ahem } .m { text-anchor: middle } .e { text-anchor: end }
+</style><body><svg width=200 height=230><text x=5 y=12>ab  cd</text><text x=100 y=12 class=m fill=teal>xyz</text><text x=195 y=12 class=e fill="#c36">wxyz</text>
+<text x=5 y=30>a<tspan dx=4 dy=3 fill=red>bc</tspan>d</text><text x="70 90 105" y=30>abcde</text><text x=140 y=30 rotate="10 30">abc</text>
+<text x=5 y=50 textLength=80>abcd</text><text x=100 y=50 textLength=80 lengthAdjust=spacingAndGlyphs>abcd</text>
+<text x=5 y=70 fill=none stroke=navy>line</text><text x=60 y=70 stroke=red stroke-width=2 paint-order=stroke>both</text><text x=120 y=70 font-size=15 opacity=.5>half</text>
+<text x=5 y=95 dominant-baseline=middle>m</text><text x=25 y=95 dominant-baseline=hanging>h</text><text x=45 y=95 dominant-baseline=central>c</text><text x=65 y=95>a<tspan baseline-shift=super font-size=6>2</tspan><tspan baseline-shift=sub font-size=6>i</tspan></text><text y=95 x=110 letter-spacing=3 word-spacing=5>a b</text>
+<g transform="translate(20 130) rotate(-20) scale(1.5)"><text>turned</text></g><text transform="translate(120 130) scale(.8)" x=5 y=5>small</text><text x=10% y=160>one<tspan x=20 dy=1.2em>two</tspan></text>
+<defs><text id=t>use</text><linearGradient id=g><stop stop-color=red /><stop offset=1 stop-color=blue /></linearGradient></defs><use href="#t" x=100 y=160 fill=green /><text x=100 y=185 fill="url(#g)" font-size=20>grad</text><text x=5 y=200 visibility=hidden>no<tspan visibility=visible>yes</tspan></text><text x=5 y=220 class=m direction=rtl>ab</text></svg>

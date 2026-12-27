@@ -17,7 +17,7 @@ use renderer_heap::{Heap, Ref, Root, Value, World};
 use renderer_js::object::tag;
 use renderer_js::store::Store;
 use renderer_js::text;
-use renderer_paint::svg::measured;
+use renderer_svg::length::measured;
 use renderer_web::state::States;
 use renderer_web::visit::{Visit, Window};
 use renderer_web::{boxes, platform, window};

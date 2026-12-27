@@ -352,6 +352,24 @@ impl<'a> Laid<'a> {
         all
     }
 
+    /// The map from the corner of an element's border box to a corner on the page, with all transforms: that of the first of its boxes, none
+    /// where it has none.
+    pub fn map(self, element: Ref<Node>, corner: Point) -> Option<Flat> {
+        let Found::Box(own, mut stages) = self.find(element)? else {
+            return None;
+        };
+        stages.extend(self.stage(own.style, own.fragment, element, own.area[0], own.by));
+        let far = |from: Point, to: Point| {
+            Flat::shift([0, 1].map(|axis: usize| (from[axis] - to[axis]).pixels()))
+        };
+        let (mut map, mut from) = (Flat::IDENTITY, own.area[0]);
+        for stage in stages.iter().rev() {
+            map = stage.map.after(&far(from, stage.at)).after(&map);
+            from = stage.around;
+        }
+        Some(far(from, corner).after(&map))
+    }
+
     /// What the lines have that a text is in.
     pub fn lines_of(self, r: Ref<Node>) -> Option<&'a Inline> {
         match self.find(r)? {

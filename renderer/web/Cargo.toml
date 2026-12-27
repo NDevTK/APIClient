@@ -27,6 +27,7 @@ renderer-xml.workspace = true
 renderer-idl.workspace = true
 renderer-js.workspace = true
 renderer-layout.workspace = true
+renderer-svg.workspace = true
 crypto.workspace = true
 unicode.workspace = true
 url.workspace = true
