@@ -115,6 +115,8 @@ record! {
         pub blobs: Ref<Map>,
         /// HTML §4.8.4.3.3 "list of available images": see `image::listed`.
         pub images: Ref<Map>,
+        /// The files that `use` elements name: see `svg_files`.
+        pub drawings: Ref<Map>,
         /// See `locks`: a `Row` of the requests.
         pub locks: Ref<Row>,
         /// The channels of `broadcast` that are open.

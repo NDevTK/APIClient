@@ -1,6 +1,6 @@
 //! What differs between two pictures, so that only the tiles are drawn again that show some of it.
 
-use super::{Clip, Group, Item, List, Node, Picture, Transform, is_near};
+use super::{Clip, Group, Item, List, Node, Paint, Picture, Transform, is_near};
 use crate::filter::{Backdrop, Filters};
 use crate::path::Area;
 use std::ops::{Deref, Range};
@@ -106,48 +106,92 @@ struct Same {
     transforms: Vec<bool>,
     clips: Vec<bool>,
     groups: Vec<bool>,
+    /// Whether all swatches are.
+    swatches: bool,
+}
+
+/// Which nodes of a tree are as those of another: each by itself, and all that are around it. A node may stand before its parent.
+fn within<T>(
+    [all, others]: [&[T]; 2],
+    shift: i64,
+    parent: impl Fn(&T) -> Node,
+    is_alike: impl Fn(&T, &T) -> bool,
+) -> Vec<bool> {
+    let there = |at: usize| others.get(usize::try_from(at as i64 + shift).ok()?);
+    let alone = |at: usize| {
+        there(at).is_some_and(|of| {
+            let is_one = |own: u32, of: u32| i64::from(own) + shift == i64::from(of);
+            both(parent(&all[at]), parent(of), is_one) && is_alike(&all[at], of)
+        })
+    };
+    let mut same: Vec<Option<bool>> = vec![None; all.len()];
+    let mut way = Vec::new();
+    for at in 0..all.len() {
+        let mut next = Some(at);
+        let mut is_same = loop {
+            let Some(at) = next else {
+                break true;
+            };
+            if let Some(known) = same[at] {
+                break known;
+            }
+            way.push(at);
+            next = parent(&all[at]).map(|of| of as usize);
+        };
+        while let Some(at) = way.pop() {
+            is_same = is_same && alone(at);
+            same[at] = Some(is_same);
+        }
+    }
+    same.into_iter().map(|of| of == Some(true)).collect()
 }
 
 impl Same {
     fn new(own: &List, other: &List, shift: [i64; 3]) -> Same {
-        fn there<T>(all: &[T], at: usize, shift: i64) -> Option<&T> {
-            all.get(usize::try_from(at as i64 + shift).ok()?)
-        }
         let mut same = Same {
             shift,
-            transforms: Vec::with_capacity(own.transforms.len()),
-            clips: Vec::with_capacity(own.clips.len()),
-            groups: Vec::with_capacity(own.groups.len()),
+            transforms: Vec::new(),
+            clips: Vec::new(),
+            groups: Vec::new(),
+            swatches: own.swatches == other.swatches,
         };
-        for (at, Transform { parent, matrix }) in own.transforms.iter().enumerate() {
-            let is_same = there(&other.transforms, at, shift[0])
-                .is_some_and(|of| same.transform(*parent, of.parent) && *matrix == of.matrix);
-            same.transforms.push(is_same);
-        }
-        for (at, own) in own.clips.iter().enumerate() {
-            let Clip {
-                parent,
-                transform,
-                shape,
-            } = own;
-            let is_same = there(&other.clips, at, shift[1]).is_some_and(|of| {
-                same.clip(*parent, of.parent)
-                    && same.transform(*transform, of.transform)
-                    && *shape == of.shape
-            });
-            same.clips.push(is_same);
-        }
-        for (at, own) in own.groups.iter().enumerate() {
-            let is_same =
-                there(&other.groups, at, shift[2]).is_some_and(|of| same.is_group(own, of));
-            same.groups.push(is_same);
-        }
+        let all = [&own.transforms[..], &other.transforms];
+        same.transforms = within(
+            all,
+            shift[0],
+            |of| of.parent,
+            |own, of| {
+                let Transform { parent: _, matrix } = own;
+                *matrix == of.matrix
+            },
+        );
+        let all = [&own.clips[..], &other.clips];
+        same.clips = within(
+            all,
+            shift[1],
+            |of| of.parent,
+            |own, of| {
+                let Clip {
+                    parent: _,
+                    transform,
+                    shape,
+                } = own;
+                same.transform(*transform, of.transform) && *shape == of.shape
+            },
+        );
+        let all = [&own.groups[..], &other.groups];
+        same.groups = within(
+            all,
+            shift[2],
+            |of| of.parent,
+            |own, of| same.is_group(own, of),
+        );
         same
     }
 
     fn is_group(&self, own: &Group, of: &Group) -> bool {
         let Group {
-            parent,
+            parent: _,
             opacity,
             begins_below,
             mode,
@@ -160,8 +204,7 @@ impl Same {
             let Filters { transform, steps } = own;
             self.transform(*transform, of.transform) && *steps == of.steps
         };
-        self.group(*parent, of.parent)
-            && self.clip(*clip, of.clip)
+        self.clip(*clip, of.clip)
             && (*opacity, *begins_below, *mode, *is_light)
                 == (of.opacity, of.begins_below, of.mode, of.is_light)
             && both(filters.as_deref(), of.filters.as_deref(), filtered)
@@ -186,6 +229,7 @@ impl Same {
             && *mode == of.mode
             && *shape == of.shape
             && *paint == of.paint
+            && (self.swatches || !matches!(paint, Paint::Pattern(_)))
     }
 
     fn transform(&self, own: Node, of: Node) -> bool {

@@ -21,6 +21,7 @@ mod server;
 mod shadow;
 mod style;
 pub mod svg;
+mod swatches;
 mod table;
 
 pub use bars::Seen;

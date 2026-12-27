@@ -2,10 +2,11 @@
 
 use raster::Tile;
 use raster::filter::{Backdrop, Filter, Filters};
-use raster::list::{Clip, Group, Item, List, Node, Paint, Picture, Shape, Transform};
+use raster::list::{Clip, Group, Item, List, Node, Paint, Picture, Shape, Swatch, Transform};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Area, Rect};
+use raster::pattern::Pattern;
 
 const AREA: Area = Area {
     left: 0,
@@ -84,6 +85,7 @@ fn page() -> List {
             },
         ],
         items: Vec::new(),
+        swatches: Vec::new(),
     };
     for at in 0..12_u8 {
         let [x, y] = [at % 4, at / 4].map(|at| f32::from(at) * 45.0);
@@ -117,7 +119,13 @@ fn drawn(picture: &Picture<&List>, count: usize, part: Area) -> Tile {
 
 /// How many tiles are kept as the page becomes another, and of how many what is below the dialog's ground.
 fn kept(change: impl FnOnce(&mut List)) -> [usize; 2] {
-    let (before, mut after) = (page(), page());
+    kept_from(|_| (), change)
+}
+
+/// The same from a page that was changed before.
+fn kept_from(first: impl FnOnce(&mut List), change: impl FnOnce(&mut List)) -> [usize; 2] {
+    let (mut before, mut after) = (page(), page());
+    first(&mut before);
     change(&mut after);
     let [old, new] = [&before, &after].map(|list| Picture::new(list, AREA));
     let [others, items] = [&before, &after].map(|list| 0..list.items.len());
@@ -218,4 +226,64 @@ fn a_tile_that_nothing_changed_in_is_kept() {
     };
     assert_eq!(kept(blur), [0; 2]);
     assert_eq!(kept(|list| drop(list.items.remove(13))), [0; 2]);
+}
+
+/// What a pattern repeats is no item, and those that are painted with it change with it.
+#[test]
+fn a_pattern_changes_with_what_it_repeats() {
+    let painted = |color: u8| {
+        move |list: &mut List| {
+            let own = item([Some(0), None, None], [0.0, 0.0, 2.0, 3.0], [color; 4]);
+            list.swatches.push(Swatch {
+                transforms: vec![Transform {
+                    parent: None,
+                    matrix: Matrix::IDENTITY,
+                }],
+                clips: Vec::new(),
+                groups: Vec::new(),
+                items: vec![own],
+            });
+            list.items[6].paint = Paint::Pattern(Box::new(Pattern {
+                swatch: 0,
+                size: [4.0, 5.0],
+                matrix: Matrix::IDENTITY,
+                alpha: 0.5,
+            }));
+        }
+    };
+    assert_eq!(kept_from(painted(200), painted(200)), [80; 2]);
+    let [tiles, below] = kept_from(painted(200), painted(100));
+    assert!(
+        (50..80).contains(&tiles) && tiles == below,
+        "{tiles} {below}"
+    );
+}
+
+/// A clip of the page within one that the painter made, which stands behind those of the page.
+#[test]
+fn a_clip_may_stand_before_its_parent() {
+    let nested = |list: &mut List| {
+        list.clips[0].parent = Some(1);
+        list.clips.push(Clip {
+            parent: None,
+            transform: None,
+            shape: rect([0.0, 0.0, 90.0, 160.0]),
+        });
+    };
+    assert_eq!(kept_from(nested, nested), [80; 2]);
+    let changes = [
+        // It is cut by the outer one now, by another one, and by none.
+        kept(nested),
+        kept_from(nested, |list| {
+            nested(list);
+            list.clips[1].shape = rect([0.0, 0.0, 60.0, 160.0]);
+        }),
+        kept_from(nested, |_| ()),
+    ];
+    for [tiles, below] in changes {
+        assert!(
+            (40..79).contains(&tiles) && tiles == below,
+            "{tiles} {below}"
+        );
+    }
 }

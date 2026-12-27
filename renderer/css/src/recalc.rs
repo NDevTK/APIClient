@@ -293,14 +293,16 @@ impl Resolver {
         if let Some(set) = renewed {
             self.memos.renew(set);
         }
-        let host = mem.get(root).host();
+        // That of another document has none: see `Scopes::of`.
+        let is_shadow = mem.get(root).is_a(Kind::Fragment);
+        let host = is_shadow.then(|| mem.get(root).host());
         let round = &mut self.round;
-        for inside in [root, host] {
+        for inside in [Some(root), host].into_iter().flatten() {
             round.gone.extend(children(mem, inside).iter());
         }
-        if !round.nodes.contains(&host) {
-            round.nodes.push(host);
-        }
+        round
+            .nodes
+            .extend(host.filter(|host| !round.nodes.contains(host)));
     }
 
     /// The elements whose styles, children or attributes are others since this was asked last, or none where all may be. Those that
@@ -615,7 +617,9 @@ impl Resolver {
         let own = node::shadow(of.mem, r).some();
         let own = own.and_then(|root| Some((root, rules.of_tree(root)?)));
         let own = own.filter(|(_, set)| rules.get(*set).asks_host);
-        for (root, set) in own.into_iter().chain(rules.contexts()) {
+        let contexts = rules.contexts();
+        let contexts = contexts.filter(|(root, _)| of.mem.get(*root).is_a(Kind::Fragment));
+        for (root, set) in own.into_iter().chain(contexts) {
             let sets = children(of.mem, root);
             let Some(first) = sets.first() else {
                 continue;
