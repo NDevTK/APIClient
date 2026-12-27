@@ -1556,11 +1556,8 @@ impl Layouter {
             self.widths.insert(measure.id, [width; 2]);
             return;
         }
-        if let Some(Field {
-            wide: Wide::Columns(columns),
-            ..
-        }) = node.field
-        {
+        let wide = node.field.as_ref().map(|field| &field.wide);
+        if let Some(&Wide::Columns(columns)) = wide {
             // Chrome 159 adds what the widest character has beyond the others, and room for the scroll bar that may come.
             let own = faces.metrics(&node.text);
             let more = if own.average > 0.0 {
@@ -1578,15 +1575,11 @@ impl Layouter {
             self.widths.insert(measure.id, [width + bar; 2]);
             return;
         }
-        if let Some(Field {
-            wide:
-                Wide::File {
-                    least,
-                    label,
-                    button,
-                },
-            ..
-        }) = node.field
+        if let Some(&Wide::File {
+            least,
+            label,
+            button,
+        }) = wide
         {
             let mut waits = Vec::new();
             let texts = [least, label].map(|id| self.wanted_widths(&mut waits, id));
@@ -1608,8 +1601,23 @@ impl Layouter {
             self.widths.insert(measure.id, [width; 2]);
             return;
         }
-        let widest = node.field.as_ref().and_then(|field| match field.wide {
-            Wide::As(id) => Some(id),
+        if let Some(Wide::Row(all, more)) = wide {
+            let mut waits = Vec::new();
+            let each = all.iter().map(|id| self.wanted_widths(&mut waits, *id));
+            let each: Vec<_> = each.flatten().collect();
+            if !waits.is_empty() {
+                run.stack.push(Frame::Measure(measure));
+                run.stack.extend(waits);
+                return;
+            }
+            let more = LayoutUnit::whole(*more as i32);
+            let width = each.iter().fold(more, |sum, own| sum + own[1]);
+            let width = LayoutUnit::of(width.float().ceil());
+            self.widths.insert(measure.id, [width; 2]);
+            return;
+        }
+        let widest = wide.and_then(|wide| match wide {
+            Wide::As(id) => Some(*id),
             _ => None,
         });
         match &node.content {

@@ -9,7 +9,7 @@ use crate::media::Machine;
 use crate::media::container::Queries;
 use crate::memo::Memo;
 use crate::motion;
-use crate::pseudo::{Element, State};
+use crate::pseudo::{self, Element, State};
 use crate::selector::{Combinator, Complex, ListId, Selectors, Simple, Specificity};
 use crate::selector_parser::lowered;
 use crate::sheet::{RuleKind, Sheet};
@@ -123,6 +123,8 @@ struct Entry {
     part: u32,
     /// The key is all it asks, but of a tag name in a document that is not HTML's, where its case counts.
     whole: bool,
+    /// See `Found::states`.
+    states: u8,
 }
 
 /// A sheet that a document uses: whose it is, and what its addresses are relative to.
@@ -593,10 +595,17 @@ impl Rules {
             let parts = all.parts(complex);
             let pseudo = |part: &Simple| *part == Simple::Combinator(Combinator::Pseudo);
             let skipped = parts.iter().rposition(pseudo).map_or(0, |at| at as u32 + 1);
-            // Of a pseudo-element of another, or of one in a state, neither is here to ask.
-            if skipped > 2 {
-                continue;
-            }
+            let states = match parts[..skipped.saturating_sub(1) as usize] {
+                [] | [_] => 0,
+                // Of a pseudo-element of another, or of one in a state that no part of a control is in, neither is here to ask.
+                [Simple::Element(element, _), ref states @ ..] if element.is_of_control() => {
+                    match pseudo::state::all(states) {
+                        Some(states) => states,
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            };
             let part = complex.start + skipped;
             let wants = Wants::of(all, lists, complex, part);
             self.asked_around.extend(&wants.asked_around);
@@ -624,6 +633,7 @@ impl Rules {
                 around,
                 part,
                 whole,
+                states,
             };
             let ask = Ask {
                 all,
@@ -708,6 +718,8 @@ impl Rules {
 pub struct Found {
     /// The pseudo-element and its argument, as in `Simple::Element`; none for the element itself.
     pub pseudo: Option<(Element, u32)>,
+    /// Those of `pseudo::state` that the pseudo-element has to be in.
+    pub states: u8,
     pub rule: u32,
     pub specificity: Specificity,
     /// The number of the `Rules` that it is one of, in `Scopes`.
@@ -894,6 +906,7 @@ impl Finding {
             };
             let found = Found {
                 pseudo,
+                states: entry.states,
                 rule: entry.rule,
                 specificity: complex.specificity,
                 set: 0,
@@ -934,6 +947,9 @@ fn settle(found: &mut Vec<Found>) {
         f.pseudo
             .map(|(element, argument)| (element as u8, argument))
     };
-    found.sort_unstable_by_key(|f| (pseudo(f), f.rule, std::cmp::Reverse(f.specificity)));
-    found.dedup_by_key(|f| (f.pseudo, f.rule));
+    found.sort_unstable_by_key(|f| {
+        let specificity = std::cmp::Reverse(f.specificity);
+        (pseudo(f), f.states, f.rule, specificity)
+    });
+    found.dedup_by_key(|f| (f.pseudo, f.states, f.rule));
 }

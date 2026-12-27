@@ -1665,7 +1665,7 @@ impl Session {
                 next_leave,
             ];
             let due = due.into_iter().flatten().min();
-            let waits = !self.waiting.is_empty() || !self.heads.is_empty();
+            let waits = !self.waiting.is_empty() || !self.heads.is_empty() || next_leave.is_some();
             if self.view.is_none() && !waits && !self.solving.is_busy() {
                 break;
             }

@@ -92,6 +92,8 @@ const SHAPE: u32 = 1 << 31;
 #[derive(Clone, Copy)]
 pub struct At {
     pub element: Ref<Node>,
+    /// See `Part::number`.
+    pub part: u32,
     pub on: On,
 }
 
@@ -269,7 +271,8 @@ impl Places {
                 return None;
             }
             // What an element says takes a look at all that is around it, and few boxes are at the point.
-            let style = laid.boxes.shown(place.shown).style.as_deref()?;
+            let shown = laid.boxes.shown(place.shown);
+            let style = shown.style.as_deref()?;
             if !matches!(place.of, Of::Drawing(_)) && !takes(place.element, style) {
                 return None;
             }
@@ -296,6 +299,7 @@ impl Places {
                 })
                 .then(|| At {
                     element: place.element,
+                    part: shown.number,
                     on: match place.of {
                         Of::Box(unit) => On::Box(self.units[unit as usize], point),
                         Of::Drawing(unit) => On::Drawing(self.units[unit as usize], point),

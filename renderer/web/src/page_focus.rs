@@ -8,7 +8,7 @@ use crate::frames::{self, Frame};
 use crate::member::web;
 use crate::target::OUTSIDE;
 use crate::visit::{self, Happened};
-use crate::{others, tasks, window};
+use crate::{others, tasks, temporal, window};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
 use renderer_dom::node::{self, Node};
@@ -244,6 +244,7 @@ pub fn tabs(s: &mut Step<'_, '_>) -> Next {
     if let Some(next) = next {
         let frame = frames::of_element(s.interpreter, s.mem, next);
         let Some(frame) = frame else {
+            temporal::enters(s.interpreter.store, s.mem, next, is_on);
             return s.run_last(
                 web.refocus,
                 [Value::object(next), Value::int(focus::SCROLLS)],

@@ -8,11 +8,13 @@ use crate::corners::Rounded;
 use crate::line::pen;
 use crate::style::{Color, color, has};
 use raster::list::Shape;
-use raster::path::{Path, Point, Rect};
+use raster::matrix::Matrix;
+use raster::path::{Path, Point, Rect, Rule};
 use renderer_css::style::Style;
 use renderer_layout::fields::{Drawn, Look, Touch};
 use renderer_layout::stacking::is;
 use renderer_layout::style::word;
+use renderer_svg::figure::by_data;
 
 /// A colour of a scheme for each `Touch`: as it is, under the pointer, pressed, and disabled.
 type Colors = [Color; 4];
@@ -126,7 +128,7 @@ fn is_dark_with(accent: Color, is_dark: bool, [light, dark]: [Color; 2]) -> bool
 /// control is a box of its style.
 pub fn is_own(kind: Drawn, style: &Style) -> bool {
     match kind {
-        Drawn::Button | Drawn::Progress => !style.is_styled,
+        Drawn::Button | Drawn::Progress | Drawn::Calendar | Drawn::Clock => !style.is_styled,
         Drawn::Field | Drawn::Select => !style.is_styled && is(style.named("box-shadow"), "none"),
         Drawn::Checkbox | Drawn::Radio | Drawn::Range => true,
     }
@@ -140,6 +142,7 @@ pub fn radius(look: Look, style: &Style, area: Rect) -> Option<f32> {
         Drawn::Checkbox => Some(2.0),
         Drawn::Button | Drawn::Field => is_drawn.then_some(2.0),
         Drawn::Select | Drawn::Range | Drawn::Progress => None,
+        Drawn::Calendar | Drawn::Clock => None,
     }
 }
 
@@ -159,6 +162,9 @@ fn inside(area: Rect, by: f32, radius: f32) -> Rounded {
 /// box.
 pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec<Fill>) {
     let own = is_own(look.kind, style);
+    if let Drawn::Calendar | Drawn::Clock = look.kind {
+        return (own, sign(look.kind, style, inner).filter(|_| own).collect());
+    }
     let is_disabled = look.touch == Touch::Disabled;
     let accent = accent(style).filter(|_| !is_disabled);
     let grounds = match look.kind {
@@ -190,7 +196,7 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
     };
     match look.kind {
         Drawn::Button | Drawn::Field | Drawn::Select if !own => {}
-        Drawn::Range | Drawn::Progress => {}
+        Drawn::Range | Drawn::Progress | Drawn::Calendar | Drawn::Clock => {}
         Drawn::Button => {
             let edge = Some(pick(palette.button_border));
             framed(area, [0.5, 2.0], palette.button, edge);
@@ -289,6 +295,50 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
         color,
     };
     (own, shapes.into_iter().map(fill).collect())
+}
+
+/// Blink's calendar_icon.svg and time_icon.svg, which its sheet has as the background of the sign: contained in it, at its first corner.
+fn sign(kind: Drawn, style: &Style, inner: Rect) -> impl Iterator<Item = Fill> {
+    const CALENDAR: [&str; 1] = [
+        "M20 3h-1V1h-2v2H7V1H5v2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 18H4V8h16v13z",
+    ];
+    const CLOCK: [&str; 2] = [
+        "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z",
+        "M12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z",
+    ];
+    let (paths, sides): (&[&str], [f32; 2]) = match kind {
+        Drawn::Clock => (&CLOCK, [14.0; 2]),
+        _ => (&CALENDAR, [16.0, 15.0]),
+    };
+    let room = [inner.right - inner.left, inner.bottom - inner.top];
+    // As with every image that is contained, the side that is not filled is a whole number of pixels.
+    let by = [0, 1].map(|axis: usize| room[axis] / sides[axis]);
+    let size = match by[0] < by[1] {
+        true => [room[0], (sides[1] * by[0]).round().max(1.0)],
+        false => [(sides[0] * by[1]).round().max(1.0), room[1]],
+    };
+    // Its `viewBox` in the middle of that.
+    const VIEW: f32 = 24.0;
+    let scale = size[0].min(size[1]) / VIEW;
+    let by = size.map(|side| (side - VIEW * scale) / 2.0);
+    let place = Matrix {
+        a: scale,
+        b: 0.0,
+        c: 0.0,
+        d: scale,
+        e: inner.left + by[0],
+        f: inner.top + by[1],
+    };
+    let color = if style.is_dark {
+        [255; 4]
+    } else {
+        [0, 0, 0, 255]
+    };
+    paths.iter().map(move |data| Fill {
+        clips: Vec::new(),
+        shape: Shape::Path(by_data(data).mapped(&place), Rule::NonZero),
+        color,
+    })
 }
 
 /// PaintSliderTrack with PaintSliderThumb, and PaintProgressBar.

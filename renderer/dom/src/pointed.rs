@@ -13,6 +13,9 @@ record! {
         pub is_quiet: u16,
         /// 1 once `was` is somewhere.
         has_moved: u32,
+        /// Which part of the control that is under the pointer that is, and of the one that the button went down on: `fields::Part::number`.
+        over_part: u32,
+        active_part: u32,
         /// What is under the pointer, or none.
         over: Ref<Node>,
         /// What the button went down on that is down: what is `:active`.
@@ -92,9 +95,31 @@ pub fn set_over(store: &Store, mem: &mut Mem, document: Ref<Node>, new: Option<R
     tell(store, mem, old, new);
 }
 
+/// The pointer is on this part of what it is over.
+pub fn set_over_part(mem: &mut Mem, document: Ref<Node>, part: u32) {
+    let over = over(mem, document);
+    let of = edit(mem, document);
+    if std::mem::replace(&mut of.over_part, part) != part
+        && let Some(over) = over
+    {
+        Changes::note(mem, over);
+    }
+}
+
+/// The part of this element that the pointer is over, and the one that the button went down on.
+pub fn parts(mem: &Mem, r: Ref<Node>) -> [Option<u32>; 2] {
+    let Some(of) = of(mem, mem.get(r).owner()) else {
+        return [None; 2];
+    };
+    [(of.over, of.over_part), (of.active, of.active_part)]
+        .map(|(on, part)| (on == r).then_some(part))
+}
+
 pub fn set_active(store: &Store, mem: &mut Mem, document: Ref<Node>, new: Option<Ref<Node>>) {
     let old = active(mem, document);
-    edit(mem, document).active = new.unwrap_or(Ref::NONE);
+    let of = edit(mem, document);
+    of.active = new.unwrap_or(Ref::NONE);
+    of.active_part = of.over_part;
     tell(store, mem, old, new);
 }
 
