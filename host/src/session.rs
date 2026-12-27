@@ -925,6 +925,7 @@ impl Session {
                 self.solving.hear_socket(socket, event);
             }
             for (send, event) in self.net.take_stream_events() {
+                self.zone.on_stream(&mut self.net, send, &event);
                 let mut zone = solving::Zone {
                     net: &mut self.net,
                     fetch: &mut self.zone,

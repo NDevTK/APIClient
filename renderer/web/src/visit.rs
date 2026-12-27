@@ -238,6 +238,11 @@ pub enum Happened {
     },
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
+    /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
+    Took {
+        request: u32,
+        bytes: u32,
+    },
 }
 
 /// The same with the number of the document that did it: see `frames::number`.

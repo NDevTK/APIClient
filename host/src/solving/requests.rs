@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use apiclient_messages::streams::Ends;
+use apiclient_messages::streams::{Ends, Wants};
 use apiclient_messages::{Cache, Credentials, Destination, Filter, Mode, Redirect};
 use apiclient_renderer::{Answer, Asked, Comes, Reply};
 use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
@@ -14,7 +14,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 
 use url::Url;
 
-use super::streams::Begun;
+use super::streams::{Begun, is_sniffed};
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
 
 /// Fetch §2.2.1 Methods and §2.2.2 Headers: whether bytes are an HTTP token, as a method and a header's name are.
@@ -142,7 +142,7 @@ pub fn request(
             Cache::ForceCache => CacheMode::ForceCache,
             Cache::OnlyIfCached => CacheMode::OnlyIfCached,
         },
-        streams: is_events,
+        streams: asked.wants != Wants::Whole,
         last_event_id,
         not_before,
         client: Some(document.clone()),
@@ -264,7 +264,8 @@ pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
     }
 }
 
-/// The same where the page wants the answer as it comes, or none where the request did not leave.
+/// The same where the page wants the answer as it comes, or none where the request did not leave. Of an answer that no script may
+/// read, its body is nobody's.
 pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     let (first, stream, body) = match outcome {
         Outcome::Declined(_) => return None,
@@ -273,13 +274,23 @@ pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
         Outcome::Redirect(_) => unreachable!("{}", crate::fetch::UNASKED_REDIRECT),
         Outcome::Response(mut response) => {
             let (stream, body) = (response.stream, std::mem::take(&mut response.body));
-            (Comes::head(filtered(asked, response)), stream, body)
+            let waits = asked.wants == Wants::Sniffed && is_sniffed(&response.headers);
+            let head = Comes::head(filtered(asked, response));
+            return Some(Begun {
+                is_opaque: matches!(&head, Comes::Head(of) if of.filter == Filter::Opaque),
+                first: head,
+                stream,
+                body,
+                waits,
+            });
         }
     };
     Some(Begun {
         first,
         stream,
         body,
+        waits: false,
+        is_opaque: false,
     })
 }
 
@@ -389,6 +400,7 @@ pub mod tests {
             integrity: String::new(),
             headers: vec![("X-A".to_owned(), b"1".to_vec())],
             body: Some(b"{}".to_vec()),
+            wants: Wants::Whole,
         }
     }
 

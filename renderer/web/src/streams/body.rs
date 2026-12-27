@@ -1,11 +1,10 @@
-//! Fetch §2.2.4 Bodies as streams: one that brings bytes that are there, and any stream read to its end.
-//!
-//! Residual: the bytes of a reply are there as a whole once it is answered, so a page that reads a reply without an end hears nothing
-//! of it. The message that brings a part of a reply lets the source wait for it.
+//! Fetch §2.2.4 Bodies as streams: one that brings bytes that are there, one that brings what comes of a reply (`coming`), and any stream
+//! read to its end.
 
 use super::readable::{self, Asker, asker, handle};
 use super::{Algorithm, Cx, Do, task};
 use crate::body;
+use crate::coming::{self, Part};
 use crate::platform;
 use crate::request;
 use renderer_heap::{List, Mem, Ref, Value};
@@ -17,13 +16,15 @@ use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
 
-/// Bytes of a chunk, as Chrome 159 reads them from the network at most.
+/// Bytes of a chunk of what is there, as Chrome 159 has them at most.
 const CHUNK: u32 = 64 * 1024;
 
-/// The cells of the `Row` that a source of bytes has: the bytes as a text, how many went out, and its controller.
+/// The cells of the `Row` that a source of bytes has: the bytes as a text, or the body that comes, and a hole once nobody reads that by this
+/// stream any more; how many went out; its controller; and whether it waits for more to come.
 const BYTES: u32 = 0;
 const AT: u32 = 1;
 const SOURCE: u32 = 2;
+const WAITS: u32 = 3;
 
 /// Whether the value is a stream, and not the bytes themselves.
 pub fn is_stream(store: &Store, mem: &Mem, v: Value) -> bool {
@@ -31,18 +32,22 @@ pub fn is_stream(store: &Store, mem: &Mem, v: Value) -> bool {
     r.is_some_and(|r| platform::interface_of(store, mem, r) == Some(Home::ReadableStream))
 }
 
-/// A stream of the bytes. `is_used`: somebody took them.
+/// A stream of the bytes, or of a body that comes. `is_used`: somebody took them.
 pub fn of_bytes(s: &mut Step<'_, '_>, bytes: Value, is_used: bool) -> Value {
-    let cells = List::default().extend(s.mem, [bytes, Value::int(0), Value::HOLE]);
+    let cells = [bytes, Value::int(0), Value::HOLE, Value::FALSE];
+    let cells = List::default().extend(s.mem, cells);
     let row = Row::value(Row::of(s.mem, cells));
+    let coming = coming::of(s.mem, bytes);
+    let (pull, cancel) = match coming {
+        Some(_) => (Algorithm::Comes.value(), Algorithm::LetsGo.value()),
+        None => (Algorithm::Body.value(), Value::HOLE),
+    };
+    if let Some(coming) = coming.filter(|_| !is_used) {
+        coming::is_streamed(s.mem, coming, row);
+    }
     let r = readable::at_once(s, |cx| {
-        let pull = Algorithm::Body.value();
-        let r = cx.create_readable(
-            true,
-            0.0,
-            [pull, Value::HOLE, row, Value::HOLE],
-            Value::UNDEFINED,
-        );
+        let with = [pull, cancel, row, Value::HOLE];
+        let r = cx.create_readable(true, 0.0, with, Value::UNDEFINED);
         if is_used {
             cx.close_readable(r);
         }
@@ -72,19 +77,45 @@ pub fn is_locked(mem: &Mem, stream: Value) -> bool {
     readable::is_locked(mem, of(mem, stream))
 }
 
-/// The bytes that a stream still brings whole, if it is one of `of_bytes` that nobody read of.
-pub fn whole(mem: &Mem, stream: Value) -> Option<Value> {
+/// The `Row` of a stream of `of_bytes` that nobody read of.
+fn unread(mem: &Mem, stream: Value) -> Option<Value> {
     let r = of(mem, stream);
     let source = mem.get(mem.get(r).source);
-    if mem.get(r).is_disturbed != 0 || source.pull != Algorithm::Body.value() {
-        return None;
-    }
-    mem.get(Row::at(source.of)).cells.get(mem, BYTES)
+    let is_one = [Algorithm::Body, Algorithm::Comes].map(Algorithm::value);
+    let is_unread = mem.get(r).is_disturbed == 0 && is_one.contains(&source.pull);
+    is_unread.then_some(source.of)
 }
 
-/// Takes the bytes: the stream is locked and used from now on.
+/// The bytes that a stream still brings whole, if it is one of `of_bytes` that nobody read of, or the body that comes.
+pub fn whole(mem: &Mem, stream: Value) -> Option<Value> {
+    let row = unread(mem, stream)?;
+    mem.get(Row::at(row)).cells.get(mem, BYTES)
+}
+
+/// Takes the bytes where all are there.
+pub fn take_whole(s: &mut Step<'_, '_>, stream: Value) -> Option<Value> {
+    let body = whole(s.mem, stream)?;
+    let Some(r) = coming::of(s.mem, body) else {
+        return take(s, stream);
+    };
+    let length = s.mem.get(r).length;
+    if !coming::is_end(s.mem, r, length) {
+        return None;
+    }
+    take(s, stream);
+    coming::takes(s.interpreter, s.mem, r, length);
+    coming::lets_go(s.mem, r);
+    Some(coming::cut(s.interpreter.store, s.mem, r, 0, length))
+}
+
+/// Takes the bytes, or the body that comes: the stream is locked and used from now on.
 pub fn take(s: &mut Step<'_, '_>, stream: Value) -> Option<Value> {
-    let bytes = whole(s.mem, stream)?;
+    let row = unread(s.mem, stream)?;
+    let cells = s.mem.get(Row::at(row)).cells;
+    let bytes = cells.get(s.mem, BYTES).expect("each of its cells");
+    if let Some(coming) = coming::of(s.mem, bytes) {
+        coming::is_streamed_no_more(s.mem, coming, row);
+    }
     let r = of(s.mem, stream);
     readable::at_once(s, |cx| {
         cx.acquire(r, false);
@@ -137,7 +168,81 @@ fn read(s: &mut Step<'_, '_>, stream: Value, ctx: [Value; 4], gives: Value) -> N
     readable::goes_on(s, vec![task(Do::BodyRead, [ctx])], gives)
 }
 
+/// The controller of the stream that has this `Row`.
+pub fn source_of(mem: &Mem, row: Value) -> Value {
+    let source = mem.get(Row::at(row)).cells.get(mem, SOURCE);
+    source.expect("each of its cells")
+}
+
+/// Whether the stream of this `Row` waited for more to come, which it does no longer, or stands at the end.
+pub fn is_woken(mem: &mut Mem, row: Value, end: Option<u32>) -> bool {
+    let cells = mem.get(Row::at(row)).cells;
+    let waited = cells.get(mem, WAITS) == Some(Value::TRUE);
+    cells.set(mem, WAITS, Value::FALSE);
+    let at = cells.get(mem, AT).and_then(Value::as_int);
+    waited || end.is_some_and(|end| at == Some(end as i32))
+}
+
 impl Cx<'_, '_, '_> {
+    /// The pull algorithm of a body that comes: Fetch §4.7 HTTP-network fetch, "pullAlgorithm". It gives what is there, and else goes on by
+    /// itself once there is more.
+    pub fn comes(&mut self, row: Value) {
+        let store: &Store = self.s.interpreter.store;
+        let cells = self.s.mem.get(Row::at(row)).cells;
+        let cell = |mem: &Mem, i| cells.get(mem, i).expect("each of its cells");
+        let (body, source) = (cell(self.s.mem, BYTES), cell(self.s.mem, SOURCE));
+        let Some(r) = coming::of(self.s.mem, body) else {
+            return;
+        };
+        let at = cell(self.s.mem, AT).as_int().expect("a place") as u32;
+        match coming::part(store, self.s.mem, r, at) {
+            Part::Later => cells.set(self.s.mem, WAITS, Value::TRUE),
+            Part::Is(bytes) => {
+                let count = text::len(store, self.s.mem, bytes);
+                self.s.work.charge(count.into());
+                let array = crate::encoding::array_of_text(self.s.interpreter, self.s.mem, bytes);
+                let at = at + count;
+                cells.set(self.s.mem, AT, Value::int(at as i32));
+                coming::takes(self.s.interpreter, self.s.mem, r, at);
+                self.then(Do::EnqueueBytes, [source, Value::object(array)]);
+                if coming::is_end(self.s.mem, r, at) {
+                    self.is_at_end(row, source);
+                }
+            }
+            Part::End => self.is_at_end(row, source),
+            Part::Failed => {
+                let error = self.type_error("network error");
+                self.lets_go(row);
+                self.then(Do::ErrorSource, [source, error]);
+            }
+            Part::Aborted(reason) => self.then(Do::ErrorSource, [source, reason]),
+        }
+    }
+
+    fn is_at_end(&mut self, row: Value, source: Value) {
+        self.lets_go(row);
+        self.then(Do::CloseBytes, [source]);
+        self.then(Do::BodyClosed, [source]);
+    }
+
+    /// The stream of this `Row` reads its body no more, which it gives where that was the last of its readers.
+    fn lets_go(&mut self, row: Value) -> Option<Ref<coming::Coming>> {
+        let cells = self.s.mem.get(Row::at(row)).cells;
+        let body = cells.get(self.s.mem, BYTES).expect("each of its cells");
+        let r = coming::of(self.s.mem, body)?;
+        cells.set(self.s.mem, BYTES, Value::HOLE);
+        coming::is_streamed_no_more(self.s.mem, r, row);
+        coming::lets_go(self.s.mem, r).then_some(r)
+    }
+
+    /// The cancel algorithm of a body that comes. With its last reader the request is given up.
+    pub fn is_let_go(&mut self, row: Value) {
+        if let Some(r) = self.lets_go(row) {
+            let request = coming::request(self.s.mem, r);
+            request::cancel(self.s.interpreter, self.s.mem, request);
+        }
+    }
+
     /// The pull algorithm of `of_bytes`.
     pub fn body_pull(&mut self, row: Value) {
         let store: &Store = self.s.interpreter.store;
