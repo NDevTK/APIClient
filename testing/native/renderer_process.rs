@@ -12,8 +12,8 @@ use apiclient_messages::records::{Content, Finding, Long, Record, Runs, Sighting
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Size, Target, Window};
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, Filter, List, Mode, On, Paths, Reader,
-    Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
+    Bytes, Cache, Client, Credentials, Destination, Document, Filter, List, Mode, On, Paths,
+    Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -850,8 +850,10 @@ fn stand_in(mode: &str) -> ! {
     };
     let asks = |forced, request, headers, bytes| {
         frame(&ToHost::Ask {
-            sheet: None,
+            by: None,
+            policy: Policy::Unstated,
             document: Document(1),
+            client: Client::Itself,
             request: Request(request),
             at: 0,
             way: Way {

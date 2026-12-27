@@ -81,6 +81,8 @@ pub struct Composition<'a> {
     pub destination: Destination,
     /// Its initiator is "prefetch" (Fetch §2.2.5 Requests).
     pub is_prefetch: bool,
+    /// Of a worker other than the script that it begins with: Chrome 159.0.8154.112 has no client hints on it.
+    pub is_workers: bool,
     /// A navigation request (Fetch §2.2.5 Requests: its destination is document, embed, frame, iframe or
     /// object).
     pub navigation: bool,
@@ -153,7 +155,8 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     let origin_after_metadata =
         !c.navigation && (c.destination == Destination::None) && c.redirected;
     // User-Agent Client Hints are sent over a secure transport only.
-    let hints = url_potentially_trustworthy(c.url);
+    let is_workers = c.is_workers || c.destination == Destination::Worker;
+    let hints = url_potentially_trustworthy(c.url) && !is_workers;
     let (accept, (priority, priority_incremental)) = if c.is_prefetch {
         (accept_of_prefetch(c.origin.is_some()), PREFETCH_PRIORITY)
     } else {
@@ -194,8 +197,8 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         if !page_has("accept") {
             put("Accept", accept.as_bytes());
         }
-    } else if c.destination == Destination::Worker {
-        // A dedicated worker's script carries no client hints, and its user agent follows its Referer.
+    } else if c.destination == Destination::Worker && c.origin.is_none() {
+        // The script that a dedicated worker begins with, whose mode is "same-origin": its user agent follows its Referer.
         page(&mut put);
         if !page_has("accept") {
             put("Accept", accept.as_bytes());
@@ -206,13 +209,16 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         }
         mode(&mut put);
         let fetch = (c.destination == Destination::None) && !c.is_prefetch;
-        if let (Some(o), false) = (c.origin, fetch) {
+        if let (Some(o), false) = (c.origin, fetch || is_workers) {
             put("Origin", o.as_bytes());
         }
         if hints {
             put("sec-ch-ua-platform", id.sec_ch_ua_platform.as_bytes());
         }
         put("User-Agent", id.user_agent.as_bytes());
+        if let (Some(o), true, false) = (c.origin, is_workers, fetch) {
+            put("Origin", o.as_bytes());
+        }
         if c.last_event_id.is_some() {
             put("Accept", b"text/event-stream");
         }
@@ -400,6 +406,7 @@ mod tests {
             url: "https://wire.test:48491/",
             destination: Destination::Document,
             is_prefetch: false,
+            is_workers: false,
             navigation: true,
             page_headers: &[],
             body_length: None,
@@ -430,6 +437,7 @@ mod tests {
             url: "https://wire.test:48491/a.js",
             destination: Destination::Script,
             is_prefetch: false,
+            is_workers: false,
             navigation: false,
             page_headers: &[],
             body_length: None,
@@ -456,6 +464,7 @@ mod tests {
             url: "https://wire.test:48491/v.webm",
             destination: Destination::Video,
             is_prefetch: false,
+            is_workers: false,
             navigation: false,
             page_headers: &[],
             body_length: None,
@@ -499,6 +508,7 @@ mod tests {
             url: "http://127.0.0.1:8796/probe.html",
             destination: Destination::Document,
             is_prefetch: false,
+            is_workers: false,
             navigation: true,
             page_headers: &[],
             body_length: None,
@@ -523,6 +533,7 @@ mod tests {
             url: "http://127.0.0.1:8796/probe.html",
             destination: Destination::Document,
             is_prefetch: false,
+            is_workers: false,
             navigation: true,
             page_headers: &[],
             body_length: None,
@@ -557,6 +568,7 @@ mod tests {
                 url: "https://wire.test:48491/a.js",
                 destination: Destination::None,
                 is_prefetch: true,
+                is_workers: false,
                 navigation: false,
                 page_headers: &[],
                 body_length: None,
@@ -618,6 +630,7 @@ mod tests {
                 url: "https://other.test:48460/x",
                 destination,
                 is_prefetch: false,
+                is_workers: false,
                 navigation: false,
                 page_headers: page,
                 body_length: body,
@@ -777,6 +790,7 @@ mod tests {
                 url: "http://localhost:8000/a",
                 destination: Destination::None,
                 is_prefetch: false,
+                is_workers: false,
                 navigation: false,
                 page_headers: &page.collect::<Vec<_>>(),
                 body_length,

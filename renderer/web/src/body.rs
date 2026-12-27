@@ -548,13 +548,12 @@ impl Whose {
 
     fn is_used(self, mem: &Mem) -> bool {
         let used = match self {
-            Whose::Request(r) => mem.get(r).is_used,
-            Whose::Response(r) => mem.get(r).is_used,
+            Whose::Request(r) => mem.get(r).is_used != 0,
+            Whose::Response(r) => mem.get(r).is_used != 0,
         };
-        used != 0
-            || self
-                .stream(mem)
-                .is_some_and(|of| stream::is_disturbed(mem, of))
+        used || self
+            .stream(mem)
+            .is_some_and(|of| stream::is_disturbed(mem, of))
     }
 
     /// Whether nobody else can have its body: it is used, or a stream that is locked.

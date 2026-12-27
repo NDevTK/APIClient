@@ -5,7 +5,8 @@ use crate::field::choice;
 use crate::fonts::{File, Font, Question};
 use crate::picture::{Frame, Wanted};
 use crate::requests::{
-    Cache, Credentials, Destination, End, Filter, FrameOf, Mode, Redirect, Request, Way,
+    Cache, Client, Credentials, Destination, End, Filter, FrameOf, Mode, Policy, Redirect, Request,
+    Way,
 };
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
@@ -183,6 +184,7 @@ choice! {
         /// many bytes in `AskBytes` follow, and nothing else before them.
         Ask {
             document: Document,
+            client: Client,
             request: Request,
             way: Way,
             /// When the path asked, in milliseconds since the page began, by the page's own clock, which may be ahead of the
@@ -195,8 +197,10 @@ choice! {
             cache: Cache,
             redirect: Redirect,
             destination: Destination,
-            /// The document's earlier request that brought the style sheet which names this one. The zone has its address.
-            sheet: Option<Request>,
+            /// The renderer's earlier request that brought the style sheet or the module script which names this one, whose address the zone has.
+            by: Option<Request>,
+            /// What the page states for this request.
+            policy: Policy,
             /// Fetch §2.2.5 "initiator" is "prefetch".
             is_prefetch: bool,
             /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer.
