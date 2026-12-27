@@ -8,7 +8,9 @@ use crate::away::{Placed, Placing, Waits};
 use crate::fields::Field;
 use crate::floats::{Beside, BesideId, Floats};
 use crate::form;
-use crate::fragment::{Away, Fragment, FragmentId, Line, Loose, Parts, Piece, Point, Shows, Strut};
+use crate::fragment::{
+    Away, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Strut,
+};
 use crate::grid::{self, Drawn};
 use crate::lines::{Boxed, Breaker, Breaking, Faces, Measured, aligned, intrinsic, line_height};
 use crate::lists;
@@ -18,10 +20,12 @@ use crate::style::{
     BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Part, Position, RIGHT, Side, Sides,
     Size, TOP, TextStyle,
 };
-use crate::tree::{BoxNode, Content, Inline, Item, Natural};
+use crate::tree::{BoxNode, Content, Inline, InnerSize, Item, Natural};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
+use renderer_dom::Node;
+use renderer_heap::Ref;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::task::Poll;
@@ -99,6 +103,16 @@ pub struct Layouter {
     /// What spaces name.
     beside: Vec<Arc<Beside>>,
     beside_numbers: HashMap<Arc<Beside>, BesideId, Seeded>,
+    /// What was made of the containers for each of their sizes.
+    grown: HashMap<(BoxId, InnerSize), BoxId, Seeded>,
+}
+
+/// A container that is to be made for the size that it has, before anything around it goes on.
+#[derive(Clone, Copy, Debug)]
+pub struct Asked {
+    pub of: Ref<Node>,
+    pub id: BoxId,
+    pub size: InnerSize,
 }
 
 /// One document's way through a `Layouter`, which others may use while it rests.
@@ -115,6 +129,7 @@ pub struct Run {
     reach: Point,
     window: Window,
     root: BoxId,
+    asked: Option<Asked>,
     /// The document goes over the window's right or its lower edge. A scroll bar that came for it stays.
     is_over: [bool; 2],
 }
@@ -148,13 +163,7 @@ pub(crate) enum Frame {
 
 impl Frame {
     pub(crate) fn layout(id: BoxId, space: Space) -> Frame {
-        Frame::Layout(Box::new(Layout {
-            id,
-            space,
-            is_over: [false; 2],
-            state: None,
-            fragment: None,
-        }))
+        Frame::Layout(Box::new(Layout::new(id, space)))
     }
 
     fn measure(id: BoxId) -> Frame {
@@ -176,6 +185,21 @@ pub(crate) struct Layout {
     state: Option<State>,
     /// It is finished but for the boxes that it holds, which are placed.
     fragment: Option<Fragment>,
+    /// As in the fragment of it.
+    grown: Option<Grown>,
+}
+
+impl Layout {
+    fn new(id: BoxId, space: Space) -> Layout {
+        Layout {
+            id,
+            space,
+            is_over: [false; 2],
+            state: None,
+            fragment: None,
+            grown: None,
+        }
+    }
 }
 
 /// A box whose width is known.
@@ -319,6 +343,7 @@ fn is_context(style: &BoxStyle) -> bool {
         || style.is_floating()
         || style.is_out_of_flow()
         || style.is_alone
+        || style.container[0]
         || style.outer == crate::style::Outer::Inline
 }
 
@@ -377,8 +402,14 @@ impl Run {
             reach: [LayoutUnit::ZERO; 2],
             window,
             root,
+            asked: None,
             is_over: [false; 2],
         }
+    }
+
+    /// What it waits for where a step is not ready: see `Layouter::grow`.
+    pub fn asked(&mut self) -> Option<Asked> {
+        self.asked.take()
     }
 
     /// The width of the window's scroll bar at its right, and the height of that below.
@@ -473,11 +504,15 @@ impl Layouter {
                 run.stack.push(frame);
                 return Poll::Pending;
             }
+            debug_assert!(run.asked.is_none(), "what it asked for is made first");
             work.charge(1);
             match frame {
                 Frame::Layout(layout) => self.layout(run, contents, layout, faces),
                 Frame::Measure(measure) => self.measure(run, contents, measure, faces),
                 Frame::Place(placing) => self.place(run, contents, placing),
+            }
+            if run.asked.is_some() {
+                return Poll::Pending;
             }
         }
     }
@@ -549,6 +584,15 @@ impl Layouter {
             taken: at.taken,
             ..state.inner
         }
+    }
+
+    /// What a container is for its size.
+    pub fn grow(&mut self, asked: Asked, made: BoxId) {
+        let old = self.grown.insert((asked.id, asked.size), made);
+        debug_assert!(
+            old.is_none_or(|old| old == made),
+            "what is in a container follows from its key and its size"
+        );
     }
 
     pub(crate) fn lay(&mut self, run: &mut Run, id: BoxId, space: Space) {
@@ -630,6 +674,33 @@ impl Layouter {
                 }
             }
             Content::Part(_) => unreachable!("the table makes the fragments of its parts"),
+            Content::Later(later) => {
+                let (id, space) = (layout.id, layout.space);
+                if state.at > 0 {
+                    let done = run.done.take().expect("it was laid out as it is made");
+                    self.put((id, space), done);
+                    run.done = Some(done);
+                    return;
+                }
+                let size = state.size();
+                let made = self.grown.get(&(id, size)).copied();
+                state.at = usize::from(made.is_some());
+                run.stack.push(Frame::Layout(layout));
+                let Some(made) = made else {
+                    let of = later.of;
+                    run.asked = Some(Asked { of, id, size });
+                    return;
+                };
+                run.done = self.known(made, space);
+                if run.done.is_none() {
+                    let layout = Layout {
+                        grown: Some(Grown { id: made, size }),
+                        ..Layout::new(made, space)
+                    };
+                    run.stack.push(Frame::Layout(Box::new(layout)));
+                }
+                return;
+            }
             Content::Flex(kids) | Content::Grid(kids) => {
                 let (space, is_rtl) = (layout.space, node.text.is_rtl);
                 let found = match node.style.grid {
@@ -911,13 +982,19 @@ impl Layouter {
         if style.skips {
             fragment.inside = [LayoutUnit::ZERO; 2];
         }
+        fragment.grown = layout.grown;
         let id = self.keep(fragment);
-        let space = Space {
-            height: layout.space.height.filter(|_| self.get(id).asks_height),
-            ..layout.space
-        };
-        self.numbers.insert((layout.id, space), id);
+        self.put((layout.id, layout.space), id);
         run.done = Some(id);
+    }
+
+    /// The box has this fragment in the space from now on.
+    fn put(&mut self, (of, space): (BoxId, Space), id: FragmentId) {
+        let space = Space {
+            height: space.height.filter(|_| self.get(id).asks_height),
+            ..space
+        };
+        self.numbers.insert((of, space), id);
     }
 
     pub(crate) fn keep(&mut self, fragment: Fragment) -> FragmentId {
@@ -1106,6 +1183,7 @@ impl Layouter {
                 }
             },
             Content::Part(_) => unreachable!("the table measures its parts"),
+            Content::Later(_) => unreachable!("a container is as wide as if it were empty"),
             Content::Flex(kids) | Content::Grid(kids) => {
                 let found = match node.style.grid {
                     Some(_) => self.grid_widths(contents, measure.id, kids),
@@ -1386,6 +1464,7 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         slots: None,
         seen: Vec::new(),
         is_replaced: true,
+        grown: None,
         floats: Vec::new(),
     }
 }
@@ -1823,6 +1902,17 @@ impl State {
     }
 
     /// How high the border box is that so high a content with its edges would make.
+    /// That of the content box of a container, along the axes that it is one for. As in Chrome 159 one whose height is `auto` has none for
+    /// what is in it, whatever `min-height` or `contain-intrinsic-height` make of it.
+    fn size(&self) -> InnerSize {
+        let [across, down] = self.style.container;
+        let height = self.inner.height.filter(|_| !self.passes);
+        [
+            across.then_some(self.inner.width),
+            down.then(|| height.unwrap_or(LayoutUnit::ZERO)),
+        ]
+    }
+
     pub(crate) fn outer_height(&self, space: Space, content: LayoutUnit) -> LayoutUnit {
         let style: &BoxStyle = &self.style;
         let said = height_of(style, space, &self.edges);
@@ -1871,7 +1961,8 @@ impl State {
         }
         if is_context {
             // CSS 2 §10.6.7 "Auto" heights for block formatting context roots.
-            end = self.floats.end().map_or(end, |floats| floats.max(end));
+            let floats = self.floats.end().filter(|_| style.contained[1].is_none());
+            end = floats.map_or(end, |floats| floats.max(end));
         }
         let content = end + self.edges[BOTTOM] + self.bars[1];
         let height = self
@@ -1930,6 +2021,7 @@ impl State {
             loose: Vec::new(),
             away: Vec::new(),
             drawn: self.drawn.take(),
+            grown: None,
             frame: self.frame,
             slots: self.slots.take(),
             seen: Vec::new(),

@@ -4,12 +4,13 @@
 //! A change says which node it was of and not what it changed, so what an element says of itself is held against its chain, and its
 //! children against those that it had when its style was made. An element that left the tree is forgotten with all that was in it.
 
+use crate::containers;
 use crate::invalidation::{Reach, Subjects, Ways};
 use crate::matching::Matching;
 use crate::memo::Own;
 use crate::motion;
 use crate::pseudo::State;
-use crate::resolver::{Entry, Made, Maker, Resolver, Subject, split};
+use crate::resolver::{Entry, Made, Maker, Resolver, Subject, may_ask, split};
 use crate::rules::{Key, Rules};
 use crate::scopes::{self, Scopes, Sets};
 use crate::selector_parser::lowered;
@@ -19,6 +20,7 @@ use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use renderer_dom::{Attributes, Kind, Node, QName, Tree, node, shadow};
 use renderer_heap::{Derived, Heap, Mem, Ref};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::task::Poll;
@@ -81,6 +83,8 @@ pub(crate) struct Round {
     /// Those that left their place, each with what was in it.
     gone: Vec<Ref<Node>>,
     walks: Vec<Walk>,
+    /// Containers that have another size, and elements in them: see `Resolver::look_in`.
+    pub(crate) resized: Vec<Ref<Node>>,
     /// Whose style is to be made again, and whether their rules are to be found again.
     marks: HashMap<Ref<Node>, bool, Seeded>,
     /// The same by how deep they stand, since a style is made of that around.
@@ -177,6 +181,16 @@ impl Walk {
     }
 }
 
+/// Whether an animation or a transition may begin or end where an element had the one style and has the other.
+fn may_move(was: Option<&Style>, now: &Style) -> bool {
+    was.map_or_else(
+        || motion::animates(now),
+        |was| {
+            motion::moves(now) || motion::moves(was) || motion::is_none(was) != motion::is_none(now)
+        },
+    )
+}
+
 /// The elements in a node, for `Entry::children`.
 pub(crate) fn children(mem: &Mem, r: Ref<Node>) -> Arc<[Ref<Node>]> {
     let is_element = |r: &Ref<Node>| mem.get(*r).is_a(Kind::Element);
@@ -206,7 +220,7 @@ impl Round {
         Some((r, matches))
     }
 
-    fn tell(&mut self, r: Ref<Node>) {
+    pub(crate) fn tell(&mut self, r: Ref<Node>) {
         if self.told.len() >= TOLD {
             self.is_all_told = true;
             self.told.clear();
@@ -218,15 +232,7 @@ impl Round {
 
     /// css-transitions-1 §3 "style change event": the rules give the element another style than what `was`.
     pub(crate) fn moved(&mut self, r: Ref<Node>, was: Option<Arc<Style>>, plain: &Style) {
-        let may_move = match &was {
-            Some(was) => {
-                motion::moves(plain)
-                    || motion::moves(was)
-                    || motion::is_none(was) != motion::is_none(plain)
-            }
-            None => motion::animates(plain),
-        };
-        if may_move || self.keeps_all {
+        if self.keeps_all || may_move(was.as_deref(), plain) {
             self.moved.entry(r).or_insert(was);
         }
     }
@@ -246,6 +252,7 @@ impl Round {
         self.nodes.is_empty()
             && self.gone.is_empty()
             && self.walks.is_empty()
+            && self.resized.is_empty()
             && self.order.is_empty()
             && self.now.is_none()
     }
@@ -311,6 +318,7 @@ impl Resolver {
         let moved = std::mem::take(&mut self.round.moved).into_iter();
         let one = |(element, before): (Ref<Node>, Option<Arc<Style>>)| {
             let entry = self.entries.get(element).filter(|_| mem.stands(element))?;
+            may_move(before.as_deref(), &entry.plain).then_some(())?;
             Some(Moved {
                 element,
                 before,
@@ -402,6 +410,11 @@ impl Resolver {
             } else if let Some(r) = self.round.gone.pop() {
                 self.forget(rules, of.mem, r);
                 work.charge(1);
+            } else if let Some(r) = self.round.resized.pop() {
+                if of.mem.stands(r) {
+                    self.look_in(of, r, work);
+                }
+                work.charge(1);
             } else if let Some(mut walk) = self.round.walks.pop() {
                 let mut here = walk.at.map(|(at, _)| at).into_iter().chain(walk.behind);
                 if !here.all(|r| of.mem.stands(r)) {
@@ -428,7 +441,7 @@ impl Resolver {
         Poll::Ready(())
     }
 
-    fn mark(&mut self, r: Ref<Node>, matches: bool) {
+    pub(crate) fn mark(&mut self, r: Ref<Node>, matches: bool) {
         if let Some(entry) = self.entries.get(r) {
             self.round.mark(r, entry.depth, matches);
         }
@@ -450,6 +463,7 @@ impl Resolver {
                 .gone
                 .extend(within.iter().flat_map(|all| all.iter()));
             self.entries.remove(r);
+            self.sizes.remove(r);
         }
     }
 
@@ -856,13 +870,18 @@ impl Resolver {
             (old.rules.clone(), old.pseudo.clone())
         };
         work.charge(8);
+        let asked = Cell::new(pseudo.as_ref().is_some_and(|all| may_ask(rules, all)));
         let subject = Subject {
             rules,
             of,
             element: r,
             around: parent.as_ref(),
             root: root.as_ref(),
-            found: &own,
+            found: &self.holding(maker, rules, of, (r, false), &own, &asked),
+            containers: &|| {
+                asked.set(true);
+                self.sizes(of, r, false)
+            },
         };
         let Made {
             mut style,
@@ -896,6 +915,9 @@ impl Resolver {
         if !is_same || pseudo != old.pseudo {
             self.round.tell(r);
         }
+        if !is_same && !containers::is_alike(&style, &old.style) {
+            self.round.resized.push(r);
+        }
         if pseudo != old.pseudo {
             // What it says of others is of those that a slot shows, and of the parts in its shadow tree.
             if shadow::is_slot(of.mem.get(r)) {
@@ -913,6 +935,7 @@ impl Resolver {
             pseudo,
             rules: own,
             placed,
+            asks: asked.get(),
             ..old
         };
         Poll::Ready(())

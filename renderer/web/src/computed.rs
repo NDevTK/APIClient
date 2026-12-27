@@ -98,6 +98,10 @@ pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
         s.work.rest();
         return Err(Next::More);
     }
+    let goes_by_size = styled.goes_by_size(&answers, element);
+    if !styled.boxes.is_done() && goes_by_size {
+        boxes::styles_ready(s)?;
+    }
     Ok(css::settled(s.interpreter, s.mem))
 }
 
@@ -165,7 +169,7 @@ fn with<R>(
     if !is_shown || pseudo == Some(None) {
         return None;
     }
-    let styled = css::settled(interpreter, mem);
+    let styled = css::settled_for(interpreter, mem, element);
     let answers = Answers::new(interpreter.store, mem);
     let mut asked = Asked {
         styled: &styled,
