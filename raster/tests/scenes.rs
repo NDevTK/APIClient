@@ -14,7 +14,7 @@ fn whole(text: &str) -> (Area, Vec<Pixel>) {
     let (area, list) = scene::read(text);
     let mut tile = Tile::new(area);
     Picture::new(&list, area).draw(&mut tile);
-    (area, tile.pixels)
+    (area, tile.take())
 }
 
 /// The colour as `getImageData` gives it, without its alpha.
@@ -229,7 +229,7 @@ fn a_long_picture_is_drawn_as_a_short_one() {
             ..area
         });
         Picture::new(&list, area).draw(&mut tile);
-        tile.pixels
+        tile.take()
     };
     let below = 3 << 14;
     assert_eq!(
