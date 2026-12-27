@@ -99,6 +99,8 @@ pub struct Found {
 pub struct Scrolled {
     pub of: Unit,
     pub transform: u32,
+    /// The clip that it is in.
+    pub clip: u32,
 }
 
 /// A box that sticks, and the transform that moves it and all that is in it from where it would stand: Blink's "sticky translation".
@@ -378,7 +380,8 @@ impl Walk {
         let (by, transform) = match style.scrolls() {
             true => {
                 let by = laid.gone(unit.shown(laid).of, style, fragment);
-                (by, found.scroll(laid, unit, by))
+                let clip = clip.expect("what is scrolled is cut off");
+                (by, found.scroll(laid, unit, by, clip))
             }
             false => (Point::default(), unit.space.transform),
         };
@@ -773,7 +776,7 @@ impl Found {
     }
 
     /// The transform that what is in a box is in which was scrolled so far, or that around it where nothing in it can be scrolled.
-    fn scroll(&mut self, laid: Laid<'_>, unit: Unit, by: Point) -> Option<u32> {
+    fn scroll(&mut self, laid: Laid<'_>, unit: Unit, by: Point, clip: u32) -> Option<u32> {
         let parent = unit.space.transform;
         let (style, fragment) = (unit.style(laid), unit.fragment(laid));
         let [start, size] = fragment.port(style);
@@ -786,6 +789,7 @@ impl Found {
         self.scrolled.push(Scrolled {
             of: unit,
             transform,
+            clip,
         });
         Some(transform)
     }

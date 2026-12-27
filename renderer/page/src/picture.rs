@@ -20,6 +20,7 @@ use renderer_layout::lines::There;
 use renderer_layout::place::Laid;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
+pub use renderer_paint::Area as ScrollArea;
 use renderer_paint::{
     Caret, Changing, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, bar_colors,
 };
@@ -45,9 +46,14 @@ pub struct Picture {
     /// The same for a window that is a frame in another.
     seen: Seen,
     /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
-    /// window: rectangles in the spaces of transforms.
+    /// window beside what `areas` says: rectangles in the spaces of transforms.
     pub wheels: u32,
     pub holds: Vec<(Rect, Space)>,
+    /// Those of the painted boxes that a wheel scrolls.
+    pub areas: Vec<ScrollArea>,
+    /// What changes without another painting: of each animation its transform and its group, and the transforms of what sticks.
+    pub moving: Vec<[Space; 2]>,
+    pub stuck: Vec<u32>,
     /// Of each hole the scheme that what it shows has around it.
     schemes: Vec<u16>,
 }
@@ -217,13 +223,17 @@ impl One {
             let painter = self.painter.get_or_insert_with(|| Painter::new(page));
             painter.step(page, &mut faces.table(), work).map(|painted| {
                 let holds = match frames.heeds_wheels {
-                    0 => holding(&view, &painted),
+                    0 => Vec::new(),
                     _ => vec![(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32), None)],
                 };
                 let around = |hole: &Hole| scheme::within(&view.style(hole.of), styled.schemes);
                 let schemes = painted.holes.iter().map(around).collect();
                 ends = window.ends();
+                let areas = painted.areas.iter().filter(|area| is_open(&view, area.of));
                 self.shows = Some(Picture {
+                    areas: areas.cloned().collect(),
+                    moving: Vec::new(),
+                    stuck: painted.scrolls.stuck(),
                     schemes,
                     wheels: frames.wheels,
                     holds,
@@ -243,6 +253,10 @@ impl One {
             let next = moving::next(interpreter, mem, &styled, &mut faces.clone());
             let (next, seen) = next.unzip();
             self.next = next;
+            let all = seen.as_deref().unwrap_or_default();
+            let own = shows.painted.moving.iter();
+            let own = own.filter(|of| moving::has(mem, all, of.of));
+            shows.moving = own.map(Moving::nodes).collect();
             self.motion = Some(Motion {
                 styled,
                 seen: seen.unwrap_or_default(),
@@ -263,19 +277,15 @@ fn whole(of: LayoutUnit) -> u32 {
     of.round().pixels().max(0.0) as u32
 }
 
-/// The parts of the page whose boxes a wheel scrolls.
-fn holding(view: &View<'_>, painted: &Painted) -> Vec<(Rect, Space)> {
-    let scrolls = |r| {
-        let style = view.style(r);
-        let is_open = ["overflow-x", "overflow-y"].map(|axis| {
-            let axis = word(&style, axis);
-            matches!(axis, "auto" | "scroll")
-        });
-        let goes = view.scroller(r).map(|port| port.goes());
-        goes.is_some_and(|goes| (0..2).any(|axis| is_open[axis] && goes[axis]))
-    };
-    let cuts = painted.cuts.iter().filter(|(r, ..)| scrolls(*r));
-    cuts.map(|(_, area, space)| (*area, *space)).collect()
+/// Whether a wheel scrolls a box.
+fn is_open(view: &View<'_>, r: Ref<Node>) -> bool {
+    let style = view.style(r);
+    let is_open = ["overflow-x", "overflow-y"].map(|axis| {
+        let axis = word(&style, axis);
+        matches!(axis, "auto" | "scroll")
+    });
+    let goes = view.scroller(r).map(|port| port.goes());
+    goes.is_some_and(|goes| (0..2).any(|axis| is_open[axis] && goes[axis]))
 }
 
 /// One that another takes the place of has another count, so that a sum alone would not tell.
@@ -484,7 +494,7 @@ impl Painting {
             let shows = shows.map(|mut of| {
                 let filled = filled.into_iter().map(|(hole, inner)| {
                     let is_larger = (0..2).any(|axis| inner.size[axis] > hole.size()[axis]);
-                    if is_larger || !inner.holds.is_empty() {
+                    if is_larger || !inner.holds.is_empty() || !inner.areas.is_empty() {
                         of.holds.push((hole.area, hole.space()));
                     }
                     (hole, inner.painted, inner.seen)

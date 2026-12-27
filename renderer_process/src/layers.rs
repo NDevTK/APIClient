@@ -1,56 +1,356 @@
-//! What of a picture goes by in the window together, and what stands still in it: css-position-3 §2.1 Containing Blocks of Positioned Boxes,
-//! "fixed". The person's window moves each layer by itself, so a page that is scrolled needs no other picture for that.
+//! What of a picture moves in the window together, from its own tiles, which the window puts together (docs/renderer-design.md §15
+//! "Layers"). Three things have a layer of their own: what stands still in the window as the page goes by (css-position-3 §2.1, "fixed"),
+//! what is in a box that scrolls, and an element whose transform or opacity an animation changes. So the first two need no other picture as
+//! the person scrolls, and the third is drawn without what is below it.
 //!
-//! What takes more layers than a frame may have, or more filtering than the window does for one, is drawn into one picture with all that is
-//! below it. That stands still, and is drawn again as the page is scrolled.
+//! What is painted behind something of another layer goes with what is of its own layer already, unless the two may lie over each other, as
+//! in Blink's PaintArtifactCompositor.
 //!
-//! Residual. Not covered: a group with an opacity that has some of both, all of which goes with what is first in it, a box that sticks, and
-//! an area inside of the page that scrolls. The next diff builds: a layer for each scroll area with the map that moves it. Absence shows
-//! as: a header that jumps back as a page is scrolled whose scripts keep it from drawing.
+//! What takes more layers than a frame may have, or more filtering than the window does for one, is drawn with fewer: without those for
+//! scrolls and animations, and then as one picture with all that is below it, which stands still and is drawn again as the page is
+//! scrolled.
+//!
+//! Residual. Not covered: a group with an opacity that has some of two layers, all of which goes with what is first in it; a box that
+//! sticks, which the window does not move; and a box that scrolls in a transform, in such a group, or in a round box that cuts it off. The
+//! next diff builds: the constraint of a box that sticks as a ground of its own. Absence shows as: a header that jumps back as a page is
+//! scrolled whose scripts keep it from drawing.
 
-use apiclient_messages::picture::{FILTERED, LAYERS, STEPS};
+use apiclient_messages::picture::{FILTERED, Ground, LAYERS, SCROLLERS, STEPS};
 use raster::filter::Filter;
-use raster::list::{Item, List};
+use raster::list::{Item, List, Node, Shape};
+use raster::matrix::Matrix;
+use raster::path::Rect;
+use renderer_solver::ScrollArea;
 use std::ops::Range;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Layer {
-    pub is_still: bool,
+    pub on: Ground,
     /// Those of the picture's items that it has.
     pub items: Range<usize>,
     /// The group whose backdrop is all that they are, where there is something below it that moves by itself.
     pub backdrop: Option<u32>,
+    /// The group whose opacity is the layer's, which the list has at 1.
+    pub fades: Option<u32>,
+}
+
+/// A box that scrolls with layers of its own.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Scroller {
+    /// Its place among the areas, and the transform of what is in it.
+    pub area: usize,
+    pub transform: u32,
+    pub on: Ground,
+    /// Where it shows what is in it, on its ground, and what is left of that by what cuts it off, whose corners are so far round.
+    pub port: Rect,
+    pub cut: Rect,
+    pub corners: [f32; 4],
 }
 
 /// The layers of a picture, from below.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Layers {
     pub all: Vec<Layer>,
+    pub scrollers: Vec<Scroller>,
     /// The first has things of both kinds and stands still: it is the page as it is scrolled, and another where it is scrolled further.
     pub is_flat: bool,
 }
 
-/// `still`: the transform that all is in which does not go by. `cost`: what the backdrop of a group costs the window.
-pub fn layers(list: &List, still: Option<u32>, cost: impl Fn(u32) -> u64) -> Layers {
-    let mut stands: Vec<bool> = Vec::with_capacity(list.transforms.len());
-    for (number, of) in list.transforms.iter().enumerate() {
-        let around = of.parent.is_some_and(|parent| stands[parent as usize]);
-        stands.push(around || still == Some(number as u32));
+/// What a picture says of what moves in it. The numbers are those of transforms and groups.
+#[derive(Clone, Copy)]
+pub struct Moving<'a> {
+    /// The transform that all is in which does not go by.
+    pub still: Node,
+    pub areas: &'a [ScrollArea],
+    /// Of what is animated.
+    pub moving: &'a [[Node; 2]],
+    pub stuck: &'a [u32],
+}
+
+/// Where what is in a transform may be on the page while nothing is painted.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Extent {
+    /// Where it is now.
+    Own,
+    /// In the box that scrolls it.
+    In(Rect),
+    Anywhere,
+}
+
+/// What moves an item: its ground, and which of the animations.
+type Kind = (Ground, Option<usize>);
+
+/// What is drawn as one, with nothing of another layer between.
+struct Run {
+    items: Range<usize>,
+    kind: Kind,
+    /// The first group around it.
+    root: Node,
+    /// Where it may be on the page, or none for anywhere.
+    around: Option<Rect>,
+}
+
+struct Making {
+    layer: Layer,
+    kind: Kind,
+    runs: Vec<usize>,
+    /// Where something of it may be, or none for anywhere.
+    around: Option<Vec<Rect>>,
+}
+
+/// So many rectangles are looked at for a layer, before it is one around all of them.
+const LOOKS: usize = 64;
+
+impl Making {
+    fn has(&mut self, at: usize, run: &Run) {
+        self.runs.push(at);
+        self.around = match (self.around.take(), run.around) {
+            (Some(mut all), Some(new)) => {
+                all.push(new);
+                if all.len() > LOOKS {
+                    let one = all.drain(..).reduce(|one, more| one.with(more));
+                    all.extend(one);
+                }
+                Some(all)
+            }
+            _ => None,
+        };
     }
-    // The first group that is around each, and whether what is first in it stands still.
+
+    fn may_meet(&self, run: &Run) -> bool {
+        match (&self.around, run.around) {
+            (Some(all), Some(new)) => all.iter().any(|of| meets(*of, new)),
+            _ => true,
+        }
+    }
+}
+
+fn meets(a: Rect, b: Rect) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+/// The first group around each.
+fn roots(list: &List) -> Vec<usize> {
     let mut roots: Vec<usize> = Vec::with_capacity(list.groups.len());
     for (number, of) in list.groups.iter().enumerate() {
         roots.push(of.parent.map_or(number, |parent| roots[parent as usize]));
     }
-    let mut groups: Vec<Option<bool>> = vec![None; list.groups.len()];
-    let mut is_still = |item: &Item| {
-        let own = item.transform.is_some_and(|of| stands[of as usize]);
-        match item.group {
-            None => own,
-            Some(group) => *groups[roots[group as usize]].get_or_insert(own),
-        }
+    roots
+}
+
+fn root(roots: &[usize], item: &Item) -> Node {
+    Some(roots[item.group? as usize] as u32)
+}
+
+/// The transforms from one to the first that it is in.
+fn chain(list: &List, from: Node) -> impl Iterator<Item = u32> + '_ {
+    std::iter::successors(from, |at| list.transforms[*at as usize].parent)
+}
+
+/// The boxes that scroll whose layers the window can move and cut.
+fn scrollers(list: &List, of: Moving<'_>, roots: &[usize]) -> Vec<Scroller> {
+    // Whether all of a group that something in the box is in is in the box as well.
+    let is_in = |item: &Item, transform: u32| chain(list, item.transform).any(|at| at == transform);
+    let is_whole = |transform: u32| {
+        let own = list.items.iter().filter(|item| is_in(item, transform));
+        let mut groups: Vec<u32> = own.filter_map(|item| root(roots, item)).collect();
+        groups.sort_unstable();
+        groups.dedup();
+        let is_of =
+            |item: &Item| root(roots, item).is_some_and(|of| groups.binary_search(&of).is_ok());
+        groups.is_empty() || (list.items.iter()).all(|item| !is_of(item) || is_in(item, transform))
     };
-    let root = |item: &Item| Some(roots[item.group? as usize] as u32);
+    let mut all: Vec<Scroller> = Vec::new();
+    for (number, area) in of.areas.iter().enumerate() {
+        if all.len() == SCROLLERS {
+            break;
+        }
+        let parent = list.transforms[area.transform as usize].parent;
+        let around = all.iter().position(|of| Some(of.transform) == parent);
+        // The clip that is all of the ground, and where the ground begins in the space of what is on it.
+        let (on, whole, [x, y]) = match (around, parent) {
+            (Some(at), _) => {
+                let of = &of.areas[all[at].area];
+                let on = Ground::Scroller { at: at as u32 };
+                (on, Some(of.clip), origin(of))
+            }
+            (None, None) => (Ground::Page, None, [0.0; 2]),
+            (None, still) if still == of.still => (Ground::Window, None, [0.0; 2]),
+            _ => continue,
+        };
+        let Some(corners) = area.corners else {
+            continue;
+        };
+        // What cuts the box off on its ground, each of it a rectangle.
+        let (mut cut, mut is_cut) = (area.port, false);
+        let mut next = list.clips[area.clip as usize].parent;
+        while next != whole
+            && let Some(at) = next
+        {
+            let clip = &list.clips[at as usize];
+            let Shape::Rect(shape) = &clip.shape else {
+                break;
+            };
+            if clip.transform != parent {
+                break;
+            }
+            let less = cut.meet(*shape);
+            is_cut |= less != cut;
+            (cut, next) = (less, clip.parent);
+        }
+        let is_square = corners == [0.0; 4];
+        let moved = |of: Rect| Rect::new(of.left - x, of.top - y, of.right - x, of.bottom - y);
+        let port = moved(area.port);
+        // One that begins before its ground is seen in part, and few are.
+        let is_ahead = port.left < 0.0 || port.top < 0.0;
+        if next != whole || is_cut && !is_square || is_ahead || cut.is_empty() {
+            continue;
+        }
+        if !is_whole(area.transform) {
+            continue;
+        }
+        all.push(Scroller {
+            area: number,
+            transform: area.transform,
+            on,
+            port,
+            cut: moved(cut),
+            corners,
+        });
+    }
+    all
+}
+
+/// Where all that is in a box that scrolls begins, in the space of the box.
+pub fn origin(of: &ScrollArea) -> [f32; 2] {
+    [of.port.left + of.first[0], of.port.top + of.first[1]]
+}
+
+/// What moves what is in each transform, and where it may be.
+fn kinds(list: &List, of: Moving<'_>, scrollers: &[Scroller]) -> Vec<(Kind, Extent)> {
+    let mut all: Vec<(Kind, Extent)> = Vec::with_capacity(list.transforms.len());
+    for (number, own) in (0..).zip(&list.transforms) {
+        let ((on, moves), around) = match own.parent {
+            Some(parent) => all[parent as usize].clone(),
+            None => ((Ground::Page, None), Extent::Own),
+        };
+        let area = of.areas.iter().find(|area| area.transform == number);
+        let scroller = scrollers.iter().position(|of| of.transform == number);
+        let is_moving = of.moving.iter().position(|[own, _]| *own == Some(number));
+        let on = match scroller {
+            Some(at) => Ground::Scroller { at: at as u32 },
+            None if of.still == Some(number) => Ground::Window,
+            None => on,
+        };
+        let around = match around {
+            _ if on == Ground::Window || is_moving.is_some() || of.stuck.contains(&number) => {
+                Extent::Anywhere
+            }
+            Extent::Own => match area {
+                Some(area) => {
+                    let port = raster::path::Path::rect(area.port).mapped(&list.matrix(own.parent));
+                    port.bounds().map_or(Extent::Anywhere, Extent::In)
+                }
+                None => Extent::Own,
+            },
+            around => around,
+        };
+        all.push(((on, moves.or(is_moving)), around));
+    }
+    all
+}
+
+/// `bounds`: where an item is on the page now, or none for one that may be anywhere. `cost`: what the backdrop of a group costs the window.
+pub fn layers(
+    list: &mut List,
+    of: Moving<'_>,
+    bounds: &[Option<Rect>],
+    cost: impl Fn(&List, u32) -> u64,
+) -> Layers {
+    let roots = roots(list);
+    let nothing = Moving {
+        areas: &[],
+        moving: &[],
+        ..of
+    };
+    let all = scrollers(list, of, &roots);
+    let has_more = !all.is_empty() || !of.moving.is_empty();
+    let made = has_more.then(|| layered(list, of, all, (&roots, bounds), &cost));
+    let made = made.filter(|made| !made.0.is_flat);
+    let (made, order) =
+        made.unwrap_or_else(|| layered(list, nothing, Vec::new(), (&roots, bounds), &cost));
+    if let Some(order) = order {
+        let mut items: Vec<Option<Item>> = std::mem::take(&mut list.items)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let next = |at: usize| items[at].take().expect("each comes once");
+        list.items = order.into_iter().map(next).collect();
+    }
+    for scroller in &made.scrollers {
+        let area = &of.areas[scroller.area];
+        let [x, y] = origin(area);
+        let own = &mut list.transforms[scroller.transform as usize];
+        (own.parent, own.matrix) = (None, Matrix::shift(-x, -y));
+        // The window cuts it.
+        const FAR: f32 = 1e7;
+        let own = &mut list.clips[area.clip as usize];
+        (own.parent, own.transform) = (None, None);
+        own.shape = Shape::Rect(Rect::new(-FAR, -FAR, FAR, FAR));
+    }
+    for group in made.all.iter().filter_map(|layer| layer.fades) {
+        list.groups[group as usize].opacity = 1.0;
+    }
+    made
+}
+
+/// The layers, and the order of the items by which each has a row of them, where that is another.
+fn layered(
+    list: &List,
+    of: Moving<'_>,
+    scrollers: Vec<Scroller>,
+    (roots, bounds): (&[usize], &[Option<Rect>]),
+    cost: impl Fn(&List, u32) -> u64,
+) -> (Layers, Option<Vec<usize>>) {
+    let kinds = kinds(list, of, &scrollers);
+    let kind = |item: &Item| match item.transform {
+        Some(at) => kinds[at as usize].clone(),
+        None => ((Ground::Page, None), Extent::Own),
+    };
+    let mut runs: Vec<Run> = Vec::new();
+    for (number, item) in list.items.iter().enumerate() {
+        let (mut kind, extent) = kind(item);
+        let root = root(roots, item);
+        if let Some(root) = root {
+            let is_it = |[_, group]: &[Node; 2]| *group == Some(root);
+            kind.1 = kind.1.or(of.moving.iter().position(is_it));
+        }
+        // What is blurred reaches further than it is.
+        let mut groups = std::iter::successors(item.group, |at| list.groups[*at as usize].parent);
+        let is_wider = groups.any(|at| {
+            let own = &list.groups[at as usize];
+            own.filters.is_some() || own.backdrop.is_some()
+        });
+        let around = match extent {
+            _ if kind.1.is_some() || is_wider => None,
+            Extent::Own => bounds[number],
+            Extent::In(port) => Some(port),
+            Extent::Anywhere => None,
+        };
+        match runs.last_mut() {
+            // All of a group goes with what is first in it.
+            Some(last) if root.is_some() && last.root == root => {
+                last.items.end = number + 1;
+                last.around = last.around.zip(around).map(|(a, b)| a.with(b));
+            }
+            _ => runs.push(Run {
+                items: number..number + 1,
+                kind,
+                root,
+                around,
+            }),
+        }
+    }
     let has_backdrop = |group: &u32| list.groups[*group as usize].backdrop.is_some();
     let fits = |group: u32| {
         let own = list.groups[group as usize].backdrop.as_ref();
@@ -59,47 +359,83 @@ pub fn layers(list: &List, still: Option<u32>, cost: impl Fn(u32) -> u64) -> Lay
             steps.len() <= STEPS && steps.iter().all(Filter::is_function)
         })
     };
+    // Its opacity is the window's where nothing but that makes a group of it.
+    let fades = |run: &Run| {
+        let at = run.kind.1?;
+        let [_, group] = of.moving[at];
+        let own = &list.groups[group.filter(|_| group == run.root)? as usize];
+        let is_plain = own.filters.is_none()
+            && own.backdrop.is_none()
+            && !own.is_light
+            && !own.begins_below
+            && own.mode == raster::mode::Mode::SrcOver;
+        group.filter(|_| is_plain)
+    };
+    let making = |kind: &Kind, backdrop: Option<u32>, fades: Option<u32>| Making {
+        layer: Layer {
+            on: kind.0.clone(),
+            items: 0..0,
+            backdrop,
+            fades,
+        },
+        kind: kind.clone(),
+        runs: Vec::new(),
+        around: Some(Vec::new()),
+    };
     let (mut is_flat, mut spent) = (false, 0);
-    let mut all = vec![Layer {
-        is_still: false,
-        items: 0..0,
-        backdrop: None,
-    }];
-    // The group that the item before is in.
-    let mut before = None;
-    for (number, item) in list.items.iter().enumerate() {
-        let is_still = is_still(item);
-        let group = root(item);
-        let last_group = std::mem::replace(&mut before, group);
-        let is_one = group.is_some() && last_group == group;
+    let mut all = vec![making(&(Ground::Page, None), None, None)];
+    for (number, run) in runs.iter().enumerate() {
         // What is below it is in the same picture where there is one layer that moves with it.
-        let is_apart = all.len() > 1 || is_still != all[0].is_still;
-        let backdrop = group.filter(|group| is_apart && has_backdrop(group));
-        let last = all.last_mut().expect("the first is there");
-        if is_one || last.is_still == is_still && last.backdrop == backdrop {
-            last.items.end = number + 1;
-            continue;
+        let is_apart = all.len() > 1 || run.kind != all[0].kind;
+        let backdrop = run.root.filter(|group| is_apart && has_backdrop(group));
+        if backdrop.is_none() {
+            // The last one that it may lie over is below it, and one of its own kind above that has it.
+            let mut place = None;
+            for (at, of) in all.iter().enumerate().rev() {
+                if of.kind == run.kind && of.layer.backdrop.is_none() {
+                    place = Some(at);
+                    break;
+                }
+                if of.may_meet(run) {
+                    break;
+                }
+            }
+            if let Some(at) = place {
+                all[at].has(number, run);
+                continue;
+            }
         }
-        let more = backdrop.map_or(0, &cost);
+        let more = backdrop.map_or(0, |group| cost(list, group));
         if all.len() == LAYERS as usize
             || backdrop.is_some_and(|of| !fits(of) || spent + more > FILTERED)
         {
             (is_flat, spent) = (true, 0);
-            all = vec![Layer {
-                is_still: true,
-                items: 0..number + 1,
-                backdrop: None,
-            }];
+            let mut one = making(&(Ground::Window, None), None, None);
+            (0..=number).for_each(|at| one.runs.push(at));
+            one.around = None;
+            all = vec![one];
             continue;
         }
         spent += more;
-        all.push(Layer {
-            is_still,
-            items: number..number + 1,
-            backdrop,
-        });
+        let mut new = making(&run.kind, backdrop, fades(run));
+        new.has(number, run);
+        all.push(new);
     }
-    Layers { all, is_flat }
+    let mut order = Vec::with_capacity(list.items.len());
+    let mut done = Vec::with_capacity(all.len());
+    for mut of in all {
+        let start = order.len();
+        order.extend(of.runs.iter().flat_map(|run| runs[*run].items.clone()));
+        of.layer.items = start..order.len();
+        done.push(of.layer);
+    }
+    let is_sorted = order.is_sorted();
+    let layers = Layers {
+        all: done,
+        scrollers,
+        is_flat,
+    };
+    (layers, (!is_sorted).then_some(order))
 }
 
 #[cfg(test)]
@@ -120,6 +456,121 @@ mod tests {
             paint: Paint::Color([0; 4]),
             mode: Mode::SrcOver,
         }
+    }
+
+    /// Those of a list where each item may be anywhere and nothing moves but the page, against its first transform.
+    fn still(list: &List, cost: u64) -> Layers {
+        let of = Moving {
+            still: Some(0),
+            areas: &[],
+            moving: &[],
+            stuck: &[],
+        };
+        let bounds = vec![None; list.items.len()];
+        layers(&mut list.clone(), of, &bounds, |_, _| cost)
+    }
+
+    /// A page with text, a box that scrolls, one in that, text beside it, a sign that turns over the box, and text over the box.
+    #[test]
+    fn what_scrolls_and_what_turns_have_layers_of_their_own() {
+        let shift = |parent, x, y| Transform {
+            parent,
+            matrix: Matrix::shift(x, y),
+        };
+        let clip = |parent, transform, [left, top, right, bottom]: [f32; 4]| raster::list::Clip {
+            parent,
+            transform,
+            shape: Shape::Rect(Rect::new(left, top, right, bottom)),
+        };
+        let at = |transform, clip, [left, top]: [f32; 2]| Item {
+            clip,
+            shape: Shape::Rect(Rect::new(left, top, left + 10.0, top + 10.0)),
+            ..item(transform, None)
+        };
+        let mut list = List {
+            transforms: vec![
+                shift(None, 0.0, -30.0),
+                shift(Some(0), 0.0, 0.0),
+                shift(None, 0.0, 0.0),
+            ],
+            clips: vec![
+                clip(None, None, [0.0, 0.0, 100.0, 90.0]),
+                clip(Some(0), None, [10.0, 10.0, 60.0, 110.0]),
+                clip(Some(1), Some(0), [10.0, 40.0, 40.0, 60.0]),
+            ],
+            items: vec![
+                at(None, None, [0.0, 0.0]),
+                at(Some(0), Some(1), [10.0, 10.0]),
+                at(Some(1), Some(2), [10.0, 40.0]),
+                at(None, None, [200.0, 0.0]),
+                at(Some(2), None, [30.0, 30.0]),
+                at(None, None, [20.0, 20.0]),
+            ]
+            .into(),
+            ..List::default()
+        };
+        let area = |transform, clip, [left, top, right, bottom]: [f32; 4]| ScrollArea {
+            of: renderer_heap::Ref::of_number(u64::from(transform) + 1),
+            transform,
+            clip,
+            port: Rect::new(left, top, right, bottom),
+            corners: Some([0.0; 4]),
+            first: [0.0; 2],
+            size: [50.0, 500.0],
+        };
+        let areas = [
+            area(0, 1, [10.0, 10.0, 60.0, 110.0]),
+            area(1, 2, [10.0, 40.0, 40.0, 60.0]),
+        ];
+        let of = Moving {
+            still: None,
+            areas: &areas,
+            moving: &[[Some(2), None]],
+            stuck: &[],
+        };
+        let bounds = raster::list::all_bounds(&list);
+        let own = layers(&mut list, of, &bounds, |_, _| 0);
+        let layer = |on: Ground, items| Layer {
+            on,
+            items,
+            backdrop: None,
+            fades: None,
+        };
+        let on = |at| Ground::Scroller { at };
+        assert_eq!(
+            own.all,
+            [
+                // The text beside the box is with that below it.
+                layer(Ground::Page, 0..2),
+                layer(on(0), 2..3),
+                layer(on(1), 3..4),
+                layer(Ground::Page, 4..5),
+                layer(Ground::Page, 5..6),
+            ]
+        );
+        // The first is cut by the box around it, and the other stands in the first as that is not scrolled.
+        let seen = own
+            .scrollers
+            .iter()
+            .map(|of| (of.on.clone(), of.port, of.cut));
+        let rect = |[left, top, right, bottom]: [f32; 4]| Rect::new(left, top, right, bottom);
+        assert_eq!(
+            seen.collect::<Vec<_>>(),
+            [
+                (
+                    Ground::Page,
+                    rect([10.0, 10.0, 60.0, 110.0]),
+                    rect([10.0, 10.0, 60.0, 90.0])
+                ),
+                (
+                    on(0),
+                    rect([0.0, 30.0, 30.0, 50.0]),
+                    rect([0.0, 30.0, 30.0, 50.0])
+                ),
+            ]
+        );
+        assert_eq!(list.matrix(Some(0)), Matrix::shift(-10.0, -10.0));
+        assert_eq!(list.matrix(Some(1)), Matrix::shift(-10.0, -40.0));
     }
 
     #[test]
@@ -152,11 +603,18 @@ mod tests {
             .into(),
             ..List::default()
         };
-        let all = layers(&list, Some(0), |_| 1);
+        let all = still(&list, 1);
         let seen = |of: Layers| -> Vec<_> {
             let all = of.all.into_iter();
-            all.map(|of| (of.is_still, of.items.start, of.items.end, of.backdrop))
-                .collect()
+            all.map(|of| {
+                (
+                    of.on == Ground::Window,
+                    of.items.start,
+                    of.items.end,
+                    of.backdrop,
+                )
+            })
+            .collect()
         };
         let wanted = [
             (false, 0, 0, None),
@@ -175,7 +633,7 @@ mod tests {
             shape: Shape::Rect(Rect::new(0.0, 0.0, 1.0, 1.0)),
         }));
         list.items.push(item(Some(1), None));
-        let all = layers(&list, Some(0), |_| 1);
+        let all = still(&list, 1);
         let wanted = [
             (false, 0, 0, None),
             (true, 0, 2, None),
@@ -186,7 +644,7 @@ mod tests {
         assert_eq!(seen(all), wanted);
         list.items.drain(..4);
         list.items[0].transform = None;
-        let all = layers(&list, Some(0), |_| 1);
+        let all = still(&list, 1);
         assert_eq!(seen(all), [(false, 0, 2, None), (true, 2, 3, None)]);
     }
 
@@ -227,10 +685,10 @@ mod tests {
             ..List::default()
         };
         let seen = |cost: u64| {
-            let of = layers(&list, Some(0), |_| cost);
+            let of = still(&list, cost);
             let spent = of.all.iter().filter(|of| of.backdrop.is_some()).count() as u64 * cost;
             assert!(spent <= FILTERED);
-            let of_layer = |of: Layer| (of.is_still, of.items, of.backdrop);
+            let of_layer = |of: Layer| (of.on == Ground::Window, of.items, of.backdrop);
             (
                 of.is_flat,
                 of.all.into_iter().map(of_layer).collect::<Vec<_>>(),

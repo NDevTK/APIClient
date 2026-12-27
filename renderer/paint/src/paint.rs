@@ -17,7 +17,7 @@ use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
 use crate::reach::Reach;
-use crate::scrolls::{self, Scrolls};
+use crate::scrolls::{self, Area, Scrolls};
 use crate::shadow;
 use crate::style::{Color, color, has, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
@@ -107,8 +107,8 @@ pub struct Painted {
     pub list: List,
     /// What was left out or drawn as something else, since it is not built.
     pub gaps: BTreeSet<&'static str>,
-    /// The boxes that cut off what is in them, which scrolls in some, and where each is in the space of a transform.
-    pub cuts: Vec<(Ref<Node>, Rect, list::Node)>,
+    /// The boxes that can be scrolled, each behind the one that it is in.
+    pub areas: Vec<Area>,
     /// The boxes that show another document, in the order that they are painted.
     pub holes: Vec<Hole>,
     /// The boxes that `Page::moves` says something of, by which the list is the next one without another painting.
@@ -134,6 +134,11 @@ pub struct Moving {
 }
 
 impl Moving {
+    /// Its own transform and its group.
+    pub fn nodes(&self) -> [list::Node; 2] {
+        [self.transform, self.group]
+    }
+
     /// Has the list with this style of its own. Whether it stays the same list but for that.
     pub fn follows(&self, style: &Style, to: &mut Moves) -> bool {
         if let Some(at) = self.transform {
@@ -561,6 +566,23 @@ fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Opt
     Some(found.clips.len() as u32 - 1)
 }
 
+/// What is inside of the border of a box, with its corners, by how far it is from each edge.
+fn inside(laid: Laid<'_>, of: Unit, edges: [LayoutUnit; 4]) -> Rounded {
+    let size = of.fragment(laid).size;
+    let style = laid.boxes.around(of.shown).style.as_deref();
+    let style = style.expect("an element's own box has a style");
+    let outer = Rounded::of(style, pixels(of.at, size), size.map(LayoutUnit::float));
+    outer.inside(edges.map(LayoutUnit::float))
+}
+
+/// css-overflow-3 §3.2: the edge of the padding box without its scroll bars, round where the border is.
+fn port(laid: Laid<'_>, of: Unit) -> Rounded {
+    let fragment = of.fragment(laid);
+    let ([[left, top], [wide, high]], size) = (fragment.port(of.style(laid)), fragment.size);
+    let edges = [top, size[0] - left - wide, size[1] - top - high, left];
+    inside(laid, of, edges)
+}
+
 /// What the background of a box goes by where it is attached to something else.
 fn attached(laid: Laid<'_>, found: &Found, unit: Unit, style: &Style) -> Attached {
     if is(style.named("background-attachment"), "scroll") {
@@ -649,22 +671,12 @@ impl Painter {
         }
         let clip = |clip: &Clip| {
             let (own, fragment) = (clip.of.style(page.laid), clip.of.fragment(page.laid));
-            let size = fragment.size;
-            // css-overflow-3 §3.2: the edge of the padding box without its scroll bars, round where the border is, or of the content box.
-            let area = pixels(clip.of.at, size);
-            let style = page.laid.boxes.around(clip.of.shown).style.as_deref();
-            let style = style.expect("an element's own box has a style");
-            let outer = Rounded::of(style, area, size.map(LayoutUnit::float));
-            let inside = |edges: [LayoutUnit; 4]| outer.inside(edges.map(LayoutUnit::float));
             let shape = match clip.to {
                 ClipTo::Content => {
                     let edge = |side: usize| own.border[side] + fragment.padding[side];
-                    inside([0, 1, 2, 3].map(edge)).shape()
+                    inside(page.laid, clip.of, [0, 1, 2, 3].map(edge)).shape()
                 }
-                ClipTo::Port => {
-                    let [[left, top], [wide, high]] = fragment.port(own);
-                    inside([top, size[0] - left - wide, size[1] - top - high, left]).shape()
-                }
+                ClipTo::Port => port(page.laid, clip.of).shape(),
                 ClipTo::Sides([left, top, right, bottom]) => {
                     let [x, y] = clip.of.at;
                     let sides = pixels([x + left, y + top], [right - left, bottom - top]);
@@ -681,16 +693,8 @@ impl Painter {
         drawing.painted.scrolls.ends(page.laid, &mut order.found);
         drawing.fold();
         let painted = &mut drawing.painted;
-        let cuts = order.found.clips.iter();
-        let cuts = cuts.filter(|clip| clip.to == ClipTo::Port);
-        painted.cuts = cuts
-            .map(|clip| {
-                let (of, size) = (
-                    clip.of.shown(page.laid).of,
-                    clip.of.fragment(page.laid).size,
-                );
-                (of, pixels(clip.of.at, size), clip.of.space.transform)
-            })
+        painted.areas = (order.found.scrolled.iter())
+            .map(|own| Area::of(page.laid, own, port(page.laid, own.of)))
             .collect();
         painted.list.clips = order.found.clips.iter().map(clip).collect();
         let transforms = order.found.transforms.iter().map(|of| {
@@ -747,8 +751,9 @@ impl Painter {
         }
         painted.still = moved.of(painted.still);
         painted.scrolls.numbered(|of| moved.of(of));
-        for (.., of) in &mut painted.cuts {
-            *of = moved.of(*of);
+        for of in &mut painted.areas {
+            of.transform = moved.of(Some(of.transform)).expect("it has a place");
+            of.clip = cut.of(Some(of.clip)).expect("it has a place");
         }
         for of in &mut painted.moving {
             of.transform = moved.of(of.transform);
@@ -769,8 +774,9 @@ impl Painter {
         }
         painted.still = taken.transform(painted.still);
         painted.scrolls.numbered(|of| taken.transform(of));
-        for (.., of) in &mut painted.cuts {
-            *of = taken.transform(*of);
+        for of in &mut painted.areas {
+            of.transform = taken.transform(Some(of.transform)).expect("it stays");
+            of.clip = taken.clip(Some(of.clip)).expect("it stays");
         }
         for of in &mut painted.moving {
             (of.transform, of.group) = (taken.transform(of.transform), taken.group(of.group));

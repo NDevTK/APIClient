@@ -6,7 +6,7 @@ mod moves;
 
 pub use below::Below;
 pub use changes::Changes;
-pub use moves::Moves;
+pub use moves::{Moves, all_bounds};
 
 use crate::clip::{Masked, Region};
 use crate::fill::fill;
@@ -324,11 +324,7 @@ impl<L: Deref<Target = List>> Picture<L> {
         Picture {
             filters: Self::filters_of(&list),
             backdrops: Self::behind_all(&list, area),
-            bounds: list
-                .items
-                .iter()
-                .map(|of| moves::bounds(&list, of))
-                .collect(),
+            bounds: moves::all_bounds(&list),
             list,
             area,
             album,

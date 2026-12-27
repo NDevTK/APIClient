@@ -217,6 +217,13 @@ impl Rounded {
         Path::rounded(self.rect, self.radii)
     }
 
+    /// How far each corner is round, clockwise from the upper left one, where each is a part of a circle.
+    pub fn circles(&self) -> Option<[f32; 4]> {
+        let is_circle = |[across, down]: &[f32; 2]| (across - down).abs() < 0.01;
+        let is_one = self.radii.iter().all(is_circle);
+        is_one.then(|| self.radii.map(|[across, _]| across))
+    }
+
     pub fn is_square(&self) -> bool {
         self.radii == [[0.0; 2]; 4]
     }
