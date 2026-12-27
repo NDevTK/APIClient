@@ -1,0 +1,16 @@
+# The sound that the nodes of a Web Audio graph make, as Chromium computes it: numbers in and numbers out, with a state that its caller
+# keeps between two pieces. It knows nothing of a page.
+[package]
+name = "audio"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "deny"
+
+[dependencies]
+math.workspace = true
