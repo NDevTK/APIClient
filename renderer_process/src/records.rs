@@ -338,7 +338,7 @@ pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
             })
         })?,
         not_asked: of.not_asked,
-        policies: list(of.policies.iter().map(|of| text(of)))?,
+        sandbox: of.sandbox.into(),
     };
     Some(Long::Finding { finding })
 }

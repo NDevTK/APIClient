@@ -7,6 +7,7 @@ use crate::dialog;
 use crate::event;
 use crate::exception;
 use crate::form_data;
+use crate::frames;
 use crate::given::Given;
 use crate::headers::Headers;
 use crate::history;
@@ -78,6 +79,8 @@ pub fn submit(s: &mut Step<'_, '_>) -> Next {
     let has = |s: &Step<'_, '_>, bit| node::control(s.mem, form).is_some_and(|held| held.has(bit));
     match s.stage() {
         0 if !is_connected(s.mem, form) || has(s, flag::COLLECTS) => {}
+        // Chrome 159 differs from §4.10.22.3 step 4: `submit()` in a sandbox without `allow-forms` still has `formdata` fired.
+        0 if s.at(C) == Value::TRUE && !may_submit(s) => {}
         0 if s.at(C) != Value::TRUE => return s.to(GOES),
         0 if has(s, flag::SUBMITS) => {}
         0 => {
@@ -134,6 +137,7 @@ pub fn submit(s: &mut Step<'_, '_>) -> Next {
             return s.run(web(store).collect, given, LIST, COLLECTED);
         }
         COLLECTED if s.at(LIST) == Value::NULL || !is_connected(s.mem, form) => {}
+        COLLECTED if !may_submit(s) => {}
         COLLECTED => {
             let action = said(s, "action", "formaction").1;
             let is_empty = match action {
@@ -175,6 +179,10 @@ pub fn submit(s: &mut Step<'_, '_>) -> Next {
         }
     }
     Next::Return(Value::UNDEFINED)
+}
+
+fn may_submit(s: &Step<'_, '_>) -> bool {
+    frames::flags(s.interpreter, s.mem).may_submit()
 }
 
 /// What the submitter's attribute says, or else the form's: in lower case, and as it is.

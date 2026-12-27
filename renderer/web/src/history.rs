@@ -835,6 +835,14 @@ pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
         Some(_) => None,
     };
     let Some(frame) = frame else {
+        let flags = frames::flags(s.interpreter, s.mem);
+        let may = match aim.download {
+            Some(_) => flags.may_download(),
+            None => aim.window.is_empty() || flags.may_open(),
+        };
+        if !may {
+            return;
+        }
         return request::ask(s.interpreter, s.mem, r);
     };
     // Chrome 159 says so on the console, and to no script.

@@ -549,17 +549,24 @@ fn begin(
     (of.realm, of.proxy) = (realm, proxy);
 }
 
-/// §7.1.5 "determining the creation sandboxing flags" of the document that the frame shows now: by its container, and by what is around that.
+/// The document that the frame shows now has what its container and that one's document give it.
 fn sandboxes(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let flags = given(interpreter, mem, frame);
+    keeps(interpreter, mem, flags);
+}
+
+/// §7.1.5 "determining the creation sandboxing flags" of a document of the frame: by its container, and by what is around that.
+pub fn given(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Flags {
     let element = mem.get(frame).element;
     let words = attribute_of(interpreter, mem, element, "sandbox");
     let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
     let around = around(mem, frame).map_or(0, |around| mem.get(mem.get(around).frame).flags);
-    keeps(
-        interpreter,
-        mem,
-        Flags::of(words.as_deref()).with(Flags::held(around)),
-    );
+    Flags::of(words.as_deref()).with(Flags::held(around))
+}
+
+/// What a sandbox forbids the document whose realm runs.
+pub fn flags(interpreter: &Interpreter<'_>, mem: &Mem) -> Flags {
+    Flags::held(mem.get(current(interpreter, mem)).flags)
 }
 
 /// The document whose realm runs has these.
@@ -697,6 +704,11 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
     (new.element, new.is_initial, new.shown) = (r, 1, shown);
     let frames = mem.get(site).frames.push(mem, value(frame));
     mem.edit(site).frames = frames;
+    if given(interpreter, mem, frame).is_alone() {
+        // No script sees into the `about:blank` that it begins with.
+        let of = mem.edit(frame);
+        (of.is_far, of.shown) = (FAR, 0);
+    }
     others::enters(interpreter, mem, frame);
     match goal(interpreter, mem, r) {
         None => true,
@@ -806,7 +818,7 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
         Goal::Text(text) => {
             cancel(interpreter, mem, frame);
             let address = about_srcdoc(interpreter);
-            if is_apart(interpreter, mem, element) {
+            if given(interpreter, mem, frame).is_alone() {
                 let aim = aim_of(interpreter, mem, element);
                 let r = history::request(interpreter, mem, address, &aim);
                 let text = body::encoded(interpreter.store, mem, text);
@@ -1083,7 +1095,7 @@ pub fn may_go(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>, to: V
         return true;
     }
     let is_top = way.len() == 1;
-    let flags = Flags::held(mem.get(own).flags);
+    let flags = flags(interpreter, mem);
     if !flags.may_go_outside() {
         return is_top && flags.may_go_top(window::is_active(interpreter, mem));
     }
@@ -1288,13 +1300,6 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
     }
 }
 
-/// Whether the words of the container give what it shows an origin of its own.
-fn is_apart(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
-    let words = attribute_of(interpreter, mem, element, "sandbox");
-    let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
-    Flags::of(words.as_deref()).is_alone()
-}
-
 /// The frame is to show the document of this number, which another renderer has, or with 0 none at all.
 fn is_elsewhere(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, number: u32) {
     let of = mem.edit(frame);
@@ -1444,6 +1449,9 @@ fn comes_in(
         sandboxes(interpreter, mem, frame);
         if let Some(reply) = mem.get(frame).reply.some() {
             security_policy::of_reply(interpreter, mem, reply);
+            let stated = security_policy::sandbox(interpreter, mem);
+            let flags = flags(interpreter, mem).with(stated);
+            keeps(interpreter, mem, flags);
         }
         loading::begin(interpreter, mem, frame);
         let of = mem.edit(frame);

@@ -359,7 +359,7 @@ impl Of {
         self.frame = Some(FrameOf {
             window: apiclient_messages::windows::Navigable(1),
             name: short(""),
-            sandbox: None,
+            sandbox: 0,
             allow: short(""),
             replaces: true,
             goes: 0,

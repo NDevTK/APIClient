@@ -66,8 +66,8 @@ record! {
         pub windows: List<Navigable, DEEPEST>,
         /// The other windows of the page, each as it is there.
         pub others: List<Change, DEEPEST>,
-        /// HTML §7.1.5 Sandboxing: the words that all sandboxes around it allow, or none where it is in none.
-        pub sandbox: Option<Str<1024>>,
+        /// HTML §7.1.5 Sandboxing: what the sandboxes around it forbid, as the number of `csp::sandbox::Flags`.
+        pub sandbox: u32,
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
         pub is_cross_site: bool,
         /// The site of the page, as a scheme and a host.

@@ -9,7 +9,8 @@
 
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, next_type_error, steps, web};
-use crate::{ambient, exception, media, platform, tasks, window};
+use crate::{ambient, exception, frames, media, platform, root, tasks, window};
+use csp::sandbox::Flags;
 use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -18,7 +19,7 @@ use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
 use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
-use renderer_js::store::PLAIN;
+use renderer_js::store::{Name, PLAIN};
 use renderer_js::text;
 
 pub fn word(call: &Call<'_, '_>, word: &str) -> Value {
@@ -146,15 +147,19 @@ pub const DOCUMENT: &[Built] = &[
     attribute(
         "domain",
         |call| {
-            Ok(window::visited_value(
-                call.interpreter,
-                call.mem,
-                "location.hostname",
-            ))
+            let (interpreter, mem) = (&*call.interpreter, &*call.mem);
+            Ok(match root::has_origin(interpreter, mem) {
+                true => window::visited_value(interpreter, mem, "location.hostname"),
+                false => Value::name(Name::EMPTY.0),
+            })
         },
         |call| {
             if call.this_node() != window::document(call.interpreter, call.mem) {
                 let why = "A browsing context is required to set a domain.";
+                return Err(exception::throw(call, "SecurityError", why));
+            }
+            if frames::flags(call.interpreter, call.mem) != Flags::NONE {
+                let why = "Assignment is forbidden for sandboxed iframes.";
                 return Err(exception::throw(call, "SecurityError", why));
             }
             let host = window::visited(call.interpreter, call.mem, "location.hostname");

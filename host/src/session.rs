@@ -441,7 +441,8 @@ impl Session {
             view.changed = true;
         }
         let stream = response.as_ref().ok().and_then(|of| of.stream);
-        match response.map(|response| visit::document(&entry.address, response)) {
+        let opaque = self.zone.opaque();
+        match response.map(|response| visit::document(&entry.address, response, opaque)) {
             Ok(None) => {
                 self.history.stop();
                 self.lets_go(stream);
@@ -1030,7 +1031,7 @@ impl Session {
                     "[host] @FOUND {}",
                     json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
                                  "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty(),
-                                 "policies": row.policies.join(", "))
+                                 "isApart": row.is_apart, "isSilent": row.is_silent)
                 );
                 self.store.found(*row);
             }
