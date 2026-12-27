@@ -54,6 +54,9 @@ pub(crate) struct Rank {
     pub brought: bool,
     /// How many questions its path was asked.
     pub asked: u32,
+    /// How many arms it was led to one behind the other. A text that is led on and on, as one of ever more members, has what was asked
+    /// before, so that no question counts it.
+    led: u32,
     /// How many turns it had, which stand for those of an arm where it has none.
     pub turns: u32,
     /// When it was put here first.
@@ -66,6 +69,14 @@ impl Rank {
             arms,
             asked: way.questions(),
             ..Rank::default()
+        }
+    }
+
+    /// Of an arm that a path of this place comes to.
+    pub fn behind(&self, arm: Arm, way: &Way) -> Rank {
+        Rank {
+            led: self.led + 1,
+            ..Rank::of([arm].into(), way)
         }
     }
 
@@ -97,7 +108,7 @@ struct Lane {
     had: u64,
 }
 
-/// Among those of an arm: how much the path was asked, or how often the attack had its turns, and the number.
+/// Among those of an arm: how far the path is from the first, or how often the attack had its turns, and the number.
 type Place = (u32, u64);
 
 /// How many acts, and whether it is an attack.
@@ -130,7 +141,7 @@ impl Lane {
         let place = match item.is_attack() {
             // The oldest at a place of the page goes on first: once it has run its program there the others need not.
             true => (rank.turns / ATTACK, number),
-            false => (rank.asked, number),
+            false => (rank.asked + rank.led, number),
         };
         let least = rank.arms.iter().map(|arm| served[*arm as usize]).min();
         if rank.brought && !item.is_attack() {
