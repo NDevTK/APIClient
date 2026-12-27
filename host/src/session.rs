@@ -698,16 +698,13 @@ impl Session {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
         for request in heard.cancels {
-            let is_it =
-                |then: &Then| matches!(then, Then::Solving(owed) if owed.is_of(who, request));
-            let mut waiting = self.waiting.iter();
-            let found = waiting.find(|(_, then)| is_it(then));
-            let fetch = *found.expect("a request without an answer has its fetch").0;
-            let Some(Then::Solving(owed)) = self.waiting.remove(&fetch) else {
-                unreachable!("it was just found");
-            };
-            self.zone.cancel(&mut self.net, fetch);
-            self.solving.cancelled(owed);
+            let is_it = |_: &FetchId, then: &mut Then| matches!(then, Then::Solving(owed) if owed.is_of(who, request));
+            // One that had its answer without a fetch, as a frame has that another renderer shows, crossed that answer: nothing is out for it.
+            let found = self.waiting.extract_if(.., is_it).next();
+            if let Some((fetch, Then::Solving(owed))) = found {
+                self.zone.cancel(&mut self.net, fetch);
+                self.solving.cancelled(owed);
+            }
         }
         for asked in heard.fonts {
             self.fonts.ask(who, asked);

@@ -4,7 +4,7 @@
 use crate::field::{choice, record};
 use crate::{Field, Piece, Str, Wrong};
 
-/// The number that a renderer gives a request, from 1 on, each greater than all before it.
+/// The number that a renderer gives a request, from 1 on, each the next one.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct Request(pub u32);
 

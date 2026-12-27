@@ -1,0 +1,25 @@
+<!doctype html>
+<script>/*print*/</script>
+<script>
+// The destination has its error, and the pipe lets go of it, before the chunk that was read is written.
+const ends = async (name, options, enqueues) => {
+    let rc, wc;
+    const said = [];
+    const rs = new ReadableStream({ start(c) { rc = c; }, cancel(why) { said.push(`cancel ${why}`); } });
+    const ws = new WritableStream({ start(c) { wc = c; }, write(chunk) { said.push(`write ${chunk}`); }, abort(why) { said.push(`abort ${why}`); } });
+    const piped = rs.pipeTo(ws, options).then(() => said.push("piped"), e => said.push(`refused ${e}`));
+    await null;
+    wc.error("boom");
+    try { for (let i = 0; i < enqueues; i++) rc.enqueue(i); } catch (e) { said.push(e.name); }
+    await piped;
+    await new Promise(done => setTimeout(done));
+    try { rs.getReader(); said.push("free"); } catch (e) { said.push(e.name); }
+    print(name, said.join(", "));
+};
+(async () => {
+    await ends("kept", { preventCancel: true }, 1);
+    await ends("kept, two", { preventCancel: true }, 2);
+    await ends("cancelled", {}, 1);
+    await ends("nothing", { preventCancel: true }, 0);
+})();
+</script>

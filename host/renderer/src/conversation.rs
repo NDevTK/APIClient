@@ -320,7 +320,8 @@ impl Conversation {
                     if forced || pinned {
                         self.judge_paths(document, Paths::All)?;
                     }
-                    if request <= self.last {
+                    // In their order, so each up to the last was made.
+                    if self.last.0.checked_add(1) != Some(request.0) {
                         return Err(Broken::Request(request));
                     }
                     self.last = request;
@@ -724,13 +725,13 @@ mod tests {
     fn a_request_is_heard_whole() {
         let messages = [
             gap(1),
-            ask(1, 4, 2, Some(5)),
-            header(4, 1),
-            header(4, 0),
-            bytes(4, b"abc"),
-            bytes(4, b"de"),
-            ask(2, 5, 0, None),
-            ask(2, 9, 0, Some(0)),
+            ask(1, 1, 2, Some(5)),
+            header(1, 1),
+            header(1, 0),
+            bytes(1, b"abc"),
+            bytes(1, b"de"),
+            ask(2, 2, 0, None),
+            ask(2, 3, 0, Some(0)),
             gap(2),
         ];
         let (heard, result) = hear(&messages);
@@ -743,7 +744,7 @@ mod tests {
             heard => panic!("{heard:?}"),
         };
         let (first, second, third) = (asked(first), asked(second), asked(third));
-        assert_eq!((first.document, first.request), (Document(1), Request(4)));
+        assert_eq!((first.document, first.request), (Document(1), Request(1)));
         assert_eq!(first.body, Some(b"abcde".to_vec()));
         let one = |value: &[u8]| ("x-a".to_owned(), value.to_vec());
         assert_eq!(first.headers, [one(b"a"), one(b"")]);
@@ -957,8 +958,9 @@ mod tests {
             ),
             // No number is given twice, and none is 0.
             (vec![ask(1, 0, 0, None)], request(0)),
-            (vec![ask(1, 2, 0, None), ask(1, 2, 0, None)], request(2)),
-            (vec![ask(1, 2, 0, None), ask(2, 1, 0, None)], request(1)),
+            (vec![ask(1, 2, 0, None)], request(2)),
+            (vec![ask(1, 1, 0, None), ask(1, 1, 0, None)], request(1)),
+            (vec![ask(1, 1, 0, None), ask(2, 3, 0, None)], request(3)),
             // Nothing comes between the parts of one, and each in its order.
             (vec![ask(1, 1, 1, None), gap(1)], request(1)),
             (vec![ask(1, 1, 1, None), ask(1, 2, 0, None)], request(1)),
