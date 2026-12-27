@@ -8,8 +8,6 @@ publish.workspace = true
 
 [dependencies]
 apiclient-compression.workspace = true
-# Unicode's emoji properties.
-unicode.workspace = true
 
 [lints]
 workspace = true

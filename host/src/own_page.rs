@@ -64,6 +64,12 @@ impl OwnPage {
         self.page = None;
     }
 
+    /// Its process ends, since nothing is to be shown in it. Whether there was one.
+    pub fn leaves(&mut self, solving: &mut Solving) -> bool {
+        let page = self.page.take();
+        page.inspect(|page| solving.leave(*page)).is_some()
+    }
+
     /// The person asked for it anew.
     pub fn is_asked(&mut self) {
         self.ends = 0;
