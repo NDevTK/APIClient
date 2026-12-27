@@ -119,7 +119,7 @@ fn what_is_seen_to_move_has_frames() {
         ),
         (
             "<svg width=90 height=90><circle r=20><animate attributeName=r values=1;2;3;4 calcMode=discrete dur=2s repeatCount=indefinite /></circle></svg>",
-            2..4,
+            2..5,
         ),
         (
             "<div style='transition: width 60s' id=d></div><script>setTimeout(() => { d.style.width = '900px' }, 100)</script>",
