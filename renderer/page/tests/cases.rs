@@ -945,6 +945,16 @@ fn cycles_and_cut_shorthands_are_those_of_chrome() {
 }
 
 #[test]
+fn sheets_are_disabled_and_titled_as_in_chrome() {
+    check("disabled-sheets");
+}
+
+#[test]
+fn the_sheet_of_a_link_holds_until_the_next_one_came() {
+    check("sheets-again");
+}
+
+#[test]
 fn lines_are_cut_as_in_chrome() {
     check("cut-lines");
 }
