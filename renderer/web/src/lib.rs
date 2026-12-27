@@ -120,6 +120,7 @@ mod sensors;
 pub mod shadow;
 pub mod sheets;
 mod shown;
+pub mod smil;
 pub mod source_set;
 pub mod speech;
 pub mod state;
@@ -185,6 +186,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<rendering::Frames>(),
+    Kind::of::<smil::Moving>(),
     Kind::of::<request::Request>(),
     Kind::of::<module::Script>(),
     Kind::of::<module::Graph>(),
@@ -603,6 +605,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::StyleSheetList, &[stylesheet::SHEET_LIST]),
     (Home::SVGAElement, &[svg::LINK]),
     (Home::SVGAngle, &[svg::QUANTITY]),
+    (Home::SVGAnimationElement, &[smil::members::ANIMATION]),
     (Home::SVGAnimatedAngle, &[svg::ANIMATED_OBJECT]),
     (Home::SVGAnimatedBoolean, &[svg::ANIMATED]),
     (Home::SVGAnimatedEnumeration, &[svg::ANIMATED]),
@@ -631,7 +634,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGPreserveAspectRatio, &[svg::RATIO]),
     (Home::SVGRect, &[svg::RECT]),
     (Home::SVGStringList, &[svg::LIST]),
-    (Home::SVGSVGElement, &[svg::ROOT, parent::BY_ID]),
+    (Home::SVGSVGElement, &[svg::ROOT, parent::BY_ID, smil::members::ROOT]),
     (Home::SVGTransform, &[svg::TRANSFORM]),
     (Home::SVGTransformList, &[svg::LIST, svg::TRANSFORMS]),
     (Home::SVGUnitTypes, &[]),

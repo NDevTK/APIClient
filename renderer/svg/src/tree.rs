@@ -21,8 +21,11 @@ impl Tree<'_> {
         let get = |name| attributes::get(self.laid.mem, element, name);
         // SVG 2 §16.1.5 Deprecated XLink URL reference attributes.
         let old = |name| (name == "href").then(|| get(QName::new(Space::XLink, local)));
-        let value = get(QName::plain(local)).or_else(|| old(name).flatten())?;
-        Some(text::whole(self.laid.store, self.laid.mem, value).to_string())
+        let (store, mem) = (self.laid.store, self.laid.mem);
+        let value = attributes::animated(store, mem, element, local)
+            .or_else(|| get(QName::plain(local)))
+            .or_else(|| old(name).flatten())?;
+        Some(text::whole(store, mem, value).to_string())
     }
 
     /// The local name of an element of SVG, or none of another node.

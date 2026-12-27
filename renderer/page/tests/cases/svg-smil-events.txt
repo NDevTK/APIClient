@@ -1,0 +1,23 @@
+# Google Chrome for Testing 159.0.8154.112
+function undefined false undefined function
+one begins beginEvent true
+heard beginEvent false false Event true
+late begins
+one again repeatEvent undefined
+one ends endEvent
+two begins
+two ends 10
+three begins
+three ends
+three begins
+three ends
+four begins
+four ends
+five begins
+rgb(255, 0, 0)
+six begins
+3
+made begins 7
+7
+made ends
+by markup
