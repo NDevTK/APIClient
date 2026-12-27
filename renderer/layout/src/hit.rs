@@ -15,12 +15,14 @@ use crate::store::BoxId;
 use crate::tree::{Content, ShownId};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
+use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
 use renderer_css::transform::Flat;
 use renderer_dom::node::Node;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::Ref;
 use renderer_js::store::Name;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// From a corner on the page, whose own is that of its first box as nothing is scrolled, to before the other, in the space of a transform.
@@ -76,9 +78,11 @@ pub struct Places {
     scrolls: Scrolls,
     /// What the walk cost, which each path pays that asks for it.
     work: u64,
-    /// What the page was laid out as, and the styles that said where each box is among the others.
+    /// What the page was laid out as, the styles that said where each box is among the others, and the stamp of each element with one: see
+    /// `Boxes::stamp`.
     of: Option<(BoxId, FragmentId)>,
-    styles: Vec<(ShownId, Option<Arc<Style>>)>,
+    styles: HashMap<ShownId, Option<Arc<Style>>, Seeded>,
+    stamps: HashMap<Ref<Node>, u64, Seeded>,
 }
 
 /// See `Places::shapes`.
@@ -173,18 +177,50 @@ impl Places {
 
     /// Whether it is that of these boxes as well, which others of the same layout were made for: a change of a colour moves none.
     pub fn is_of(&self, laid: Laid<'_>) -> bool {
-        let alike = |a: &Option<Arc<Style>>, b: &Option<Arc<Style>>| match (a, b) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.is_placed_as(b),
-            (None, None) => true,
+        let is_alike = |id: ShownId, now: &Option<Arc<Style>>| match (self.styles.get(&id), now) {
+            (Some(Some(was)), Some(now)) => Arc::ptr_eq(was, now) || was.is_placed_as(now),
+            (Some(None) | None, None) => true,
+            (None, Some(_)) => laid.mem.get(id.of).is_a(Kind::Text),
             _ => false,
-        };
-        let is_kept = |(id, style): &(ShownId, Option<Arc<Style>>)| {
-            let now = laid.boxes.find(*id);
-            now.is_some_and(|now| alike(style, &now.style))
         };
         self.of.is_some()
             && self.of == laid.boxes.root.map(|root| (root, laid.run.fragment()))
-            && self.styles.iter().all(is_kept)
+            && self.changed(laid, is_alike)
+    }
+
+    /// Goes through what the boxes show now of the elements that a change reached since. Whether `is_so` says so of all.
+    fn changed(
+        &self,
+        laid: Laid<'_>,
+        mut is_so: impl FnMut(ShownId, &Option<Arc<Style>>) -> bool,
+    ) -> bool {
+        let mut open = vec![laid.boxes.first_shown];
+        while let Some(id) = open.pop() {
+            if self.stamps.get(&id.of) == Some(&laid.boxes.stamp(id.of)) {
+                continue;
+            }
+            let shown = laid.boxes.shown(id);
+            if !is_so(id, &shown.style) {
+                return false;
+            }
+            open.extend(shown.kids.iter().flatten());
+        }
+        true
+    }
+
+    /// It is asked for these boxes from now on, whose it `is_of`.
+    pub fn learn(&mut self, laid: Laid<'_>) {
+        let mut all = Vec::new();
+        self.changed(laid, |id, style| {
+            all.push((id, style.clone()));
+            true
+        });
+        for (id, style) in all {
+            self.stamps.insert(id.of, laid.boxes.stamp(id.of));
+            if let Some(was) = self.styles.get_mut(&id) {
+                *was = style;
+            }
+        }
     }
 
     /// Makes it hold for the same boxes as they are scrolled now, unless what stands where has to be found again.
@@ -276,6 +312,12 @@ fn is_drawing(laid: Laid<'_>, unit: Unit) -> bool {
 }
 
 impl Places {
+    fn has_style(&mut self, laid: Laid<'_>, shown: ShownId) {
+        let style = laid.boxes.shown(shown).style.clone();
+        self.styles.insert(shown, style);
+        self.stamps.insert(shown.of, laid.boxes.stamp(shown.of));
+    }
+
     fn put_box(&mut self, laid: Laid<'_>, unit: Unit) {
         let style = unit.shown(laid).style.as_deref();
         let is_round = |style: &&Style| shape::is_round(style);
@@ -313,8 +355,7 @@ impl Eye for Places {
     }
 
     fn block(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
-        self.styles
-            .push((unit.shown, unit.shown(laid).style.clone()));
+        self.has_style(laid, unit.shown);
         // As in Chrome 159 an image is where it is painted, and a drawing where its background is, with its elements where they are.
         let content = &laid.contents.get(unit.of).content;
         if !matches!(content, Content::Replaced(..)) || is_drawing(laid, unit) {
@@ -380,8 +421,7 @@ impl Places {
         let shown = unit.shown(laid).kids[piece.item as usize];
         let shown = shown.expect("what is seen says how");
         if let Shows::Inline(_) = piece.shows {
-            let style = laid.boxes.shown(shown).style.clone();
-            self.styles.push((shown, style));
+            self.has_style(laid, shown);
         }
         let r = laid.boxes.shown(shown).of;
         let of_text = laid.mem.get(r).is_a(Kind::Text);

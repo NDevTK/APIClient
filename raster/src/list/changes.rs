@@ -1,6 +1,8 @@
 //! What differs between two pictures, so that only the tiles are drawn again that show some of it.
 
-use super::{Clip, Group, Item, List, Node, Paint, Picture, Place, Run, Transform, is_near};
+use super::{
+    Clip, Group, Item, List, Node, Paint, Picture, Place, Run, Transform, is_near, near_to,
+};
 use crate::filter::{Backdrop, Filters};
 use crate::path::Area;
 use std::ops::{Deref, Range};
@@ -53,37 +55,61 @@ impl<L: Deref<Target = List>> Picture<L> {
 
     /// Whether any of it may show in an area.
     pub fn is_changed(&self, other: &Picture<L>, changes: &Changes, area: Area) -> bool {
-        let Changes([own, of]) = changes;
-        self.area != other.area || self.shows(own, area) || other.shows(of, area)
+        self.changed_part(other, changes, area).is_some()
     }
 
-    fn shows(&self, (runs, changed): &(Range<usize>, Vec<Changed>), area: Area) -> bool {
+    /// The part of an area that all of it lies in which may show there, or none where nothing does: beside that the two are the same.
+    pub fn changed_part(&self, other: &Picture<L>, changes: &Changes, area: Area) -> Option<Area> {
+        if self.area != other.area {
+            return Some(area);
+        }
+        let Changes([own, of]) = changes;
+        let parts = [self.shows(own, area), other.shows(of, area)];
+        parts.into_iter().flatten().reduce(Area::with)
+    }
+
+    fn shows(&self, (runs, changed): &(Range<usize>, Vec<Changed>), area: Area) -> Option<Area> {
         if changed.is_empty() {
-            return false;
+            return None;
         }
         let firsts = self.backdrops.iter().flatten().map(|of| of.first);
         let last = firsts.filter(|first| runs.contains(first)).max();
         let wide = self.drawn_for(runs, area);
-        changed.iter().any(|Changed { run: at, items }| {
-            let (at, Run { place, part }) = (*at, &self.list.runs[*at]);
+        // What goes through a filter shows beside itself.
+        let is_plain = self.filters.is_empty() && self.backdrops.is_empty();
+        let mut all: Option<Area> = None;
+        for Changed { run: at, items } in changed {
+            let Run { place, part } = &self.list.runs[*at];
             let group = place.group;
             // What is below a backdrop shows beside itself.
-            let area = match last {
-                Some(last) if at < last => wide,
+            let seen = match last {
+                Some(last) if *at < last => wide,
                 _ => area,
             };
-            let is_in = |bounds| is_near(bounds, self.needed(group, area));
             let mut behind = self.list.chain(group).filter_map(|of| self.behind(of));
-            let of_items = || {
-                let matrix = self.list.matrix(place.transform);
-                let mut all = items.iter().map(|item| part.bounds(*item, &matrix));
-                all.any(|own| own.is_none_or(is_in))
-            };
-            self.bounds[at].is_none_or(is_in) && of_items()
-                || self.list.reaches_outside(group)
-                || self.fills(group, area)
-                || behind.any(|of| !of.bounds.meet(area).is_empty())
-        })
+            if self.list.reaches_outside(group)
+                || self.fills(group, seen)
+                || behind.any(|of| !of.bounds.meet(seen).is_empty())
+            {
+                return Some(area);
+            }
+            let needed = self.needed(group, seen);
+            if self.bounds[*at].is_some_and(|own| !is_near(own, needed)) {
+                continue;
+            }
+            let matrix = self.list.matrix(place.transform);
+            for item in items {
+                match part.bounds(*item, &matrix) {
+                    Some(own) if !is_near(own, needed) => {}
+                    Some(own) if is_plain => {
+                        let own = near_to(own).meet(area);
+                        all = Some(all.map_or(own, |all| all.with(own)));
+                    }
+                    _ => return Some(area),
+                }
+            }
+        }
+        all.filter(|all| !all.is_empty())
     }
 }
 

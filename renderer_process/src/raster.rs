@@ -50,6 +50,8 @@ struct Drawing {
     /// What is drawn now, and the place of each of its tiles that are, or none where a layer has nothing there.
     now: Option<Arc<Now>>,
     tiles: BTreeMap<At, Option<u32>>,
+    /// Where a tile that is not drawn yet is as it was in a picture before, and the part of it that is another since: each is wanted.
+    before: BTreeMap<At, Before>,
     /// The last frame's number, and those from the one that is shown on with the places that each has.
     last: u32,
     frames: VecDeque<(u32, Vec<u32>)>,
@@ -132,6 +134,13 @@ struct Art {
     files: Arc<Files>,
 }
 
+/// The place of a tile of a picture before, and the part of the picture outside of which it is still so.
+#[derive(Clone, Copy)]
+struct Before {
+    place: u32,
+    part: Part,
+}
+
 /// Tiles that are drawn together, each with its area in the picture and its place in the memory.
 type Piece = Vec<(At, Part, u32)>;
 
@@ -139,6 +148,14 @@ type Piece = Vec<(At, Part, u32)>;
 fn scrolled_at(of: &ScrollArea, by: &Matrix) -> [f32; 2] {
     [-by.e - of.first[0], -by.f - of.first[1]]
 }
+
+/// All of any tile.
+const EVERYWHERE: Part = Part {
+    left: i32::MIN,
+    top: i32::MIN,
+    right: i32::MAX,
+    bottom: i32::MAX,
+};
 
 /// A number of pixels as the raster counts them.
 fn whole(side: u32) -> i32 {
@@ -366,8 +383,8 @@ impl Now {
             .extend(tiles.into_iter().filter(|(at, _)| is_same(at)));
     }
 
-    /// Whether each tile of the picture before is one of this, too.
-    fn keeps<'a>(&'a self, old: &'a Now) -> impl Fn(At) -> bool + 'a {
+    /// What of each tile of the picture before is another in this one, or none where nothing is.
+    fn changed<'a>(&'a self, old: &'a Now) -> impl Fn(At) -> Option<Part> + 'a {
         let layers = self.layers.all.iter().zip(&old.layers.all);
         let changes: Vec<_> = layers
             .map(|(layer, before)| {
@@ -379,8 +396,13 @@ impl Now {
             })
             .collect();
         move |at| {
+            // The layer may be none of this one's.
             let changes = changes.get(at[0] as usize).and_then(Option::as_ref);
-            changes.is_some_and(|of| !self.picture.is_changed(&old.picture, of, self.area(at)))
+            let Some(changes) = changes else {
+                return Some(EVERYWHERE);
+            };
+            self.picture
+                .changed_part(&old.picture, changes, self.area(at))
         }
     }
 
@@ -469,8 +491,21 @@ impl Now {
         pieces
     }
 
-    /// Draws a piece into the places of its tiles.
-    fn draw(&self, piece: &Piece, memory: &Region) {
+    /// Whether a part of one of its tiles can be drawn by itself.
+    fn has_parts(&self, layer: u32) -> bool {
+        let Layer { runs, backdrop, .. } = &self.layers.all[layer as usize];
+        let is_below = self.below.as_ref().is_some_and(|of| of.layer == layer);
+        !is_below && backdrop.is_none() && !self.picture.has_backdrop(runs)
+    }
+
+    /// Draws a piece into the places of its tiles. `before`: of one tile, what it was.
+    fn draw(&self, piece: &Piece, before: Option<Before>, memory: &Region) {
+        if let (Some(Before { place: from, part }), [(at, area, place)]) = (before, &piece[..]) {
+            let mut tile = Tile::new(*area);
+            memory.read(from as usize * TILE_BYTES, &mut tile.pixels);
+            tile.put(&self.drawn(at[0], part).part(part));
+            return memory.write(*place as usize * TILE_BYTES, &tile.pixels);
+        }
         if let Some(below) = self.below.as_ref().filter(|of| of.layer == piece[0].0[0]) {
             return self.draw_over(below, piece, memory);
         }
@@ -620,11 +655,13 @@ impl Drawing {
                     art.album.turn();
                     // Those that are let go are free once the frames that have them are gone.
                     match &old {
-                        None => self.tiles.clear(),
+                        None => {
+                            self.tiles.clear();
+                            self.before.clear();
+                        }
                         Some(old) => {
                             new.follows(old);
-                            let keeps = new.keeps(old);
-                            self.tiles.retain(|at, _| keeps(*at));
+                            self.goes_on(&new, old);
                         }
                     }
                 }
@@ -680,6 +717,8 @@ impl Drawing {
             };
             below.tiles().retain(|at, _| is_wanted(at));
         }
+        let is_missing = |at: &At| missing.iter().flatten().any(|own| own == at);
+        self.before.retain(|at, _| is_missing(at));
         // What is not seen is drawn for a frame of its own, or for none where the page has another picture by then.
         let [seen, others] = missing;
         let missing = if seen.is_empty() { others } else { seen };
@@ -734,6 +773,28 @@ impl Drawing {
         })
     }
 
+    /// Lets go of the tiles that are others in the new picture.
+    fn goes_on(&mut self, new: &Now, old: &Now) {
+        let changed = new.changed(old);
+        self.before.retain(|at, before| {
+            if let Some(more) = changed(*at) {
+                before.part = before.part.with(more);
+            }
+            new.layers.all.len() > at[0] as usize
+                && before.part.meet(new.area(*at)) != new.area(*at)
+        });
+        self.tiles.retain(|at, place| {
+            let Some(part) = changed(*at) else {
+                return true;
+            };
+            let has_parts = part != EVERYWHERE && new.has_parts(at[0]);
+            if let Some(place) = place.filter(|_| has_parts && part != new.area(*at)) {
+                self.before.insert(*at, Before { place, part });
+            }
+            false
+        });
+    }
+
     /// What the zone is told of a box that scrolls.
     fn scroller(&mut self, now: &Now, at: usize) -> Scroller {
         let of = &now.layers.scrollers[at];
@@ -767,6 +828,7 @@ impl Drawing {
         hands: &Hands,
     ) -> bool {
         let mut pieces = now.pieces(missing, hands.count());
+        let mut is_full = false;
         for piece in &mut pieces {
             piece.retain_mut(|(at, area, place)| {
                 let runs = now.layers.all[at[0] as usize].runs.clone();
@@ -774,8 +836,9 @@ impl Drawing {
                     self.tiles.insert(*at, None);
                     return false;
                 }
-                // Where there is no room for more, it is asked for again.
+                // Where there is no room for more, it is asked for again, and what stands in the way is let go.
                 let Some(own) = places.pop_first() else {
+                    is_full = true;
                     return false;
                 };
                 *place = own;
@@ -785,15 +848,24 @@ impl Drawing {
         }
         pieces.retain(|piece| !piece.is_empty());
         let count = pieces.len();
+        let before = |piece: &Piece| self.before.remove(&piece[0].0).filter(|_| piece.len() == 1);
+        let befores: Vec<Option<Before>> = pieces.iter().map(before).collect();
+        if is_full {
+            self.before.clear();
+        }
         let (now, memory) = (now.clone(), memory.clone());
-        hands.all(count, move |at| now.draw(&pieces[at], &memory));
+        hands.all(count, move |at| now.draw(&pieces[at], befores[at], &memory));
         count > 0
     }
 
     /// The places that a frame has which is shown or will be, or the picture that is drawn.
     fn held(&self) -> impl Iterator<Item = u32> + '_ {
         let frames = self.frames.iter().flat_map(|(_, places)| places);
-        frames.chain(self.tiles.values().flatten()).copied()
+        let before = self.before.values().map(|of| &of.place);
+        frames
+            .chain(self.tiles.values().flatten())
+            .chain(before)
+            .copied()
     }
 }
 

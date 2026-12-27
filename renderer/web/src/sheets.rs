@@ -117,6 +117,8 @@ pub struct Styled {
     /// `Changes::of_tree` of the document, and what the ids in it name by then.
     tree: u32,
     ids: Mutex<Ids>,
+    /// Its canvas elements, those of its shadow trees among them.
+    canvases: Arc<OnceLock<Vec<Ref<Node>>>>,
 }
 
 /// The sheets of a shadow tree: see the same of `Styled`.
@@ -808,7 +810,9 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     }
     let tree = Changes::of_tree(mem, document);
     // The other trees may be gone, and have others in their places.
-    let ids = old.as_ref().filter(|old| old.tree == tree);
+    let is_styled = changed.as_ref().is_some_and(Vec::is_empty);
+    let ids = old.as_ref().filter(|old| old.tree == tree || is_styled);
+    let canvases = ids.map_or(Arc::default(), |old| old.canvases.clone());
     let ids = ids.map_or(Ids::default(), |old| held(&old.ids).of(document));
     let base = address::base_of(interpreter, mem, document);
     let base = text::whole(interpreter.store, mem, base).to_string();
@@ -932,6 +936,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         adopted,
         tree,
         ids: Mutex::new(ids),
+        canvases,
     });
     all.push((document, Of::Now(new.clone())));
     mem.keep_derived(Arc::new(All(all)));
@@ -1162,6 +1167,21 @@ impl Styled {
     pub fn named(&self, answers: &Answers<'_>, near: Ref<Node>, id: &str) -> Option<Ref<Node>> {
         let States { store, mem } = answers.states;
         held(&self.ids).find(store, mem, near, id)
+    }
+
+    pub fn canvases(&self, store: &Store, mem: &Mem) -> &[Ref<Node>] {
+        self.canvases.get_or_init(|| {
+            let name = QName::html(store.name("canvas"));
+            let (mut all, mut open) = (Vec::new(), vec![self.document]);
+            while let Some(root) = open.pop() {
+                let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|next| next.0);
+                for r in std::iter::successors(Some(root), next) {
+                    all.extend(Some(r).filter(|r| mem.get(*r).name() == name));
+                    open.extend(node::shadow(mem, r).some());
+                }
+            }
+            all
+        })
     }
 
     pub fn rules(&self) -> &Rules {
