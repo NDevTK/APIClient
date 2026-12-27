@@ -745,68 +745,6 @@ fn goes_on(steps: &[Step], at: Point) -> bool {
 }
 
 impl Path {
-    /// This path with its line, as SkPaint::kStrokeAndFill_Style has it, to be filled by how often it winds.
-    pub fn thickened(&self, pen: &Pen, scale: f32) -> Path {
-        if self.drawn().last() == Some(&Step::Close)
-            && let Some(rect) = self.behind_points().as_rect()
-        {
-            let by = pen.width / 2.0;
-            return Path::rect(Rect::new(
-                rect.left - by,
-                rect.top - by,
-                rect.right + by,
-                rect.bottom + by,
-            ));
-        }
-        let mut all = self.stroked(pen, scale);
-        match self.goes_back() {
-            true => all.add(&self.turned_back()),
-            false => all.add(self),
-        }
-        all
-    }
-
-    /// SkPathPriv::ComputeFirstDirection: whether the contour that reaches furthest down goes against the clock. Of one that crosses itself it
-    /// is the greater part that counts, where Skia goes by the corner there.
-    fn goes_back(&self) -> bool {
-        let mut found = (f32::NEG_INFINITY, 0.0);
-        let contours = self.steps().split_inclusive(|step| *step == Step::Close);
-        for contour in contours {
-            let points: Vec<Point> = contour.iter().flat_map(Step::points).copied().collect();
-            let low = points.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
-            let next = points.iter().cycle().skip(1);
-            let area: f32 = points.iter().zip(next).map(|(a, b)| a.cross(*b)).sum();
-            if low > found.0 {
-                found = (low, area);
-            }
-        }
-        found.1 < 0.0
-    }
-
-    /// Each contour the other way around.
-    fn turned_back(&self) -> Path {
-        let mut all = Path::new();
-        for contour in self.steps().split_inclusive(|step| *step == Step::Close) {
-            let is_closed = contour.last() == Some(&Step::Close);
-            let steps = &contour[..contour.len() - usize::from(is_closed)];
-            let ends: Vec<Point> = steps
-                .iter()
-                .filter_map(|step| step.points().last().copied())
-                .collect();
-            let Some(last) = ends.last() else {
-                continue;
-            };
-            all.move_to(*last);
-            for (at, step) in steps.iter().enumerate().skip(1).rev() {
-                all.go(back(step, ends[at - 1]));
-            }
-            if is_closed {
-                all.close();
-            }
-        }
-        all
-    }
-
     /// The outline of this path's line, to be filled by how often it winds; `scale` says how many pixels a unit is.
     pub fn stroked(&self, pen: &Pen, scale: f32) -> Path {
         if pen.width.is_nan() || pen.width <= 0.0 {
@@ -872,19 +810,14 @@ impl Path {
     fn add_back(&mut self, contour: &Path) {
         for pair in contour.steps().windows(2).rev() {
             let to = *pair[0].points().last().expect("a contour is not closed");
-            self.go(back(&pair[1], to));
+            self.go(match pair[1] {
+                Step::Line(_) => Step::Line(to),
+                Step::Quadratic([control, _]) => Step::Quadratic([control, to]),
+                Step::Conic([control, _], weight) => Step::Conic([control, to], weight),
+                Step::Cubic([one, two, _]) => Step::Cubic([two, one, to]),
+                Step::Move(_) | Step::Close => unreachable!("a side is one open contour"),
+            });
         }
-    }
-}
-
-/// A step the other way around, to where it came from.
-fn back(step: &Step, to: Point) -> Step {
-    match *step {
-        Step::Line(_) => Step::Line(to),
-        Step::Quadratic([control, _]) => Step::Quadratic([control, to]),
-        Step::Conic([control, _], weight) => Step::Conic([control, to], weight),
-        Step::Cubic([one, two, _]) => Step::Cubic([two, one, to]),
-        Step::Move(_) | Step::Close => unreachable!("it is one within a contour"),
     }
 }
 

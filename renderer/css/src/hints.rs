@@ -643,7 +643,9 @@ fn html(element: &Element<'_>, to: &mut String) {
             put(to, "caption-side", "bottom")
         }
         "legend" => {
-            if let Some(side @ ("left" | "right" | "center")) = element.word("align").as_deref() {
+            // By selectors in Chrome 159, which take no spaces.
+            let align = given("align").map(|align| align.to_ascii_lowercase());
+            if let Some(side @ ("left" | "right" | "center")) = align.as_deref() {
                 put(to, "justify-self", side);
             }
         }

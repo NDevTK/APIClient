@@ -35,34 +35,6 @@ pub struct Face {
     has_pictures: bool,
     /// Where on its axes it is taken, empty at the default place.
     place: Vec<i16>,
-    /// As its bytes have it at that place.
-    look: Look,
-    made: Made,
-}
-
-/// How a font looks by itself.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Look {
-    /// From 1 to 1000.
-    pub weight: f32,
-    pub is_slanted: bool,
-}
-
-/// css-fonts-4 §7.3 Synthesized faces: what is made of a font that has none for it. Its widths are the font's own.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
-pub struct Made {
-    /// Its outlines are to be thickened by who fills them: see `Made::thicker`.
-    pub is_bold: bool,
-    pub is_slanted: bool,
-}
-
-impl Made {
-    /// SkScalerContextRec::useStrokeForFakeBold: how wide a line there is along the outline of a text of a size.
-    pub fn thicker(self, size: f32) -> f32 {
-        let from = ((size - 9.0) / (36.0 - 9.0)).clamp(0.0, 1.0);
-        let share = 1.0 / 24.0 + (1.0 / 32.0 - 1.0 / 24.0) * from;
-        if self.is_bold { size * share } else { 0.0 }
-    }
 }
 
 /// In font units. What stands below the baseline is negative.
@@ -95,14 +67,12 @@ impl Face {
         let widths = tables.get(b"hhea").u16(34).unwrap_or(0);
         Some(Face {
             has_pictures: strikes::has(&tables),
+            tables,
             units_per_em,
             characters,
             widths,
             shapes: shape::Shapes::default(),
             place: Vec::new(),
-            look: Look::of(&tables),
-            made: Made::default(),
-            tables,
         })
     }
 
@@ -118,43 +88,11 @@ impl Face {
 
     /// The font at these values of its axes, of which the last of a tag counts. An axis that is not among them is at its default.
     pub fn instance(&self, axes: &[([u8; 4], f32)]) -> Face {
-        let own = Look::of(&self.tables);
-        let at = |tag: [u8; 4]| variations::value(&self.tables, axes, tag);
-        let is_slanted =
-            at(*b"ital").is_some_and(|v| v >= 1.0) || at(*b"slnt").is_some_and(|v| v < 0.0);
         Face {
             place: variations::place(&self.tables, axes),
             shapes: self.shapes.elsewhere(),
-            look: Look {
-                weight: at(*b"wght").unwrap_or(own.weight),
-                is_slanted: own.is_slanted || is_slanted,
-            },
             ..self.clone()
         }
-    }
-
-    /// The same at the place that it has a name for, by its number from 1 on. 0 is the default place.
-    pub fn named(&self, number: u32) -> Face {
-        match variations::named(&self.tables, number) {
-            Some(axes) => self.instance(&axes),
-            None => self.clone(),
-        }
-    }
-
-    pub fn look(&self) -> Look {
-        self.look
-    }
-
-    /// The font with this made of it.
-    pub fn with(&self, made: Made) -> Face {
-        Face {
-            made,
-            ..self.clone()
-        }
-    }
-
-    pub fn made(&self) -> Made {
-        self.made
     }
 
     /// As FreeType chooses, and Skia after it: those of `hhea`, but the typographic ones where `OS/2` says so or `hhea` has none.
@@ -217,28 +155,7 @@ impl Face {
     }
 
     /// What is painted for a glyph at a size in pixels. Chrome paints one of more than 256 pixels from its outline at 64, made larger.
-    ///
-    /// Residual. Not covered: a picture of a slanted text, which stands upright. The next diff builds: its map. Absence shows as: an emoji
-    /// in an `em` that leans in Chrome.
     pub fn drawing(&self, glyph: u16, size: f32) -> Drawing {
-        match self.own_drawing(glyph, size) {
-            Drawing::Outline(pieces) if self.made.is_slanted => {
-                // FontPlatformData::CreateSkFont: by a quarter.
-                let lean = |[x, y]: [f32; 2]| [x - y / 4.0, y];
-                let lean = |piece: Piece| match piece {
-                    Piece::Move(to) => Piece::Move(lean(to)),
-                    Piece::Line(to) => Piece::Line(lean(to)),
-                    Piece::Quad(of) => Piece::Quad(of.map(lean)),
-                    Piece::Cubic(of) => Piece::Cubic(of.map(lean)),
-                    Piece::Close => Piece::Close,
-                };
-                Drawing::Outline(pieces.into_iter().map(lean).collect())
-            }
-            own => own,
-        }
-    }
-
-    fn own_drawing(&self, glyph: u16, size: f32) -> Drawing {
         let (units, place) = (self.units_per_em, &self.place);
         if self.has_pictures
             && let Some(picture) = strikes::picture(&self.tables, units, glyph, size)
@@ -258,23 +175,5 @@ impl Face {
             i64::from(self.units_per_em),
         );
         ((size << 16) + whole / 2) / whole
-    }
-}
-
-impl Look {
-    /// OpenType 1.9.1 OS/2 `usWeightClass` and `fsSelection`, or what `head` has of them.
-    fn of(tables: &Tables) -> Look {
-        let (os2, head) = (tables.get(b"OS/2"), tables.get(b"head"));
-        let style = head.u16(44).unwrap_or(0);
-        let usual = if style & 1 != 0 { 700 } else { 400 };
-        let weight = os2.u16(4).filter(|weight| *weight > 0).unwrap_or(usual);
-        // `ITALIC` and `OBLIQUE`.
-        let is_slanted = os2
-            .u16(62)
-            .map_or(style & 2 != 0, |of| of & (1 | 1 << 9) != 0);
-        Look {
-            weight: f32::from(weight.min(1000)),
-            is_slanted,
-        }
     }
 }

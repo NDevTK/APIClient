@@ -35,7 +35,9 @@
 <center> 33 d55 0 90 | i55 0 50
 <center> 34 d0 0 200 | i75 0 50
 <center> 35 d0 0 200 | i0 0 50
-<center> 36 b95 0 10
+<center> 36 t50 0 100 | u50 0 20 | i50 12 50
+<center> 37 t50 0 100 | u130 0 20 | i100 12 50
+<center> 38 b95 0 10
 <div align=center> 0 i75 0 50
 <div align=center> 1 i80 0 50
 <div align=center> 2 i0 0 50
@@ -72,7 +74,9 @@
 <div align=center> 33 d55 0 90 | i55 0 50
 <div align=center> 34 d0 0 200 | i75 0 50
 <div align=center> 35 d0 0 200 | i0 0 50
-<div align=center> 36 b95 0 10
+<div align=center> 36 t50 0 100 | u50 0 20 | i50 12 50
+<div align=center> 37 t50 0 100 | u130 0 20 | i100 12 50
+<div align=center> 38 b95 0 10
 <div align=right> 0 i150 0 50
 <div align=right> 1 i150 0 50
 <div align=right> 2 i0 0 50
@@ -109,7 +113,9 @@
 <div align=right> 33 d110 0 90 | i110 0 50
 <div align=right> 34 d0 0 200 | i150 0 50
 <div align=right> 35 d0 0 200 | i0 0 50
-<div align=right> 36 b190 0 10
+<div align=right> 36 t100 0 100 | u100 0 20 | i100 12 50
+<div align=right> 37 t50 0 100 | u130 0 20 | i100 12 50
+<div align=right> 38 b190 0 10
 <div align=left> 0 i0 0 50
 <div align=left> 1 i10 0 50
 <div align=left> 2 i0 0 50
@@ -146,7 +152,9 @@
 <div align=left> 33 d0 0 90 | i0 0 50
 <div align=left> 34 d0 0 200 | i0 0 50
 <div align=left> 35 d0 0 200 | i0 0 50
-<div align=left> 36 b0 0 10
+<div align=left> 36 t0 0 100 | u0 0 20 | i0 12 50
+<div align=left> 37 t50 0 100 | u130 0 20 | i100 12 50
+<div align=left> 38 b0 0 10
 <div align=center dir=rtl> 0 i75 0 50
 <div align=center dir=rtl> 1 i80 0 50
 <div align=center dir=rtl> 2 i0 0 50
@@ -183,7 +191,9 @@
 <div align=center dir=rtl> 33 d55 0 90 | i95 0 50
 <div align=center dir=rtl> 34 d0 0 200 | i75 0 50
 <div align=center dir=rtl> 35 d0 0 200 | i150 0 50
-<div align=center dir=rtl> 36 b95 0 10
+<div align=center dir=rtl> 36 t50 0 100 | u130 0 20 | i100 12 50
+<div align=center dir=rtl> 37 t50 0 100 | u130 0 20 | i100 12 50
+<div align=center dir=rtl> 38 b95 0 10
 <div align=right dir=rtl> 0 i150 0 50
 <div align=right dir=rtl> 1 i150 0 50
 <div align=right dir=rtl> 2 i0 0 50
@@ -220,7 +230,9 @@
 <div align=right dir=rtl> 33 d110 0 90 | i150 0 50
 <div align=right dir=rtl> 34 d0 0 200 | i150 0 50
 <div align=right dir=rtl> 35 d0 0 200 | i150 0 50
-<div align=right dir=rtl> 36 b190 0 10
+<div align=right dir=rtl> 36 t100 0 100 | u180 0 20 | i150 12 50
+<div align=right dir=rtl> 37 t50 0 100 | u130 0 20 | i100 12 50
+<div align=right dir=rtl> 38 b190 0 10
 <div align=left dir=rtl> 0 i0 0 50
 <div align=left dir=rtl> 1 i10 0 50
 <div align=left dir=rtl> 2 i0 0 50
@@ -257,7 +269,9 @@
 <div align=left dir=rtl> 33 d0 0 90 | i40 0 50
 <div align=left dir=rtl> 34 d0 0 200 | i0 0 50
 <div align=left dir=rtl> 35 d0 0 200 | i150 0 50
-<div align=left dir=rtl> 36 b0 0 10
+<div align=left dir=rtl> 36 t0 0 100 | u80 0 20 | i50 12 50
+<div align=left dir=rtl> 37 t50 0 100 | u130 0 20 | i100 12 50
+<div align=left dir=rtl> 38 b0 0 10
 <div style='text-align:center'> 0 i0 0 50
 <div style='text-align:center'> 1 i10 0 50
 <div style='text-align:center'> 2 i0 0 50
@@ -294,7 +308,9 @@
 <div style='text-align:center'> 33 d0 0 90 | i0 0 50
 <div style='text-align:center'> 34 d0 0 200 | i150 0 50
 <div style='text-align:center'> 35 d0 0 200 | i0 0 50
-<div style='text-align:center'> 36 b0 0 10
+<div style='text-align:center'> 36 t0 0 100 | u40 0 20 | i0 12 50
+<div style='text-align:center'> 37 t50 0 100 | u130 0 20 | i100 12 50
+<div style='text-align:center'> 38 b0 0 10
 ltr auto i0 0 50 | i0 10 200 | i0 20 300 | i75 30 50 | i7 40 50 | i0 50 200 | i0 60 10 | i0 70 50 | i0 70 200 | i0 80 30
 ltr normal i0 0 50 | i0 10 200 | i0 20 300 | i75 30 50 | i7 40 50 | i0 50 200 | i0 60 10 | i0 70 50 | i0 70 200 | i0 80 30
 ltr left i0 0 50 | i0 10 10 | i0 20 300 | i75 30 50 | i7 40 50 | i0 50 10 | i0 60 10 | i0 70 50 | i0 70 10 | i0 80 30

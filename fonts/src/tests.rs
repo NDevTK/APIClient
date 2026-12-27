@@ -2,7 +2,7 @@
 
 use crate::Piece::{Close, Cubic, Line, Move, Quad};
 use crate::shape::{Feature, Run, Shaped};
-use crate::{Drawing, Face, Look, Made};
+use crate::{Drawing, Face};
 use unicode::character::Script;
 
 fn words(words: &[u16]) -> Vec<u8> {
@@ -269,14 +269,13 @@ fn a_glyph_is_made_of_others() {
     assert_eq!(drawing(&tables, &[], 3), Drawing::Nothing);
 }
 
-/// One axis, `wght` from 100 to 900 with 400 between, and a name for 650.
+/// One axis, `wght` from 100 to 900 with 400 between.
 fn fvar() -> Vec<u8> {
-    let mut all = words(&[1, 0, 16, 2, 1, 20, 1, 8]);
+    let mut all = words(&[1, 0, 16, 2, 1, 20, 0, 8]);
     all.extend(b"wght");
     for value in [100, 400, 900, 0] {
         all.extend(words(&[value, 0]));
     }
-    all.extend(words(&[256, 0, 650, 0]));
     all
 }
 
@@ -319,49 +318,6 @@ fn a_place_of_an_axis_moves_the_points() {
         assert_eq!(face.instance(&axes).advance(1), width, "{weight}");
         assert!(face.has_axis(*b"wght") && !face.has_axis(*b"opsz"));
     }
-    let face = Face::read(font(&tables).into(), 0).expect("a font");
-    let of = |number| {
-        (
-            face.named(number).advance(1),
-            face.named(number).look().weight,
-        )
-    };
-    assert_eq!(
-        [0, 1, 2].map(of),
-        [(500.0, 400.0), (530.0, 650.0), (500.0, 400.0)]
-    );
-}
-
-/// Of a font that is light and upright.
-#[test]
-fn a_font_is_made_bold_and_slanted() {
-    let square = simple(&[(1, 0, 0), (1, 200, 0), (1, 200, 200), (1, 0, 200)]);
-    let [loca, glyf] = glyphs(&[vec![], square]);
-    let face = Face::read(font(&[loca, glyf]).into(), 0).expect("a font");
-    let look = Look {
-        weight: 400.0,
-        is_slanted: false,
-    };
-    assert_eq!(face.look(), look);
-    let made = Made {
-        is_bold: true,
-        is_slanted: true,
-    };
-    let leans = [
-        Move([0.0, 0.0]),
-        Line([20.0, 0.0]),
-        Line([25.0, -20.0]),
-        Line([5.0, -20.0]),
-        Close,
-    ];
-    let face = face.with(made);
-    assert_eq!(face.drawing(1, 100.0), Drawing::Outline(leans.into()));
-    assert_eq!(face.advance(1), 500.0);
-    assert_eq!(
-        [4.5, 9.0, 36.0, 72.0].map(|size| made.thicker(size)),
-        [0.1875, 0.375, 1.125, 2.25]
-    );
-    assert_eq!(Made::default().thicker(9.0), 0.0);
 }
 
 /// `CFF ` whose glyph 1 has this program, with one subroutine.

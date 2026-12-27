@@ -16,8 +16,7 @@ use raster::list::{Paint, Shape, pen_scale};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Path, Rect, Rule};
-use raster::stroke::Pen;
-use renderer_canvas::text::{Glyph, Set, thick};
+use renderer_canvas::text::{Glyph, Set};
 use renderer_css::keywords::kw;
 use renderer_css::style::Style;
 use renderer_css::transform::Flat;
@@ -990,17 +989,7 @@ fn write(
                     _ => None,
                 };
                 let Some(color) = color else {
-                    let more = own.more(&glyph.face);
-                    let outline = own.lined(&glyph.face, glyph.glyph, glyph.at, |path| {
-                        match pen.is_none() && more > 0.0 {
-                            true => thick(&path, more),
-                            false => path,
-                        }
-                    });
-                    let pen = pen.map(|pen| Pen {
-                        width: pen.width + more,
-                        ..pen
-                    });
+                    let outline = own.lined(&glyph.face, glyph.glyph, glyph.at, |path| path);
                     let Some(path) = outline else {
                         continue;
                     };
