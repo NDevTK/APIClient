@@ -97,7 +97,8 @@ impl Hits {
     }
 
     /// The same boxes with other styles: what is in a drawing may have moved by these.
-    pub fn of_others(&mut self) {
+    pub fn of_others(&mut self, laid: Laid<'_>) {
+        self.places.learn(laid);
         self.foreign = Mutex::default();
     }
 

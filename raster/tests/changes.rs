@@ -158,13 +158,15 @@ fn kept_from(first: impl FnOnce(&mut List), change: impl FnOnce(&mut List)) -> [
             bottom: top + TILE,
         };
         let own = drawn(&new, items.len(), part);
-        if !new.is_changed(&old, &changes, part) {
-            kept[0] += 1;
-            assert!(
-                own.pixels == drawn(&old, others.len(), part).pixels,
-                "{part:?}"
-            );
+        let changed = new.changed_part(&old, &changes, part);
+        kept[0] += usize::from(changed.is_none());
+        // Beside what changed it is as before, and that alone is as in all of the tile.
+        let mut parts = drawn(&old, others.len(), part);
+        if let Some(changed) = changed {
+            assert_eq!(changed.meet(part), changed);
+            parts.put(&drawn(&new, items.len(), changed));
         }
+        assert!(own.pixels == parts.pixels, "{part:?}");
         let is_same = |of| !new.is_changed(&old, of, part);
         let of = match (group, was) {
             (Some(_), Some(was)) if below.as_ref().is_some_and(is_same) => {

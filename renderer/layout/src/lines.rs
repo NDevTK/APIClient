@@ -83,18 +83,25 @@ pub trait Faces {
     /// The glyphs of a text that is one line, whose paragraph goes as the style says, and how wide it is.
     fn line(&mut self, style: &TextStyle, text: &[u16]) -> (Vec<Drawn>, f32) {
         let mut all = Vec::new();
-        let (mut pen, mut advances) = (0.0, Vec::new());
-        for units in visual::runs(text, style.is_rtl) {
-            advances.clear();
-            self.advances(style, text, units.clone(), &mut advances);
-            let glyphs = self.glyphs(style, text, units).into_iter();
-            all.extend(glyphs.map(|glyph| Drawn {
-                at: [glyph.at[0] + pen, glyph.at[1]],
-                ..glyph
-            }));
-            pen += advances.iter().sum::<f32>();
+        let mut pen = 0.0;
+        for (glyphs, width) in self.runs(style, text, style.is_rtl) {
+            all.extend(glyphs.into_iter().map(|glyph| glyph.moved(pen)));
+            pen += width;
         }
         (all, pen)
+    }
+
+    /// The parts of such a text that each go one way, from the left on, and how wide each is. `is_rtl`: the paragraph goes that way.
+    fn runs(&mut self, style: &TextStyle, text: &[u16], is_rtl: bool) -> Vec<(Vec<Drawn>, f32)> {
+        let mut advances = Vec::new();
+        let mut runs = Vec::new();
+        for units in visual::runs(text, is_rtl) {
+            advances.clear();
+            self.advances(style, text, units.clone(), &mut advances);
+            let glyphs = self.glyphs(style, text, units);
+            runs.push((glyphs, advances.iter().sum()));
+        }
+        runs
     }
 
     /// The first face that the style names, whose measures count for all of its text. None where there is no face at all.
@@ -126,6 +133,15 @@ pub struct Drawn {
     pub face: Arc<Face>,
     pub glyph: u16,
     pub at: [f32; 2],
+}
+
+impl Drawn {
+    pub fn moved(self, right: f32) -> Drawn {
+        Drawn {
+            at: [self.at[0] + right, self.at[1]],
+            ..self
+        }
+    }
 }
 
 /// Above and below a baseline.
@@ -263,37 +279,9 @@ impl Measured {
             .map(|(_, metrics)| *metrics)
     }
 
-    /// How many of the units go into so much room, from their first one on or from their last one back.
-    pub(crate) fn fitting(&self, units: Range<u32>, room: LayoutUnit, is_first: bool) -> u32 {
-        let mut fits = 0;
-        while fits < units.end - units.start {
-            let rest = match is_first {
-                true => units.start + fits..units.end,
-                false => units.start..units.end - fits,
-            };
-            let more = fits + self.letter(rest, is_first);
-            let own = match is_first {
-                true => units.start..units.start + more,
-                false => units.end - more..units.end,
-            };
-            if self.width(own) > room {
-                break;
-            }
-            fits = more;
-        }
-        fits
-    }
-
-    /// How many units the first letter of some has, or the last one: what has no width stands on the one before it.
-    pub(crate) fn letter(&self, units: Range<u32>, is_first: bool) -> u32 {
-        let has_width = |at: &u32| self.advances[*at as usize] > 0.0;
-        match is_first {
-            true => {
-                let next = (units.start + 1..units.end).find(has_width);
-                next.unwrap_or(units.end) - units.start
-            }
-            false => units.end - units.clone().rev().find(has_width).unwrap_or(units.start),
-        }
+    /// Whether a letter begins there and is not of the one before it, of which it has its width.
+    pub(crate) fn has_width(&self, unit: u32) -> bool {
+        self.advances[unit as usize] > 0.0
     }
 
     /// Each part that goes one way takes a whole number of the least units.

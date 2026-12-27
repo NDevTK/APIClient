@@ -141,6 +141,13 @@ fn codes_have_the_names_that_chrome_gives_them() {
 
 /// As `a_locale_says_what_chrome_says_of_it`.
 #[test]
+fn temporal_and_its_texts_are_those_of_chrome() {
+    let expected: Vec<&str> = include_str!("texts/temporal.txt").lines().collect();
+    check(include_str!("texts/temporal.js"), &expected);
+}
+
+/// As `a_locale_says_what_chrome_says_of_it`.
+#[test]
 fn an_array_is_opened_and_closed_as_in_chrome() {
     let expected: Vec<&str> = include_str!("texts/queues.txt").lines().collect();
     check(include_str!("texts/queues.js"), &expected);

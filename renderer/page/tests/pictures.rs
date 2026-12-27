@@ -250,6 +250,9 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "document.styleSheets[0].insertRule('p { background: linear-gradient(red, blue); border-radius: 3px }')",
         "canvas.getContext('2d').fillRect(0, 0, 5, 5)",
         "canvas.style.background = 'red'",
+        "cut.style.cssText = 'background: linear-gradient(red, blue); background-clip: text; color: transparent'",
+        "cut.firstChild.data = 'xx '",
+        "faded.firstElementChild.style.background = 'text blue'",
         "f.remove()",
     ];
     let markup = format!(

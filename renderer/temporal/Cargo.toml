@@ -1,0 +1,13 @@
+# Temporal without a page: dates, times and durations, what their texts say, their rounding, and the calendars and zones they are of.
+[package]
+name = "renderer-temporal"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+math.workspace = true
+renderer-locale.workspace = true

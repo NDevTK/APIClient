@@ -483,6 +483,23 @@ pub fn of_unsigned(mem: &mut Mem, v: u64) -> Value {
     write(mem, Big::of(false, vec![v as u32, (v >> 32) as u32])).expect("two digits")
 }
 
+/// A number of 128 bits.
+pub fn of_wide(mem: &mut Mem, v: i128) -> Value {
+    let size = v.unsigned_abs();
+    let digits = (0..4).map(|i| (size >> (32 * i)) as u32).collect();
+    write(mem, Big::of(v < 0, digits)).expect("four digits at most")
+}
+
+/// The number, where it has so many bits.
+pub fn wide(mem: &Mem, r: Ref<BigInt>) -> Option<i128> {
+    let v = read(mem, r);
+    let mut digits = v.digits.iter().rev();
+    let size = digits.try_fold(0_i128, |all, digit| {
+        all.checked_mul(1 << 32)?.checked_add(i128::from(*digit))
+    })?;
+    Some(if v.negative { -size } else { size })
+}
+
 /// ECMAScript §7.1.15 ToBigInt64 ( argument ) and §7.1.16 ToBigUint64: the lowest 64 bits.
 pub fn low_bits(mem: &Mem, r: Ref<BigInt>) -> u64 {
     let digits = read(mem, r).complement(2);

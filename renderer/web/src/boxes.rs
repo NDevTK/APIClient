@@ -1149,7 +1149,7 @@ impl<'a> View<'a> {
         let last = last.map(|at| kept.remove(at).1);
         let mut last = last.and_then(|last| Arc::try_unwrap(last).ok());
         if let Some(last) = last.as_mut().filter(|_| is_other) {
-            last.of_others();
+            last.of_others(self.laid);
         }
         let last = last.and_then(|mut last| last.follow(self.laid).then_some(last));
         let hits =

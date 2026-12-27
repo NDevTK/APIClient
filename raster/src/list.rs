@@ -201,7 +201,7 @@ impl Shape {
     }
 
     /// A rectangle around it.
-    fn bounds(&self) -> Option<Rect> {
+    pub fn bounds(&self) -> Option<Rect> {
         let (of, pen) = match self {
             Shape::Rect(of) | Shape::Whole(of) => return Some(*of),
             Shape::Path(path, _) | Shape::Sharp(path, _) => return path.bounds(),
@@ -513,6 +513,7 @@ impl<L: Deref<Target = List>> Picture<L> {
         let mut near = (None, tile_area);
         let mut layers = Layers {
             groups: &self.list.groups,
+            extents: &self.extents,
             filters: &self.filters,
             backdrops: &self.backdrops,
             is_cover,
@@ -823,10 +824,22 @@ impl List {
     }
 }
 
-/// Whether anything within a rectangle may show in an area, for which its edges are rounded.
+/// More than Skia moves an edge, and than the numbers of a page of a million pixels lose.
+const ROUND: f32 = 2.0;
+
+/// The pixels that something within a rectangle may show in, for which its edges are rounded.
+fn near_to(bounds: Rect) -> Area {
+    let of = Rect::new(
+        bounds.left - ROUND,
+        bounds.top - ROUND,
+        bounds.right + ROUND,
+        bounds.bottom + ROUND,
+    );
+    of.outside()
+}
+
+/// Whether anything within a rectangle may show in an area.
 fn is_near(bounds: Rect, area: Area) -> bool {
-    /// More than Skia moves an edge, and than the numbers of a page of a million pixels lose.
-    const ROUND: f32 = 2.0;
     bounds.right >= area.left as f32 - ROUND
         && bounds.bottom >= area.top as f32 - ROUND
         && bounds.left <= area.right as f32 + ROUND
@@ -836,6 +849,7 @@ fn is_near(bounds: Rect, area: Area) -> bool {
 /// The groups that are being drawn, each on a tile of its own.
 struct Layers<'l, 't> {
     groups: &'l [Group],
+    extents: &'l [Option<Rect>],
     filters: &'l [Option<filter::Made>],
     backdrops: &'l [Option<Behind>],
     /// A backdrop is white, whatever is below it.
@@ -897,10 +911,14 @@ impl Layers<'_, '_> {
         for of in &chain[same..] {
             let below = self.open.last().map_or(&*self.tile, |(_, tile)| tile);
             let filter = self.filters.get(*of as usize).and_then(Option::as_ref);
+            // Nothing of it is beside what it shows.
+            let own = self.extents[*of as usize].map(|own| near_to(own).meet(below.area));
+            let own = own.unwrap_or(below.area);
             let mut layer = match (filter, self.groups[*of as usize].begins_below) {
                 (Some(filter), _) => Tile::new(filter.needs(below.area)),
-                (None, true) => below.clone(),
-                (None, false) => Tile::new(below.area),
+                (None, true) if own == below.area => below.clone(),
+                (None, true) => below.piece(own),
+                (None, false) => Tile::new(own),
             };
             let behind = self.backdrops.get(*of as usize).and_then(Option::as_ref);
             if let (Some(behind), Some(own)) = (behind, &self.groups[*of as usize].backdrop) {
@@ -953,11 +971,13 @@ impl Layers<'_, '_> {
                 exact: [0.0; 4],
                 has_stages: false,
             };
+            let [x, y] = self.origin;
+            let area = region.area.meet(layer.area.shifted(-x, -y));
             match &region.mask {
-                None => painter.block(region.area, 255),
+                None => painter.block(area, 255),
                 Some(mask) => {
                     let sink = &mut painter;
-                    Masked { mask, sink }.block(region.area, 255);
+                    Masked { mask, sink }.block(area, 255);
                 }
             }
         }
