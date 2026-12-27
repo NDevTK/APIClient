@@ -110,10 +110,10 @@ Acts of others come to a page whose worker computes as to one that waits for an 
 | compiling: a goal of the parser; the units of the source; a list | 1; 1 for 64; 1 for 16 |
 | a node of the HTML parser, a token of a style sheet | 1 |
 | an element that is styled | 8 |
-| laying out: a box; its text; a change behind which a place is asked for | 1; 1 for 16 units; 64 |
+| laying out: a box; its text as it is taken, measured and cut into lines; a change behind which a place is asked for | 1; 1 for 16, for 4 and for 16 units; 64 |
 | a byte of a body that is read | 1 |
 
-None of these was measured against another on this engine: what each takes of the processor for a unit is unknown, and the first of them that is far off shows as a page whose turns last long at little work.
+One was measured against the others: on the saved react.dev, styling and laying out the page took 1.5 microseconds for each of 45,000 units, three times what a unit of linear.app's scripts takes (`explore` built with its checks, 2026-12-27). So its boxes rest behind 1,024 units, a third of the visit's turn (`PIECE`, web/src/boxes.rs). What the rest take for a unit is unknown, and the first of them that is far off shows as a page whose turns last long at little work.
 
 Three things that take time are charged to nobody: a fork, the collector, and the compiling of a function at its first call, which the solver has done in one go. They depend on which path came first, so they are no part of a path's work (CLAUDE.md, "Scheduler"). Against the host's budget and a lane's share a turn costs 400 units beside what it did: 0.2 ms went for a turn of a page that does 70 units in each, half a microsecond for a unit of linear.app, whose turns do thousands (`explore` built with its checks, 2026-12-26).
 
