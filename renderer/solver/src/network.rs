@@ -184,6 +184,7 @@ impl Behind {
             | Use::Module
             | Use::JsonModule
             | Use::TextModule
+            | Use::StyleModule
             | Use::Image
             | Use::LazyImage
             | Use::Backdrop
