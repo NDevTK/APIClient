@@ -1,0 +1,599 @@
+//! The renderer with some of its messages changed by chance, against the whole host: one left out, said twice or later, with another number,
+//! another document or another byte, or one that it never said. The page has it do all that the zone answers. A host may end such a renderer, and
+//! never itself.
+//!
+//! A seed says the changes, each by the place of the message that it is of. Of a run that ends the host the fewest that still do are looked for and
+//! stated; what stands for good goes to lying_renderer.rs.
+//!
+//!   cargo test --workspace --test changed_words -- [--seed <number>] [--seconds <number>] [--changes <changes>]
+//!
+//! With `--changes` what the server and the test see of the one run is shown.
+
+#[path = "hosts.rs"]
+mod hosts;
+
+use apiclient_messages::fonts::File;
+use apiclient_messages::records::Long;
+use apiclient_messages::sockets::Says;
+use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Target};
+use apiclient_messages::{Bytes, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame};
+use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
+use apiclient_sandbox::Channel;
+use hosts::{Asked, Chance, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How many runs there are where no time is said.
+const RUNS: u64 = 60;
+/// How long nothing comes of a host before it is asked to end, behind a change that the page waits for.
+const REST: Duration = Duration::from_millis(1200);
+/// The messages of a run that may be changed: a solver says about as many of the page.
+const MESSAGES: usize = 480;
+
+type Text = Str<LONGEST>;
+
+/// What becomes of the message at a place, with a number that says how.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Change {
+    /// It is not said.
+    Drops,
+    Twice,
+    /// It stands behind so many of the next.
+    Later,
+    /// It is said behind the next `Resting`.
+    Behind,
+    /// It names another request.
+    Number,
+    Document,
+    /// One of its bytes is another, where it is a message all the same.
+    Byte,
+    /// One that it did not say stands before it.
+    Says,
+    /// The process ends there.
+    Ends,
+}
+
+use Change::{
+    Behind, Byte, Document as OfDocument, Drops, Ends, Later, Number, Says as Adds, Twice,
+};
+
+const CHANGES: [Change; 9] = [
+    Drops, Twice, Later, Behind, Number, OfDocument, Byte, Adds, Ends,
+];
+
+/// The changes of a run, as its address has them: `place.change.how`, each behind a comma.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Changes(Vec<(usize, Change, u64)>);
+
+impl Changes {
+    fn of(seed: u64) -> Changes {
+        let mut chance = Chance(seed);
+        // Most bytes of a record change nothing that the conversation judges, so a fourth of all runs changes many of them.
+        let is_bytes = chance.below(4) == 0;
+        let count = if is_bytes { 20 } else { 1 + chance.below(6) };
+        let one = |_| {
+            let most = chance.one(&[MESSAGES / 8, MESSAGES / 3, MESSAGES]);
+            let place = chance.below(most);
+            // An end takes what stands behind it, so it is one of few.
+            let kinds = if chance.below(6) == 0 {
+                CHANGES.len()
+            } else {
+                CHANGES.len() - 1
+            };
+            (
+                place,
+                if is_bytes {
+                    Byte
+                } else {
+                    CHANGES[chance.below(kinds)]
+                },
+                chance.next() >> 40,
+            )
+        };
+        Changes((0..count).map(one).collect())
+    }
+
+    fn written(&self) -> String {
+        let one = |(place, change, how): &(usize, Change, u64)| {
+            let kind = CHANGES.iter().position(|of| of == change);
+            format!("{place}.{}.{how}", kind.expect("it is one of them"))
+        };
+        self.0.iter().map(one).collect::<Vec<_>>().join(",")
+    }
+
+    fn read(text: &str) -> Changes {
+        let one = |of: &str| {
+            let mut parts = of
+                .split('.')
+                .map(|part| part.parse::<u64>().expect("a number"));
+            let mut next = || parts.next().expect("three of them");
+            (next() as usize, CHANGES[next() as usize], next())
+        };
+        Changes(
+            text.split(',')
+                .filter(|of| !of.is_empty())
+                .map(one)
+                .collect(),
+        )
+    }
+}
+
+/// What the renderer in this process says, on its way.
+struct Mouth {
+    /// None until the page's first request says them.
+    changes: Option<Changes>,
+    /// How many messages there were since.
+    count: usize,
+    /// Those that wait, each with how many are to come before it, and none for one that waits for a rest.
+    held: Vec<(Option<usize>, ToHost)>,
+    /// The last request.
+    last: u32,
+}
+
+static MOUTH: Mutex<Mouth> = Mutex::new(Mouth {
+    changes: None,
+    count: 0,
+    held: Vec::new(),
+    last: 0,
+});
+
+/// A number near to this one, or far off.
+fn other(number: u32, how: u64) -> u32 {
+    match how % 8 {
+        0 => 0,
+        1 => u32::MAX,
+        2 => number.wrapping_add(1),
+        3 => 1,
+        more => number.saturating_sub(more as u32 - 3),
+    }
+}
+
+/// The same message of another request or question.
+fn with_number(mut message: ToHost, how: u64) -> ToHost {
+    match &mut message {
+        ToHost::Ask { request, .. }
+        | ToHost::AskHeader { request, .. }
+        | ToHost::AskBytes { request, .. }
+        | ToHost::FrameGone { request, .. }
+        | ToHost::Socket { request, .. }
+        | ToHost::Cancel { request }
+        | ToHost::Taken { request, .. } => request.0 = other(request.0, how),
+        ToHost::AskFace { ask, .. } => *ask = other(*ask, how),
+        ToHost::AskFont { file } => *file = File(other(file.0, how)),
+        ToHost::Resting { inputs, .. } => *inputs = other(*inputs, how),
+        _ => {}
+    }
+    message
+}
+
+fn with_document(mut message: ToHost, how: u64) -> ToHost {
+    match &mut message {
+        ToHost::Gap { document, .. }
+        | ToHost::Threw { document, .. }
+        | ToHost::Resting { document, .. }
+        | ToHost::Ask { document, .. }
+        | ToHost::Part { document, .. }
+        | ToHost::Drawn { document, .. }
+        | ToHost::FrameGone { document, .. } => {
+            *document = Document([0, 1, 2, 3, u32::MAX][how as usize % 5]);
+        }
+        _ => {}
+    }
+    message
+}
+
+/// The same with one of its bytes changed: mostly to a small number, which chooses among what a field may be.
+/// Of what is longer than a message, one is changed that is still one of it.
+fn with_byte(message: ToHost, how: u64) -> ToHost {
+    if let ToHost::Part {
+        document,
+        bytes,
+        last,
+    } = &message
+        && let Ok(long) = Piece::whole::<Long>(bytes)
+        && let Some(bytes) = other_byte(&long, how).bytes()
+        && let Some(bytes) = Bytes::new(bytes)
+    {
+        return ToHost::Part {
+            document: *document,
+            bytes,
+            last: *last,
+        };
+    }
+    other_byte(&message, how)
+}
+
+fn other_byte<T: Field + Clone + PartialEq>(message: &T, how: u64) -> T {
+    let mut bytes = Vec::new();
+    message.write(&mut bytes);
+    let mut chance = Chance(how);
+    for _ in 0..64 {
+        let at = chance.below(bytes.len());
+        let to = if chance.below(3) == 0 {
+            chance.next() as u8
+        } else {
+            chance.below(15) as u8
+        };
+        let was = std::mem::replace(&mut bytes[at], to);
+        match Piece::whole::<T>(&bytes) {
+            Ok(changed) if changed != *message => return changed,
+            _ => bytes[at] = was,
+        }
+    }
+    message.clone()
+}
+
+/// What a visit did that no page did.
+fn did(chance: &mut Chance) -> Did {
+    let mut text = |of: &[&str]| Text::new(chance.one(of)).expect("short");
+    let addresses = [
+        "",
+        "a",
+        "http://",
+        "data:,a",
+        "about:blank",
+        "ftp://localhost/",
+        "/b",
+        "http://far.test/",
+        "http://localhost/",
+    ];
+    let address = text(&addresses);
+    let words = text(&[
+        "",
+        "a=b",
+        "=",
+        "a=b; domain=test; path=/; max-age=9999999999999999999",
+        "\u{0}",
+        "\u{10ffff}",
+    ]);
+    let delta = Delta(chance.one(&[0, 1, -1, 9, i32::MIN, i32::MAX]));
+    match chance.below(12) {
+        0 => Did::Title { title: words },
+        1..=3 => Did::Entry {
+            address,
+            state: Bytes::new(*b"a").expect("short"),
+            how: chance.one(&[How::Pushed, How::Replaced, How::Went { delta }]),
+        },
+        4 => Did::Cookie { cookie: words },
+        5 => Did::Stored {
+            area: chance.one(&[Area::Local, Area::Session]),
+            key: chance.one(&[None, Some(words.clone())]),
+            value: chance.one(&[None, Some(words)]),
+        },
+        6 => Did::Reloads,
+        7 | 8 => Did::Goes { delta },
+        9 => Did::Icon { address },
+        10 => Did::Loaded,
+        _ => Did::Leaves {
+            to: Target {
+                method: Str::new(chance.one(&["GET", "POST", "", "a b", "CONNECT"]))
+                    .expect("short"),
+                address,
+                headers: List::new(Vec::new()).expect("it is short"),
+                body: chance.one(&[None, Some(Bytes::new(*b"a").expect("short"))]),
+                replaces: chance.below(2) == 0,
+                window: Text::new(chance.one(&["", "", "_blank"])).expect("short"),
+                policy: Str::new(chance.one(&["", "a", "no-referrer"])).expect("short"),
+                is_download: chance.below(4) == 0,
+            },
+        },
+    }
+}
+
+/// A message that no page asked for.
+fn made(last: u32, how: u64) -> ToHost {
+    let mut chance = Chance(how);
+    let request = Request(other(last, chance.next()));
+    let document = Document(chance.one(&[1, 1, 1, 2, 3]));
+    let piece = Bytes::new(*b"abc").expect("short");
+    let says = [
+        Says::Drops,
+        Says::Read { bytes: 1 },
+        Says::Read { bytes: 0 },
+        Says::Closes {
+            code: Some(1000),
+            reason: Str::new("").expect("short"),
+        },
+        Says::Closes {
+            code: Some(70_000),
+            reason: Str::new("a").expect("short"),
+        },
+        Says::Piece {
+            is_text: true,
+            bytes: piece.clone(),
+            last: false,
+        },
+        Says::Piece {
+            is_text: false,
+            bytes: piece,
+            last: true,
+        },
+    ];
+    let waits = [
+        Waits::Nothing,
+        Waits::Answers,
+        Waits::Paths,
+        Waits::Time { at: 0 },
+        Waits::Time { at: u32::MAX },
+        Waits::Memory,
+    ];
+    match chance.below(14) {
+        10.. => {
+            let at = chance.one(&[0, 0, 100, u32::MAX]);
+            let did = did(&mut chance);
+            let bytes = Long::Did { at, did }.bytes().expect("it is short");
+            ToHost::Part {
+                document,
+                bytes: Bytes::new(bytes).expect("it is short"),
+                last: true,
+            }
+        }
+        0..=2 => ToHost::Cancel { request },
+        3 => ToHost::FrameGone { document, request },
+        4 => ToHost::Taken {
+            request,
+            bytes: chance.one(&[0, 1, 3, u32::MAX]),
+        },
+        5..=7 => ToHost::Socket {
+            request,
+            says: chance.one(&says),
+        },
+        8 => ToHost::AskFont {
+            file: File(chance.below(3) as u32),
+        },
+        _ => ToHost::Resting {
+            document,
+            waits: chance.one(&waits),
+            at: chance.one(&[0, 1, u32::MAX]),
+            inputs: chance.below(2) as u32,
+            memory: chance.one(&[0, u64::MAX]),
+            done: chance.one(&[0, u64::MAX]),
+        },
+    }
+}
+
+impl Mouth {
+    /// What is said in place of this message.
+    fn says(&mut self, message: &ToHost) -> Vec<ToHost> {
+        if let ToHost::Ask {
+            request, address, ..
+        } = message
+        {
+            self.last = request.0;
+            let written = address.split_once("/changes/");
+            if let (None, Some((_, written))) = (&self.changes, written) {
+                self.changes = Some(Changes::read(written));
+                return vec![message.clone()];
+            }
+        }
+        let Some(Changes(changes)) = &self.changes else {
+            return vec![message.clone()];
+        };
+        let its: Vec<_> = changes
+            .iter()
+            .filter(|of| of.0 == self.count)
+            .copied()
+            .collect();
+        self.count += 1;
+        let mut says = vec![message.clone()];
+        for (_, change, how) in its {
+            match change {
+                Drops => says.clear(),
+                Twice => says.extend(says.clone()),
+                Later => {
+                    let count = how as usize % 12;
+                    self.held.extend(says.drain(..).map(|of| (Some(count), of)));
+                }
+                Behind => self.held.extend(says.drain(..).map(|of| (None, of))),
+                Number => says = says.into_iter().map(|of| with_number(of, how)).collect(),
+                OfDocument => says = says.into_iter().map(|of| with_document(of, how)).collect(),
+                Byte => says = says.into_iter().map(|of| with_byte(of, how)).collect(),
+                Adds => says.insert(0, made(self.last, how)),
+                Ends => std::process::exit(0),
+            }
+        }
+        let is_rest = matches!(message, ToHost::Resting { .. });
+        for (left, of) in std::mem::take(&mut self.held) {
+            match left {
+                Some(0) => says.push(of),
+                Some(left) => self.held.push((Some(left - 1), of)),
+                None if is_rest => says.push(of),
+                None => self.held.push((None, of)),
+            }
+        }
+        says
+    }
+}
+
+/// How the renderer in this process says something.
+fn say(message: &ToHost, mut zone: &Channel) -> std::io::Result<()> {
+    let mut mouth = MOUTH.lock().expect("nothing fails while it speaks");
+    let all = mouth.says(message);
+    let bytes: Vec<u8> = all.iter().flat_map(frame).collect();
+    zone.write_all(&bytes)
+}
+
+const PAGE: &str = r#"<!doctype html><title>a</title>
+<link rel=stylesheet href="/changes/CHANGES">
+<link rel=stylesheet href="/style.css"><link rel=icon href="/icon">
+<style>@font-face { font-family: a; src: url(/font) } p { font-family: a, serif }</style>
+<p>text<img src="/image"><img src="http://far.test:PORT/image">
+<iframe src="/frame"></iframe><iframe src="http://far.test:PORT/frame"></iframe><iframe srcdoc="<script src=/script.js></script>"></iframe>
+<script src="/script.js"></script><script type=module src="/module.js"></script><audio src="/audio"></audio>
+<script>
+document.cookie = "a=b"; localStorage.a = "b"; sessionStorage.a = "b"; history.pushState(1, "", "/?pushed");
+const all = [], url = (path, far) => (far ? "http://far.test:PORT" : "") + path;
+const does = (name, of) => all.push(of().catch(() => {}));
+for (const far of [false, true]) {
+  does("text", async () => (await fetch(url("/slow", far))).text());
+  does("posts", async () => (await fetch(url("/text", far), { method: "POST", body: "a", headers: { "x-a": "b" } })).json());
+  for (const redirect of ["follow", "manual", "error"]) does(redirect, () => fetch(url("/moves", far), { redirect }));
+  does("aborted", async () => { const of = new AbortController(); const got = fetch(url("/slow", far), { signal: of.signal }); of.abort(); await got; });
+}
+does("reads", async () => { const reader = (await fetch("/slow")).body.getReader(); await reader.read(); await reader.cancel(); });
+does("aborted late", async () => { const of = new AbortController(); const got = await fetch("/slow", { signal: of.signal }); of.abort(); await got.text(); });
+does("xhr", () => new Promise((done) => { const x = new XMLHttpRequest(); x.open("GET", "/slow"); x.onloadend = done; x.send(); }));
+does("events", () => new Promise((done) => { const of = new EventSource("/events"); of.onmessage = () => { of.close(); done(); }; }));
+for (const ends of [true, false]) does("socket", () => new Promise((done) => {
+  const of = new WebSocket("ws://localhost:PORT/socket");
+  of.onopen = () => { of.send("abc"); of.send(new Uint8Array(3)); };
+  of.onmessage = () => ends && of.close(1000, "a"); of.onclose = done; of.onerror = done;
+}));
+for (const type of ["classic", "module"]) does("worker", () => new Promise((done) => {
+  const of = new Worker("/worker.js", { type }); of.onmessage = () => { of.terminate(); done(); }; of.onerror = done;
+}));
+does("frame", async () => { const of = document.createElement("iframe"); of.src = "http://far.test:PORT/slow"; document.body.append(of); of.remove(); });
+does("frame moves", async () => { const of = document.querySelector("iframe"); of.src = "http://far.test:PORT/frame"; of.src = "/frame"; });
+Promise.all(all).then(() => { NEXT });
+</script>"#;
+
+/// What the server says to a page of these changes.
+fn server(changes: &str, asked: &Asked) -> Sends {
+    let host = asked.headers.iter().find(|(name, _)| name == "host");
+    let port = host.and_then(|(_, host)| host.rsplit(':').next());
+    let port = port.expect("a port of its own is in the field");
+    let of = |fields: &str, body: &str| {
+        Sends {
+        bytes: format!(
+            "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: x-a\r\n{fields}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into(),
+        closes: false,
+    }
+    };
+    let page = |next: &str| {
+        let page = PAGE.replace("PORT", port).replace("CHANGES", changes);
+        of("Content-Type: text/html\r\n", &page.replace("NEXT", next))
+    };
+    let is_plain = |kind: &str, body: &str| of(&format!("Content-Type: {kind}\r\n"), body);
+    if asked.method == "OPTIONS" {
+        return of("", "");
+    }
+    match &asked.path[..] {
+        "/" => page(r#"fetch("/over")"#),
+        "/leaves" => page(r#"location.href = "/""#),
+        "/script.js" => is_plain("text/javascript", "self.ran = true;"),
+        "/module.js" => is_plain("text/javascript", r#"import "/dependency.js"; import("/dependency.js?later");"#),
+        "/dependency.js" | "/dependency.js?later" => is_plain("text/javascript", "export default 1;"),
+        "/worker.js" => is_plain(
+            "text/javascript",
+            r#"fetch("/slow").catch(() => 0); fetch("/text").then((of) => of.text()).then(postMessage); new Worker("/script.js");"#,
+        ),
+        "/style.css" => is_plain("text/css", r#"@import "/more.css"; p { background: url(/image?style) }"#),
+        "/frame" => is_plain("text/html", r#"<script>document.cookie = "c=d"; history.replaceState(1, "", "/frame?b"); fetch("/text")</script>"#),
+        "/image" => is_plain("image/svg+xml", r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#),
+        "/events" => is_plain("text/event-stream", "data: a\n\n"),
+        "/moves" => Sends {
+            bytes: b"HTTP/1.1 302 Found\r\nAccess-Control-Allow-Origin: *\r\nLocation: /text\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            closes: false,
+        },
+        "/slow" => {
+            let mut sends = of("Content-Type: text/x-a\r\n", &"a".repeat(70_000));
+            // The rest of it never comes.
+            sends.bytes.truncate(69_000);
+            sends.closes = true;
+            sends
+        }
+        "/socket" => {
+            let key = asked.headers.iter().find(|(name, _)| name == "sec-websocket-key");
+            let accept = compute_sec_websocket_accept(&key.expect("a handshake has one").1);
+            let head = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n");
+            Sends {
+                bytes: [head.as_bytes(), b"\x81\x03abc"].concat(),
+                closes: true,
+            }
+        }
+        _ => is_plain("text/plain", "1"),
+    }
+}
+
+/// Runs a host at a page of these changes, of which the seed says the kind. Why it ended, where it is not well.
+fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<(), String> {
+    let written = changes.written();
+    let answers: Server = Arc::new(move |asked: &Asked| server(&written, asked));
+    let path = if seed.is_multiple_of(7) {
+        "/leaves"
+    } else {
+        "/"
+    };
+    let has = Has {
+        solver: !seed.is_multiple_of(3),
+        grants: seed.is_multiple_of(2),
+        window: seed.is_multiple_of(5),
+    };
+    let mut host = Host::start(programs, name, answers, path, has);
+    let is_shown = said("--changes").is_some();
+    loop {
+        let next = host.next(REST);
+        if let (true, Some(seen)) = (is_shown, &next) {
+            println!("{seen:?}");
+        }
+        match next {
+            Some(Seen::Ended(status)) => return host.is_well(status),
+            Some(Seen::Asked(path)) if path == "/over" => return host.stop(),
+            None => return host.stop(),
+            Some(_) => {}
+        }
+    }
+}
+
+/// The fewest of these changes that still end the host, and how it says that.
+fn fewest(programs: &Programs, mut changes: Changes, seed: u64, mut why: String) -> String {
+    let mut at = 0;
+    while at < changes.0.len() && changes.0.len() > 1 {
+        let mut less = changes.clone();
+        less.0.remove(at);
+        // What comes from the server comes at another moment each time.
+        let again = (0..4)
+            .find_map(|time| run(programs, &format!("{seed}-{at}-{time}"), &less, seed).err());
+        match again {
+            Some(still) => (changes, why) = (less, still),
+            None => at += 1,
+        }
+    }
+    format!(
+        "--seed {seed} --changes {}: {changes:?}: {why}",
+        changes.written()
+    )
+}
+
+/// What stands behind this word on the command line.
+fn said(word: &str) -> Option<String> {
+    std::env::args().skip_while(|of| of != word).nth(1)
+}
+
+fn main() {
+    if is_renderer() {
+        apiclient_renderer_process::run(say);
+    }
+    let programs = Programs::new(env!("CARGO_BIN_EXE_apiclient-renderer-process"));
+    let number = |word| said(word).map(|of| of.parse::<u64>().expect("a number stands behind it"));
+    let from = number("--seed").unwrap_or(1);
+    let given = said("--changes").map(|of| Changes::read(&of));
+    let seconds = number("--seconds").map(Duration::from_secs);
+    let began = Instant::now();
+    let (mut next, mut failed) = (from, Vec::new());
+    let is_over = |next: u64| match seconds {
+        Some(seconds) => began.elapsed() >= seconds,
+        None => next >= from + RUNS || given.is_some() && next > from,
+    };
+    while !is_over(next) {
+        let seeds: Vec<u64> = (next..next + if given.is_some() { 1 } else { 20 }).collect();
+        next += seeds.len() as u64;
+        failed.extend(all(3, &seeds, |seed| {
+            let changes = given.clone().unwrap_or_else(|| Changes::of(*seed));
+            let result = run(&programs, &seed.to_string(), &changes, *seed);
+            result.map_err(|why| fewest(&programs, changes, *seed, why))
+        }));
+    }
+    failed.iter().for_each(|why| println!("FAIL {why}"));
+    println!(
+        "{} runs from the seed {from} on, {} failed",
+        next - from,
+        failed.len()
+    );
+    drop(programs);
+    assert!(failed.is_empty(), "a page can end the host");
+}
