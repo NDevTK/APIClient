@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<style>@property --{syntax:"*";inherits:false}@property --q{syntax:"*";inherits:false}</style><div id=d></div><svg><text id="w" white-space="pre" font-size-adjust="2" buffered-rendering="static" color-rendering="optimizeSpeed"></text><symbol id="t" clip="rect(1px 10em 3rem 2em)"></symbol><symbol id="u" clip="var(--clip)" style="--clip: rect(1px 10em 3rem 2em)"></symbol><rect id=v clip="rect(1px,2px,3px,4px)" clip-rule=evenodd /></svg><script>/*print*/
+const o={push(...all){for(const one of all)print(one)}};const S=(a,b)=>o.push([a,b,CSS.supports(a,b)].join(" ")),C=a=>o.push([a,CSS.supports(a)].join(" "));
+S("--","1");S("--\\","1");S("width","var(--)");S("width","var(--,1px)");S("width","attr(-- px)");S("anchor-name","--");C("(--:1)");C("(---:1)");
+for(const v of ["a)","(])","[)]","({)","(a]b)","var(--a,!)","var(--a,;)","var(--a,(;))","var(--a,{!})","var(--a,)","var(--a) !","var(--a) ]","(var(--a)","[;]","(!)","{!}","a!b","'a","url(a b)","var(--a,url(a b))","var(--a,(]))","f(;)","var(--a;)","var(--a !)","env(x,!)","env(x,;)","attr(x,!)","attr(x,;)","if(else:!)","if(else:a;)","(var(--a,!))"]){S("--x",v);S("width",v)}
+// css-color-adjust-1 §2.4: a registered colour is of the element's own scheme, which its declarations may name.
+const sheet=document.createElement("style");sheet.textContent=`@property --k{syntax:"<color>";inherits:true;initial-value:red}@property --m{syntax:"<color> | <length>";inherits:false;initial-value:red}`;document.head.append(sheet);
+for(const css of ["color-scheme:dark;--k:light-dark(red,green)","color-scheme:light;--k:light-dark(red,green)","--k:light-dark(red,green)","--k:Canvas;color-scheme:dark","--k:Canvas","--s:dark;color-scheme:var(--s);--k:light-dark(red,green);font-size:20px","color-scheme:dark;--m:1em;font-size:33px","color-scheme:dark;--m:light-dark(#123456,#fedcba);--k:var(--m)"]){d.style.cssText=css;o.push(css+" => "+getComputedStyle(d).getPropertyValue("--k")+" "+getComputedStyle(d).getPropertyValue("--m"))}
+o.push([...document.styleSheets[0].cssRules].map(r=>r.cssText).join());
+d.style.cssText="--:3;color:red";o.push(d.style.cssText);d.style.setProperty("--","3");o.push(d.style.cssText);
+o.push(getComputedStyle(t).clip,getComputedStyle(u).clip,getComputedStyle(v).clip,getComputedStyle(v).clipRule, getComputedStyle(u).fontFamily, ...["whiteSpace","fontSizeAdjust","bufferedRendering","colorRendering"].map(n=>getComputedStyle(w)[n]));
+</script>

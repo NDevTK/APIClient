@@ -355,7 +355,7 @@ impl Calculation {
         while at < comma {
             let token = text.tokens[at as usize];
             let node = match token.kind {
-                Kind::Ident if text.is_custom(token) => {
+                Kind::Ident if text.is_dashed(token) => {
                     let ident = store.intern(text.source.name_text(token));
                     (name.is_none(), true, Op::Name(ident))
                 }

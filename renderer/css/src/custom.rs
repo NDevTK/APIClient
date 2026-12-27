@@ -98,7 +98,7 @@ impl Customs<'_> {
                                         is_waiting.set(is_waiting.get() || waits.contains(&name));
                                         match (own.get(&name), places.get(&name)) {
                                             (Some(value), _) => Known::Value(value.clone()),
-// This one is known to be in a cycle with it, and goes on without.
+                                            // This one is known to be in a cycle with it, and goes on without.
                                             (None, Some(place)) if low <= *place => {
                                                 Known::Value(None)
                                             }

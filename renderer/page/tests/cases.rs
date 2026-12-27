@@ -930,6 +930,16 @@ fn a_digest_is_that_of_chrome() {
 }
 
 #[test]
+fn any_value_is_told_from_none_as_in_chrome() {
+    check("any-values");
+}
+
+#[test]
+fn custom_properties_move_as_in_chrome() {
+    check("moving-variables");
+}
+
+#[test]
 fn a_value_moves_through_those_of_chrome() {
     check("animated-values");
 }

@@ -38,7 +38,7 @@ use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::{Reader, Sheet};
 use renderer_css::stand::Stands;
-use renderer_css::style::Style;
+use renderer_css::style::{Computed, Style};
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -1112,6 +1112,22 @@ impl Styled {
         self.whole_style(answers, element, None);
         let (resolver, maker) = (held(&self.resolver), held(&self.maker));
         resolver.length(&maker, self.matching(answers), element, unit)
+    }
+
+    /// See `Maker::custom`.
+    pub fn custom(&self, style: &Style, name: Name) -> Computed {
+        held(&self.maker).custom(style, name)
+    }
+
+    /// See `Maker::is_continuous`.
+    pub fn is_continuous(
+        &self,
+        store: &Store,
+        name: Name,
+        ends: [&Computed; 2],
+        current: &Computed,
+    ) -> bool {
+        held(&self.maker).is_continuous(store, name, ends, current)
     }
 
     /// See `Resolver::over`.

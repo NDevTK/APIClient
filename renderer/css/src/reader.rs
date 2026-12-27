@@ -516,7 +516,7 @@ impl Reader {
             (Basic::Truncated, Kind::Number) => {
                 Some(values.numeric(number().trunc(), Unit::Number))
             }
-            (Basic::DashedIdent, Kind::Ident) => (text.is_custom(token))
+            (Basic::DashedIdent, Kind::Ident) => (text.is_dashed(token))
                 .then(|| Item::Ident(reading.store.intern(text.source.name_text(token)))),
             (Basic::String, Kind::String) => Some(Item::String(
                 values.text(renderer_base::Text::from_units(&text.source.text(token))),

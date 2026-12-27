@@ -216,33 +216,36 @@ fn numeric(block: &Block, items: &[Item], environment: &Environment) -> Option<f
 
 /// css-transitions-1 §3 "matching transition-property value": how a longhand, or a custom property, goes from one value to another, and
 /// whether one that turns at once does so as well. The last one that names it counts.
-pub fn transition(
-    store: &Store,
-    style: &Style,
-    longhand: Option<u16>,
-    custom: Option<Name>,
-) -> Option<(Timing, bool)> {
+pub fn transition(store: &Store, style: &Style, of: Of) -> Option<(Timing, bool)> {
     let value = style.named("transition-property");
     let names = &Grammar::get().keywords;
     let is_it = |items: &&[Item]| {
         let name = match items {
             [Item::Keyword(word)] => names.name(*word).to_string(),
-            [Item::Ident(name)] if custom.is_some() => return custom == Some(*name),
+            [Item::Ident(name)] if of == Of::Custom(*name) => return true,
             [Item::Ident(name)] => store.text(*name).to_string().to_ascii_lowercase(),
             _ => return false,
         };
         if name == "all" {
-            return true;
+            return matches!(of, Of::Property(_));
         }
         let property = Property::of(&name);
-        property
-            .zip(longhand)
-            .is_some_and(|(property, longhand)| property.longhands().contains(&longhand))
+        matches!(of, Of::Property(at) if property.is_some_and(|of| of.longhands().contains(&at.0)))
     };
     let at = parts(value).iter().rposition(is_it)?;
     let timing = timing(store, style, "transition", at);
     let allows = word(style, "transition-behavior", at) == "allow-discrete";
     Some((timing, allows))
+}
+
+/// The custom properties that `transition-property` names. As in Chrome 159 `all` is none of them.
+pub fn customs(store: &Store, style: &Style) -> Vec<Name> {
+    let value = style.named("transition-property");
+    let names = value.items().iter().filter_map(|item| match item {
+        Item::Ident(name) if store.text(*name).to_string().starts_with("--") => Some(*name),
+        _ => None,
+    });
+    names.collect()
 }
 
 /// Whether a transition may be of the longhand: css-transitions-1 §3, by what Chrome 159 changes over time.

@@ -13,6 +13,7 @@ use crate::custom::Customs;
 use crate::declaration::{DeclarationReader, Initials, Set};
 use crate::forms::formed;
 use crate::grammar::Grammar;
+use crate::interpolate::{self, Way};
 use crate::keywords::kw;
 use crate::letter;
 use crate::numeric::Unit;
@@ -234,6 +235,75 @@ impl Styles {
         context.length(value, unit)
     }
 
+    /// The custom properties that a text names.
+    pub(crate) fn names(&mut self, store: &Store, text: &Text) -> Vec<Name> {
+        let cut = self.cut(store, text);
+        cut.map_or(Vec::new(), |cut| cut.names().collect())
+    }
+
+    /// Whether it is a custom property that has any value, so that no two have a way.
+    pub(crate) fn is_any(&self, of: Of) -> bool {
+        match of {
+            Of::Property(_) => false,
+            Of::Custom(name) => {
+                let of = self.registered.get(&name);
+                of.is_none_or(|of| of.syntax.is_any())
+            }
+        }
+    }
+
+    /// The computed value of a longhand or of a custom property, if it has one.
+    pub(crate) fn value(&self, style: &Style, of: Of) -> Option<Computed> {
+        match of {
+            Of::Property(property) => Some(style.get(property.0).clone()),
+            Of::Custom(name) => {
+                let text = self.variable(&style.variables, &style.alone, name)?;
+                Some(of_text((*text).clone()))
+            }
+        }
+    }
+
+    /// The same for a custom property, or none where it has no way between them.
+    pub(crate) fn mixed(
+        &self,
+        store: &Store,
+        name: Name,
+        ends: [&Computed; 2],
+        way: Way,
+        current: &Computed,
+    ) -> Option<Computed> {
+        let of = self.registered.get(&name)?;
+        let mixed = of.syntax.between(store, ends.map(text_of), way, current);
+        mixed.map(of_text)
+    }
+
+    /// Two computed values of a longhand or a custom property put together, or the one that is meant where they cannot be.
+    pub(crate) fn between(
+        &self,
+        store: &Store,
+        of: Of,
+        [from, to]: [&Computed; 2],
+        way: Way,
+        current: &Computed,
+    ) -> Computed {
+        match (of, way) {
+            (Of::Property(property), Way::Share(share)) => {
+                interpolate::animated(property.0, from, to, share, current)
+            }
+            (Of::Property(property), way) => {
+                let accumulates = matches!(way, Way::Accumulate);
+                interpolate::combined(property.0, from, to, accumulates, current)
+            }
+            (Of::Custom(name), way) => {
+                match (self.mixed(store, name, [from, to], way, current), way) {
+                    (Some(mixed), _) => mixed,
+                    (None, Way::Share(share)) if share < 0.5 => from.clone(),
+                    _ => to.clone(),
+                }
+            }
+        }
+    }
+
     /// §6.2 Style Container Features: whether the custom property of the element has this value, or any but its initial one.
     pub(crate) fn has_custom(
         &self,
@@ -251,6 +321,7 @@ impl Styles {
             size: pixels(near.style, ids().font_size),
             line: line(near.style),
             font: &|| self.environment.fonts.shares(face(near.style)),
+            dark: near.style.is_dark,
             ..Context::outside(&self.environment)
         };
         let value = match of {
@@ -288,6 +359,7 @@ impl Styles {
             size: pixels(parent, ids.font_size),
             line: line(parent),
             face: face(parent),
+            is_dark: parent.is_dark,
             is_known: [false; 2],
             in_cycle: HashSet::default(),
         };
@@ -322,6 +394,7 @@ impl Styles {
             making.fonts(&mut given);
             (fonts.size, fonts.line) = (making.context.size, making.context.line);
             fonts.face = making.face();
+            fonts.is_dark = making.context.dark;
             fonts.is_known = [true, is_line];
         };
         let mut given = self.given(
@@ -480,6 +553,7 @@ impl Styles {
             size: fonts.size,
             line: fonts.line,
             font: &|| environment.fonts.shares(fonts.face.clone()),
+            dark: fonts.is_dark,
             containers: on.containers,
             ..Context::outside(&environment)
         };
@@ -558,6 +632,21 @@ impl Styles {
         };
         self.parsed.insert(key, parsed.clone());
         parsed
+    }
+}
+
+/// The text of a custom property as a value, and back.
+pub(crate) fn of_text(text: Text) -> Computed {
+    let mut values = Values::default();
+    let text = values.text(text);
+    values.items = vec![Item::Tokens(text)];
+    Computed::of(values)
+}
+
+fn text_of(value: &Computed) -> &Text {
+    match value.items() {
+        [Item::Tokens(text)] => &value.values().texts[*text as usize],
+        _ => unreachable!("a custom property has a text"),
     }
 }
 
@@ -704,6 +793,8 @@ struct Fonts {
     size: f64,
     line: f64,
     face: Face,
+    /// The element has the dark colours, which is known with the size.
+    is_dark: bool,
     /// The two are the element's own.
     is_known: [bool; 2],
     /// These name something that waits for what is made of them: css-variables-1 §2.3 Resolving Dependency Cycles.

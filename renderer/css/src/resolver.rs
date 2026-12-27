@@ -2,12 +2,13 @@
 //! declarations match in one style share theirs. All of it is derived: made anew where the rules change. What a `Maker`
 //! keeps is good for any tree under the same rules, a `Resolver` is one tree's.
 
-use crate::block::{self, Block, Declaration};
+use crate::block::{self, Block, Declaration, Of};
 use crate::cascade::{Declared, Origin};
 use crate::compute::Environment;
 use crate::containers::Size;
 use crate::effects::Layer;
 use crate::hints::hints;
+use crate::interpolate::Way;
 use crate::keyframes::Frame;
 use crate::matching::Matching;
 use crate::motion;
@@ -16,8 +17,8 @@ use crate::pseudo::Element;
 use crate::recalc::{self, Round};
 use crate::rules::{Found, Rules, context};
 use crate::scopes::{self, Gather, Memos, Scopes};
-use crate::style::Style;
-use crate::styles::{Kind as ElementKind, Near, On, Styles};
+use crate::style::{Computed, Style};
+use crate::styles::{self, Kind as ElementKind, Near, On, Styles};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, attributes, node, shadow};
@@ -112,7 +113,7 @@ pub(crate) fn split(rules: &Scopes, found: &[Found]) -> (Arc<[Found]>, Option<Ar
 
 /// The styles that were made under one row of rules, and what else making them found out.
 pub struct Maker {
-    styles: Styles,
+    pub(crate) styles: Styles,
     shared: HashMap<Key, Shared, Seeded>,
     /// The blocks of `style` attributes and of hints, by their texts.
     blocks: HashMap<Text, Arc<Block>, Seeded>,
@@ -546,6 +547,26 @@ impl Maker {
         let block = Arc::new(block);
         self.blocks.insert(text, block.clone());
         block
+    }
+
+    /// The computed value of a custom property in a style. One without a value has an empty one.
+    pub fn custom(&self, style: &Style, name: Name) -> Computed {
+        let value = self.styles.value(style, Of::Custom(name));
+        value.unwrap_or_else(|| styles::of_text(Text::from("")))
+    }
+
+    /// Whether a transition of it has a way from the one to the other.
+    pub fn is_continuous(
+        &self,
+        store: &Store,
+        name: Name,
+        ends: [&Computed; 2],
+        current: &Computed,
+    ) -> bool {
+        let mixed = self
+            .styles
+            .mixed(store, name, ends, Way::Share(0.5), current);
+        mixed.is_some()
     }
 
     /// The style of an element by its rules, and whether it asked for its place among its siblings.

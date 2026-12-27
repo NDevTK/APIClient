@@ -3,13 +3,15 @@
 
 use crate::compute::{Computing, Context, Environment};
 use crate::grammar::Grammar;
+use crate::interpolate::{self, Way};
 use crate::keywords;
 use crate::parser::Text as Read;
 use crate::reader::{Reader, Reading};
+use crate::style::Computed;
 use crate::token::{Kind, Source};
 use crate::tokenizer::Tokens;
 use crate::unit::Unit;
-use crate::value::Values;
+use crate::value::{Item, Values};
 use crate::value_text;
 use renderer_base::{Text, Work};
 use renderer_content::store::{Name, Store};
@@ -144,21 +146,51 @@ impl Syntax {
         self.computed(store, &here, value) == self.computed(store, &other, value)
     }
 
-    /// Whether what a value comes to goes by the size of the element's own font, and by the height of its lines.
+    /// Whether what a value comes to goes by the size of the element's own font or by its colour scheme, and by the height of its lines.
     pub fn asks_font(&self, store: &Store, context: &Context<'_>, value: &Text) -> [bool; 2] {
-        // Few values have such a unit: a digit stands before it.
-        let units: Vec<u16> = value.units().collect();
-        let is_one = |pair: &[u16]| {
-            let [digit, letter] = [pair[0], pair[1]].map(|unit| u8::try_from(unit).unwrap_or(0));
-            digit.is_ascii_digit() && b"ecil".contains(&letter.to_ascii_lowercase())
-        };
-        if self.is_any() || !units.windows(2).any(is_one) {
+        let is_color = |of: &Component| matches!(of, Component::Type(at, _) if TYPES[usize::from(*at)].0 == "color");
+        if self.0.iter().flatten().any(is_color) {
+            let all = [false, true].map(|dark| Context { dark, ..*context });
+            let [light, dark] = all.map(|of| self.computed(store, &of, value));
+            if light != dark {
+                return [true, false];
+            }
+        }
+        if self.is_any() || !has_font_unit(value) {
             return [false; 2];
         }
         let own = self.computed(store, context, value);
         let (size, line) = (context.size * 3.0 + 1.0, context.line * 3.0 + 1.0);
         let others = [Context { size, ..*context }, Context { line, ..*context }];
         others.map(|other| self.computed(store, &other, value) != own)
+    }
+
+    /// Between two computed values, css-values-4 §3, or none where they are not of one type that has a way.
+    pub(crate) fn between(
+        &self,
+        store: &Store,
+        ends: [&Text; 2],
+        way: Way,
+        current: &Computed,
+    ) -> Option<Text> {
+        let environment = Environment::default();
+        let context = Context::outside(&environment);
+        self.0.iter().flatten().find_map(|component| {
+            let Component::Type(at, _) = component else {
+                return None;
+            };
+            let [from, to] = ends.map(|end| match end {
+                Text::Latin1(units) => typed(component, store, &context, &units[..]),
+                Text::Units(units) => typed(component, store, &context, &units[..]),
+            });
+            let name = TYPES[usize::from(*at)].0;
+            let mixed = interpolate::typed(name, [&from?, &to?], way, current)?;
+            Some(Text::from_units(&value_text::write(
+                store,
+                mixed.values(),
+                mixed.items(),
+            )))
+        })
     }
 
     /// Whether a value is of the syntax.
@@ -173,19 +205,35 @@ impl Syntax {
         let Some(components) = &self.0 else {
             return Some(value.clone());
         };
-        match value {
-            Text::Latin1(units) => computed(components, store, context, &units[..]),
-            Text::Units(units) => computed(components, store, context, &units[..]),
-        }
+        let computed = components.iter().find_map(|component| match value {
+            Text::Latin1(units) => typed(component, store, context, &units[..]),
+            Text::Units(units) => typed(component, store, context, &units[..]),
+        })?;
+        Some(match (computed.values(), computed.items()) {
+            // The words of the syntax itself.
+            (values, [Item::Tokens(text)]) => values.texts[*text as usize].clone(),
+            (values, items) => Text::from_units(&value_text::write(store, values, items)),
+        })
     }
 }
 
-fn computed<U: Unit>(
-    components: &[Component],
+/// Whether a value may have a unit of the font. Few have: a digit stands before it.
+pub(crate) fn has_font_unit(value: &Text) -> bool {
+    let units: Vec<u16> = value.units().collect();
+    let is_one = |pair: &[u16]| {
+        let [digit, letter] = [pair[0], pair[1]].map(|unit| u8::try_from(unit).unwrap_or(0));
+        digit.is_ascii_digit() && b"ecil".contains(&letter.to_ascii_lowercase())
+    };
+    units.windows(2).any(is_one)
+}
+
+/// What a text comes to if it is of the component. Words of the syntax are left as they are.
+fn typed<U: Unit>(
+    component: &Component,
     store: &Store,
     context: &Context<'_>,
     units: &[U],
-) -> Option<Text> {
+) -> Option<Computed> {
     let mut tokens = Tokens::default();
     let read = tokens.step(units, &mut Work::new(u32::MAX));
     assert!(read, "a text of 2^32 units");
@@ -194,7 +242,7 @@ fn computed<U: Unit>(
         tokens: &tokens.list,
     };
     let span = text.trimmed(0..text.end());
-    components.iter().find_map(|component| match component {
+    match component {
         Component::Word(word, multiplier) => {
             let mut at = span.start;
             let mut words = Vec::new();
@@ -215,7 +263,10 @@ fn computed<U: Unit>(
             }
             let one = words.len() == 1 || *multiplier > 0 && !words.is_empty();
             let between = if *multiplier == 2 { ", " } else { " " };
-            one.then(|| Text::from(words.join(between).as_str()))
+            let mut values = Values::default();
+            let text = values.text(Text::from(words.join(between).as_str()));
+            values.items = vec![Item::Tokens(text)];
+            one.then(|| Computed::of(values))
         }
         Component::Type(at, multiplier) => {
             let step = Grammar::get().typed(*at, *multiplier);
@@ -240,11 +291,8 @@ fn computed<U: Unit>(
                 base: None,
             };
             let items = computing.of_a_type(&found.items);
-            Some(Text::from_units(&value_text::write(
-                store,
-                &computing.to,
-                &items,
-            )))
+            computing.to.items = items;
+            Some(Computed::of(computing.to))
         }
-    })
+    }
 }
