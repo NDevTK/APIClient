@@ -205,7 +205,8 @@ impl Row<'_> {
     fn beside(&self, x: f64) -> Option<usize> {
         let along = |x: f64| if self.is_rtl { -x } else { x };
         let x = along(x);
-        let (mut behind, mut before): (Option<(f64, usize)>, Option<(f64, usize)>) = (None, None);
+        let mut behind: Option<(f64, usize)> = None;
+        let mut before: Option<(f64, usize)> = None;
         for (at, piece) in self.pieces.iter().enumerate() {
             let ends = [piece.at[0], piece.at[0] + piece.size[0]].map(|x| along(x.pixels()));
             let (start, end) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
