@@ -204,7 +204,7 @@ impl Maker<'_> {
     }
 
     /// css-multicol-1 §6: the content of a multi-column container, in a strip between any two boxes that span its columns.
-    fn strips(&mut self, kids: Vec<Kid>) -> Vec<Kid> {
+    fn strips(&mut self, of: &BoxStyle, kids: Vec<Kid>) -> Vec<Kid> {
         let (mut all, mut open) = (Vec::new(), Vec::new());
         for kid in kids {
             let style = &self.contents.get(kid.id).style;
@@ -214,12 +214,12 @@ impl Maker<'_> {
                 continue;
             }
             if !open.is_empty() {
-                all.push(self.wrap_in(BoxStyle::strip(), std::mem::take(&mut open)));
+                all.push(self.wrap_in(of.strip(), std::mem::take(&mut open)));
             }
             all.push(kid);
         }
         if !open.is_empty() {
-            all.push(self.wrap_in(BoxStyle::strip(), open));
+            all.push(self.wrap_in(of.strip(), open));
         }
         all
     }
@@ -340,7 +340,7 @@ impl Builder {
             _ => maker.tables(kids),
         };
         let kids = match is_of_columns {
-            true => maker.strips(kids),
+            true => maker.strips(&filled.inside, kids),
             false => kids,
         };
         let kids = match content {

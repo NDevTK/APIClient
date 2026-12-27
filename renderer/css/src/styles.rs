@@ -166,6 +166,8 @@ pub enum Kind {
     Button,
     /// A `legend`, which is a block wherever it is, as in Chrome 159.
     Legend,
+    /// A `table`, whose text does not go where the blocks around it are sent, as in Chrome 159.
+    Table,
     /// What shows something else than what is in it, or ends a line.
     Replaced,
     /// `::before` or `::after`, for which `content: normal` is `none` (css-content-3 §2).
@@ -1120,7 +1122,7 @@ impl Making<'_> {
             "contents"
                 if !matches!(
                     kind,
-                    Kind::Plain | Kind::Generated | Kind::Button | Kind::Legend
+                    Kind::Plain | Kind::Generated | Kind::Button | Kind::Legend | Kind::Table
                 ) =>
             {
                 self.put_word(ids.display, "none");
@@ -1131,6 +1133,9 @@ impl Making<'_> {
                 self.put_word(ids.display, "inline-block");
             }
             _ => {}
+        }
+        if kind == Kind::Table && self.word(ids.text_align).starts_with("-webkit-") {
+            self.put_word(ids.text_align, "start");
         }
         // css-display-3 §2.7 Automatic Box Type Transformations, and css-position-3 §2.
         let away = matches!(self.word(ids.position), "absolute" | "fixed");

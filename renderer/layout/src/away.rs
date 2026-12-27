@@ -270,6 +270,7 @@ impl Layouter {
             more: [LayoutUnit::ZERO; 2],
             page: None,
             is_item: false,
+            justify: None,
             sets: [Set::Own; 2],
         };
         let edges = edges(style, [around[0]; 2]);

@@ -742,7 +742,7 @@ fn used_of(own: &Own<'_>) -> Used {
     }
     // CSS 2 §10.3.3: the margins of a block that are `auto` have what is left over.
     if style.outer == Outer::Block && !style.is_floating() && !style.is_out_of_flow() {
-        margin[LEFT] = left_of(style, whole[0], room[0], false);
+        margin[LEFT] = left_of(style, whole[0], room[0], (None, false));
         if style.margin[RIGHT].is_none() {
             margin[RIGHT] = (room[0] - whole[0] - margin[LEFT]).or_zero();
         }
