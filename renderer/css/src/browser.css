@@ -178,6 +178,7 @@ select {
   border-radius: 0; text-wrap: nowrap;
 }
 ::placeholder { color: light-dark(#757575, #a9a9a9); direction: inherit !important; pointer-events: none !important; }
+input::placeholder { overflow: hidden; text-overflow: inherit; white-space: pre; overflow-wrap: normal; }
 :is(input, textarea, select, button):disabled { cursor: default; }
 input[type=range i]:disabled { color: #c5c5c5; }
 input:not([type=range i], [type=checkbox i], [type=radio i]):disabled, textarea:disabled {

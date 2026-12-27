@@ -244,6 +244,12 @@ fn a_fieldset_has_its_legend_in_its_border() {
 }
 
 #[test]
+fn the_text_of_a_field_is_cut_while_it_has_no_focus() {
+    let markup = include_str!("pictures/cut-fields.html");
+    check(markup, include_str!("pictures/cut-fields.txt"), 0);
+}
+
+#[test]
 fn a_font_without_a_bold_or_slanted_face_gets_one() {
     let markup = include_str!("pictures/made-faces.html");
     // The ends of one that is slanted.
