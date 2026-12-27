@@ -4,7 +4,7 @@ use crate::requests::{Asked, Asking, is_first_of_worker};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, LAYERS, TILES, Tile, UNSHOWN};
-use apiclient_messages::records::{Finding, Long, Step};
+use apiclient_messages::records::{Finding, Long, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
@@ -99,6 +99,10 @@ pub struct Conversation {
     files: HashMap<File, Asks>,
     /// The number of the last frame of each document, and of the last that was shown.
     frames: HashMap<Document, [u32; 2]>,
+    /// Of how many units each text is that the records of a document name, by its number.
+    texts: HashMap<Document, Vec<u32>>,
+    /// How many questions were said that led the paths of each document.
+    questions: HashMap<Document, u32>,
     /// How many inputs each document was given.
     inputs: HashMap<Document, u32>,
 }
@@ -483,7 +487,48 @@ impl Conversation {
         if matches!(&long, Long::Finding { finding } if !opens(finding)) {
             return Err(Broken::Attack(document));
         }
+        self.judge_texts(document, &long)?;
         Ok(Some(Heard::Long(document, Box::new(long))))
+    }
+
+    /// The texts and the questions of a document are counted, and none is named that was not said.
+    fn judge_texts(&mut self, document: Document, long: &Long) -> Result<(), Broken> {
+        let texts = self.texts.entry(document).or_default();
+        if let Long::Text { text } = long {
+            if text.number as usize != texts.len() {
+                return Err(Broken::Order(document));
+            }
+            let length = text.text.encode_utf16().count();
+            texts.push(
+                u32::try_from(length).expect("a text has fewer units than it may have bytes"),
+            );
+        }
+        let stands = |of: &Words| {
+            of.behind.as_ref().is_none_or(|behind| {
+                let end = behind.at.checked_add(of.length);
+                let whole = texts.get(behind.text as usize);
+                end.is_some_and(|end| whole.is_some_and(|whole| end <= *whole))
+            })
+        };
+        let questions = self.questions.entry(document).or_default();
+        let last = match long {
+            Long::Record { record } => record.needs,
+            Long::Question { question } => {
+                let names = question.of.iter().flat_map(|part| part.from.iter());
+                let mut names = names.map(|place| place.source as usize);
+                if question.number != *questions || names.any(|of| of >= question.sources.len()) {
+                    return Err(Broken::Order(document));
+                }
+                question.before
+            }
+            _ => None,
+        };
+        if last.is_some_and(|last| last >= *questions) {
+            return Err(Broken::Order(document));
+        }
+        *questions += u32::from(matches!(long, Long::Question { .. }));
+        let all_stand = long.words().into_iter().all(stands);
+        all_stand.then_some(()).ok_or(Broken::Order(document))
     }
 
     /// A frame comes at any time from the document's last bytes on, at rest as well: a person who scrolls sees more of it.

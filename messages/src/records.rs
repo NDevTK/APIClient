@@ -23,6 +23,39 @@ choice! {
         /// What the page did on the visit, and when, in milliseconds since it began, by its own clock.
         Did { at: u32, did: visit::Did, } = 3,
         Finding { finding: Finding, } = 4,
+        Text { text: Named, } = 5,
+        Question { question: Question, } = 6,
+    }
+}
+
+record! {
+    /// A text that records name, said once and before the first that does: a page asks many questions of one reply, and a record costs what
+    /// its questions are and not what the reply is.
+    pub struct Named {
+        /// They are counted from 0 in each document.
+        pub number: u32,
+        pub text: Text,
+    }
+}
+
+record! {
+    /// A text of a record that may be any length.
+    pub struct Words {
+        /// All of it, where it is short.
+        pub begin: Text,
+        /// Of how many units it is.
+        pub length: u32,
+        /// None for a short one, and for one that is too long to be said.
+        pub behind: Option<Behind>,
+    }
+}
+
+record! {
+    /// Where a text stands that is a part of a named one.
+    pub struct Behind {
+        pub text: u32,
+        /// The unit that it begins at.
+        pub at: u32,
     }
 }
 
@@ -38,10 +71,11 @@ record! {
         pub headers: List<HeaderOf, 4096>,
         pub body: Option<Content>,
         pub at: Option<CodePlace>,
-        pub needs: List<Need, 4096>,
-        /// How many of the needs came before these and are left out.
-        pub cut: u32,
-        /// Answers the path was given to questions that are not among the needs.
+        /// The last question that led the path here.
+        pub needs: Option<u32>,
+        /// How many answers the path was given that its texts do not have.
+        pub given: u32,
+        /// Those of them to what is no question here.
         pub unexplained: u32,
         /// What the path did with an unknown as if it were the text at hand, unasked: other texts may never come here.
         pub assumed: List<Str<256>, 256>,
@@ -64,7 +98,7 @@ record! {
     /// Which source of the record, and what it held.
     pub struct Held {
         pub source: u32,
-        pub text: Text,
+        pub text: Words,
     }
 }
 
@@ -75,16 +109,27 @@ record! {
         pub class: Class,
         /// Whether it holds on this path what it held on the visit.
         pub is_visits: bool,
-        /// None where the record names only values in it by their places in JSON: the parts have those.
+        /// None for a reply that was made up where the record names only values in it: the rest is nobody's.
         pub texts: Option<TextsOf>,
+        pub bound: Bound,
+    }
+}
+
+choice! {
+    /// What the path was asked of a source.
+    pub enum Bound {
+        Nothing = 1,
+        Something = 2,
+        /// Whether it is one text, which it is.
+        Exact = 3,
     }
 }
 
 record! {
     /// What a source held on the visit, and on this path.
     pub struct TextsOf {
-        pub visit: Text,
-        pub held: Text,
+        pub visit: Words,
+        pub held: Words,
     }
 }
 
@@ -169,10 +214,17 @@ record! {
 }
 
 record! {
-    /// What the path was asked, in the order of the questions.
-    pub struct Need {
+    /// What paths were asked of what they read, and answered. It is said once for all that came to it behind the same ones, so that a record
+    /// costs no more the longer its path is.
+    pub struct Question {
+        /// They are counted from 0 in each document.
+        pub number: u32,
+        /// The one before it on these paths.
+        pub before: Option<u32>,
+        /// The names of those that `of` names.
+        pub sources: List<Text, 1024>,
         /// The text that the question was about.
-        pub of: Runs,
+        pub of: List<About, { LONGEST / 5 }>,
         pub what: What,
         pub yes: bool,
         /// The path was told the answer, which the text it held does not have.
@@ -180,15 +232,23 @@ record! {
     }
 }
 
+record! {
+    /// A part of a text that a question was about, as a `Run` is one of a request's.
+    pub struct About {
+        pub text: Option<Words>,
+        pub from: List<Place, 256>,
+    }
+}
+
 choice! {
     pub enum What {
-        Equals { text: Text, } = 1,
-        Has { text: Text, at: At, } = 2,
+        Equals { text: Words, } = 1,
+        Has { text: Words, at: At, } = 2,
         /// So many units, both ends included.
         Length { least: u32, most: u32, } = 3,
         /// The number it converts to, and whether each end is one of them.
         Number { least: Real, most: Real, with_least: bool, with_most: bool, } = 4,
-        Matches { pattern: Text, flags: Str<16>, } = 5,
+        Matches { pattern: Words, flags: Str<16>, } = 5,
         Json = 6,
         /// A question in words.
         Other { text: Text, } = 7,
@@ -283,7 +343,35 @@ choice! {
     }
 }
 
+impl What {
+    fn words(&self) -> Option<&Words> {
+        match self {
+            What::Equals { text }
+            | What::Has { text, .. }
+            | What::Matches { pattern: text, .. } => Some(text),
+            What::Length { .. } | What::Number { .. } | What::Json | What::Other { .. } => None,
+        }
+    }
+}
+
 impl Long {
+    /// Those of its texts that may be a part of a named one.
+    pub fn words(&self) -> Vec<&Words> {
+        match self {
+            Long::Record { record } => {
+                let texts = record.sources.iter().filter_map(|of| of.texts.as_ref());
+                let sources = texts.flat_map(|of| [&of.visit, &of.held]);
+                sources.collect()
+            }
+            Long::Question { question } => {
+                let of = question.of.iter().filter_map(|part| part.text.as_ref());
+                of.chain(question.what.words()).collect()
+            }
+            Long::Sighting { sighting } => sighting.held.iter().map(|of| &of.text).collect(),
+            Long::Did { .. } | Long::Finding { .. } | Long::Text { .. } => Vec::new(),
+        }
+    }
+
     /// The bytes that its parts carry, or none where they are more than there may be.
     pub fn bytes(&self) -> Option<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -348,6 +436,11 @@ mod tests {
             kept: Kept::Decoded,
             path: Some(text("/user/id")),
         };
+        let words = |is: &str| Words {
+            begin: text(is),
+            length: is.len() as u32,
+            behind: None,
+        };
         let run = |is: Option<&str>, from: Vec<Place>| Run {
             text: is.map(text),
             from: List::new(from).unwrap(),
@@ -361,9 +454,14 @@ mod tests {
                 class: Class::Other,
                 is_visits: false,
                 texts: Some(TextsOf {
-                    visit: text("{}"),
-                    held: text("{\"user\":{\"id\":7}}"),
+                    visit: words("{}"),
+                    held: Words {
+                        begin: text("{\"user\""),
+                        length: 500_000,
+                        behind: Some(Behind { text: 2, at: 0 }),
+                    },
                 }),
+                bound: Bound::Something,
             }])
             .unwrap(),
             method: runs(vec![run(Some("PUT"), Vec::new())]),
@@ -382,29 +480,37 @@ mod tests {
                 runs: runs(vec![run(Some("{}"), Vec::new())]),
             }),
             at: None,
-            needs: List::new(vec![Need {
-                of: runs(vec![run(Some("7"), vec![place])]),
-                what: What::Number {
-                    least: (-0.0).into(),
-                    most: f64::INFINITY.into(),
-                    with_least: false,
-                    with_most: true,
-                },
-                yes: true,
-                given: false,
-            }])
-            .unwrap(),
-            cut: 0,
+            needs: Some(2),
+            given: 2,
             unexplained: 1,
             assumed: List::new(vec![Str::new("a key of a Map").unwrap()]).unwrap(),
             made_up: List::new(vec![text("GET https://a.test/api/me")]).unwrap(),
             uncalled: Some(text("save at 1:20 of script 3")),
         };
-        let long = Long::Record { record };
-        let bytes = long.bytes().unwrap();
-        assert_eq!(Long::of(&bytes), Ok(long));
-        for cut in 0..bytes.len() {
-            assert!(Long::of(&bytes[..cut]).is_err(), "{cut}");
+        let question = Question {
+            number: 1,
+            before: Some(0),
+            sources: List::new(vec![text("window.name")]).unwrap(),
+            of: List::new(vec![About {
+                text: Some(words("7")),
+                from: List::new(vec![place]).unwrap(),
+            }])
+            .unwrap(),
+            what: What::Number {
+                least: (-0.0).into(),
+                most: f64::INFINITY.into(),
+                with_least: false,
+                with_most: true,
+            },
+            yes: true,
+            given: false,
+        };
+        for long in [Long::Record { record }, Long::Question { question }] {
+            let bytes = long.bytes().unwrap();
+            assert_eq!(Long::of(&bytes), Ok(long));
+            for cut in 0..bytes.len() {
+                assert!(Long::of(&bytes[..cut]).is_err(), "{cut}");
+            }
         }
     }
 }
