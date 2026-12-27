@@ -21,7 +21,7 @@ use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Content, Did, Input, Opens};
+use apiclient_messages::visit::{Act as OfPointer, Content, Did, Input, Opens};
 use apiclient_messages::{
     Destination, Document, Field, On, Paths, Request, ToHost, ToRenderer, Waits,
 };
@@ -76,6 +76,18 @@ fn most(all: u64) -> usize {
     usize::try_from(all / LEAST).unwrap_or(usize::MAX)
 }
 
+/// How much work the solver of a page that its own script left goes on for without anything new: it is worth less than the page that the
+/// script went to, and a script may go on to ever new ones.
+///
+/// A placeholder, as the next is: how late a solver finds something behind so much work without was measured on no real site.
+const QUIET: u64 = 2 * SLICE as u64;
+
+/// HTML §6.4.1 "transient activation duration": 5 seconds in Chrome. What a page asks for so soon behind a press is the person's.
+const ACTIVE: Duration = Duration::from_secs(5);
+
+/// How many such pages one line of them has solvers for.
+const BEHIND: usize = 8;
+
 /// How many texts a page's searches may have been given in vain until it is taken to have none left that leads anywhere.
 ///
 /// A placeholder as well: every row of testing/findings is found within it.
@@ -102,7 +114,9 @@ pub struct Page {
     pub opens: Opens,
     /// The page that this one came of by an act of its own, or that the person loaded again.
     pub from: Option<PageId>,
+    /// The bytes that are there, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
+    pub stream: Option<u64>,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -186,21 +200,30 @@ struct Worker {
     at: u32,
     /// An answer reached it since its slice began.
     is_told: bool,
-    /// How many requests of it have no answer, and questions about fonts. A socket is one until nothing more comes of it on the visit,
-    /// and for the solver, which is done with what came so far, until it is open.
+    /// How many requests of it have no answer, its document's among them until all of that is there, and questions about fonts. A socket is one
+    /// until nothing more comes of it on the visit, and for the solver, which is done with what came so far, until it is open.
     open: usize,
     crashed: Option<String>,
+    /// How much work it had done as it said a record or a finding last.
+    news: u64,
+}
+
+/// The page of the document that another page loaded again, whose solver goes on for both.
+struct Again {
+    of: PageId,
+    /// What the solver of the other page finds as it opens, while not all of its document is there: that may be another one after all.
+    unless: Option<Box<Opens>>,
 }
 
 /// A page, from its visit's beginning until nothing of it runs.
 struct Visited {
-    /// What it was asked for by, and what came where it has a solver.
+    /// What it was asked for by, and what came.
     address: String,
     body: Vec<u8>,
     /// The first of the pages that led to it: see `Page::from`.
     line: PageId,
     /// The page whose solver this one has in place of one of its own: that which it loaded again.
-    solved_with: Option<PageId>,
+    solved_with: Option<Again>,
     document: DocumentRecord,
     top_level_site: String,
     /// The moment that the page's own clock counts from. It lies behind the one that the page began at by as much as a request of the
@@ -212,16 +235,25 @@ struct Visited {
     replay: Replay,
     sockets: Sockets,
     streams: Streams,
+    /// The send that the bytes of its document still come of.
+    stream: Option<u64>,
     /// What it did whose moment on that clock has not come, in its order.
     acts: VecDeque<(u32, Did, DocumentRecord)>,
     /// How many bytes these are.
     acts_size: usize,
+    /// When the person last pressed something in it.
+    pressed: Option<Instant>,
+    /// Whether its scripts asked for another page last without an act of the person, and whether that led away from it.
+    goes_itself: bool,
+    is_left_so: bool,
     /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
     frames: VecDeque<Frame>,
     /// What each request that the solver made was asked for, by its number.
     asked: BTreeMap<u32, AskedFor>,
     /// The style sheets and scripts that each of the renderers was given, by whether it is the visit's and by the number of its request.
     namers: BTreeMap<(bool, u32), Namer>,
+    /// What each request was for and what became of it, in words, for whoever reads why a renderer was ended for one.
+    fates: BTreeMap<(bool, u32), (String, &'static str)>,
     /// Whether it was told that the solver has nothing left.
     is_told: bool,
     /// Whether the solver ended for want of memory.
@@ -324,7 +356,8 @@ pub fn selftest(pump: &Pump) -> Result<(), String> {
     let mut renderer = Renderer::start(pump, &program(), &[], Paths::All);
     let renderer = renderer.as_mut().map_err(|refused| refused.0.clone())?;
     let opens = Opens::at("https://a.test/").expect("it is short");
-    renderer.open(DOCUMENT, (SLICE, u64::MAX), &opens, b"<!doctype html>");
+    renderer.open(DOCUMENT, (SLICE, u64::MAX), &opens);
+    renderer.reads(DOCUMENT, 0, b"<!doctype html>", true);
     loop {
         let Some(Next::Peer(_, event)) = pump.next_any(None) else {
             return Err("nothing came of it".to_owned());
@@ -375,9 +408,17 @@ fn is_near(a: &Url, b: &Url) -> bool {
 }
 
 impl Worker {
-    fn start(pump: &Pump, paths: Paths, memory: u64, page: &Page) -> Result<Worker, Refused> {
+    /// Has a renderer begin with a page, of whose document these bytes are there, and maybe no others.
+    fn start(
+        pump: &Pump,
+        paths: Paths,
+        memory: u64,
+        opens: &Opens,
+        (body, is_whole): (&[u8], bool),
+    ) -> Result<Worker, Refused> {
         let mut renderer = Renderer::start(pump, &program(), &[], paths)?;
-        renderer.open(DOCUMENT, (SLICE, memory), &page.opens, &page.body);
+        renderer.open(DOCUMENT, (SLICE, memory), opens);
+        renderer.reads(DOCUMENT, 0, body, is_whole);
         Ok(Worker {
             renderer,
             state: State::Runs,
@@ -387,10 +428,21 @@ impl Worker {
             at: 0,
             inputs: 0,
             taken: 0,
-            open: 0,
+            open: (!is_whole).into(),
             is_told: false,
             crashed: None,
+            news: 0,
         })
+    }
+
+    /// Gives it the next bytes of its document, so many milliseconds after that began. `last`: nothing comes behind them.
+    fn reads(&mut self, at: u32, bytes: &[u8], last: bool) {
+        if self.state == State::Ends {
+            return;
+        }
+        self.open -= usize::from(last);
+        self.renderer.reads(DOCUMENT, at, bytes, last);
+        self.goes_on();
     }
 
     /// Gives it the next slice of work, so many milliseconds after its page began, and so many bytes of memory.
@@ -541,6 +593,12 @@ impl Worker {
         }
     }
 
+    /// Ends one that nobody wants anything more of, at once.
+    fn stop(&mut self) {
+        self.state = State::Ends;
+        self.renderer.stop();
+    }
+
     fn end(&mut self) {
         if self.state != State::Ends {
             self.state = State::Ends;
@@ -583,40 +641,97 @@ impl Solving {
             return Ok(id);
         }
         let Some(memory) = self.makes_room(room) else {
-            let url = page.document.url.clone();
             let id = self.begin(pump, page, wants, None)?;
-            self.paused = Some(id);
-            says_paused(&url, true);
+            self.has_no_room(id);
             return Ok(id);
         };
-        let solver = Worker::start(pump, Paths::All, memory, &page);
+        let body = (&page.body[..], page.stream.is_none());
+        let solver = Worker::start(pump, Paths::All, memory, &page.opens, body);
         let solver = solver.map_err(|why| crate::refused(&why)).ok();
         self.begin(pump, page, wants, solver)
     }
 
+    /// A page is not solved, for the room that this would take.
+    fn has_no_room(&mut self, id: PageId) {
+        self.paused = Some(id);
+        says_paused(&self.pages[&id].document.url, true);
+    }
+
     /// The page whose solver goes on for this one, which its own acts led back to the same document (`again`). Pages that load themselves again,
     /// or go in circles, would have a solver each time, of which none comes far. Where another document stands there now, the solver of the
-    /// one before ends, and what it found is in the records.
-    fn same(&mut self, to: &Page) -> Option<PageId> {
+    /// one before ends, and what it found is in the records. A document that is not all there may be the same: see `Again`.
+    fn same(&mut self, to: &Page) -> Option<Again> {
         let line = self.pages.get(&to.from?)?.line;
+        let of = self.solved_at(line, &to.document.url)?;
+        let page = &self.pages[&of];
+        if page.address == to.document.url && page.stream.is_none() {
+            if to.stream.is_some() {
+                let unless = Some(Box::new(to.opens.clone()));
+                return Some(Again { of, unless });
+            }
+            if again::is_same(&page.body, &to.body) {
+                return Some(Again { of, unless: None });
+            }
+        }
+        self.end_solver(of);
+        None
+    }
+
+    /// The page of a line that has the solver at the place of this address, which its query and its fragment are no part of.
+    fn solved_at(&self, line: PageId, address: &str) -> Option<PageId> {
         let place = |address: &str| address.split(['?', '#']).next().map(str::to_owned);
-        let mut pages = self.pages.iter_mut();
-        let (id, page) = pages.find(|(_, page)| {
+        let has_it = |(id, page): (&PageId, &Visited)| {
             let mut solver = page.solver.iter();
             let is_there = page.line == line && solver.any(|of| of.state != State::Ends);
-            is_there && place(&page.address) == place(&to.document.url)
-        })?;
-        if page.address == to.document.url && again::is_same(&page.body, &to.body) {
-            return Some(*id);
+            (is_there && place(&page.address) == place(address)).then_some(*id)
+        };
+        self.pages.iter().find_map(has_it)
+    }
+
+    fn end_solver(&mut self, of: PageId) {
+        let page = self.pages.get_mut(&of).expect("a page that has one");
+        page.solver.iter_mut().for_each(Worker::stop);
+    }
+
+    /// Begins the solvers of the pages that were taken for others until all of their documents was there, where they are none of them.
+    pub fn begin_late(&mut self, pump: &Pump, room: u64) {
+        let is_known = |page: &Visited| {
+            let again = page.solved_with.as_ref();
+            page.stream.is_none() && again.is_some_and(|again| again.unless.is_some())
+        };
+        let known = self.pages.iter().filter(|(_, page)| is_known(page));
+        let known: Vec<PageId> = known.map(|(id, _)| *id).collect();
+        for id in known {
+            let page = self.pages.get_mut(&id).expect("just seen");
+            let again = page.solved_with.as_mut().expect("just seen");
+            let opens = again.unless.take().expect("just seen");
+            let page = &self.pages[&id];
+            if let Some(of) = self.solved_at(page.line, &page.address) {
+                let before = &self.pages[&of];
+                let is_one = before.address == page.address && before.stream.is_none();
+                if is_one && again::is_same(&before.body, &page.body) {
+                    let page = self.pages.get_mut(&id).expect("just seen");
+                    page.solved_with = Some(Again { of, unless: None });
+                    continue;
+                }
+                self.end_solver(of);
+            }
+            let memory = self.makes_room(room);
+            let page = self.pages.get_mut(&id).expect("just seen");
+            page.solved_with = None;
+            let Some(memory) = memory else {
+                self.has_no_room(id);
+                continue;
+            };
+            let solver = Worker::start(pump, Paths::All, memory, &opens, (&page.body, true));
+            page.solver = solver.map_err(|why| crate::refused(&why)).ok();
         }
-        page.solver.iter_mut().for_each(Worker::end);
-        None
     }
 
     /// The page whose solver this one has: itself, but where it was loaded again.
     pub fn solves(&self, page: PageId) -> PageId {
-        let of = self.pages.get(&page).and_then(|of| of.solved_with);
-        of.unwrap_or(page)
+        let of = self.pages.get(&page).and_then(|of| of.solved_with.as_ref());
+        of.map_or(page, |again| again.of)
     }
 
     /// How many bytes one more solver has where the machine has `room` left for them, for which the oldest end where they are too many. None
@@ -660,7 +775,8 @@ impl Solving {
         wants: Wanted,
         solver: Option<Worker>,
     ) -> Result<PageId, Refused> {
-        let mut visit = Worker::start(pump, Paths::Visit, u64::MAX, &page)?;
+        let body = (&page.body[..], page.stream.is_none());
+        let mut visit = Worker::start(pump, Paths::Visit, u64::MAX, &page.opens, body)?;
         visit.renderer.say(&ToRenderer::Shown {
             document: DOCUMENT,
             frame: 0,
@@ -671,11 +787,7 @@ impl Solving {
         let from = page.from.and_then(|from| self.pages.get(&from));
         let new = Visited {
             address: page.document.url.clone(),
-            body: if solver.is_some() {
-                page.body
-            } else {
-                Vec::new()
-            },
+            body: page.body,
             line: from.map_or(id, |from| from.line),
             solved_with: None,
             document: page.document,
@@ -686,11 +798,16 @@ impl Solving {
             replay: Replay::default(),
             sockets: Sockets::default(),
             streams: Streams::default(),
+            stream: page.stream,
             acts: VecDeque::new(),
             acts_size: 0,
+            pressed: None,
+            goes_itself: false,
+            is_left_so: false,
             frames: VecDeque::new(),
             asked: BTreeMap::new(),
             namers: BTreeMap::new(),
+            fates: BTreeMap::new(),
             is_told: false,
             is_full: false,
             is_own: false,
@@ -699,9 +816,18 @@ impl Solving {
         Ok(id)
     }
 
-    /// The person left the page: what its visit did later never came to be. It is solved on.
-    pub fn leave(&mut self, page: PageId) {
+    /// The page asked for another in its place.
+    pub fn asks_to_go(&mut self, page: PageId) {
         if let Some(page) = self.pages.get_mut(&page) {
+            let is_persons = |pressed: Instant| pressed.elapsed() < ACTIVE;
+            page.goes_itself = !page.pressed.is_some_and(is_persons);
+        }
+    }
+
+    /// The person left the page: what its visit did later never came to be. It is solved on. `is_its`: whether the page asked for that.
+    pub fn leave(&mut self, page: PageId, is_its: bool) {
+        if let Some(page) = self.pages.get_mut(&page) {
+            page.is_left_so = is_its && page.goes_itself;
             page.visit.iter_mut().for_each(Worker::end);
             page.acts.clear();
             page.acts_size = 0;
@@ -765,6 +891,14 @@ impl Solving {
 
     /// The person does this to a page, now. Whether there is a visit that takes it.
     pub fn person(&mut self, id: PageId, input: Input) -> bool {
+        let is_press = match &input {
+            Input::Pointer { pointer } => matches!(pointer.act, OfPointer::Press { .. }),
+            Input::Key { .. } => true,
+            _ => false,
+        };
+        let page = self.pages.get_mut(&id).filter(|_| is_press);
+        page.into_iter()
+            .for_each(|page| page.pressed = Some(Instant::now()));
         self.does(id, |renderer, at| {
             renderer.say(&ToRenderer::Input {
                 document: DOCUMENT,
@@ -863,7 +997,10 @@ impl Solving {
             }
             // Until a message comes the visit does nothing.
             if let Some(visit) = &page.visit
-                && visit.open == page.sockets.all.len() + page.streams.of_visit()
+                && visit.open
+                    == page.sockets.all.len()
+                        + page.streams.of_visit()
+                        + usize::from(page.stream.is_some())
                 && matches!(visit.state, State::Rests(_))
                 && !visit.has_more()
             {
@@ -882,9 +1019,7 @@ impl Solving {
                     Has::Answer(answer, took, namer) => {
                         let place = (false, asked.request.0);
                         page.namers.extend(namer.map(|namer| (place, namer)));
-                        if let Some(solver) = &mut page.solver {
-                            solver.answer(&asked, answer, took, &page.document);
-                        }
+                        page.answers(false, &asked, answer, took);
                     }
                     Has::More => {
                         if let Some(solver) = &mut page.solver {
@@ -954,8 +1089,12 @@ impl Solving {
     pub fn hear_stream(&mut self, send: u64, event: FromStream, zone: &mut Zone<'_>) {
         let mut pages = self.pages.values_mut();
         // A page that has gone has none.
-        if let Some(page) = pages.find(|page| page.streams.all.contains_key(&send)) {
-            page.streams_on(send, event, zone);
+        let has_it =
+            |page: &&mut Visited| page.stream == Some(send) || page.streams.all.contains_key(&send);
+        match pages.find(has_it) {
+            Some(page) if page.stream == Some(send) => page.reads_on(send, &event, zone),
+            Some(page) => page.streams_on(send, event, zone),
+            None => {}
         }
     }
 
@@ -1060,14 +1199,25 @@ impl Solving {
         visit.is_some_and(|visit| visit.state != State::Ends)
     }
 
-    /// Ends the solvers that have nothing left, but for that of the page that is shown, which the person may yet ask for more.
+    /// Ends the solvers that have nothing left, but for that of the page that is shown, which the person may yet ask for more. Of the pages that
+    /// their own scripts left, those end too that found nothing new for `QUIET`, and in each line the oldest beyond `BEHIND`.
     pub fn end_done(&mut self, shown: Option<PageId>) {
-        for (id, page) in &mut self.pages {
-            if let Some(solver) = &mut page.solver
-                && Some(*id) != shown
-                && solver.is_done()
-            {
-                solver.end();
+        let mut lines: BTreeMap<PageId, usize> = BTreeMap::new();
+        for (id, page) in self.pages.iter_mut().rev() {
+            let Some(solver) = &mut page.solver else {
+                continue;
+            };
+            if solver.state == State::Ends || Some(*id) == shown {
+                continue;
+            }
+            let mut is_over = solver.is_done();
+            if page.is_left_so {
+                let behind = lines.entry(page.line).or_default();
+                *behind += 1;
+                is_over |= *behind > BEHIND || solver.done >= solver.news + QUIET;
+            }
+            if is_over {
+                solver.stop();
             }
         }
     }
@@ -1135,6 +1285,14 @@ impl Solving {
 impl Visited {
     fn answers(&mut self, is_visits: bool, asked: &Asked, answer: Answer, took: u32) {
         let page = self.document.clone();
+        if let Some((_, fate)) = self.fates.get_mut(&(is_visits, asked.request.0)) {
+            *fate = match &answer {
+                Answer::Reply(_) => "had a reply",
+                Answer::Failed => "failed",
+                Answer::Unsent => "was not sent",
+                Answer::Elsewhere => "is elsewhere",
+            };
+        }
         if let Some(worker) = self.worker(is_visits) {
             worker.answer(asked, answer, took, &page);
         }
@@ -1167,9 +1325,34 @@ impl Visited {
         self.answers(true, &socket.asked, answer, took);
     }
 
+    /// This came of the document, which has its moment in both renderers. The solver goes on with one that the person left: they asked for it,
+    /// and what it holds is what is solved.
+    fn reads_on(&mut self, send: u64, event: &FromStream, zone: &mut Zone<'_>) {
+        let at = self.at(Instant::now());
+        // One that was cut off ends where it does, as in Chrome.
+        let (bytes, last) = match event {
+            FromStream::Bytes(bytes) => (&bytes[..], false),
+            FromStream::Ended(_) => (&[][..], true),
+        };
+        let workers = self.visit.iter_mut().chain(&mut self.solver);
+        workers.for_each(|of| of.reads(at, bytes, last));
+        self.body.extend_from_slice(bytes);
+        if last {
+            self.stream = None;
+        } else {
+            zone.net.stream_taken(send, bytes.len());
+        }
+    }
+
     /// Lets go of the sockets and the streams of a renderer that is no more.
     fn lets_go(&mut self, zone: &mut Zone<'_>) {
         let is_gone = |of: &Worker| of.state == State::Ends;
+        let mut workers = self.visit.iter().chain(&self.solver);
+        if workers.all(is_gone)
+            && let Some(send) = self.stream.take()
+        {
+            zone.fetch.drop_stream(zone.net, send);
+        }
         for is_visits in [true, false] {
             if self.worker(is_visits).as_ref().is_none_or(is_gone) {
                 let all = self.streams.take_of(is_visits);
@@ -1202,13 +1385,19 @@ impl Visited {
         }
         for hears in all {
             // How far the server is with the page's messages is the visit's alone.
-            if self.solver.is_some() && !matches!(hears, Hears::Read { .. }) {
+            if self.has_solver() && !matches!(hears, Hears::Read { .. }) {
                 self.replay.hears(place, Came::Socket(hears.clone()), took);
             }
             if let Some(visit) = &mut self.visit {
                 visit.hears(request, Came::Socket(hears), took);
             }
         }
+    }
+
+    /// Whether a solver goes the ways of the visit after it, or may come to.
+    fn has_solver(&self) -> bool {
+        let is_open = |again: &Again| again.unless.is_some();
+        self.solver.is_some() || self.solved_with.as_ref().is_some_and(is_open)
     }
 
     fn worker(&mut self, is_visits: bool) -> &mut Option<Worker> {
@@ -1235,6 +1424,11 @@ impl Visited {
         };
         let worker = self.worker(is_visits);
         let worker = worker.as_mut().expect("a renderer that did not end");
+        if let Event::Long(_, long) = &event
+            && matches!(**long, Long::Record { .. } | Long::Finding { .. })
+        {
+            worker.news = worker.done;
+        }
         let said = match event {
             Event::Said(ToHost::Gap { what, on: at, .. }) => Said::Gap(rows::gap(&what), on(at)),
             Event::Said(ToHost::Threw { what, on: at, .. }) => {
@@ -1434,6 +1628,9 @@ impl Visited {
         if self.is_own {
             return Err("a page of the browser's own asks for nothing".to_owned());
         }
+        let of = format!("{:?} {}", asked.destination, asked.address);
+        self.fates
+            .insert((who.is_visits, asked.request.0), (of, "is open"));
         if who.is_visits {
             self.comes(asked.at);
             let place = self.replay.makes((*asked).clone());
@@ -1461,10 +1658,20 @@ impl Visited {
         let Some(by) = asked.by else {
             return Ok(None);
         };
-        let found = self.namers.get(&(who.is_visits, by.0));
-        let found =
-            found.ok_or_else(|| format!("a style sheet or a script by request {}", by.0))?;
-        Ok(Some(found))
+        let place = (who.is_visits, by.0);
+        let why = || {
+            let whose = if who.is_visits { "visit" } else { "solver" };
+            let (of, fate) = match self.fates.get(&place) {
+                Some((of, fate)) => (&of[..], *fate),
+                None => ("nothing", "was never asked for"),
+            };
+            let (address, to) = (&asked.address, &asked.destination);
+            let (own, by) = (asked.request.0, by.0);
+            format!(
+                "the {whose}'s request {own}, {to:?} {address}, by request {by}, which was for {of} and {fate}"
+            )
+        };
+        self.namers.get(&place).map(Some).ok_or_else(why)
     }
 
     /// Begins the fetch for a request, which leaves when real time comes to the moment that the page's clock had: that clock may
@@ -1493,6 +1700,7 @@ impl Visited {
         let from = (record, self.namer_of(who, &asked)?);
         let request = requests::request(&asked, from, who.is_visits, since)?;
         let mut request = request;
+        request.is_behind = who.is_visits && !self.acts.is_empty();
         if let (Destination::Socket, Some(place)) = (&asked.destination, place) {
             let Some(delay) = self.sockets.delay(since, random()) else {
                 // Chrome's ERR_INSUFFICIENT_RESOURCES.

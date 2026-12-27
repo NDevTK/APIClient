@@ -43,8 +43,7 @@ pub enum Broken {
 enum State {
     /// It was not sent all of what it finds.
     Opening,
-    /// Its last bytes were not sent.
-    Loading,
+    /// Its bytes come, or did.
     Solving,
     Resting,
 }
@@ -78,6 +77,8 @@ pub struct Conversation {
     /// How many bytes it said of these.
     kept: usize,
     documents: HashMap<Document, State>,
+    /// Those whose bytes are not all there.
+    reads: HashSet<Document>,
     /// Those of which it runs the visit alone, and those of which it runs all paths.
     paths: HashMap<Document, Paths>,
     half: Option<Half>,
@@ -251,19 +252,20 @@ impl Conversation {
             }
             ToRenderer::Opens { document, last, .. } => {
                 let to = if *last {
-                    State::Loading
+                    self.reads.insert(*document);
+                    State::Solving
                 } else {
                     State::Opening
                 };
                 (document, Some(State::Opening), to)
             }
             ToRenderer::Body { document, last, .. } => {
-                let to = if *last {
-                    State::Solving
-                } else {
-                    State::Loading
+                let is_open = match last {
+                    true => self.reads.remove(document),
+                    false => self.reads.contains(document),
                 };
-                (document, Some(State::Loading), to)
+                assert!(is_open, "{document:?} has all of its bytes");
+                return;
             }
             ToRenderer::Solve { document, .. } => (document, Some(State::Resting), State::Solving),
         };
@@ -482,7 +484,7 @@ impl Conversation {
     fn judge_frame(&mut self, document: Document, frame: &Frame) -> Result<(), Broken> {
         match self.documents.get(&document) {
             None => return Err(Broken::Unknown(document)),
-            Some(State::Opening | State::Loading) => return Err(Broken::Order(document)),
+            Some(State::Opening) => return Err(Broken::Order(document)),
             Some(State::Solving | State::Resting) => {}
         }
         self.judge_paths(document, Paths::Visit)?;
@@ -521,7 +523,7 @@ impl Conversation {
         match (*state, message) {
             // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
             (State::Resting, ToHost::Gap { .. } | ToHost::FrameGone { .. }) => Ok(()),
-            (State::Resting, _) | (State::Opening | State::Loading, ToHost::Resting { .. }) => {
+            (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
             }
             (State::Solving, ToHost::Resting { inputs, .. }) => {
@@ -565,14 +567,15 @@ mod tests {
             conversation.say(&ToRenderer::Opens {
                 document: Document(number),
                 bytes: Bytes::new(*b"a").unwrap(),
-                last: true,
-            });
-            conversation.say(&ToRenderer::Body {
-                document: Document(number),
-                bytes: Bytes::new(*b"<p>").unwrap(),
                 last: number == 1,
             });
         }
+        conversation.say(&ToRenderer::Body {
+            document: Document(1),
+            at: 0,
+            bytes: Bytes::new(*b"<p>").unwrap(),
+            last: false,
+        });
         conversation
     }
 

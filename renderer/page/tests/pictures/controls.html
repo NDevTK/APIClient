@@ -1,0 +1,10 @@
+<!doctype html><style>* { margin: 0 } body { font: 10px/1 Ahem; overflow: hidden } div { height: 60px; width: 200px; position: relative } div > * { position: absolute; width: 20px; height: 20px; box-sizing: border-box } textarea { resize: none }</style><body>
+<script>
+const controls = off => ["<button@></button>", "<input@>", "<input@><!---->", "<input type=checkbox@>", "<input type=checkbox checked@>", "<input type=radio@>", "<input type=radio checked@>", "<select@></select>", "<textarea@></textarea>",
+  "<button style='background:#8a8'@></button>", "<input style='border-color:red'@>", "<input type=checkbox checked style='accent-color:#fc8'@>", "<input type=radio checked style='accent-color:#a0a8'@>", "<select style='background:#aac;border-radius:5px'@></select>", "<button style='border-radius:6px'@></button>", "<input style='width:9px;height:13px' type=checkbox class=m@>", "<input style='outline:auto 1px red' type=radio@>"].map((e, i) => e.replace("@", off + (e.includes("style=") ? "" : " style=''")));
+const all = [["light", ""], ["light", " disabled"], ["dark", ""], ["dark", " disabled"]];
+for (const [scheme, off] of all) {
+  const div = document.createElement("div"); div.style.cssText = "color-scheme:" + scheme + (off ? ";background:linear-gradient(90deg, #000 22px, #fff 0 88px, #000 0 154px, #fff 0)" : ""); div.innerHTML = controls(off).join("");
+  [...div.children].forEach((e, i) => { e.style.left = i % 9 * 22 + 1 + "px"; e.style.top = (i / 9 | 0) * 26 + 5 + "px"; if (e.className) e.indeterminate = true; }); document.body.append(div);
+}
+</script>

@@ -1,7 +1,8 @@
-// Replies that a page reads as they come, against real Chrome's over HTTP/1.1: one loopback server serves a page that reads bodies sent piece
-// by piece with fetch() and XMLHttpRequest, gives some up, leaves long ones unread, asks for others again and follows redirects or not. Chrome loads it headed from
-// a fresh profile, then apiclient-host --seed on the same port, and what is compared is what the page saw, what each asked for a second time,
-// which connections were closed before their bodies were at an end, and which long bodies the server could send whole.
+// Replies that a page reads as they come, against real Chrome's over HTTP/1.1: one loopback server serves a page that comes in pieces itself, as a
+// slow server sends one, and sees what stands in it meanwhile. Then it reads bodies sent piece by piece with fetch() and XMLHttpRequest, gives
+// some up, leaves long ones unread, asks for others again and follows redirects or not. Chrome loads it headed from a fresh profile, then
+// apiclient-host --seed on the same port, and what is compared is what the page saw, what each asked for a second time, which connections were
+// closed before their bodies were at an end, and which long bodies the server could send whole.
 //
 //   node testing/wire_pieces_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
@@ -11,8 +12,25 @@ import { hostArguments, hostSession, report } from './host_session.mjs';
 
 const args = hostArguments('wire_pieces_native.mjs', ['chrome', 'host']);
 
-const PAGE = `<!doctype html><script>(async () => {
-const said = [], other = "http://127.0.0.1:" + location.port, wait = ms => new Promise(done => setTimeout(done, ms));
+/* What comes of the page before the script that does the rest: its parts stand behind waits, and cut a word, a tag and a character. What the
+   document has by then is seen by its scripts and from a timer. */
+const smile = Buffer.from('\u{1f600}');
+const FIRST = [`<!doctype html><meta charset=utf-8><title>a</title><script>
+const early = [], count = () => document.getElementsByTagName("*").length;
+const sees = (what) => early.push([what, document.readyState, document.body?.textContent ?? null, count()]);
+sees("begins");
+document.addEventListener("readystatechange", () => early.push(["state", document.readyState]));
+document.addEventListener("DOMContentLoaded", () => early.push(["DOMContentLoaded"]));
+addEventListener("load", () => early.push(["load"]));
+let last = 0, isSeen = false;
+const looks = () => { if (isSeen) return; if (count() !== last) sees("looks"); last = count(); setTimeout(looks, 20); };
+looks();
+</script><img src="/first"><p id=a>one`,
+` two <b>thr`, `ee</b><script src="/blocks"></script><script>sees("behind the script")</script><scr`,
+Buffer.concat([Buffer.from('ipt>sees("cut in its tag")</script><i>'), smile.subarray(0, 2)]),
+Buffer.concat([smile.subarray(2), Buffer.from('</i><script>sees("cut in a character"); isSeen = true;</script>')])];
+const PAGE = `<script>(async () => {
+const said = early, other = "http://127.0.0.1:" + location.port, wait = ms => new Promise(done => setTimeout(done, ms));
 const gets = async (name, url, does, init) => {
   try { const r = await fetch(url, init); said.push([name, r.type, r.status, r.statusText]); await does(r, (...of) => said.push([name, ...of])); }
   catch (e) { said.push([name, e.name, e.message]); }
@@ -23,6 +41,8 @@ const reads = async (r, says) => {
 };
 await gets("reads", "/pieces?reads", reads);
 await gets("again", "/pieces?reads", reads);
+document.cookie = "said=before";
+await gets("cookie", "/cookie", async (r, says) => says(await r.text()));
 await gets("text", "/pieces?text&type=text/plain", async (r, says) => says(await r.text()));
 await gets("zipped", "/zipped", reads);
 const locked = (r) => { try { r.body.getReader(); return "free"; } catch (e) { return e.name; } };
@@ -69,7 +89,19 @@ let run = null, asked = [], closed = [], whole = [];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const server = createServer(async (req, res) => {
   if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
-  if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(PAGE); }
+  if (req.url === '/') {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    /* A renderer begins behind the first. */
+    for (const part of FIRST) { res.write(part); await wait(part === FIRST[0] ? 700 : 200); asked.push('the page goes on'); }
+    return res.end(PAGE);
+  }
+  if (req.url === '/first' || req.url === '/blocks') {
+    asked.push(req.url);
+    /* Behind some of the timer's looks. */
+    await wait(70);
+    res.writeHead(200, { 'content-type': 'text/javascript' });
+    return res.end('early.push(["blocks"]);');
+  }
   if (req.url === '/end') {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -80,6 +112,11 @@ const server = createServer(async (req, res) => {
   let isOver = false;
   res.on('close', () => { if (!isOver) closed.push(req.url); });
   const head = { 'content-type': searchParams.get('type') ?? 'text/x-a', 'cache-control': searchParams.get('store') ?? 'max-age=100', 'access-control-allow-origin': '*' };
+  if (pathname === '/cookie') {
+    isOver = true;
+    res.writeHead(200, head);
+    return res.end(String(req.headers.cookie));
+  }
   if (pathname === '/moved') {
     isOver = true;
     res.writeHead(302, { ...head, ...!searchParams.has('nowhere') && { location: '/pieces?moved' } });

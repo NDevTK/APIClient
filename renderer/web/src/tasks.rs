@@ -94,7 +94,9 @@ record! {
         /// HTML §3.1.6 "render-blocking element set": how many of those also stand before the body.
         rendering: u32,
         /// Whether a sheet that a script of the parser waits for stands in the body, for which the parser itself waits: see `sheets::halts`.
-        pub halts: u32,
+        pub halts: u16,
+        /// The referrer policy that a meta element of the document that is read ahead stated, as `referrer` numbers them, or 0.
+        pub scouted_policy: u16,
         /// The requests of sheets by their addresses, once there is one, and those of elements whose sheets import others: see `imports`.
         pub imports: Ref<Map>,
         pub importers: List<Value>,

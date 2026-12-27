@@ -27,6 +27,7 @@ use crate::member::{Built, attribute, does, web};
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
+use crate::scheme;
 use crate::security_policy;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
@@ -58,7 +59,9 @@ record! {
         /// 1 while the document around it waits for this one to be loaded.
         delays: u32,
         /// `FAR` while it shows a document that no script here sees, with `COMES` where the next one is such.
-        is_far: u32,
+        is_far: u16,
+        /// 1 once its parser got a text: see `loading`.
+        pub has_text: u16,
         /// How far who runs the page is with the document: its own `Phase`.
         pub phase: u32,
         /// The number of the document that it shows (`number`), and that of the one that comes with the next task.
@@ -103,8 +106,8 @@ pub fn set_kind(store: &Store, mem: &mut Mem, frame: Ref<Frame>, kind: &str) {
     };
 }
 
-const COMES: u32 = 1;
-const FAR: u32 = 2;
+const COMES: u16 = 1;
+const FAR: u16 = 2;
 
 pub fn value(frame: Ref<Frame>) -> Value {
     Value::handle::<{ tag::STATE }, _>(frame)
@@ -710,13 +713,13 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
             comes_in(s.interpreter, s.mem, frame, (address, encoding));
             let is_srcdoc = address == about_srcdoc(s.interpreter);
             if !is_srcdoc || !text::has_parts(s.interpreter.store, s.mem, text) {
-                loading::feed(s.interpreter, s.mem, frame, text);
+                loading::takes(s.interpreter, s.mem, frame, text);
                 return Next::Return(Value::UNDEFINED);
             }
             let parser = s.mem.get(frame).parser;
             return markup::tell_host(s, Gives::Srcdoc, Reads::Html(parser), text, OWN, 2);
         }
-        loading::feed(s.interpreter, s.mem, frame, text);
+        loading::takes(s.interpreter, s.mem, frame, text);
         return Next::Return(Value::UNDEFINED);
     }
     goes_far(s.interpreter, s.mem, frame);
@@ -954,7 +957,7 @@ pub fn commit(
     let of = mem.edit(frame);
     (of.kind, of.headers) = (Value::HOLE, Ref::NONE);
     comes_in(interpreter, mem, frame, (address, Encoding::UTF_8));
-    loading::feed(interpreter, mem, frame, text);
+    loading::takes(interpreter, mem, frame, text);
 }
 
 /// The new document of the frame, and its parser before it was given a text.
@@ -1047,19 +1050,28 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
         let element = s.mem.get(frame).element;
         let found = boxes::ready_as_is(s).map(|styled| {
             let size = |view: Option<View<'_>>| {
+                let shows = view.as_ref().map_or(0, |view| {
+                    scheme::within(&view.style(element), styled.schemes)
+                });
                 let own = view.and_then(|view| view.own(element).map(|own| content_size(&own)));
-                own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32))
+                let size = own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32));
+                (size, shows)
             };
             boxes::view(s.interpreter, s.mem, &styled, size)
         });
         s.interpreter.enter_realm(s.mem, home);
-        let size = found?;
-        if s.mem.edit(extent).measure(size, count) {
+        let (size, shows) = found?;
+        if s.mem.edit(extent).measure(size, shows, count) {
             let realm = s.mem.get(frame).realm;
             within(s.interpreter, s.mem, realm, window::is_resized);
         }
     }
     Ok(())
+}
+
+/// HTML §7.3.1.1: the document of the frame whose realm runs is the "initial about:blank" that it began with.
+pub fn is_initial(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(current(interpreter, mem)).is_initial != 0
 }
 
 /// The documents of the page's frames that this renderer has, each with how often something in it was scrolled, how often something was
@@ -1082,13 +1094,14 @@ pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u
         .collect()
 }
 
-/// The document that a container shows in its box of this size, for a picture of it in a world of its own. None for one of another
+/// The document that a container shows in its box of this size, with these bits of `scheme`, for a picture of it in a world of its own. None for one of another
 /// renderer.
 pub fn pictured(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     element: Ref<Node>,
     size: [u32; 2],
+    shows: u16,
 ) -> Option<Ref<Node>> {
     let frame = of_element(interpreter, mem, element)?;
     let Frame { realm, is_far, .. } = *mem.get(frame);
@@ -1098,7 +1111,7 @@ pub fn pictured(
     let window = window::of_realm(mem, realm);
     let extent = mem.get(window).extent;
     let count = mem.get(extent).measured;
-    mem.edit(extent).measure(Some(size), count);
+    mem.edit(extent).measure(Some(size), shows, count);
     Some(mem.get(window).document)
 }
 

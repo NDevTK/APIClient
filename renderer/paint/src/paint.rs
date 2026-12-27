@@ -17,7 +17,7 @@ use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
 use crate::shadow;
-use crate::style::{color, has, unpainted, word};
+use crate::style::{Color, color, has, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
 use crate::swatches::Swatches;
 use crate::table;
@@ -42,7 +42,7 @@ use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{self, is, is_visible, opacity};
 use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP};
-use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured};
+use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured, Shown};
 use renderer_layout::unit::LayoutUnit;
 use renderer_svg::figure::shape_of;
 use renderer_svg::tree::Tree;
@@ -74,6 +74,8 @@ pub struct Page<'a> {
     /// What this element is, if it is a control.
     pub look: &'a dyn Fn(Ref<Node>) -> Option<Look>,
     pub canvases: &'a Canvases,
+    /// Of a document in a frame whether the element that shows it is of the dark scheme.
+    pub around: Option<bool>,
 }
 
 /// css-ui-4 §5.2 "insertion caret", in front of this unit of the text of a field.
@@ -100,6 +102,8 @@ pub struct Painted {
     pub holes: Vec<Hole>,
     /// The transform that all is in which stands still as the page goes by in the window, at whose corner it is.
     pub still: Option<u32>,
+    /// What is below all of the page, if that is not what is below the window.
+    pub ground: Option<Color>,
 }
 
 /// The box of an element that shows another document, as wide and as high as the window of that.
@@ -392,6 +396,9 @@ fn enclosing(at: Point, size: Point) -> Rect {
     Rect::new(left, top, right, bottom)
 }
 
+/// `Canvas` in the dark scheme.
+const DARK: Color = [0x12, 0x12, 0x12, 255];
+
 /// As good as without an end, in pixels.
 const FAR: f32 = 1e6;
 
@@ -675,6 +682,9 @@ impl Painter {
 
 impl Eye for Hand<'_> {
     fn enter(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) -> Option<Unit> {
+        if self.drawing.canvas.is_none() {
+            self.drawing.paint_ground(self.page, unit.shown(laid));
+        }
         let unit = self.drawing.enter(self.page, unit);
         // The first is the root, and what is done to that is done to the canvas behind it, but for its transform.
         if self.drawing.canvas.is_none() {
@@ -1125,6 +1135,18 @@ impl Drawing {
         }
     }
 
+    /// css-color-adjust-1 §2.3 "Effects of the used color scheme": the page's own ground is that of its root's scheme, and in a frame there
+    /// is one where the element around it has the other scheme. LocalFrameView::ShouldPaintBaseBackgroundColor.
+    fn paint_ground(&mut self, page: Page<'_>, root: &Shown) {
+        let is_dark = root.style.as_deref().is_some_and(|style| style.is_dark);
+        if is_dark == page.around.unwrap_or(false) {
+            return;
+        }
+        let color = if is_dark { DARK } else { [255; 4] };
+        self.painted.ground = Some(color);
+        self.put((Space::default(), None), Shape::Rect(page.canvas), color);
+    }
+
     /// css-backgrounds-3 §2.11 The Canvas Background and the Root Element: the root's own, or the body's. Whose it was is answered, since
     /// that one has none any more.
     /// `still`: has the transform be there of what stands still in the window.
@@ -1243,7 +1265,16 @@ impl Drawing {
             true => None,
             false => (page.look)(shown.of),
         };
-        let drawn = look.map(|look| control::shapes(look, style, pixels(unit.at, fragment.size)));
+        let drawn = look.map(|look| {
+            let inset = |side: usize| own.border[side] + fragment.padding[side];
+            let [left, top] = [inset(LEFT), inset(TOP)];
+            let [width, height] = fragment.size;
+            let inner = pixels(
+                [unit.at[0] + left, unit.at[1] + top],
+                [width - left - inset(RIGHT), height - top - inset(BOTTOM)],
+            );
+            control::shapes(look, style, [pixels(unit.at, fragment.size), inner])
+        });
         let (is_whole, shapes) = drawn.unwrap_or_default();
         if !is_whole {
             let padding = fragment.padding.map(LayoutUnit::float);
@@ -1254,8 +1285,15 @@ impl Drawing {
             let told = (Slice::default(), is_canvas);
             self.paint_box(of, sizes, place_in, told, attached);
         }
-        for (shape, color) in shapes {
-            self.put(place_in, shape, color);
+        for border::Fill {
+            clips,
+            shape,
+            color,
+        } in shapes
+        {
+            let (space, within) = place_in;
+            let within = self.cut_to(space, within, clips);
+            self.put((space, within), shape, color);
         }
         if own.columns.is_some() {
             for (shape, color) in columns::rules(laid, unit, style) {
@@ -1264,7 +1302,9 @@ impl Drawing {
         }
         if fragment.bars != [LayoutUnit::ZERO; 2] {
             let scrolled = laid.gone(shown.of, unit.style(laid), fragment);
-            for (shape, color) in bars::shapes(unit.style(laid), fragment, unit.at, scrolled) {
+            for (shape, color) in
+                bars::shapes(own, fragment, unit.at, scrolled, bars::colors(style))
+            {
                 self.put(place_in, shape, color);
             }
         }
@@ -1374,7 +1414,11 @@ impl Drawing {
             (None, Pictured::Image(image)) => Source::Named(image),
             (None, Pictured::Broken) => Source::Own(crate::broken::sign()),
             (None, Pictured::Nothing) => {
-                self.painted.gaps.insert("what a replaced element shows");
+                // Its box is all that a check box shows.
+                let look = (page.look)(unit.shown(laid).of);
+                if !look.is_some_and(|look| control::is_own(look.kind, style)) {
+                    self.painted.gaps.insert("what a replaced element shows");
+                }
                 return;
             }
             (None, Pictured::Document) => {

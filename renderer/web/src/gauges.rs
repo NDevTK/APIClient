@@ -5,39 +5,53 @@ use crate::given::Given;
 use crate::member::{Built, does};
 use crate::reflect::parse_float;
 use crate::state::States;
-use renderer_heap::Value;
+use renderer_dom::Node;
+use renderer_heap::{Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::text;
 
 /// The number that an attribute of the element has, if it has a valid one.
-fn read(call: &Call<'_, '_>, name: &str) -> Option<f64> {
-    let states = States {
-        store: call.interpreter.store,
-        mem: call.mem,
-    };
-    let value = states.value(call.this_node(), name)?;
+fn number(states: States<'_>, r: Ref<Node>, name: &str) -> Option<f64> {
+    let value = states.value(r, name)?;
     parse_float(&text::units(states.store, states.mem, value))
 }
 
+fn read(call: &Call<'_, '_>, name: &str) -> Option<f64> {
+    let (states, r) = of_this(call);
+    number(states, r, name)
+}
+
 /// The progress element's "current value", if it is determinate, and its "maximum value".
-fn progress(call: &Call<'_, '_>) -> (Option<f64>, f64) {
+fn progress(states: States<'_>, r: Ref<Node>) -> (Option<f64>, f64) {
+    let most = number(states, r, "max").filter(|most| *most > 0.0);
+    let most = most.unwrap_or(1.0);
+    let is_determinate = states.has(r, "value");
+    let value = number(states, r, "value").unwrap_or(0.0).max(0.0).min(most);
+    (is_determinate.then_some(value), most)
+}
+
+/// The "current position" of a progress element, or none for one that is indeterminate.
+pub fn position(states: States<'_>, r: Ref<Node>) -> Option<f64> {
+    let (value, most) = progress(states, r);
+    value.map(|value| value / most)
+}
+
+fn of_this<'a>(call: &'a Call<'_, '_>) -> (States<'a>, Ref<Node>) {
     let states = States {
         store: call.interpreter.store,
         mem: call.mem,
     };
-    let most = read(call, "max").filter(|most| *most > 0.0).unwrap_or(1.0);
-    let is_determinate = states.has(call.this_node(), "value");
-    let value = read(call, "value").unwrap_or(0.0).max(0.0).min(most);
-    (is_determinate.then_some(value), most)
+    (states, call.this_node())
 }
 
 pub const PROGRESS: &[Built] = &[
     does("value", |call| {
-        Ok(Value::number(progress(call).0.unwrap_or(0.0)))
+        let (states, r) = of_this(call);
+        Ok(Value::number(progress(states, r).0.unwrap_or(0.0)))
     }),
     does("position", |call| {
-        let (value, most) = progress(call);
-        Ok(Value::number(value.map_or(-1.0, |value| value / most)))
+        let (states, r) = of_this(call);
+        Ok(Value::number(position(states, r).unwrap_or(-1.0)))
     }),
     forms::LABELS,
 ];

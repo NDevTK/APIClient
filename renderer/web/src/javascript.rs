@@ -68,7 +68,7 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
             let source = s.at(A);
             s.read_valued(source, GOT, READ)
         }
-        READ => match s.script_read(GOT, Value::UNDEFINED, Value::HOLE) {
+        READ => match s.script_read(GOT, Value::UNDEFINED, Value::UNDEFINED) {
             Ok(script) => {
                 s.catch_at(THREW);
                 let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
