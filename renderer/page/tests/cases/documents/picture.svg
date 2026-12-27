@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="80" height="60" onload="parent.say('picture.svg', 'loaded', evt.type)">
+<title>A picture</title>
+<style>rect { fill: rgb(4, 5, 6) }</style>
+<rect id="r" width="30" height="20"/>
+<script>parent.say("picture.svg", document.documentElement.localName, document.title, getComputedStyle(document.getElementById("r")).fill, document.currentScript.namespaceURI);</script>
+<script xlink:href="outer.js"/>
+</svg>

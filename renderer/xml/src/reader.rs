@@ -1,5 +1,6 @@
 //! What a text means piece by piece: the grammar of the crate `xml`, with what Chromium 159 adds to it, state by state as it has them.
 
+use crate::Rest;
 use crate::lexer::{Lexer, Position, Token, Wrong, is_in_name, is_space, starts_name};
 use renderer_base::Text;
 use renderer_dom::Node;
@@ -183,6 +184,16 @@ pub struct Reader<'a> {
     /// The text that the characters go to, and what it is to have.
     pub leaf: Ref<Node>,
     pub leaf_text: Value,
+    /// Those of `Parser`, and why it rests behind the character at hand.
+    pub is_shown: bool,
+    pub made: List<Value>,
+    pub ended: List<Value>,
+    pub is_fragment: bool,
+    pub held: Ref<Node>,
+    pub held_into: Ref<Node>,
+    pub declaration: Value,
+    pub unbound: Value,
+    pub stopped: Option<Rest>,
     /// Work done beside the characters.
     pub walked: u64,
     pub is_wrong: bool,
@@ -322,13 +333,18 @@ impl Reader<'_> {
         self.lexer.at = self.lexer.head;
         let what = if self.lexer.is_cut() {
             "Unexpected end of stream"
-        } else if !self.open.is_empty() {
+        } else if self.open.len() > u32::from(self.is_fragment) * PER_OPEN {
             "Unexpected end of stream: still inside the root element"
         } else if self.seen < Seen::Element {
             "Unexpected end of stream: no root element found"
         } else if self.state != State::Content {
             "Unexpected end of stream"
         } else {
+            // Only a fragment has characters behind its last tag.
+            if !self.is_empty() {
+                let last = self.take();
+                self.characters(last);
+            }
             self.settles();
             return Ok(());
         };

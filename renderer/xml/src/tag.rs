@@ -93,7 +93,8 @@ impl Reader<'_> {
 
     fn element_name(&self, name: Written) -> Result<Written, Wrong> {
         match name.prefix.as_str() {
-            "xml" | "xmlns" => Err(self.wrong(format!(
+            // Chrome 159 has them in a fragment.
+            "xml" | "xmlns" if !self.is_fragment => Err(self.wrong(format!(
                 "'{}' cannot be an element name prefix",
                 name.prefix
             ))),
@@ -222,10 +223,7 @@ impl Reader<'_> {
         self.state = State::Content;
         self.defaults();
         let element = std::mem::take(&mut self.element);
-        let prefix = self.intern(&element.prefix);
-        let Some(uri) = self.space(prefix) else {
-            return Err(self.wrong(format!("Element {element} prefix is unbound")));
-        };
+        let ([prefix, local], uri) = self.resolved(&element)?;
         let own = std::mem::take(&mut self.attributes);
         let count = own.len() / PER_ATTRIBUTE;
         let mut attributes = Vec::with_capacity(count as usize);
@@ -243,6 +241,11 @@ impl Reader<'_> {
                     Some(uri) => uri,
                     None => {
                         let [prefix, local] = [prefix, local].map(|of| self.string(Some(of)));
+                        if self.is_fragment {
+                            self.unbound = self.text(&format!(
+                                "Namespace prefix {prefix} for attribute {local} is not declared."
+                            ));
+                        }
                         return Err(Wrong {
                             what: format!("Attribute {prefix}:{local} prefix is unbound"),
                             at: position(self, at),
@@ -266,7 +269,6 @@ impl Reader<'_> {
             });
         }
         let from = self.spaces_around();
-        let local = self.intern(&element.local);
         let around = renderer_dom::node::value(self.current);
         self.open_element([prefix, local, uri], from, &attributes)?;
         if is_empty {
@@ -286,6 +288,18 @@ impl Reader<'_> {
         Ok(())
     }
 
+    /// The prefix, the local name and the namespace of an element. In a fragment one whose prefix nothing declares has it in its local
+    /// name, as in Chrome 159.
+    fn resolved(&mut self, element: &Written) -> Result<([Value; 2], Value), Wrong> {
+        let prefix = self.intern(&element.prefix);
+        let is_none = self.is_fragment && element.prefix == "xmlns";
+        match self.space(prefix).filter(|_| !is_none) {
+            Some(uri) => Ok(([prefix, self.intern(&element.local)], uri)),
+            None if self.is_fragment => Ok(([NONE, self.intern(&element.to_string())], NONE)),
+            None => Err(self.wrong(format!("Element {element} prefix is unbound"))),
+        }
+    }
+
     /// A name with its namespace, as the message has it.
     fn shown(&self, [prefix, local, uri]: [Value; 3]) -> String {
         let [prefix, local, uri] = [prefix, local, uri].map(|of| self.string(Some(of)));
@@ -300,11 +314,8 @@ impl Reader<'_> {
     fn ends(&mut self) -> Took {
         self.state = State::Content;
         let element = std::mem::take(&mut self.element);
-        let prefix = self.intern(&element.prefix);
-        let Some(uri) = self.space(prefix) else {
-            return Err(self.wrong(format!("Element {element} prefix is unbound")));
-        };
-        let own = [prefix, self.intern(&element.local), uri];
+        let ([prefix, local], uri) = self.resolved(&element)?;
+        let own = [prefix, local, uri];
         let last = self.open.len() - PER_OPEN;
         let of = |i| self.open.get(self.mem, last + i).expect("inside the list");
         let [around, prefix, local, uri] = [0, 1, 2, 3].map(of);

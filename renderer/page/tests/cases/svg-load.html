@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html><head><script>/*print*/
+// Chrome tells the outer ones in the order of their addresses.
+let outer = [];
+const say = (what, event) => {
+  const line = [what, event && [event.type, event.bubbles, event.cancelable, event.eventPhase, event.currentTarget && event.currentTarget.id].join(), document.readyState].join(" ");
+  if (outer && document.readyState === "complete" && !what.startsWith("ready") && what !== "window") return outer.push(line);
+  if (what === "window") { outer.sort().forEach((line) => print(line)); outer = null; }
+  print(line);
+};
+document.addEventListener("readystatechange", () => say("ready"));
+document.addEventListener("load", (event) => say("captured " + (event.target.id || event.target.localName)), true);
+addEventListener("load", (event) => say("window", event));
+document.addEventListener("DOMContentLoaded", () => say("content"));
+</script></head>
+<body>
+<svg id="outer" onload="say('outer', event); say([typeof evt, evt === event, this.id].join())"><svg id="nested" onload="say('nested', event)"><rect id="rect" onload="say('rect', event)"/></svg><g id="g" onload="say('g', event)"></g></svg>
+<script>say("behind the first");</script>
+<svg id="alone" onload="say('alone', event)"/><svg id="second" onload="say('second', event)"></svg></svg>
+<div id="into"></div>
+<svg id="lost" onload="say('lost', event)"></svg>
+<svg id="mute"></svg>
+<svg id="heard"></svg>
+<script>
+document.getElementById("lost").remove();
+document.getElementById("heard").addEventListener("load", (event) => say("heard", event));
+document.getElementById("into").innerHTML = "<svg id=inner onload='say(\"inner\", event)'></svg><svg><svg id=deep onload='say(\"deep\", event)'></svg></svg>";
+say("behind the markup");
+const made = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+made.id = "made";
+made.setAttribute("onload", "say('made', event)");
+document.body.append(made);
+const held = document.createElement("div");
+held.innerHTML = "<svg><svg id=held onload='say(\"held\", event)'></svg></svg>";
+say("behind the held");
+document.body.append(held);
+say("behind both");
+addEventListener("load", () => setTimeout(() => {
+  document.getElementById("into").innerHTML = "<svg id=late onload='say(\"late\", event)'></svg><svg><svg id=lately onload='say(\"lately\", event)'></svg><g><svg id=last onload='say(\"last\", event)'></svg></g></svg>";
+  say("behind the late");
+  document.body.insertAdjacentHTML("beforeend", "<svg><foreignObject><svg id=foreign onload='say(\"foreign\", event)'></svg></foreignObject></svg>");
+  Promise.resolve().then(() => say("a job"));
+  setTimeout(() => {
+    const again = document.getElementById("lately");
+    again.remove();
+    document.body.append(again);
+    const template = document.createElement("template");
+    template.innerHTML = "<svg><svg id=inert onload='say(\"inert\", event)'></svg></svg>";
+    document.body.append(template.content);
+    const read = new DOMParser().parseFromString("<svg><svg id=read onload='say(\"read\", event)'></svg></svg>", "text/html");
+    document.body.append(read.body.firstChild);
+    document.body.append(document.createRange().createContextualFragment("<svg><svg id=ranged onload='say(\"ranged\", event)'></svg></svg>"));
+    setTimeout(() => say("end"), 20);
+  }, 20);
+}, 20));
+</script>
+</body></html>

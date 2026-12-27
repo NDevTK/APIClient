@@ -1,4 +1,4 @@
-//! MIME Sniffing (WHATWG living standard) as the trusted zone runs it over a reply it fetched: §4.4 Parsing a
+//! MIME Sniffing (WHATWG living standard), for the trusted zone, which runs it over a reply it fetched, and for the renderer: §4.4 Parsing a
 //! MIME type, §4.5 Serializing a MIME type, §5.1 Interpreting the resource metadata, §5.2 Reading the resource
 //! header, §6 Matching a MIME type pattern and §7 Determining the computed MIME type of a resource. Whether
 //! bytes may become a program goes by the computed type, so the zone that read them is the one that computes it.
@@ -126,6 +126,12 @@ impl MimeType {
         Some(m)
     }
 
+    /// The value of the parameter that has this name, which is in lower case.
+    pub fn parameter(&self, name: &str) -> Option<&str> {
+        let found = self.parameters.iter().find(|(of, _)| of == name);
+        found.map(|(_, value)| &value[..])
+    }
+
     /// §4.2: the essence, `type/subtype`.
     pub fn essence(&self) -> String {
         format!("{}/{}", self.type_, self.subtype)
@@ -155,13 +161,13 @@ impl MimeType {
     }
 
     /// §4.6 MIME type groups: an XML MIME type.
-    fn is_xml(&self) -> bool {
+    pub fn is_xml(&self) -> bool {
         self.subtype.ends_with("+xml")
             || matches!(self.essence().as_str(), "text/xml" | "application/xml")
     }
 
     /// §4.6: an HTML MIME type.
-    fn is_html(&self) -> bool {
+    pub fn is_html(&self) -> bool {
         self.essence() == "text/html"
     }
 }
@@ -560,6 +566,41 @@ pub fn javascript_essence(e: &str) -> bool {
             | "text/x-ecmascript"
             | "text/x-javascript"
     )
+}
+
+/// HTML §7.5 "Document loading": the document that a navigation makes of what it brings. The zone asks it of a page, to which it gives a
+/// renderer or not, and the renderer of a frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Comes {
+    Html,
+    Xml,
+    Text,
+    /// A text that Chrome 159 has another tree for.
+    Json,
+}
+
+impl Comes {
+    /// That of a type's essence.
+    ///
+    /// Residual. Not covered: a picture, a sound and a film, for which none is said. The next diff builds: the documents of §7.5.6 for
+    /// them. Absence shows as "A document of the type image/png is not shown yet." in the window.
+    ///
+    /// None for one that is saved, or shown by a plug-in: as Chrome 159 has it, another `+xml` than those of
+    /// XHTML and SVG, and `text/csv`, are such.
+    pub fn of(essence: &str) -> Option<Comes> {
+        let json =
+            matches!(essence, "application/json" | "text/json") || essence.ends_with("+json");
+        Some(match essence {
+            "text/html" => Comes::Html,
+            "application/xhtml+xml" | "image/svg+xml" | "text/xml" | "application/xml" => {
+                Comes::Xml
+            }
+            _ if json => Comes::Json,
+            "text/csv" => return None,
+            _ if essence.starts_with("text/") || javascript_essence(essence) => Comes::Text,
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]

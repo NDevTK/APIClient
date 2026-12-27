@@ -432,9 +432,9 @@ pub fn read(
     bytes: &[u8],
     kind: &str,
 ) -> Option<Ref<Object>> {
-    let kind = crate::mime::Mime::parse(kind)?;
+    let kind = mime_sniff::MimeType::parse(kind)?;
     let mut list = Vec::new();
-    match &kind.essence[..] {
+    match &kind.essence()[..] {
         "application/x-www-form-urlencoded" => {
             let whole = String::from_utf8_lossy(bytes);
             for (name, value) in form::parsed(&whole) {
