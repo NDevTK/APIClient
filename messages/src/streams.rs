@@ -1,8 +1,20 @@
 //! Fetch §2.2.4 Bodies, whose stream is read as it comes: what comes of a request behind the head of its answer, where the page wants that
-//! before the whole of it (`Destination::Events`).
+//! before the whole of it ([`Wants`]).
 
 use crate::field::choice;
 use crate::{Bytes, ToRenderer};
+
+choice! {
+    /// How a page wants the answer to a request.
+    pub enum Wants {
+        Whole = 1,
+        /// As it comes: the head once it is there.
+        Pieces = 2,
+        /// The same, where the head waits for as much of the body as tells its type where its headers do not: XMLHttpRequest, and
+        /// `host/src/solving/streams.rs`.
+        Sniffed = 3,
+    }
+}
 
 choice! {
     /// `Head` first, unless there is none. `Ends` is the last, and says all that there is of a request that failed before its answer.

@@ -1,0 +1,98 @@
+<!doctype html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const said = e => e === undefined ? "undefined" : `${e.constructor.name} ${e.name}: ${e.message}`;
+const text = bytes => bytes && new TextDecoder().decode(bytes);
+// The server sends the head, and each of these pieces 60 ms behind the one before.
+const pieces = (parts, more = "") => `/pieces?gap=60&${more}parts=${parts.map(encodeURIComponent).join("|")}`;
+const three = more => pieces(["aaa", "bbb", "ccc"], more);
+const reads = async (name, r, reader = r.body.getReader()) => {
+  reader.closed.then(() => print(name, "closed"), e => print(name, "closed", said(e)));
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      print(name, done, text(value));
+      if (done) return;
+    }
+  } catch (e) { print(name, said(e)); }
+};
+async function gets(name, url, does, init) {
+  try {
+    const r = await fetch(url, init);
+    print(name, r.status, r.type, r.body === null, r.bodyUsed);
+    await does(r, name);
+    print(name, "used", r.bodyUsed);
+  } catch (e) { print(name, "threw", said(e)); }
+}
+const comes = async (name, p) => { try { print(name, JSON.stringify(await p)); } catch (e) { print(name, said(e)); } };
+
+(async () => {
+  await gets("text", three(), async (r, name) => { const p = r.text(); print(name, r.bodyUsed); await comes(name, p); await comes(name, r.text()); });
+  await gets("json", pieces(['{"a"', ":[1,", "2]}"]), (r, name) => comes(name, r.json()));
+  await gets("no json", three(), (r, name) => comes(name, r.json()));
+  await gets("buffer", three(), async (r, name) => print(name, (await r.arrayBuffer()).byteLength));
+  await gets("blob", three("type=text/x-a&"), async (r, name) => { const b = await r.blob(); print(name, b.type, await b.text()); });
+  await gets("empty", "/pieces?none", (r, name) => comes(name, r.text()));
+  await gets("empty stream", "/pieces?none", (r, name) => reads(name, r));
+  await gets("reads", three(), (r, name) => reads(name, r));
+  await gets("reads late", three(), async (r, name) => { await wait(150); await reads(name, r); });
+  await gets("reads behind", three(), async (r, name) => { await wait(240); await reads(name, r); });
+  await gets("reads of what is not stored", three("store=no-store&"), async (r, name) => { await wait(150); await reads(name, r); });
+  await gets("byob", three(), async (r, name) => {
+    const reader = r.body.getReader({ mode: "byob" });
+    for (;;) {
+      const { done, value } = await reader.read(new Uint8Array(2));
+      print(name, done, value.length, text(value));
+      if (done) return;
+    }
+  });
+  await gets("iterates", three(), async (r, name) => { for await (const of of r.body) print(name, text(of)); });
+  await gets("transforms", pieces(["a", "\u20ac"]), async (r, name) => { for await (const of of r.body.pipeThrough(new TextDecoderStream())) print(name, of); });
+  await gets("stream first", three(), async (r, name) => { print(name, r.body === r.body, r.bodyUsed); await comes(name, r.text()); });
+  await gets("a clone", three(), async (r, name) => {
+    const c = r.clone(), reader = r.body.getReader();
+    print(name, text((await reader.read()).value));
+    print(name, c.bodyUsed, r.bodyUsed);
+    await comes(name, c.text());
+    print(name, text((await reader.read()).value));
+  });
+  await gets("a clone of a stream", three(), async (r, name) => {
+    const b = r.body, c = r.clone();
+    print(name, r.body === b, c.body === b);
+    await Promise.all([comes(name, r.text()), comes(name, c.text())]);
+  });
+  await gets("kept", three(), async (r, name) => {
+    const cache = await caches.open("a");
+    print(name, await cache.put("/kept", r.clone()), await r.text());
+    print(name, await (await cache.match("/kept")).text());
+  });
+  await gets("kept and cut", three("ends=cut&"), async (r, name) => { const cache = await caches.open("a"); await comes(name, cache.put("/cut", r)); });
+  await gets("wrapped", three(), async (r, name) => { const w = new Response(r.body, { status: 201 }); print(name, w.status, r.bodyUsed); await comes(name, w.text()); });
+  await gets("cut text", three("ends=cut&"), (r, name) => comes(name, r.text()));
+  await gets("cut reads", three("ends=cut&"), (r, name) => reads(name, r));
+  await gets("cut late", three("ends=cut&"), async (r, name) => { await wait(240); await reads(name, r); });
+  const aborts = (name, does, reason) => {
+    const c = new AbortController();
+    return gets(name, three(), r => does(r, name, () => c.abort(...reason ? [reason] : [])), { signal: c.signal });
+  };
+  await aborts("aborted text", async (r, name, abort) => { const p = comes(name, r.text()); await wait(90); abort(); await p; });
+  await aborts("aborted for a reason", async (r, name, abort) => { const p = comes(name, r.text()); await wait(90); abort(); await p; }, new RangeError("mine"));
+  await aborts("aborted reads", async (r, name, abort) => { const p = reads(name, r); await wait(90); abort(); await p; });
+  await aborts("aborted unread", async (r, name, abort) => { await wait(90); abort(); await comes(name, r.text()); });
+  await aborts("aborted behind", async (r, name, abort) => { await wait(240); abort(); await comes(name, r.text()); });
+  await aborts("aborted when read", async (r, name, abort) => { await comes(name, r.text()); abort(); print(name, r.bodyUsed); });
+  await gets("cancelled", three("ends=stays&"), async (r, name) => {
+    const reader = r.body.getReader();
+    await reader.read();
+    print(name, await reader.cancel("why"), JSON.stringify(await reader.read()));
+  });
+  await gets("stays", three("ends=stays&"), async (r, name) => {
+    const reader = r.body.getReader();
+    for (let i = 0; i < 3; i++) print(name, text((await reader.read()).value));
+    print(name, await Promise.race([reader.read(), wait(100)]));
+  });
+
+  print("done");
+})();
+</script>
