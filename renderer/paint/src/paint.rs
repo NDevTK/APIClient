@@ -15,6 +15,7 @@ use crate::filter;
 use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
+use crate::reach::Reach;
 use crate::shadow;
 use crate::style::{color, has, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
@@ -170,8 +171,9 @@ pub struct Painter {
 }
 
 #[derive(Default)]
-struct Drawing {
-    painted: Painted,
+pub(crate) struct Drawing {
+    pub(crate) painted: Painted,
+    pub(crate) reaches: Vec<Reach>,
     /// Whether the page's own background was painted, and whose it was.
     canvas: Option<Option<Ref<Node>>>,
     /// What each group of the list has.
@@ -430,7 +432,6 @@ fn background(style: &Style) -> Option<[u8; 4]> {
     color(style, "background-color").filter(|color| color[3] > 0)
 }
 
-/// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
 /// What a filter of a box does.
 fn filtered(
     page: Page<'_>,
@@ -442,7 +443,12 @@ fn filtered(
     let subject = &mut filter::Subject {
         tree: &Tree { laid: page.laid },
         element: unit.shown(page.laid).of,
-        bounds: &mut || area,
+        // An empty box may have something in it that the filter is of: see `reach`.
+        bounds: &mut || match area.is_empty() {
+            true => Rect::new(area.left, area.top, area.left + 1.0, area.top + 1.0),
+            false => area,
+        },
+        corner: [area.left, area.top],
         port: [area.right - area.left, area.bottom - area.top],
         is_drawn: false,
     };
@@ -468,6 +474,7 @@ fn below_canvas(page: Page<'_>, unit: Unit, style: &Style) -> Option<[u8; 4]> {
     (is_drawn && fits && is_plain).then_some(color)
 }
 
+/// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
 fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Option<u32> {
     let size = of.fragment(laid).size;
     let shape = Rounded::of(style, pixels(of.at, size), size.map(LayoutUnit::float));
@@ -604,6 +611,7 @@ impl Painter {
                 shape,
             }
         };
+        drawing.end_reaches(page);
         drawing.fold();
         let painted = &mut drawing.painted;
         let cuts = order.found.clips.iter();
@@ -700,10 +708,12 @@ impl Eye for Hand<'_> {
     }
 
     fn block(&mut self, _: Laid<'_>, found: &Found, unit: Unit) {
+        self.drawing.meets(self.page, found, unit);
         self.drawing.paint_block(self.page, found, unit);
     }
 
     fn whole(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
+        self.drawing.meets(self.page, found, unit);
         self.drawing.paint_whole(self.page, found, unit);
     }
 
@@ -788,7 +798,15 @@ impl Drawing {
         match self::filtered(page, unit, style, "filter") {
             Ok(None) => {}
             Ok(Some(steps)) => {
+                let has_element = steps.iter().any(|step| !step.is_function());
                 space = self.filtered((space, clip.take()), steps, true);
+                if has_element {
+                    self.begins_reach(Unit {
+                        space,
+                        clip,
+                        ..unit
+                    });
+                }
             }
             Err(gap) => {
                 self.painted.gaps.insert(gap);
@@ -1015,7 +1033,7 @@ impl Drawing {
         self.put_with(place, shape, Paint::Color(color));
     }
 
-    fn put_with(&mut self, (space, clip): In, shape: Shape, paint: Paint) {
+    pub(crate) fn put_with(&mut self, (space, clip): In, shape: Shape, paint: Paint) {
         let item = Has::Item(self.painted.list.items.len());
         let around = self.drawn(space.group);
         if let Some(group) = around {
@@ -1480,6 +1498,8 @@ impl Drawing {
             piece,
         } = of;
         let unit = own.unit;
+        let at = [unit.at[0] + piece.at[0], unit.at[1] + piece.at[1]];
+        self.reaches(found, unit, pixels(at, piece.size), None);
         let place_in = (unit.space, unit.clip);
         let kids = &unit.shown(laid).kids;
         let shown = kids[piece.item as usize].expect("what is seen says how");
