@@ -194,7 +194,7 @@ impl Bar<'_> {
 
     /// What the solver has, beside the address on every page: the panel says the rest. Its left side.
     fn solver(&mut self, shown: &Shown, right: f32) -> f32 {
-        let [findings, requests, ..] = shown.panel.counts.map(|(held, _)| held);
+        let (findings, requests) = (shown.findings, shown.requests);
         let word = format!(
             "{findings} proven \u{B7} {}",
             counted(requests as u64, "request")

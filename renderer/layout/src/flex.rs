@@ -6,9 +6,7 @@
 //! its place.
 
 use crate::floats::BesideId;
-use crate::flow::{
-    Frame, Layouter, Set, Space, State, bordered, edges, reach, said_height, shifted,
-};
+use crate::flow::{Frame, Layouter, Set, Space, State, bordered, edges, said_height, shifted};
 use crate::form;
 use crate::fragment::{Edge, FragmentId, Loose, Point, Stand, Way};
 use crate::store::{BoxId, Contents};
@@ -527,7 +525,7 @@ impl Layouter {
                 let end = at[1] + fragment.size[1] + item.margin[BOTTOM].unwrap_or_default();
                 state.end = Some(state.end.map_or(end, |old| old.max(end)));
                 let at = shifted(item.style, at, state.inner);
-                state.reach = reach(state.reach, at, fragment.size, fragment.reach);
+                state.reach = state.reach.with(at, fragment.extent());
                 places[item.at] = (at, Some(*id));
             }
             down += *size + gaps[cross];

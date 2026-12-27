@@ -99,7 +99,7 @@ pub fn rules(laid: Laid<'_>, unit: Unit, gaps: &mut BTreeSet<&'static str>) -> V
             false => area.rect.bottom - area.rect.top,
         };
         let borders = Borders::alone(style, usize::from(winner.side), is_down, thick, gaps);
-        found.extend(borders.shapes(area, gaps));
+        found.extend(borders.shapes(area, gaps).shapes);
     };
     // How far a line goes on into a corner, or ends before it: by the half of the other one's width.
     let ends = |row: usize, column: usize, own: Winner, is_down: bool| {

@@ -10,7 +10,7 @@ use renderer_js::store::{Name, Store};
 use renderer_page::By;
 use std::rc::Rc;
 
-/// What is done to the page, and when: as it waits for its own clock or has nothing left to do, after it did so this often before.
+/// What is done to the page, and when: as it waits or has nothing left to do, after it went on from a wait this often before.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Act {
     pub at: u32,
@@ -28,11 +28,25 @@ pub(crate) enum Does {
 }
 
 /// How many milliseconds behind the load of the page, or behind what was done to it last, somebody does something; then after twice as
-/// many, and so on.
+/// many, and so on. Before the load, and while the page waits for an answer, it is by the work of the path instead.
 ///
 /// A placeholder: what a page does in its first moment, as taking up its markup, is done by then. What settles it is when the last listener of
 /// a load stands on the live pages, by their own clocks.
 const LOOKS: f64 = 1000.0;
+
+/// The round of the acts on a page that is loaded: all of them are one.
+const LOADED: u32 = u32::MAX;
+
+/// How a page stands where somebody may do something to it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Stands {
+    /// It has nothing left to do.
+    Over,
+    /// It waits for its own clock, so many milliseconds.
+    Passes(f64),
+    /// It waits for an answer.
+    Awaits,
+}
 
 /// An element.
 #[derive(PartialEq, Eq, Debug)]
@@ -133,17 +147,8 @@ impl Explorer<'_> {
         here.way.acts.push(Act { at, does });
         here.way.stood += 1;
         here.way.invites = None;
+        here.way.offered = here.way.work;
         Next::Done
-    }
-
-    /// The page waits for its own clock, so many milliseconds.
-    pub(crate) fn passes(&mut self, here: &mut Here, time: f64) -> Next {
-        let next = self.acts(here, false);
-        if next == Next::Nothing {
-            self.invites(here, Some(time));
-            here.way.stood += 1;
-        }
-        next
     }
 
     /// How the last act is done, now that it is known where its element stands. What the page does at an element that nobody can click is
@@ -154,8 +159,11 @@ impl Explorer<'_> {
             unreachable!("a click was asked for");
         };
         *way = by;
-        if by.is_none() {
-            self.unreached.insert(target.selector.clone());
+        let on = target.selector.clone();
+        if by.is_some() {
+            self.reached.insert(on);
+        } else {
+            self.unreached.insert(on);
             here.way.force();
         }
         by.is_some() || here.attack().is_none()
@@ -164,41 +172,59 @@ impl Explorer<'_> {
     /// What may be done to the page as it stands, and the arm that each is.
     fn taken(&mut self, here: &Here) -> Vec<(Does, Arm)> {
         let mut all = Vec::new();
+        let round = here.way.rounds;
         if self.pages.hears_messages(&mut self.world) {
             let acts = here.way.acts.iter();
             let posts = acts.filter(|act| matches!(act.does, Does::Post(_)));
-            let arm = self.queue.arm(To::Message);
+            let arm = self.queue.arm(To::Message(round));
             all.push((Does::Post(posts.count() as u32 + 1), arm));
         }
         for (place, selector, kind) in self.pages.takes_clicks(&mut self.world) {
             let target = Rc::new(Target { place, selector });
-            let arm = self.queue.arm(To::Click(kind));
+            let arm = self.queue.arm(To::Click(kind, round));
             all.push((Does::Click(target, Some(By::Pointer)), arm));
         }
         all
     }
 
-    /// The page stands on this path. Another goes on from here for each thing that may be done to it: where it has nothing left to do, and
-    /// while it waits so many milliseconds, if that is when somebody would do something.
-    pub(crate) fn invites(&mut self, here: &mut Here, time: Option<f64>) {
+    /// The page stands on this path. Another goes on from here for each thing that may be done to it, if this is when somebody would do
+    /// something: docs/scheduler-policy.md.
+    pub(crate) fn invites(&mut self, here: &mut Here, stands: Stands) {
         if self.person.is_some() || here.aim.is_some() || here.is_made_again() {
             return;
         }
-        if let Some(time) = time {
-            if !self.pages.is_loaded(&self.world) {
-                return;
+        let is_loaded = self.pages.is_loaded(&self.world);
+        match stands {
+            Stands::Over => here.way.rounds = LOADED,
+            Stands::Passes(time) if is_loaded => {
+                let now = self.since();
+                let (at, wait) = here.way.invites.unwrap_or((now + LOOKS, LOOKS));
+                let is_now = at <= now + time;
+                here.way.invites = Some(match is_now {
+                    true => (at.max(now) + 2.0 * wait, 2.0 * wait),
+                    false => (at, wait),
+                });
+                if !is_now {
+                    return;
+                }
+                here.way.rounds = LOADED;
             }
-            let now = self.since();
-            let (at, wait) = here.way.invites.unwrap_or((now + LOOKS, LOOKS));
-            let is_now = at <= now + time;
-            here.way.invites = Some(match is_now {
-                true => (at.max(now) + 2.0 * wait, 2.0 * wait),
-                false => (at, wait),
-            });
-            if !is_now {
+            // The more its scripts did since the last time, the more of what is there hears by now.
+            _ => {
+                let is_now = here.way.work >= 2 * here.way.offered;
+                if !is_now || !self.pages.is_shown(&mut self.world) {
+                    return;
+                }
+                let all = self.taken(here);
+                if !all.is_empty() {
+                    here.way.offered = here.way.work;
+                    here.way.rounds += u32::from(here.way.rounds < LOADED - 1);
+                    self.waits_for(here, all);
+                }
                 return;
             }
         }
+        self.has_stood |= here.is_visits();
         let all = self.taken(here);
         self.waits_for(here, all);
     }

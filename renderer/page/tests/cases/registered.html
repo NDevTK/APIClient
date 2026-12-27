@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<div id="d" style="font-size:20px;line-height:30px"></div>
+<script>/*print*/
+// css-properties-values-api-1 §2.1: an initial value that goes by what is around it is none, and so is the rule.
+let n = 0;
+const rule = (syntax, value) => {
+  const name = "--a" + n++, sheet = document.createElement("style"); sheet.textContent = `@property ${name}{syntax:"${syntax}";inherits:false;initial-value:${value}}`; document.head.append(sheet);
+  print(syntax, value, "=>", getComputedStyle(d).getPropertyValue(name)); sheet.remove();
+};
+for (const value of ["1px", "1in", "1em", "1rem", "1cqw", "1cqmax", "1ch", "1ex", "1lh", "1rlh", "1cap", "1ic", "calc(1px + 1em)", "calc(1px * 2)", "max(1px, 2rem)", "calc(1px * sibling-index())"]) rule("<length>", value);
+rule("<length-percentage>", "calc(1px + 5%)"); rule("<length-percentage>", "calc(1em + 5%)"); rule("<length>+", "1px 1em"); rule("<transform-list>", "translate(1em)"); rule("<transform-function>", "rotate(1turn)"); rule("<color>", "red"); rule("<time>", "1s"); rule("*", "1em");
+// §2.4: a value in units of the element's own font goes by that font, whose size may name another; one that names each other is none.
+const sheet = document.createElement("style"); sheet.textContent = "@property --l{syntax:'<length>';inherits:true;initial-value:0px}@property --f{syntax:'<length>';inherits:false;initial-value:7px}"; document.head.append(sheet);
+d.innerHTML = "<b></b>"; const b = d.firstChild;
+for (const css of ["--l:1em", "font-size:10px;--l:1em", "font-size:10px;--l:2em;width:var(--l);display:block", "font-size:var(--l);--l:1em", "font-size:var(--f);--l:3em", "--k:2em;font-size:var(--k);--l:1em", "font-size:10px;--l:1lh", "line-height:var(--l);--l:2em;font-size:10px", "line-height:var(--l);--l:1lh", "font-size:calc(var(--l) + 1px);--l:1rem", "line-height:50px;--l:1lh", "font-size:var(--l);--l:5px", "--f:1em;--l:var(--f);font-size:12px", "font-size:var(--l);--l:max(1em,5px)", "font-size:var(--l,3px);--l:var(--f);--f:1em", "font:10px/2 serif;--l:1lh", "font:var(--f)/2 serif;--l:1em", "--l:calc(1em + 1lh);font-size:1.5em"]) {
+  b.style.cssText = css; const s = getComputedStyle(b); print(css, "=>", s.getPropertyValue("--l"), s.getPropertyValue("--f"), s.fontSize, s.lineHeight, s.width);
+}
+</script>

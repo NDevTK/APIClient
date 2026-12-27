@@ -535,9 +535,9 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let requests = requests.push(mem, me);
     let is_image = is_image(mem.get(r).purpose());
     let out = joins(interpreter, mem, r);
-    let out = out.or_else(|| is_image.then(|| image::under_way(interpreter, mem, r))?);
-    if is_image && out.is_none() {
-        image::list(interpreter, mem, r, Value::HOLE);
+    let out = out.or_else(|| is_image.then(|| image::asked_by(interpreter, mem, r))?);
+    if is_image {
+        image::begins(interpreter, mem, r, out.is_none());
     }
     let mut is_joined = false;
     mem.edit(r).out = out.map_or(id, |out| mem.get(out).out);
@@ -548,7 +548,11 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
         mem.edit(r).is_here = if is_joined { JOINED } else { 1 };
     }
     let answer = match out {
-        Some(out) => Some(mem.get(out).answer).filter(|answer| *answer != Value::HOLE),
+        Some(out) => match mem.get(out).answer {
+            Value::HOLE => None,
+            answer if is_image => Some(image::part(interpreter, mem, (r, out), answer)),
+            answer => Some(answer),
+        },
         None => here(interpreter, mem, r),
     };
     if let Some(answer) = answer {
@@ -606,13 +610,18 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let reads = reads.and_then(|thread| thread.images.as_ref());
     Some(match reply {
         Some(reply) if is_image => {
-            let is_svg = reply.is_drawing();
-            let file = reads.and_then(|reads| reads.read(reply.body, is_svg));
+            let drawn = reply.is_drawing().then(|| fragment_of(&address));
+            let file = reads.and_then(|reads| reads.read(reply.body, drawn));
             file.map_or(Value::NULL, |file| image(mem, &file))
         }
         Some(reply) => body::reply(interpreter, mem, &reply),
         None => Value::NULL,
     })
+}
+
+/// What is behind the first `#` of an address.
+pub fn fragment_of(address: &str) -> &str {
+    address.split_once('#').map_or("", |(_, fragment)| fragment)
 }
 
 /// Fetch §6 "data: URL processor" and what "scheme fetch" makes of it.
@@ -825,6 +834,10 @@ fn answers_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>
         of.is_here = 1;
         let (id, site) = (of.id, window::site(interpreter, mem));
         mem.edit(site).open += 1;
+        let answer = match is_image(mem.get(follower).purpose()) {
+            true => image::part(interpreter, mem, (follower, r), answer),
+            false => answer,
+        };
         self::answer(interpreter, mem, id, answer);
     }
 }

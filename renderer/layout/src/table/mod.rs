@@ -8,8 +8,8 @@ mod columns;
 pub mod model;
 mod rows;
 
-use crate::flow::{Frame, Layouter, Set, Space, State, bars, bordered, edges, left_of, reach};
-use crate::fragment::{Fragment, FragmentId, Loose, Point};
+use crate::flow::{Frame, Layouter, Set, Space, State, bars, bordered, edges, left_of};
+use crate::fragment::{Extent, Fragment, FragmentId, Loose, Point};
 use crate::place::Area;
 use crate::store::{BoxId, Contents};
 use crate::style::{
@@ -631,7 +631,7 @@ impl Layouter {
         }
         for (at, id) in &kids {
             let fragment = self.get(id.expect("each part has a fragment"));
-            state.reach = reach(state.reach, *at, fragment.size, fragment.reach);
+            state.reach = state.reach.with(*at, fragment.extent());
         }
         self.leave_parts(contents, state, table, &kids, is_rtl);
         state.kids = kids;
@@ -662,7 +662,7 @@ impl Layouter {
         spacing: LayoutUnit,
     ) -> Vec<Row> {
         // Above and below the baseline that cells share, and the least that is below the content of any.
-        let mut lines = vec![(None::<LayoutUnit>, ZERO, None::<LayoutUnit>); table.rows.len()];
+        let mut lines = vec![(None::<LayoutUnit>, None, None::<LayoutUnit>); table.rows.len()];
         let mut rows = vec![Row::default(); table.rows.len()];
         let mut high = Vec::new();
         for (cell, id) in table.cells.iter().zip(first) {
@@ -675,7 +675,9 @@ impl Layouter {
             match fragment.baselines[0] {
                 Some(own) if stands(style) == Stands::Baseline => {
                     *above = Some(above.map_or(own, |above| above.max(own)));
-                    *under = (*under).max(if is_one { height - own } else { ZERO });
+                    // A box that is no higher than its first line has nothing there, and less than that.
+                    let own = if is_one { height - own } else { ZERO };
+                    *under = Some(under.map_or(own, |under: LayoutUnit| under.max(own)));
                 }
                 _ => {}
             }
@@ -699,7 +701,7 @@ impl Layouter {
         }
         for ((row, model), (above, under, least)) in rows.iter_mut().zip(&table.rows).zip(lines) {
             let style: &BoxStyle = &contents.get(model.id).style;
-            if let Some(above) = above {
+            if let (Some(above), Some(under)) = (above, under) {
                 row.height = row.height.max(above + under);
             }
             if let Some(own) = length(&style.size[1]) {
@@ -753,14 +755,14 @@ impl Layouter {
             for number in section.rows[0]..section.rows[1] {
                 let row = area(all_columns, [number, number + 1]);
                 let (mut inside, mut shown) = (Vec::new(), Vec::new());
-                let mut further = [ZERO; 2];
+                let mut further = Extent::default();
                 while let Some((_, (id, area))) =
                     cells.next_if(|(cell, _)| cell.way[..2] == table.rows[number as usize].way)
                 {
                     let fragment = self.get(*id);
                     let place = from(*area, row[0]);
                     if !area[1].contains(&ZERO) {
-                        further = reach(further, place[0], fragment.size, fragment.reach);
+                        further = further.with(place[0], fragment.extent());
                     }
                     inside.push((place[0], Some(*id)));
                     shown.push(place);
@@ -879,11 +881,11 @@ impl Layouter {
         }
     }
 
-    fn reach_of(&self, fragment: &Fragment) -> Point {
+    fn reach_of(&self, fragment: &Fragment) -> Extent {
         let kids = fragment.kids().iter();
-        kids.fold([ZERO; 2], |was, (at, id)| {
+        kids.fold(Extent::default(), |was, (at, id)| {
             let kid = self.get(id.expect("a part of a table is in the flow"));
-            reach(was, *at, kid.size, kid.reach)
+            was.with(*at, kid.extent())
         })
     }
 

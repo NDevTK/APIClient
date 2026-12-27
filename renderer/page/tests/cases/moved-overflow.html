@@ -1,0 +1,15 @@
+<!DOCTYPE html><style>body{font:20px/1 Ahem;margin:8px}
+.o{width:80px;height:40px;padding:3px 5px;border:1px solid;position:relative}
+.k{width:30px;height:20px}.f{display:flex}.g{display:grid}.t{display:inline-block}.w{position:absolute;top:50%;left:50%;width:30px;height:38px}
+</style><body>
+<script>/*print*/
+const moves = ["translate(-50%, -50%)", "translate(60px, 30px)", "translateX(-100%)", "translateY(-200%)", "scale(3)", "scale(.1)", "scale(-2, 1)", "rotate(45deg)", "rotate(180deg)", "skewX(50deg)", "matrix(1, 1, 0, 1, 40, 5)", "scale(0)", "translateZ(9px)", "rotateX(60deg)", "translate(10px, 5px) rotate(30deg) scale(2)"];
+const kids = { flow: s => `<div class=k style='${s}'></div>`, line: s => `x<b class='k t' style='${s}'></b>`, away: s => `<div class=w style='${s}'></div>`, flex: s => `<div class=f><div class=k style='${s}'></div><div class=k></div></div>`, grid: s => `<div class=g><div class=k style='${s}'></div></div>`,
+ further: s => `<div class=k style='${s}'><div style='width:70px;height:50px'></div></div>`, inner: s => `<div class=k style='${s};overflow:hidden'><div style='width:70px;height:50px'></div></div>`, float: s => `<div class=k style='float:right;${s}'></div>`, flat: s => `<div style='width:70px;${s}'><div style='height:0'></div></div>`,
+ image: s => `<img class=k style='${s}'>`, table: s => `<table style='${s}'><td class=k style='${s}'></table>`, nested: s => `<div class=k style='${s}'><div class=k style='${s}'></div></div>` };
+const say = (name, s) => { for (const c of ["hidden", "auto"]) { const e = document.createElement("div"); e.className = "o"; e.style.overflow = c; e.innerHTML = kids[name](s); document.body.append(e); print(name, s, c, e.scrollWidth, e.scrollHeight, e.clientWidth, e.clientHeight); e.remove(); } };
+for (const name in kids) for (const move of moves) say(name, `transform: ${move}`);
+for (const s of ["translate: 60px 40px", "rotate: 45deg", "scale: 3 2", "transform-origin: 0 0; transform: scale(4)", "transform-origin: 100% 100%; transform: rotate(-90deg)", "translate: 10px; rotate: 10deg; scale: 2; transform: translateX(50%)"]) say("flow", s);
+const e = document.createElement("div"); e.className = "o"; e.style.overflow = "auto"; e.innerHTML = kids.flow(""); document.body.append(e);
+for (const to of ["", "translateY(90px)", "translateY(-90px)", "scale(9)", ""]) { e.firstChild.style.transform = to; print(to, e.scrollWidth, e.scrollHeight, e.clientWidth); }
+</script>

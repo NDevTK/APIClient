@@ -34,10 +34,10 @@ const ATTACK: u32 = 16;
 pub(crate) enum To {
     /// A question at a place in the page's code, with yes or no.
     Question((u32, u32), bool),
-    /// Where the page takes a message.
-    Message,
+    /// Where the page takes a message, in this round of acts: one that is loaded further does something else.
+    Message(u32),
     /// Where it takes a click, on an element of this kind.
-    Click(Name),
+    Click(Name, u32),
     /// A place where an attacker's text comes to what may run it.
     Site(Rc<Site>),
 }
@@ -240,7 +240,7 @@ impl Queue {
         for (to, arm) in &self.numbers {
             let of = match to {
                 To::Question(..) => &mut all[0],
-                To::Message | To::Click(_) => &mut all[1],
+                To::Message(_) | To::Click(..) => &mut all[1],
                 To::Site(_) => continue,
             };
             of[0] += 1;

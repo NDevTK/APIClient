@@ -85,6 +85,7 @@ mod navigation;
 pub mod node;
 pub mod notification;
 pub mod observer;
+pub mod own_page;
 pub mod parent;
 pub mod performance;
 pub mod person;
@@ -291,8 +292,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
     (Home::CryptoKey, &[subtle::KEY]),
-    (Home::CSSConditionRule, &[]),
-    (Home::CSSContainerRule, &[]),
+    (Home::CSSConditionRule, &[stylesheet::CONDITION]),
+    (Home::CSSContainerRule, &[stylesheet::CONTAINER]),
     (Home::Animation, &[animation::members::ANIMATION]),
     (Home::AnimationEffect, &[animation::effects::TIMED]),
     (Home::AnimationEvent, &[event::NEW_ONE]),

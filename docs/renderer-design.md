@@ -310,12 +310,11 @@ compared whole on a hit. Its digest only says where to look.
   world ran before.
 
 **Questions to layout.** Whether a container condition holds is a question for each element: the nearest ancestor that is such a
-container is found by the tree, its size by layout. The style machine rests there with "the size of this container". That ends,
-because a size container has size containment (css-conditional-5 §container-type): its size comes from its own style and from
-what is around it, and layout asks for no style below it. An entry holds each condition's answer that it was matched with, under
-the container's place. A new size that leaves every answer as it was matches nothing again, and a container unit makes the size
-itself one of the style's own questions. A style query asks the container's style, which stands. A scroll-state query asks what
-the last frame wrote, a record.
+container is found by the tree, its size by layout. No style in a container is asked for before layout knows its size, and that
+does not wait for these, because a size container has size containment (css-conditional-5 §5.1): its size comes from its own style
+and from what is around it. An entry notes that it asked something of a container, and all rules that its element matches, be their
+conditions true or not. A new size matches nothing again: of what is in the container those that asked choose among their rules
+once more. A style query asks the container's style, which stands. A scroll-state query asks what the last frame wrote, a record.
 
 **Questions to fonts.** `ch`, `ex`, `cap`, `ic`, `lh`, `rlh` and `font-size-adjust` need the metrics of the first available
 font. The machine rests with the list of families, the size and the axes. Which face that is follows from the world's own faces
@@ -381,10 +380,9 @@ this list in the commit that brings it back.
 | The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | a renderer for the zone's own documents |
 | Drags in a page, the text of an input method, and a page's own image as the pointer | `page_cursor.rs` | input and `Took` |
 | The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
-| Copy, cut, paste and X11's selection in a page | `clipboard_access.rs` | input, the ask for the clipboard |
+| Copy, cut, paste and X11's selection in a page and in the panel | `clipboard_access.rs` | input, the ask for the clipboard |
 | The scroll place of an entry whose document loads again, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
 | "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
-| The panel as a document, whose texts wrap and can be selected | `panel_document.rs` | a renderer for the zone's own documents |
 | What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |
 | What a frame may use, as Permissions Policy hands it down from the page around it (not seen, but it guards the person) | `permissions_policy.rs`, `registry.rs` | the record the zone keeps of each frame's document |
 | Solving that goes on in a later session | `park_store.rs` | parks |
@@ -412,11 +410,12 @@ a point, is charged by the question.
   floats that reach it (Chrome's `ConstraintSpace`). A block that read no height is found again at any height. It is written once,
   with its children's fragments and their offsets, so nothing is laid out in place, and a layout for the content size and one for
   good are two entries.
-- **Containers.** A box is named by its children, their styles may ask a container's size, and that comes from layout. So boxes
-  are made with the sizes of the last layout, none at first. Where layout comes to a container of another size it rests before
-  going in, the styles and boxes below are made with the new one, and layout begins again from the root, where all that did not
-  change is found. That is one new start for each depth of containers, and it ends, because a queried size does not come from what
-  is in the container. A scroll bar is the one way it could: one that came in a layout stays until that layout is done.
+- **Containers.** The styles of what is in a container ask its size, which comes from layout. So the boxes around know a container
+  by itself alone, and what is in it is styled and made while the lines are laid out, once these come to it and its content box is
+  known. What was made stands under the container and that size, so another layout, a layout that only tries a size, and another
+  world find it again. A size that was tried last need not be the one that stayed: at the end each container is looked at from the
+  outer ones in, and where the two differ its content is made for the one it has. That ends, because the size does not come from
+  what is in it. A scroll bar is the one way it could: one that came in a layout stays until that layout is done.
 - **Lengths** are whole numbers of 1/64 of a pixel, as in Chrome, since `getBoundingClientRect` shows them. Rounding is Chrome's,
   measured at each algorithm.
 - **Layout is a step machine** like a parser: a box deeper in is a frame of the world's stack, and it rests where a style asks for

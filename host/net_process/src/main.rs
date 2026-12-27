@@ -91,7 +91,7 @@ fn main() {
         network_acts(locked, &chan, name);
         return;
     }
-    let (to_broker, connected) = mpsc::channel::<broker::Connected>();
+    let (to_broker, connected) = mpsc::channel();
     let broker = broker::Broker::new(chan.clone(), connected);
     // The pump's wait set and wake are made before the seal (Linux's epoll set and eventfd, Windows' completion
     // port), so the sealed process only waits on them.
@@ -140,13 +140,13 @@ impl Read for Receiving<'_> {
     }
 }
 
-/// The channel's reader: each Connected answer handed to the broker with its socket, every other frame decoded
+/// The channel's reader: what the zone says of a connection handed to the broker, an answer with its socket, every other frame decoded
 /// and handed to the stack's thread, and None once the zone closed its end. The zone is the trusted side, so a
 /// frame that does not decode is a broken contract and fatal here.
 fn read_channel(
     chan: &Channel,
     to_stack: &mpsc::Sender<Option<ToProcess>>,
-    to_broker: mpsc::Sender<broker::Connected>,
+    to_broker: mpsc::Sender<(u64, broker::Step)>,
     waker: &WorkScheduler,
     started: mpsc::Sender<()>,
 ) {
@@ -166,18 +166,25 @@ fn read_channel(
             payload.unwrap_or_else(|e| panic!("the zone sent a malformed frame: {}", e.0));
         let message = ToProcess::decode(&payload)
             .unwrap_or_else(|e| panic!("the zone sent a malformed message: {}", e.0));
-        if let ToProcess::Connected { id, socket } = message {
-            let socket = socket.map(|handed| handed.map(|bytes| inbox.borrow_mut().take(&bytes)));
-            to_broker
-                .send((id, socket))
-                .expect("the stack's thread takes connections until the channel ends");
-            // The pool waits for its connections in the loop's wait.
-            waker.schedule_work();
-            continue;
-        }
-        to_stack
-            .send(Some(message))
-            .expect("the stack's thread takes messages until the channel ends");
+        let step = match message {
+            ToProcess::Resolved { job } => (job, broker::Step::Resolved),
+            ToProcess::Connected { job, socket } => {
+                let take = |bytes: Vec<u8>| inbox.borrow_mut().take(&bytes);
+                let socket = socket.map(|handed| handed.map(take));
+                (job, broker::Step::Connected(socket))
+            }
+            message => {
+                to_stack
+                    .send(Some(message))
+                    .expect("the stack's thread takes messages until the channel ends");
+                waker.schedule_work();
+                continue;
+            }
+        };
+        to_broker
+            .send(step)
+            .expect("the stack's thread takes connections until the channel ends");
+        // The pool waits for its connections in the loop's wait.
         waker.schedule_work();
     }
     to_stack
@@ -298,23 +305,23 @@ impl Serve<'_> {
                     send.request.body = Some(body);
                     (id, send)
                 }
-                Ok(Some(ToProcess::Connected { .. })) => {
-                    unreachable!("the reader hands Connected answers to the broker")
+                Ok(Some(ToProcess::Connected { .. } | ToProcess::Resolved { .. })) => {
+                    unreachable!("the reader hands what is of a connection to the broker")
                 }
                 Ok(Some(ToProcess::RestartWithAuth {
-                    id,
+                    job,
                     proxy_authorization,
                 })) => {
                     self.pool
-                        .restart_with_auth(id, proxy_authorization.as_deref());
+                        .restart_with_auth(job, proxy_authorization.as_deref());
                     continue;
                 }
-                Ok(Some(ToProcess::ProxyAuthFailed { id, error })) => {
-                    self.pool.proxy_auth_failed(id, error);
+                Ok(Some(ToProcess::ProxyAuthFailed { job, error })) => {
+                    self.pool.proxy_auth_failed(job, error);
                     continue;
                 }
-                Ok(Some(ToProcess::CancelAuth { id })) => {
-                    self.pool.cancel_auth(id);
+                Ok(Some(ToProcess::CancelAuth { job })) => {
+                    self.pool.cancel_auth(job);
                     continue;
                 }
                 Ok(Some(ToProcess::Cancel { id })) => {
@@ -363,19 +370,27 @@ impl Delegate for Serve<'_> {
                 recent_now: std::time::Instant::now(),
             };
         }
-        // The stack's due tasks, then the pool's connections: the zone's answer, then what the pool can serve,
-        // then the next Connect.
+        // The stack's due tasks, then the pool's connections: what the zone says of them, then what the pool can serve,
+        // then the next Connects.
         self.clock.run_due_tasks(std::time::Instant::now());
-        while let Some((id, socket)) = self.broker.take() {
-            self.pool.on_connected(id, socket);
+        while let Some((job, step)) = self.broker.take() {
+            match step {
+                broker::Step::Resolved => self.pool.on_resolved(job),
+                broker::Step::Connected(socket) => self.pool.on_connected(job, socket),
+            }
         }
         while self.pool.run() {}
-        if !self.broker.is_asked()
-            && let Some((send, cause)) = self.pool.next_connect()
-        {
-            self.broker.ask(send, cause);
+        // A send that ends gives its connection back, which may serve another.
+        loop {
+            while let Some((job, send, cause)) = self.pool.next_connect() {
+                self.broker.ask(job, send, cause);
+            }
+            answer_jobs(&self.pool, &mut self.jobs.borrow_mut(), &|a| self.answer(a));
+            if !self.pool.run() {
+                break;
+            }
+            while self.pool.run() {}
         }
-        answer_jobs(&self.pool, &mut self.jobs.borrow_mut(), &|a| self.answer(a));
         // The TLS connections' sessions and ends, which the zone keeps or drops.
         for notice in self.pool.take_notices() {
             self.answer(match notice {
@@ -387,9 +402,10 @@ impl Delegate for Serve<'_> {
                     sessions,
                 },
                 PoolNotice::Released { connection } => FromProcess::Released { connection },
-                PoolNotice::ProxyAuthChallenge { id, head } => {
-                    FromProcess::ProxyAuthChallenge { id, head }
+                PoolNotice::ProxyAuthChallenge { job, send, head } => {
+                    FromProcess::ProxyAuthChallenge { job, send, head }
                 }
+                PoolNotice::JobEnded { job } => FromProcess::JobEnded { job },
             });
         }
         self.cancelled.borrow_mut().retain(|&id| {

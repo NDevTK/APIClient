@@ -7,6 +7,7 @@
 
 use crate::cascade::{self, Cascade, Declared, Winner, is_logical, logical};
 use crate::compute::{Computing, Context, Environment, NORMAL_LINE};
+use crate::containers::Size;
 use crate::declaration::{DeclarationReader, Initials, Set};
 use crate::forms::formed;
 use crate::grammar::Grammar;
@@ -24,7 +25,8 @@ use crate::variables::{Cut, Own, Sources, Variables, whole};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_content::store::{Name, Store};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::task::Poll;
 use url::Url;
@@ -122,7 +124,16 @@ pub struct On<'a> {
     pub attribute: &'a dyn Fn(Name) -> Option<Text>,
     /// Its place among its siblings from 1, and how many they are.
     pub place: &'a dyn Fn() -> (u32, u32),
+    /// The sizes of the containers around it.
+    pub containers: &'a dyn Fn() -> Size,
     pub kind: Kind,
+}
+
+/// An element that is there: its style, that of the root of its tree and the sizes of the containers around it.
+pub(crate) struct Near<'a> {
+    pub style: &'a Style,
+    pub root: Option<Arc<Style>>,
+    pub sizes: Size,
 }
 
 /// What an element is, where that changes a value whatever is declared.
@@ -178,6 +189,45 @@ impl Styles {
         &self.environment
     }
 
+    /// css-conditional-5 §6.1: a length in pixels as the element's own style has it.
+    pub(crate) fn length(&self, near: &Near<'_>, value: f64, unit: Unit) -> Option<f64> {
+        let root = near.root.as_deref().unwrap_or(near.style);
+        let context = Context {
+            size: pixels(near.style, ids().font_size),
+            line: line(near.style),
+            root_size: pixels(root, ids().font_size),
+            root_line: line(root),
+            containers: &|| near.sizes,
+            ..Context::outside(&self.environment)
+        };
+        context.length(value, unit)
+    }
+
+    /// §6.2 Style Container Features: whether the custom property of the element has this value, or any but its initial one.
+    pub(crate) fn has_custom(
+        &self,
+        store: &Store,
+        near: &Near<'_>,
+        name: Name,
+        value: Option<&Text>,
+    ) -> bool {
+        let own = self.variable(&near.style.variables, &near.style.alone, name);
+        let of = self.registered.get(&name);
+        let Some(value) = value else {
+            return own.is_some() && own != of.and_then(|of| of.initial.clone());
+        };
+        let context = Context {
+            size: pixels(near.style, ids().font_size),
+            line: line(near.style),
+            ..Context::outside(&self.environment)
+        };
+        let value = match of {
+            Some(of) => of.syntax.computed(store, &context, value),
+            None => Some(value.clone()),
+        };
+        own.as_deref() == value.as_ref()
+    }
+
     pub fn initial(&self) -> &Arc<Style> {
         &self.initial
     }
@@ -202,89 +252,54 @@ impl Styles {
         let initial = self.initial.clone();
         let parent = around.unwrap_or(&initial);
         let ids = ids();
-        let (variables, alone) = self.variables(store, on, parent, all, cascade);
-        // What each longhand has once all is put in. One that is invalid then is as one without a declaration.
-        let mut given: Vec<(u16, Given)> = Vec::with_capacity(cascade.set.len());
-        for longhand in &cascade.set {
-            let mut winner = cascade.winner(*longhand);
-            let one = loop {
-                let Some(won) = winner else { break None };
-                let of = &all[usize::from(won.of)];
-                let (property, text) = match *of.values.get(won.value) {
-                    [Item::Tokens(text)] => (*longhand, text),
-                    [Item::Shorthand(shorthand, text)] => (shorthand, text),
-                    _ => break Some(Given::Declared(won)),
-                };
-                let text = &of.values.texts[text as usize];
-                let given = (property, *longhand, won.of);
-                let one = self.put_in(store, on, given, text, (&variables, &alone));
-                // What it comes to may be that it is reverted.
-                match &one {
-                    Some(Given::Parsed(parsed, value, _))
-                        if let Some(reverted) = of.reverted(parsed.0.get(*value)) =>
-                    {
-                        winner = cascade.below(all, *longhand, won, reverted);
-                    }
-                    _ => break one,
-                }
-            };
-            given.extend(one.map(|one| (*longhand, one)));
-        }
-        let mut making = Making {
-            all,
-            parent,
-            initial: &initial,
-            environment: &self.environment,
-            rows: std::array::from_fn(|row| {
-                Err(match is_inherited(row) {
-                    true => &parent.rows[row],
-                    false => &initial.rows[row],
-                })
-            }),
-            size_keyword: parent.size_keyword,
-            is_sized: parent.is_sized,
-            blockifies: false,
-            was_inline: false,
-            context: Context {
-                environment: &self.environment,
-                size: pixels(parent, ids.font_size),
-                line: line(parent),
-                root_size: pixels(root.unwrap_or(&initial), ids.font_size),
-                root_line: line(root.unwrap_or(&initial)),
-                dark: false,
-                place: on.place,
-                vertical: false,
-                whole: None,
-            },
+        let mut fonts = Fonts {
+            size: pixels(parent, ids.font_size),
+            line: line(parent),
+            is_known: [false; 2],
+            in_cycle: HashSet::default(),
         };
-        let first = [
-            ids.color_scheme,
-            ids.direction,
-            ids.writing_mode,
-            ids.font_family,
-            ids.font_weight,
-        ];
-        let mut take = |longhand: u16| {
-            let at = given.iter().position(|(own, _)| *own == longhand)?;
-            Some(given.swap_remove(at).1)
-        };
-        let sized = first.map(|id| (id, take(id)));
-        let (size, height) = (take(ids.font_size), take(ids.line_height));
-        for (id, one) in sized {
-            if let Some(one) = one {
-                making.set(id, &one);
+        // Longhands that are in a cycle with what they name.
+        let mut invalid: Vec<u16> = Vec::new();
+        let (variables, alone) = loop {
+            let (variables, alone, waits) =
+                self.variables(store, on, parent, (all, cascade), &fonts);
+            if waits.is_empty() {
+                break (variables, alone);
             }
-        }
-        making.context.dark = is_dark(making.get(ids.color_scheme));
-        making.size(size.as_ref());
-        if let Some(height) = height {
-            making.line_height(&height);
-        }
-        making.context.line = match making.get(ids.line_height).number() {
-            Some((value, Unit::Px)) => value,
-            Some((value, _)) => value * making.context.size,
-            None => making.context.size * NORMAL_LINE,
+            // css-properties-values-api-1 §2.4: the font size is first, unless what it names waits for it, and then the line height.
+            let is_line = fonts.is_known[0];
+            let mut own = FIRST.map(|of| of(ids)).to_vec();
+            own.push(ids.font_size);
+            if is_line {
+                own.push(ids.line_height);
+            }
+            let last = *own.last().expect("it has some");
+            let mut given = self.given(store, on, (all, cascade), &own, (&variables, &alone));
+            let mut open = self.named(store, all, cascade.winner(last));
+            while let Some(name) = open.pop() {
+                if !waits.contains(&name) || !fonts.in_cycle.insert(name) {
+                    continue;
+                }
+                invalid.push(last);
+                let own = cascade.custom.iter().find(|(own, _)| *own == name);
+                open.extend(self.named(store, all, own.map(|(_, winner)| *winner)));
+            }
+            given.retain(|(own, _)| !invalid.contains(own));
+            let mut making = Making::new(&self.environment, all, parent, (&initial, root), on);
+            making.fonts(&mut given);
+            (fonts.size, fonts.line) = (making.context.size, making.context.line);
+            fonts.is_known = [true, is_line];
         };
+        let mut given = self.given(
+            store,
+            on,
+            (all, cascade),
+            &cascade.set,
+            (&variables, &alone),
+        );
+        given.retain(|(own, _)| !invalid.contains(own));
+        let mut making = Making::new(&self.environment, all, parent, (&initial, root), on);
+        making.fonts(&mut given);
         if root.is_none() {
             (making.context.root_size, making.context.root_line) =
                 (making.context.size, making.context.line);
@@ -338,6 +353,57 @@ impl Styles {
         style
     }
 
+    /// What each of the longhands has once all is put in. One that is invalid then is as one without a declaration.
+    fn given(
+        &mut self,
+        store: &Store,
+        on: &On<'_>,
+        (all, cascade): (&[Declared<'_>], &Cascade),
+        longhands: &[u16],
+        variables: (&Variables, &Variables),
+    ) -> Vec<(u16, Given)> {
+        let mut given: Vec<(u16, Given)> = Vec::with_capacity(longhands.len());
+        for longhand in longhands {
+            let mut winner = cascade.winner(*longhand);
+            let one = loop {
+                let Some(won) = winner else { break None };
+                let of = &all[usize::from(won.of)];
+                let (property, text) = match *of.values.get(won.value) {
+                    [Item::Tokens(text)] => (*longhand, text),
+                    [Item::Shorthand(shorthand, text)] => (shorthand, text),
+                    _ => break Some(Given::Declared(won)),
+                };
+                let text = &of.values.texts[text as usize];
+                let given = (property, *longhand, won.of);
+                let one = self.put_in(store, on, given, text, variables);
+                // What it comes to may be that it is reverted.
+                match &one {
+                    Some(Given::Parsed(parsed, value, _))
+                        if let Some(reverted) = of.reverted(parsed.0.get(*value)) =>
+                    {
+                        winner = cascade.below(all, *longhand, won, reverted);
+                    }
+                    _ => break one,
+                }
+            };
+            given.extend(one.map(|one| (*longhand, one)));
+        }
+        given
+    }
+
+    /// The custom properties that the text of a declaration names.
+    fn named(&mut self, store: &Store, all: &[Declared<'_>], winner: Option<Winner>) -> Vec<Name> {
+        let Some(winner) = winner else {
+            return Vec::new();
+        };
+        let values = all[usize::from(winner.of)].values;
+        let [Item::Tokens(text) | Item::Shorthand(_, text)] = *values.get(winner.value) else {
+            return Vec::new();
+        };
+        let cut = self.cut(store, &values.texts[text as usize]);
+        cut.map_or(Vec::new(), |cut| cut.names().collect())
+    }
+
     /// css-variables-1 §2.2 and §3: the custom properties, each once those are known that it names, those that are inherited and the
     /// others. One in a cycle is invalid.
     fn variables(
@@ -345,27 +411,35 @@ impl Styles {
         store: &Store,
         on: &On<'_>,
         parent: &Style,
-        all: &[Declared<'_>],
-        cascade: &Cascade,
-    ) -> (Arc<Variables>, Arc<Variables>) {
+        (all, cascade): (&[Declared<'_>], &Cascade),
+        fonts: &Fonts,
+    ) -> (Arc<Variables>, Arc<Variables>, HashSet<Name, Seeded>) {
         let around = &parent.variables;
         if cascade.custom.is_empty() {
-            return (around.clone(), Arc::default());
+            return (around.clone(), Arc::default(), HashSet::default());
         }
+        let waits = RefCell::new(HashSet::default());
         let registered = self.registered.clone();
         let mut own: Own = HashMap::default();
         let mut open: HashMap<Name, Arc<Cut>, Seeded> = HashMap::default();
         let environment = self.environment.clone();
-        let size = pixels(parent, ids().font_size);
         let context = Context {
-            size,
-            line: line(parent),
+            size: fonts.size,
+            line: fonts.line,
+            containers: on.containers,
             ..Context::outside(&environment)
         };
         let settled = |name: Name, text: Option<Text>| {
             let of = registered.get(&name);
+            let text = text.filter(|_| !fonts.in_cycle.contains(&name));
             let text = match (text, of) {
-                (Some(text), Some(of)) => of.syntax.computed(store, &context, &text),
+                (Some(text), Some(of)) => {
+                    let asks = of.syntax.asks_font(store, &context, &text);
+                    if asks[0] && !fonts.is_known[0] || asks[1] && !fonts.is_known[1] {
+                        waits.borrow_mut().insert(name);
+                    }
+                    of.syntax.computed(store, &context, &text)
+                }
                 (text, _) => text,
             };
             // css-properties-values-api-1 §2.4: one that is no longer valid is as one without a declaration.
@@ -414,6 +488,12 @@ impl Styles {
                         around.or_else(|| of?.initial.clone())
                     }
                 };
+                if open[&name]
+                    .names()
+                    .any(|name| waits.borrow().contains(&name))
+                {
+                    waits.borrow_mut().insert(name);
+                }
                 let value = if in_cycle {
                     None
                 } else {
@@ -431,6 +511,7 @@ impl Styles {
         (
             Variables::with(around, own),
             Variables::with(&Arc::default(), alone),
+            waits.into_inner(),
         )
     }
 
@@ -668,7 +749,94 @@ struct Making<'a> {
     context: Context<'a>,
 }
 
+/// What makes the size of a font beside `font-size`.
+const FIRST: [fn(&Ids) -> u16; 5] = [
+    |ids| ids.color_scheme,
+    |ids| ids.direction,
+    |ids| ids.writing_mode,
+    |ids| ids.font_family,
+    |ids| ids.font_weight,
+];
+
+/// The font that values of custom properties go by, as far as it is known.
+struct Fonts {
+    size: f64,
+    line: f64,
+    /// The two are the element's own.
+    is_known: [bool; 2],
+    /// These name something that waits for what is made of them: css-variables-1 §2.3 Resolving Dependency Cycles.
+    in_cycle: HashSet<Name, Seeded>,
+}
+
+impl<'a> Making<'a> {
+    /// The style around, until something is set.
+    fn new(
+        environment: &'a Environment,
+        all: &'a [Declared<'a>],
+        parent: &'a Style,
+        (initial, root): (&'a Style, Option<&Style>),
+        on: &On<'a>,
+    ) -> Making<'a> {
+        let ids = ids();
+        Making {
+            all,
+            parent,
+            initial,
+            environment,
+            rows: std::array::from_fn(|row| {
+                Err(match is_inherited(row) {
+                    true => &parent.rows[row],
+                    false => &initial.rows[row],
+                })
+            }),
+            size_keyword: parent.size_keyword,
+            is_sized: parent.is_sized,
+            blockifies: false,
+            was_inline: false,
+            context: Context {
+                environment,
+                size: pixels(parent, ids.font_size),
+                line: line(parent),
+                root_size: pixels(root.unwrap_or(initial), ids.font_size),
+                root_line: line(root.unwrap_or(initial)),
+                dark: false,
+                place: on.place,
+                containers: on.containers,
+                vertical: false,
+                whole: None,
+            },
+        }
+    }
+}
+
 impl Making<'_> {
+    /// Takes what is given for the font and the height of its lines, and sets it.
+    fn fonts(&mut self, given: &mut Vec<(u16, Given)>) {
+        let ids = ids();
+        let first = FIRST.map(|of| of(ids));
+        let mut take = |longhand: u16| {
+            let at = given.iter().position(|(own, _)| *own == longhand)?;
+            Some(given.swap_remove(at).1)
+        };
+        let sized = first.map(|id| (id, take(id)));
+        let (size, height) = (take(ids.font_size), take(ids.line_height));
+        for (id, one) in sized {
+            if let Some(one) = one {
+                self.set(id, &one);
+            }
+        }
+        self.context.dark = is_dark(self.get(ids.color_scheme));
+        self.size(size.as_ref());
+        if let Some(height) = height {
+            self.line_height(&height);
+        }
+        self.context.line = match self.get(ids.line_height).number() {
+            Some((value, Unit::Px)) => value,
+            Some((value, _)) => value * self.context.size,
+            None => self.context.size * NORMAL_LINE,
+        };
+    }
+
     fn get(&self, longhand: u16) -> &Computed {
         let (row, place) = places()[usize::from(longhand)];
         let place = usize::from(place);

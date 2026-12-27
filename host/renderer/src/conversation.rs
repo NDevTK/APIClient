@@ -174,7 +174,12 @@ impl Conversation {
                 *shown = *frame;
                 return;
             }
-            ToRenderer::Input { document, .. } => {
+            ToRenderer::Input { document, .. }
+            | ToRenderer::Content {
+                document,
+                last: true,
+                ..
+            } => {
                 let state = self.documents.get(document);
                 let stands = matches!(state, Some(State::Solving | State::Resting));
                 let is_visit = self.paths.get(document) == Some(&Paths::Visit);
@@ -182,6 +187,7 @@ impl Conversation {
                 *self.inputs.entry(*document).or_default() += 1;
                 return;
             }
+            ToRenderer::Content { .. } => return,
             ToRenderer::Commit {
                 document, paths, ..
             } => {

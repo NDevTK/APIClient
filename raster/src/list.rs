@@ -15,7 +15,7 @@ use crate::rows::Sink;
 use crate::shadow::{self, Shadow};
 use crate::stroke::Pen;
 use crate::text::Toned;
-use crate::tile::{Ink, Painter, Tile, premultiplied};
+use crate::tile::{Ink, Painter, Pixel, Tile, premultiplied};
 use crate::tiled::{self, Tiled};
 use std::collections::HashMap;
 use std::ops::{Deref, Range};
@@ -114,6 +114,8 @@ pub struct Group {
     pub mode: Mode,
     /// What it is cut to as a whole.
     pub clip: Node,
+    /// Whether only how light it is counts, as its alpha: SkLumaColorFilter.
+    pub is_light: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -518,12 +520,18 @@ impl Layers<'_, '_> {
     /// Lays the groups on what is below them until this many are left.
     fn close(&mut self, left: usize) {
         while self.open.len() > left {
-            let (of, layer) = self.open.pop().expect("there are more than those");
+            let (of, mut layer) = self.open.pop().expect("there are more than those");
             let below = match self.open.last_mut() {
                 Some((_, tile)) => tile,
                 None => &mut *self.tile,
             };
             let group = &self.groups[of as usize];
+            if group.is_light {
+                layer
+                    .pixels
+                    .iter_mut()
+                    .for_each(|pixel| *pixel = light(*pixel));
+            }
             if group.mode == Mode::SrcOver && group.clip.is_none() {
                 layer.lay_on(below, group.opacity);
                 continue;
@@ -546,6 +554,12 @@ impl Layers<'_, '_> {
             }
         }
     }
+}
+
+/// SkRasterPipeline_opts.h's bt709_luminance_or_luma_to_alpha.
+fn light([r, g, b, _]: Pixel) -> Pixel {
+    let [r, g, b] = [r, g, b].map(f32::from);
+    [0, 0, 0, (r * 0.2126 + g * 0.7152 + b * 0.0722 + 0.5) as u8]
 }
 
 /// A colour in bytes, with a part of its alpha.

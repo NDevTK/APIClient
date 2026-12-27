@@ -67,11 +67,14 @@ pub(crate) struct Way {
     /// What was done to the page from outside, each once it stood, and what is to be done as it stands again.
     pub acts: Vec<Act>,
     pub due: Vec<Act>,
-    /// How often it waited for its own clock or had an act.
+    /// How often it went on from a wait or had an act.
     pub stood: u32,
     /// When somebody does something to the page next, in milliseconds since it began, and how long they wait after that: none before it
     /// was loaded, or behind an act before the page waited again.
     pub invites: Option<(f64, f64)>,
+    /// How often somebody might have done something before the page was loaded, and the work that the path had done the last time.
+    pub rounds: u32,
+    pub offered: u64,
     pub printed: Vec<String>,
     /// What the page did on it.
     pub work: u64,

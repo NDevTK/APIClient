@@ -30,7 +30,7 @@ use renderer_js::store::Name;
 use renderer_js::text;
 use renderer_layout::place::Advances;
 use renderer_layout::stacking::stacks;
-use renderer_layout::style::{Overflow, TextStyle, length, word, words};
+use renderer_layout::style::{Inner, Overflow, TextStyle, length, word, words};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashSet;
 
@@ -148,7 +148,11 @@ fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
         if of == r {
             return view.window().size[AXIS];
         }
-        client_size(&own)[AXIS]
+        // Of a table Chrome 159 has it with the borders.
+        match own.style.inner {
+            Inner::Table => own.fragment.size[AXIS],
+            _ => client_size(&own)[AXIS],
+        }
     })
 }
 
@@ -722,7 +726,7 @@ fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: [LayoutUnit; 2]) -> R
 }
 
 /// §6.1 "scroll a target into view": how along each axis, and whether only the nearest box that scrolls does. The machine has two cells for it.
-fn bring(
+pub fn bring(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     behavior: &str,

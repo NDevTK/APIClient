@@ -1,21 +1,19 @@
-//! Chromium net/socket/transport_client_socket_pool.cc at 159.0.8154.112 for the network process: each group's
-//! idle connections, its six-socket limit (client_socket_pool_manager.cc's g_max_sockets_per_group), and the
-//! requests waiting for one. A group is ClientSocketPool::GroupId's destination and privacy mode, the Send's
-//! partition as its network anonymization key, and its proxy chain. A new connection is the zone's (broker.rs,
-//! one Connect at a time), over which the connect job runs a SOCKS5 proxy's and an https group's handshakes. A
-//! stream is HttpBasicStream, or SpdyHttpStream on the HTTP/2 session of a connection that negotiated h2
-//! (net_stack's spdy/spdy_session_pool.rs), as HttpStreamFactory::Job chooses. Each connection's pump watcher
-//! (net_stack's socket/tcp_client_socket.rs) reports its readiness here, which reaches its user through the TLS
-//! layer if any.
+//! Chromium net/socket/transport_client_socket_pool.cc at 159.0.8154.112 for the network process: each group's idle connections, its
+//! limit of six sockets (client_socket_pool_manager.cc's g_max_sockets_per_group), the requests that wait for one, by priority, and
+//! the connect jobs, each of which serves the first request once it stands. A group is ClientSocketPool::GroupId's destination and
+//! privacy mode, the Send's partition as its network anonymization key, and its proxy chain; those of one chain are Chrome's one pool,
+//! which has a cap of its own. A job's connection is made by the zone (broker.rs), and over it run a SOCKS5 proxy's and an https
+//! group's handshakes. A stream is HttpBasicStream, or SpdyHttpStream on the HTTP/2 session of a connection that negotiated h2
+//! (net_stack's spdy/spdy_session_pool.rs), as HttpStreamFactory::Job chooses. Each connection's pump watcher (net_stack's
+//! socket/tcp_client_socket.rs) reports its readiness here, which reaches its user through the TLS layer if any.
 //!
-//! Named residual. Not covered: late binding (a connection the zone made for one request serves that request,
-//! where Chrome's goes to the group's first), request priority (pending requests are served in arrival order),
-//! and the pool-wide limits (256 sockets, 128 per proxy chain). Next diff: the pending requests ordered by the
-//! RequestPriority the Send carries. Absence shows as a high-priority request waiting behind earlier low-priority
-//! ones of its group, where Chrome's would not.
+//! Residual. Not covered: HttpStreamFactory::Job::ShouldThrottleConnectForSpdy, by which a second connection to a host that spoke
+//! HTTP/2 before waits 300 ms for the first one's session. The next diff builds: that knowledge (HttpServerProperties) and the wait.
+//! Absence shows as: up to six connections to such a host at once, all but one closed as they stand.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::TcpStream;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -27,6 +25,7 @@ use crate::base::network_anonymization_key::NetworkAnonymizationKey;
 use crate::base::network_handle::INVALID_NETWORK_HANDLE;
 use crate::base::privacy_mode::PrivacyMode;
 use crate::base::proxy_chain::ProxyChain;
+use crate::base::rand_util::rand_double;
 use crate::base::request_priority::RequestPriority;
 use crate::base::session_usage::SessionUsage;
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
@@ -43,6 +42,9 @@ use crate::http::http_proxy_client_socket::HttpProxyClientSocket;
 use crate::http::http_request_info::HttpRequestInfo;
 use crate::http::http_response_info::HttpResponseInfo;
 use crate::http::http_stream::HttpStream;
+use crate::socket::socket_pool_additional_capacity::{
+    SocketPoolAdditionalCapacity, SocketPoolExpandability,
+};
 use crate::socket::socket_tag::SocketTag;
 use crate::socket::socks5_client_socket::Socks5ClientSocket;
 use crate::socket::ssl_client_socket_impl::{
@@ -69,6 +71,11 @@ pub type Stream = HttpBasicStream<Socket>;
 
 /// g_max_sockets_per_group for the normal pool.
 const K_MAX_SOCKETS_PER_GROUP: usize = 6;
+/// g_socket_soft_cap_per_pool and g_max_sockets_per_proxy_chain for the normal pool.
+const K_SOCKET_SOFT_CAP: usize = 256;
+const K_MAX_SOCKETS_PER_PROXY_CHAIN: usize = 128;
+/// ClientSocketPool::kMaxConnectRetryIntervalMs, behind which a job without a connection has another beside it.
+const K_CONNECT_RETRY_INTERVAL: TimeDelta = TimeDelta::from_milliseconds(250);
 /// ClientSocketPool::used_idle_socket_timeout.
 const K_USED_IDLE_SOCKET_TIMEOUT: Duration = Duration::from_secs(300);
 /// ClientSocketPoolManager::unused_idle_socket_timeout (kPreconnectIntervalSec).
@@ -80,12 +87,11 @@ const K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT: TimeDelta = TimeDelta::from_secon
 /// run (DoSSLConnect's ResetTimer).
 const K_SSL_HANDSHAKE_TIMEOUT: TimeDelta = TimeDelta::from_seconds(30);
 
-/// Why a send asks a new connection, which for a tunnel through an HTTP proxy decides the zone's controller
+/// Why a connect job asks a connection, which for a tunnel through an HTTP proxy decides the zone's controller
 /// (HttpProxyConnectJob holds one per job).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectCause {
-    /// A connect job's first connection: the send's first, or SSLConnectJob's after ResetStateForRestart, whose
-    /// new HttpProxyConnectJob makes a new controller.
+    /// The job's first connection, or SSLConnectJob's after ResetStateForRestart, whose new HttpProxyConnectJob makes a new controller.
     Job,
     /// DoRestartWithAuthComplete's reconnect within the job, the kept connection unable to carry the next round
     /// (ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH): the controller is kept as it is.
@@ -151,9 +157,11 @@ pub enum PoolNotice {
     },
     /// The TLS connection numbered `connection` is gone: it states no more sessions.
     Released { connection: u64 },
-    /// Send `id`'s CONNECT met a 407: `head` is the response's head after SanitizeProxyAuth, in
+    /// The CONNECT of `job`, which serves `send` from now on, met a 407: `head` is the response's head after SanitizeProxyAuth, in
     /// HttpResponseHeaders' raw form. The tunnel's connection is kept until the zone answers.
-    ProxyAuthChallenge { id: u64, head: Vec<u8> },
+    ProxyAuthChallenge { job: u64, send: u64, head: Vec<u8> },
+    /// The connect job of this number, which asked for a connection, is over: it wants none any more.
+    JobEnded { job: u64 },
 }
 
 /// The clock HttpStreamParser stamps request and response times with.
@@ -315,40 +323,131 @@ struct Request {
     send: u64,
     group: GroupId,
     request_info: Rc<HttpRequestInfo>,
+    priority: RequestPriority,
     delegate: Weak<HttpNetworkTransaction>,
     /// The transaction dropped its HttpStreamRequest.
     cancelled: Rc<Cell<bool>>,
-    /// The zone was asked, or is to be asked, a connection for this request.
-    connecting: Cell<bool>,
+    /// The Job's negotiated_protocol_, which its HttpStreamRequest states.
+    negotiated_protocol: Rc<Cell<Option<NextProto>>>,
+}
+
+/// How far a connect job is, as the timer of the backup job asks (ConnectJob::GetLoadState and HasEstablishedConnection).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Progress {
+    ResolvingHost,
+    Connecting,
+    Established,
+}
+
+/// ConnectJob: a connection that is being made for a group, which serves the first of its requests once it stands.
+struct ConnectJob {
+    /// Its number, which names it to the zone and which no other has.
+    number: u64,
+    group: GroupId,
+    /// What a tunnel's CONNECT states of the profile, which is the User-Agent of the request that began the job.
+    user_agent: Vec<u8>,
+    progress: Cell<Progress>,
     /// SSLConnectJob's disable_legacy_crypto_with_fallback_: a TLS handshake that fails as a legacy server would
     /// is retried once, on a new connection.
     tls_fallback: Cell<bool>,
     /// HttpProxyConnectJob's has_restarted_: a tunnel whose connection closed under RestartWithAuth was retried
     /// once, on a new connection.
     tunnel_restarted: Cell<bool>,
-    /// Why the request's next Connect is asked, which the zone's controller follows.
+    /// Why the job's next Connect is asked, which the zone's controller follows.
     connect_cause: Cell<ConnectCause>,
-    /// The request took an HTTP/2 session while the zone was making its connection, which is closed on arrival
-    /// (Job::OnSpdySessionAvailable's ResetAndCloseSocket).
-    connect_cancelled: Cell<bool>,
-    /// The Job's negotiated_protocol_, which its HttpStreamRequest states.
-    negotiated_protocol: Rc<Cell<Option<NextProto>>>,
+    /// Whether the zone knows of it.
+    is_known: Cell<bool>,
+    /// Why the zone made no connection.
+    refusal: RefCell<Option<String>>,
 }
 
-#[derive(Default)]
 struct Group {
+    /// The place of the group among all that were made, by which the choice between equals is the same each time.
+    sequence: u64,
     idle: Vec<IdleSocket>,
     /// Sockets handed out to streams.
     active: usize,
-    /// Connections asked of the zone or in their SOCKS5 or TLS handshake.
-    connecting: usize,
+    /// The jobs that serve whichever request is first, the oldest first.
+    jobs: Vec<Rc<ConnectJob>>,
+    /// The jobs whose tunnel met a challenge, each with the request that it serves alone from then on (BoundRequest).
+    bound: Vec<(Rc<ConnectJob>, Rc<Request>)>,
+    /// The requests that no job is bound to, the highest priority first, and of one priority the oldest.
     pending: VecDeque<Rc<Request>>,
+    backup_job_timer: Option<OneShotTimer>,
 }
 
 impl Group {
-    fn has_available_socket_slot(&self) -> bool {
-        self.active + self.connecting + self.idle.len() < K_MAX_SOCKETS_PER_GROUP
+    fn new(sequence: u64) -> Group {
+        Group {
+            sequence,
+            idle: Vec::new(),
+            active: 0,
+            jobs: Vec::new(),
+            bound: Vec::new(),
+            pending: VecDeque::new(),
+            backup_job_timer: None,
+        }
     }
+
+    /// NumActiveSocketSlots, which counts idle sockets as well.
+    fn socket_slots(&self) -> usize {
+        self.active + self.jobs.len() + self.bound.len() + self.idle.len()
+    }
+
+    fn has_available_socket_slot(&self) -> bool {
+        self.socket_slots() < K_MAX_SOCKETS_PER_GROUP
+    }
+
+    /// CanUseAdditionalSocketSlot: a request has no job, and there is a slot for one.
+    fn can_use_additional_socket_slot(&self) -> bool {
+        self.pending.len() > self.jobs.len() && self.has_available_socket_slot()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.socket_slots() == 0 && self.pending.is_empty()
+    }
+
+    /// InsertUnboundRequest.
+    fn insert(&mut self, request: Rc<Request>) {
+        let behind = |r: &Rc<Request>| r.priority < request.priority;
+        let at = self.pending.iter().position(behind);
+        self.pending
+            .insert(at.unwrap_or(self.pending.len()), request);
+    }
+
+    /// Stops the backup job's timer where the last of the jobs or of the requests is gone.
+    fn settle_backup_job_timer(&mut self) {
+        if self.jobs.is_empty() || self.pending.is_empty() {
+            self.backup_job_timer = None;
+        }
+    }
+
+    /// PopNextUnboundRequest.
+    fn pop(&mut self) -> Option<Rc<Request>> {
+        let request = self.pending.pop_front();
+        self.settle_backup_job_timer();
+        request
+    }
+
+    /// RemoveUnboundJob; false where it is none of them.
+    fn remove_job(&mut self, job: &Rc<ConnectJob>) -> bool {
+        let count = self.jobs.len();
+        self.jobs.retain(|of| !Rc::ptr_eq(of, job));
+        self.settle_backup_job_timer();
+        self.jobs.len() < count
+    }
+
+    /// FindAndRemoveBoundRequestForConnectJob.
+    fn remove_bound(&mut self, job: &Rc<ConnectJob>) -> Option<Rc<Request>> {
+        let at = self.bound.iter().position(|of| Rc::ptr_eq(&of.0, job))?;
+        Some(self.bound.remove(at).1)
+    }
+}
+
+/// What Chrome has one ClientSocketPool for: the groups of a proxy chain, by how many sockets they may have together.
+struct ChainLimit {
+    capacity: SocketPoolAdditionalCapacity,
+    expandability: SocketPoolExpandability,
 }
 
 /// What a connection the loop waits on is for.
@@ -357,21 +456,19 @@ enum Owner {
     Stream(Weak<Stream>),
     /// The HTTP/2 session over the connection's TLS socket.
     Session(WeakPtr<SpdySession>),
-    Socks(Rc<Request>, Rc<RefCell<Socks5ClientSocket>>),
-    /// HttpProxyConnectJob's CONNECT exchange through an HTTP proxy, for this request, under its timer, in the
-    /// round its result goes to.
+    Socks(Rc<ConnectJob>, Rc<RefCell<Socks5ClientSocket>>),
+    /// HttpProxyConnectJob's CONNECT exchange through an HTTP proxy, under its timer, in the round its result goes to.
     Tunnel(
-        Rc<Request>,
+        Rc<ConnectJob>,
         Rc<RefCell<HttpProxyClientSocket>>,
         Rc<OneShotTimer>,
         TunnelRound,
     ),
     /// A tunnel whose CONNECT met a 407, kept with no timer until the zone answers its challenge
     /// (OnAuthChallenge's ResetTimer(TimeDelta()) while the person may be asked).
-    TunnelAuth(Rc<Request>, Rc<RefCell<HttpProxyClientSocket>>),
-    /// The connection's TLS handshake, for this request, and ConnectJob's timer over it, which the entry's drop
-    /// stops.
-    Ssl(Rc<Request>, Rc<OneShotTimer>),
+    TunnelAuth(Rc<ConnectJob>, Rc<RefCell<HttpProxyClientSocket>>),
+    /// The connection's TLS handshake, and ConnectJob's timer over it, which the entry's drop stops.
+    Ssl(Rc<ConnectJob>, Rc<OneShotTimer>),
 }
 
 /// Which of HttpProxyConnectJob's states a CONNECT exchange's result reaches.
@@ -400,16 +497,18 @@ enum Outcome {
 pub struct Pool {
     this: Weak<Pool>,
     groups: RefCell<HashMap<GroupId, Group>>,
-    /// Requests whose connection the zone is to be asked for, in order.
-    connect_queue: RefCell<VecDeque<Rc<Request>>>,
-    /// The request whose Connect is out.
-    asked: RefCell<Option<Rc<Request>>>,
+    chains: RefCell<HashMap<ProxyChain, ChainLimit>>,
+    /// The number of the last job, and of the last group.
+    last_job: Cell<u64>,
+    last_group: Cell<u64>,
+    /// The jobs that the zone is to be asked a connection for, in order, and those whose Connect is out, by number.
+    connect_queue: RefCell<VecDeque<Rc<ConnectJob>>>,
+    asked: RefCell<BTreeMap<u64, Rc<ConnectJob>>>,
     live: RefCell<Vec<Live>>,
     outcomes: RefCell<VecDeque<Outcome>>,
     /// Why the zone made no connection for a send, for its answer.
     refusals: RefCell<HashMap<u64, String>>,
-    /// Sends whose tunnel's challenge is with the zone while its request no longer waits on it, so the zone's
-    /// answer finds nothing to restart.
+    /// Jobs whose tunnel's challenge is with the zone while no request waits on it, so the zone's answer finds nothing to restart.
     abandoned_challenges: RefCell<HashSet<u64>>,
     clock_start: Instant,
     /// The loop's pump, which each connection's watchers register on.
@@ -454,7 +553,7 @@ impl HttpStreamFactory for SendStreamFactory {
     fn request_stream(
         &self,
         request_info: &Rc<HttpRequestInfo>,
-        _priority: RequestPriority,
+        priority: RequestPriority,
         delegate: Weak<HttpNetworkTransaction>,
         _enable_ip_based_pooling: bool,
         _enable_alternative_services: bool,
@@ -465,13 +564,9 @@ impl HttpStreamFactory for SendStreamFactory {
             send: self.send,
             group: self.group.clone(),
             request_info: request_info.clone(),
+            priority,
             delegate,
             cancelled: cancelled.clone(),
-            connecting: Cell::new(false),
-            tls_fallback: Cell::new(true),
-            tunnel_restarted: Cell::new(false),
-            connect_cause: Cell::new(ConnectCause::Job),
-            connect_cancelled: Cell::new(false),
             negotiated_protocol: negotiated_protocol.clone(),
         }));
         Box::new(PoolRequest {
@@ -493,6 +588,9 @@ impl Pool {
         Rc::new_cyclic(|this| Self {
             this: this.clone(),
             groups: RefCell::default(),
+            chains: RefCell::default(),
+            last_job: Cell::new(0),
+            last_group: Cell::new(0),
             connect_queue: RefCell::default(),
             asked: RefCell::default(),
             live: RefCell::default(),
@@ -509,16 +607,220 @@ impl Pool {
         })
     }
 
-    /// RequestSocket: timed-out idle sockets go first; the request then waits for `run`, which never answers
-    /// within this call.
+    /// RequestSocket, behind HttpStreamFactory::Job's look for an HTTP/2 session: it takes an idle socket, or waits, with a new job where
+    /// there is room for one. `run` answers it, and never this call.
     fn request_socket(&self, request: Rc<Request>) {
         self.cleanup_idle_sockets();
-        self.groups
-            .borrow_mut()
-            .entry(request.group.clone())
-            .or_default()
-            .pending
-            .push_back(request);
+        let group = request.group.clone();
+        if let Some(session) = self.available_session(&group) {
+            return self.serve_over(request, &session);
+        }
+        if let Some((idle, reuse_type)) = self.assign_idle_socket(&group) {
+            return self.hand_out_socket(request, idle.socket, idle.connection, reuse_type);
+        }
+        let has_slot = self.with_group(&group, |g| g.has_available_socket_slot());
+        if has_slot {
+            self.create_connect_job(&group, &request.request_info);
+        }
+        self.with_group(&group, |g| g.insert(request));
+    }
+
+    /// GetOrCreateGroup.
+    fn with_group<T>(&self, group: &GroupId, f: impl FnOnce(&mut Group) -> T) -> T {
+        let mut groups = self.groups.borrow_mut();
+        let of = groups.entry(group.clone()).or_insert_with(|| {
+            self.last_group.set(self.last_group.get() + 1);
+            Group::new(self.last_group.get())
+        });
+        f(of)
+    }
+
+    /// RemoveGroup where it is empty.
+    fn remove_if_empty(&self, group: &GroupId) {
+        let mut groups = self.groups.borrow_mut();
+        if groups.get(group).is_some_and(Group::is_empty) {
+            groups.remove(group);
+        }
+    }
+
+    /// SocketsInUse.
+    fn sockets_in_use(&self, chain: &ProxyChain) -> usize {
+        let groups = self.groups.borrow();
+        let its = groups.iter().filter(|(id, _)| id.proxy_chain == *chain);
+        its.map(|(_, group)| group.socket_slots()).sum()
+    }
+
+    /// UpdateExpandabilityBeforeAllocation or UpdateExpandabilityAfterRelease, and whether the pool is capped then.
+    fn is_capped(&self, chain: &ProxyChain, is_release: bool) -> bool {
+        let in_use = self.sockets_in_use(chain);
+        let mut chains = self.chains.borrow_mut();
+        let limit = chains.entry(chain.clone()).or_insert_with(|| {
+            let cap = if chain.is_direct() {
+                K_SOCKET_SOFT_CAP
+            } else {
+                K_MAX_SOCKETS_PER_PROXY_CHAIN
+            };
+            ChainLimit {
+                capacity: SocketPoolAdditionalCapacity::new(cap),
+                expandability: SocketPoolExpandability::Uncapped,
+            }
+        });
+        let (capacity, now) = (limit.capacity, limit.expandability);
+        limit.expandability = if is_release {
+            capacity.after_release(now, in_use, &mut rand_double)
+        } else {
+            capacity.before_allocation(now, in_use, &mut rand_double)
+        };
+        limit.expandability == SocketPoolExpandability::Capped
+    }
+
+    /// CloseOneIdleSocketExceptInGroup, over the groups of a proxy chain in the order in which they were made. Whether there was one.
+    fn close_one_idle_socket(&self, chain: &ProxyChain, except: Option<&GroupId>) -> bool {
+        let oldest = {
+            let mut groups = self.groups.borrow_mut();
+            let its = groups.iter_mut().filter(|(id, group)| {
+                id.proxy_chain == *chain && Some(*id) != except && !group.idle.is_empty()
+            });
+            let oldest = its.min_by_key(|(_, group)| group.sequence);
+            oldest.map(|(id, group)| (id.clone(), group.idle.remove(0)))
+        };
+        let Some((id, mut idle)) = oldest else {
+            return false;
+        };
+        idle.socket.disconnect();
+        self.remove_if_empty(&id);
+        self.is_capped(chain, true);
+        true
+    }
+
+    /// RequestSocketInternal's part from the pool's limit on: a new job for `group`, which has a slot for it, where the pool is not
+    /// capped or an idle socket of another group makes room. The first job of an empty group starts the backup job's timer.
+    fn create_connect_job(&self, group: &GroupId, request_info: &HttpRequestInfo) {
+        let chain = &group.proxy_chain;
+        let mut is_capped = self.is_capped(chain, false);
+        while is_capped && self.close_one_idle_socket(chain, Some(group)) {
+            is_capped = self.is_capped(chain, false);
+        }
+        if is_capped {
+            return;
+        }
+        let is_first = self.with_group(group, |g| g.is_empty());
+        self.add_job(group, request_info);
+        if is_first {
+            self.start_backup_job_timer(group);
+        }
+    }
+
+    /// CreateConnectJob and AddJob: the zone is asked its connection next.
+    fn add_job(&self, group: &GroupId, request_info: &HttpRequestInfo) {
+        self.last_job.set(self.last_job.get() + 1);
+        let user_agent = request_info.extra_headers.get_header(b"User-Agent");
+        let job = Rc::new(ConnectJob {
+            number: self.last_job.get(),
+            group: group.clone(),
+            user_agent: user_agent.unwrap_or_default().to_vec(),
+            progress: Cell::new(Progress::ResolvingHost),
+            tls_fallback: Cell::new(true),
+            tunnel_restarted: Cell::new(false),
+            connect_cause: Cell::new(ConnectCause::Job),
+            is_known: Cell::new(false),
+            refusal: RefCell::default(),
+        });
+        self.with_group(group, |g| g.jobs.push(job.clone()));
+        self.connect_queue.borrow_mut().push_back(job);
+    }
+
+    fn start_backup_job_timer(&self, group: &GroupId) {
+        let timer = OneShotTimer::new(&self.task_runner);
+        let (pool, id) = (self.this.clone(), group.clone());
+        timer.start(
+            from_here!(),
+            K_CONNECT_RETRY_INTERVAL,
+            Box::new(move || {
+                if let Some(pool) = pool.upgrade() {
+                    pool.on_backup_job_timer_fired(&id);
+                }
+            }),
+        );
+        self.with_group(group, |g| g.backup_job_timer = Some(timer));
+    }
+
+    /// OnBackupJobTimerFired: a connection that takes this long may be one whose first packet was lost, so another is made beside it,
+    /// and the first that stands serves the first request.
+    fn on_backup_job_timer_fired(&self, group: &GroupId) {
+        let (progress, has_slot, first) = self.with_group(group, |g| {
+            let job = g.jobs.first().expect("the timer stops with the last job");
+            let first = g.pending.front();
+            let first = first.expect("the timer stops with the last request");
+            let has_slot = g.has_available_socket_slot();
+            (job.progress.get(), has_slot, first.request_info.clone())
+        });
+        let is_capped = {
+            let chains = self.chains.borrow();
+            let limit = chains.get(&group.proxy_chain);
+            limit.is_some_and(|of| of.expandability == SocketPoolExpandability::Capped)
+        };
+        match progress {
+            Progress::Established => {}
+            Progress::Connecting if has_slot && !is_capped => self.add_job(group, &first),
+            Progress::ResolvingHost | Progress::Connecting => self.start_backup_job_timer(group),
+        }
+    }
+
+    /// OnAvailableSocketSlot and ProcessPendingRequest: the first request of the group has an idle socket, or a new job where one more
+    /// request than there are jobs waits.
+    fn on_available_socket_slot(&self, group: &GroupId) {
+        let first = {
+            let groups = self.groups.borrow();
+            let first = groups.get(group).and_then(|g| g.pending.front().cloned());
+            let Some(first) = first else {
+                drop(groups);
+                return self.remove_if_empty(group);
+            };
+            first
+        };
+        if let Some((idle, reuse_type)) = self.assign_idle_socket(group) {
+            self.with_group(group, |g| g.pop());
+            return self.hand_out_socket(first, idle.socket, idle.connection, reuse_type);
+        }
+        if self.with_group(group, |g| g.can_use_additional_socket_slot()) {
+            self.create_connect_job(group, &first.request_info);
+        }
+    }
+
+    /// CheckForStalledSocketGroups: a slot that came free is the group's whose first request has the highest priority of those that
+    /// wait for no more than the pool's own limit.
+    fn check_for_stalled_socket_groups(&self, chain: &ProxyChain) {
+        loop {
+            let top = {
+                let groups = self.groups.borrow();
+                let stalled = groups.iter().filter(|(id, group)| {
+                    id.proxy_chain == *chain && group.can_use_additional_socket_slot()
+                });
+                let top = stalled.max_by_key(|(_, group)| {
+                    let first = group.pending.front().map(|r| r.priority);
+                    (first, Reverse(group.sequence))
+                });
+                top.map(|(id, group)| (id.clone(), group.jobs.len(), group.pending.len()))
+            };
+            let Some((group, jobs, requests)) = top else {
+                return;
+            };
+            self.on_available_socket_slot(&group);
+            // Without an idle socket and with as many jobs as before it has no room in the pool.
+            let groups = self.groups.borrow();
+            let of = groups.get(&group);
+            if of.is_some_and(|g| g.jobs.len() == jobs && g.pending.len() == requests) {
+                return;
+            }
+        }
+    }
+
+    /// What follows on a socket or a job of the group that is gone.
+    fn on_socket_released(&self, group: &GroupId) {
+        self.is_capped(&group.proxy_chain, true);
+        self.on_available_socket_slot(group);
+        self.check_for_stalled_socket_groups(&group.proxy_chain);
     }
 
     /// CleanupIdleSockets(false): each idle socket past its timeout, or no longer usable, is closed.
@@ -545,32 +847,59 @@ impl Pool {
         self.refusals.borrow_mut().remove(&send)
     }
 
-    /// Whether the pool may still state something of `send` to the zone: its request waits, its connect job runs on though
-    /// it was cancelled, or its tunnel's challenge is with the zone.
+    /// Whether the pool may still state something of `send` to the zone: its request waits.
     pub fn holds(&self, send: u64) -> bool {
-        self.asked.borrow().as_ref().is_some_and(|r| r.send == send)
-            || self.abandoned_challenges.borrow().contains(&send)
-            || self
-                .groups
-                .borrow()
-                .values()
-                .any(|g| g.pending.iter().any(|r| r.send == send))
+        let groups = self.groups.borrow();
+        groups.values().any(|g| {
+            let bound = g.bound.iter().map(|(_, r)| r);
+            g.pending.iter().chain(bound).any(|r| r.send == send)
+        })
     }
 
-    /// The send whose Connect is to be asked of the zone now, and why: one at a time, the zone answering each
-    /// before the next.
-    pub fn next_connect(&self) -> Option<(u64, ConnectCause)> {
-        let mut asked = self.asked.borrow_mut();
-        if asked.is_some() {
-            return None;
+    /// The next job whose Connect is to be asked of the zone, a send that it is for, by which the zone knows the peer, and why. One that
+    /// nobody waits for any more ends here, where Chrome's goes on to an idle socket: the zone connects for a send alone.
+    pub fn next_connect(&self) -> Option<(u64, u64, ConnectCause)> {
+        loop {
+            let job = self.connect_queue.borrow_mut().pop_front()?;
+            let send = self.with_group(&job.group, |g| {
+                let bound = g.bound.iter().find(|(of, _)| Rc::ptr_eq(of, &job));
+                if let Some((_, request)) = bound {
+                    return Some(request.send);
+                }
+                let at = g.jobs.iter().position(|of| Rc::ptr_eq(of, &job));
+                let at = at.expect("a job that waits for its connection is its group's");
+                let request = g.pending.get(at).or(g.pending.front());
+                request.map(|r| r.send)
+            });
+            let Some(send) = send else {
+                self.with_group(&job.group, |g| g.remove_job(&job));
+                self.job_ended(&job);
+                self.on_socket_released(&job.group);
+                continue;
+            };
+            let cause = job.connect_cause.replace(ConnectCause::Job);
+            job.is_known.set(true);
+            let was = self.asked.borrow_mut().insert(job.number, job.clone());
+            assert!(was.is_none(), "a job asks one connection at a time");
+            return Some((job.number, send, cause));
         }
-        let request = self.connect_queue.borrow_mut().pop_front()?;
-        let next = (
-            request.send,
-            request.connect_cause.replace(ConnectCause::Job),
-        );
-        *asked = Some(request);
-        Some(next)
+    }
+
+    /// The zone found the addresses of the host that `job` connects to.
+    pub fn on_resolved(&self, job: u64) {
+        if let Some(job) = self.asked.borrow().get(&job)
+            && job.progress.get() == Progress::ResolvingHost
+        {
+            job.progress.set(Progress::Connecting);
+        }
+    }
+
+    /// The zone is told that the job is over, where it knows of it.
+    fn job_ended(&self, job: &ConnectJob) {
+        if job.is_known.get() {
+            let ended = PoolNotice::JobEnded { job: job.number };
+            self.to_zone.borrow_mut().push_back(ended);
+        }
     }
 
     /// What the pool states to the zone, in the order the connections and tunnels stated it.
@@ -578,24 +907,13 @@ impl Pool {
         self.to_zone.borrow_mut().drain(..).collect()
     }
 
-    /// The zone's answer to the Connect for `send`: the connected socket with what its TLS carries and a tunnel's
+    /// The zone's answer to the Connect of `job`: the connected socket with what its TLS carries and a tunnel's
     /// first `Proxy-Authorization`, or why there is none: its connect's net error, which a proxy's connect job
     /// reports as ERR_PROXY_CONNECTION_FAILED (HttpProxyConnectJob's and SOCKSConnectJob's
     /// DoTransportConnectComplete for the chain's first proxy).
-    pub fn on_connected(&self, send: u64, socket: Result<Handed<TcpStream>, NoConnection>) {
-        let request = self
-            .asked
-            .borrow_mut()
-            .take()
-            .expect("a Connected answers the Connect that is out");
-        assert_eq!(
-            request.send, send,
-            "the zone answered a connection for send {send} where send {} asked one",
-            request.send
-        );
-        if request.connect_cancelled.get() {
-            // The request took an HTTP/2 session meanwhile: the connection closes as it arrives, and a TLS one's
-            // record states its end to the zone.
+    pub fn on_connected(&self, job: u64, socket: Result<Handed<TcpStream>, NoConnection>) {
+        let Some(job) = self.asked.borrow_mut().remove(&job) else {
+            // The job was given up as the answer came: the connection closes here, and a TLS one's record states its end to the zone.
             if let Ok(Handed {
                 tls: Tls::Offer { connection, .. },
                 ..
@@ -606,6 +924,9 @@ impl Pool {
                     .push_back(PoolNotice::Released { connection });
             }
             return;
+        };
+        if socket.is_ok() {
+            job.progress.set(Progress::Established);
         }
         let pool = self.this.clone();
         let on_ready = Box::new(move |t: &Rc<TcpSocket>, write, read| {
@@ -613,17 +934,18 @@ impl Pool {
                 pool.on_ready(t, write, read);
             }
         });
-        let proxy = &request.group.proxy_chain;
+        let proxy = &job.group.proxy_chain;
         let tunnels = !proxy.is_direct()
             && proxy.is_get_to_proxy_allowed()
-            && request.group.destination.0 == "https";
+            && job.group.destination.0 == "https";
         let proxy_authorization = match &socket {
             Ok(handed) => handed.proxy_authorization.clone(),
             Err(_) => None,
         };
         assert!(
             tunnels || proxy_authorization.is_none(),
-            "the zone computed a Proxy-Authorization for send {send}'s connection, which carries no CONNECT"
+            "the zone computed a Proxy-Authorization for the connection of job {}, which carries no CONNECT",
+            job.number
         );
         let (socket, record) = match socket {
             Ok(Handed {
@@ -658,8 +980,8 @@ impl Pool {
         if socket.is_ok() {
             assert_eq!(
                 record.is_some(),
-                request.group.destination.0 == "https",
-                "the zone offers a TLS session exactly to an https send's connection"
+                job.group.destination.0 == "https",
+                "the zone offers a TLS session exactly to an https group's connection"
             );
         }
         let transport = match socket {
@@ -667,10 +989,11 @@ impl Pool {
             Err(no) => {
                 assert!(
                     no.error < 0 && no.error != ERR_IO_PENDING,
-                    "the zone answered send {send}'s connection with {}, which is no error",
+                    "the zone answered job {}'s connection with {}, which is no error",
+                    job.number,
                     no.error
                 );
-                self.refusals.borrow_mut().insert(send, no.why);
+                *job.refusal.borrow_mut() = Some(no.why);
                 Err(no.error)
             }
         };
@@ -682,7 +1005,7 @@ impl Pool {
                 } else {
                     ERR_PROXY_CONNECTION_FAILED
                 };
-                self.connect_job_failed(request, error);
+                self.connect_job_failed(&job, error);
                 return;
             }
         };
@@ -691,10 +1014,7 @@ impl Pool {
             // SOCKSConnectJob: the SOCKS5 handshake to the destination over the proxy's connection.
             let socks = Rc::new(RefCell::new(Socks5ClientSocket::new(
                 socket,
-                &HostPortPair::new(
-                    destination_host(&request.group),
-                    request.group.destination.2,
-                ),
+                &HostPortPair::new(destination_host(&job.group), job.group.destination.2),
             )));
             let rv = socks.borrow_mut().connect();
             if rv == ERR_IO_PENDING {
@@ -704,28 +1024,20 @@ impl Pool {
                         tls: None,
                         record,
                     },
-                    owner: Owner::Socks(request, socks),
+                    owner: Owner::Socks(job, socks),
                 });
                 return;
             }
-            self.on_socks_connected(request, socks, transport, record, rv);
+            self.on_socks_connected(job, socks, transport, record, rv);
             return;
         }
         if tunnels {
-            // HttpProxyConnectJob's DoHttpProxyConnect: the CONNECT tunnel to the destination, the User-Agent
-            // the profile sends, which is the request's own, and the first round's field the zone computed.
-            let user_agent = request
-                .request_info
-                .extra_headers
-                .get_header(b"User-Agent")
-                .unwrap_or_default();
+            // HttpProxyConnectJob's DoHttpProxyConnect: the CONNECT tunnel to the destination, and the first round's field
+            // the zone computed.
             let tunnel = Rc::new(RefCell::new(HttpProxyClientSocket::new(
                 socket,
-                user_agent,
-                &HostPortPair::new(
-                    destination_host(&request.group),
-                    request.group.destination.2,
-                ),
+                &job.user_agent,
+                &HostPortPair::new(destination_host(&job.group), job.group.destination.2),
                 Box::new(SystemClock {
                     start: self.clock_start,
                 }),
@@ -740,22 +1052,22 @@ impl Pool {
                         tls: None,
                         record,
                     },
-                    owner: Owner::Tunnel(request, tunnel, timer, TunnelRound::Connect),
+                    owner: Owner::Tunnel(job, tunnel, timer, TunnelRound::Connect),
                 });
                 return;
             }
-            self.on_tunnel_connected(request, tunnel, transport, record, rv);
+            self.on_tunnel_connected(job, tunnel, transport, record, rv);
             return;
         }
-        self.on_nested_connected(request, socket, transport, record);
+        self.on_nested_connected(job, socket, transport, record);
     }
 
     /// DoHttpProxyConnectComplete, then SSLConnectJob's DoTunnelConnectComplete: a standing tunnel goes on to
     /// TLS; a 407 parks the tunnel and states its sanitized head to the zone (OnAuthChallenge), whose controller
-    /// answers it (`restart_with_auth`, `proxy_auth_failed`); another error fails the request.
+    /// answers it (`restart_with_auth`, `proxy_auth_failed`); another error fails the job.
     fn on_tunnel_connected(
         &self,
-        request: Rc<Request>,
+        job: Rc<ConnectJob>,
         tunnel: Rc<RefCell<HttpProxyClientSocket>>,
         transport: Rc<TcpSocket>,
         record: Option<Rc<ZoneRecord>>,
@@ -770,10 +1082,28 @@ impl Pool {
                 .get_connect_response_info()
                 .and_then(|r| r.headers.as_ref().map(|h| h.raw_headers().to_vec()))
                 .expect("a 407 the tunnel answered ERR_PROXY_AUTH_REQUESTED for has its head");
+            // OnNeedsProxyAuth and BindRequestToConnectJob: the first request alone hears of the challenge, and without any the
+            // job fails.
+            let bound = self.with_group(&job.group, |g| {
+                let bound = g.bound.iter().find(|(of, _)| Rc::ptr_eq(of, &job));
+                if let Some((_, request)) = bound {
+                    return Some(request.send);
+                }
+                let request = g.pop()?;
+                g.remove_job(&job);
+                let send = request.send;
+                g.bound.push((job.clone(), request));
+                Some(send)
+            });
+            let Some(send) = bound else {
+                tunnel.borrow_mut().disconnect();
+                return self.connect_job_failed(&job, rv);
+            };
             self.to_zone
                 .borrow_mut()
                 .push_back(PoolNotice::ProxyAuthChallenge {
-                    id: request.send,
+                    job: job.number,
+                    send,
                     head,
                 });
             self.live.borrow_mut().push(Live {
@@ -782,45 +1112,48 @@ impl Pool {
                     tls: None,
                     record,
                 },
-                owner: Owner::TunnelAuth(request, tunnel),
+                owner: Owner::TunnelAuth(job, tunnel),
             });
             return;
         }
         if rv != OK {
-            self.connect_job_failed(request, rv);
+            self.connect_job_failed(&job, rv);
             return;
         }
         let tunnel = Rc::try_unwrap(tunnel)
             .unwrap_or_else(|_| panic!("a finished tunnel's socket is held once"))
             .into_inner();
-        self.on_nested_connected(request, Box::new(tunnel), transport, record);
+        self.on_nested_connected(job, Box::new(tunnel), transport, record);
     }
 
-    /// The parked tunnel of `send`'s challenge, taken out of the live connections; None where its request no
-    /// longer waits on it.
+    /// The parked tunnel of `job`'s challenge, taken out of the live connections; None where no request waits on it any more.
     fn take_challenged(
         &self,
-        send: u64,
-    ) -> Option<(Rc<Request>, Rc<RefCell<HttpProxyClientSocket>>, Connection)> {
-        if self.abandoned_challenges.borrow_mut().remove(&send) {
+        job: u64,
+    ) -> Option<(
+        Rc<ConnectJob>,
+        Rc<RefCell<HttpProxyClientSocket>>,
+        Connection,
+    )> {
+        if self.abandoned_challenges.borrow_mut().remove(&job) {
             return None;
         }
         let mut live = self.live.borrow_mut();
         let index = live
             .iter()
-            .position(|l| matches!(&l.owner, Owner::TunnelAuth(r, _) if r.send == send))
-            .unwrap_or_else(|| panic!("the zone answered a challenge send {send} did not state"));
+            .position(|l| matches!(&l.owner, Owner::TunnelAuth(of, _) if of.number == job))
+            .unwrap_or_else(|| panic!("the zone answered a challenge job {job} did not state"));
         let entry = live.remove(index);
-        let Owner::TunnelAuth(request, tunnel) = entry.owner else {
+        let Owner::TunnelAuth(job, tunnel) = entry.owner else {
             unreachable!("the position found a parked tunnel")
         };
-        Some((request, tunnel, entry.connection))
+        Some((job, tunnel, entry.connection))
     }
 
-    /// RestartWithAuthCredentials, then DoRestartWithAuth: the zone's answer to `send`'s challenge, the next
+    /// RestartWithAuthCredentials, then DoRestartWithAuth: the zone's answer to `job`'s challenge, the next
     /// CONNECT on the kept connection carrying `proxy_authorization`, under a new tunnel timer.
-    pub fn restart_with_auth(&self, send: u64, proxy_authorization: Option<&[u8]>) {
-        let Some((request, tunnel, connection)) = self.take_challenged(send) else {
+    pub fn restart_with_auth(&self, job: u64, proxy_authorization: Option<&[u8]>) {
+        let Some((job, tunnel, connection)) = self.take_challenged(job) else {
             return;
         };
         let timer = self.start_connect_job_timer(
@@ -831,32 +1164,32 @@ impl Pool {
         if rv == ERR_IO_PENDING {
             self.live.borrow_mut().push(Live {
                 connection,
-                owner: Owner::Tunnel(request, tunnel, timer, TunnelRound::Restart),
+                owner: Owner::Tunnel(job, tunnel, timer, TunnelRound::Restart),
             });
             return;
         }
-        self.on_restart_with_auth_complete(request, tunnel, connection, rv);
+        self.on_restart_with_auth_complete(job, tunnel, connection, rv);
     }
 
-    /// The zone's answer to `send`'s challenge when no round follows: the tunnel fails with `error`, as
+    /// The zone's answer to `job`'s challenge when no round follows: the tunnel fails with `error`, as
     /// DoHttpProxyConnectComplete's result.
-    pub fn proxy_auth_failed(&self, send: u64, error: NetError) {
+    pub fn proxy_auth_failed(&self, job: u64, error: NetError) {
         assert!(
             error < 0 && error != ERR_IO_PENDING,
-            "the zone failed send {send}'s tunnel with {error}, which is no error"
+            "the zone failed job {job}'s tunnel with {error}, which is no error"
         );
-        let Some((request, tunnel, _connection)) = self.take_challenged(send) else {
+        let Some((job, tunnel, _connection)) = self.take_challenged(job) else {
             return;
         };
         tunnel.borrow_mut().disconnect();
-        self.connect_job_failed(request, error);
+        self.connect_job_failed(&job, error);
     }
 
-    /// CancelAuth, the zone's answer to `send`'s challenge when no identity answers it: the tunnel's sanitized
+    /// CancelAuth, the zone's answer to `job`'s challenge when no identity answers it: the tunnel's sanitized
     /// 407 is handed to the transaction as its response (OnNeedsProxyAuth), whose body is never read, and the
     /// tunnel closes.
-    pub fn cancel_auth(&self, send: u64) {
-        let Some((request, tunnel, _connection)) = self.take_challenged(send) else {
+    pub fn cancel_auth(&self, job: u64) {
+        let Some((job, tunnel, _connection)) = self.take_challenged(job) else {
             return;
         };
         let response = tunnel
@@ -865,10 +1198,13 @@ impl Pool {
             .map(|r| Box::new(r.clone()))
             .expect("a challenged tunnel holds its 407");
         tunnel.borrow_mut().disconnect();
-        self.group_mut(&request.group, |g| g.connecting -= 1);
+        let request = self.with_group(&job.group, |g| g.remove_bound(&job));
+        let request = request.expect("a challenged job is bound to its request");
         self.outcomes
             .borrow_mut()
             .push_back(Outcome::NeedsProxyAuth(request, response));
+        self.job_ended(&job);
+        self.on_socket_released(&job.group);
     }
 
     /// DoRestartWithAuthComplete: a connection that cannot carry the next round, or that closed once after the
@@ -876,7 +1212,7 @@ impl Pool {
     /// the zone is asked for; any other result is the round's, as DoHttpProxyConnectComplete reads it.
     fn on_restart_with_auth_complete(
         &self,
-        request: Rc<Request>,
+        job: Rc<ConnectJob>,
         tunnel: Rc<RefCell<HttpProxyClientSocket>>,
         connection: Connection,
         rv: NetError,
@@ -891,7 +1227,7 @@ impl Pool {
         }
         let mut reconnect = result == ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH;
         let mut cause = ConnectCause::AuthReconnect;
-        if !request.tunnel_restarted.get()
+        if !job.tunnel_restarted.get()
             && [
                 ERR_CONNECTION_CLOSED,
                 ERR_CONNECTION_RESET,
@@ -901,22 +1237,16 @@ impl Pool {
             .contains(&result)
         {
             reconnect = true;
-            request.tunnel_restarted.set(true);
+            job.tunnel_restarted.set(true);
             cause = ConnectCause::AuthReconnectAfterClose;
         }
         if reconnect {
             tunnel.borrow_mut().disconnect();
-            request.connect_cause.set(cause);
-            self.connect_queue.borrow_mut().push_back(request);
+            job.connect_cause.set(cause);
+            self.connect_queue.borrow_mut().push_back(job);
             return;
         }
-        self.on_tunnel_connected(
-            request,
-            tunnel,
-            connection.transport,
-            connection.record,
-            result,
-        );
+        self.on_tunnel_connected(job, tunnel, connection.transport, connection.record, result);
     }
 
     /// ConnectJob's timer over `transport`'s handshake, which fires ConnectJob::OnTimeout.
@@ -941,7 +1271,7 @@ impl Pool {
 
     fn on_socks_connected(
         &self,
-        request: Rc<Request>,
+        job: Rc<ConnectJob>,
         socks: Rc<RefCell<Socks5ClientSocket>>,
         transport: Rc<TcpSocket>,
         record: Option<Rc<ZoneRecord>>,
@@ -951,13 +1281,13 @@ impl Pool {
             .borrow_mut()
             .retain(|l| !l.connection.is(&transport));
         if rv != OK {
-            self.connect_job_failed(request, rv);
+            self.connect_job_failed(&job, rv);
             return;
         }
         let socks = Rc::try_unwrap(socks)
             .unwrap_or_else(|_| panic!("a finished handshake's socket is held once"))
             .into_inner();
-        self.on_nested_connected(request, Box::new(socks), transport, record);
+        self.on_nested_connected(job, Box::new(socks), transport, record);
     }
 
     /// The transport, or the SOCKS5 tunnel over it, is connected: an https group's connect job goes on to TLS
@@ -965,23 +1295,20 @@ impl Pool {
     ///
     fn on_nested_connected(
         &self,
-        request: Rc<Request>,
+        job: Rc<ConnectJob>,
         nested: Socket,
         transport: Rc<TcpSocket>,
         record: Option<Rc<ZoneRecord>>,
     ) {
-        let scheme = request.group.destination.0.as_str();
+        let scheme = job.group.destination.0.as_str();
         if scheme != "https" {
             assert_eq!(scheme, "http", "a group's destination is http or https");
-            self.connect_job_done(
-                request,
-                nested,
-                Connection {
-                    transport,
-                    tls: None,
-                    record: None,
-                },
-            );
+            let connection = Connection {
+                transport,
+                tls: None,
+                record: None,
+            };
+            self.on_connect_job_complete(&job, Ok((nested, connection)));
             return;
         }
         let record = record.expect("an https connection has its record in the zone");
@@ -992,7 +1319,7 @@ impl Pool {
         let tls = Rc::new(RefCell::new(SslClientSocketImpl::new(
             &self.ssl_client_context,
             nested,
-            destination_host(&request.group),
+            destination_host(&job.group),
             config,
             0,
             (self.connection_inputs)(),
@@ -1009,11 +1336,11 @@ impl Pool {
                 self.start_connect_job_timer(&connection.transport, K_SSL_HANDSHAKE_TIMEOUT);
             self.live.borrow_mut().push(Live {
                 connection,
-                owner: Owner::Ssl(request, timer),
+                owner: Owner::Ssl(job, timer),
             });
             return;
         }
-        self.on_ssl_connected(request, connection, rv);
+        self.on_ssl_connected(job, connection, rv);
     }
 
     /// ConnectJob::OnTimeout during a TLS handshake or a CONNECT exchange: the job's socket goes and its request
@@ -1028,19 +1355,19 @@ impl Pool {
                 .expect("a running connect job timer's connection is live");
             live.remove(index)
         };
-        let request = match entry.owner {
-            Owner::Ssl(request, _) => {
+        let job = match entry.owner {
+            Owner::Ssl(job, _) => {
                 entry
                     .connection
                     .tls
                     .expect("a TLS handshake's connection has its TLS layer")
                     .borrow_mut()
                     .disconnect();
-                request
+                job
             }
-            Owner::Tunnel(request, tunnel, ..) => {
+            Owner::Tunnel(job, tunnel, ..) => {
                 tunnel.borrow_mut().disconnect();
-                request
+                job
             }
             Owner::Stream(_) | Owner::Session(_) | Owner::Socks(..) | Owner::TunnelAuth(..) => {
                 panic!(
@@ -1048,12 +1375,12 @@ impl Pool {
                 )
             }
         };
-        self.connect_job_failed(request, ERR_TIMED_OUT);
+        self.connect_job_failed(&job, ERR_TIMED_OUT);
     }
 
-    /// DoSSLConnectComplete: the TLS socket serves its request; a failure a legacy server's handshake gives is
-    /// retried once on a new connection; any other failure, a certificate error among them, fails the request.
-    fn on_ssl_connected(&self, request: Rc<Request>, connection: Connection, rv: NetError) {
+    /// DoSSLConnectComplete: the TLS socket is the job's; a failure a legacy server's handshake gives is
+    /// retried once on a new connection; any other failure, a certificate error among them, fails the job.
+    fn on_ssl_connected(&self, job: Rc<ConnectJob>, connection: Connection, rv: NetError) {
         self.live
             .borrow_mut()
             .retain(|l| !l.connection.is(&connection.transport));
@@ -1063,7 +1390,7 @@ impl Pool {
             .expect("a TLS handshake's connection has its TLS layer");
         if rv != OK {
             tls.borrow_mut().disconnect();
-            if request.tls_fallback.get()
+            if job.tls_fallback.get()
                 && [
                     ERR_CONNECTION_CLOSED,
                     ERR_CONNECTION_RESET,
@@ -1074,61 +1401,82 @@ impl Pool {
             {
                 // ResetStateForRestart, then the transport connect again: the zone is asked a new connection for
                 // a new job, whose HttpProxyConnectJob starts with no restart and a new controller.
-                request.tls_fallback.set(false);
-                request.tunnel_restarted.set(false);
-                request.connect_cause.set(ConnectCause::Job);
-                self.connect_queue.borrow_mut().push_back(request);
+                job.tls_fallback.set(false);
+                job.tunnel_restarted.set(false);
+                job.connect_cause.set(ConnectCause::Job);
+                self.connect_queue.borrow_mut().push_back(job);
                 return;
             }
-            self.connect_job_failed(request, rv);
+            self.connect_job_failed(&job, rv);
             return;
         }
-        self.connect_job_done(request, Box::new(SslSocket(tls)), connection);
+        self.on_connect_job_complete(&job, Ok((Box::new(SslSocket(tls)), connection)));
     }
 
-    /// OnConnectJobComplete with an error: the request fails with it.
-    fn connect_job_failed(&self, request: Rc<Request>, error: NetError) {
-        self.group_mut(&request.group, |g| g.connecting -= 1);
-        self.outcomes
-            .borrow_mut()
-            .push_back(Outcome::Failed(request, error));
+    /// OnConnectJobComplete with an error.
+    fn connect_job_failed(&self, job: &Rc<ConnectJob>, error: NetError) {
+        self.on_connect_job_complete(job, Err(error));
     }
 
-    /// OnConnectJobComplete: the new socket serves its request, or goes idle when that request was cancelled.
-    fn connect_job_done(&self, request: Rc<Request>, socket: Socket, connection: Connection) {
-        let mut groups = self.groups.borrow_mut();
-        let group = groups
-            .get_mut(&request.group)
-            .expect("a connecting request's group stands");
-        group.connecting -= 1;
-        group.pending.retain(|r| !Rc::ptr_eq(r, &request));
-        if request.cancelled.get() {
-            group.idle.push(IdleSocket {
-                socket,
-                connection,
-                start_time: Instant::now(),
-            });
-            return;
+    /// OnConnectJobComplete: the job's socket serves the request that is bound to it, or else the first that waits, and goes idle where
+    /// none does. An error fails that one request, and the others keep their jobs.
+    fn on_connect_job_complete(
+        &self,
+        job: &Rc<ConnectJob>,
+        result: Result<(Socket, Connection), NetError>,
+    ) {
+        let request = self.with_group(&job.group, |g| {
+            g.remove_bound(job).or_else(|| {
+                let request = g.pop();
+                let is_its = g.remove_job(job);
+                assert!(is_its, "a job that ends is its group's");
+                request
+            })
+        });
+        self.job_ended(job);
+        match (request, result) {
+            (Some(request), Ok((socket, connection))) => {
+                self.hand_out_socket(request, socket, connection, SocketReuseType::Unused);
+            }
+            (None, Ok((socket, connection))) => {
+                let idle = IdleSocket {
+                    socket,
+                    connection,
+                    start_time: Instant::now(),
+                };
+                self.with_group(&job.group, |g| g.idle.push(idle));
+                self.on_available_socket_slot(&job.group);
+            }
+            (request, Err(error)) => {
+                if let Some(request) = request {
+                    if let Some(why) = job.refusal.take() {
+                        self.refusals.borrow_mut().insert(request.send, why);
+                    }
+                    let failed = Outcome::Failed(request, error);
+                    self.outcomes.borrow_mut().push_back(failed);
+                }
+                self.on_socket_released(&job.group);
+            }
         }
-        group.active += 1;
-        drop(groups);
-        let outcome =
-            match self.create_stream(&request, socket, connection, SocketReuseType::Unused) {
-                Ok(stream) => Outcome::Ready(request, stream),
-                Err(error) => Outcome::Failed(request, error),
-            };
+    }
+
+    /// HandOutSocket, to which `run` answers with the stream over it.
+    fn hand_out_socket(
+        &self,
+        request: Rc<Request>,
+        socket: Socket,
+        connection: Connection,
+        reuse_type: SocketReuseType,
+    ) {
+        self.with_group(&request.group, |g| g.active += 1);
+        let outcome = match self.create_stream(&request, socket, connection, reuse_type) {
+            Ok(stream) => Outcome::Ready(request, stream),
+            Err(error) => Outcome::Failed(request, error),
+        };
         self.outcomes.borrow_mut().push_back(outcome);
     }
 
-    fn group_mut(&self, group: &GroupId, f: impl FnOnce(&mut Group)) {
-        f(self
-            .groups
-            .borrow_mut()
-            .get_mut(group)
-            .expect("the group stands while it has a socket or a request"));
-    }
-
-    /// HandOutSocket, then Job::DoCreateStream: a stream for `request` over `socket`, whose handle returns it here
+    /// Job::DoCreateStream: a stream for `request` over `socket`, whose handle returns it here
     /// (ReleaseSocket). A socket that negotiated h2 carries a new HTTP/2 session, the group's idle sockets closing
     /// for it, unless its key has an available session already, which the stream takes as the socket closes; the
     /// new session's post-insertion checks can fail the request.
@@ -1192,71 +1540,104 @@ impl Pool {
 
     /// CloseIdleSocketsInGroup: every idle socket of `group` closes.
     fn close_idle_sockets_in_group(&self, group: &GroupId) {
-        let idle = self
-            .groups
-            .borrow_mut()
-            .get_mut(group)
-            .map(|g| std::mem::take(&mut g.idle))
-            .unwrap_or_default();
+        let idle = self.with_group(group, |g| std::mem::take(&mut g.idle));
         for mut idle in idle {
             idle.socket.disconnect();
         }
     }
 
-    /// SpdySessionPool::UpdatePendingRequests: each request waiting in a group whose key has an available
-    /// session takes a stream on it, and the connect job it started is cancelled (Job::OnSpdySessionAvailable's
-    /// ResetAndCloseSocket): a Connect still queued is dropped, one the zone is making is closed on arrival, and
-    /// a handshake in progress closes.
+    /// The HTTP/2 session that a request of `group` takes a stream on, where one stands.
+    fn available_session(&self, group: &GroupId) -> Option<WeakPtr<SpdySession>> {
+        let is_secure = group.destination.0 == "https";
+        let key = is_secure.then(|| spdy_session_key(group))?;
+        self.spdy_session_pool.find_available_session(&key)
+    }
+
+    fn serve_over(&self, request: Rc<Request>, session: &WeakPtr<SpdySession>) {
+        request.negotiated_protocol.set(Some(NextProto::Http2));
+        let stream: Rc<dyn HttpStream> = SpdyHttpStream::new(session);
+        self.outcomes
+            .borrow_mut()
+            .push_back(Outcome::Ready(request, stream));
+    }
+
+    /// SpdySessionPool::UpdatePendingRequests: each request waiting in a group whose key has an available session takes a stream on it
+    /// (Job::OnSpdySessionAvailable), and its ResetAndCloseSocket gives up the oldest of the group's jobs with it, unless there are
+    /// no more jobs than requests left.
     fn serve_from_available_sessions(&self) {
-        let mut served = Vec::new();
-        for (id, group) in self.groups.borrow_mut().iter_mut() {
-            if id.destination.0 != "https" || group.pending.is_empty() {
-                continue;
-            }
-            let Some(session) = self
-                .spdy_session_pool
-                .find_available_session(&spdy_session_key(id))
-            else {
+        let waits = |(id, group): (&GroupId, &Group)| {
+            let is_waited_for = !group.pending.is_empty() || !group.bound.is_empty();
+            is_waited_for.then(|| (group.sequence, id.clone()))
+        };
+        let mut groups: Vec<_> = self.groups.borrow().iter().filter_map(waits).collect();
+        groups.sort_by_key(|(sequence, _)| *sequence);
+        for (_, group) in groups {
+            let Some(session) = self.available_session(&group) else {
                 continue;
             };
-            // A cancelled request has no SpdySessionRequest: its connect job runs on, its socket to go idle.
-            let (cancelled, waiting) = group.pending.drain(..).partition(|r| r.cancelled.get());
-            group.pending = cancelled;
-            for request in waiting {
-                if request.connecting.get() {
-                    group.connecting -= 1;
+            while let Some((request, given_up)) = self.with_group(&group, |g| {
+                if let Some(request) = g.pop() {
+                    let is_over = g.jobs.len() > g.pending.len();
+                    return Some((request, is_over.then(|| g.jobs[0].clone())));
                 }
-                served.push((request, session.clone()));
+                let (job, request) = g.bound.pop()?;
+                Some((request, Some(job)))
+            }) {
+                if let Some(job) = given_up {
+                    self.cancel_connect_job(&job);
+                }
+                self.serve_over(request, &session);
             }
-        }
-        for (request, session) in served {
-            if request.connecting.replace(false) {
-                self.cancel_connect_job(&request);
-            }
-            request.negotiated_protocol.set(Some(NextProto::Http2));
-            let stream: Rc<dyn HttpStream> = SpdyHttpStream::new(&session);
-            self.outcomes
-                .borrow_mut()
-                .push_back(Outcome::Ready(request, stream));
+            self.on_socket_released(&group);
         }
     }
 
-    /// The connect job `request` started, wherever it is: queued for the zone, out to the zone, or in its SOCKS5
-    /// or TLS handshake.
-    fn cancel_connect_job(&self, request: &Rc<Request>) {
+    /// CancelRequest, of those whose transaction is gone: a bound one's job ends with it. Another's goes on, for whichever waits then or
+    /// to be idle, unless the pool is capped and there are more jobs than requests.
+    fn drop_cancelled_requests(&self) {
+        let mut touched = Vec::new();
+        for (id, group) in self.groups.borrow_mut().iter_mut() {
+            let count = group.pending.len();
+            group.pending.retain(|r| !r.cancelled.get());
+            group.settle_backup_job_timer();
+            let is_over = |of: &mut (Rc<ConnectJob>, Rc<Request>)| of.1.cancelled.get();
+            let bound: Vec<_> = group.bound.extract_if(.., is_over).collect();
+            if !bound.is_empty() || group.pending.len() < count {
+                let jobs: Vec<_> = bound.into_iter().map(|(job, _)| job).collect();
+                touched.push((group.sequence, id.clone(), jobs));
+            }
+        }
+        touched.sort_by_key(|(sequence, ..)| *sequence);
+        for (_, group, jobs) in touched {
+            jobs.iter().for_each(|job| self.cancel_connect_job(job));
+            let limit = |of: &ChainLimit| of.expandability == SocketPoolExpandability::Capped;
+            let chains = self.chains.borrow();
+            let is_capped = chains.get(&group.proxy_chain).is_some_and(limit);
+            drop(chains);
+            let surplus = self.with_group(&group, |g| {
+                (is_capped && g.jobs.len() > g.pending.len()).then(|| g.jobs[0].clone())
+            });
+            if let Some(job) = &surplus {
+                self.cancel_connect_job(job);
+            }
+            if surplus.is_some() || !jobs.is_empty() {
+                self.on_socket_released(&group);
+            }
+        }
+    }
+
+    /// The end of a job that nobody wants, wherever it is: queued for the zone, out to it, or in a handshake. What the zone connects
+    /// for it closes as it comes.
+    fn cancel_connect_job(&self, job: &Rc<ConnectJob>) {
+        self.with_group(&job.group, |g| g.remove_job(job));
+        self.job_ended(job);
         let mut queue = self.connect_queue.borrow_mut();
-        if let Some(index) = queue.iter().position(|r| Rc::ptr_eq(r, request)) {
+        if let Some(index) = queue.iter().position(|of| Rc::ptr_eq(of, job)) {
             queue.remove(index);
             return;
         }
         drop(queue);
-        if self
-            .asked
-            .borrow()
-            .as_ref()
-            .is_some_and(|r| Rc::ptr_eq(r, request))
-        {
-            request.connect_cancelled.set(true);
+        if self.asked.borrow_mut().remove(&job.number).is_some() {
             return;
         }
         let entry = {
@@ -1264,13 +1645,13 @@ impl Pool {
             let index = live
                 .iter()
                 .position(|l| match &l.owner {
-                    Owner::Socks(r, _)
-                    | Owner::Ssl(r, _)
-                    | Owner::Tunnel(r, ..)
-                    | Owner::TunnelAuth(r, _) => Rc::ptr_eq(r, request),
+                    Owner::Socks(of, _)
+                    | Owner::Ssl(of, _)
+                    | Owner::Tunnel(of, ..)
+                    | Owner::TunnelAuth(of, _) => Rc::ptr_eq(of, job),
                     Owner::Stream(_) | Owner::Session(_) => false,
                 })
-                .expect("a connecting request's job is queued, out to the zone or in a handshake");
+                .expect("a job is queued, out to the zone or in a handshake");
             live.remove(index)
         };
         if let Some(tls) = &entry.connection.tls {
@@ -1280,7 +1661,7 @@ impl Pool {
             Owner::Tunnel(_, tunnel, ..) => tunnel.borrow_mut().disconnect(),
             Owner::TunnelAuth(_, tunnel) => {
                 tunnel.borrow_mut().disconnect();
-                self.abandoned_challenges.borrow_mut().insert(request.send);
+                self.abandoned_challenges.borrow_mut().insert(job.number);
             }
             Owner::Socks(..) | Owner::Ssl(..) | Owner::Stream(_) | Owner::Session(_) => {}
         }
@@ -1291,84 +1672,54 @@ impl Pool {
         self.live
             .borrow_mut()
             .retain(|l| !l.connection.is(&connection.transport));
-        let mut groups = self.groups.borrow_mut();
-        let g = groups
-            .get_mut(group)
-            .expect("a handed-out socket's group stands");
-        assert!(g.active > 0, "a released socket was handed out");
-        g.active -= 1;
-        if socket.is_connected_and_idle() {
-            g.idle.push(IdleSocket {
+        let is_idle = socket.is_connected_and_idle();
+        self.with_group(group, |g| {
+            assert!(g.active > 0, "a released socket was handed out");
+            g.active -= 1;
+        });
+        if is_idle {
+            let idle = IdleSocket {
                 socket,
                 connection,
                 start_time: Instant::now(),
-            });
+            };
+            self.with_group(group, |g| g.idle.push(idle));
         } else {
             socket.disconnect();
         }
+        self.on_socket_released(group);
     }
 
     /// AssignIdleSocketToRequest: the newest used idle socket, else the oldest unused one; unusable ones close.
-    fn assign_idle_socket(group: &mut Group) -> Option<(IdleSocket, SocketReuseType)> {
-        group.idle.retain_mut(|idle| {
-            let usable = idle.is_usable();
-            if !usable {
-                idle.socket.disconnect();
-            }
-            usable
-        });
-        let index = group
-            .idle
-            .iter()
-            .rposition(|idle| idle.socket.was_ever_used())
-            .or((!group.idle.is_empty()).then_some(0))?;
-        let idle = group.idle.remove(index);
-        let reuse_type = if idle.socket.was_ever_used() {
-            SocketReuseType::ReusedIdle
-        } else {
-            SocketReuseType::UnusedIdle
-        };
-        Some((idle, reuse_type))
+    fn assign_idle_socket(&self, group: &GroupId) -> Option<(IdleSocket, SocketReuseType)> {
+        self.with_group(group, |group| {
+            group.idle.retain_mut(|idle| {
+                let usable = idle.is_usable();
+                if !usable {
+                    idle.socket.disconnect();
+                }
+                usable
+            });
+            let index = group
+                .idle
+                .iter()
+                .rposition(|idle| idle.socket.was_ever_used())
+                .or((!group.idle.is_empty()).then_some(0))?;
+            let idle = group.idle.remove(index);
+            let reuse_type = if idle.socket.was_ever_used() {
+                SocketReuseType::ReusedIdle
+            } else {
+                SocketReuseType::UnusedIdle
+            };
+            Some((idle, reuse_type))
+        })
     }
 
-    /// Serves what can be served: each group's waiting requests take idle sockets or are queued for a
-    /// connection within the group's limit, and every stream or failure is handed to its transaction. Whether
-    /// anything was handed over, after which the caller runs this again.
+    /// Goes on with what came since: requests that are gone, sessions that stand, the TLS layers' tasks; and hands every stream or
+    /// failure to its transaction. Whether anything was handed over, after which the caller runs this again.
     pub fn run(&self) -> bool {
+        self.drop_cancelled_requests();
         self.serve_from_available_sessions();
-        let mut assigned = Vec::new();
-        for group in self.groups.borrow_mut().values_mut() {
-            group
-                .pending
-                .retain(|r| !(r.cancelled.get() && !r.connecting.get()));
-            let waiting: Vec<Rc<Request>> = group
-                .pending
-                .iter()
-                .filter(|r| !r.connecting.get())
-                .cloned()
-                .collect();
-            for request in waiting {
-                if let Some((idle, reuse_type)) = Self::assign_idle_socket(group) {
-                    group.pending.retain(|r| !Rc::ptr_eq(r, &request));
-                    group.active += 1;
-                    assigned.push((request, idle, reuse_type));
-                } else if group.has_available_socket_slot() {
-                    request.connecting.set(true);
-                    group.connecting += 1;
-                    self.connect_queue.borrow_mut().push_back(request);
-                } else {
-                    break;
-                }
-            }
-        }
-        for (request, idle, reuse_type) in assigned {
-            let outcome =
-                match self.create_stream(&request, idle.socket, idle.connection, reuse_type) {
-                    Ok(stream) => Outcome::Ready(request, stream),
-                    Err(error) => Outcome::Failed(request, error),
-                };
-            self.outcomes.borrow_mut().push_back(outcome);
-        }
         let mut progressed = self.run_posted_tasks();
         self.flush_records();
         loop {
@@ -1386,18 +1737,12 @@ impl Pool {
                     _ => drop(stream),
                 },
                 Outcome::Failed(request, error) => {
-                    self.group_mut(&request.group, |g| {
-                        g.pending.retain(|r| !Rc::ptr_eq(r, &request))
-                    });
                     if let (Some(t), false) = (request.delegate.upgrade(), request.cancelled.get())
                     {
                         t.on_stream_failed(error, request.group.proxy_chain.clone());
                     }
                 }
                 Outcome::NeedsProxyAuth(request, response) => {
-                    self.group_mut(&request.group, |g| {
-                        g.pending.retain(|r| !Rc::ptr_eq(r, &request))
-                    });
                     if let (Some(t), false) = (request.delegate.upgrade(), request.cancelled.get())
                     {
                         t.on_needs_proxy_auth(*response, request.group.proxy_chain.clone());
@@ -1515,7 +1860,7 @@ impl Pool {
                 }
             }
             Owner::Session(_) => unreachable!("an HTTP/2 session runs over a TLS layer"),
-            Owner::Socks(request, socks) => {
+            Owner::Socks(job, socks) => {
                 let mut done = None;
                 if let Some(rv) = write {
                     done = socks.borrow_mut().on_transport_write_complete(rv);
@@ -1524,16 +1869,10 @@ impl Pool {
                     done = socks.borrow_mut().on_transport_read_ready(OK);
                 }
                 if let Some(rv) = done {
-                    self.on_socks_connected(
-                        request,
-                        socks,
-                        transport.clone(),
-                        connection.record,
-                        rv,
-                    );
+                    self.on_socks_connected(job, socks, transport.clone(), connection.record, rv);
                 }
             }
-            Owner::Tunnel(request, tunnel, _timer, round) => {
+            Owner::Tunnel(job, tunnel, _timer, round) => {
                 let mut done = None;
                 if let Some(rv) = write {
                     done = tunnel.borrow_mut().on_transport_write_complete(rv);
@@ -1544,14 +1883,14 @@ impl Pool {
                 match (done, round) {
                     (None, _) => {}
                     (Some(rv), TunnelRound::Connect) => self.on_tunnel_connected(
-                        request,
+                        job,
                         tunnel,
                         transport.clone(),
                         connection.record,
                         rv,
                     ),
                     (Some(rv), TunnelRound::Restart) => {
-                        self.on_restart_with_auth_complete(request, tunnel, connection, rv)
+                        self.on_restart_with_auth_complete(job, tunnel, connection, rv)
                     }
                 }
             }
@@ -1566,13 +1905,13 @@ impl Pool {
     /// connect job, or its ReadIfReady's then its Write's for the stream that holds it.
     fn complete_tls(&self, connection: Connection, owner: Owner, completions: Completions) {
         match owner {
-            Owner::Ssl(request, _timer) => {
+            Owner::Ssl(job, _timer) => {
                 assert!(
                     completions.read.is_none() && completions.write.is_none(),
                     "a socket in its handshake has no read or write of its owner's"
                 );
                 if let Some(rv) = completions.connect {
-                    self.on_ssl_connected(request, connection, rv);
+                    self.on_ssl_connected(job, connection, rv);
                 }
             }
             Owner::Stream(stream) => {
@@ -1703,13 +2042,9 @@ mod tests {
                 priority_incremental: false,
                 privacy_mode: PrivacyMode::Disabled,
             }),
+            priority: RequestPriority::Medium,
             delegate: Weak::new(),
             cancelled: Rc::new(Cell::new(false)),
-            connecting: Cell::new(false),
-            tls_fallback: Cell::new(true),
-            tunnel_restarted: Cell::new(false),
-            connect_cause: Cell::new(ConnectCause::Job),
-            connect_cancelled: Cell::new(false),
             negotiated_protocol: Rc::default(),
         })
     }
@@ -1733,9 +2068,10 @@ mod tests {
         let client =
             std::net::TcpStream::connect(listener.local_addr().unwrap()).expect("connects");
         client.set_nonblocking(true).expect("non-blocking");
-        assert_eq!(pool.next_connect(), Some((send, cause)));
+        let (job, of, why) = pool.next_connect().expect("a job asks a connection");
+        assert_eq!((of, why), (send, cause));
         pool.on_connected(
-            send,
+            job,
             Ok(Handed {
                 socket: client,
                 tls,
@@ -1823,7 +2159,7 @@ mod tests {
             take_failure(&pool),
             Some(ERR_SSL_VERSION_OR_CIPHER_MISMATCH)
         );
-        assert_eq!(pool.next_connect().map(|(send, _)| send), None);
+        assert_eq!(pool.next_connect().map(|(_, send, _)| send), None);
         assert!(
             pool.live.borrow().is_empty(),
             "no connection is left waiting"
@@ -1838,7 +2174,7 @@ mod tests {
             let pool = pool();
             pool.request_socket(request_for(scheme, 1));
             assert!(!pool.run(), "nothing is handed over before a connection");
-            assert_eq!(pool.next_connect().map(|(send, _)| send), Some(1));
+            assert_eq!(pool.next_connect().map(|(_, send, _)| send), Some(1));
             let refused = NoConnection {
                 error: ERR_CONNECTION_REFUSED,
                 why: "refused".into(),
@@ -1849,8 +2185,151 @@ mod tests {
                 Some(ERR_CONNECTION_REFUSED),
                 "{scheme}"
             );
-            assert_eq!(pool.next_connect().map(|(send, _)| send), None);
+            assert_eq!(pool.next_connect().map(|(_, send, _)| send), None);
         }
+    }
+
+    /// The jobs that ask the zone a connection now, each with its number and its send.
+    fn asks(pool: &Pool) -> Vec<(u64, u64)> {
+        let asks = std::iter::from_fn(|| pool.next_connect());
+        asks.map(|(job, send, _)| (job, send)).collect()
+    }
+
+    /// The zone's connection for a job, over which nothing is spoken: the server's end.
+    fn stands(pool: &Pool, job: u64) -> std::net::TcpStream {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+        let socket = std::net::TcpStream::connect(listener.local_addr().unwrap());
+        let socket = socket.expect("connects");
+        socket.set_nonblocking(true).expect("non-blocking");
+        let handed = Handed {
+            socket,
+            tls: Tls::Cleartext,
+            proxy_authorization: None,
+        };
+        pool.on_connected(job, Ok(handed));
+        listener.accept().expect("the client connected").0
+    }
+
+    /// The sends that a stream was made for, whose sockets stay handed out.
+    fn served(pool: &Pool) -> Vec<(u64, Rc<dyn HttpStream>)> {
+        let outcomes = pool.outcomes.borrow_mut().drain(..).collect::<Vec<_>>();
+        let served = outcomes.into_iter().map(|of| match of {
+            Outcome::Ready(request, stream) => (request.send, stream),
+            _ => panic!("a connection that stands fails nobody"),
+        });
+        served.collect()
+    }
+
+    fn request_of(host: &str, send: u64, priority: RequestPriority) -> Rc<Request> {
+        let of = request_for("http", send);
+        let mut group = of.group.clone();
+        group.destination.1 = host.to_owned();
+        Rc::new(Request {
+            send,
+            group,
+            request_info: of.request_info.clone(),
+            priority,
+            delegate: Weak::new(),
+            cancelled: Rc::default(),
+            negotiated_protocol: Rc::default(),
+        })
+    }
+
+    /// TransportClientSocketPool's limits: each host's connections are asked for beside those of every other, six to a host and no
+    /// more than the pool's cap with what it draws beyond that, and one that is over makes room for the next.
+    #[test]
+    fn connections_are_made_beside_each_other() {
+        let pool = pool();
+        for send in 1..=8 {
+            pool.request_socket(request_of("a.test", send, RequestPriority::Medium));
+        }
+        pool.request_socket(request_of("b.test", 9, RequestPriority::Medium));
+        let sends = |pool: &Pool| asks(pool).into_iter().map(|of| of.1).collect::<Vec<_>>();
+        assert_eq!(sends(&pool), [1, 2, 3, 4, 5, 6, 9]);
+        let refused = || NoConnection {
+            error: ERR_CONNECTION_REFUSED,
+            why: "refused".to_owned(),
+        };
+        pool.on_connected(3, Err(refused()));
+        assert_eq!(take_failure(&pool), Some(ERR_CONNECTION_REFUSED));
+        assert_eq!(sends(&pool), [7], "a job that failed makes room for one");
+        for send in 10..700 {
+            let host = format!("h{send}.test");
+            pool.request_socket(request_of(&host, send, RequestPriority::Medium));
+        }
+        let count = asks(&pool).len() + 7;
+        assert!((256..=512).contains(&count), "{count} connections");
+    }
+
+    /// Late binding: the connection that stands first is the first request's by priority, whichever began it.
+    #[test]
+    fn a_connection_serves_the_first_request() {
+        let pool = pool();
+        pool.request_socket(request_of("a.test", 1, RequestPriority::Low));
+        pool.request_socket(request_of("a.test", 2, RequestPriority::Highest));
+        assert_eq!(asks(&pool).len(), 2);
+        let _server_1 = stands(&pool, 1);
+        let first = served(&pool);
+        assert_eq!(first.iter().map(|of| of.0).collect::<Vec<_>>(), [2]);
+        let _server_2 = stands(&pool, 2);
+        let second = served(&pool);
+        assert_eq!(second.iter().map(|of| of.0).collect::<Vec<_>>(), [1]);
+        let over = pool.take_notices();
+        assert_eq!(
+            over,
+            [1, 2].map(|job| PoolNotice::JobEnded { job }),
+            "the zone keeps nothing of a job that is over"
+        );
+    }
+
+    /// ClientSocketPoolBaseTest's BackupSocketConnect and BackupSocketWaitForHostResolution: 250 ms after a host's first job began, and
+    /// not while its name resolves, another is made beside it. The first that stands serves the request, and the other is idle.
+    #[test]
+    fn a_slow_connection_has_another_beside_it() {
+        let pool = pool();
+        pool.request_socket(request_of("a.test", 1, RequestPriority::Medium));
+        assert_eq!(asks(&pool), [(1, 1)]);
+        let passes = |ms| {
+            pool.task_runner
+                .fast_forward_by(TimeDelta::from_milliseconds(ms));
+        };
+        passes(260);
+        assert_eq!(asks(&pool), [], "its name is not resolved");
+        pool.on_resolved(1);
+        passes(230);
+        assert_eq!(asks(&pool), []);
+        passes(20);
+        assert_eq!(asks(&pool), [(2, 1)]);
+        passes(1000);
+        assert_eq!(asks(&pool), [], "there is one of them");
+        let _server_2 = stands(&pool, 2);
+        assert_eq!(served(&pool).len(), 1);
+        let _server_1 = stands(&pool, 1);
+        assert!(served(&pool).is_empty());
+        pool.request_socket(request_of("a.test", 2, RequestPriority::Medium));
+        assert_eq!(asks(&pool), [], "the other one serves the next request");
+        assert_eq!(served(&pool).len(), 1);
+    }
+
+    /// A job whose request is gone runs on where its Connect is out, and is none where it is not.
+    #[test]
+    fn a_job_that_nobody_waits_for() {
+        let pool = pool();
+        let request = request_of("a.test", 1, RequestPriority::Medium);
+        pool.request_socket(request.clone());
+        request.cancelled.set(true);
+        pool.run();
+        assert!(!pool.holds(1));
+        assert_eq!(asks(&pool), []);
+        let request = request_of("a.test", 2, RequestPriority::Medium);
+        pool.request_socket(request.clone());
+        assert_eq!(asks(&pool), [(2, 2)]);
+        request.cancelled.set(true);
+        pool.run();
+        let _server_2 = stands(&pool, 2);
+        pool.request_socket(request_of("a.test", 3, RequestPriority::Medium));
+        assert_eq!(served(&pool).len(), 1, "it was idle");
+        assert_eq!(asks(&pool), []);
     }
 
     /// One TLS record the client wrote: its header and fragment, read from the server's end.
@@ -2113,7 +2592,7 @@ mod tests {
         let job = start(4);
         while pool.run() {}
         assert_eq!(
-            pool.next_connect().map(|(send, _)| send),
+            pool.next_connect().map(|(_, send, _)| send),
             None,
             "the idle TLS socket serves the send"
         );
@@ -2190,6 +2669,7 @@ mod tests {
                     PoolNotice::Released { connection } => {
                         zone.release(connection).expect("the zone handed it")
                     }
+                    PoolNotice::JobEnded { .. } => {}
                     m => panic!("the pool stated {m:?} to the zone"),
                 }
             }
@@ -2441,7 +2921,7 @@ mod tests {
         let (flags, stream, _) = client.headers(&mut server, &mut decoder);
         assert_eq!((flags, stream), (0x25, 3), "the queued send's stream");
         assert_eq!(
-            pool.next_connect().map(|(send, _)| send),
+            pool.next_connect().map(|(_, send, _)| send),
             None,
             "the queued send's Connect was dropped"
         );
@@ -2474,7 +2954,7 @@ mod tests {
         let job = start_get(&pool, 5);
         settle(&pool);
         assert_eq!(
-            pool.next_connect().map(|(send, _)| send),
+            pool.next_connect().map(|(_, send, _)| send),
             None,
             "the session serves the send"
         );
@@ -2535,12 +3015,12 @@ mod tests {
         let pool = tls_pool(None);
         let job = start_proxied_get(&pool, 7);
         pool.run();
-        assert_eq!(pool.next_connect().map(|(send, _)| send), Some(7));
+        assert_eq!(pool.next_connect().map(|(_, send, _)| send), Some(7));
         let refused = NoConnection {
             error: ERR_CONNECTION_REFUSED,
             why: "refused".into(),
         };
-        pool.on_connected(7, Err(refused));
+        pool.on_connected(1, Err(refused));
         while pool.run() {}
         assert_eq!(job.take_answer(), Some(Err(ERR_PROXY_CONNECTION_FAILED)));
         assert_eq!(pool.take_refusal(7).as_deref(), Some("refused"));
@@ -2696,15 +3176,19 @@ mod tests {
         /// The challenge the pool stated for `send`, read by the controller (HandleProxyAuthChallenge), answered
         /// with the person's foo:bar (ResetAuth) and restarted on the kept connection with the next round's field.
         fn answer(&mut self, pool: &Pool, send: u64) {
-            let heads: Vec<Vec<u8>> = pool
+            let heads: Vec<(u64, Vec<u8>)> = pool
                 .take_notices()
                 .into_iter()
                 .filter_map(|m| match m {
-                    PoolNotice::ProxyAuthChallenge { id, head } if id == send => Some(head),
+                    PoolNotice::ProxyAuthChallenge {
+                        job,
+                        send: of,
+                        head,
+                    } if of == send => Some((job, head)),
                     _ => None,
                 })
                 .collect();
-            let [head] = heads.as_slice() else {
+            let [(job, head)] = heads.as_slice() else {
                 panic!(
                     "send {send} stated one challenge, and stated {}",
                     heads.len()
@@ -2726,7 +3210,7 @@ mod tests {
             );
             assert!(response.auth_challenge.is_some(), "the person is asked");
             self.auth.reset_auth(&AuthCredentials::new("foo", "bar"));
-            pool.restart_with_auth(send, self.round().as_deref());
+            pool.restart_with_auth(*job, self.round().as_deref());
         }
     }
 
@@ -2873,7 +3357,7 @@ mod tests {
         let mut proxy = connect(&pool, 15);
         answer_connect(&pool, &mut proxy, &proxy_407("Content-Length: 0\r\n"));
         assert!(job.take_answer().is_none());
-        pool.proxy_auth_failed(15, ERR_PROXY_AUTH_UNSUPPORTED);
+        pool.proxy_auth_failed(1, ERR_PROXY_AUTH_UNSUPPORTED);
         while pool.run() {}
         assert_eq!(failure(&job), error_to_string(ERR_PROXY_AUTH_UNSUPPORTED));
     }
@@ -2888,7 +3372,7 @@ mod tests {
         let mut proxy = connect(&pool, 16);
         answer_connect(&pool, &mut proxy, &proxy_407("Content-Length: 0\r\n"));
         assert!(job.take_answer().is_none());
-        pool.cancel_auth(16);
+        pool.cancel_auth(1);
         while pool.run() {}
         assert_eq!(failure(&job), error_to_string(ERR_TUNNEL_CONNECTION_FAILED));
         let mut b = [0u8; 1];
@@ -3045,7 +3529,7 @@ mod tests {
             panic!("the send failed");
         };
         assert_eq!(error, ERR_CERT_AUTHORITY_INVALID);
-        assert_eq!(pool.next_connect().map(|(send, _)| send), None);
+        assert_eq!(pool.next_connect().map(|(_, send, _)| send), None);
     }
 
     /// ssl_connect_job_unittest.cc's SSLTimeoutSyncConnect: the transport is handed at once and the server never
@@ -3066,14 +3550,17 @@ mod tests {
         assert_eq!(take_failure(&pool), Some(ERR_TIMED_OUT));
         assert!(pool.live.borrow().is_empty(), "the connection is let go");
         assert_eq!(
-            pool.next_connect().map(|(send, _)| send),
+            pool.next_connect().map(|(_, send, _)| send),
             None,
             "a timeout is not retried"
         );
         assert!(
             matches!(
                 pool.take_notices().as_slice(),
-                [PoolNotice::Released { connection: 6 }]
+                [
+                    PoolNotice::JobEnded { job: 1 },
+                    PoolNotice::Released { connection: 6 }
+                ]
             ),
             "the zone is told the connection ended"
         );
@@ -3102,6 +3589,6 @@ mod tests {
         let server = connect(&pool, 2);
         answer_hello_with_alert(&pool, server, 51);
         assert_eq!(take_failure(&pool), Some(ERR_SSL_DECRYPT_ERROR_ALERT));
-        assert_eq!(pool.next_connect().map(|(send, _)| send), None);
+        assert_eq!(pool.next_connect().map(|(_, send, _)| send), None);
     }
 }
