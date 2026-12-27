@@ -249,6 +249,32 @@ impl Groups {
         alike.flat_map(|(_, g)| g.records.keys().cloned()).collect()
     }
 
+    /// The endpoint whose reply likely lists what stands at param `at` of `key`'s path: the one that the page asks for with GET at the path before
+    /// that, with or without a `/` at its end.
+    ///
+    /// A heuristic: of 1,009 such places that five published apps have no value for, 430 have one (`testing/apps.mjs`, 2026-12-27: Airflow 197 of
+    /// 227, Open WebUI 134 of 330, NocoDB 95 of 387, MLflow 4 of 62, Directus none of 3).
+    pub fn list_of(&self, key: &GroupKey, at: usize) -> Option<&GroupKey> {
+        if !matches!(key.template.get(at), Some(Part::Param { .. })) || at == 0 {
+            return None;
+        }
+        let mut list = GroupKey {
+            method: "GET".to_owned(),
+            template: key.template[..at].to_vec(),
+            operation: None,
+            ..key.clone()
+        };
+        let find = |list: &GroupKey| {
+            let addresses = self.addresses.get(&shape(list));
+            let sent = addresses.and_then(|all| all.get(list));
+            self.groups.get_key_value(list).map(|of| of.0).or(sent)
+        };
+        find(&list).or_else(|| {
+            list.template.push(Part::Literal(String::new()));
+            find(&list)
+        })
+    }
+
     /// `address` is no endpoint the page sent a request to any more, its requests standing under others.
     pub fn forget(&mut self, address: &GroupKey, splits: &Splits) -> Moved {
         let mut touched = BTreeSet::new();

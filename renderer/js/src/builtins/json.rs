@@ -1050,7 +1050,10 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             let open = s.mem.get(row).cells;
             let depth = open.len() / 4;
             if depth == 0 {
-                return Next::Return(need!(so_far(s, OUT, BEFORE)));
+                let text = need!(so_far(s, OUT, BEFORE));
+                // Whatever is unknown of it, it is not the empty text.
+                unknown::is_never_empty(s.mem, text);
+                return Next::Return(text);
             }
             let part = |i| open.get(s.mem, (depth - 1) * 4 + i).expect("four for each");
             let (of, keys, count, at) = (part(0), part(1), part(2), part(3));
@@ -1118,10 +1121,12 @@ const UNESCAPED: &str = r#"^[^"\\\x00-\x1f\ud800-\udfff]*$"#;
 fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
     let store = s.interpreter.store;
     let Some(example) = unknown::example(s.mem, v) else {
-        let text = unknown::without_example(store, s.mem, &[v], Sort::Text);
-        // Whatever it is, it is not the empty text.
-        unknown::is_never_empty(s.mem, text);
-        return Ok(Some(text));
+        return Ok(Some(unknown::without_example(
+            store,
+            s.mem,
+            &[v],
+            Sort::Text,
+        )));
     };
     if unknown::known(s.mem, v).is_none() && text::is_text(example) {
         let plain = Question::Match(pattern::ready(store, UNESCAPED, ""), v, 0);
