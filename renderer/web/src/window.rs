@@ -22,6 +22,7 @@ use crate::scheme;
 use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
+use crate::visibility;
 use crate::visit::{Browser, Framing, Window as Sizes};
 use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
@@ -401,6 +402,7 @@ pub fn open(
     let hints = browser::hints(interpreter, mem, &of.hints);
     let extent = Extent::new(mem, sizes);
     let new = mem.edit(window);
+    new.is_hidden = sizes.is_hidden.into();
     new.browser = texts.map(|text| Value::name(interpreter.store.name(text).0));
     new.hints = hints;
     new.extent = extent;
@@ -414,7 +416,7 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
     let root = of.root;
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
-    let container = of.container;
+    let (container, is_hidden) = (of.container, of.is_hidden);
     let sizes = mem.get(extent).sizes();
     let tasks = tasks::new(interpreter, mem);
     let new = make(interpreter, mem, document, held, (tasks, past, site));
@@ -422,6 +424,7 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let new = mem.edit(new);
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
     (new.extent, new.container, new.root) = (extent, container, root);
+    new.is_hidden = is_hidden;
     mem.edit(frame).realm = interpreter.realm;
     frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
@@ -882,6 +885,7 @@ impl Extent {
                 has_bars: self.scheme & scheme::BARE == 0,
                 margins: self.margins.map(|margin| margin.checked_sub(1)),
             },
+            is_hidden: false,
         }
     }
 
@@ -947,7 +951,9 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
             has_bars: side(8) == Some(1.0),
             ..was.owner
         },
+        is_hidden: side(9) == Some(1.0),
     };
+    visibility::set(s.interpreter, s.mem, new.is_hidden);
     s.mem.edit(extent).set(new);
     let look = |of: &Sizes| (of.view, of.screen, of.prefers_dark, of.owner);
     if look(&was) != look(&new) {
@@ -958,7 +964,9 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
 
 /// The window has this size from the beginning on: nothing was made that goes by it.
 pub fn begin_with(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
-    let extent = mem.get(window(interpreter, mem)).extent;
+    let own = window(interpreter, mem);
+    mem.edit(own).is_hidden = to.is_hidden.into();
+    let extent = mem.get(own).extent;
     mem.edit(extent).set(to);
 }
 
@@ -971,7 +979,13 @@ pub fn is_resized(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 
 /// Has the page's window take these sizes, in a task of its own.
 pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
-    let schemes = [to.prefers_dark, to.owner.is_dark, to.owner.has_bars].map(u32::from);
+    let schemes = [
+        to.prefers_dark,
+        to.owner.is_dark,
+        to.owner.has_bars,
+        to.is_hidden,
+    ];
+    let schemes = schemes.map(u32::from);
     let sides = [to.view, to.outer, to.screen].into_iter().flatten();
     let sides = sides.chain(schemes);
     let sides = sides.map(|side| Value::number(side.into()));

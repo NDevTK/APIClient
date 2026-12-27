@@ -61,7 +61,7 @@ use streams::Streams;
 use windows::{Goes, Windows};
 
 /// The page's own document in each of its renderers.
-const DOCUMENT: Document = Document(1);
+pub const DOCUMENT: Document = Document(1);
 
 /// The work that a page is given at once, in the solver's units.
 ///
@@ -303,6 +303,8 @@ struct Visited {
     acts_size: usize,
     /// When the person last pressed something in it.
     pressed: Option<Instant>,
+    /// The press that it opened a window by.
+    opened: Option<Instant>,
     /// Whether its scripts asked for another page last without an act of the person, and whether that led away from it.
     goes_itself: bool,
     is_left_so: bool,
@@ -948,6 +950,7 @@ impl Solving {
             acts: VecDeque::new(),
             acts_size: 0,
             pressed: None,
+            opened: None,
             goes_itself: false,
             is_left_so: false,
             frames: VecDeque::new(),
@@ -966,6 +969,20 @@ impl Solving {
         };
         self.pages.insert(id, new);
         Ok(id)
+    }
+
+    /// The page opens a window: whether an act of the person is behind that, which is so for one (Chrome's PopupBlocker and
+    /// UserActivationState::ConsumeIfActive).
+    pub fn opens_window(&mut self, page: PageId) -> bool {
+        let Some(page) = self.pages.get_mut(&page) else {
+            return false;
+        };
+        let pressed = page.pressed;
+        let is_new = pressed.is_some_and(|at| at.elapsed() < ACTIVE) && page.opened != pressed;
+        if is_new {
+            page.opened = pressed;
+        }
+        is_new
     }
 
     /// The page asked for another in its place.
@@ -1114,6 +1131,7 @@ impl Solving {
             if let Some(visit) = page.visit.as_ref().filter(|_| is_there) {
                 return Some(Picture {
                     of,
+                    top: page.top,
                     within,
                     memory: visit.renderer.memory().clone(),
                     frame: frame.into(),
@@ -1151,7 +1169,24 @@ impl Solving {
         self.person_at(id, (window, DOCUMENT), input)
     }
 
-    /// The same to a document of the page, in the window that has it.
+    /// The page has such a window from now on, and what is in its frames is seen where that is.
+    pub fn window(&mut self, id: PageId, window: Window) {
+        let is_hidden = window.is_hidden;
+        self.has(id, Input::Window { window });
+        let mut others = Vec::new();
+        for (of, page) in self.pages.iter_mut().filter(|(_, page)| page.top == id) {
+            for (document, shown) in &mut page.roots {
+                if std::mem::replace(&mut shown.sizes.is_hidden, is_hidden) != is_hidden {
+                    others.push((*of, *document, shown.sizes.clone()));
+                }
+            }
+        }
+        for (of, document, window) in others {
+            self.tells(of, document, Input::Window { window });
+        }
+    }
+
+    /// As `person`, to a document of the page in the window that has it.
     fn person_at(&mut self, id: PageId, (window, of): (Navigable, Document), input: Input) -> bool {
         let is_press = match &input {
             Input::Pointer { pointer } => matches!(pointer.act, OfPointer::Press { .. }),

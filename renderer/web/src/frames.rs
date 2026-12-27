@@ -542,6 +542,8 @@ fn begin(
     }
     within(interpreter, mem, realm, |interpreter, mem| {
         window::begin(interpreter, mem, around, frame, (name, address), kind);
+        let own = window::window(interpreter, mem);
+        mem.edit(own).is_hidden = mem.get(around).is_hidden;
         sandboxes(interpreter, mem, frame);
     });
     let proxy = mem.get(realm).global;
