@@ -1,0 +1,65 @@
+# Google Chrome for Testing 159.0.8154.112
+url : http://HOST/event_source.html 0 false 2
+url /events?x=1#f: http://HOST/events?x=1#f 0 false 2
+url http://[: SyntaxError Failed to construct 'EventSource': Cannot open an EventSource to 'http://['. The URL is invalid.
+url ftp://a.test/: ftp://a.test/ 0 false 2
+url a b: http://HOST/a%20b 0 false 2
+no arguments: TypeError Failed to construct 'EventSource': 1 argument required, but only 0 present.
+called: TypeError Failed to construct 'EventSource': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+credentials: true,false,false,false,false
+a wrong init: TypeError Failed to construct 'EventSource': The provided value is not of type 'EventSourceInit'.
+0,1,2,1,1
+CLOSED,CONNECTING,OPEN,close,constructor,onerror,onmessage,onopen,readyState,url,withCredentials
+fields Event open state 1 falsefalsetrue
+fields MessageEvent message "a\nb\n c" id "1" http://HOST true state 1 falsefalsetrue
+fields MessageEvent named "x" id "1" http://HOST true state 1 falsefalsetrue
+fields MessageEvent message "" id "1" http://HOST true state 1 falsefalsetrue
+fields MessageEvent message "none" id "" http://HOST true state 1 falsefalsetrue
+fields MessageEvent message "plain" id "7é" http://HOST true state 1 falsefalsetrue
+fields MessageEvent message "" id "7é" http://HOST true state 1 falsefalsetrue
+fields MessageEvent message "\n" id "7é" http://HOST true state 1 falsefalsetrue
+fields Event error state 0 falsefalsetrue
+fields closed 2
+again Event open state 1 falsefalsetrue
+again MessageEvent message "first" id "5" http://HOST true state 1 falsefalsetrue
+again MessageEvent message "none" id "6" http://HOST true state 1 falsefalsetrue
+again Event error state 0 falsefalsetrue
+again Event open state 1 falsefalsetrue
+again MessageEvent message "first" id "5" http://HOST true state 1 falsefalsetrue
+again MessageEvent message "6" id "6" http://HOST true state 1 falsefalsetrue
+again Event error state 0 falsefalsetrue
+again closed 2
+pieces Event open state 1 falsefalsetrue
+pieces MessageEvent message "one" id "" http://HOST true state 1 falsefalsetrue
+pieces MessageEvent message "€" id "" http://HOST true state 1 falsefalsetrue
+pieces MessageEvent message "﻿x" id "" http://HOST true state 1 falsefalsetrue
+pieces MessageEvent message "�" id "" http://HOST true state 1 falsefalsetrue
+pieces Event error state 0 falsefalsetrue
+pieces closed 2
+status Event error state 2 falsefalsetrue
+status closed 2
+kind Event error state 2 falsefalsetrue
+kind closed 2
+charset Event error state 2 falsefalsetrue
+charset closed 2
+a good charset Event open state 1 falsefalsetrue
+a good charset MessageEvent message "x" id "" http://HOST true state 1 falsefalsetrue
+a good charset Event error state 0 falsefalsetrue
+a good charset closed 2
+missing Event error state 2 falsefalsetrue
+missing closed 2
+data Event open state 1 falsefalsetrue
+data MessageEvent message "hi" id "" null true state 1 falsefalsetrue
+data Event error state 0 falsefalsetrue
+data closed 2
+another scheme Event error state 2 falsefalsetrue
+another scheme closed 2
+stops Event open state 1 falsefalsetrue
+stops MessageEvent message "1" id "" http://HOST true state 1 falsefalsetrue
+stops MessageEvent message "2" id "" http://HOST true state 1 falsefalsetrue
+stops closed 2
+stays Event open state 1 falsefalsetrue
+stays MessageEvent add "1" id "" http://HOST true state 1 falsefalsetrue
+stays closed 2
+aborted AbortError
+done

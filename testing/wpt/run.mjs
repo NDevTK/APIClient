@@ -11,14 +11,10 @@
  * those it names as like it, within the difference it allows, and unlike each that it names so. The last line counts what this runner does
  * not run: what a person has to look at or drive, and pages as printed. The browser runs without its solver (--disable-solver).
  *
- * A test that asks for acts as of a person (testdriver.js) has them in that window, by driver.js.
- *
- * Residual. Not covered: of testdriver.js what a person does not do at the page (permissions, cookies, windows), and touch and pen, which
- * the window has no act for: such a test fails. Absence shows as failed tests of /touch-events/ and /permissions/. */
+ * Residual. Not covered: testdriver.js, whose acts a page asks for as of a person: such a test fails. The next diff makes them in the
+ * window with no screen. Absence shows as failed tests of /uievents/ and /pointerevents/. */
 import { spawn } from 'node:child_process';
 import { copyFileSync, createWriteStream, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { createServer as createSecure } from 'node:https';
 import { connect } from 'node:net';
 import { cpus, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -42,7 +38,7 @@ function* listed(items, above = '') {
     if (!Array.isArray(below)) { yield* listed(below, `${above}${name}/`); continue; }
     for (const [url, ...rest] of below.slice(1)) {
       const more = rest.pop();
-      if (!more?.jsshell) yield { url: '/' + (url ?? above + name), long: more?.timeout === 'long', driven: more?.testdriver === true, ...(rest.length && { refs: rest[0], fuzzy: more?.fuzzy ?? [] }) };
+      if (!more?.jsshell) yield { url: '/' + (url ?? above + name), long: more?.timeout === 'long', ...(rest.length && { refs: rest[0], fuzzy: more?.fuzzy ?? [] }) };
     }
   }
 }
@@ -58,29 +54,7 @@ const left = Object.fromEntries(Object.entries(items).filter(([kind]) => !['test
 const PORTS = { http: [8000, 8001], https: [8443, 8444], h2: [9000], ws: [8666], wss: [8667] };
 const own = mkdtempSync(join(tmpdir(), 'wpt-')), config = join(own, 'config.json');
 writeFileSync(config, JSON.stringify({ server_host: '127.0.0.1', check_subdomains: false, bind_address: true, ports: PORTS, logging: { level: 'error' } }));
-for (const [ours, theirs] of [['report.js', 'testharnessreport.js'], ['driver.js', 'testdriver-vendor.js']]) {
-  copyFileSync(join(dirname(fileURLToPath(import.meta.url)), ours), join(wpt, 'resources', theirs));
-}
-/* driver.js hears here, once for each group of acts that it asked for, that they are made. */
-const made = new Map();
-const isMade = (id) => { if (!made.has(id)) made.set(id, Promise.withResolvers()); return made.get(id); };
-const answer = async (req, res) => {
-  const id = req.url.slice(2);
-  await isMade(id).promise;
-  made.delete(id);
-  res.writeHead(204, { 'Cache-Control': 'no-store', 'Timing-Allow-Origin': '*' }).end();
-};
-const certificate = (kind) => readFileSync(join(wpt, `tools/certs/web-platform.test.${kind}`));
-createServer(answer).listen(8999, '127.0.0.1').unref();
-createSecure({ key: certificate('key'), cert: certificate('pem') }, answer).listen(8998, '127.0.0.1').unref();
-/* An act is on its way to the page by then: it goes from the window straight to the renderer, and the answer over the network. */
-const REACHES = 20;
-const act = ({ id, lines }, page) => {
-  const said = lines.map(([kind, x, y]) => (kind === 'move' ? `move ${x} ${y + TOP}` : kind));
-  for (const line of said) page.act(line);
-  const waits = said.reduce((ms, line) => ms + (line.startsWith('wait ') ? Number(line.slice(5)) : 0), 0);
-  page.later(waits + REACHES, () => isMade(id).resolve());
-};
+copyFileSync(join(dirname(fileURLToPath(import.meta.url)), 'report.js'), join(wpt, 'resources/testharnessreport.js'));
 // The server puts a script before a file's byte order mark, which is then text of the page and no mark: here the mark stays first.
 const serving = join(wpt, 'tools/serve/serve.py'), injects = 'def inject_script(html, script_tag):\n';
 const marked = `${injects}    if html.startswith(b"\\xef\\xbb\\xbf"):\n        return html[:3] + inject_script(html[3:], script_tag)\n`;
@@ -141,7 +115,6 @@ setInterval(watch, 200).unref();
 
 /* The size of the pictures, which begin below the host's toolbar. */
 const [WIDTH, HEIGHT] = [800, 600];
-const WINDOW = ['--scripted-window', '-'];
 const SECONDS = { short: 10, long: 60 };
 /* The browser at `url` in a profile of its own, until it ends: `heard` is given each record of the host's log and what it may do then, and
  * `ended` the profile before it is deleted. */
@@ -183,11 +156,9 @@ function browse(url, long, args, heard, ended = () => {}) {
 async function visit(test) {
   const failed = [];
   let passed = 0, total = 0;
-  const { end, why } = await browse(test.url, test.long, test.driven ? WINDOW : [], (record, rest, page) => {
+  const { end, why } = await browse(test.url, test.long, [], (record, rest, page) => {
     if (record === 'LOADED' && test.crash) page.later(1000, () => page.close('OK'));
     if (record !== 'THREW') return;
-    const acts = /WPT-ACTS (\{[^]*\})$/.exec(JSON.parse(rest).what);
-    if (acts) { act(JSON.parse(acts[1]), page); return; }
     const said = /WPT-(FAIL|DONE) (\S+) ([^]*)$/.exec(JSON.parse(rest).what);
     if (!said) return;
     if (said[1] === 'FAIL') { failed.push(said[3]); return; }
@@ -208,7 +179,7 @@ const STILL = 120, BLANK = 600, MOVES = 1500;
 async function pictured(url, long) {
   const isHtml = /\.html?$/.test(url.split(/[?#]/)[0]);
   let asked = false, waits = false, changed = 0, picture = null;
-  const { end, why } = await browse(url, long, WINDOW, (record, rest, page) => {
+  const { end, why } = await browse(url, long, ['--scripted-window', '-'], (record, rest, page) => {
     const take = () => {
       if (asked) return;
       asked = true;

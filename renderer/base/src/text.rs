@@ -1,10 +1,12 @@
 //! Immutable text as ECMAScript §6.1.4 The String Type has it: a sequence of 16-bit units, any of them.
 
-/// A text in one of two forms. One whose units all fit a byte is always `Latin1`, so equal texts have one form.
+use std::sync::Arc;
+
+/// A text in one of two forms. One whose units all fit a byte is always `Latin1`, so equal texts have one form. A clone shares its units.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Text {
-    Latin1(Box<[u8]>),
-    Units(Box<[u16]>),
+    Latin1(Arc<[u8]>),
+    Units(Arc<[u16]>),
 }
 
 impl Text {

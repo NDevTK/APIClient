@@ -96,6 +96,8 @@ fn stand_in(mode: &str) -> ! {
                         panic!("the broker's rows make no tunnel")
                     }
                     ToProcess::Cancel { .. } => panic!("the broker's rows give up no send"),
+                    ToProcess::Taken { .. } => panic!("the broker's rows have no body streamed"),
+                    ToProcess::Socket { .. } => panic!("the broker's rows open no WebSocket"),
                     ToProcess::Resolved { job } => assert_eq!(job, 1, "the job that asked"),
                     ToProcess::Connected { job, socket } => {
                         assert_eq!(job, 1, "the job that asked");
@@ -215,7 +217,7 @@ fn stand_in(mode: &str) -> ! {
                         name: b"x-chunks".to_vec(),
                         value: chunks.to_string().into_bytes(),
                     }],
-                    trailers: vec![],
+                    status_text: vec![],
                     body,
                 };
                 chunks = 0;
