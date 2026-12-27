@@ -83,6 +83,7 @@ impl<L: Deref<Target = List>> Picture<L> {
         Picture {
             filters: Self::filters_of(&list),
             backdrops: Self::behind_all(&list, self.area),
+            extents: list.extents(&around),
             bounds: around,
             list,
             area: self.area,
