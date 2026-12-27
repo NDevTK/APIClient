@@ -4,12 +4,12 @@ use crate::images::Files;
 use crate::sockets::Socket;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
-    Request, Str, ToHost, ToRenderer, Way,
+    Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
+    Redirect, Request, Str, ToHost, ToRenderer, Way,
 };
 use renderer_solver::{
-    Answer, Ask, Came, Comes, Destination as For, Ends, Filter as Seen, Heard, Reply, Says, Sent,
-    Wants, fragment_of,
+    Answer, Ask, Came, Client as From, Comes, Destination as For, Ends, Filter as Seen, Heard,
+    Reply, Says, Sent, Wants, fragment_of,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -102,12 +102,12 @@ impl Requests {
             };
         }
         let request = Request(self.last + 1);
-        let sheet = ask.sent.sheet.map(|number| {
-            let sheet = self.number(page, number);
-            sheet.expect("a style sheet was asked for ahead of what it names")
+        let by = ask.sent.by.map(|number| {
+            let by = self.number(page, number);
+            by.expect("a sheet or a script was asked for ahead of what it names")
         });
         let document = self.document(page, ask.sent.document);
-        let Some(messages) = asking(document, (request, sheet), ask) else {
+        let Some(messages) = asking(document, (request, by), ask) else {
             return Asks::Unsaid;
         };
         self.last += 1;
@@ -382,7 +382,7 @@ fn bytes(text: &str) -> Vec<u8> {
 /// leave. Shared memory that the zone makes takes its body, once a page is seen that sends one. Its document has a gap that says so.
 fn asking(
     document: Document,
-    (request, sheet): (Request, Option<Request>),
+    (request, by): (Request, Option<Request>),
     ask: &Ask,
 ) -> Option<Vec<ToHost>> {
     let Sent {
@@ -396,12 +396,14 @@ fn asking(
         redirect,
         integrity,
         destination,
-        sheet: _,
+        by: _,
+        policy,
         is_prefetch,
         // Residual: the zone is not told, so what is under way ends with the page. The message that says it comes with those of a page's
         // end; until then what a page sends as it is left may not arrive.
         keepalive: _,
         document: _,
+        client,
         frame,
         loads: _,
         says: _,
@@ -428,6 +430,11 @@ fn asking(
     }
     let mut messages = vec![ToHost::Ask {
         document,
+        client: match client {
+            From::Itself => Client::Itself,
+            From::Blob => Client::Blob,
+            From::Data => Client::Data,
+        },
         request,
         way: Way {
             forced: ask.marks.forced,
@@ -474,9 +481,22 @@ fn asking(
             For::Video => Destination::Video,
             For::Socket => Destination::Socket,
             For::Events => Destination::Events,
+            For::Worker => Destination::Worker,
             For::Document => unreachable!("a page leaves for a document"),
         },
-        sheet,
+        by,
+        policy: match *policy {
+            "" => Policy::Unstated,
+            "no-referrer" => Policy::NoReferrer,
+            "no-referrer-when-downgrade" => Policy::NoReferrerWhenDowngrade,
+            "same-origin" => Policy::SameOrigin,
+            "origin" => Policy::Origin,
+            "strict-origin" => Policy::StrictOrigin,
+            "origin-when-cross-origin" => Policy::OriginWhenCrossOrigin,
+            "strict-origin-when-cross-origin" => Policy::StrictOriginWhenCrossOrigin,
+            "unsafe-url" => Policy::UnsafeUrl,
+            policy => unreachable!("no referrer policy is {policy}"),
+        },
         is_prefetch: *is_prefetch,
         frame,
         integrity: Str::new(integrity)?,

@@ -330,7 +330,7 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, a
             let reply = body::of(reply);
             if body::is_taken(mem, reply) {
                 // css-syntax-3 §3.2 "environment encoding": that of the sheet that imports it, or of the document.
-                let by = mem.get(r).sheet.some().map(|by| mem.get(by).answer);
+                let by = mem.get(r).by.some().map(|by| mem.get(by).answer);
                 let by = by.and_then(|by| by.as_handle::<{ tag::STATE }, Row>());
                 let around = match by {
                     Some(sheet) => encoding(mem, sheet),

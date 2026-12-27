@@ -184,7 +184,8 @@ pub fn prepare(
     };
     let Some(src) = src else {
         if is_module {
-            let request = stands_for(interpreter, mem, purpose, r, Value::HOLE, How::FETCH);
+            let how = how_of_module(interpreter, mem, r);
+            let request = stands_for(interpreter, mem, purpose, r, Value::HOLE, how);
             module::load_text(interpreter, mem, source, request);
             return Prepared::Nothing;
         }
@@ -260,13 +261,24 @@ fn load_module(
     let Resolved::Is(address) = address::resolve(interpreter, mem, document, src) else {
         return fail(interpreter, mem, element);
     };
-    // HTML §2.5.4 "CORS settings attribute credentials mode".
-    let crossorigin = attribute_of(interpreter, mem, element, "crossorigin");
-    let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
-    let how = How::of_element(Some(crossorigin.as_deref().unwrap_or("")));
+    let how = how_of_module(interpreter, mem, element);
     let request = stands_for(interpreter, mem, purpose, element, address, how);
     let integrity = attribute_of(interpreter, mem, element, "integrity");
     module::load_for(interpreter, mem, address, how, integrity, request);
+}
+
+/// The attribute `referrerpolicy` of an element, or an empty text. The document of a picture asks for that itself.
+pub fn policy_attribute(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> Value {
+    let given = element.some().filter(|of| mem.get(*of).is_a(Kind::Element));
+    let given = given.and_then(|of| attribute_of(interpreter, mem, of, "referrerpolicy"));
+    given.unwrap_or(Value::name(Name::EMPTY.0))
+}
+
+/// How a module script of the element is asked for: HTML §2.5.4 "CORS settings attribute credentials mode".
+fn how_of_module(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> How {
+    let crossorigin = attribute_of(interpreter, mem, element, "crossorigin");
+    let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
+    How::of_element(Some(crossorigin.as_deref().unwrap_or("")))
 }
 
 /// A request that is not sent, for a module script to wait among the others: its answer is what became of the graph. An inline one

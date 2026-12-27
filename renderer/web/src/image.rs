@@ -524,7 +524,7 @@ pub fn of_style(
     let new = Request::new(interpreter, mem, address, how);
     let of = mem.edit(new);
     of.set_purpose(Use::Backdrop);
-    of.sheet = sheet;
+    of.by = sheet;
     request::ask(interpreter, mem, new);
     script::waits(interpreter, mem, Use::Backdrop, new);
 }

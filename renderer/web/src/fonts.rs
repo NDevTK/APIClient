@@ -544,7 +544,7 @@ fn ask_next(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Face>) -> b
             let asked = Request::new(interpreter, mem, address, how);
             let new = mem.edit(asked);
             new.set_purpose(Use::Font);
-            (new.promise, new.sheet) = (face_value(r), sheet);
+            (new.promise, new.by) = (face_value(r), sheet);
             request::ask(interpreter, mem, asked);
             return true;
         }
