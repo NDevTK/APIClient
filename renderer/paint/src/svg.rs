@@ -1,16 +1,18 @@
 //! What an `svg` in a page shows: SVG 2 §3 Rendering Model, the elements in it painted in the order of the document, as Blink's
 //! SVGRootPainter and SVGShapePainter have them.
 //!
-//! Residual. Not covered: images, markers, patterns, masks that are images, and lines that do not
+//! Residual. Not covered: markers, patterns, masks that are images, and lines that do not
 //! scale. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
 
 use crate::background;
 use crate::filter;
 use crate::glyphs;
+use crate::image::is_smooth;
 use crate::paint::{Pictures, pixels};
 use crate::server;
 use crate::style::{color, color_of, has};
 use raster::filter::Filter;
+use raster::image::{Source, Stretched};
 use raster::list::{Paint, Shape, pen_scale};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
@@ -28,6 +30,7 @@ use renderer_layout::lines::Faces;
 use renderer_layout::order::{Space as Within, Unit, drawn};
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{is, is_visible, opacity};
+use renderer_layout::tree::Pictured;
 use renderer_layout::unit::LayoutUnit;
 use renderer_svg::clip;
 use renderer_svg::figure::{Figure, moves, shape_of};
@@ -235,12 +238,11 @@ impl Walk {
         }
         let (faces, pictures) = letters;
         let (within, port) = (place.within, place.around.port);
-        let figure = Figure::of(tree, r, style, port);
+        let figure = match tag {
+            "image" => Some(Figure::Rect(place::boxed(tree, r, style, port))),
+            _ => Figure::of(tree, r, style, port),
+        };
         if figure.is_none() && !is_container(tag) && tag != "text" {
-            canvas.gap(match tag {
-                "image" => "`image` in an SVG",
-                _ => return None,
-            });
             return None;
         }
         // As in Chrome 159 an element whose one mask is none is painted without it.
@@ -352,9 +354,7 @@ impl Walk {
         let Some(of) = self.of.filter(|_| place.around.used.is_none()) else {
             return;
         };
-        let Ok(own) = place::boxed("foreignObject", style, port) else {
-            unreachable!("one that says no size has none");
-        };
+        let own = place::boxed(tree, r, style, port);
         let map = place::own_map(tree, r, style, port);
         let within = map.map_or(place.within, |map| canvas.moved(place.within, map));
         let at = (place::corner(own), within, place.clip);
@@ -398,8 +398,10 @@ impl Walk {
                 behind: None,
             });
         };
-        if is_visible(style) {
-            paint(tree, r, style, &figure, &place, canvas);
+        match tag {
+            _ if !is_visible(style) => {}
+            "image" => show(tree, (r, style), figure.bounds(), &place, canvas),
+            _ => paint(tree, r, style, &figure, &place, canvas),
         }
         None
     }
@@ -547,6 +549,44 @@ fn clip_of(
     Some(all.into_iter().fold(place.clip, |clip, (path, rule)| {
         canvas.clipped(place.within, clip, Shape::Path(path, rule))
     }))
+}
+
+/// §12.3 The image element, as SVGImagePainter::PaintForeground has it.
+fn show(
+    tree: &Tree<'_>,
+    (r, style): (Ref<Node>, &Style),
+    to: Rect,
+    place: &Place,
+    canvas: &mut dyn Canvas,
+) {
+    let Some(natural) = (tree.laid.natural)(r).filter(|_| !to.is_empty()) else {
+        return;
+    };
+    let room = [to.right - to.left, to.bottom - to.top];
+    let (image, size) = match natural.shows {
+        Pictured::Image(image) => {
+            let size = natural.concrete(room).unwrap_or(room);
+            (Source::Named(image), size)
+        }
+        Pictured::Broken => {
+            let size = crate::broken::SIZE.map(|side| side as f32);
+            (Source::Own(crate::broken::sign()), size)
+        }
+        Pictured::Nothing | Pictured::Document => return,
+    };
+    if size.iter().any(|side| *side <= 0.0) {
+        return;
+    }
+    let [to, from] = place::stretched(tree, r, to, size);
+    let picture = Stretched {
+        image,
+        size,
+        from,
+        is_smooth: is_smooth(style),
+        alpha: 255,
+    };
+    let paint = Paint::Image(Box::new(picture));
+    canvas.put(place.within, place.clip, Shape::Rect(to), paint);
 }
 
 /// §13 Painting: the area and the lines of a shape.

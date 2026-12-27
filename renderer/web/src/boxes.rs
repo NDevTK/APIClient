@@ -298,6 +298,7 @@ impl Making {
                         style: &|_| unreachable!("no transform is asked for at rest"),
                         style_in: &|_, _| unreachable!("nothing is drawn"),
                         drawn: |_, _, _| unreachable!("no transform is asked for at rest"),
+                        natural: &|_| unreachable!("nothing is drawn"),
                         scrolled: &|_| Point::default(),
                         base: Point::default(),
                         is_resting: true,
@@ -832,6 +833,8 @@ pub fn view<R>(
     let style = |r| styled.whole_style(&answers, r, None);
     let style_in = |r, around: &Arc<Style>| styled.style_in(&answers, r, around);
     let kept = |r| kept(store, mem, scrolled, r);
+    let image = thread(interpreter).image;
+    let natural = |r| image::in_drawing(store, mem, r, image);
     let view = View {
         laid: Laid {
             store,
@@ -843,6 +846,7 @@ pub fn view<R>(
             style: &style,
             style_in: &style_in,
             drawn: renderer_svg::place::foreign,
+            natural: &natural,
             scrolled: &kept,
             base: Point::default(),
             is_resting: false,
@@ -929,14 +933,7 @@ pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: (&str, bool)) 
         return Some(Natural::default());
     }
     let file = image::named(store, mem, images, address)?;
-    let whole = file.size.map(|side| Some(side as f32));
-    let size = file.sides.map_or(whole, |sides| sides.size);
-    let ratio = file.sides.and_then(|sides| sides.ratio);
-    Some(Natural {
-        shows: Pictured::Image(file.name),
-        ratio: ratio.map(|ratio| Float::of(ratio.into())),
-        ..Natural::of(size.map(|side| side.map(LayoutUnit::of)))
-    })
+    Some(file.natural())
 }
 
 /// Has the box of an element be scrolled so far, or the window for the document.

@@ -305,16 +305,15 @@ impl Drawing {
         match tag {
             "foreignObject" => {
                 // A `use` shows none.
-                if at.target.is_none()
-                    && let Ok(own) = boxed(tag, style, port)
-                {
+                if at.target.is_none() {
+                    let own = boxed(tree, at.r, style, port);
                     self.put(of, &map, What::Foreign(corner(own)), clip);
                 }
             }
             "image" => {
                 // Whatever it would be painted with.
-                let is_there = Takes::may(style);
-                if let Some(own) = boxed(tag, style, port).ok().filter(|_| is_there) {
+                if Takes::may(style) {
+                    let own = boxed(tree, at.r, style, port);
                     self.put(of, &map, What::Cell(own, false), clip);
                 }
             }

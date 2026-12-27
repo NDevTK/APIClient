@@ -10810,6 +10810,7 @@ Interface {
         Member { name: "height", flags: flag::SAME_OBJECT, what: Attribute(&[(T::SVGAnimatedLength as _, Required)], Never, None) },
         Member { name: "preserveAspectRatio", flags: flag::SAME_OBJECT, what: Attribute(&[(T::SVGAnimatedPreserveAspectRatio as _, Required)], Never, None) },
         Member { name: "crossOrigin", flags: 0, what: Attribute(&[(T::DOMStringOrNull as _, Required)], Yes, None) },
+        Member { name: "decode", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::PromiseOfUndefined as _ }]) },
         Member { name: "href", flags: flag::SAME_OBJECT, what: Attribute(&[(T::SVGAnimatedString as _, Required)], Never, None) },
     ],
 },

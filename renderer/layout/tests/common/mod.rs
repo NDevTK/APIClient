@@ -159,6 +159,7 @@ pub fn laid_out<R>(
         style: &style,
         style_in: &style_in,
         drawn: |_, _, _| None,
+        natural: &|r| Some(source.borrow_mut().natural(r)),
         scrolled: &|_| Default::default(),
         base: Default::default(),
         is_resting: false,
@@ -299,10 +300,14 @@ impl Source for Styled<'_> {
             .as_str()
         {
             // Nothing comes over the network, so an image that is not in the page has no size of its own.
-            "img" => {
-                let src = attributes::get(mem, element, QName::plain(store.name("src")));
+            name @ ("img" | "image") => {
+                let name = if name == "img" { "src" } else { "href" };
+                let src = attributes::get(mem, element, QName::plain(store.name(name)));
                 let src = src.map(|src| text::whole(store, mem, src).to_string());
                 let bitmap = src.as_deref().and_then(bitmap::read);
+                if name == "href" && bitmap.is_none() {
+                    return Natural::broken();
+                }
                 let size = bitmap.as_ref().map_or([0; 2], |bitmap| bitmap.size);
                 Natural {
                     shows: bitmap.map_or(Pictured::Nothing, |bitmap| Pictured::Image(bitmap.name)),
