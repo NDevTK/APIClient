@@ -14,6 +14,7 @@ mod filter;
 mod glyphs;
 mod gradient;
 mod image;
+mod line;
 mod marks;
 mod paint;
 mod server;

@@ -1,6 +1,7 @@
 //! Rectangles with round corners as Skia's `SkRRect.cpp` and `SkPathRawShapes.cpp` have them, to the bit.
 
 use crate::path::{Path, Point, Radii, Rect, Step};
+use std::f32::consts::FRAC_1_SQRT_2;
 
 /// The radii as SkRRect::scaleRadii has them: no two along a side are more than it is long, to the last bit.
 fn fitted(rect: Rect, mut radii: Radii) -> Radii {
@@ -46,7 +47,6 @@ fn fitted(rect: Rect, mut radii: Radii) -> Radii {
 impl Path {
     /// Adds the contour of a rectangle whose corners are quarters of ellipses.
     pub fn add_rounded(&mut self, rect: Rect, radii: Radii) {
-        const QUARTER: f32 = std::f32::consts::FRAC_1_SQRT_2;
         let was_empty = self.steps().is_empty();
         let Rect {
             left,
@@ -59,7 +59,7 @@ impl Path {
         self.move_to(p(left, bottom - lower_left[1]));
         self.line_to(p(left, top + upper_left[1]));
         let mut corner = |corner: Point, to: Point, next: Point| {
-            self.go(Step::Conic([corner, to], QUARTER));
+            self.go(Step::Conic([corner, to], FRAC_1_SQRT_2));
             self.line_to(next);
         };
         corner(
@@ -79,9 +79,51 @@ impl Path {
         );
         self.go(Step::Conic(
             [p(left, bottom), p(left, bottom - lower_left[1])],
-            QUARTER,
+            FRAC_1_SQRT_2,
         ));
         self.close();
         self.is_known_convex = was_empty;
+    }
+
+    /// Such a rectangle whose line begins behind the upper left corner and goes as the clock does, as Blink has those that it draws lines
+    /// along.
+    pub fn rounded(rect: Rect, radii: Radii) -> Path {
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = rect;
+        let [upper_left, upper_right, lower_right, lower_left] = fitted(rect, radii);
+        let p = Point::new;
+        let mut path = Path::new();
+        path.move_to(p(left + upper_left[0], top));
+        let mut goes = |to: Point, corner: Point, next: Point| {
+            path.line_to(to);
+            path.go(Step::Conic([corner, next], FRAC_1_SQRT_2));
+        };
+        goes(
+            p(right - upper_right[0], top),
+            p(right, top),
+            p(right, top + upper_right[1]),
+        );
+        goes(
+            p(right, bottom - lower_right[1]),
+            p(right, bottom),
+            p(right - lower_right[0], bottom),
+        );
+        goes(
+            p(left + lower_left[0], bottom),
+            p(left, bottom),
+            p(left, bottom - lower_left[1]),
+        );
+        goes(
+            p(left, top + upper_left[1]),
+            p(left, top),
+            p(left + upper_left[0], top),
+        );
+        path.close();
+        path.is_known_convex = true;
+        path
     }
 }
