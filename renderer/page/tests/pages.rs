@@ -42,7 +42,7 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
             // Nothing else is open: each request had its answer at once.
             Rest::Waits { requests: 1.., .. } => {
                 let text = texts.next().map(|text| Value::name(store.name(text).0));
-                pages.feed(&mut world, text);
+                pages.feed(&mut world, 0, text);
             }
             Rest::Waits { .. } | Rest::Missed(_) => {}
             Rest::Fired(_) => fired += 1,

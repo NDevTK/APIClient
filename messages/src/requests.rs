@@ -61,7 +61,7 @@ record! {
         pub window: Navigable,
         /// §7.3.1 "target name", which `window.name` begins with.
         pub name: Str<{ 4 * 1024 }>,
-        /// The `sandbox` attribute, if it has one: §7.1.5 Sandboxing.
+        /// The words that its `sandbox` attribute and those of the containers around it in this renderer allow: §7.1.5 Sandboxing.
         pub sandbox: Option<Str<1024>>,
         /// The `allow` attribute: Permissions Policy §9.5.
         pub allow: Str<{ 8 * 1024 }>,

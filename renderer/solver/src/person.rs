@@ -5,8 +5,9 @@
 use crate::explorer::{Explorer, Here, Waiting, Waits};
 use crate::network::Given;
 use crate::stand::Stand;
+use renderer_heap::Value;
 use renderer_page::others::From;
-use renderer_page::{Act, Became, Changed, Key, Keys, Pages, Pointer, Window};
+use renderer_page::{Act, Became, Changed, Key, Keys, Pages, Pointer, Visit, Window};
 use std::collections::VecDeque;
 
 /// Where a message comes from: `others::From` with its text.
@@ -16,11 +17,24 @@ pub enum Sender {
     Port(u32),
 }
 
-/// What the person does.
-#[derive(Clone, PartialEq, Debug)]
+/// What another document of the page finds, which who runs it has.
+pub trait Finds {
+    fn visit(&self, run: &mut dyn FnMut(&Visit<'_>));
+}
+
+/// What the person does, and what of the page's other renderers this one hears of.
 pub enum Input {
-    /// The page's window has these sizes now.
-    Window(Window),
+    /// See `Pages::joins`.
+    Joins {
+        window: u32,
+        number: u32,
+        finds: Box<dyn Finds>,
+    },
+    /// The next piece of the text of a document of this number, or none behind the last: see `Pages::feed`.
+    Reads {
+        number: u32,
+        text: Option<String>,
+    },
     Pointer(Pointer),
     Key(Typed),
     /// So many entries on in the session history.
@@ -28,7 +42,10 @@ pub enum Input {
     /// What `Changed` has of the same names, with their texts and bytes.
     Windows(Became),
     PostsTaken(u32),
+    Window(u32, Window),
+    Retires(u32),
     Moves {
+        window: u32,
         address: String,
         replaces: bool,
     },
@@ -91,10 +108,11 @@ impl Input {
         true
     }
 
-    /// What of the page's window or its person changes, or how far it goes on in the session history.
-    fn changes(&self) -> Result<Changed<'_>, i32> {
-        Ok(match self {
-            Input::Window(window) => Changed::Window(*window),
+    /// What changes outside of the page.
+    fn changes(&self) -> Changed<'_> {
+        match self {
+            Input::Window(window, sizes) => Changed::Window(*window, *sizes),
+            Input::Retires(window) => Changed::Retires(*window),
             Input::Pointer(pointer) => Changed::Pointer(*pointer),
             Input::Key(of) => Changed::Key(Key {
                 is_down: of.is_down,
@@ -112,7 +130,12 @@ impl Input {
                 window: *window,
                 number: *number,
             },
-            Input::Moves { address, replaces } => Changed::Moves {
+            Input::Moves {
+                window,
+                address,
+                replaces,
+            } => Changed::Moves {
+                window: *window,
                 address,
                 replaces: *replaces,
             },
@@ -139,8 +162,10 @@ impl Input {
                 delta: *delta,
             },
             Input::Touched => Changed::Touched,
-            Input::Goes(delta) => return Err(*delta),
-        })
+            Input::Goes(_) | Input::Joins { .. } | Input::Reads { .. } => {
+                unreachable!("the page does something with it")
+            }
+        }
     }
 }
 
@@ -231,9 +256,21 @@ impl Explorer<'_> {
                 let person = self.person.as_mut().expect("just seen");
                 let (_, input) = person.inputs.pop_front().expect("one was looked at");
                 self.pages.pass(&mut self.world, at - now);
-                match input.changes() {
-                    Ok(changed) => self.pages.changed(&mut self.world, &changed),
-                    Err(delta) => self.pages.go(&mut self.world, delta),
+                let world = &mut self.world;
+                match input {
+                    Input::Goes(delta) => self.pages.go(world, delta),
+                    Input::Joins {
+                        window,
+                        number,
+                        finds,
+                    } => finds.visit(&mut |visit| {
+                        self.pages.joins(world, [window, number], visit);
+                    }),
+                    Input::Reads { number, text } => {
+                        let text = text.map(|text| Value::name(self.store.name(&text).0));
+                        self.pages.feed(world, number, text);
+                    }
+                    input => self.pages.changed(world, &input.changes()),
                 }
             }
         }

@@ -27,7 +27,7 @@ use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
 use crate::worker;
-use csp::sandbox::Flags;
+use csp::sandbox::{Flags, both};
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
@@ -1429,8 +1429,10 @@ pub struct FrameOf {
     pub window: u32,
     /// §7.3.1 "target name".
     pub name: String,
-    /// The attributes `sandbox`, if it has one, and `allow`.
+    /// The words that its attribute `sandbox` and those of the containers around it allow, as far as these are of this renderer, or none where
+    /// none has one.
     pub sandbox: Option<String>,
+    /// The attribute `allow`.
     pub allow: String,
     pub replaces: bool,
     /// The number by which who runs the page has the navigation, where one of another renderer began it, and else 0: see `frames::goes`.
@@ -1440,16 +1442,23 @@ pub struct FrameOf {
 impl FrameOf {
     fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
         let (store, element) = (interpreter.store, mem.get(r).element);
-        let attribute = |name| {
+        let of = |element, name| {
             let v = script::attribute_of(interpreter, mem, element, name)?;
             Some(text::whole(store, mem, v).to_string())
         };
+        let attribute = |name| of(element, name);
         let aim = Aim::of(store, mem, r);
         let frame = frames::of_element(interpreter, mem, element);
+        let above = |frame: &Ref<frames::Frame>| frames::above(mem, *frame);
+        let way = std::iter::successors(frame.and_then(|frame| above(&frame)), above);
+        let around = way.filter_map(|frame| mem.get(frame).element.some());
+        let sandbox = around.fold(attribute("sandbox"), |own, element| {
+            both(of(element, "sandbox").as_deref(), own.as_deref())
+        });
         FrameOf {
             window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
-            sandbox: attribute("sandbox"),
+            sandbox,
             allow: attribute("allow").unwrap_or_default(),
             replaces: aim.replaces,
             goes: aim.other,

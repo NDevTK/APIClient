@@ -1,7 +1,8 @@
 //! css-writing-modes-4 §2.4 Applying the Bidirectional Reordering Algorithm: the levels of the texts of an inline formatting context, and the
 //! parts of a line in the order in which they stand from the left.
 
-use crate::lines::{Measured, Raw, Units, edge};
+use crate::justify::Widths;
+use crate::lines::{Raw, Units, edge};
 use crate::style::{LEFT, RIGHT, TextStyle};
 use crate::tree::{Inline, Item, OBJECT};
 use crate::unit::LayoutUnit;
@@ -227,7 +228,7 @@ struct Own {
 /// A line whose parts are put into their order.
 pub(crate) struct Order<'a> {
     inline: &'a Inline,
-    measured: &'a Measured,
+    widths: Widths<'a>,
     /// The level of its paragraph.
     base: u8,
     boxes: Vec<Own>,
@@ -242,15 +243,15 @@ impl Order<'_> {
     /// stands from the left, an inline box in as many as it comes to. `unit`: where it begins in the text. `begins`: where its left end is. `begun`:
     /// the inline boxes that do so before it. `whole`: what the edges of boxes go by.
     pub fn of(
-        (inline, measured): (&Inline, &Measured),
+        (inline, widths): (&Inline, Widths<'_>),
         (unit, begins, whole): (u32, LayoutUnit, LayoutUnit),
         begun: &[u32],
         raw: &[Raw],
     ) -> Vec<(LayoutUnit, Part)> {
-        let is_rtl = measured.levels.is_rtl(unit);
+        let is_rtl = widths.measured.levels.is_rtl(unit);
         let mut line = Order {
             inline,
-            measured,
+            widths,
             base: is_rtl.into(),
             boxes: Vec::new(),
             now: None,
@@ -320,16 +321,21 @@ impl Order<'_> {
     }
 
     fn cut(&self, raw: &Raw, units: (u32, u32)) -> Raw {
+        let hyphen = match units.1 == raw.units.1 {
+            true => raw.hyphen,
+            false => LayoutUnit::ZERO,
+        };
         Raw {
             units,
-            width: self.measured.width(units.0..units.1),
+            width: self.widths.width(units.0..units.1) + hyphen,
+            hyphen,
             ..*raw
         }
     }
 
     /// The level of what has no unit: that of what is before it in the text and behind it, where these are of one.
     fn beside(&self, unit: u32) -> u8 {
-        let level = |at: u32| self.measured.levels.at(at);
+        let level = |at: u32| self.widths.measured.levels.at(at);
         let before = unit.checked_sub(1).map_or(self.base, level);
         if before == level(unit) {
             before
@@ -352,15 +358,15 @@ impl Order<'_> {
             }
             Item::Text(..) if units.0 < units.1 => {
                 let mut start = units.0;
-                let measured = self.measured;
+                let measured = self.widths.measured;
                 for end in measured.levels.ends(units) {
                     let raw = self.cut(part, (start, end));
-                    self.put(Some(raw), self.measured.levels.at(start));
+                    self.put(Some(raw), self.widths.measured.levels.at(start));
                     start = end;
                 }
             }
             Item::Atomic(_) | Item::Mark(..) => {
-                self.put(Some(*part), self.measured.levels.at(units.0))
+                self.put(Some(*part), self.widths.measured.levels.at(units.0))
             }
             Item::Aside(_) => self.put(Some(*part), self.beside(units.0)),
             _ => self.put(Some(*part), self.base),
@@ -408,7 +414,7 @@ impl Order<'_> {
                 open.push(of);
             }
             let level = |raw: Raw| match raw.hangs {
-                true => self.measured.levels.at(raw.units.0),
+                true => self.widths.measured.levels.at(raw.units.0),
                 false => leaf.level,
             };
             parts.extend(leaf.raw.map(|raw| Part::One(raw, level(raw))));

@@ -95,6 +95,7 @@ cases! {
     outline_lines within 2,
     placed,
     shadows,
+    spread,
     text_grounds within 1,
     svg,
     svg_dashes within 5,

@@ -7,12 +7,13 @@
 //! among what makes boxes. Absence shows as: `getClientRects()` with one rectangle less, and an ellipsis in a line that is written in.
 
 use crate::fragment::{Line, Piece, Shows};
+use crate::justify::Widths;
 use crate::lines::{Breaker, Drawn, Faces};
 use crate::style::TextStyle;
 use crate::tree::Item;
+use crate::tree::letter::Characters;
 use crate::unit::LayoutUnit;
 use std::sync::Arc;
-use unicode::segment::{Kind, Segment};
 
 /// The sign at the end of a line, and what is left of that.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -90,7 +91,9 @@ impl Breaker<'_> {
         let (_, width) = sign(faces, self.style, &text, line.is_rtl);
         // From where to where the margin box of each goes that is in the flow of the line.
         let area = |piece: &Piece| match (piece.shows, &self.inline.items[piece.item as usize]) {
-            (Shows::Text(..), _) => Some([piece.at[0], piece.at[0] + piece.size[0]]),
+            (Shows::Text(..) | Shows::Hyphen(_), _) => {
+                Some([piece.at[0], piece.at[0] + piece.size[0]])
+            }
             (Shows::Box(_), Item::Atomic(_)) => {
                 let left = piece.at[0] - self.margin_left(piece.item as usize);
                 Some([left, left + self.wide(piece.item as usize)])
@@ -117,8 +120,8 @@ impl Breaker<'_> {
                 true => None,
                 false if rest - width >= to - from => Some(None),
                 false if rest <= width && !is_first => None,
-                false => match self.inline.items[piece.item as usize] {
-                    Item::Text(..) => self.cut_text(line, piece, rest - width, is_first).map(Some),
+                false => match piece.shows {
+                    Shows::Text(..) => self.cut_text(line, piece, rest - width, is_first).map(Some),
                     _ => is_first.then_some(None),
                 },
             };
@@ -162,6 +165,10 @@ impl Breaker<'_> {
         };
         // The text begins at the edge that the line does, or ends there.
         let is_along = piece.is_rtl() == line.is_rtl;
+        let widths = Widths {
+            measured: self.measured,
+            spread: line.spread.as_deref(),
+        };
         let of = |count: u32| match is_along {
             true => (start, start + count),
             false => (end - count, end),
@@ -175,7 +182,7 @@ impl Breaker<'_> {
         }
         let fits = |count: &u32| {
             let (from, to) = of(*count);
-            self.measured.width(from..to) <= room
+            widths.width(from..to) <= room
         };
         let count = match counts.partition_point(fits) {
             0 if is_first => counts[0],
@@ -185,7 +192,7 @@ impl Breaker<'_> {
             some => counts[some - 1],
         };
         let units = of(count);
-        let width = self.measured.width(units.0..units.1);
+        let width = widths.width(units.0..units.1);
         Some(Cut {
             units,
             shift: match line.is_rtl {
@@ -199,24 +206,13 @@ impl Breaker<'_> {
     /// UAX #29 §3 Grapheme Cluster Boundaries: how many units there are to the end of each letter of a text. What has no width stands on
     /// the one before it.
     fn letters(&self, start: u32, end: u32) -> Vec<u32> {
+        let mut letters = Characters::of(&self.inline.units[start as usize..end as usize]);
         let mut ends = Vec::new();
-        let mut segment = Segment::new(Kind::Grapheme, false);
-        let mut at = start;
-        let units = &self.inline.units[start as usize..end as usize];
-        for c in char::decode_utf16(units.iter().copied()) {
-            let c = c.map_or_else(|half| half.unpaired_surrogate().into(), u32::from);
-            if segment
-                .push(c)
-                .expect("a character is found without words")
-                .is_some()
-            {
-                if self.measured.has_width(at) {
-                    ends.push(at - start);
-                }
-                segment = Segment::new(Kind::Grapheme, false);
-                segment.push(c).expect("it begins with this one");
+        while letters.next().is_some() {
+            let at = letters.at as u32;
+            if start + at < end && self.measured.has_width(start + at) {
+                ends.push(at);
             }
-            at += if c > 0xFFFF { 2 } else { 1 };
         }
         ends.push(end - start);
         ends

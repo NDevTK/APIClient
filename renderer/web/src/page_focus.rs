@@ -37,7 +37,7 @@ fn way<'a>(
     mem: &'a Mem,
 ) -> impl Iterator<Item = Ref<Frame>> + 'a {
     std::iter::successors(focused(interpreter, mem), |at| {
-        Some(frames::parent(interpreter, mem, *at)).filter(|above| above != at)
+        Some(frames::parent(mem, *at)).filter(|above| above != at)
     })
 }
 
@@ -132,18 +132,17 @@ pub fn is_moved(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, i
     }
 }
 
-/// Tab comes into the page's own window, or goes on behind the container of this one.
+/// Tab comes into a window whose container is in another renderer, or goes on behind the container of this one.
 pub fn tabbed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, is_on: bool) {
     let Some(frame) = others::find(interpreter, mem, window) else {
         return;
     };
-    let is_own = frame == frames::top(interpreter, mem);
     let (realm, from) = match mem.get(frame).element.some() {
         Some(element) => {
             let around = mem.get(element).owner();
             (node::realm_of(mem, around), Value::object(element))
         }
-        None => (is_own.then_some(interpreter.realm), Value::NULL),
+        None => (frames::realm_here(mem, frame), Value::NULL),
     };
     if let Some(realm) = realm {
         let tabs = web(interpreter.store).tabs;
@@ -273,7 +272,8 @@ pub fn tabs(s: &mut Step<'_, '_>) -> Next {
         return s.run_last(Machine::InRealm, given);
     }
     if !frames::is_outermost(s.interpreter, s.mem) {
-        visit::happened(s.interpreter, s.mem, || Happened::Tabs { window: 0, is_on });
+        let window = s.mem.get(own).number;
+        visit::happened(s.interpreter, s.mem, || Happened::Tabs { window, is_on });
         return Next::Return(Value::UNDEFINED);
     }
     s.run_last(web.refocus, [Value::HOLE, Value::int(0)])

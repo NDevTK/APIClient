@@ -10,7 +10,7 @@ use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
     LONGEST, Opens, Policy, Size, Target, Window, Within,
 };
-use apiclient_messages::{Bytes, List, On, Request, Str};
+use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
 use apiclient_net_stack::base::values::{DictValue, Value};
@@ -670,6 +670,7 @@ impl Session {
     fn did(&mut self, act: solving::Act) {
         let solving::Act {
             page,
+            of,
             did,
             document,
         } = act;
@@ -687,13 +688,13 @@ impl Session {
             Did::Ports { does } => return self.solving.port_does(page, &does),
             Did::Focuses { window, is_left } => return self.solving.focuses(page, window, is_left),
             Did::Tabs { window, is_on } => return self.solving.tabs(page, window, is_on),
-            Did::Turns { by } => return self.solving.turns(page, by),
-            Did::Leaves { to } => return self.leaves(page, to, document, false),
+            Did::Turns { by } => return self.solving.turns(page, of, by),
+            Did::Leaves { to } => return self.leaves((page, of), to, document, false),
             did => did,
         };
-        if let Some(around) = self.solving.around(page) {
+        if let Some(around) = self.solving.around(page, of) {
             let (container, request) = (around.page, around.request);
-            return self.frame_did(page, (container, request), did, &document);
+            return self.frame_did((page, of), (container, request), did, &document);
         }
         let origin = serialized_origin(&document.origin);
         match did {
@@ -772,7 +773,7 @@ impl Session {
     /// who goes back and leaves the page, where Chrome has the frame go back.
     fn frame_did(
         &mut self,
-        page: solving::PageId,
+        (page, of): (solving::PageId, Document),
         (container, request): (solving::PageId, Request),
         did: Did,
         document: &DocumentRecord,
@@ -802,7 +803,7 @@ impl Session {
                     is_download: false,
                     other: None,
                 };
-                self.leaves(page, to, document.clone(), true);
+                self.leaves((page, of), to, document.clone(), true);
             }
             _ => {}
         }
@@ -811,7 +812,7 @@ impl Session {
     /// A document goes somewhere, or has another window go there.
     fn leaves(
         &mut self,
-        page: solving::PageId,
+        (page, of): (solving::PageId, Document),
         to: Target,
         document: DocumentRecord,
         is_reload: bool,
@@ -820,7 +821,7 @@ impl Session {
         let is_new = !to.window.is_empty() || to.is_download;
         let leads = match is_new {
             true => solving::Leads::Page(page, to),
-            false => self.solving.leads(page, (to, &document), is_reload),
+            false => self.solving.leads(page, (of, to, &document), is_reload),
         };
         match leads {
             solving::Leads::Page(top, to) => {

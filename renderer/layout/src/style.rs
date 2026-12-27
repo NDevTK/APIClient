@@ -7,6 +7,7 @@ use crate::drawing::Port;
 use crate::features;
 use crate::fragment::{Extent, Point};
 use crate::grid::style::{Grid, GridLine, Lines};
+use crate::justify::Justify;
 use crate::store::{One, Ones};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
@@ -503,7 +504,12 @@ pub struct TextStyle {
     pub word_spacing: Float,
     pub collapse: Collapse,
     pub wraps: bool,
-    pub align: TextAlign,
+    /// `text-align`, and what `text-align-last` makes of it for the last line.
+    pub aligns: [TextAlign; 2],
+    pub justify: Justify,
+    /// Whether a word may be parted, with this hyphen, or none for that which the font has.
+    pub is_hyphened: bool,
+    pub hyphen: Option<Arc<[u16]>>,
     /// It is `-webkit-left` or the like, by which the blocks go too.
     pub divides: bool,
     pub indent: Length,
@@ -895,6 +901,24 @@ fn standing(style: &Style, inner: Inner) -> Option<(Standing, bool)> {
         _ => Standing::Top,
     };
     Some((standing, is_unsafe(style, "align-content")))
+}
+
+fn aligns(style: &Style) -> [TextAlign; 2] {
+    let of = |name| match word(style, name) {
+        "end" => TextAlign::End,
+        "left" | "-webkit-left" => TextAlign::Left,
+        "right" | "-webkit-right" => TextAlign::Right,
+        "center" | "-webkit-center" => TextAlign::Center,
+        "justify" => TextAlign::Justify,
+        _ => TextAlign::Start,
+    };
+    let all = of("text-align");
+    let last = match word(style, "text-align-last") {
+        "auto" if all == TextAlign::Justify => TextAlign::Start,
+        "auto" => all,
+        _ => of("text-align-last"),
+    };
+    [all, last]
 }
 
 /// `text-overflow`. As in Chrome 159 the ends of lines in a text of its own are one space.
@@ -1424,13 +1448,20 @@ impl TextStyle {
                 _ => Collapse::Collapse,
             },
             wraps: word(style, "text-wrap-mode") != "nowrap",
-            align: match word(style, "text-align") {
-                "end" => TextAlign::End,
-                "left" | "-webkit-left" => TextAlign::Left,
-                "right" | "-webkit-right" => TextAlign::Right,
-                "center" | "-webkit-center" => TextAlign::Center,
-                "justify" => TextAlign::Justify,
-                _ => TextAlign::Start,
+            aligns: aligns(style),
+            is_hyphened: word(style, "hyphens") != "none",
+            hyphen: match style.named("hyphenate-character").items() {
+                [Item::String(text)] => {
+                    let texts = &style.named("hyphenate-character").values().texts;
+                    Some(texts[*text as usize].units().collect())
+                }
+                _ => None,
+            },
+            justify: match word(style, "text-justify") {
+                "none" => Justify::None,
+                "inter-word" => Justify::Words,
+                "inter-character" => Justify::Letters,
+                _ => Justify::Auto,
             },
             divides: matches!(
                 word(style, "text-align"),
