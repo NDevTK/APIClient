@@ -254,6 +254,7 @@ impl Style {
         items.any(|item| matches!(item, Item::Keyword(own) if names.name(*own) == word))
     }
 
+    #[inline(always)]
     pub fn named(&self, name: &str) -> &Computed {
         self.get(longhand(name))
     }

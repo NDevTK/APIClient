@@ -15,7 +15,9 @@
 //! next diff builds: the constraint of a box that sticks as a ground of its own. Absence shows as: a header that jumps back as a page is
 //! scrolled whose scripts keep it from drawing.
 
-use apiclient_messages::picture::{FILTERED, Ground, LAYERS, SCROLLERS, STEPS};
+use apiclient_messages::picture::{
+    Area, COVERED, FILTERED, Ground, LAYERS, SCROLLERS, STEPS, TILE, covers,
+};
 use raster::filter::Filter;
 use raster::list::{Item, List, Node, Shape};
 use raster::matrix::Matrix;
@@ -56,9 +58,15 @@ pub struct Layers {
     pub is_flat: bool,
 }
 
+/// How many animations have a layer at most, each of which may be anywhere in the window. A placeholder, measured on no real site: what is
+/// beyond them is drawn with what is below it.
+const ANIMATED: usize = 4;
+
 /// What a picture says of what moves in it. The numbers are those of transforms and groups.
 #[derive(Clone, Copy)]
 pub struct Moving<'a> {
+    /// How large the window is that shows it.
+    pub window: [u32; 2],
     /// The transform that all is in which does not go by.
     pub still: Node,
     pub areas: &'a [ScrollArea],
@@ -117,11 +125,38 @@ impl Making {
         };
     }
 
+    /// How many pixels it covers in a window at most.
+    fn covers(&self, scrollers: &[Scroller], window: [u32; 2]) -> u64 {
+        let all = self.around.as_ref().map(|all| {
+            let one = all.iter().copied().reduce(|one, more| one.with(more));
+            let one = one.unwrap_or_default();
+            // It may lie across the edge of a tile more wherever it is.
+            let count = |from: f32, to: f32| ((to - from).max(0.0) / TILE as f32) as usize + 2;
+            count(one.left, one.right).saturating_mul(count(one.top, one.bottom))
+        });
+        let cut = match self.layer.on {
+            Ground::Window | Ground::Page => None,
+            Ground::Scroller { at } => Some(area(scrollers[at as usize].cut)),
+        };
+        covers(all.unwrap_or(usize::MAX), cut.as_ref(), window)
+    }
+
     fn may_meet(&self, run: &Run) -> bool {
         match (&self.around, run.around) {
             (Some(all), Some(new)) => all.iter().any(|of| meets(*of, new)),
             _ => true,
         }
+    }
+}
+
+/// A rectangle as the window has it.
+pub fn area(of: Rect) -> Area {
+    let side = |v: f32| v.max(0.0).round() as u32;
+    Area {
+        left: side(of.left),
+        top: side(of.top),
+        right: side(of.right),
+        bottom: side(of.bottom),
     }
 }
 
@@ -268,6 +303,10 @@ pub fn layers(
     cost: impl Fn(&List, u32) -> u64,
 ) -> Layers {
     let roots = roots(list);
+    let of = Moving {
+        moving: &of.moving[..of.moving.len().min(ANIMATED)],
+        ..of
+    };
     let nothing = Moving {
         areas: &[],
         moving: &[],
@@ -275,8 +314,13 @@ pub fn layers(
     };
     let all = scrollers(list, of, &roots);
     let has_more = !all.is_empty() || !of.moving.is_empty();
-    let made = has_more.then(|| layered(list, of, all, (&roots, bounds), &cost));
-    let made = made.filter(|made| !made.0.is_flat);
+    let fewer = Moving { moving: &[], ..of };
+    let tries = [Some(of), (!of.moving.is_empty()).then_some(fewer)];
+    let mut tries = tries.into_iter().flatten().filter(|_| has_more);
+    let made = tries.find_map(|of| {
+        let made = layered(list, of, all.clone(), (&roots, bounds), &cost);
+        (!made.0.is_flat).then_some(made)
+    });
     let (made, order) =
         made.unwrap_or_else(|| layered(list, nothing, Vec::new(), (&roots, bounds), &cost));
     if let Some(order) = order {
@@ -382,6 +426,11 @@ fn layered(
         runs: Vec::new(),
         around: Some(Vec::new()),
     };
+    let window = u64::from(of.window[0]) * u64::from(of.window[1]);
+    let covered = |all: &[Making]| {
+        let own = all.iter().map(|layer| layer.covers(&scrollers, of.window));
+        own.sum::<u64>()
+    };
     let (mut is_flat, mut spent) = (false, 0);
     let mut all = vec![making(&(Ground::Page, None), None, None)];
     for (number, run) in runs.iter().enumerate() {
@@ -402,11 +451,18 @@ fn layered(
             }
             if let Some(at) = place {
                 all[at].has(number, run);
-                continue;
+                if covered(&all) <= window * COVERED {
+                    continue;
+                }
             }
         }
         let more = backdrop.map_or(0, |group| cost(list, group));
+        let mut new = making(&run.kind, backdrop, fades(run));
+        new.has(number, run);
+        // Those that are there may each cover the window by what comes to them, but the first, which is the page.
+        let more_covered = covered(&all) + new.covers(&scrollers, of.window);
         if all.len() == LAYERS as usize
+            || more_covered > window * COVERED
             || backdrop.is_some_and(|of| !fits(of) || spent + more > FILTERED)
         {
             (is_flat, spent) = (true, 0);
@@ -417,8 +473,6 @@ fn layered(
             continue;
         }
         spent += more;
-        let mut new = making(&run.kind, backdrop, fades(run));
-        new.has(number, run);
         all.push(new);
     }
     let mut order = Vec::with_capacity(list.items.len());
@@ -461,6 +515,7 @@ mod tests {
     /// Those of a list where each item may be anywhere and nothing moves but the page, against its first transform.
     fn still(list: &List, cost: u64) -> Layers {
         let of = Moving {
+            window: [1000, 1000],
             still: Some(0),
             areas: &[],
             moving: &[],
@@ -523,6 +578,7 @@ mod tests {
             area(1, 2, [10.0, 40.0, 40.0, 60.0]),
         ];
         let of = Moving {
+            window: [1000, 1000],
             still: None,
             areas: &areas,
             moving: &[[Some(2), None]],

@@ -15,11 +15,27 @@ pub const TILE_BYTES: usize = (TILE * TILE * 4) as usize;
 pub const HOLDS: usize = 64;
 /// How many layers a frame has at most.
 pub const LAYERS: u32 = 32;
-/// How many boxes that scroll a frame has layers for at most.
+/// How many boxes that scroll a frame has layers for at most. A placeholder, measured on no real site: what a page has beyond them is drawn
+/// with what is around it, so that a scroll of it takes longer and nothing of it is missing.
 pub const SCROLLERS: usize = 16;
-/// How much the window puts together for a picture at most: so many times the pixels that it shows of the page. It is about 10 ms of the
-/// thread that has the close button too in a window of 1920 by 1080, so the zone counts for itself and leaves out the layers above that.
+/// How much the window puts together for a picture at most, so many times the pixels that it shows of the page: the thread that does it has
+/// the close button too. Both sides count by `covers`: a renderer has fewer layers before a page would go beyond it, by which that page is
+/// slower and shows the same, and the zone leaves out what one that lies has above it. A placeholder as `SCROLLERS` is.
 pub const COVERED: u64 = 8;
+
+/// How many pixels a layer of so many tiles covers at most, wherever it is scrolled to: no more than the window has, nor than the box that
+/// scrolls it leaves of it.
+pub fn covers(tiles: usize, cut: Option<&Area>, window: [u32; 2]) -> u64 {
+    let product = |[a, b]: [u32; 2]| u64::from(a) * u64::from(b);
+    let left = cut.map(|of| {
+        product([
+            of.right.saturating_sub(of.left),
+            of.bottom.saturating_sub(of.top),
+        ])
+    });
+    let own = (tiles as u64).saturating_mul(product([TILE; 2]));
+    own.min(product(window)).min(left.unwrap_or(u64::MAX))
+}
 /// How much of a picture the window filters for a frame, in pixels that go through a step as `raster::filter::Made::cost` counts them: a head
 /// or a menu, and not a whole window. It is about 13 ms of the thread that has the toolbar and the close button too, so the zone counts for
 /// itself. What is beyond it the renderer draws into its own picture.

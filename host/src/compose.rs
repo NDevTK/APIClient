@@ -4,7 +4,7 @@
 //! A frame's numbers are the renderer's word, so each is met with the window's own, and what the layers cost is counted here: see
 //! `COVERED`.
 
-use apiclient_messages::picture::{COVERED, Cut, Frame, Ground, TILE, TILE_BYTES, Tile};
+use apiclient_messages::picture::{COVERED, Cut, Frame, Ground, TILE, TILE_BYTES, Tile, covers};
 use apiclient_sandbox::region::Region;
 use raster::path::Area;
 
@@ -173,10 +173,24 @@ pub struct Drawing<'a> {
 }
 
 impl Drawing<'_> {
-    /// How many pixels of the page's part of the window the layers may still cover.
-    pub fn budget(room: Area) -> u64 {
-        let size = [room.width().max(0), room.height().max(0)].map(i64::from);
-        (size[0] * size[1]) as u64 * COVERED
+    /// The layers that are put together in a part of the window, from below: see `COVERED`.
+    pub fn layers(frame: &Frame, room: Area) -> Vec<bool> {
+        let window = [room.width(), room.height()].map(|side| u32::try_from(side).unwrap_or(0));
+        let mut left = u64::from(window[0]) * u64::from(window[1]) * COVERED;
+        let counts = (0..).zip(&*frame.layers).map(|(at, layer)| {
+            let own = frame.tiles.iter().filter(|tile| tile.layer == at);
+            let cut = match layer.on {
+                Ground::Window | Ground::Page => None,
+                Ground::Scroller { at } => Some(&frame.scrollers[at as usize].cut.area),
+            };
+            covers(own.count(), cut, window)
+        });
+        let fits = |cost: u64| {
+            let has_room = cost <= left;
+            left = left.saturating_sub(cost);
+            has_room
+        };
+        counts.map(fits).collect()
     }
 
     /// Lays a tile onto what is there. `made`: what the filters of its layer made of what is below, which it lets be seen by its alpha.
@@ -185,7 +199,6 @@ impl Drawing<'_> {
         tile: &Tile,
         (target, width): (&mut [u32], u32),
         made: Option<Option<&raster::Tile>>,
-        budget: &mut u64,
     ) {
         let layer = &self.frame.layers[tile.layer as usize];
         let stand = self.stands.of(&layer.on);
@@ -193,11 +206,6 @@ impl Drawing<'_> {
         if seen.is_empty() {
             return;
         }
-        let cost = (i64::from(seen.width()) * i64::from(seen.height())) as u64;
-        let Some(left) = budget.checked_sub(cost) else {
-            return;
-        };
-        *budget = left;
         let opacity = (layer.opacity.0.clamp(0.0, 1.0) * 255.0).round() as u32;
         let is_opaque = tile.layer == 0 && opacity == 255;
         let mut line = [[0; 4]; TILE as usize];
