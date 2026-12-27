@@ -30,6 +30,17 @@ impl Work {
         self.left = self.left.saturating_sub_unsigned(units);
     }
 
+    /// So much of what is left, for a step that ends sooner, and then what that charged.
+    pub fn part(&self, most: u32) -> Work {
+        let left = self.left.max(1);
+        Work::new(u32::try_from(left).unwrap_or(u32::MAX).min(most))
+    }
+
+    pub fn takes(&mut self, part: &Work) {
+        self.charge(part.charged());
+        self.rests |= part.rests;
+    }
+
     /// Whether the step has to rest.
     #[inline(always)]
     pub fn is_done(&self) -> bool {

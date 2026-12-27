@@ -101,7 +101,7 @@ fn ask(
     let r = Request::new(interpreter, mem, to, How::of_element(None));
     let new = mem.edit(r);
     new.set_purpose(Use::Import);
-    (new.element, new.sheet) = (element, by);
+    (new.element, new.by) = (element, by);
     request::ask(interpreter, mem, r);
     list(interpreter, mem, address, r);
     r

@@ -132,6 +132,7 @@ mod tests {
                     driven: false,
                     pinned: false,
                 },
+                is_worker: false,
             },
             top_level_site: site.to_owned(),
             place: "the page".to_owned(),
