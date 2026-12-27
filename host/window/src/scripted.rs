@@ -153,8 +153,10 @@ fn modified(mut input: Input, down: &mut Modifiers) -> Input {
     match &mut input {
         Input::PointerMoved { modifiers, .. }
         | Input::PointerLeft { modifiers }
-        | Input::PointerButton { modifiers, .. }
-        | Input::Wheel { modifiers, .. } => *modifiers = *down,
+        | Input::PointerButton { modifiers, .. } => *modifiers = *down,
+        Input::Wheel { delta, modifiers } => {
+            (*delta, *modifiers) = (crate::way_of(*delta, *down), *down);
+        }
         Input::Left => {}
         Input::Key(key) => key.modifiers = *down,
     }
