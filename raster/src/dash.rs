@@ -260,6 +260,14 @@ fn begin(lengths: &[f32], shift: f32) -> (usize, f32) {
 }
 
 impl Path {
+    /// How long it is.
+    pub fn length(&self) -> f32 {
+        self.contours(1.0)
+            .iter()
+            .map(|contour| contour.length)
+            .sum()
+    }
+
     /// The dashes along the path: by turns a length that is drawn and one that is not, an even count of them that come to something,
     /// from `shift` on. `scale`: how much larger the path is on the screen.
     pub fn dashed(&self, lengths: &[f32], shift: f32, scale: f32) -> Path {

@@ -20,7 +20,7 @@ use crate::tile::{Ink, Painter, Pixel, Tile, premultiplied};
 use crate::tiled::{self, Tiled};
 use std::collections::HashMap;
 use std::ops::{Deref, Range};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// A place in a tree. A node names its parent, which stands before it.
 pub type Node = Option<u32>;
@@ -244,8 +244,8 @@ pub struct Picture<L> {
     album: Arc<Album>,
     /// What each clip leaves of a square, by the square's origin.
     regions: Mutex<Regions>,
-    /// What is repeated for an item, by the item and the size.
-    made: Mutex<HashMap<usize, Again>>,
+    /// What is made once for an item, by the item.
+    made: Mutex<HashMap<usize, Arc<Mutex<Option<Again>>>>>,
     /// The rectangle around each item, or none where all of the picture may be in it.
     bounds: Vec<Option<Rect>>,
     /// What each group's picture goes through on the screen, if any does so.
@@ -271,7 +271,8 @@ enum Again {
     Shadow([f32; 6], Arc<shadow::Made>),
 }
 
-type Regions = HashMap<([i32; 2], u32), Arc<Region>>;
+/// Each is made by the first thread that asks for it, and the others wait.
+type Regions = HashMap<([i32; 2], u32), Arc<OnceLock<Arc<Region>>>>;
 
 impl<L: Deref<Target = List>> Picture<L> {
     /// One that names no picture.
@@ -529,43 +530,51 @@ impl<L: Deref<Target = List>> Picture<L> {
         layers.close(0);
     }
 
-    fn made(&self) -> MutexGuard<'_, HashMap<usize, Again>> {
-        self.made.lock().unwrap_or_else(PoisonError::into_inner)
+    /// What was made for an item, if it was, for one thread at a time.
+    fn again<T>(&self, item: usize, with: impl FnOnce(&mut Option<Again>) -> T) -> T {
+        let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = made.entry(item).or_default().clone();
+        drop(made);
+        let mut own = own.lock().unwrap_or_else(PoisonError::into_inner);
+        with(&mut own)
     }
 
     fn shadow(&self, item: usize, of: &Shadow, matrix: &Matrix, seen: Area) -> Arc<shadow::Made> {
         let place = [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f];
-        if let Some(Again::Shadow(known, made)) = self.made().get(&item)
-            && *known == place
-        {
-            return made.clone();
-        }
-        let made = Arc::new(of.made(matrix, seen));
-        self.made().insert(item, Again::Shadow(place, made.clone()));
-        made
+        self.again(item, |own| {
+            if let Some(Again::Shadow(known, made)) = own
+                && *known == place
+            {
+                return made.clone();
+            }
+            let made = Arc::new(of.made(matrix, seen));
+            *own = Some(Again::Shadow(place, made.clone()));
+            made
+        })
     }
 
     /// The pixels of one of a picture that is repeated.
     fn repeated(&self, item: usize, of: &Repeated, size: [i32; 2], by: [f32; 2]) -> Arc<Pixels> {
-        if let Some(Again::Pixels(known, pixels)) = self.made().get(&item)
-            && *known == size
-        {
-            return pixels.clone();
-        }
-        let shift = Matrix::shift(-of.tile.left, -of.tile.top);
-        let matrix = Matrix::scale(by[0], by[1]).after(&shift);
-        let mut tile = Tile::new(Area {
-            left: 0,
-            top: 0,
-            right: size[0],
-            bottom: size[1],
-        });
-        let shape = Shape::Rect(of.tile);
-        draw_alone((&shape, of.motif.plain()), &matrix, &self.album, &mut tile);
-        let pixels = Arc::new(Pixels::multiplied(size, tile.pixels));
-        let again = Again::Pixels(size, pixels.clone());
-        self.made().insert(item, again);
-        pixels
+        self.again(item, |own| {
+            if let Some(Again::Pixels(known, pixels)) = own
+                && *known == size
+            {
+                return pixels.clone();
+            }
+            let shift = Matrix::shift(-of.tile.left, -of.tile.top);
+            let matrix = Matrix::scale(by[0], by[1]).after(&shift);
+            let mut tile = Tile::new(Area {
+                left: 0,
+                top: 0,
+                right: size[0],
+                bottom: size[1],
+            });
+            let shape = Shape::Rect(of.tile);
+            draw_alone((&shape, of.motif.plain()), &matrix, &self.album, &mut tile);
+            let pixels = Arc::new(Pixels::multiplied(size, tile.take()));
+            *own = Some(Again::Pixels(size, pixels.clone()));
+            pixels
+        })
     }
 
     /// What a clip and those above it leave of an area.
@@ -577,7 +586,8 @@ impl<L: Deref<Target = List>> Picture<L> {
             let Some(number) = at else {
                 break Arc::new(Region { area, mask: None });
             };
-            if let Some(known) = regions().get(&(origin, number)) {
+            let known = regions().get(&(origin, number)).cloned();
+            if let Some(known) = known.as_deref().and_then(OnceLock::get) {
                 break known.clone();
             }
             chain.push(number);
@@ -585,11 +595,14 @@ impl<L: Deref<Target = List>> Picture<L> {
         };
         let shift = Matrix::shift(-origin[0] as f32, -origin[1] as f32);
         for number in chain.into_iter().rev() {
-            let clip = &self.list.clips[number as usize];
-            let mut cut = Region::clone(&region);
-            cut.cut(&clip.shape, &shift.after(&self.list.matrix(clip.transform)));
-            region = Arc::new(cut);
-            regions().insert((origin, number), region.clone());
+            let own = regions().entry((origin, number)).or_default().clone();
+            let made = own.get_or_init(|| {
+                let clip = &self.list.clips[number as usize];
+                let mut cut = Region::clone(&region);
+                cut.cut(&clip.shape, &shift.after(&self.list.matrix(clip.transform)));
+                Arc::new(cut)
+            });
+            region = made.clone();
         }
         region
     }
@@ -673,10 +686,11 @@ impl Behind {
         }
         let mut picture = match below {
             Some(below) => self.made.behind(below, area, self.bounds),
-            None => Tile {
-                area,
-                pixels: vec![[255; 4]; area.width() as usize * area.height() as usize],
-            },
+            None => {
+                let mut white = Tile::new(area);
+                white.pixels.fill([255; 4]);
+                white
+            }
         };
         let [x, y] = origin;
         let matrix = Matrix::shift(-x as f32, -y as f32).after(&self.matrix);

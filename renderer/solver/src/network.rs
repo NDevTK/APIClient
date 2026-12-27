@@ -134,7 +134,7 @@ impl Made {
 
 /// How many milliseconds such a reply takes. A placeholder: any order that the event loop allows is one of a visit, and what of a page tells
 /// two of them apart on forced paths was not looked at.
-const MADE_BEHIND: f64 = 100.0;
+const MADE_BEHIND: f64 = 1.0;
 
 /// What it says: JSON with nothing in it, which most of what a script asks a server for is read as.
 pub(crate) const MADE: &str = "{}";
@@ -150,8 +150,47 @@ pub(crate) struct Open {
     at: f64,
     /// How much of [`Entry::heard`] the path was given.
     heard: u32,
-    /// A script reads what comes, so that a reply can be made up.
-    is_read: bool,
+    behind: Behind,
+}
+
+/// How a path goes on whose request did not leave.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Behind {
+    /// Nothing of the page hears that nothing came.
+    Nothing,
+    /// A script reads what comes, so a reply is made up: see [`Made`].
+    Reply,
+    /// The page waits for a file of its own. A path that somebody forced goes on as if there were none, or nothing in it where that is a style
+    /// sheet, which is what a page is made to bear.
+    File,
+    Sheet,
+}
+
+impl Behind {
+    fn of(purpose: Use, mode: &str) -> Behind {
+        match purpose {
+            Use::Fetch | Use::Exchange | Use::Pauses if mode != "no-cors" => Behind::Reply,
+            Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => {
+                Behind::Sheet
+            }
+            Use::Blocks
+            | Use::Deferred
+            | Use::Async
+            | Use::Ordered
+            | Use::Worker
+            | Use::Imported
+            | Use::Module
+            | Use::JsonModule
+            | Use::TextModule
+            | Use::Image
+            | Use::LazyImage
+            | Use::Backdrop
+            | Use::Font
+            | Use::Track
+            | Use::Media => Behind::File,
+            _ => Behind::Nothing,
+        }
+    }
 }
 
 /// An answer that a path was given, and when.
@@ -168,8 +207,8 @@ pub(crate) struct Given {
 pub(crate) struct Requests {
     /// How many it asked of each equal one, by `Equal::number`.
     counts: Table<u32>,
-    /// The place among the requests of all paths of each that asked for a style sheet, by its number in the page.
-    sheets: Table<u32>,
+    /// The place among the requests of all paths of each that asked for a style sheet or a script, by its number in the page.
+    named: Table<u32>,
     /// Those that asked for something and may have an answer to come, or more of one.
     open: Vec<Open>,
     /// Those of which it knows that they did not leave.
@@ -350,16 +389,21 @@ impl Explorer<'_> {
     /// The page asks for something. Whether the path goes on, which it does not where `asks` is off and nobody asked before.
     pub(crate) fn asked(&mut self, here: &mut Here, asked: Asked, asks: bool) -> bool {
         let mut sent = self.pages.sent(&self.world, asked);
+        // What brings more of the page's own scripts is not yet what they are for.
+        here.way.is_to_ask &= !is_of_a_script(asked.purpose);
         // Paths that ask the same number their requests each in its own way.
-        sent.sheet = sent.sheet.map(|id| {
-            let known = here.way.requests.sheets.get(id).copied();
-            known.expect("a style sheet was asked for ahead of what it names")
+        sent.by = sent.by.map(|id| {
+            let known = here.way.requests.named.get(id).copied();
+            known.expect("a sheet or a script was asked for ahead of what it names")
         });
         if let Some(says) = sent.says {
             self.says(here, asked, says, sent);
             return true;
         }
-        let is_sheet = sent.destination == Destination::Style;
+        let names = matches!(
+            sent.destination,
+            Destination::Style | Destination::Script | Destination::Worker
+        );
         if !leaves(&sent) {
             self.pages
                 .answer(&mut self.world, asked.id, 0, Answer::Failed);
@@ -378,9 +422,8 @@ impl Explorer<'_> {
             }
         }
         let marks = Marks::of(&here.way);
-        let reads = matches!(asked.purpose, Use::Fetch | Use::Exchange | Use::Pauses);
-        let is_read = reads && sent.mode != "no-cors";
-        let at = self.time();
+        let behind = Behind::of(asked.purpose, sent.mode);
+        let at = self.pages.time_of(&self.world, asked.id);
         let since = self.since();
         let entry = self.network.entry(
             &mut here.way,
@@ -393,15 +436,15 @@ impl Explorer<'_> {
             here.brings |= self.record(here, asked, entry);
         }
         if let Some(entry) = entry {
-            if is_sheet {
-                here.way.requests.sheets.set(asked.id, entry);
+            if names {
+                here.way.requests.named.set(asked.id, entry);
             }
             here.way.requests.open.push(Open {
                 id: asked.id,
                 entry,
                 at,
                 heard: 0,
-                is_read,
+                behind,
             });
         }
         entry.is_some()
@@ -546,10 +589,25 @@ impl Explorer<'_> {
         }
     }
 
+    /// An agent of the page computes, and the others may have the answers that come until this moment.
+    pub(crate) fn hears_until(&mut self, here: &mut Here, until: f64) {
+        let had = here.given_next();
+        let next = match here.is_made_again() {
+            true => had,
+            false => had.or_else(|| self.next_answer(here)),
+        };
+        let Some(given) = next.filter(|given| given.at <= until) else {
+            return;
+        };
+        match had.is_none() && self.is_unsent(given.open.entry) {
+            true => self.makes_up(here, given),
+            false => self.give_answer(here, given),
+        }
+    }
+
     /// The first answer that the path has of its requests, no sooner than now, as far as they are known. Those that did not leave are not
     /// open any more.
     pub(crate) fn next_answer(&mut self, here: &mut Here) -> Option<Given> {
-        let now = self.time();
         let of = &mut here.way.requests;
         let entries = &self.network.entries;
         let mut unsent = of.unsent.clone();
@@ -557,6 +615,7 @@ impl Explorer<'_> {
         of.open.retain(|open| {
             let of = &entries[open.entry as usize];
             let mut comes = |took: f64| {
+                let now = self.pages.time_of(&self.world, open.id);
                 let at = (open.at + took).max(now);
                 if next.is_none_or(|next| at < next.at) {
                     let is_none = false;
@@ -573,7 +632,9 @@ impl Explorer<'_> {
                     heard.iter().for_each(|(_, took)| comes(*took));
                 }
                 Some(Came::Answer { took, .. }) => comes(took),
-                Some(Came::Unsent) if open.is_read && self.person.is_none() => comes(MADE_BEHIND),
+                Some(Came::Unsent) if open.behind != Behind::Nothing && self.person.is_none() => {
+                    comes(MADE_BEHIND);
+                }
                 Some(Came::Unsent) => {
                     unsent = unsent.with(*open);
                     return false;
@@ -634,6 +695,7 @@ impl Explorer<'_> {
         let has_made = here.way.made.len();
         let given = match &here.aim {
             Some(aim) if aim.made <= has_made => none,
+            None if here.way.given() == 0 && given.open.behind != Behind::Reply => none,
             None if here.way.given() == 0 => {
                 let other = self.world.fork();
                 let mine = self.world.switch(other);
@@ -665,8 +727,8 @@ impl Explorer<'_> {
         let of = &mut way.requests;
         of.given = of.given.with(given);
         of.count += 1;
-        let passes = given.at - self.time();
-        self.pages.pass(&mut self.world, passes);
+        let (id, at) = (given.open.id, given.at);
+        self.pages.passes_to(&mut self.world, id, at);
         let of = &mut way.requests;
         let entry = &mut self.network.entries[given.open.entry as usize];
         if let Some((comes, _)) = entry.heard.get_mut(given.open.heard as usize) {
@@ -692,12 +754,17 @@ impl Explorer<'_> {
         let entry = &self.network.entries[given.open.entry as usize];
         let answer = match &entry.came {
             Some(Came::Answer { answer, .. }) => answer.clone(),
+            Some(Came::Unsent) if given.open.behind == Behind::File => Answer::Failed,
+            Some(Came::Unsent) if given.open.behind == Behind::Sheet => {
+                let empty = self.made_up(given.open.entry, "text/css", "");
+                Answer::Reply(empty)
+            }
             Some(Came::Unsent) => {
                 let to = format!("{} {}", entry.sent.method, entry.sent.address);
                 let id = given.open.id;
                 way.made = way.made.with(Rc::new(Made { id, to }));
                 way.force();
-                Answer::Reply(self.made_up(given.open.entry))
+                Answer::Reply(self.made_up(given.open.entry, "application/json", MADE))
             }
             None => unreachable!("only what came is given"),
         };
@@ -706,7 +773,7 @@ impl Explorer<'_> {
             .answer(&mut self.world, given.open.id, number, answer);
     }
 
-    fn made_up(&self, entry: u32) -> Reply {
+    fn made_up(&self, entry: u32, kind: &str, body: &str) -> Reply {
         let sent = &self.network.entries[entry as usize].sent;
         let origin = |address: &str| {
             let url = url::Url::parse(address, None);
@@ -717,8 +784,8 @@ impl Explorer<'_> {
             url: sent.address.clone(),
             status: 200,
             kind: if is_own { Filter::Basic } else { Filter::Cors },
-            headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
-            body: MADE.as_bytes().to_vec(),
+            headers: vec![("Content-Type".to_owned(), kind.to_owned())],
+            body: body.as_bytes().to_vec(),
             is_made: true,
             ..Reply::default()
         }

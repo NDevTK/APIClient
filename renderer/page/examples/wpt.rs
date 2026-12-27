@@ -32,6 +32,10 @@ fn kind_of(path: &str) -> &'static str {
         "json" => "application/json",
         "css" => "text/css",
         "html" | "htm" => "text/html",
+        "xml" => "application/xml",
+        "xhtml" | "xht" => "application/xhtml+xml",
+        "svg" => "image/svg+xml",
+        "wasm" => "application/wasm",
         _ => "text/plain",
     }
 }

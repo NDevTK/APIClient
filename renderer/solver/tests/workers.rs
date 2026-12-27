@@ -1,0 +1,141 @@
+//! Workers beside their page, on the visit and on the paths that the solver makes of it.
+
+use renderer_faces::Shared;
+use renderer_solver::{
+    Act, Answer, Ask, Came, Explorer, Input, Keys, Pointer, Reply, Visit, Waits, Window,
+};
+
+const ADDRESS: &str = "https://a.test/p/";
+
+fn visit(is_persons: bool) -> Visit<'static> {
+    Visit {
+        is_plain: is_persons,
+        window: Window {
+            view: [300, 200],
+            ..Window::default()
+        },
+        ..Visit::of(&[("location.href", ADDRESS), ("window.name", "")])
+    }
+}
+
+/// The script `w.js`, and an empty text for all else.
+fn came(ask: &Ask, worker: &str) -> Came {
+    let body = match ask.sent.address.ends_with("/w.js") {
+        true => worker.as_bytes().to_vec(),
+        false => Vec::new(),
+    };
+    let headers = vec![("content-type".to_owned(), "text/javascript".to_owned())];
+    let answer = Answer::Reply(Reply {
+        url: ask.sent.address.clone(),
+        status: 200,
+        headers,
+        body,
+        ..Reply::default()
+    });
+    Came::Answer { answer, took: 5.0 }
+}
+
+const ENDLESS: &str = "onmessage = () => { for (;;); }; postMessage(0);";
+
+/// The page of a worker that never ends its task, which still has its timer and hears a click.
+const BESIDE: &str =
+    "<!doctype html><button style='position: fixed; inset: 0; width: 100px'></button><script>
+const w = new Worker('w.js');
+w.onmessage = () => {
+    w.postMessage(1);
+    setTimeout(() => fetch('timer'), 500);
+};
+document.querySelector('button').onclick = () => fetch('click');
+</script>";
+
+#[test]
+fn a_worker_that_never_ends_stops_nothing_of_its_page_on_a_path() {
+    let store = renderer_page::store();
+    let mut explorer = Explorer::new(&store, BESIDE, &visit(false));
+    explorer.calls_uncalled = false;
+    explorer.measures_with(Box::new(Shared::default()));
+    let mut asked = Vec::new();
+    for _ in 0..4000 {
+        explorer.turn(20_000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, came(&ask, ENDLESS));
+            asked.push(ask.sent.address.trim_start_matches(ADDRESS).to_owned());
+        }
+        if ["timer", "click"]
+            .iter()
+            .all(|it| asked.iter().any(|asked| asked == it))
+        {
+            return;
+        }
+    }
+    panic!("{asked:?}");
+}
+
+/// The clock of the page is the person's own, however fast the worker computes.
+#[test]
+fn a_worker_that_never_ends_stops_nothing_of_the_visit() {
+    let store = renderer_page::store();
+    let mut page = Explorer::new(&store, BESIDE, &visit(true));
+    page.measures_with(Box::new(Shared::default()));
+    let mut asked = Vec::new();
+    for at in (0..1000).map(f64::from) {
+        page.clock(at);
+        page.turn(20_000);
+        for ask in page.asks() {
+            page.came(ask.number, came(&ask, ENDLESS));
+            asked.push((
+                ask.sent.address.trim_start_matches(ADDRESS).to_owned(),
+                ask.at,
+            ));
+        }
+        let act = match at {
+            200.0 => Act::Press(0, 1),
+            220.0 => Act::Release(0, 1),
+            _ => continue,
+        };
+        let (at_button, buttons) = ([50.0; 2], u32::from(at == 200.0));
+        let pointer = Pointer {
+            act,
+            at: at_button,
+            screen: at_button,
+            moved: [0.0; 2],
+            buttons,
+            keys: Keys::default(),
+        };
+        page.does(at, Input::Pointer(pointer));
+    }
+    let names: Vec<_> = asked.iter().map(|(name, _)| &name[..]).collect();
+    assert_eq!(names, ["w.js", "click", "timer"]);
+    let (click, timer) = (asked[1].1, asked[2].1);
+    assert!((220.0..240.0).contains(&click), "{click}");
+    assert!((505.0..530.0).contains(&timer), "{timer}");
+}
+
+/// What the page is told of an unknown keeps where it is from through both messages, so each answer of the worker is a path.
+#[test]
+fn a_message_keeps_the_source_of_what_it_holds() {
+    let store = renderer_page::store();
+    let page = "<!doctype html><script>
+        const w = new Worker('w.js');
+        w.onmessage = e => { print(e.data); w.terminate(); };
+        w.postMessage({ name });
+        </script>";
+    let worker = "onmessage = e => { if (e.data.name === 'a') postMessage('its name'); else postMessage('another'); }";
+    let mut explorer = Explorer::new(&store, page, &visit(false));
+    explorer.calls_uncalled = false;
+    for turn in 0.. {
+        assert!(turn < 10_000, "it does not end");
+        let waits = explorer.turn(5000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, came(&ask, worker));
+        }
+        if matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+            break;
+        }
+    }
+    assert_eq!(explorer.threw, []);
+    let printed = explorer.ended.iter().flat_map(|end| &end.printed);
+    let mut printed: Vec<_> = printed.cloned().collect();
+    printed.sort();
+    assert_eq!(printed, ["another", "its name"]);
+}

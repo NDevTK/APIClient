@@ -189,6 +189,13 @@ classes! {
     WeakRef = 1,
     /// A `Row` of a call as `trace::Call` has it.
     CallSite = 1,
+    /// WebAssembly JavaScript Interface §5: the number of a module in the store, the `wasm::Instance` and the object of its exports, and what
+    /// a memory, a table or a global is.
+    WasmModule = 1,
+    WasmInstance = 2,
+    WasmMemory = 1,
+    WasmTable = 1,
+    WasmGlobal = 1,
     FinalizationRegistry = 2,
     /// ECMAScript §27.1.6.1 Async-from-Sync Iterator Objects: the iterator and its `next`.
     AsyncFromSync = 2,
@@ -410,6 +417,14 @@ impl Object {
         }
         let more = self.cells[self.cells.len() - 1].as_handle::<{ tag::STATE }, More>();
         Some(more.expect("an object with more cells names them"))
+    }
+
+    /// What its cells hold, those of its properties and of its class.
+    pub fn values<'m>(&'m self, mem: &'m Mem) -> impl Iterator<Item = Value> + 'm {
+        let more = self.more().map(|more| mem.get(more).cells);
+        let more = more.into_iter();
+        let more = more.flat_map(move |of| (0..of.len()).filter_map(move |i| of.get(mem, i)));
+        (0..).map_while(|i| self.near(i)).chain(more)
     }
 
     #[cold]

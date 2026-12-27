@@ -44,7 +44,7 @@ pub const MEMBERS: &[Built] = &[
         Ok(text_or_null(call.store(), uri))
     }),
     does("prefix", |call| {
-        let prefix = call.mem.get(call.this_node()).name().prefix(call.store());
+        let prefix = node::written(call.store(), call.mem, call.this_node()).prefix(call.store());
         Ok(text_or_null(call.store(), prefix))
     }),
     does("localName", |call| {
@@ -243,8 +243,12 @@ pub fn change_of(
     handler::changed(interpreter, mem, element, name, value);
 }
 
-/// What an element that a parser or a clone made does for the attributes that it came with.
+/// What an element that a parser or a clone made does for the attributes that it came with, or a processing instruction for its data.
 pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
+    if sheets::is_instruction(mem, r) {
+        sheets::load(interpreter, mem, r, true);
+        return None;
+    }
     if mem.get(r).is_a(Kind::Element) {
         let style = QName::plain(interpreter.store.name("style"));
         if let Some(text) = attributes::get(mem, r, style) {
@@ -294,7 +298,7 @@ pub fn lowered(store: &Store, name: Name) -> Name {
 pub fn asked(call: &Call<'_, '_>, i: usize) -> Name {
     let (store, node) = (call.store(), call.mem.get(call.this_node()));
     let name = call.name_of(i);
-    if node.name().is_in_html(store) && node::is_html_document(call.mem, node.owner()) {
+    if node.name().is_html() && node::is_html_document(call.mem, node.owner()) {
         lowered(store, name)
     } else {
         name

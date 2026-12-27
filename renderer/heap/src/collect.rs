@@ -9,7 +9,7 @@
 use crate::arena::{Arena, CONTENT, RECORDS, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
 use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES};
 use crate::packed;
-use crate::record::{Head, Kind};
+use crate::record::{Head, Kind, Record, Ref, words_as};
 use crate::stack::Stack;
 use crate::table::{BITS, Entry, Table, below, set_entry};
 use crate::value::Value;
@@ -79,6 +79,20 @@ impl Marks {
             self.pages.push([0; PAGE]);
         }
         page
+    }
+
+    /// The numbers of the blocks on its pages, the first first.
+    fn blocks(&self) -> impl Iterator<Item = u64> + use<> {
+        let near = (0..).zip(&self.near).filter(|(_, page)| **page != 0);
+        let mut pages: Vec<u64> = near
+            .map(|(at, _)| at)
+            .chain(self.far.keys().copied())
+            .collect();
+        pages.sort_unstable();
+        let first = self.first;
+        pages
+            .into_iter()
+            .flat_map(move |at| ((first + at) * PAGE as u64..).take(PAGE))
     }
 
     fn of(&self, block: u64) -> u32 {
@@ -302,6 +316,68 @@ impl Sweep<'_> {
     }
 }
 
+/// Shows every record of the type `T` that the world can reach, in the order in which they were made. `roots` are the places of the records
+/// the host holds. How many records of any type it reached.
+pub(crate) fn each<T: Record + ?Sized>(
+    mem: &Mem,
+    stack: &Stack,
+    roots: &[u64],
+    show: &mut dyn FnMut(Ref<T>, &T),
+) -> usize {
+    let arena = &mem.heap.arena;
+    let mut tracer = Tracer {
+        arena,
+        kinds: &mem.heap.kinds,
+        table: &mem.table,
+        from: 0,
+        marks: Marks::new(0),
+        left: Vec::new(),
+        near: Box::new([(u64::MAX, ZERO); NEAR]),
+    };
+    for &place in roots {
+        tracer.reach(place);
+    }
+    let (cells, below) = stack.window();
+    for place in cells.iter().filter_map(|cell| cell.place()) {
+        tracer.reach(place);
+    }
+    let others = stack.others(mem);
+    for (from, to) in std::iter::once((below.start, below.end)).chain(others) {
+        for block in from / PLACES..to.div_ceil(PLACES) {
+            let unit = stack.table.find(arena, block);
+            if unit != ZERO {
+                tracer.cells(unit, (to - block * PLACES).min(PLACES));
+            }
+        }
+    }
+    tracer.finish();
+    let marks = tracer.marks;
+    let mut count = 0;
+    for block in marks.blocks() {
+        let live = marks.of(block);
+        count += live.count_ones() as usize;
+        let unit = mem.table.find(arena, block);
+        if live == 0 || arena.state(unit) & CONTENT != RECORDS {
+            continue;
+        }
+        let whole = packed::unpack(arena, unit);
+        let heads = packed::heads(&whole);
+        let found = heads.filter(|(at, kind, _)| *kind == T::KIND && live >> at & 1 != 0);
+        let found: Vec<_> = found.collect();
+        if found.is_empty() {
+            continue;
+        }
+        let words = whole.map(AtomicU64::new);
+        for (at, _, places) in found {
+            show(
+                Ref::at(block * PLACES + at as u64),
+                words_as(&words[at..at + places]),
+            );
+        }
+    }
+    count
+}
+
 /// Traces from what the world itself holds and reclaims the dead among the records made from `from` on: the young ones,
 /// or with `all` every one that no other world shares. `roots` are the places of the records the host holds. Returns the
 /// blocks left from `from` on.
@@ -325,20 +401,21 @@ pub(crate) fn collect(
     for &place in roots {
         tracer.reach(place);
     }
-    let (cells, below) = if all {
-        let (cells, low) = stack.window();
-        (cells, 0..low)
+    let ((cells, below), others) = if all {
+        (stack.window(), stack.others(mem))
     } else {
-        stack.unread()
+        (stack.unread(), stack.aside.clone())
     };
     for place in cells.iter().filter_map(|cell| cell.place()) {
         tracer.reach(place);
     }
-    for block in below.start / PLACES..below.end.div_ceil(PLACES) {
-        let unit = stack.table.find(tracer.arena, block);
-        // A block of the stack that another world shares was written before the two parted.
-        if unit != ZERO && tracer.arena.alone(unit) {
-            tracer.cells(unit, (below.end - block * PLACES).min(PLACES));
+    for (from, to) in std::iter::once((below.start, below.end)).chain(others) {
+        for block in from / PLACES..to.div_ceil(PLACES) {
+            let unit = stack.table.find(tracer.arena, block);
+            // A block of the stack that another world shares was written before the two parted.
+            if unit != ZERO && tracer.arena.alone(unit) {
+                tracer.cells(unit, (to - block * PLACES).min(PLACES));
+            }
         }
     }
     if all {

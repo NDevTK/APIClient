@@ -2,20 +2,21 @@
 //! draws what the zone wants of them into the memory that both share. So a person who scrolls sees more of the page while its scripts
 //! or the solver run.
 
+use crate::hands::Hands;
 use crate::images::Files;
 use crate::layers::{Layer, Layers, layers};
 use crate::vectors::Vectors;
 use apiclient_messages::picture::{
-    Area, Backdrop, Frame, HOLDS, Number, Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN,
+    Area, Backdrop, Frame, HOLDS, Number, Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted,
 };
 use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
-use raster::Tile;
 use raster::filter::Filter;
 use raster::image::Album;
 use raster::list::{List as Items, Picture};
 use raster::matrix::Matrix;
 use raster::path::Area as Part;
+use raster::{Pixel, Tile};
 use renderer_solver::Picture as Page;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -30,7 +31,7 @@ pub enum Told {
     /// The document looks so at this moment of its own clock, in milliseconds.
     Page(Document, u32, Box<Page>),
     /// The window shows this frame of it, and is to have this part.
-    Shown(Document, u32, Area),
+    Shown(Document, u32, Wanted),
 }
 
 /// The layer of a tile, and its column and its row on the page.
@@ -40,13 +41,13 @@ type At = [u32; 3];
 struct Drawing {
     waiting: VecDeque<(u32, Box<Page>)>,
     /// What is drawn now, and the place of each of its tiles that are, or none where a layer has nothing there.
-    now: Option<Now>,
+    now: Option<Arc<Now>>,
     tiles: BTreeMap<At, Option<u32>>,
     /// The last frame's number, and those from the one that is shown on with the places that each has.
     last: u32,
     frames: VecDeque<(u32, Vec<u32>)>,
     shown: u32,
-    wants: Option<Area>,
+    wants: Option<Wanted>,
     /// Whether no frame has the picture yet.
     is_new: bool,
 }
@@ -62,7 +63,7 @@ struct Now {
     holds: Vec<Area>,
     layers: Layers,
     list: Arc<Items>,
-    picture: Picture<Arc<Items>>,
+    picture: Arc<Picture<Arc<Items>>>,
 }
 
 /// What the images of all pictures are drawn with.
@@ -71,6 +72,9 @@ struct Art {
     vectors: Vectors,
     files: Arc<Files>,
 }
+
+/// Tiles that are drawn together, each with its area in the picture and its place in the memory.
+type Piece = Vec<(At, Part, u32)>;
 
 /// A number of pixels as the raster counts them.
 fn whole(side: u32) -> i32 {
@@ -96,6 +100,7 @@ impl Now {
             bars,
             wheels,
             holds,
+            ..
         } = *page;
         let area = |[left, top, right, bottom]: [u32; 4]| Area {
             left,
@@ -128,6 +133,7 @@ impl Now {
             list = Arc::new(on_page);
             picture = Picture::with_images(list.clone(), all, art.album.clone());
         }
+        let picture = Arc::new(picture);
         Now {
             at,
             size,
@@ -150,9 +156,9 @@ impl Now {
         }
     }
 
-    /// Tiles of its layers, as many together as are drawn at once, each with its area in the picture: some whole
-    /// rows where what is blurred reaches from one to the next, and else each by itself.
-    fn pieces(&self, tiles: &[At]) -> Vec<Vec<(At, Part)>> {
+    /// Tiles of its layers, as many together as are drawn at once: some whole rows where what is blurred reaches from one to the next, as many
+    /// of them as so many threads have one piece each, and else each by itself.
+    fn pieces(&self, tiles: &[At], threads: usize) -> Vec<Piece> {
         let area = |at: &At| {
             let [x, y] = self.corner(&self.layers.all[at[0] as usize]);
             let [left, top] = [at[1], at[2]].map(|at| whole(at * TILE));
@@ -162,11 +168,11 @@ impl Now {
                 right: left + whole(TILE),
                 bottom: top + whole(TILE),
             };
-            (*at, area.shifted(x, y))
+            (*at, area.shifted(x, y), 0)
         };
         /// So many pixels at once, as they take memory.
         const MOST: usize = 1 << 22;
-        let mut pieces: Vec<Vec<(At, Part)>> = Vec::new();
+        let mut pieces: Vec<Piece> = Vec::new();
         for of_layer in tiles.chunk_by(|a, b| a[0] == b[0]) {
             let layer = &self.layers.all[of_layer[0][0] as usize];
             let items = &layer.items;
@@ -177,12 +183,27 @@ impl Now {
             let mut own = of_layer.to_vec();
             own.sort_by_key(|[_, column, row]| (*row, *column));
             let wide = self.size[0].div_ceil(TILE).max(1) as usize;
-            let rows = (MOST / (TILE * TILE) as usize / wide).max(1) as u32;
-            let same = |a: &At, b: &At| a[2] / rows == b[2] / rows;
-            let own = own.chunk_by(same).map(|all| all.iter().map(area).collect());
-            pieces.extend(own);
+            let most = (MOST / (TILE * TILE) as usize / wide).max(1);
+            let rows: Vec<&[At]> = own.chunk_by(|a, b| a[2] == b[2]).collect();
+            let together = rows.len().div_ceil(threads).min(most);
+            let own = rows.chunks(together);
+            pieces.extend(own.map(|rows| rows.iter().copied().flatten().map(area).collect()));
         }
         pieces
+    }
+
+    /// Draws a piece into the places of its tiles.
+    fn draw(&self, piece: &Piece, memory: &Region) {
+        let all = piece.iter().map(|(_, area, _)| *area);
+        let all = all.reduce(Part::with).expect("a piece has a tile");
+        let drawn = self.drawn(piece[0].0[0], all);
+        for (_, area, place) in piece {
+            let write = |pixels: &[Pixel]| memory.write(*place as usize * TILE_BYTES, pixels);
+            match piece.len() {
+                1 if drawn.area == *area => write(&drawn.pixels),
+                _ => write(&drawn.piece(*area).pixels),
+            }
+        }
     }
 
     /// An area of a layer.
@@ -264,24 +285,25 @@ impl Drawing {
     fn draw(
         &mut self,
         places: &mut BTreeSet<u32>,
-        memory: &Region,
+        memory: &Arc<Region>,
+        hands: &Hands,
         art: &mut Art,
     ) -> Option<Frame> {
         if self.now.is_none() || !self.waiting.is_empty() && !self.is_new {
             let mut new = Now::of(self.waiting.pop_front()?, art);
             match self.now.take().filter(|old| new.is_drawn_as(old)) {
                 // With what was made for the tiles that are still to come.
-                Some(old) => new.picture = old.picture,
+                Some(old) => new.picture = old.picture.clone(),
                 None => {
                     art.album.turn();
                     // They are free once the frames that have them are gone.
                     self.tiles.clear();
                 }
             }
-            self.now = Some(new);
+            self.now = Some(Arc::new(new));
             self.is_new = true;
         }
-        let now = self.now.as_ref().expect("just seen");
+        let now = self.now.clone().expect("just seen");
         let [width, height] = now.size;
         let window = Area {
             left: 0,
@@ -289,52 +311,35 @@ impl Drawing {
             right: now.window[0],
             bottom: now.window[1],
         };
-        let of_layer = |(number, layer): (u32, &Layer)| {
-            let wants = self.wants.as_ref().map(|wants| match layer.is_still {
-                true => &window,
-                false => wants,
-            });
-            let all = wants.map_or(Vec::new(), |wants| tiles_of(wants, now.size));
-            let all = all.into_iter();
-            all.map(move |[column, row]| [number, column, row])
-        };
-        let wanted: Vec<At> = (0..).zip(&now.layers.all).flat_map(of_layer).collect();
-        self.tiles.retain(|at, _| wanted.contains(at));
-        let mut missing = wanted;
-        missing.retain(|at| !self.tiles.contains_key(at));
-        let mut is_more = self.is_new;
-        for piece in now.pieces(&missing) {
-            let mut near = Vec::new();
-            let mut is_full = false;
-            for (at, area) in piece {
-                let own = &now.layers.all[at[0] as usize];
-                if !now.picture.is_near(own.items.clone(), area) {
-                    self.tiles.insert(at, None);
-                } else if let Some(place) = places.pop_first() {
-                    near.push((at, area, place));
-                } else {
-                    is_full = true;
-                    break;
-                }
-            }
-            let all = near.iter().map(|(_, area, _)| *area);
-            if let Some(all) = all.reduce(Part::with) {
-                let drawn = now.drawn(near[0].0[0], all);
-                for (at, area, place) in near {
-                    let tile = drawn.piece(area);
-                    memory.write(place as usize * TILE_BYTES, &tile.pixels);
-                    self.tiles.insert(at, Some(place));
-                }
-                is_more = true;
-            }
-            if is_full {
+        let is_new = std::mem::take(&mut self.is_new);
+        let mut missing = [Vec::new(), Vec::new()];
+        let mut kept = BTreeMap::new();
+        for (number, layer) in (0..).zip(&now.layers.all) {
+            let Some(wants) = &self.wants else {
                 break;
+            };
+            let (seen, all) = match layer.is_still {
+                true => (&window, &window),
+                false => (&around(&wants.seen), &wants.all),
+            };
+            for [column, row] in tiles_of(all, now.size) {
+                let at = [number, column, row];
+                let is_seen = has(seen, [column, row]);
+                match self.tiles.remove(&at) {
+                    Some(known) => drop(kept.insert(at, known)),
+                    None => missing[usize::from(!is_seen)].push(at),
+                }
             }
         }
+        self.tiles = kept;
+        // What is not seen is drawn for a frame of its own, or for none where the page has another picture by then.
+        let [seen, others] = missing;
+        let missing = if seen.is_empty() { others } else { seen };
+        let is_drawn = self.draws(&now, &missing, places, memory, hands);
+        let is_more = is_new || is_drawn;
         if !is_more {
             return None;
         }
-        self.is_new = false;
         self.last += 1;
         let places = self.tiles.values().flatten().copied().collect();
         self.frames.push_back((self.last, places));
@@ -372,6 +377,39 @@ impl Drawing {
         })
     }
 
+    /// Draws tiles that are not there. Whether anything came of it.
+    fn draws(
+        &mut self,
+        now: &Arc<Now>,
+        missing: &[At],
+        places: &mut BTreeSet<u32>,
+        memory: &Arc<Region>,
+        hands: &Hands,
+    ) -> bool {
+        let mut pieces = now.pieces(missing, hands.count());
+        for piece in &mut pieces {
+            piece.retain_mut(|(at, area, place)| {
+                let items = now.layers.all[at[0] as usize].items.clone();
+                if !now.picture.is_near(items, *area) {
+                    self.tiles.insert(*at, None);
+                    return false;
+                }
+                // Where there is no room for more, it is asked for again.
+                let Some(own) = places.pop_first() else {
+                    return false;
+                };
+                *place = own;
+                self.tiles.insert(*at, Some(own));
+                true
+            });
+        }
+        pieces.retain(|piece| !piece.is_empty());
+        let count = pieces.len();
+        let (now, memory) = (now.clone(), memory.clone());
+        hands.all(count, move |at| now.draw(&pieces[at], &memory));
+        count > 0
+    }
+
     /// The places that a frame has which is shown or will be, or the picture that is drawn.
     fn held(&self) -> impl Iterator<Item = u32> + '_ {
         let frames = self.frames.iter().flat_map(|(_, places)| places);
@@ -391,8 +429,29 @@ fn tiles_of(wants: &Area, size: [u32; 2]) -> Vec<[u32; 2]> {
     all
 }
 
+/// What is seen, with a row of tiles above and below it: the person may be that far before another picture is there.
+fn around(seen: &Area) -> Area {
+    Area {
+        top: seen.top.saturating_sub(TILE),
+        bottom: seen.bottom.saturating_add(TILE),
+        ..seen.clone()
+    }
+}
+
+/// Whether some of a tile is in a part of the page.
+fn has(area: &Area, [column, row]: [u32; 2]) -> bool {
+    let along = |from: u32, to: u32, at: u32| (from / TILE..to.div_ceil(TILE)).contains(&at);
+    along(area.left, area.right, column) && along(area.top, area.bottom, row)
+}
+
 /// Draws until the process ends.
-pub fn run(from: &Receiver<Told>, memory: &Region, files: Arc<Files>, say: &dyn Fn(&ToHost)) {
+pub fn run(
+    from: &Receiver<Told>,
+    memory: &Arc<Region>,
+    hands: &Hands,
+    files: Arc<Files>,
+    say: &dyn Fn(&ToHost),
+) {
     let of = files.clone();
     let mut art = Art {
         album: Arc::new(Album::new(Box::new(move |image| of.pixels(image)))),
@@ -401,8 +460,16 @@ pub fn run(from: &Receiver<Told>, memory: &Region, files: Arc<Files>, say: &dyn 
     };
     let count = u32::try_from(memory.len() / TILE_BYTES).expect("a few hundred tiles");
     let mut documents: HashMap<Document, Drawing> = HashMap::new();
-    while let Ok(first) = from.recv() {
-        for told in std::iter::once(first).chain(from.try_iter()) {
+    let mut has_more = false;
+    loop {
+        let first = match has_more {
+            true => None,
+            false => match from.recv() {
+                Ok(first) => Some(first),
+                Err(_) => return,
+            },
+        };
+        for told in first.into_iter().chain(from.try_iter()) {
             match told {
                 Told::Page(document, at, page) => {
                     documents.entry(document).or_default().told(page, at);
@@ -414,19 +481,14 @@ pub fn run(from: &Receiver<Told>, memory: &Region, files: Arc<Files>, say: &dyn 
                 }
             }
         }
-        loop {
-            let held: BTreeSet<u32> = documents.values().flat_map(Drawing::held).collect();
-            let mut places: BTreeSet<u32> = (0..count).filter(|at| !held.contains(at)).collect();
-            let mut said = false;
-            for (document, of) in documents.iter_mut().filter(|(_, of)| of.has_turn()) {
-                if let Some(frame) = of.draw(&mut places, memory, &mut art) {
-                    let document = *document;
-                    say(&ToHost::Drawn { document, frame });
-                    said = true;
-                }
-            }
-            if !said {
-                break;
+        let held: BTreeSet<u32> = documents.values().flat_map(Drawing::held).collect();
+        let mut places: BTreeSet<u32> = (0..count).filter(|at| !held.contains(at)).collect();
+        has_more = false;
+        for (document, of) in documents.iter_mut().filter(|(_, of)| of.has_turn()) {
+            if let Some(frame) = of.draw(&mut places, memory, hands, &mut art) {
+                let document = *document;
+                say(&ToHost::Drawn { document, frame });
+                has_more = true;
             }
         }
     }

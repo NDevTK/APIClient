@@ -152,6 +152,8 @@ pub struct Interpreter<'s> {
     /// Whose machine the page finds itself on.
     pub person: Person,
     pub formats: Formats,
+    /// Where the instructions of WebAssembly have the registers of the frames that run: see `wasm::run`. Nothing stands in it between two steps.
+    pub registers: Vec<u64>,
     /// What the clock of a new path shows, in milliseconds since 1970 in UTC.
     pub start: f64,
     /// What the draws of a new path begin with.
@@ -206,6 +208,7 @@ impl<'s> Interpreter<'s> {
             asks_sources: false,
             person: Person::default(),
             formats: Formats::default(),
+            registers: Vec::new(),
             start: 0.0,
             seed: 0,
         }
@@ -213,7 +216,7 @@ impl<'s> Interpreter<'s> {
 
     /// A path that has run nothing, in a new realm.
     pub fn path(&mut self, mem: &mut Mem) -> Ref<Path> {
-        let realm = self.make_realm(mem, false);
+        let realm = self.make_realm(mem, false, 1);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let (path, new) = mem.make::<Path>(0);
         (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
@@ -223,9 +226,25 @@ impl<'s> Interpreter<'s> {
         path
     }
 
+    /// Another agent of the path that runs, whose realm this is, and which has jobs and modules of its own. Its clock shows what the
+    /// path's does.
+    ///
+    /// ECMAScript §9.6 Agents. What is drawn at random in it follows from what the path draws next.
+    pub fn another_agent(&mut self, mem: &mut Mem, realm: Ref<Realm>) -> Ref<Path> {
+        let secret = [(); 4].map(|()| self.draw_secret(mem));
+        let of = mem.get(self.path);
+        let (time, is_plain) = (of.time, of.is_plain);
+        let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
+        let (path, new) = mem.make::<Path>(0);
+        (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
+        (new.time, new.is_plain) = (time, is_plain);
+        (new.draws, new.secret) = (secret[0], secret);
+        path
+    }
+
     /// Gives the path a new realm in the place of the one it has, with none of the jobs, modules and joins of that.
     pub fn renew(&mut self, mem: &mut Mem) {
-        let realm = self.make_realm(mem, false);
+        let realm = self.make_realm(mem, false, 1);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let path = mem.edit(self.path);
         (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);

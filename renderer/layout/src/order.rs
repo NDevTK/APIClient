@@ -745,7 +745,7 @@ pub fn root(laid: Laid<'_>) -> Option<Unit> {
         of,
         fragment: laid.run.fragment(),
         shown,
-        at: laid.run.corner(laid.contents, root),
+        at: moved(laid.base, laid.run.corner(laid.contents, root)),
         clip: None,
         decoration: None,
         space: Space::default(),
@@ -767,7 +767,12 @@ impl Order {
                 found.transforms.push(Transform { parent, map });
                 found.still = Some(0);
             }
-            let origin = |away: &Away| (Point::default(), away.is_fixed);
+            // What is fixed stands in the space of the window, which begins behind a bar at its left.
+            let start = laid.run.port()[0].map(|side| LayoutUnit::ZERO - side);
+            let origin = |away: &Away| match away.is_fixed {
+                true => (start, true),
+                false => (laid.base, false),
+            };
             let around = (None, root.within);
             found.hold(laid, root.shown, &laid.run.away, origin, around);
             // css-position-4 §3: each is a stacking context over all before it, in no clip and no space but that of the window. The box that

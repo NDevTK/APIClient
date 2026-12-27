@@ -18,13 +18,17 @@ use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::headers::{Guard, Headers, is_token};
 use crate::member::{Built, NEW, attribute, does, steps, web};
-use crate::mime::Mime;
 use crate::platform;
 use crate::request::{self, How, Request, Use};
 use crate::target;
 use crate::tasks;
 use crate::window;
+use crate::worker;
+use ::encoding::Encoding;
+use mime_sniff::MimeType;
+use renderer_dom::node;
 use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_html::encoding::Kind;
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -187,7 +191,7 @@ pub const MEMBERS: &[Built] = &[
         |call| Ok(Value::number(call.mem.get(this(call)).timeout)),
         |call| {
             let r = this(call);
-            if call.mem.get(r).has(flag::SYNCHRONOUS) {
+            if is_documents(call.interpreter, call.mem) && call.mem.get(r).has(flag::SYNCHRONOUS) {
                 let why = "Timeouts cannot be set for synchronous requests made from a document.";
                 return Err(exception::throw(call, "InvalidAccessError", why));
             }
@@ -277,7 +281,7 @@ pub const MEMBERS: &[Built] = &[
                     "The response type cannot be set if the object's state is LOADING or DONE.";
                 return Err(exception::throw(call, "InvalidStateError", why));
             }
-            if call.mem.get(r).has(flag::SYNCHRONOUS) {
+            if is_documents(call.interpreter, call.mem) && call.mem.get(r).has(flag::SYNCHRONOUS) {
                 let why = "The response type cannot be changed for synchronous requests made from a document.";
                 return Err(exception::throw(call, "InvalidAccessError", why));
             }
@@ -312,6 +316,11 @@ pub const MEMBERS: &[Built] = &[
         document(s, r)
     }),
 ];
+
+/// Whether a document makes the request, and no worker.
+fn is_documents(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    worker::of_realm(mem, interpreter.realm).is_none()
+}
 
 fn not_opened(call: &mut Call<'_, '_>) -> Stop {
     let why = "The object's state must be OPENED.";
@@ -366,12 +375,13 @@ fn open(s: &mut Step<'_, '_>) -> Next {
         address = Value::name(store.name(url.as_str()).0);
     }
     let is_synchronous = !matches!(s.given(2), Value::HOLE | Value::TRUE);
+    let is_refused = is_synchronous && is_documents(s.interpreter, s.mem);
     let of = s.mem.get(r);
-    if is_synchronous && of.timeout != 0.0 {
+    if is_refused && of.timeout != 0.0 {
         let why = "Synchronous requests from a document must not set a timeout.";
         return exception::next(s, "InvalidAccessError", why);
     }
-    if is_synchronous && of.kind != empty() {
+    if is_refused && of.kind != empty() {
         let why = "Synchronous requests from a document must not set a response type.";
         return exception::next(s, "InvalidAccessError", why);
     }
@@ -559,7 +569,7 @@ fn send(s: &mut Step<'_, '_>) -> Next {
             s.set(REQUEST, request::value(new));
             if is_synchronous {
                 request::ask(s.interpreter, s.mem, new);
-                let given = [Value::name(store.name(PAUSES).0), request::value(new)];
+                let given = pauses(store, new);
                 return s.run(Machine::Host, given, GOT, CAME);
             }
             progress(s, me, "loadstart", [0.0; 2], 0, GOT, HEARD)
@@ -600,6 +610,11 @@ fn send(s: &mut Step<'_, '_>) -> Next {
 
 /// The name under which the host is told of a request that a script stands still for.
 const PAUSES: &str = "XMLHttpRequest";
+
+/// What tells the host so.
+pub fn pauses(store: &Store, r: Ref<Request>) -> [Value; 2] {
+    [Value::name(store.name(PAUSES).0), request::value(r)]
+}
 
 /// The request that a `Rest::Host` of this name and value waits for, if it is of one.
 pub fn paused(store: &Store, call: Name, value: Value) -> Option<Ref<Request>> {
@@ -944,12 +959,12 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §3.6.6 "get a response MIME type" and "get a final MIME type", whose override is given first.
-fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<Mime>; 2] {
+fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<MimeType>; 2] {
     let of = mem.get(r);
     let (given, reply) = (of.mime, of.reply());
-    let read = |mem: &Mem, v: Value| Mime::parse(&text::whole(store, mem, v).to_string());
+    let read = |mem: &Mem, v: Value| MimeType::parse(&text::whole(store, mem, v).to_string());
     let given = (given != Value::HOLE).then(|| {
-        let otherwise = || Mime::parse("application/octet-stream").expect("a type");
+        let otherwise = || MimeType::parse("application/octet-stream").expect("a type");
         read(mem, given).unwrap_or_else(otherwise)
     });
     let headers = reply.map(|reply| body::headers(mem, reply));
@@ -969,7 +984,8 @@ fn reads_text(s: &mut Step<'_, '_>, r: Ref<Exchange>, then: i32) -> Early<Option
         body::was_read(s.mem, reply, text);
         return Err(s.to(then));
     }
-    match body::asks(s, reply, OWN, READ) {
+    let of = s.mem.get(reply).body;
+    match body::asks(s, reply, of, OWN, READ) {
         Some(next) => Err(next),
         None => Ok(body::read_text(s.mem, reply)),
     }
@@ -982,10 +998,10 @@ fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value
         return Ok(empty());
     };
     let mimes = mimes(store, mem, r);
-    let said = |mime: &Option<Mime>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
+    let said = |mime: &Option<MimeType>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
     let label = mimes.iter().find_map(said);
-    let name = label.and_then(|label| encoding::named(&label));
-    let is_utf_8 = matches!(name, None | Some("utf-8"));
+    let given = label.and_then(|label| Encoding::of_label(&label));
+    let is_utf_8 = given.is_none_or(|of| of == Encoding::UTF_8);
     let of = mem.get(r);
     let body = if of.state == DONE {
         body::bytes_of(store, mem, reply)
@@ -996,16 +1012,39 @@ fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value
         let coming = coming::of(mem, body);
         coming.map_or(body, |coming| coming::cut(store, mem, coming, 0, loaded))
     };
-    match name {
-        _ if body == Value::NULL => Ok(empty()),
-        None | Some("utf-8") => Ok(body::decoded(store, mem, body)),
-        Some(name) => {
-            let bytes = body::bytes(store, mem, body);
-            let units =
-                encoding::units(name, &bytes).ok_or("a reply in an encoding that is not built")?;
-            Ok(text::of_units(mem, &units))
-        }
+    if body == Value::NULL {
+        return Ok(empty());
     }
+    let given = given.unwrap_or(Encoding::UTF_8);
+    Ok(body::decoded_as(store, mem, body, given))
+}
+
+/// The text that a document is made of: what no charset says the bytes say themselves, and else they are UTF-8.
+fn document_text(
+    store: &Store,
+    mem: &mut Mem,
+    r: Ref<Exchange>,
+    kind: Kind,
+) -> Result<(Value, Encoding), &'static str> {
+    let named = |mime: &Option<MimeType>| {
+        let label = mime.as_ref()?.parameter("charset")?;
+        Encoding::of_label(label)
+    };
+    let mimes = mimes(store, mem, r);
+    if let Some(of) = mimes.iter().find_map(named) {
+        return Ok((text_response(store, mem, r)?, of));
+    }
+    let reply = mem
+        .get(r)
+        .reply()
+        .expect("a document is asked for behind the reply");
+    Ok(body::text_of(
+        store,
+        mem,
+        reply,
+        kind,
+        Some(Encoding::UTF_8),
+    ))
 }
 
 /// The text of the bytes that came, of which those are read that were not before, up to a character that is not there whole. None for more
@@ -1054,6 +1093,9 @@ fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
     if s.stage() != 0 {
         let made = s.at(OWN);
         s.mem.edit(r).kept = made;
+        if let (Some(document), Some(number)) = (made.as_object(), s.at(D).as_int()) {
+            node::set_encoding(s.mem, document, Encoding::of_number(number as u8));
+        }
     }
     if s.mem.get(r).kept != Value::HOLE {
         return Next::Return(s.mem.get(r).kept);
@@ -1070,10 +1112,11 @@ fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
     }
     match mime {
         Some(mime) if mime.is_html() && !is_plain => {
-            let text = match text_response(store, s.mem, r) {
-                Ok(text) => text,
+            let (text, encoding) = match document_text(store, s.mem, r, Kind::Html) {
+                Ok(found) => found,
                 Err(gap) => return Next::Gap(gap),
             };
+            s.set(D, Value::int(encoding.number().into()));
             let address = body::address(store, s.mem, reply);
             s.run(web(store).parse_document, [text, address], OWN, 1)
         }
@@ -1081,11 +1124,12 @@ fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
         _ if s.mem.get(r).loaded == 0 => Next::Return(Value::NULL),
         // One that says nothing of its type is `text/xml`: §3.6.6 Response MIME type.
         mime => {
-            let text = match text_response(store, s.mem, r) {
-                Ok(text) => text,
+            // Chrome 159 says UTF-8 of such a document whatever its bytes were in.
+            let text = match document_text(store, s.mem, r, Kind::Xml) {
+                Ok((text, _)) => text,
                 Err(gap) => return Next::Gap(gap),
             };
-            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence);
+            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence());
             let kind = Value::name(store.name(&kind).0);
             let address = body::address(store, s.mem, reply);
             let given = [text, address, kind, Value::TRUE];

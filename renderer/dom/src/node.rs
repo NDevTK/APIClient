@@ -8,12 +8,13 @@ use crate::custom::{self, Agent, Custom, Registry};
 use crate::focus::Focus;
 use crate::interface::element_interface;
 use crate::iterators;
-use crate::name::QName;
+use crate::name::{QName, Space};
 use crate::observe::{self, Watch};
 use crate::pointed::Pointed;
 use crate::raised::{Layers, Raised};
 use crate::ranges;
 use crate::shadow::{self, Root, Slot};
+use encoding::Encoding;
 use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -33,7 +34,8 @@ record! {
     /// here, and only this crate declares a word.
     pub struct Extra = 18 {
         gap: u16,
-        gap2: u32,
+        /// DOM §4.9 Interface Element, the namespace prefix that the element's name does not say, or `Name::EMPTY`: see [`written`].
+        prefix: u32,
         attributes: Ref<Attributes>,
         /// HTML §4.12.3 The template element: its template contents.
         contents: Ref<Node>,
@@ -87,6 +89,9 @@ record! {
         /// Whether a slot element was ever made in it or came into it, and whether an element with a shadow root.
         has_slots: u32,
                         has_shadows: u32,
+        /// §4.5 "encoding", by its number, which is 0 for UTF-8.
+        encoding: u32,
+        gap3: u32,
         /// HTML §6.8.2: whether its `designMode` is on.
         is_designed: u32,
         /// HTML §6.6: see `focus`.
@@ -421,6 +426,7 @@ pub fn element(
     attributes: Ref<Attributes>,
     flags: u8,
 ) -> Ref<Node> {
+    let (name, prefix) = name.apart(store);
     let interface = element_interface(store, name);
     let class = match interface {
         Home::HTMLFormElement | Home::HTMLSelectElement => Class::NamedElement,
@@ -433,6 +439,7 @@ pub fn element(
         let attributes = Value::handle::<{ tag::STATE }, _>(attributes);
         new.set_own_cell(cell::ATTRIBUTES, attributes);
     }
+    set_prefix(mem, r, prefix);
     note_names(store, mem, document, attributes);
     if name == QName::html(Name::BASE) {
         note_base(mem, document);
@@ -478,6 +485,16 @@ pub(crate) fn attribute_value(mem: &Mem, r: Ref<Node>) -> Value {
 
 pub fn set_attribute_value(mem: &mut Mem, r: Ref<Node>, value: Value) {
     mem.edit(r).set_own_cell(cell::VALUE, value);
+}
+
+/// Blink's SVGSVGElement::IsOutermostSVGSVGElement, of an svg element: whether no other is around it as SVG.
+pub fn is_outer_svg(mem: &Mem, r: Ref<Node>) -> bool {
+    let parent = mem.get(r).parent();
+    if parent.is_none() || !mem.get(parent).is_a(Kind::Element) {
+        return true;
+    }
+    let name = mem.get(parent).name();
+    name.space() != Space::Svg || name == QName::svg(Name::FOREIGN_OBJECT)
 }
 
 /// The nodes that stand for attributes of an element.
@@ -623,6 +640,17 @@ pub(crate) fn ranges_mut(mem: &mut Mem, document: Ref<Node>) -> Ref<Map> {
 pub fn address(mem: &Mem, document: Ref<Node>) -> Value {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.get(of).address
+}
+
+/// §4.5 "encoding" of a document: that of its bytes.
+pub fn encoding(mem: &Mem, document: Ref<Node>) -> Encoding {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    Encoding::of_number(mem.get(of).encoding as u8)
+}
+
+pub fn set_encoding(mem: &mut Mem, document: Ref<Node>, encoding: Encoding) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).encoding = encoding.number().into();
 }
 
 pub fn set_address(mem: &mut Mem, document: Ref<Node>, address: Value) {
@@ -849,6 +877,7 @@ pub fn document_like(mem: &mut Mem, r: Ref<Node>) -> Ref<Node> {
     let (interface, realm) = (document_interface(mem, r), mem.get(of).realm);
     let new = document(mem, interface, realm);
     set_address(mem, new, address(mem, r));
+    set_encoding(mem, new, encoding(mem, r));
     for flag in [flag::QUIRKS, flag::LIMITED_QUIRKS] {
         let is_set = mem.get(r).has(flag);
         mem.edit(new).set_flag(flag, is_set);
@@ -901,9 +930,23 @@ pub fn attributes(mem: &Mem, r: Ref<Node>) -> Ref<Attributes> {
     }
 }
 
-/// Gives an element that nothing knows yet another prefix.
-pub fn set_name(mem: &mut Mem, r: Ref<Node>, name: QName) {
-    mem.edit(r).set_own_cell(cell::NAME, name.value());
+/// DOM §4.9 Interface Element: the name of an element with its prefix, which `Node::name` leaves out for one of HTML, SVG or MathML.
+pub fn written(store: &Store, mem: &Mem, r: Ref<Node>) -> QName {
+    let name = mem.get(r).name();
+    match extra(mem, r).map(|extra| Name(extra.prefix)) {
+        None | Some(Name::EMPTY) => name,
+        Some(prefix) => {
+            let (uri, local) = (name.uri(store), store.text(name.local()));
+            QName::written(store, uri.as_ref(), Some(store.text(prefix)), local)
+        }
+    }
+}
+
+/// Gives an element that nothing knows yet the prefix.
+pub fn set_prefix(mem: &mut Mem, r: Ref<Node>, prefix: Name) {
+    if prefix != Name::EMPTY || extra(mem, r).is_some_and(|extra| extra.prefix != 0) {
+        extra_mut(mem, r).prefix = prefix.0;
+    }
 }
 
 pub fn set_attributes(mem: &mut Mem, r: Ref<Node>, attributes: Ref<Attributes>) {

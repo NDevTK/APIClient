@@ -14,6 +14,7 @@ mod filter;
 mod glyphs;
 mod gradient;
 mod image;
+mod line;
 mod marks;
 mod paint;
 mod server;
@@ -22,4 +23,5 @@ mod style;
 pub mod svg;
 mod table;
 
+pub use bars::Seen;
 pub use paint::{Canvases, Caret, Hole, Page, Painted, Painter};

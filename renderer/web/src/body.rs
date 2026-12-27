@@ -23,10 +23,12 @@ use crate::search_params;
 use crate::streams::body as stream;
 use crate::tasks;
 use crate::window;
+use ::encoding::{Decoder, Encoding};
+use mime_sniff::MimeType;
 use renderer_base::Text;
 use renderer_content::code::Compare;
 use renderer_heap::{List, Mem, Record, Ref, Value, record};
-use renderer_html::Decoder;
+use renderer_html::encoding::{self as sniffed, Kind};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -84,6 +86,15 @@ pub fn encoded(store: &Store, mem: &mut Mem, v: Value) -> Value {
     text::of_latin1(mem, whole.to_string().as_bytes())
 }
 
+/// The same in the encoding of a form: HTML §4.10.22.7 Multipart form data has a character that it lacks as a reference.
+pub fn encoded_in(store: &Store, mem: &mut Mem, v: Value, encoding: Encoding) -> Value {
+    let whole = text::whole(store, mem, v);
+    if encoding == Encoding::UTF_8 || whole.units().all(|unit| unit < 0x80) {
+        return encoded(store, mem, v);
+    }
+    text::of_latin1(mem, &::encoding::encoded(encoding, &whole.to_string()))
+}
+
 pub fn bytes(store: &Store, mem: &Mem, body: Value) -> Vec<u8> {
     let units = text::whole(store, mem, body);
     let byte = |unit| u8::try_from(unit).expect("a unit of a body is a byte");
@@ -94,22 +105,30 @@ pub fn bytes(store: &Store, mem: &Mem, body: Value) -> Vec<u8> {
 pub fn decoded(store: &Store, mem: &mut Mem, body: Value) -> Value {
     let bytes = bytes(store, mem, body);
     let of = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    spells(store, mem, body, of)
+    spells(store, mem, body, of, Encoding::UTF_8)
+}
+
+/// Encoding §6 "decode" of a body, with this encoding where no mark names another.
+pub fn decoded_as(store: &Store, mem: &mut Mem, body: Value, fallback: Encoding) -> Value {
+    let bytes = bytes(store, mem, body);
+    let (of, mark) = Encoding::of_mark(&bytes).unwrap_or((fallback, 0));
+    spells(store, mem, body, &bytes[mark..], of)
 }
 
 /// "UTF-8 decode without BOM".
 pub fn spelled(store: &Store, mem: &mut Mem, body: Value) -> Value {
     let bytes = bytes(store, mem, body);
-    spells(store, mem, body, &bytes)
+    spells(store, mem, body, &bytes, Encoding::UTF_8)
 }
 
 /// The text that these bytes of a body spell, which is the body itself where all of it is of ASCII.
-fn spells(store: &Store, mem: &mut Mem, body: Value, bytes: &[u8]) -> Value {
-    if bytes.is_ascii() && bytes.len() as u32 == text::len(store, mem, body) {
+fn spells(store: &Store, mem: &mut Mem, body: Value, bytes: &[u8], of: Encoding) -> Value {
+    let is_whole = bytes.len() as u32 == text::len(store, mem, body);
+    if is_whole && bytes.is_ascii() && encoding::keeps_ascii(of) {
         return body;
     }
-    let units = Decoder::default().decode(bytes, true);
-    let units: Vec<u16> = units.iter().flat_map(|text| text.units()).collect();
+    let mut units = Vec::with_capacity(bytes.len());
+    Decoder::new(of).decode(bytes, true, &mut units);
     match body.as_name() {
         Some(_) => Value::name(store.intern(Text::from_units(&units)).0),
         None => text::of_units(mem, &units),
@@ -178,10 +197,17 @@ pub fn status_of(s: &mut Step<'_, '_>, r: Ref<Response>, read: i32) -> Result<Va
     Err(s.run(Machine::ReadSource, [source, status], OWN, read))
 }
 
-/// Has a machine read the text of a reply into the cell where it is a source that no script has read yet: `was_read` takes it from there.
-pub fn asks(s: &mut Step<'_, '_>, r: Ref<Response>, into: usize, then: i32) -> Option<Next> {
+/// Has a machine read the text that this body of a reply spells into the cell where it is a source that no script has read yet: `was_read`
+/// takes it from there.
+pub fn asks(
+    s: &mut Step<'_, '_>,
+    r: Ref<Response>,
+    body: Value,
+    into: usize,
+    then: i32,
+) -> Option<Next> {
     let of = s.mem.get(r);
-    let (source, body) = (of.source, of.body);
+    let source = of.source;
     if !s.interpreter.asks_sources || source == Value::HOLE || of.text != Value::HOLE {
         return None;
     }
@@ -323,9 +349,27 @@ pub fn refuses_frames(store: &Store, mem: &mut Mem, r: Ref<Response>) -> bool {
     options.split(',').any(|of| of.trim() == "deny")
 }
 
-/// The text of a document that came. Read as UTF-8, as `script_of` says.
-pub fn whole_text(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Value {
-    decoded(store, mem, mem.get(r).body)
+/// The charset of its Content-Type.
+fn charset(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Option<Encoding> {
+    let kind = MimeType::parse(&kind(store, mem, r)?)?;
+    Encoding::of_label(kind.parameter("charset")?)
+}
+
+/// The text of what came, and the encoding that it is in: see `renderer_html::encoding`. `around`: that of who asked, where it counts.
+pub fn text_of(
+    store: &Store,
+    mem: &mut Mem,
+    r: Ref<Response>,
+    kind: Kind,
+    around: Option<Encoding>,
+) -> (Value, Encoding) {
+    let (body, header) = (bytes_of(store, mem, r), charset(store, mem, r));
+    if body == Value::NULL {
+        return (Value::name(Name::EMPTY.0), Encoding::UTF_8);
+    }
+    let bytes = bytes(store, mem, body);
+    let (of, mark) = sniffed::of(&bytes, kind, header, around);
+    (spells(store, mem, body, &bytes[mark..], of), of)
 }
 
 /// Where the document that came for a request to the address is: at that, whose text says what of it is unknown, or where a redirect
@@ -341,16 +385,10 @@ pub fn shown_address(store: &Store, mem: &mut Mem, r: Ref<Response>, asked: Valu
     text::of_str(mem, &format!("{url}{fragment}"))
 }
 
-/// HTML §8.1.4.2 "fetch a classic script": the text of what came, or null where it is no script.
-///
-/// Residual: a script is read as UTF-8. The encoding is that of its Content-Type, of its element's `charset` or of the document,
-/// once decoders for others are built; until then its texts beyond ASCII are others than in Chrome.
-pub fn script_of(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) -> Value {
-    // Chrome 159 runs what has a status that is none of an error, where the standard asks for an ok one.
-    if mem.get(r).status >= 400 {
-        return Value::NULL;
-    }
-    decoded(interpreter.store, mem, mem.get(r).body)
+/// Whether a script or a sheet may be what came: Chrome 159 takes any status that is none of an error, where HTML §8.1.4.2 "fetch a
+/// classic script" asks for an ok one.
+pub fn is_taken(mem: &Mem, r: Ref<Response>) -> bool {
+    mem.get(r).status < 400
 }
 
 /// §2.2.3 "ok status".
@@ -366,9 +404,19 @@ pub fn filtered(mem: &mut Mem, r: Ref<Response>) {
     let headers = Headers::new(mem, Guard::Immutable, List::default());
     let empty = Value::name(Name::EMPTY.0);
     let of = mem.edit(r);
-    (of.status, of.status_text, of.url) = (0, empty, empty);
+    (of.status, of.status_text) = (0, empty);
+    // An "opaque-redirect filtered response" has its URL list.
+    if of.kind == Filter::Opaque as u16 {
+        of.url = empty;
+    }
     of.status_read = Value::int(0);
     (of.headers, of.body, of.redirected) = (headers, Value::NULL, 0);
+}
+
+/// The response that a value is, if it is one.
+pub fn response_of(interpreter: &Interpreter<'_>, mem: &Mem, v: Value) -> Option<Ref<Response>> {
+    let r = v.as_object()?;
+    platform::implements(interpreter.store, mem, r, Home::Response).then(|| response(mem, r))
 }
 
 /// The response that an object stands for.
@@ -418,7 +466,8 @@ pub fn extracted(
     }
     if platform::implements(store, mem, r, Home::FormData) {
         const FULL: Stop = Stop::Gap("a form of more units than a text has");
-        let (bytes, mark) = form_data::multipart(interpreter, mem, r).map_err(|_| FULL)?;
+        let (bytes, mark) =
+            form_data::multipart(interpreter, mem, r, Encoding::UTF_8).map_err(|_| FULL)?;
         return Ok((bytes, Some(format!("multipart/form-data; boundary={mark}"))));
     }
     match search_params::known(store, mem, r) {
@@ -497,7 +546,7 @@ impl Whose {
         }
     }
 
-    fn body(self, mem: &Mem) -> Value {
+    pub fn body(self, mem: &Mem) -> Value {
         match self {
             Whose::Request(r) => mem.get(r).body,
             Whose::Response(r) => mem.get(r).body,
@@ -516,13 +565,12 @@ impl Whose {
 
     fn is_used(self, mem: &Mem) -> bool {
         let used = match self {
-            Whose::Request(r) => mem.get(r).is_used,
-            Whose::Response(r) => mem.get(r).is_used,
+            Whose::Request(r) => mem.get(r).is_used != 0,
+            Whose::Response(r) => mem.get(r).is_used != 0,
         };
-        used != 0
-            || self
-                .stream(mem)
-                .is_some_and(|of| stream::is_disturbed(mem, of))
+        used || self
+            .stream(mem)
+            .is_some_and(|of| stream::is_disturbed(mem, of))
     }
 
     /// Whether nobody else can have its body: it is used, or a stream that is locked.
@@ -570,6 +618,8 @@ pub const BUFFER: i32 = 2;
 pub const BYTES: i32 = 3;
 const BLOB: i32 = 4;
 const FORM: i32 = 5;
+/// A module of WebAssembly: in the place of the type stands what `wasm::compiles` is given behind the bytes.
+const MODULE: i32 = 6;
 
 fn rejected(s: &mut Step<'_, '_>, reason: Value) -> Value {
     let promise = s.interpreter.new_promise(s.mem);
@@ -577,9 +627,21 @@ fn rejected(s: &mut Step<'_, '_>, reason: Value) -> Value {
     promise
 }
 
-/// §5.3 "consume body": a promise, and the task that settles it once all of the body is there.
+/// §5.3 "consume body" of the body that `this` has.
 fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
     let whose = Whose::of(s.interpreter, s.mem, s.this_node());
+    let kind = whose.kind(s.interpreter.store, s.mem);
+    let promise = s.interpreter.new_promise(s.mem);
+    consume_of(s, whose, how, kind, promise)
+}
+
+/// Has `wasm::compiles` settle the promise with the module that the body of a response is, once all of that is there.
+pub fn compiles(s: &mut Step<'_, '_>, r: Ref<Response>, promise: Value, with: Value) -> Next {
+    consume_of(s, Whose::Response(r), MODULE, with, promise)
+}
+
+/// A promise, and the task that settles it once all of the body is there.
+fn consume_of(s: &mut Step<'_, '_>, whose: Whose, how: i32, kind: Value, promise: Value) -> Next {
     let mut body = whose.body(s.mem);
     // The text of a reply is a source, which the task reads.
     let mut text = match whose {
@@ -600,10 +662,7 @@ fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
             text = None;
             match stream::take(s, stream) {
                 Some(bytes) => body = bytes,
-                None => {
-                    let kind = whose.kind(s.interpreter.store, s.mem);
-                    return stream::reads(s, stream, how, kind);
-                }
+                None => return stream::reads(s, stream, how, kind, promise),
             }
         }
         if let Some(reason) = whose.reason(s.mem) {
@@ -611,10 +670,10 @@ fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
         }
         whose.uses(s.mem);
     }
-    let kind = whose.kind(s.interpreter.store, s.mem);
-    let promise = s.interpreter.new_promise(s.mem);
     let consumed = web(s.interpreter.store).consumed;
-    let given = [promise, text.unwrap_or(body), Value::int(how), kind];
+    // The response has a stream in place of it by then if a script asks for one.
+    let (given, kind) = text.map_or((body, kind), |response| (response, body));
+    let given = [promise, given, Value::int(how), kind];
     coming::then(s.interpreter, s.mem, body, consumed, given);
     Next::Return(promise)
 }
@@ -674,7 +733,7 @@ pub fn settles(
 }
 
 /// The task behind `reads`: the promise; the bytes or null, a body that came, or the reply whose text is asked for; what they are read as; and
-/// their type.
+/// their type, or the body of that reply.
 pub fn consumed(s: &mut Step<'_, '_>) -> Next {
     const READ: i32 = 1;
     const THREW: i32 = 2;
@@ -688,10 +747,10 @@ pub fn consumed(s: &mut Step<'_, '_>) -> Next {
         let (given, store) = (s.at(B), s.interpreter.store);
         let mut body = given;
         if let Some(r) = of_value(s.mem, given) {
-            if let Some(next) = asks(s, r, OWN, SOURCE) {
+            body = s.at(D);
+            if let Some(next) = asks(s, r, body, OWN, SOURCE) {
                 return next;
             }
-            body = s.mem.get(r).body;
             if let Some(text) = read_text(s.mem, r) {
                 let how = s.at(C).as_int().expect("how a body is read");
                 (s.frame[B], s.frame[C]) = (text, Value::int(how | IS_READ));
@@ -718,6 +777,10 @@ pub fn consumed(s: &mut Step<'_, '_>) -> Next {
         }
     }
     let (promise, what) = match s.stage() {
+        0 if s.at(C) == Value::int(MODULE) => {
+            let machine = web(s.interpreter.store).compiles_wasm;
+            return s.run_last(machine, [s.at(A), s.at(B), s.at(D)]);
+        }
         0 if s.at(C) == Value::int(BLOB) => {
             let bytes = match s.at(B) {
                 Value::NULL => Value::name(Name::EMPTY.0),
@@ -906,7 +969,7 @@ pub const RESPONSE: &[Built] = &[
     does("redirect", |call| {
         let address = call.text_of(0).expect("a USVString");
         let (document, given) = (window::document(call.interpreter, call.mem), call.given(0));
-        let found = address::resolve(call.interpreter, call.mem, document, given);
+        let found = address::resolve_in_utf_8(call.interpreter, call.mem, document, given);
         let Resolved::Is(place) = found else {
             return Err(type_error(
                 call,

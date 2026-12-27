@@ -9,10 +9,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+encoding.workspace = true
 fonts.workspace = true
 cookies.workspace = true
 audio.workspace = true
 math.workspace = true
+mime_sniff.workspace = true
 raster.workspace = true
 renderer-base.workspace = true
 renderer-canvas.workspace = true

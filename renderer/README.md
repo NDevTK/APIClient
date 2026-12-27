@@ -43,7 +43,8 @@ drawing uses them. Their own checks beside Chrome:
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace, and `Derived`, a map of what was derived of a world's records | nothing |
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
-| `js` | objects, shapes, unknowns, the interpreter, ECMAScript's built-in objects | `base`, `compile`, `content`, `heap`, `math`, `regexp`, `unicode` |
+| `js` | objects, shapes, unknowns, the interpreter, ECMAScript's built-in objects | `base`, `compile`, `content`, `heap`, `math`, `regexp`, `unicode`, `wasm` |
+| `wasm` | a module of WebAssembly from its bytes: the validator, and the instructions over registers that `js` runs | `base` |
 | `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
 | `solver` | which worlds run next, the texts that lead them where a page's questions ask, and attacks that a page itself runs | `base`, `content`, `heap`, `html`, `js`, `page`, `regexp`, `string_domain` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |

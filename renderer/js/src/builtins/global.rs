@@ -22,7 +22,7 @@ pub const NATIVES: &[Native] = &[
     }),
     // The global object of a new realm of this agent.
     now(Global, "createRealm", 0, |call| {
-        let realm = call.interpreter.another_realm(call.mem);
+        let realm = call.interpreter.another_realm(call.mem, 1);
         Ok(Value::object(call.mem.get(realm).global))
     }),
     now(Global, "absent", 0, crate::realm::absent).role(Role::Abstract(None)),

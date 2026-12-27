@@ -172,6 +172,7 @@ pub struct Web {
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
+    pub svg_loads: Machine,
     pub content_loaded: Machine,
     pub shows: Machine,
     pub execute: Machine,
@@ -271,12 +272,20 @@ pub struct Web {
     /// Those of `fetch` and `body`.
     pub fetched: Machine,
     pub consumed: Machine,
+    pub compiles_wasm: Machine,
+    pub streams_wasm: Machine,
     promised: Machine,
     /// Those of `clone` and `channel`.
     pub clone: Machine,
     pub deliver: Machine,
+    pub send: Machine,
+    pub worker_runs: Machine,
+    pub worker_says: Machine,
+    pub worker_failed: Machine,
     pub message: Machine,
     pub clicked: Machine,
+    /// `uncalled::call`.
+    pub calls: Machine,
     pub points: Machine,
     pub types: Machine,
     /// `observer::notify` and `timeline::notify`.
@@ -315,7 +324,10 @@ pub struct Web {
     pub events: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
+    pub zooms: Machine,
     pub parse_xml: Machine,
+    pub parse_xml_fragment: Machine,
+    pub serialize_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
     /// `history::traverse` and `history::tells`, and those of `navigation`.
@@ -866,7 +878,7 @@ pub fn tables() -> Tables {
     let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
     let dispatch = machine(&mut tables, "dispatch", 10, crate::target::dispatch);
-    let report = machine(&mut tables, "report", 2, crate::target::report);
+    let report = machine(&mut tables, "report", 3, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
     let compile = machine(&mut tables, "compile", 2, handler::compile);
@@ -900,6 +912,12 @@ pub fn tables() -> Tables {
     );
     let fire = machine(&mut tables, "fire", 0, tasks::fire);
     let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
+    let svg_loads = machine(
+        &mut tables,
+        "svg_loads",
+        crate::svg_load::CELLS,
+        crate::svg_load::loads,
+    );
     let content_loaded = machine(&mut tables, "content_loaded", 1, tasks::content_loaded);
     let shows = machine(&mut tables, "shows", 0, tasks::shows);
     let execute = machine(&mut tables, "execute", 2, script::execute);
@@ -907,10 +925,17 @@ pub fn tables() -> Tables {
     let idle = machine(&mut tables, "idle", 1, tasks::idle);
     let fetched = machine(&mut tables, "fetched", 0, crate::fetch::fetched);
     let consumed = machine(&mut tables, "consumed", 1, crate::body::consumed);
+    let compiles_wasm = machine(&mut tables, "compiles_wasm", 1, crate::wasm::compiles);
+    let streams_wasm = machine(&mut tables, "streams_wasm", 0, crate::wasm::streamed);
     let promised = machine(&mut tables, "promised", 1, promised);
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
+    let send = machine(&mut tables, "send", 3, crate::channel::send);
+    let worker_runs = machine(&mut tables, "worker runs", 1, crate::worker::runs);
+    let worker_says = machine(&mut tables, "worker says", 0, crate::worker::says);
+    let worker_failed = machine(&mut tables, "worker failed", 1, crate::worker::failed);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
+    let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let points = machine(&mut tables, "points", 4, crate::pointer::points);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
@@ -929,7 +954,15 @@ pub fn tables() -> Tables {
         2,
         crate::markup::parse_document,
     );
+    let zooms = machine(&mut tables, "zooms", 2, crate::picture_document::click);
     let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
+    let parse_xml_fragment = machine(&mut tables, "parse_xml", 1, crate::xml_markup::parse);
+    let serialize_xml = machine(
+        &mut tables,
+        "serialize_xml",
+        crate::xml_markup::CELLS,
+        crate::xml_markup::serialize,
+    );
     let serialize = machine(&mut tables, "serialize", 6, |s| {
         crate::markup::serialize(s, crate::markup::Of::Inside)
     });
@@ -937,7 +970,7 @@ pub fn tables() -> Tables {
     let collect = machine(&mut tables, "collect", 2, crate::form_data::collect);
     let reads_file = machine(&mut tables, "reads_file", 1, crate::file_reader::reads);
     let answers = machine(&mut tables, "answers", 0, crate::request::answers);
-    let submit = machine(&mut tables, "submit", 3, crate::submission::submit);
+    let submit = machine(&mut tables, "submit", 4, crate::submission::submit);
     let depart = machine(&mut tables, "depart", 2, crate::history::depart);
     let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
@@ -1111,6 +1144,7 @@ pub fn tables() -> Tables {
     }
     crate::ambient::console(&mut tables);
     crate::remote::functions(&mut tables);
+    crate::wasm::members(&mut tables);
     crate::css::namespace(&mut tables);
     let pairs = |home: &Home| {
         let iterable = home.interface().special.iterable;
@@ -1122,7 +1156,9 @@ pub fn tables() -> Tables {
         .map(|home| (home, iterable::members(&mut tables, home)));
     let iterators = iterators.collect();
     let stream_iterator = crate::streams::iterator(&mut tables);
-    tables.global = (Class::Platform, prototype_home(Home::Window));
+    let globals = Home::all().filter(|home| home.interface().is_global);
+    let globals = globals.map(|home| (home.interface().exposed, prototype_home(home)));
+    tables.global = (Class::Platform, globals.collect());
     let resolve = Native::of(
         0,
         "resolve",
@@ -1181,6 +1217,7 @@ pub fn tables() -> Tables {
         tells,
         fire,
         becomes,
+        svg_loads,
         content_loaded,
         shows,
         execute,
@@ -1254,11 +1291,18 @@ pub fn tables() -> Tables {
         idle,
         fetched,
         consumed,
+        compiles_wasm,
+        streams_wasm,
         promised,
         clone,
         deliver,
+        send,
+        worker_runs,
+        worker_says,
+        worker_failed,
         message,
         clicked,
+        calls,
         points,
         types,
         notify,
@@ -1287,7 +1331,10 @@ pub fn tables() -> Tables {
         events,
         extract,
         parse_document,
+        zooms,
         parse_xml,
+        parse_xml_fragment,
+        serialize_xml,
         serialize,
         rejects,
         traverse,
@@ -1344,10 +1391,7 @@ pub fn hide_secure(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         .iter()
         .filter(|of| of.flags & flag::SECURE != 0);
     for of in hidden {
-        let home = match of.home {
-            Home::Window => Intrinsic::Global as builtins::Home,
-            home => prototype_home(home),
-        };
+        let home = object_home(of.home);
         let r = Realm::home(mem, interpreter.realm, home);
         interpreter.delete(mem, r, Key::Name(store.name(of.name)));
     }
@@ -1364,8 +1408,23 @@ pub fn hide_secure(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 
 /// The algorithms of an interface that a page finds: one of `BUILT`, an event's or an HTML element's.
 pub fn built(home: Home) -> Option<Vec<Built>> {
-    if let Some(of) = BUILT.iter().find(|of| of.0 == home) {
-        return Some(of.1.concat());
+    let of = |home| BUILT.iter().find(|of| of.0 == home).map(|of| of.1.concat());
+    if let Some(mut own) = of(home) {
+        // What a worker's global object, its navigator and its location have of the mixins that a window's have too.
+        let window = match home {
+            Home::WorkerGlobalScope | Home::DedicatedWorkerGlobalScope => Home::Window,
+            Home::WorkerNavigator => Home::Navigator,
+            Home::WorkerLocation => Home::Location,
+            _ => return Some(own),
+        };
+        let mut shared = of(window).expect("a page has them");
+        shared.retain(|built| {
+            let has = |member: &Member| member.name == built.name;
+            home.interface().members.iter().any(has)
+                && !own.iter().any(|own| own.name == built.name)
+        });
+        own.append(&mut shared);
+        return Some(own);
     }
     if event::is_whole(home) {
         let mut above = home.interface().parent;
@@ -1384,6 +1443,11 @@ pub fn built(home: Home) -> Option<Vec<Built>> {
 fn native(bound: &mut Vec<Bound>, home: builtins::Home, of: Bound) -> Native {
     let length = of.takes.iter().map(|takes| needs(takes)).min().unwrap_or(0) as u8;
     let mut native = Native::of(home, of.name, length, Run::Now(enter));
+    // Web IDL §3.3.7 [Exposed].
+    let interface = of.home.interface();
+    let mut members = interface.members.iter();
+    let member = members.find(|member| of.side != Side::New && member.name == of.name);
+    native.kinds = member.map_or(interface.exposed, |member| member.exposed(interface));
     native.data = u16::try_from(bound.len()).expect("fewer than 2^16 functions");
     bound.push(of);
     native
@@ -1454,6 +1518,14 @@ fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
     }
 }
 
+/// Web IDL §3.7.6 Attributes: the members of a global interface are the object's own, and of another those of its prototype.
+fn object_home(home: Home) -> builtins::Home {
+    match home.interface().is_global {
+        true => Intrinsic::Global as builtins::Home,
+        false => prototype_home(home),
+    }
+}
+
 /// Puts the members of an interface where a page finds them. Returns the object with those that go to each object of the interface,
 /// and their names.
 fn members(
@@ -1477,10 +1549,7 @@ fn members(
         );
     }
     // Web IDL §3.7.6 Attributes: those of a global interface are the object's own.
-    let object = match home {
-        Home::Window => Intrinsic::Global as builtins::Home,
-        _ => prototype_home(home),
-    };
+    let object = object_home(home);
     let mut unforgeable: Option<(builtins::Home, Vec<&'static str>)> = None;
     for member in interface.members {
         // A name in two words is that of a static one beside another.
@@ -1490,7 +1559,7 @@ fn members(
         let built = built.or_else(|| of.iter().find(|built| built.name == member.name));
         let object = if member.flags & flag::STATIC != 0 {
             constructor_home(home)
-        } else if member.flags & flag::UNFORGEABLE != 0 && home != Home::Window && built.is_some() {
+        } else if member.flags & flag::UNFORGEABLE != 0 && !interface.is_global && built.is_some() {
             let (object, names) = unforgeable.get_or_insert_with(|| {
                 tables.homes.push(Made {
                     class: Class::Ordinary,

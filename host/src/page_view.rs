@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use apiclient_messages::picture::{Area, Frame, LAYERS, TILE, TILE_BYTES, TILES, Tile};
+use apiclient_messages::picture::{Area, Frame, LAYERS, TILE, TILE_BYTES, TILES, Tile, Wanted};
 use apiclient_sandbox::region::Region;
 
 use crate::backdrop;
@@ -34,19 +34,13 @@ pub struct Picture {
 pub struct Sees {
     pub page: PageId,
     pub frame: u32,
-    /// The columns and rows of tiles that are to be drawn: what is seen and what lies above and below it.
-    tiles: [u32; 4],
+    /// The columns and rows of tiles that are seen, and those that are to be drawn.
+    tiles: [[u32; 4]; 2],
 }
 
 impl Sees {
-    pub fn area(&self) -> Area {
-        let [left, top, right, bottom] = self.tiles.map(|at| at * TILE);
-        Area {
-            left,
-            top,
-            right,
-            bottom,
-        }
+    pub fn wants(&self) -> Wanted {
+        in_pixels(self.tiles)
     }
 }
 
@@ -59,9 +53,9 @@ pub struct Place {
     pub height: u32,
 }
 
-/// The tiles that a window of this size wants of a page from this place on, one window's height more above and below as far as half of
-/// the shared memory has room for them.
-fn wanted(size: [u32; 2], at: [u32; 2]) -> [u32; 4] {
+/// The columns and rows of tiles that a window of this size shows of a page from this place on, and those that it wants: one window's
+/// height more above and below as far as half of the shared memory has room for them.
+fn wanted(size: [u32; 2], at: [u32; 2]) -> [[u32; 4]; 2] {
     let [left, top] = at;
     let columns = [left / TILE, (left + size[0]).div_ceil(TILE)];
     let rows = [top / TILE, (top + size[1]).div_ceil(TILE)];
@@ -69,23 +63,26 @@ fn wanted(size: [u32; 2], at: [u32; 2]) -> [u32; 4] {
     let room = u32::try_from(TILES / 2).expect("a few hundred") / wide;
     let more = room.saturating_sub(rows[1] - rows[0]) / 2;
     let more = more.min(size[1].div_ceil(TILE));
-    [
-        columns[0],
-        rows[0].saturating_sub(more),
-        columns[1],
-        rows[1] + more,
-    ]
+    let around = [rows[0].saturating_sub(more), rows[1] + more];
+    [rows, around].map(|rows| [columns[0], rows[0], columns[1], rows[1]])
+}
+
+fn in_pixels(tiles: [[u32; 4]; 2]) -> Wanted {
+    let [seen, all] = tiles.map(|tiles| {
+        let [left, top, right, bottom] = tiles.map(|at| at * TILE);
+        Area {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    });
+    Wanted { seen, all }
 }
 
 /// What a renderer is to draw before anything of the page was shown.
-pub fn first(size: [u32; 2]) -> Area {
-    let [left, top, right, bottom] = wanted(size, [0, 0]).map(|at| at * TILE);
-    Area {
-        left,
-        top,
-        right,
-        bottom,
-    }
+pub fn first(size: [u32; 2]) -> Wanted {
+    in_pixels(wanted(size, [0, 0]))
 }
 
 /// A colour multiplied by its alpha over one of the window. The renderer's word for it may be no such colour.
@@ -735,7 +732,7 @@ mod tests {
     #[test]
     fn no_window_wants_more_than_half_of_the_memory() {
         for size in [[1280, 720], [3840, 2160], [100, 4000]] {
-            let [left, top, right, bottom] = wanted(size, [700, 90_000]);
+            let [_, [left, top, right, bottom]] = wanted(size, [700, 90_000]);
             assert!(
                 (right - left) * (bottom - top) <= TILES as u32 / 2,
                 "{size:?}"

@@ -199,6 +199,8 @@ pub struct ApiRow {
     pub provenance: Provenance,
     /// The requests, by method and address, that its path was given a reply to which no server sent, the last first.
     pub made_up: Vec<String>,
+    /// The function of the page whose call its path began with, where nothing in the page was seen to call it.
+    pub uncalled: Option<String>,
     pub door: String,
     pub attacker: Option<AttackerRoots>,
     /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.

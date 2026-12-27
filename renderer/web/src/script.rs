@@ -65,29 +65,6 @@ pub fn trimmed(store: &Store, mem: &Mem, v: Value) -> String {
     text.trim_matches(is_space).to_ascii_lowercase()
 }
 
-/// MIME Sniffing §4.6 "JavaScript MIME type".
-pub fn is_javascript(kind: &str) -> bool {
-    const KINDS: [&str; 16] = [
-        "application/ecmascript",
-        "application/javascript",
-        "application/x-ecmascript",
-        "application/x-javascript",
-        "text/ecmascript",
-        "text/javascript",
-        "text/javascript1.0",
-        "text/javascript1.1",
-        "text/javascript1.2",
-        "text/javascript1.3",
-        "text/javascript1.4",
-        "text/javascript1.5",
-        "text/jscript",
-        "text/livescript",
-        "text/x-ecmascript",
-        "text/x-javascript",
-    ];
-    KINDS.contains(&kind)
-}
-
 /// DOM §4.11 "child text content", or the fault of one that is longer than a text can be.
 pub fn child_text(store: &Store, mem: &mut Mem, r: Ref<Node>) -> Result<Value, Fault> {
     let texts: Vec<Value> = node::children(mem, r)
@@ -193,6 +170,13 @@ pub fn prepare(
         Use::Async
     } else if !by_parser {
         Use::Ordered
+    } else if !node::is_html_document(mem, mem.get(r).owner()) {
+        // Blink's XMLDocumentParserRs has no list for the end of the document: Chrome 159 runs a classic script with `defer` in its place,
+        // and a module that is not async never.
+        match is_module {
+            true => return Prepared::Nothing,
+            false => Use::Blocks,
+        }
     } else if defers || is_module {
         Use::Deferred
     } else {
@@ -200,7 +184,8 @@ pub fn prepare(
     };
     let Some(src) = src else {
         if is_module {
-            let request = stands_for(interpreter, mem, purpose, r, Value::HOLE, How::FETCH);
+            let how = how_of_module(interpreter, mem, r);
+            let request = stands_for(interpreter, mem, purpose, r, Value::HOLE, how);
             module::load_text(interpreter, mem, source, request);
             return Prepared::Nothing;
         }
@@ -256,7 +241,7 @@ pub fn sort_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Sort {
         },
     };
     match &kind[..] {
-        kind if is_javascript(kind) => Sort::Classic,
+        kind if mime_sniff::javascript_essence(kind) => Sort::Classic,
         "module" => Sort::Module,
         "importmap" => Sort::ImportMap,
         "speculationrules" => Sort::SpeculationRules,
@@ -276,13 +261,24 @@ fn load_module(
     let Resolved::Is(address) = address::resolve(interpreter, mem, document, src) else {
         return fail(interpreter, mem, element);
     };
-    // HTML §2.5.4 "CORS settings attribute credentials mode".
-    let crossorigin = attribute_of(interpreter, mem, element, "crossorigin");
-    let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
-    let how = How::of_element(Some(crossorigin.as_deref().unwrap_or("")));
+    let how = how_of_module(interpreter, mem, element);
     let request = stands_for(interpreter, mem, purpose, element, address, how);
     let integrity = attribute_of(interpreter, mem, element, "integrity");
     module::load_for(interpreter, mem, address, how, integrity, request);
+}
+
+/// The attribute `referrerpolicy` of an element, or an empty text. The document of a picture asks for that itself.
+pub fn policy_attribute(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> Value {
+    let given = element.some().filter(|of| mem.get(*of).is_a(Kind::Element));
+    let given = given.and_then(|of| attribute_of(interpreter, mem, of, "referrerpolicy"));
+    given.unwrap_or(Value::name(Name::EMPTY.0))
+}
+
+/// How a module script of the element is asked for: HTML §2.5.4 "CORS settings attribute credentials mode".
+fn how_of_module(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> How {
+    let crossorigin = attribute_of(interpreter, mem, element, "crossorigin");
+    let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
+    How::of_element(Some(crossorigin.as_deref().unwrap_or("")))
 }
 
 /// A request that is not sent, for a module script to wait among the others: its answer is what became of the graph. An inline one

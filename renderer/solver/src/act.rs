@@ -5,6 +5,7 @@ use crate::explorer::{Explorer, Here, Item, Waiting};
 use crate::queue::{Arm, Rank, To};
 use crate::stand::Stand;
 use crate::step::{ATTACKER, Key, Step};
+use crate::uncalled::Called;
 use crate::way::Way;
 use renderer_js::store::{Name, Store};
 use renderer_page::By;
@@ -23,12 +24,14 @@ pub(crate) enum Does {
     Post(u32),
     /// The person clicks an element, with the pointer until it is known where that stands. `None`: nobody can.
     Click(Rc<Target>, Option<By>),
+    /// Nobody does it: a function of the page is called that nothing in it was seen to call.
+    Call(Rc<Called>),
     /// One of these, which the page takes there, each with its arm: the one that the path's rank has come for.
     Any(Rc<[(Does, Arm)]>),
 }
 
 /// How many milliseconds behind the load of the page, or behind what was done to it last, somebody does something; then after twice as
-/// many, and so on. Before the load, and while the page waits for an answer, it is by the work of the path instead.
+/// many, and so on. Before the load, and while the page waits for an answer or a worker computes, it is by the work of the path instead.
 ///
 /// A placeholder: what a page does in its first moment, as taking up its markup, is done by then. What settles it is when the last listener of
 /// a load stands on the live pages, by their own clocks.
@@ -44,7 +47,7 @@ pub(crate) enum Stands {
     Over,
     /// It waits for its own clock, so many milliseconds.
     Passes(f64),
-    /// It waits for an answer, or none of its tasks runs.
+    /// It waits for an answer, or none of its tasks runs, or a worker of it computes.
     Between,
 }
 
@@ -69,7 +72,7 @@ pub(crate) fn of_any(store: &Store, name: Name) -> Name {
 impl Act {
     /// Whether it is one that somebody can do.
     pub fn is_done(&self) -> bool {
-        !matches!(self.does, Does::Click(_, None))
+        !matches!(self.does, Does::Click(_, None) | Does::Call(_))
     }
 
     /// The act as a step of a path on which it was done.
@@ -96,6 +99,7 @@ impl Act {
                     },
                 }
             }
+            Does::Call(_) => unreachable!("a finding is made of what somebody can do"),
             Does::Any(_) => unreachable!("a path has the act that was done"),
         }
     }
@@ -166,6 +170,10 @@ impl Explorer<'_> {
                 self.has_clicked = true;
                 self.pages.click(&mut self.world, &target.place)
             }
+            Does::Call(called) => {
+                let called = called.clone();
+                self.call(here, &called)
+            }
             Does::Any(_) => unreachable!("one was found for it"),
         };
         if !is_done {
@@ -219,6 +227,11 @@ impl Explorer<'_> {
     /// something: docs/scheduler-policy.md.
     pub(crate) fn invites(&mut self, here: &mut Here, stands: Stands) {
         if !self.takes_acts(here) {
+            return;
+        }
+        self.finds_uncalled(here, stands);
+        // What somebody does to the page behind a call that nobody made is nobody's either.
+        if here.way.called().is_some() {
             return;
         }
         let is_loaded = self.pages.is_loaded(&self.world);

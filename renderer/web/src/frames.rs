@@ -20,29 +20,33 @@ use crate::given::Given;
 use crate::history;
 use crate::image;
 use crate::javascript;
+use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
-use crate::mime::Mime;
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
-use crate::scan;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
 use crate::visit::{self, Happened};
 use crate::window::{self, Window};
-use renderer_base::{Text, Work};
+use crate::worker;
+use encoding::Encoding;
+use mime_sniff::MimeType;
+use renderer_base::Work;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_html::{Parser, Start};
+use renderer_idl::global;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use renderer_xml::Parser as Xml;
 
 record! {
     /// HTML §7.3.1 "navigable".
@@ -67,6 +71,10 @@ record! {
         /// The request whose answer is its next document.
         request: Ref<Request>,
         pub parser: Ref<Parser>,
+        /// The one of an XML document, which has no other.
+        pub xml: Ref<Xml>,
+        /// The essence of the type of the document that it shows, or that comes with the next task. A hole for `text/html`.
+        kind: Value,
         /// HTML §4.12.1.1 "pending parsing-blocking script".
         pub blocks: Ref<Request>,
         /// The script element whose end tag the parser met, while the microtasks before it run.
@@ -74,6 +82,21 @@ record! {
         /// How many of the scripts for the end of the document had their turn.
         pub deferred: f64,
     }
+}
+
+/// The type of the document that comes, or that it shows.
+pub fn kind(store: &Store, mem: &Mem, frame: Ref<Frame>) -> String {
+    match mem.get(frame).kind {
+        Value::HOLE => loading::HTML.to_owned(),
+        kind => text::whole(store, mem, kind).to_string(),
+    }
+}
+
+pub fn set_kind(store: &Store, mem: &mut Mem, frame: Ref<Frame>, kind: &str) {
+    mem.edit(frame).kind = match kind {
+        loading::HTML => Value::HOLE,
+        kind => Value::name(store.name(kind).0),
+    };
 }
 
 const COMES: u32 = 1;
@@ -105,6 +128,26 @@ pub fn number(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
 
 pub fn is_top(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(current(interpreter, mem)).element.is_none()
+}
+
+/// What stands for the navigable of a worker's window, which has none: its realm, and the number of the document that asked for it.
+pub fn of_worker(mem: &mut Mem, realm: Ref<Realm>, shown: u32) -> Ref<Frame> {
+    let (r, new) = mem.make::<Frame>(0);
+    (new.realm, new.shown) = (realm, shown);
+    r
+}
+
+/// HTML §15.3.2 "The page", the attribute `scrolling`: whether the window of the realm that runs may have bars.
+pub fn has_bars(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let element = mem.get(current(interpreter, mem)).element;
+    let said = element
+        .some()
+        .and_then(|element| attribute_of(interpreter, mem, element, "scrolling"));
+    said.is_none_or(|said| {
+        let said = text::whole(interpreter.store, mem, said).to_string();
+        let words = ["no", "off", "noscroll"];
+        !words.iter().any(|word| said.eq_ignore_ascii_case(word))
+    })
 }
 
 /// The window around a frame.
@@ -218,7 +261,7 @@ fn attribute_of(
 }
 
 /// Runs this in another realm.
-fn within<R>(
+pub(crate) fn within<R>(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     realm: Ref<Realm>,
@@ -229,6 +272,17 @@ fn within<R>(
     let result = run(interpreter, mem);
     interpreter.enter_realm(mem, home);
     result
+}
+
+/// Runs this in the realm of the document that the frame shows.
+pub fn inside<R>(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    frame: Ref<Frame>,
+    run: impl FnOnce(&mut Interpreter<'_>, &mut Mem) -> R,
+) -> R {
+    let realm = mem.get(frame).realm.some().unwrap_or(interpreter.realm);
+    within(interpreter, mem, realm, run)
 }
 
 /// Runs this in the realm of the window that shows the document, or in the one that runs where none does.
@@ -276,7 +330,7 @@ fn realm(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) ->
         return realm;
     }
     let blank = Value::name(interpreter.store.name("about:blank").0);
-    begin(interpreter, mem, frame, blank);
+    begin(interpreter, mem, frame, blank, loading::HTML);
     let realm = mem.get(frame).realm;
     within(interpreter, mem, realm, |interpreter, mem| {
         let document = window::document(interpreter, mem);
@@ -307,7 +361,13 @@ fn start(document: Ref<Node>) -> Start {
 
 /// Gives the frame a window whose document is at the address. The object that stood for its window before stands for this one, and what
 /// was in that is where only its own functions find it.
-fn begin(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, address: Value) {
+fn begin(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    frame: Ref<Frame>,
+    address: Value,
+    kind: &str,
+) {
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let old = mem.get(frame).realm.some();
     let name = match old {
@@ -317,16 +377,17 @@ fn begin(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, ad
         None => own_name(interpreter, mem, frame),
     };
     let name = Value::name(interpreter.store.name(&name).0);
-    let realm = interpreter.another_realm(mem);
+    let realm = interpreter.another_realm(mem, global::WINDOW);
     if let Some(proxy) = mem.get(frame).proxy.some() {
         let new = mem.get(realm).global;
         interpreter.exchange_globals(mem, proxy, old, (new, Some(realm)));
     }
     if let Some(old) = old {
         drop_requests(interpreter, mem, old);
+        worker::is_left(interpreter, mem, old);
     }
     within(interpreter, mem, realm, |interpreter, mem| {
-        window::begin(interpreter, mem, around, frame, name, address);
+        window::begin(interpreter, mem, around, frame, (name, address), kind);
     });
     let proxy = mem.get(realm).global;
     let of = mem.edit(frame);
@@ -352,7 +413,7 @@ fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Fram
 }
 
 /// Nobody waits any more for what a realm asked for.
-fn drop_requests(interpreter: &Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
+pub(crate) fn drop_requests(interpreter: &Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
     let requests = mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
@@ -521,6 +582,12 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
     process(interpreter, mem, frame, goal);
 }
 
+/// HTML §7.3.2.1 "an iframe srcdoc document": whether the document of the realm that runs is one.
+pub fn is_srcdoc(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let address = window::visited_value(interpreter, mem, "location.href");
+    text::whole(interpreter.store, mem, address).to_string() == "about:srcdoc"
+}
+
 fn about_srcdoc(interpreter: &Interpreter<'_>) -> Value {
     Value::name(interpreter.store.name("about:srcdoc").0)
 }
@@ -540,7 +607,13 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
                 return asks(interpreter, mem, frame, r);
             }
             let number = number(interpreter, mem);
-            show(interpreter, mem, frame, (address, text), number);
+            show(
+                interpreter,
+                mem,
+                frame,
+                (address, text, Encoding::UTF_8),
+                number,
+            );
         }
         Goal::Address(to) => {
             let aim = aim_of(interpreter, mem, element);
@@ -610,9 +683,9 @@ pub fn told(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`, of which the host is told where
-/// a script made it for `srcdoc`, or one that is not in this
-/// renderer: the one that is there hears of it first.
+/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`, whose bytes were in the
+/// encoding of the number in `D`, or one that is not in this renderer: the one that is there hears of it first. The host is told of a
+/// text that a script made for `srcdoc`.
 pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let (frame, address, text) = (at(s.at(A)), s.at(B), s.at(C));
     let of = s.mem.get(frame);
@@ -627,20 +700,19 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
         return s.run(Machine::InRealm, [realm_value(realm), hide], OWN, 1);
     }
     if address != Value::HOLE {
-        const PARSER: usize = OWN;
         if s.stage() < 2 {
-            let parser = comes_in(s.interpreter, s.mem, frame, address);
-            let is_markups = text::has_parts(s.interpreter.store, s.mem, text);
-            if !is_markups || address != about_srcdoc(s.interpreter) {
-                feed(s.interpreter, s.mem, parser, text);
+            let number = s.at(D).as_int().expect("its number");
+            let encoding = Encoding::of_number(number as u8);
+            comes_in(s.interpreter, s.mem, frame, (address, encoding));
+            let is_srcdoc = address == about_srcdoc(s.interpreter);
+            if !is_srcdoc || !text::has_parts(s.interpreter.store, s.mem, text) {
+                loading::feed(s.interpreter, s.mem, frame, text);
                 return Next::Return(Value::UNDEFINED);
             }
-            s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
-            return markup::tell_host(s, Gives::Srcdoc, parser, text, OWN + 1, 2);
+            let parser = s.mem.get(frame).parser;
+            return markup::tell_host(s, Gives::Srcdoc, Reads::Html(parser), text, OWN, 2);
         }
-        let parser = s.at(PARSER).as_handle::<{ tag::STATE }, Parser>();
-        let parser = parser.expect("made in the stage before");
-        feed(s.interpreter, s.mem, parser, text);
+        loading::feed(s.interpreter, s.mem, frame, text);
         return Next::Return(Value::UNDEFINED);
     }
     goes_far(s.interpreter, s.mem, frame);
@@ -669,13 +741,20 @@ fn show(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
-    (address, text): (Value, Value),
+    (address, text, encoding): (Value, Value, Encoding),
     number: u32,
 ) {
     let of = mem.edit(frame);
     (of.comes, of.is_far) = (number, of.is_far & !COMES);
+    of.kind = Value::HOLE;
     let machine = web(interpreter.store).frame_shows;
-    tasks::queue(interpreter, mem, machine, [value(frame), address, text]);
+    let encoding = Value::int(encoding.number().into());
+    tasks::queue(
+        interpreter,
+        mem,
+        machine,
+        [value(frame), address, text, encoding],
+    );
 }
 
 /// The document that another renderer has is loaded, as the container is to say.
@@ -721,7 +800,13 @@ pub fn navigate(
         let whole = text::whole(store, mem, to).to_string();
         if whole.starts_with("about:") {
             let (empty, number) = (Value::name(Name::EMPTY.0), number(interpreter, mem));
-            return show(interpreter, mem, frame, (to, empty), number);
+            return show(
+                interpreter,
+                mem,
+                frame,
+                (to, empty, Encoding::UTF_8),
+                number,
+            );
         }
         if whole.starts_with("javascript:") {
             // It runs in the window that it goes to, which this makes.
@@ -761,7 +846,8 @@ fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: 
 fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);
-    (of.is_far, of.is_initial, of.parser) = (FAR, 0, Ref::NONE);
+    (of.is_far, of.is_initial) = (FAR, 0);
+    (of.parser, of.xml) = (Ref::NONE, Ref::NONE);
     of.shown = of.comes;
     let old = std::mem::take(&mut of.realm).some();
     if let Some(proxy) = mem.get(frame).proxy.some() {
@@ -798,8 +884,8 @@ fn is_elsewhere(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>,
 
 /// §7.4.6 "load a document" of what came, in the realm around the frame.
 ///
-/// Residual. Not covered: an image, a text that is XML and other media, which leave an empty document here. The next diff builds: the
-/// documents that §7.5 makes for each. Absence shows as: a frame with a picture as its address that is empty.
+/// Residual. Not covered: pictures, sound and video, which leave an empty document here. The next diff builds: the documents that §7.5.6
+/// makes for them. Absence shows as: a frame with a picture as its address that is empty.
 pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let of = mem.get(r);
     let (answer, element) = (of.answer, of.element);
@@ -822,26 +908,34 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     if matches!(mem.get(reply).status, 204 | 205) {
         return is_there(interpreter, mem, frame);
     }
-    let kind = body::kind(store, mem, reply).and_then(|kind| Mime::parse(&kind));
-    let kind = kind.map_or("text/html".to_owned(), |kind| kind.essence);
-    let text = body::whole_text(store, mem, reply);
-    let text = match &kind[..] {
-        "text/html" | "application/xhtml+xml" => text,
-        // HTML §7.5.3 Loading text documents.
-        _ if kind.starts_with("text/")
-            || kind.ends_with("json")
-            || kind.ends_with("javascript") =>
-        {
-            let before = "<meta name=\"color-scheme\" content=\"light dark\"><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">";
-            let whole = text::whole(store, mem, text).to_string();
-            let whole = whole.replace('&', "&amp;").replace('<', "&lt;");
-            text::of_str(mem, &format!("{before}{whole}</pre>"))
+    let kind = body::kind(store, mem, reply).and_then(|kind| MimeType::parse(&kind));
+    let kind = kind.map_or(loading::HTML.to_owned(), |kind| kind.essence());
+    let is_media = ["image/", "audio/", "video/"]
+        .iter()
+        .any(|of| kind.starts_with(of));
+    // A document of the same origin goes by the encoding of the one around it: Chrome 159.
+    let around = window::document(interpreter, mem);
+    let url = body::address(store, mem, reply);
+    let url = text::whole(store, mem, url).to_string();
+    let origin = text::whole(store, mem, window::origin(interpreter, mem)).to_string();
+    let around = address::is_of_origin(&url, &origin).then(|| node::encoding(mem, around));
+    let (kind, (text, encoding)) = match Comes::of(&kind) {
+        Some(Comes::Picture) => (&kind[..], (answer, Encoding::UTF_8)),
+        Some(of) => (
+            &kind[..],
+            body::text_of(store, mem, reply, of.into(), around),
+        ),
+        None if is_media || kind == "application/pdf" => {
+            let empty = Value::name(Name::EMPTY.0);
+            (loading::HTML, (empty, Encoding::UTF_8))
         }
-        _ => Value::name(Name::EMPTY.0),
+        // It is saved, and what is there stays.
+        None => return is_there(interpreter, mem, frame),
     };
     // Where a redirect led is where the document is; what the page asked for is told as it wrote it.
     let to = body::shown_address(store, mem, reply, mem.get(r).address);
-    show(interpreter, mem, frame, (to, text), number);
+    show(interpreter, mem, frame, (to, text, encoding), number);
+    set_kind(store, mem, frame, kind);
 }
 
 /// Another document takes the place of the one that the frame shows, with this text for its parser.
@@ -852,8 +946,9 @@ pub fn commit(
     address: Value,
     text: Value,
 ) {
-    let parser = comes_in(interpreter, mem, frame, address);
-    feed(interpreter, mem, parser, text);
+    mem.edit(frame).kind = Value::HOLE;
+    comes_in(interpreter, mem, frame, (address, Encoding::UTF_8));
+    loading::feed(interpreter, mem, frame, text);
 }
 
 /// The new document of the frame, and its parser before it was given a text.
@@ -861,45 +956,32 @@ fn comes_in(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
-    address: Value,
-) -> Ref<Parser> {
+    (address, encoding): (Value, Encoding),
+) {
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);
     of.shown = of.comes;
     let is_kept = of.is_initial != 0;
+    let kind = kind(interpreter.store, mem, frame);
     match mem.get(frame).realm.some() {
         Some(realm) if is_kept => {
             let around = around(mem, frame).expect("a frame that is alive has a window around it");
             within(interpreter, mem, realm, |interpreter, mem| {
-                window::begin_again(interpreter, mem, around, address);
+                window::begin_again(interpreter, mem, around, address, &kind);
             });
         }
-        _ => begin(interpreter, mem, frame, address),
+        _ => begin(interpreter, mem, frame, address, &kind),
     }
     let realm = mem.get(frame).realm;
     within(interpreter, mem, realm, |interpreter, mem| {
-        let start = start(window::document(interpreter, mem));
-        let parser = Parser::new(mem, start);
-        scan::begin(interpreter, mem, parser, start);
+        let document = window::document(interpreter, mem);
+        node::set_encoding(mem, document, encoding);
+        loading::begin(interpreter, mem, frame);
         let of = mem.edit(frame);
-        (of.parser, of.blocks, of.ended) = (parser, Ref::NONE, Ref::NONE);
+        (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
         (of.deferred, of.phase) = (0.0, 0);
         (of.is_initial, of.is_far) = (0, 0);
-        parser
-    })
-}
-
-/// The parser of a document that came gets its whole text.
-fn feed(interpreter: &Interpreter<'_>, mem: &mut Mem, parser: Ref<Parser>, text: Value) {
-    // Half of a pair is no character of the bytes that a document comes in.
-    let whole = text::whole(interpreter.store, mem, text);
-    let sent = Text::from(&whole.to_string()[..]);
-    let text = match sent == whole {
-        true => text,
-        false => Value::name(interpreter.store.intern(sent).0),
-    };
-    Parser::feed(mem, parser, text);
-    Parser::close(mem, parser);
+    });
 }
 
 /// `location.reload()` of the frame whose realm runs.
@@ -907,8 +989,7 @@ pub fn reload(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let frame = current(interpreter, mem);
     let element = mem.get(frame).element;
     let address = window::visited_value(interpreter, mem, "location.href");
-    let whole = text::whole(interpreter.store, mem, address).to_string();
-    if whole == "about:srcdoc"
+    if is_srcdoc(interpreter, mem)
         && let Some(text) = attribute_of(interpreter, mem, element, "srcdoc")
     {
         return process(interpreter, mem, frame, Goal::Text(text));

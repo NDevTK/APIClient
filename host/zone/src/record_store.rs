@@ -170,12 +170,12 @@ impl RecordStore {
         }
     }
 
-    /// API record `a` as it stands now, in its endpoint's group and in the feed. One that rests on more replies that nobody sent than it did
-    /// before says nothing new.
+    /// API record `a` as it stands now, in its endpoint's group and in the feed. One that rests on more that nobody did than it did before
+    /// says nothing new.
     fn api_row(&mut self, mut a: ApiRow) {
         let key = RowKey::Record(a.partition.clone(), a.identity);
         if let Some(Row::Api(was)) = self.feed.get(&key)
-            && was.made_up.len() < a.made_up.len()
+            && rests_on(was) < rests_on(&a)
         {
             return;
         }
@@ -273,6 +273,11 @@ impl RecordStore {
     }
 }
 
+/// What a record rests on that nobody did: a call of a function, and replies.
+fn rests_on(a: &ApiRow) -> (bool, usize) {
+    (a.uncalled.is_some(), a.made_up.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,6 +355,7 @@ mod tests {
             operations_by_example: false,
             provenance: Provenance::Derived,
             made_up: vec![],
+            uncalled: None,
             door: "fetch".to_owned(),
             attacker: None,
             credentials: Vec::new(),

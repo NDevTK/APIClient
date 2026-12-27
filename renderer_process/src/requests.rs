@@ -4,14 +4,14 @@ use crate::images::Files;
 use crate::sockets::Socket;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
-    Request, Str, ToHost, ToRenderer, Way,
+    Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
+    Redirect, Request, Str, ToHost, ToRenderer, Way,
 };
 use renderer_solver::{
-    Answer, Ask, Came, Comes, Destination as For, Ends, Filter as Seen, Heard, Reply, Says, Sent,
-    Wants, fragment_of,
+    Answer, Ask, Came, Client as From, Comes, Destination as For, Ends, Filter as Seen, Heard,
+    Reply, Says, Sent, Wants, fragment_of,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A request that has no answer yet.
@@ -34,7 +34,7 @@ pub struct Requests {
     last: u32,
     open: HashMap<Request, Open>,
     /// Those that their page gave up, of which the zone may have said more before it heard that.
-    cancelled: HashSet<Request>,
+    cancelled: HashMap<Request, Document>,
     /// Which each request of a document's solver became, by its number there. They stay, since a later record may name one.
     numbers: HashMap<(Document, u32), Request>,
     /// The number that the zone gave the document of a frame, by the page and what the solver calls it (`Sent::document`).
@@ -77,7 +77,7 @@ impl Requests {
         Requests {
             last: 0,
             open: HashMap::new(),
-            cancelled: HashSet::new(),
+            cancelled: HashMap::new(),
             numbers: HashMap::new(),
             frames: HashMap::new(),
             far: HashMap::new(),
@@ -102,12 +102,12 @@ impl Requests {
             };
         }
         let request = Request(self.last + 1);
-        let sheet = ask.sent.sheet.map(|number| {
-            let sheet = self.number(page, number);
-            sheet.expect("a style sheet was asked for ahead of what it names")
+        let by = ask.sent.by.map(|number| {
+            let by = self.number(page, number);
+            by.expect("a sheet or a script was asked for ahead of what it names")
         });
         let document = self.document(page, ask.sent.document);
-        let Some(messages) = asking(document, (request, sheet), ask) else {
+        let Some(messages) = asking(document, (request, by), ask) else {
             return Asks::Unsaid;
         };
         self.last += 1;
@@ -175,9 +175,12 @@ impl Requests {
         let request = self.number(page, number)?;
         let Some(socket) = self.sockets.get_mut(&request) else {
             debug_assert_eq!(says, Says::Drops, "a page speaks on a socket alone");
-            if self.open.remove(&request).is_some() {
-                self.cancelled.insert(request);
+            if let Some(open) = self.open.remove(&request) {
+                self.cancelled.insert(request, open.asker);
                 say(&ToHost::Cancel { request });
+            } else if let Some(document) = self.askers.remove(&request) {
+                // Its document is in another renderer, and no frame came to show it.
+                say(&ToHost::FrameGone { document, request });
             }
             return None;
         };
@@ -194,8 +197,16 @@ impl Requests {
         say: &dyn Fn(&ToHost),
     ) -> Option<(Document, u32, News)> {
         if let Some((request, is_last)) = names(&message)
-            && self.cancelled.contains(&request)
+            && let Some(document) = self.cancelled.get(&request).copied()
         {
+            // The answer crossed the word that nobody wants it. Where it is a document in another renderer, that hears it once more.
+            if let ToRenderer::Ended {
+                end: End::Elsewhere,
+                ..
+            } = message
+            {
+                say(&ToHost::FrameGone { document, request });
+            }
             if is_last {
                 self.cancelled.remove(&request);
             }
@@ -305,8 +316,9 @@ impl Requests {
                 None
             }
             ToRenderer::FrameLoaded { request, took } => {
-                let was = self.far.insert(request, Far::Is(took));
-                match was.expect("a document that is in another renderer") {
+                // None for a document that no frame came to show: the page gave it up meanwhile.
+                let was = self.far.get_mut(&request)?;
+                match std::mem::replace(was, Far::Is(took)) {
                     Far::Loads(waits) => {
                         waits.map(|(document, number)| (document, number, is_loaded(took)))
                     }
@@ -382,7 +394,7 @@ fn bytes(text: &str) -> Vec<u8> {
 /// leave. Shared memory that the zone makes takes its body, once a page is seen that sends one. Its document has a gap that says so.
 fn asking(
     document: Document,
-    (request, sheet): (Request, Option<Request>),
+    (request, by): (Request, Option<Request>),
     ask: &Ask,
 ) -> Option<Vec<ToHost>> {
     let Sent {
@@ -396,12 +408,14 @@ fn asking(
         redirect,
         integrity,
         destination,
-        sheet: _,
+        by: _,
+        policy,
         is_prefetch,
         // Residual: the zone is not told, so what is under way ends with the page. The message that says it comes with those of a page's
         // end; until then what a page sends as it is left may not arrive.
         keepalive: _,
         document: _,
+        client,
         frame,
         loads: _,
         says: _,
@@ -428,6 +442,11 @@ fn asking(
     }
     let mut messages = vec![ToHost::Ask {
         document,
+        client: match client {
+            From::Itself => Client::Itself,
+            From::Blob => Client::Blob,
+            From::Data => Client::Data,
+        },
         request,
         way: Way {
             forced: ask.marks.forced,
@@ -474,9 +493,22 @@ fn asking(
             For::Video => Destination::Video,
             For::Socket => Destination::Socket,
             For::Events => Destination::Events,
+            For::Worker => Destination::Worker,
             For::Document => unreachable!("a page leaves for a document"),
         },
-        sheet,
+        by,
+        policy: match *policy {
+            "" => Policy::Unstated,
+            "no-referrer" => Policy::NoReferrer,
+            "no-referrer-when-downgrade" => Policy::NoReferrerWhenDowngrade,
+            "same-origin" => Policy::SameOrigin,
+            "origin" => Policy::Origin,
+            "strict-origin" => Policy::StrictOrigin,
+            "origin-when-cross-origin" => Policy::OriginWhenCrossOrigin,
+            "strict-origin-when-cross-origin" => Policy::StrictOriginWhenCrossOrigin,
+            "unsafe-url" => Policy::UnsafeUrl,
+            policy => unreachable!("no referrer policy is {policy}"),
+        },
         is_prefetch: *is_prefetch,
         frame,
         integrity: Str::new(integrity)?,

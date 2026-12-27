@@ -97,6 +97,13 @@ fn is_detached(mem: &Mem, buffer: Ref<Object>) -> bool {
     mem.get(Bytes::at(mem, buffer)).is_detached()
 }
 
+/// Streams §8.3 CanTransferArrayBuffer ( O ) fails for the memory of an instance of WebAssembly.
+fn is_kept(mem: &Mem, buffer: Ref<Object>) -> bool {
+    mem.get(Bytes::at(mem, buffer)).is_memory()
+}
+
+const KEPT: &str = "The buffer of a WebAssembly.Memory cannot be transferred";
+
 impl Cx<'_, '_, '_> {
     /// Streams §8.3 TransferArrayBuffer: the bytes in a new buffer, and none in the old one.
     pub fn transferred(&mut self, buffer: Ref<Object>) -> Ref<Object> {
@@ -381,6 +388,11 @@ impl Cx<'_, '_, '_> {
             self.fail(error);
             return Ok(());
         };
+        if is_kept(self.s.mem, seen.buffer) {
+            let error = self.type_error(KEPT);
+            self.throw(error);
+            return Ok(());
+        }
         let buffer = Value::object(self.transferred(seen.buffer));
         if let Some(first) = self.first(source) {
             let old = self.s.mem.get(first).buffer.as_object().expect("a buffer");
@@ -463,6 +475,11 @@ impl Cx<'_, '_, '_> {
         }
         let source = self.s.mem.get(r).source;
         let seen = seen(self.s.mem, view).expect("checked by who calls");
+        if is_kept(self.s.mem, seen.buffer) {
+            let error = self.type_error(KEPT);
+            self.error_steps(ask, error);
+            return Ok(());
+        }
         let buffer = Value::object(self.transferred(seen.buffer));
         let new = self.s.mem.make::<Into>(0).0;
         let room = room(self.s.mem, buffer.as_object().expect("a buffer"));
@@ -546,7 +563,9 @@ impl Cx<'_, '_, '_> {
         let seen = seen(self.s.mem, view).expect("checked by who calls");
         let of = self.s.mem.get(first);
         let is_closed = is(self.s.mem, r, State::Closed);
-        let wrong = if is_closed && seen.length != 0 {
+        let wrong = if is_kept(self.s.mem, seen.buffer) {
+            Some((true, KEPT))
+        } else if is_closed && seen.length != 0 {
             Some((
                 true,
                 "Failed to execute 'respondWithNewView' on 'ReadableStreamBYOBRequest': view's byte length is not 0",

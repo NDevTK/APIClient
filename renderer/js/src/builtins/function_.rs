@@ -456,6 +456,10 @@ fn to_text(call: &mut super::Call<'_, '_>) -> Result<Value, super::Stop> {
         return Ok(text::cut(store, call.mem, whole, of.from, of.to - of.from));
     }
     let name = match object.class() {
+        Class::Native if crate::wasm::exported(call.mem, this).is_some() => {
+            let of = call.interpreter.show(call.mem, this);
+            return Ok(call.text(&of));
+        }
         Class::Native => {
             let number = object
                 .own_cell(function::CODE)

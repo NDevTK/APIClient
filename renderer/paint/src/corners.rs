@@ -129,6 +129,64 @@ impl Rounded {
         Rounded { rect, radii }.within()
     }
 
+    /// The radius of a corner, from the upper left one on as the clock goes.
+    pub fn radius(&self, corner: usize) -> [f32; 2] {
+        self.radii[corner]
+    }
+
+    /// FloatRoundedRect::IsRenderable: whether the corners fit beside each other.
+    pub fn is_renderable(&self) -> bool {
+        const OFF: f32 = 0.0001;
+        let Rounded { rect, radii } = self;
+        let size = [rect.right - rect.left + OFF, rect.bottom - rect.top + OFF];
+        radii[0][0] + radii[1][0] <= size[0]
+            && radii[3][0] + radii[2][0] <= size[0]
+            && radii[0][1] + radii[3][1] <= size[1]
+            && radii[1][1] + radii[2][1] <= size[1]
+    }
+
+    /// CalculateAdjustedInnerBorder: the corners of one side alone, in a rectangle that is made large enough for them.
+    pub fn of_side(self, side: usize) -> Rounded {
+        let Rounded {
+            mut rect,
+            mut radii,
+        } = self;
+        let (before, behind) = (side, (side + 1) % 4);
+        for corner in [(side + 2) % 4, (side + 3) % 4] {
+            radii[corner] = [0.0; 2];
+        }
+        // Along the side, and into the box.
+        let (along, into) = (side % 2, 1 - side % 2);
+        let size = [rect.right - rect.left, rect.bottom - rect.top];
+        let over = radii[before][along] + radii[behind][along] - size[along];
+        if over > 0.1 {
+            // Towards the corner that is not round.
+            let first = if side < 2 { before } else { behind };
+            let is_back = radii[first][along] == 0.0;
+            let edge = match (along, is_back) {
+                (0, true) => &mut rect.left,
+                (0, false) => &mut rect.right,
+                (_, true) => &mut rect.top,
+                _ => &mut rect.bottom,
+            };
+            *edge += if is_back { -over } else { over };
+        }
+        let deep = radii[before][into].max(radii[behind][into]);
+        if deep > size[into] {
+            match side {
+                0 => rect.bottom = rect.top + deep,
+                1 => rect.left = rect.right - deep,
+                2 => rect.top = rect.bottom - deep,
+                _ => rect.right = rect.left + deep,
+            }
+        }
+        Rounded { rect, radii }
+    }
+
+    pub fn line(&self) -> Path {
+        Path::rounded(self.rect, self.radii)
+    }
+
     pub fn is_square(&self) -> bool {
         self.radii == [[0.0; 2]; 4]
     }

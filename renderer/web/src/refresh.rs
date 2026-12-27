@@ -4,6 +4,7 @@
 use crate::address::{self, Resolved};
 use crate::history;
 use crate::member::web;
+use crate::referrer;
 use crate::request::Aim;
 use crate::tasks;
 use crate::window;
@@ -16,19 +17,21 @@ use renderer_js::object::Row;
 use renderer_js::store::Name;
 use renderer_js::text;
 
-/// A meta element came into the page's document, or its attribute `content` or `http-equiv` changed there.
+/// A meta element came into the page's document, or an attribute of it changed there.
 pub fn meta(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    if mem.get(r).owner() != window::document(interpreter, mem)
+        || !crate::tree::is_connected(mem, r)
+    {
+        return;
+    }
+    referrer::meta(interpreter, mem, r);
     let store = interpreter.store;
     let get = |name| {
         let v = attributes::get(mem, r, QName::plain(store.name(name)))?;
         Some(text::whole(store, mem, v).to_string())
     };
     let is_one = get("http-equiv").is_some_and(|word| word.eq_ignore_ascii_case("refresh"));
-    let Some(content) = get("content").filter(|_| is_one) else {
-        return;
-    };
-    if mem.get(r).owner() == window::document(interpreter, mem) && crate::tree::is_connected(mem, r)
-    {
+    if let Some(content) = get("content").filter(|_| is_one) {
         plan(interpreter, mem, &content);
     }
 }

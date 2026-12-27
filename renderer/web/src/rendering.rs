@@ -8,6 +8,7 @@ use crate::animation;
 use crate::event;
 use crate::media;
 use crate::member::web;
+use crate::picture_document;
 use crate::platform;
 use crate::request::{self, Request};
 use crate::shown;
@@ -318,6 +319,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                 return s.to(ANCHORS);
             }
             s.mem.edit(extent).framed = now;
+            picture_document::is_resized(s.interpreter, s.mem);
             let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
             resize(s, global, GOT, RESIZES_VIEW)
         }

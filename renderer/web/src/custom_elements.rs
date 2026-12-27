@@ -7,7 +7,7 @@
 
 use crate::exception;
 use crate::given::{Given, GivenText};
-use crate::markup;
+use crate::loading::Reads;
 use crate::member::{Built, does, next_type_error, steps, web};
 use crate::platform;
 use crate::tree::{self, PIECE};
@@ -20,7 +20,7 @@ use renderer_dom::interface::is_custom_name;
 use renderer_dom::node::{self, Node, prototype_home};
 use renderer_dom::{Attributes, QName, Tree, element_interface};
 use renderer_heap::{List, Mem, Ref, Value};
-use renderer_html::Parser;
+
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop, promise};
 use renderer_js::call::is_constructor;
@@ -723,7 +723,7 @@ pub fn create(s: &mut Step<'_, '_>) -> Next {
             } else if of.name().local_name(store) != name.local_name(store) {
                 "The result must have the same localName"
             } else {
-                node::set_name(s.mem, new, name);
+                node::set_prefix(s.mem, new, name.apart(store).1);
                 return Next::Return(Value::object(new));
             };
             let why = says(s, wrong);
@@ -779,7 +779,8 @@ pub fn created(call: &mut Call<'_, '_>, name: QName, options: usize) -> Result<V
 }
 
 /// HTML §13.2.6.1 "create an element for a token" of a custom element, and its insertion: the parser in `A` waits with an element of
-/// the name, in whose place the one goes that the constructor makes. `B` is whether a script writes what is read.
+/// the name, in whose place the one goes that the constructor makes. `B` is whether a script writes what is read, and `C` whether the
+/// parser is one of XML.
 pub fn parsed(s: &mut Step<'_, '_>) -> Next {
     const NEW: usize = OWN;
     const FROM: usize = OWN + 1;
@@ -790,9 +791,8 @@ pub fn parsed(s: &mut Step<'_, '_>) -> Next {
     const INSERTED: i32 = 4;
 
     let store: &Store = s.interpreter.store;
-    let parser = s.at(A).as_handle::<{ tag::STATE }, Parser>();
-    let parser = parser.expect("a parser");
-    let held = Parser::held(s.mem, parser);
+    let parser = Reads::of_value([s.at(A), s.at(C)]);
+    let held = parser.held(s.mem);
     let is_written = s.at(B) == Value::TRUE;
     let agent = active(s.interpreter, s.mem).expect("the parser asked it");
     let registry = |s: &Step<'_, '_>| node::customs(s.mem, s.mem.get(held).owner());
@@ -815,7 +815,8 @@ pub fn parsed(s: &mut Step<'_, '_>) -> Next {
         }
         CHECKED => {
             begins(s);
-            let (name, is) = (s.mem.get(held).name(), custom::is(s.mem, held));
+            let name = node::written(store, s.mem, held);
+            let is = custom::is(s.mem, held);
             let document = s.mem.get(held).owner();
             let found = custom::definition(store, s.mem, document, name, is);
             let given = [
@@ -845,7 +846,7 @@ pub fn parsed(s: &mut Step<'_, '_>) -> Next {
             s.mem.edit(registry).refuses_markup -= 1;
             begins(s);
             let new = s.object(NEW);
-            markup::html(s.interpreter).insert_held(store, s.mem, parser, new);
+            parser.insert_held(s.interpreter, s.mem, new);
             if custom::state(s.mem, new) == State::Custom && tree::is_connected(s.mem, new) {
                 custom::calls(s.mem, agent, new, CONNECTED, &[]);
             }

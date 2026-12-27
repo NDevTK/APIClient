@@ -1,7 +1,7 @@
 //! What an `svg` in a page shows: SVG 2 §3 Rendering Model, the elements in it painted in the order of the document, as Blink's
 //! SVGRootPainter and SVGShapePainter have them.
 //!
-//! Residual. Not covered: text, images and foreign elements, markers, patterns, masks that are images, dashes, lines that do not
+//! Residual. Not covered: text, images and foreign elements, markers, patterns, masks that are images, lines that do not
 //! scale, and clips of several shapes that leave a part of each other out. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
 
 use crate::background;
@@ -37,6 +37,8 @@ use std::sync::Arc;
 pub trait Canvas {
     /// The space within one that is turned and moved by a map.
     fn moved(&mut self, within: Within, map: Flat) -> Within;
+    /// By how much a line in this place is wider than it is at the `svg`.
+    fn scale(&self, within: Within) -> f32;
     /// The clip within one that leaves what a shape in this space has.
     fn clipped(&mut self, within: Within, clip: Option<u32>, shape: Shape) -> Option<u32>;
     /// The space within one that is drawn as one picture with this opacity.
@@ -370,9 +372,7 @@ pub fn figure(tree: &Tree<'_>, r: Ref<Node>, style: &Style, port: [f32; 2]) -> O
                 return (width > 0.0 && height > 0.0).then_some(Figure::Rect(rect));
             }
             let radii = [across.min(width / 2.0), down.min(height / 2.0)];
-            let mut path = Path::new();
-            path.add_rounded(rect, [radii; 4]);
-            path
+            Path::rounded(rect, [radii; 4])
         }
         "circle" => {
             let radius = or_zero("r");
@@ -411,6 +411,38 @@ pub fn rule(style: &Style, name: &str) -> Rule {
         true => Rule::EvenOdd,
         false => Rule::NonZero,
     }
+}
+
+/// §13.7.6 Dashing strokes: the lengths, and from where on they go. None for a line without dashes.
+fn dashes(
+    tree: &Tree<'_>,
+    r: Ref<Node>,
+    style: &Style,
+    (path, port): (&Path, [f32; 2]),
+) -> Option<(Vec<f32>, f32)> {
+    let whole = diagonal(port);
+    let value = style.named("stroke-dasharray");
+    if value.is(kw::NONE) {
+        return None;
+    }
+    let all = value.items().split(|item| *item == Item::Comma);
+    let all = all.map(|item| Computed::length_of(value.values(), item, f64::from(whole)));
+    // §9.6.1 The pathLength attribute.
+    let said = tree.attribute(r, "pathLength");
+    let said = said.and_then(|text| text.trim_ascii().parse::<f32>().ok());
+    let by = said.filter(|said| *said >= 0.0).map_or(1.0, |said| {
+        let length = path.length();
+        match length > 0.0 {
+            true => (length / said).min(f32::MAX),
+            false => 0.0,
+        }
+    });
+    let mut all: Vec<f32> = all.map(|v| v as f32 * by).collect();
+    if all.len() % 2 == 1 {
+        all.extend_from_within(..);
+    }
+    let shift = length(style, "stroke-dashoffset", whole).unwrap_or(0.0) * by;
+    Some((all, shift))
 }
 
 /// §13.7 Stroke properties.
@@ -1157,14 +1189,22 @@ fn paint(
             canvas.put(place.within, place.clip, shape, paint);
             return;
         }
-        if !style.named("stroke-dasharray").is(kw::NONE) {
-            canvas.gap("`stroke-dasharray`");
-        }
         if has(style, "vector-effect", "non-scaling-stroke") {
             canvas.gap("`vector-effect`");
         }
         if let Some(pen) = pen(style, place.port) {
-            canvas.put(place.within, place.clip, figure.lined(pen), paint);
+            let path = match figure {
+                Figure::Rect(of) => &Path::rect(*of),
+                Figure::Path(path) => path,
+            };
+            let shape = match dashes(tree, r, style, (path, place.port)) {
+                Some((lengths, shift)) => {
+                    let scale = canvas.scale(place.within);
+                    Shape::Line(path.dashed(&lengths, shift, scale), pen)
+                }
+                None => figure.lined(pen),
+            };
+            canvas.put(place.within, place.clip, shape, paint);
         }
     };
     let order = match is_line_first(style) {

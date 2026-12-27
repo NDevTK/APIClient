@@ -44,6 +44,8 @@ struct Model {
     records: HashMap<Value, Plain>,
     frames: Vec<Vec<Value>>,
     globals: Value,
+    /// The frames of the agents that do not run, in the place of the one that does none.
+    others: Vec<Vec<Vec<Value>>>,
 }
 
 /// SplitMix64.
@@ -117,7 +119,8 @@ fn check(world: &mut World, model: &mut Model) {
         assert_eq!(world.stack.size(), frame.len() + 1);
         assert_eq!(world.stack.frame()[1..=frame.len()], frame[..]);
     }
-    let mut left: Vec<Value> = model.frames.iter().flatten().copied().collect();
+    let stacks = model.others.iter().chain([&model.frames]);
+    let mut left: Vec<Value> = stacks.flatten().flatten().copied().collect();
     left.push(model.globals);
     let mut met = HashMap::new();
     while let Some(v) = left.pop() {
@@ -158,7 +161,26 @@ fn some_value(world: &mut World, model: &Model, random: &mut Random) -> Value {
 }
 
 fn step(world: &mut World, model: &mut Model, random: &mut Random) {
-    match random.below(12) {
+    match random.below(13) {
+        // Another agent goes on, with the frames that it had.
+        12 => {
+            let agent = world.stack.agent() as usize;
+            let to = random.below(model.others.len().max(1) + usize::from(model.others.len() < 3));
+            model
+                .others
+                .resize(model.others.len().max(to + 1).max(agent + 1), Vec::new());
+            model.others[agent] = std::mem::take(&mut model.frames);
+            model.frames = std::mem::take(&mut model.others[to]);
+            let World { mem, stack, .. } = world;
+            stack.turn_to(mem, to as u32);
+            let size = model.frames.last().map_or(0, |frame| frame.len() + 1);
+            assert_eq!((stack.agent(), stack.size()), (to as u32, size));
+            assert!(!stack.is_deep(), "no stack here has so many frames");
+            for (other, frames) in model.others.iter().enumerate().filter(|of| of.0 != to) {
+                let size = frames.last().map_or(0, |frame| frame.len() + 1);
+                assert_eq!(stack.size_of(mem, other as u32), size);
+            }
+        }
         0..=2 => {
             let value = some_value(world, model, random);
             let count = random.next() as u32;
@@ -432,6 +454,7 @@ record! {
         halves: List<u16>,
         words: List<u32>,
         values: List,
+        longs: List<u64>,
     }
 }
 
@@ -672,4 +695,90 @@ fn a_heap_at_its_ceiling_says_so_between_steps() {
     drop(full);
     assert!(heap.has_room(), "what a world held is free once it is gone");
     build(&mut world);
+}
+
+/// Those that nothing names any more are not shown, in whatever block they lie and whoever shares it.
+#[test]
+fn each_record_that_a_world_reaches_is_shown_once() {
+    let heap = Heap::new(&[Kind::of::<Node>(), Kind::of::<Wide>()], 1 << 30);
+    let mut world = World::new(&heap);
+    let mut top = Value::default();
+    for count in 0..200 {
+        let (r, node) = world.mem.make::<Node>(0);
+        (node.count, node.left) = (count, top);
+        // Every third is left out of the chain, with a wide one between.
+        if count % 3 != 0 {
+            top = Value::handle::<NODE, _>(r);
+            world.set_anchor(r);
+        }
+        let _ = world.mem.make::<Wide>(3);
+        if count == 100 {
+            drop(world.fork());
+        }
+    }
+    let mut shown = Vec::new();
+    let count = world.each::<Node>(&mut |r, node| {
+        assert_eq!(world.mem.get(r).count, node.count);
+        shown.push(node.count);
+    });
+    let expected: Vec<u32> = (0..200).filter(|count| count % 3 != 0).collect();
+    assert_eq!((shown, count), (expected, 133));
+}
+
+/// Bytes read and written through `load` and `store` beside the same through words and a plain vector, in worlds that fork.
+#[test]
+fn bytes_are_the_same_whoever_goes_over_them() {
+    let heap = Heap::new(&[Kind::of::<Lists>()], 1 << 30);
+    let mut random = Random(11);
+    let mut world = World::new(&heap);
+    let words = sized(40_000, 600) as u32;
+    let list = List::<u64>::with_room(&mut world.mem, words).lengthened(words);
+    let (row, new) = world.mem.make::<Lists>(0);
+    new.longs = list;
+    world.set_anchor(row);
+    let mut bytes = vec![0_u8; words as usize * 8];
+    let mut kept: Vec<(Root, Vec<u8>)> = Vec::new();
+    for turn in 0..sized(200_000, 4000) {
+        let at = random.below(bytes.len() - 8);
+        let bits = random.next();
+        let mem = &mut world.mem;
+        match random.below(7) {
+            0 => {
+                list.store::<1>(mem, at as u64, bits);
+                bytes[at] = bits as u8;
+            }
+            1 => {
+                list.store::<4>(mem, at as u64, bits);
+                bytes[at..at + 4].copy_from_slice(&bits.to_le_bytes()[..4]);
+            }
+            2 => {
+                list.store::<8>(mem, at as u64, bits);
+                bytes[at..at + 8].copy_from_slice(&bits.to_le_bytes());
+            }
+            3 => {
+                let at = at / 8 * 8;
+                list.set(mem, at as u32 / 8, bits);
+                bytes[at..at + 8].copy_from_slice(&bits.to_le_bytes());
+            }
+            4 => {
+                let at = at / 8 * 8;
+                let word = u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight"));
+                assert_eq!(list.get(mem, at as u32 / 8), Some(word));
+            }
+            _ => {
+                let mut expected = [0; 8];
+                expected[..2].copy_from_slice(&bytes[at..at + 2]);
+                assert_eq!(list.load::<2>(mem, at as u64), u64::from_le_bytes(expected));
+                let whole = u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight"));
+                assert_eq!(list.load::<8>(mem, at as u64), whole);
+            }
+        }
+        if turn % sized(5000, 700) == 0 {
+            kept.push((world.fork(), bytes.clone()));
+            let other = random.below(kept.len());
+            let (root, others) = kept.swap_remove(other);
+            kept.push((world.switch(root), std::mem::replace(&mut bytes, others)));
+            world.collect_all();
+        }
+    }
 }

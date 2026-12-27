@@ -10,7 +10,6 @@ use super::track::{self, Told};
 use super::{Context, early, known, matrix_of, number_of, numbers};
 use crate::given::Given;
 use crate::member::Built;
-use crate::window;
 use raster::matrix::Matrix;
 use raster::path::{Path, Point, Rect, Rule};
 use renderer_canvas::Line;
@@ -118,8 +117,7 @@ fn act(
         let of = picture::of_context(s.mem, r);
         let pixels = picture::ready(s, of)?;
         let made = picture::of_pixels(s, &pixels);
-        super::clear(s.mem, r);
-        note(s, r, Kind::Begins, &[made], style::print_at(s.mem, made));
+        begins(s.interpreter.store, s.mem, r, made);
     }
     let [width, height] = super::size(s.mem, r).map(|side| side as f32);
     let canvas = Rect::new(0.0, 0.0, width, height);
@@ -129,16 +127,16 @@ fn act(
     if seen == 0.0 {
         return Ok(());
     }
-    note(s, r, kind, given, more);
+    note(s.interpreter.store, s.mem, r, kind, given, more);
+    super::drew(s.interpreter, s.mem, r);
     Ok(())
 }
 
-fn note(s: &mut Step<'_, '_>, r: Ref<Context>, kind: Kind, given: &[Value], more: u64) {
-    let store = s.interpreter.store;
-    let (state, state_print) = state::held(store, s.mem, r);
-    let last = s.mem.get(r).last;
+fn note(store: &Store, mem: &mut Mem, r: Ref<Context>, kind: Kind, given: &[Value], more: u64) {
+    let (state, state_print) = state::held(store, mem, r);
+    let last = mem.get(r).last;
     let (count, mut print) = match last.some() {
-        Some(last) => (s.mem.get(last).count, Print::from(s.mem.get(last).print)),
+        Some(last) => (mem.get(last).count, Print::from(mem.get(last).print)),
         None => (0, Print::default()),
     };
     print.word(kind as u64);
@@ -147,12 +145,11 @@ fn note(s: &mut Step<'_, '_>, r: Ref<Context>, kind: Kind, given: &[Value], more
     for v in given.iter().filter_map(|v| v.as_number()) {
         print.word(v.to_bits());
     }
-    let (act, new) = s.mem.make::<Act>(given.len());
+    let (act, new) = mem.make::<Act>(given.len());
     (new.kind, new.count) = (kind as u16, count + 1);
     (new.before, new.state, new.print) = (last, state, print.value());
     new.given.copy_from_slice(given);
-    s.mem.edit(r).last = act;
-    window::drew(s.interpreter, s.mem);
+    mem.edit(r).last = act;
 }
 
 /// Whether nothing is drawn: there is no way back from the canvas, or it has no pixels.
@@ -307,8 +304,8 @@ fn rect(s: &mut Step<'_, '_>, kind: Kind) -> Result<Value, Next> {
         if covers && is_straight && !has_clip {
             // Nothing is left of what was drawn.
             s.work.charge(4);
-            super::clear(s.mem, r);
-            window::drew(s.interpreter, s.mem);
+            super::clear(s.interpreter.store, s.mem, r);
+            super::drew(s.interpreter, s.mem, r);
             return Ok(Value::UNDEFINED);
         }
         act(s, r, kind, &numbers, 0, Some(sides))?;
@@ -420,11 +417,22 @@ fn image(s: &mut Step<'_, '_>) -> Result<Value, Next> {
     let ([left, right], [top, bottom]) = (sorted(dx, dw), sorted(dy, dh));
     let to = Rect::new(left, top, right, bottom);
     let r = super::this(s);
+    show(s, r, (of, own), [from, to])?;
+    Ok(Value::UNDEFINED)
+}
+
+/// Draws a part of a picture, which counts as so large, somewhere.
+pub fn show(
+    s: &mut Step<'_, '_>,
+    r: Ref<Context>,
+    (of, own): (Value, [f64; 2]),
+    [from, to]: [Rect; 2],
+) -> Result<(), Next> {
     // "Clip the source rectangle to the image", and the other in proportion.
     let whole = own.map(|side| side as f32);
     let seen = from.meet(Rect::new(0.0, 0.0, whole[0], whole[1]));
     if from.is_empty() || to.is_empty() || seen.is_empty() || is_flat(s, r) {
-        return Ok(Value::UNDEFINED);
+        return Ok(());
     }
     let by = [
         (to.right - to.left) / (from.right - from.left),
@@ -453,8 +461,14 @@ fn image(s: &mut Step<'_, '_>) -> Result<Value, Next> {
     let numbers = of_pixels.into_iter().chain(to);
     let numbers = numbers.map(|v| Value::number(v.into()));
     let given: Vec<Value> = [of].into_iter().chain(numbers).collect();
-    act(s, r, Kind::Image, &given, print, sides)?;
-    Ok(Value::UNDEFINED)
+    act(s, r, Kind::Image, &given, print, sides)
+}
+
+/// Has a canvas show a picture from its corner, and nothing of what was drawn before.
+pub fn begins(store: &Store, mem: &mut Mem, r: Ref<Context>, of: Value) {
+    mem.edit(r).last = Ref::NONE;
+    let print = style::print_at(mem, of);
+    note(store, mem, r, Kind::Begins, &[of], print);
 }
 
 /// Puts a part of a picture on the canvas as it is: `putImageData()`.

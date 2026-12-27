@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<body><script>/*print*/
+// Each frame has a document of another type, whose scripts say what they find.
+const said = [];
+window.say = (...all) => said.push(all.join(" "));
+const flat = (text) => JSON.stringify(text.replaceAll(' xmlns="http://www.w3.org/1999/xhtml"', "").replaceAll(location.origin, ""));
+const names = ["page.xhtml", "picture.svg", "bad.xhtml", "tree.xml", "nothing.xml", "words.txt", "lines.txt", "nothing.txt", "data.json", "code.js", "look.css", "dot.png", "broken.png"];
+(async () => {
+  for (const name of names) {
+    const frame = document.createElement("iframe");
+    frame.src = "documents/" + name;
+    await new Promise((resolve) => { frame.onload = resolve; document.body.append(frame); });
+    const d = frame.contentDocument;
+    print(name, d.contentType, d.compatMode, d.constructor.name, JSON.stringify(d.title), d.readyState, d.body && d.body.localName, d.doctype && d.doctype.publicId, frame.contentWindow.performance !== undefined);
+    said.splice(0).forEach((line) => print("  ", line));
+    const all = d.contentType.includes("xml") ? new XMLSerializer().serializeToString(d) : d.documentElement.outerHTML;
+    if (name !== "page.xhtml") print("  ", flat(all));
+    if (name === "tree.xml") { const i = d.getElementById("i"); print("  ", d.querySelector("item").getBoundingClientRect().width, frame.contentWindow.getComputedStyle(d.querySelector("item")).color, d.styleSheets.length, i && i.localName); }
+    if (name.endsWith(".png")) print("  ", d.images[0].naturalWidth, d.images[0].complete, JSON.stringify(d.images[0].getBoundingClientRect()), frame.contentWindow.performance.getEntriesByType("resource").length);
+    frame.remove();
+  }
+})();
+</script>

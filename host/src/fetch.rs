@@ -58,6 +58,8 @@ pub struct DocumentRecord {
     /// Its policy container's.
     pub referrer_policy: ReferrerPolicy,
     pub record: DocRecord,
+    /// Whether it is a worker.
+    pub is_worker: bool,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -335,6 +337,15 @@ pub struct Answer {
     status_text: Vec<u8>,
     headers: Vec<Header>,
     body: Vec<u8>,
+}
+
+/// Whether it is a validation or a redirect to somewhere, whose body nobody reads. One that names no address is a response as any.
+fn leads_on(reply: &Reply) -> bool {
+    match reply.status {
+        304 => true,
+        301 | 302 | 303 | 307 | 308 => get(&reply.headers, "location").is_some(),
+        _ => false,
+    }
 }
 
 impl Answer {
@@ -878,6 +889,11 @@ impl Fetch {
             url: h.current.as_str(),
             destination: self.r.destination,
             is_prefetch: self.r.is_prefetch,
+            is_workers: self
+                .r
+                .client
+                .as_ref()
+                .is_some_and(|client| client.is_worker),
             navigation: self.navigation,
             page_headers: &h.pairs,
             body_length: h.body_length,
@@ -1385,10 +1401,10 @@ impl ZoneFetch {
             .remove(&send)
             .expect("the network process answers only a send this zone has out");
         match answer {
-            // Neither a redirect nor a validation has a body that anybody reads, and nobody has an event stream again.
+            // Nobody has an event stream again.
             Ok(reply)
                 if self.fetches[&out.fetch].stream == Some(send)
-                    && !matches!(reply.status, 300..=399)
+                    && !leads_on(&reply)
                     && self.fetches[&out.fetch].r.last_event_id.is_none() =>
             {
                 let a = Answer::of_reply(&reply);
@@ -2048,6 +2064,10 @@ impl ZoneFetch {
             return Err(Stop::NetworkError {
                 why: "a same-origin request to another origin".to_owned(),
             });
+        } else if r.mode == Mode::NoCors && r.asks_redirects && r.asker != Asker::PersonSend {
+            return Err(Stop::NetworkError {
+                why: "a no-cors request to another origin that follows no redirect".to_owned(),
+            });
         } else if r.mode == Mode::NoCors {
             Tainting::Opaque
         } else {
@@ -2136,6 +2156,8 @@ impl ZoneFetch {
         let top_level_navigation = r.destination == Destination::Document;
         let same_site = match (&r.client, &f.top_level) {
             (None, _) => true,
+            // The "site for cookies" of a worker whose origin is no one else's is null in Chrome 159.0.8154.112: it has no site.
+            (Some(c), _) if c.is_worker && matches!(c.origin, Origin::Opaque(_)) => false,
             (Some(c), t) => {
                 let reference = match t {
                     Some(t) if !top_level_navigation => t.clone(),
@@ -2677,6 +2699,7 @@ pub(crate) mod tests {
             origin: origin_of_url(&Url::parse(seen, None).expect("a URL")),
             referrer_policy: ReferrerPolicy::default(),
             record: p.f.doc,
+            is_worker: false,
         });
         p.f = Fetch::new(
             r,
@@ -2707,6 +2730,7 @@ pub(crate) mod tests {
                 origin: origin_of_url(&seen),
                 referrer_policy: ReferrerPolicy::default(),
                 record: f.doc,
+                is_worker: false,
             });
             f.request_origin = origin_of_url(&seen);
             z.hop_facts(&mut f).map(|_| ())
@@ -2735,6 +2759,7 @@ pub(crate) mod tests {
             origin: origin_of_url(&seen),
             referrer_policy: ReferrerPolicy::default(),
             record: f.doc,
+            is_worker: false,
         });
         f.request_origin = origin_of_url(&seen);
         f.method = "POST".to_owned();
@@ -2877,6 +2902,7 @@ pub(crate) mod tests {
                     driven: false,
                     pinned: false,
                 },
+                is_worker: false,
             });
             z.preview(r, site.to_owned()).expect("it would leave")
         };

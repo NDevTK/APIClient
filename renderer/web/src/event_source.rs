@@ -11,13 +11,13 @@ use crate::exception;
 use crate::given::Given;
 use crate::headers::Headers;
 use crate::member::{Built, NEW, does, web};
-use crate::mime::Mime;
 use crate::platform;
 use crate::request::{self, Ends, How, Reply, Request, Use};
 use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::visit::{self, Happened};
 use crate::window;
+use mime_sniff::MimeType;
 use renderer_base::Text;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -181,9 +181,9 @@ fn head(
 ) {
     let (status, kind) = of;
     let is_stream = status == 200
-        && Mime::parse(kind).is_some_and(|kind| {
+        && MimeType::parse(kind).is_some_and(|kind| {
             let charset = kind.parameter("charset");
-            kind.essence == "text/event-stream"
+            kind.essence() == "text/event-stream"
                 && charset.is_none_or(|of| of.is_empty() || of.eq_ignore_ascii_case("utf-8"))
         });
     let given = [Value::int(HEAD), url, Value::boolean(is_stream)];

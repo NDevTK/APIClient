@@ -6,6 +6,7 @@ use apiclient_messages::visit::{
     Window as Sizes,
 };
 use apiclient_messages::{Bytes, List, Str};
+use encoding::Encoding;
 use renderer_solver::{
     Act, Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input,
     Keys, Left, Noted, Pointer, Says, Sent, Typed, Visit, Window,
@@ -14,6 +15,7 @@ use renderer_solver::{
 /// What the page finds, with what of it the solver borrows.
 pub struct Found<'a> {
     of: &'a Opens,
+    file: &'a [u8],
     sources: [(&'static str, &'a str); 3],
     cookies: Vec<&'a str>,
     local: Vec<(&'a str, &'a str)>,
@@ -23,10 +25,12 @@ pub struct Found<'a> {
 }
 
 impl<'a> Found<'a> {
-    pub fn new(of: &'a Opens) -> Found<'a> {
+    /// `file`: the bytes of a document that is a picture, or nothing.
+    pub fn new(of: &'a Opens, file: &'a [u8]) -> Found<'a> {
         let items = |items: &'a [Item]| items.iter().map(|of| (&of.key[..], &of.value[..]));
         Found {
             of,
+            file,
             // By their names in the renderer (renderer/page/src/source.rs).
             sources: [
                 ("location.href", &of.address),
@@ -47,10 +51,12 @@ impl<'a> Found<'a> {
         }
     }
 
-    /// `is_plain`: nothing of it is unknown.
-    pub fn visit(&'a self, is_plain: bool) -> Visit<'a> {
+    /// `is_plain`: nothing of it is unknown. `encoding`: what the document's bytes were in.
+    pub fn visit(&'a self, is_plain: bool, encoding: Encoding) -> Visit<'a> {
         Visit {
             sources: &self.sources,
+            kind: &self.of.kind,
+            file: self.file,
             cookies: &self.cookies,
             local: &self.local,
             session: &self.session,
@@ -84,6 +90,7 @@ impl<'a> Found<'a> {
             secret: Some(self.of.secret),
             is_plain,
             is_apart: self.of.apart,
+            encoding,
         }
     }
 }

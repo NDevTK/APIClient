@@ -8,6 +8,18 @@ real-site evidence for it.
 
 `renderer/solver/src/queue.rs`, `explorer.rs` and `act.rs`. A turn is one quantum of work, given to a path or to a search for the text that leads one. Each rule is an order: nothing is dropped, and a path waits longer the less it can still show.
 
+**The turn** is 1000 units for a solver and 3000 for the person's visit, which runs in a process of its own and is one path. Between two turns the messages that came are taken, so a click waits for one turn. Measured on 2026-12-27 as a visit (3 runs of each, the least; the machine was loaded):
+
+| units a turn | a loop of 40M units | react.dev: 99 % of turns, and those over 1 ms | vuejs.org | developer.mozilla.org |
+|---|---|---|---|---|
+| 1000 | 305 ms | 0.32 ms, 44 | 2.0 ms, 23 | 0.46 ms, 13 |
+| 2000 | | 0.63 ms, 38 | 1.4 ms, 14 | 0.98 ms, 12 |
+| 3000 | 212 ms | 1.02 ms, 46 | 2.4 ms, 15 | 1.8 ms, 20 |
+| 5000 | | 1.7 ms, 53 | 3.1 ms, 22 | 2.4 ms, 26 |
+| 10000 | 196 ms | 4.9 ms, 77 | 5.2 ms, 21 | 4.8 ms, 53 |
+
+At 3000 as many turns take more than a millisecond as at 1000: those are single steps, up to 50 ms long, that no quantum parts. A turn costs about 2.6 microseconds beside its work, so a loop gains 30 % and a page as a whole nothing that shows. Nothing that a solver has of a visit says where the visit's turns ended: an input is taken between two tasks by the page's own clock, and a reply comes with its own time.
+
 **The visit's own path has every second turn** while it can go on, and fifteen of sixteen until its page stands, which is when somebody first does something to the loaded page (below). It is a share and no rank (docs/spec/scheduler.md). A half is the split that names neither side. Once the path brings nothing new, it has fewer: one for two of the others' where it did as much since as before, one for three after twice as much, and so on. On a saved copy of tldraw.com it had half of 86M units until its own clock stood at 45 hours, and nothing came of all but the first 2M. The fifteen are a placeholder: all turns were as good on the pages below and leave nothing to the others where a script before the load never ends. Addresses without queries that a run had come to, by its work (`explore.rs`, one run each, 2026-12-27, with the share until the load alone):
 
 | page | loaded after, of its own work | with half, at 5M, 10M, 40M | with fifteen of sixteen | with all until the load |
@@ -21,6 +33,21 @@ It made no difference on linear.app (326, 326, 334 addresses, 360 at 120M) nor o
 **What is left is shared by lanes, by their work.** A lane is what has so many acts of others on its path, a reply that no server sent counted as one (below), the attacks of those apart from the rest. Each lane has the same share of work, halved for each act: an act more is worth a turn of what has one less, twice over, so no depth of acts starves and none starves the page's own code. The attacks have a lane beside the paths because a place that an attacker's text has come to is proven while others are still found. The halves are the split that names no side; no site has spoken for them.
 
 **A request that did not leave, and one that was refused, have another side.** Only the visit's requests leave, so a forced path that waits for its own would end there, and a page that is seen logged out would show its login alone. Where a script reads the reply, another path goes on with one that is made up: JSON with nothing in it, whose text is sought by what the page asks of it as that of any source is. A reply that came with a status of 400 and above is such a one on the paths that go on as if it had succeeded; one that succeeded is what the server sent on every path. The fork stands where the page asks (its status, a member of its text) and not at the request, so a reply that is only passed on costs one path. Such a path is forced, and its lane has half the share of what stands on replies that came, half again for each further one. It comes 100 ms after the request by the path's clock, which is a placeholder: no site has shown an order of replies and timers that a forced path needs.
+
+**A function that no path called is called by us.** (`renderer/solver/src/uncalled.rs`.) Once a page stands, the functions that its world can reach and that nobody called are looked for, the first closure of each, and again where a path ran code that was new, as soon as others did twice the work that the last look took. Each is called in the world where it was found, by a path of its own, with arguments of which nothing is known: a JSON text with nothing in it, sought by what the function asks of it as a reply is. `this` is the object that holds the function, or one that inherits it from that. Such paths have lanes beside those of the page, each with the share that its acts and made up replies give it, the call counted as an act.
+
+Of a function nothing is known before its first call, so the order of first calls goes by its text: those come before all else in the lane that have `fetch(`, `import(` or another word for a request in them with at most one function around it, and the others when their turn comes by age. The first turn of a call is not cut short at a question that is asked again. Where such a function asked for nothing yet, its path goes on before the others for 256 turns; the 256 is a placeholder, more than the hundred that the loaders of Open WebUI's pages take.
+
+Evidence: Open WebUI 0.14.3, whose server refuses all but its files (`testing/apps.mjs`, one run each, 2026-12-27), by the 452 endpoints that its scripts spell. Without the calls 4 are named after 20M units of work, and of the others none stood in a function that a path had called. With them:
+
+| | 10M | 20M | 40M |
+|---|---|---|---|
+| calls by age alone, the first turn cut short | 49 | 294 | 361 |
+| the first turn whole | 85 | 398 | |
+| those with a word for a request before all else | 403 | 404 | 405 |
+| the same, the app's further files not given to forced paths | 404 | 404 | |
+
+The app is loaded after 6.8M. Four other orders of the paths without the calls named none more at 30M (work counted for turns, turns counted since an arm brought something new, the least work since something new, a visit's share that falls faster): a path that comes to a view by itself does the 6M of the start again behind a dozen answers, where a call takes some thousands.
 
 **What had the fewest turns comes first in a lane.** An answer at a place in the page's code is an arm, and so is a click on an element of a kind (its name and its classes) and a message to the page. What waits is there for an arm: a search for its text, the path that was led to it, and what goes on from there. Its place is
 
@@ -63,6 +90,15 @@ By age alone a request that needs two parameters at once was not made within 8M 
 **All solvers together have half of the machine's memory**, or what the machine has left for them where that is less, each as much as the others (`share` in host/src/solving/mod.rs). The zone states it with each slice of work, so one more page takes from the others at their next slice, and `Explorer::within` shares it out. The half is a placeholder: solving is work behind the page that the person sees, and the half leaves as much to all else. What settles it is how much the person's pages and other programs take on real machines beside solvers of real sites, seen as the count of @SOLVERPAUSED and the time that the system pages.
 
 A new function and a new request count for one turn alone, and a finding for nothing beyond its place. A request is new where none went to its address by its method, or where a parameter, a header or a member of its body has a name that none had there, or it names another operation of its server; another value makes a record and nothing new. Before that each of 45 envelopes that error reports of forced paths sent to one address on the saved tldraw.com brought its path a turn before all others. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
+
+## The agents of one path
+
+`renderer/page/src/workers.rs`. The rules are in docs/renderer-design.md section 3. Two numbers are placeholders:
+
+- **A slice of 50,000 units** for an agent that computes while another can go on. It is short beside a task that a person would notice, and long beside the change of stacks. What settles it is how pages that compute in workers divide their work, by a count of the changes on real sites.
+- **100,000 units for a millisecond** of the clock that another agent's may pass by beside one that computes. On the solver's paths alone: the visit has real time. A page that gives its worker up after some seconds should do so where Chrome's would, so what settles it is the units that such tasks take here beside their time in Chrome.
+
+Acts of others come to a page whose worker computes as to one that waits for an answer: by the work of its path.
 
 ## What a unit of work costs
 
