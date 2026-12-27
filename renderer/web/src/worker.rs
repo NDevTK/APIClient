@@ -50,6 +50,8 @@ record! {
         script: Value,
         /// The messages that came before a module ran: §10.2.4, the step "enable outside port's port message queue" is behind that.
         held: List<Value>,
+        /// What listeners of `error` threw, until what they heard of is told: by turns a `Row` and a text, as `target::reported` has them.
+        pub thrown_beside: List<Value>,
         /// The request that its script stands still for, or none: see `exchange::paused`.
         pub pauses: Ref<Request>,
         /// How much work it did, by which it has its turns, and how much it had done as its task began.
@@ -216,10 +218,15 @@ fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     }
     let how = How {
         mode: How::SAME_ORIGIN,
-        credentials: request::CREDENTIALS
-            .iter()
-            .position(|of| *of == credentials)
-            .expect("a word of the enumeration") as u8,
+        // Chrome 159 takes no notice of the word for a classic one, whose imports of others have none for another origin.
+        credentials: match is_module {
+            true => {
+                let mut all = request::CREDENTIALS.iter();
+                let found = all.position(|of| *of == credentials);
+                found.expect("a word of the enumeration") as u8
+            }
+            false => How::SAME_ORIGIN,
+        },
         ..How::FETCH
     };
     let request = Request::new(interpreter, mem, address, how);
@@ -434,6 +441,15 @@ pub fn runs(s: &mut Step<'_, '_>) -> Next {
         0 => s.read_script(s.at(A), GOT, READ),
         READ => {
             let address = s.at(B);
+            if throws && s.at(GOT).as_int().is_none() {
+                // Why the text is wrong is told as the member's own error.
+                let cells = s.mem.get(s.row(GOT)).cells;
+                let why = s.show(cells.get(s.mem, 0).expect("what is wrong"));
+                let why =
+                    format!("Failed to execute 'importScripts' on 'WorkerGlobalScope': {why}");
+                let why = text::of_str(s.mem, &why);
+                cells.set(s.mem, 0, why);
+            }
             match s.script_read(GOT, s.at(D), address) {
                 Ok(script) => {
                     if !throws {
@@ -467,47 +483,36 @@ pub fn says(s: &mut Step<'_, '_>) -> Next {
     channel::deliver(s)
 }
 
-/// §8.1.4.6 "report an exception", step 7: what the worker whose realm runs did not handle is told to its Worker object, with the event's
-/// members in a `Row`. Whether there is one.
-pub fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, parts: [Value; 4]) -> bool {
-    let Some(r) = of_realm(mem, interpreter.realm) else {
-        return false;
-    };
+/// §8.1.4.6 "report an exception", step 7: what the worker whose realm runs did not handle is told to its Worker object. `parts` and `known`
+/// are what `target::reported` has.
+pub fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, parts: Ref<Row>, known: Value) {
+    let r = of_realm(mem, interpreter.realm).expect("a worker's realm runs");
     let (owner, object) = (mem.get(r).owner, mem.get(r).object);
     let machine = web(interpreter.store).worker_failed;
-    let [message, address, line, column] = parts;
+    // The value itself stays with the worker.
+    let said = Vec::from_iter(mem.get(parts).cells.iter(mem).take(4));
+    let said = said.into_iter().chain([Value::NULL]);
+    let parts = List::default().extend(mem, said);
+    let parts = Row::value(Row::of(mem, parts));
     frames::within(interpreter, mem, owner, |interpreter, mem| {
-        let given = [object, message, address, line, column];
-        tasks::queue(interpreter, mem, machine, given);
+        tasks::queue(interpreter, mem, machine, [parts, known, object]);
     });
-    true
 }
 
-/// The task that brings that to the Worker object in `A`.
+/// The task that brings that to the Worker object in `C`; unhandled there it is one of the realm that has it.
 pub fn failed(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     if s.stage() != 0 {
         if s.at(GOT) == Value::TRUE {
-            let window = window::window(s.interpreter, s.mem);
-            s.mem.edit(window).thrown += 1;
-            let known = s.show(s.at(B));
-            target::print(s, &known);
+            let given = [s.at(A), s.at(B)];
+            return s.run_last(web(s.interpreter.store).reported, given);
         }
         return Next::Return(Value::UNDEFINED);
     }
-    if is_silent(s.mem, s.object(A)) {
+    if is_silent(s.mem, s.object(C)) {
         return Next::Return(Value::UNDEFINED);
     }
-    let given = [
-        ("message", s.at(B)),
-        ("filename", s.at(C)),
-        ("lineno", s.at(D)),
-        ("colno", s.at(renderer_js::machine::E)),
-        ("error", Value::NULL),
-    ];
-    let (home, flags) = (Home::ErrorEvent, event::flag::CANCELABLE);
-    let new = event::create(s.interpreter, s.mem, home, "error", flags, &given);
-    let given = [Value::object(new), s.at(A), Value::int(OUTSIDE)];
+    let given = [target::error_event(s), s.at(C), Value::int(OUTSIDE)];
     s.run(web(s.interpreter.store).dispatch, given, GOT, 1)
 }
 

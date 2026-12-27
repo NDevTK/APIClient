@@ -42,7 +42,7 @@ fn answers(faces: &Shared) {
 
 #[test]
 fn a_page_that_never_rests_is_painted_between_its_tasks() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let sources = [("location.href", "https://a.test/"), ("window.name", "")];
     // Enough of a page that its picture costs as much as several of the tasks.
     let page = PAGE.to_owned() + &"<p>A text in lines.".repeat(1000);
@@ -62,7 +62,7 @@ fn a_page_that_never_rests_is_painted_between_its_tasks() {
 /// A picture rests while it is made, and a font that it saw missing in its first text comes before it has looked at the last one.
 #[test]
 fn a_font_that_comes_while_a_picture_is_made_is_not_missed() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let page = "<!doctype html>".to_owned()
         + &"<p>A text in lines.".repeat(1000)
         + "<script>const p = document.createElement('p');

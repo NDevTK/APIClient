@@ -28,6 +28,8 @@ record! {
         pub message: Value,
         /// What `stack` is once someone asked for it or wrote it, and before that a hole.
         pub shown: Value,
+        /// Of the SyntaxError of a script or a module a `Row` of its [[HostDefined]], its address and the line and the column, or else a hole.
+        place: Value,
     }
 }
 
@@ -118,7 +120,7 @@ impl Interpreter<'_> {
             }
         }
         let (trace, new) = mem.make::<Trace>(0);
-        (new.message, new.shown) = (message, Value::HOLE);
+        (new.message, new.shown, new.place) = (message, Value::HOLE, Value::HOLE);
         let trace = Value::handle::<{ tag::STATE }, _>(trace);
         self.set_field(mem, r, Name::TRACE, trace);
     }
@@ -159,8 +161,30 @@ impl Interpreter<'_> {
         }
     }
 
-    /// Where a value was thrown, if it was the last one that was.
-    pub fn thrown_place(&self, mem: &Mem, thrown: Value) -> Option<Place> {
+    /// Says where in a text the SyntaxError is.
+    pub fn place(&mut self, mem: &mut Mem, error: Value, place: Value) {
+        let trace = error.as_object().and_then(|r| Trace::of(self, mem, r));
+        let trace = trace.expect("an error of the engine's own has one");
+        mem.edit(trace).place = place;
+    }
+
+    /// Where a value was thrown, if it was the last one that was, or where the text is wrong that it is the SyntaxError of, and the
+    /// [[HostDefined]] of that text.
+    pub fn thrown_place(&mut self, mem: &mut Mem, thrown: Value) -> Option<(Place, Value)> {
+        let trace = thrown.as_object().and_then(|r| Trace::of(self, mem, r));
+        if let Some(row) = trace.and_then(|trace| row_of(mem.get(trace).place)) {
+            let cells = mem.get(row).cells;
+            let [host, shown, line, column] =
+                [0, 1, 2, 3].map(|i| cells.get(mem, i).expect("each part of a place"));
+            let number = |of: Value| of.as_int().expect("a line or a column") as u32;
+            let place = Place {
+                address: Some(self.address_text(mem, shown)),
+                line: number(line),
+                column: number(column),
+                ..Place::default()
+            };
+            return Some((place, host));
+        }
         let path = mem.get(self.path);
         let next = path.thrown_at.as_int().filter(|_| path.thrown == thrown)?;
         let call = Call {
@@ -169,7 +193,8 @@ impl Interpreter<'_> {
             op: Some(next.saturating_sub(1) as u32),
             constructs: false,
         };
-        self.place_in_trace(mem, call)
+        let host = self.host_of(mem, call.callee);
+        Some((self.place_in_trace(mem, call)?, host))
     }
 
     /// Gives a trace the calls that stand on the stack, `Error.stackTraceLimit` of them, below the last one of `below` where that is a

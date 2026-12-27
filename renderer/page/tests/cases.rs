@@ -307,7 +307,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let (units, encoding) = encoding::text(&bytes, Kind::Html, None, None);
     let markup = String::from_utf16(&units).expect("whole characters");
     let mut acts = acts(&markup).into_iter();
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
@@ -781,6 +781,7 @@ fn a_request_says_its_referrer_as_in_chrome() {
 fn a_worker_runs_beside_the_page_as_in_chrome() {
     check("worker");
     check("worker_module");
+    check("worker-more");
 }
 
 #[test]
@@ -831,6 +832,11 @@ fn a_fragment_is_scrolled_to_and_a_place_given_back() {
 #[test]
 fn a_document_that_loads_with_a_fragment_stays_at_its_target() {
     check("fragment-loads");
+}
+
+#[test]
+fn errors_and_pictures_are_cloned_as_in_chrome() {
+    check("clone-more");
 }
 
 #[test]

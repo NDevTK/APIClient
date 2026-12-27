@@ -158,7 +158,7 @@ impl Step<'_, '_> {
         host: Value,
         shown: Value,
     ) -> Result<Ref<Object>, Value> {
-        let (code, form) = (self.code_read(from)?, Form::Plain);
+        let (code, form) = (self.placed(from, host, shown)?, Form::Plain);
         let root = self.interpreter.root(self.mem, host, Value::HOLE, shown);
         Ok(self.interpreter.closure(self.mem, code, root, form))
     }
@@ -169,15 +169,27 @@ impl Step<'_, '_> {
     }
 
     /// The code of the module, or the SyntaxError of a text that is none.
-    pub fn module_read(&mut self, from: usize) -> Result<u32, Value> {
-        self.code_read(from)
+    pub fn module_read(&mut self, from: usize, host: Value, shown: Value) -> Result<u32, Value> {
+        self.placed(from, host, shown)
+    }
+
+    /// `code_read` whose SyntaxError knows its place in the text of this [[HostDefined]] and address.
+    fn placed(&mut self, from: usize, host: Value, shown: Value) -> Result<u32, Value> {
+        self.code_read(from).inspect_err(|error| {
+            let cells = self.mem.get(self.row(from)).cells;
+            let [line, column] = [1, 2].map(|i| cells.get(self.mem, i).expect("its place"));
+            let place = List::default().extend(self.mem, [host, shown, line, column]);
+            let place = Row::value(Row::of(self.mem, place));
+            self.interpreter.place(self.mem, *error, place);
+        })
     }
 
     pub fn code_read(&mut self, from: usize) -> Result<u32, Value> {
         match self.at(from).as_int() {
             Some(code) => Ok(code as u32),
             None => {
-                let why = self.show(self.at(from));
+                let why = self.mem.get(self.row(from)).cells.get(self.mem, 0);
+                let why = self.show(why.expect("what is wrong"));
                 let prototype = Intrinsic::SyntaxErrorPrototype;
                 Err(self.interpreter.error(self.mem, prototype, &why))
             }
@@ -221,12 +233,12 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
             Next::Caller { into: BY }
         }
         _ => {
-            let Some(code) = s.at(OWN).as_int() else {
-                let why = s.show(s.at(OWN));
-                return s.error(Intrinsic::SyntaxErrorPrototype, &why);
+            let code = match s.code_read(OWN) {
+                Ok(code) => code,
+                Err(error) => return Next::Throw(error),
             };
             let root = root_by(s, BY);
-            let function = s.interpreter.closure(s.mem, code as u32, root, Form::Plain);
+            let function = s.interpreter.closure(s.mem, code, root, Form::Plain);
             let global = Value::object(s.mem.get(s.interpreter.realm).global);
             tail(Value::object(function), global, Args::NONE)
         }
@@ -317,9 +329,8 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
             )
         }
         -4 => {
-            if s.at(END).as_int().is_none() {
-                let why = s.show(s.at(END));
-                return s.error(Intrinsic::SyntaxErrorPrototype, &why);
+            if let Err(error) = s.code_read(END) {
+                return Next::Throw(error);
             }
             match s.at(NEW_TARGET) {
                 Value::UNDEFINED => s.give(NOW, Value::UNDEFINED, -5),
