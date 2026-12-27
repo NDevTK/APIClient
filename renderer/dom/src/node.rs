@@ -11,6 +11,7 @@ use crate::iterators;
 use crate::name::QName;
 use crate::observe::{self, Watch};
 use crate::pointed::Pointed;
+use crate::raised::{Layers, Raised};
 use crate::ranges;
 use crate::shadow::{self, Root, Slot};
 use renderer_content::store::Name;
@@ -47,6 +48,10 @@ record! {
                 custom: Ref<Custom>,
         /// DOM §4.2.2.1: what it is as a slot.
         slot: Ref<Slot>,
+        /// See `raised`.
+        raised: Ref<Raised>,
+        /// HTML §2.6.1 "explicitly set attr-element": by turns the name of an attribute and the element that a script gave for it.
+        named: List<Value>,
     }
 }
 
@@ -86,6 +91,8 @@ record! {
         focus: Ref<Focus>,
         /// See `pointed`.
         pointed: Ref<Pointed>,
+        /// See `raised`.
+        layers: Ref<Layers>,
         /// See `fragment`.
         target: Ref<Node>,
         start: Ref<Node>,
@@ -697,6 +704,52 @@ pub(crate) fn pointed(mem: &Mem, document: Ref<Node>) -> Ref<Pointed> {
 pub(crate) fn set_pointed(mem: &mut Mem, document: Ref<Node>, pointed: Ref<Pointed>) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).pointed = pointed;
+}
+
+/// What the document has for `raised`, or none.
+pub(crate) fn layers(mem: &Mem, document: Ref<Node>) -> Ref<Layers> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).layers
+}
+
+pub(crate) fn set_layers(mem: &mut Mem, document: Ref<Node>, layers: Ref<Layers>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).layers = layers;
+}
+
+/// What the element has for `raised`, or none.
+pub(crate) fn raised(mem: &Mem, r: Ref<Node>) -> Ref<Raised> {
+    extra(mem, r).map_or(Ref::NONE, |extra| extra.raised)
+}
+
+pub(crate) fn set_raised(mem: &mut Mem, r: Ref<Node>, raised: Ref<Raised>) {
+    extra_mut(mem, r).raised = raised;
+}
+
+/// The element that a script gave for an attribute, as `popoverTargetElement` does.
+pub fn named(mem: &Mem, r: Ref<Node>, name: Name) -> Option<Ref<Node>> {
+    let all = extra(mem, r)?.named;
+    let place = (0..all.len())
+        .step_by(2)
+        .find(|i| all.get(mem, *i) == Some(Value::name(name.0)))?;
+    all.get(mem, place + 1).map(of_value)
+}
+
+/// Has it give the element, or none.
+pub fn set_named(mem: &mut Mem, r: Ref<Node>, name: Name, to: Ref<Node>) {
+    let all = extra(mem, r).map_or(List::default(), |extra| extra.named);
+    let cells: Vec<Value> = all.iter(mem).collect();
+    let others = cells
+        .chunks(2)
+        .filter(|pair| pair[0] != Value::name(name.0));
+    let mut rest: Vec<Value> = others.flatten().copied().collect();
+    if !to.is_none() {
+        rest.extend([Value::name(name.0), value(to)]);
+    }
+    if rest.len() != cells.len() || !to.is_none() {
+        let rest = List::default().extend(mem, rest);
+        extra_mut(mem, r).named = rest;
+    }
 }
 
 /// What the document has for `fragment`: the node, wherever it is now, or none.

@@ -555,6 +555,7 @@ impl Layouter {
                 way: Way::default().behind(at as u32),
                 id,
                 is_fixed: style.position == Position::Fixed,
+                is_top: style.is_top,
                 stand: Stand {
                     at: corner,
                     size: extent,

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!-- person down Escape; up Escape; down Escape; up Escape; down Escape; up Escape; move 20 20; press; release; down Escape; up Escape; down Escape; up Escape; down Escape; up Escape; move 300 300; press; release; move 20 20; press; release; move 300 300; press; release; move 20 20; press; move 300 300; release; down Escape; up Escape; press; release; press; release -->
+<script>/*print*/</script>
+<body style="margin: 0">
+<button id="out" style="position: absolute; left: 0; top: 0; width: 100px; height: 60px">out</button>
+<div id="p" popover style="width: 50px; height: 50px; inset: auto; left: 280px; top: 280px; margin: 0">p</div>
+<div id="m" popover="manual" style="inset: auto; left: 0; top: 200px; margin: 0">m</div>
+<dialog id="d" style="width: 50px; height: 50px; inset: auto; left: 280px; top: 280px; margin: 0">d</dialog>
+<script>
+const [out, p, m, d] = ["out", "p", "m", "d"].map(id => document.getElementById(id));
+const tries = f => { try { return String(f()); } catch (e) { return `${e.name}: ${e.message}`; } };
+const say = (what, e) => print(what, e.type, e.cancelable, e.isTrusted, e.oldState || "", `${p.matches(":popover-open")} ${m.matches(":popover-open")} ${d.open}`);
+for (const [what, e] of [["p", p], ["m", m], ["d", d]]) for (const kind of ["beforetoggle", "cancel", "close"]) e.addEventListener(kind, ev => say(what, ev));
+const watch = name => { const w = new CloseWatcher(); for (const kind of ["cancel", "close"]) { w.addEventListener(kind, ev => say(name, ev)); w[`on${kind}`] = ev => { if (ev.target !== w) print("other"); }; } return w; };
+{
+  const w = watch("one"); print(w.requestClose(), w.close(), w.destroy());
+  const x = watch("two"); print(x.close(), x.requestClose()); const y = watch("three"); y.destroy(); y.close(); y.requestClose();
+  const z = watch("four"); z.addEventListener("cancel", e => e.preventDefault()); z.requestClose(); z.requestClose(); z.close();
+  const c = new AbortController(); const v = new CloseWatcher({ signal: c.signal }); v.onclose = () => print("closed"); c.abort(); v.close(); const u = new CloseWatcher({ signal: AbortSignal.abort() }); u.onclose = () => print("closed"); u.close();
+  print(String(z), Object.getOwnPropertyNames(CloseWatcher.prototype).sort(), tries(() => CloseWatcher()), tries(() => new CloseWatcher({ signal: 1 })));
+}
+let turn = 0;
+const next = () => {
+  turn += 1; print("turn", turn);
+  const acts = {
+    1: () => { watch("a"); watch("b"); watch("c"); },
+    2: () => { p.showPopover(); d.showModal(); },
+    3: () => { addEventListener("keydown", e => e.preventDefault(), { once: true, capture: true }); d.show(); d.closedBy = "none"; },
+  };
+  acts[turn]?.();
+};
+addEventListener("keydown", e => print("keydown", e.key, e.defaultPrevented));
+addEventListener("keyup", e => { print("keyup", `${p.matches(":popover-open")} ${m.matches(":popover-open")} ${d.open}`); next(); });
+let clicks = 0;
+for (const kind of ["pointerdown", "pointerup", "click"]) addEventListener(kind, e => { print(kind, e.target.id || e.target.localName, `${p.matches(":popover-open")} ${m.matches(":popover-open")} ${d.open}`); if (kind === "click") clicked(); }, true);
+const clicked = () => {
+  clicks += 1; print("clicks", clicks);
+  const acts = {
+    1: () => { watch("e").addEventListener("cancel", e => e.preventDefault()); watch("f"); },
+    2: () => { p.showPopover(); m.showPopover(); },
+    3: () => {},
+    4: () => { p.showPopover(); d.closedBy = "any"; },
+    5: () => { d.closedBy = "any"; d.showModal(); },
+  };
+  acts[clicks]?.();
+};
+next();
+</script>

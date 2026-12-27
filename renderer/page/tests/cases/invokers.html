@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- person move 20 20; press; release; move 120 120; press; release; down Tab; up Tab; down Tab; up Tab; down Escape; up Escape; down Enter; up Enter; down Escape; up Escape; move 20 80; press; release; move 300 20; press; release; down Tab; up Tab; down Enter; up Enter; down Space; up Space -->
+<style>body { margin: 0; font: 20px/1 Ahem; } button { position: absolute; left: 0; width: 100px; height: 40px }</style>
+<script>/*print*/</script>
+<body>
+<button id="k" commandfor="d" command="show-modal" style="top: 0">k</button>
+<button id="t" popovertarget="p" style="top: 60px">t</button>
+<dialog id="d" style="width: 200px; height: 200px; margin: 0; inset: auto; left: 100px; top: 100px; border: 0; padding: 0"><p id="q" style="margin: 0; height: 60px">q</p><button id="a" style="top: 100px">a</button><button id="b" style="top: 150px">b</button></dialog>
+<div id="p" popover style="margin: 0; inset: auto; left: 200px; top: 0; width: 200px; height: 90px; border: 0; padding: 0">p<button id="c" style="top: 40px">c</button></div>
+<script>
+const $ = id => document.getElementById(id), name = e => e === null ? "null" : e.id || e.localName;
+const now = () => `${name(document.activeElement)} ${document.activeElement.matches(":focus-visible")} ${$("d").open} ${$("p").matches(":popover-open")}`;
+for (const kind of ["mousedown", "click", "keydown", "keyup"]) addEventListener(kind, e => { const k = e.key ?? ""; print(kind, k, name(e.target), now()); setTimeout(() => print("behind", kind, k, now())); });
+for (const kind of ["focus", "blur"]) addEventListener(kind, e => { if (e.target !== window) print(kind, name(e.target)); }, true);
+print(getComputedStyle($("k"), "").display);
+</script>

@@ -9,8 +9,8 @@ use crate::style::Blocks;
 use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
-    named, platform, reflect, rendering, resize, script, search_params, sheets, storage, svg,
-    tasks, url_record, window,
+    named, platform, popover, reflect, rendering, resize, script, search_params, sheets, storage,
+    svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_dom::custom::Registry;
@@ -277,6 +277,7 @@ pub struct Web {
     pub restore: Machine,
     /// That of `details`.
     pub toggle: Machine,
+    pub raised: toggling::Machines,
     /// Those of `unload` and of `refresh`.
     pub ask_to_leave: Machine,
     pub hide: Machine,
@@ -697,6 +698,11 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
         Some((registry, from)) => custom_elements::behind(&mut call, registry, from, gives),
         None => gives,
     };
+    let gives = if bound.flags & flag::REACTIONS != 0 && bound.side != Side::Get {
+        popover::behind(&mut call, gives)
+    } else {
+        gives
+    };
     let store = call.interpreter.store;
     gives.map(|v| convert::given_back(store, call.mem, v))
 }
@@ -915,7 +921,7 @@ pub fn tables() -> Tables {
     let parsed = machine(&mut tables, "parsed", 3, custom_elements::parsed);
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let area = machine(&mut tables, "area", 1, crate::focus::area);
-    let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
+    let refocus = machine(&mut tables, "refocus", 3, crate::focus::refocus);
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
@@ -994,6 +1000,8 @@ pub fn tables() -> Tables {
     });
     let selection_changed = machine(&mut tables, "selection_changed", 0, crate::selection::tell);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
+    let raised =
+        toggling::Machines::new(&mut |name, own, run| machine(&mut tables, name, own, run));
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
         let above = interface.parent.map(prototype_home);
@@ -1177,6 +1185,7 @@ pub fn tables() -> Tables {
         activate,
         restore,
         toggle,
+        raised,
         ask_to_leave,
         hide,
         refresh,

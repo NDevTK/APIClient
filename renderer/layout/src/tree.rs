@@ -11,6 +11,7 @@ mod fixup;
 
 use crate::counters::{Begun, Counters, Passed};
 use crate::fields::{self, Control, Field};
+use crate::fragment::Way;
 use crate::lines::{Faces, There};
 use crate::lists;
 use crate::store::{BoxId, Contents, One};
@@ -28,6 +29,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
 use renderer_dom::node::{self, Node};
+use renderer_dom::raised;
 use renderer_dom::{Kind, QName, Space, Tree, attributes, flag, shadow};
 use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
@@ -336,6 +338,14 @@ impl Boxes {
         let way = place.at.iter().flat_map(Path::steps);
         way.fold(kids, |kids, at| {
             own(kids[*at as usize].expect("a box shows something"))
+        })
+    }
+
+    /// What stands at the end of a way from another box.
+    pub fn shown_at(&self, from: ShownId, way: &Way) -> ShownId {
+        way.steps().fold(from, |shown, step| {
+            let next = self.shown(shown).kids[step as usize];
+            next.expect("a box says what it shows")
         })
     }
 
@@ -870,6 +880,10 @@ impl Builder {
         if self.is_quirky && (self.stack.is_empty() || is_body) {
             contents.styles.filling(&mut styled);
         }
+        let is_top = raised::is_on_top(source.mem(), r) && styled.own.outer != Outer::None;
+        if is_top {
+            contents.styles.on_top(&mut styled);
+        }
         let is_inline = styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow;
         let (first, listed) = flat(source.store(), source.mem(), r);
         let name = source.mem().get(r).name();
@@ -945,6 +959,9 @@ impl Builder {
         });
         if styled.own.is_list_item {
             self.marker(source, contents, r);
+        }
+        if is_top {
+            self.backdrop(source, contents);
         }
         self.generated(source, contents, Pseudo::Before);
         Poll::Ready(())
@@ -1164,6 +1181,25 @@ impl Builder {
         } else {
             Content::Blocks(Vec::new())
         };
+        self.deliver(contents, content, &styled, shown, Ref::NONE);
+    }
+
+    /// css-position-4 §3.3 The ::backdrop Pseudo-Element. Its box stands in that of the element, and is painted right below it: see `Order`.
+    ///
+    /// Residual. Not covered: that of an element which has no boxes in it, as an image. The next diff builds: a box beside its own. Absence
+    /// shows as: a picture shown as a popover, whose backdrop stays unseen.
+    fn backdrop(&mut self, source: &mut dyn Source, contents: &mut Contents) {
+        let element = self.stack.last().expect("an element is open").element;
+        let Some(style) = source.pseudo(element, Pseudo::Backdrop) else {
+            return;
+        };
+        let mut styled = contents.styles.of(source.store(), &style);
+        if styled.own.outer == Outer::None {
+            return;
+        }
+        contents.styles.on_top(&mut styled);
+        let shown = self.show(Some(&style), element);
+        let content = Content::Blocks(Vec::new());
         self.deliver(contents, content, &styled, shown, Ref::NONE);
     }
 

@@ -1,0 +1,75 @@
+# Google Chrome for Testing 159.0.8154.112
+block
+mousedown  k body false false false
+focus k
+behind mousedown  k false false false
+click  k k false false false
+blur k
+focus a
+behind click  a false true false
+mousedown  q a false true false
+blur a
+focus d
+behind mousedown  d false true false
+click  q d false true false
+behind click  d false true false
+keydown Tab d d true true false
+blur d
+focus a
+behind keydown Tab a true true false
+keyup Tab a a true true false
+behind keyup Tab a true true false
+keydown Tab a a true true false
+blur a
+focus b
+behind keydown Tab b true true false
+keyup Tab b b true true false
+behind keyup Tab b true true false
+keydown Escape b b true true false
+blur b
+focus k
+behind keydown Escape k true false false
+keyup Escape k k true false false
+behind keyup Escape k true false false
+keydown Enter k k true false false
+click  k k true false false
+blur k
+focus a
+behind keydown Enter a true true false
+behind click  a true true false
+keyup Enter a a true true false
+behind keyup Enter a true true false
+keydown Escape a a true true false
+blur a
+focus k
+behind keydown Escape k true false false
+keyup Escape k k true false false
+behind keyup Escape k true false false
+mousedown  t k true false false
+blur k
+focus t
+behind mousedown  t false false false
+click  t t false false false
+behind click  t false false true
+mousedown  p t false false true
+blur t
+behind mousedown  body false false true
+click  p body false false true
+behind click  body false false true
+keydown Tab body body false false true
+focus c
+behind keydown Tab c true false true
+keyup Tab c c true false true
+behind keyup Tab c true false true
+keydown Enter c c true false true
+click  c c true false true
+behind keydown Enter c true false true
+behind click  c true false true
+keyup Enter c c true false true
+behind keyup Enter c true false true
+keydown   c c true false true
+behind keydown   c true false true
+keyup   c c true false true
+click  c c true false true
+behind keyup   c true false true
+behind click  c true false true

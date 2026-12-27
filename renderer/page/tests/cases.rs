@@ -629,6 +629,31 @@ fn details_fold_as_in_chrome() {
 }
 
 #[test]
+fn dialogs_open_and_close_as_in_chrome() {
+    check("dialogs");
+}
+
+#[test]
+fn popovers_show_and_hide_as_in_chrome() {
+    check("popovers");
+}
+
+#[test]
+fn a_close_request_closes_what_it_does_in_chrome() {
+    check("closes");
+}
+
+#[test]
+fn buttons_open_dialogs_and_popovers_as_in_chrome() {
+    check("invokers");
+}
+
+#[test]
+fn the_top_layer_stands_where_it_does_in_chrome() {
+    check("layers");
+}
+
+#[test]
 fn a_point_is_beside_the_letter_that_it_is_in_chrome() {
     check("caret");
 }

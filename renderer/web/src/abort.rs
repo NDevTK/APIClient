@@ -1,5 +1,6 @@
 //! DOM §3 Aborting ongoing activities.
 
+use crate::close_watcher;
 use crate::event;
 use crate::exception;
 use crate::given::Given;
@@ -25,7 +26,8 @@ record! {
         reason: Value,
         /// "Abort algorithms": by turns the list a listener is taken out of, and the listener.
                 removes: List<Value>,
-        /// The same of streams, `Row`s of tasks for `streams::run`, and promises that are rejected with the reason.
+        /// The same of streams, `Row`s of tasks for `streams::run`, promises that are rejected with the reason, and each CloseWatcher that is
+        /// destroyed.
         does: List<Value>,
         sources: List<Value>,
         dependents: List<Value>,
@@ -264,6 +266,13 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
     let does = s.mem.get(signal).does;
     if let Some(tasks) = does.get(s.mem, 0) {
         does_not(s.mem, object.as_object().expect("a signal"), tasks);
+        if let Some(r) = tasks
+            .as_object()
+            .filter(|r| s.mem.get(*r).is(Class::Platform))
+        {
+            close_watcher::destroys(s.interpreter, s.mem, r);
+            return s.to(1);
+        }
         if let Some(promise) = tasks.as_object() {
             if !promise::is_pending(s.mem, tasks) {
                 return s.to(1);
