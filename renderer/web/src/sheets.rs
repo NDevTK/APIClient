@@ -1297,13 +1297,19 @@ impl Styled {
         &self,
         answers: &Answers<'_>,
         element: Ref<Node>,
-        (pseudo, name): PartName,
+        ((pseudo, name), states): (PartName, u8),
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let name = pseudo.with(answers.states.store.name(name).0);
         let of = self.matching(answers);
-        resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
+        resolver.pseudo_in(
+            &mut maker,
+            &self.scopes,
+            of,
+            (element, around),
+            (name, states),
+        )
     }
 
     /// See `Resolver::within`.
@@ -1430,7 +1436,7 @@ impl Styled {
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
-        let (of, name) = (self.matching(answers), (Pseudo::FirstLetter, 0));
+        let (of, name) = (self.matching(answers), ((Pseudo::FirstLetter, 0), 0));
         resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
     }
 

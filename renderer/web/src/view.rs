@@ -607,8 +607,18 @@ pub fn window_at(s: &mut Step<'_, '_>) -> Early<[f64; 2]> {
     Ok(found.unwrap_or_default())
 }
 
-/// The element that is on top at this point of the window, or none outside of it, and css-ui-4 §6.1 `cursor` of the pointer there.
-pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<(Ref<Node>, &'static str)>> {
+/// What is on top at a point of the window.
+#[derive(Clone, Copy)]
+pub struct Top {
+    pub element: Ref<Node>,
+    /// css-ui-4 §6.1 `cursor` of the pointer there.
+    pub cursor: &'static str,
+    /// Which part of a control it is: `fields::Part::number`.
+    pub part: u32,
+}
+
+/// The element that is on top at this point of the window, or none outside of it.
+pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
     let document = window::document(s.interpreter, s.mem);
     let mut looked = Work::new(u32::MAX);
     let found = asked_with(s, document, |view, faces| {
@@ -618,13 +628,22 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<(Ref<Node>,
         let hits = view.hits(&mut looked);
         let first = view.at_point(&hits, point, faces, &mut looked).next();
         let is_text = first.is_some_and(|at| matches!(at.on, On::Text));
+        let part = first.map_or(0, |at| at.part);
         let first = first.map(|at| at.element);
         let r = first.or_else(|| node::document_element(view.mem(), document).some())?;
         // Its images, each before a comma, are not looked at.
         let words = words(view.style(r).named("cursor"));
-        Some(match words.last().copied() {
-            Some("auto") | None => (r, if is_text { "text" } else { "default" }),
-            Some(word) => (r, word.strip_prefix("-webkit-").unwrap_or(word)),
+        let cursor = match words.last().copied() {
+            Some("auto") | None => match is_text {
+                true => "text",
+                false => "default",
+            },
+            Some(word) => word.strip_prefix("-webkit-").unwrap_or(word),
+        };
+        Some(Top {
+            element: r,
+            cursor,
+            part,
         })
     })?;
     s.work.charge(looked.charged());

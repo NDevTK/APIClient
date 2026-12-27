@@ -190,6 +190,7 @@ impl View<'_> {
                             hit::On::Foreign(at, point) => Look::Foreign(unit, hit.of, at, point),
                             on => Look::At(At {
                                 element: hit.of,
+                                part: 0,
                                 on: match on {
                                     hit::On::Letters => On::Text,
                                     _ => On::Inline,
