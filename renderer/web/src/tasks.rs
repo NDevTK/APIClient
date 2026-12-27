@@ -22,6 +22,7 @@ use crate::window;
 use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
+use renderer_js::builtins::promise;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OPERANDS, OWN, Operands, Step, operands};
@@ -61,6 +62,8 @@ record! {
         /// The timers by their numbers, from 1 on.
         timers: List<Value>,
         pub frames: Ref<Frames>,
+        /// Once a call was made that nobody made, see `uncalled`: what it gave, a hole until it returned, and then what was in `waiting` before.
+        called: Ref<Row>,
         /// The tasks of requestIdleCallback() by their numbers, from 1 on.
         idles: List<Value>,
         /// HTML §3.1.3 "load timing info": when the steps of the load came, as `STEPS` has them, or holes.
@@ -422,6 +425,50 @@ fn make<const N: usize>(mem: &mut Mem, machine: Machine, given: [Value; N]) -> R
     let (r, new) = mem.make::<Task>(0);
     (new.machine, new.given, new.every) = (Value::int(machine.number()), given, -1.0);
     r
+}
+
+/// All that waits in the window waits until it is taken up again, whenever it is due. For a path on which something is done to the page that
+/// nobody does, and which is there for what comes of that.
+pub fn sets_aside(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let r = of(interpreter, mem);
+    // Another such call may be what this one stands behind.
+    takes_up(interpreter, mem);
+    let waiting = std::mem::take(&mut mem.edit(r).waiting);
+    let mut called = List::default().push(mem, Value::HOLE);
+    for at in 0..waiting.len() {
+        let task = waiting.get(mem, at).expect("inside the heap");
+        called = called.push(mem, task);
+    }
+    let called = Row::of(mem, called);
+    mem.edit(r).called = called;
+}
+
+pub fn takes_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let r = of(interpreter, mem);
+    let row = mem.get(r).called;
+    if row.is_none() {
+        return;
+    }
+    let called = mem.get(row).cells;
+    for at in 1..called.len() {
+        let task = called.get(mem, at).expect("inside the list");
+        push(mem, r, task);
+    }
+    let called = called.cut(mem, 1);
+    mem.edit(row).cells = called;
+}
+
+/// Such a call gave this.
+pub fn gave(interpreter: &Interpreter<'_>, mem: &mut Mem, v: Value) {
+    let called = mem.get(mem.get(of(interpreter, mem)).called).cells;
+    called.set(mem, 0, v);
+}
+
+/// Whether what it gave is a promise that is not settled.
+pub fn is_owed(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let called = mem.get(mem.get(of(interpreter, mem)).called).cells;
+    let is_pending = |v| promise::is_promise(mem, v) && promise::is_pending(mem, v);
+    called.get(mem, 0).is_some_and(is_pending)
 }
 
 /// When the next task is due, or none if none waits.

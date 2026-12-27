@@ -16,6 +16,7 @@ use crate::step::Step;
 use crate::table::Table;
 use crate::trail::Trail;
 use crate::way::Way;
+use renderer_js::store::Name;
 use renderer_page::source::is_attackers;
 use renderer_page::{
     Aim, Answer, Asked, Comes, Destination, Ends, Filter, Happened, Heard, Leaves, Pages, Reply,
@@ -211,6 +212,8 @@ pub(crate) struct Requests {
     named: Table<u32>,
     /// Those that asked for something and may have an answer to come, or more of one.
     open: Vec<Open>,
+    /// The same of what the page asked for before a call that nobody made, while the path is there for what came of that.
+    aside: Vec<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
     pub given: Trail<Given>,
@@ -227,6 +230,17 @@ pub(crate) enum Then {
     /// comes before any answer: HTML §8.1.7.3 has the event loop go on while a fetch is out, and one may never end. In milliseconds since
     /// the page began, by [`Explorer::clock`]; none where nothing else is due.
     Rests(u32, Option<f64>),
+}
+
+impl Requests {
+    /// No answer comes to what the page asked for until now, before [`Requests::takes_up`].
+    pub fn sets_aside(&mut self) {
+        self.aside.append(&mut self.open);
+    }
+
+    pub fn takes_up(&mut self) {
+        self.open.append(&mut self.aside);
+    }
 }
 
 impl Network {
@@ -389,8 +403,6 @@ impl Explorer<'_> {
     /// The page asks for something. Whether the path goes on, which it does not where `asks` is off and nobody asked before.
     pub(crate) fn asked(&mut self, here: &mut Here, asked: Asked, asks: bool) -> bool {
         let mut sent = self.pages.sent(&self.world, asked);
-        // What brings more of the page's own scripts is not yet what they are for.
-        here.way.is_to_ask &= !is_of_a_script(asked.purpose);
         // Paths that ask the same number their requests each in its own way.
         sent.by = sent.by.map(|id| {
             let known = here.way.requests.named.get(id).copied();
@@ -422,6 +434,7 @@ impl Explorer<'_> {
             }
         }
         let marks = Marks::of(&here.way);
+        let name = self.without_query(&sent);
         let behind = Behind::of(asked.purpose, sent.mode);
         let at = self.pages.time_of(&self.world, asked.id);
         let since = self.since();
@@ -433,7 +446,12 @@ impl Explorer<'_> {
         );
         if asks && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
-            here.brings |= self.record(here, asked, entry);
+            let is_new = self.record(here, asked, entry) && self.is_another(name);
+            if is_of_a_script(asked.purpose) || is_new && asked.purpose.runs() {
+                self.has_asked(here);
+            }
+            self.asked_new += u64::from(is_new && is_of_a_script(asked.purpose));
+            here.brings |= is_new;
         }
         if let Some(entry) = entry {
             if names {
@@ -448,6 +466,20 @@ impl Explorer<'_> {
             });
         }
         entry.is_some()
+    }
+
+    /// The method and the address without its query, as one name.
+    fn without_query(&self, sent: &Sent) -> Name {
+        let address = sent.address.split(['?', '#']).next().unwrap_or_default();
+        self.store.name(&format!("{} {address}", sent.method))
+    }
+
+    /// Whether a request that no path had made says something of the app. One that is asked anew with another value in its query, as a poll with
+    /// the time in it, says less each time: the first does, and then each that makes them twice as many.
+    fn is_another(&mut self, name: Name) -> bool {
+        let count = self.asked_of.entry(name).or_default();
+        *count += 1;
+        count.is_power_of_two()
     }
 
     /// Whether the path asks the attacker's own server for something: a script, which is the attack's program, or what a script reads, whose
@@ -705,8 +737,7 @@ impl Explorer<'_> {
                 self.pages.waits_again(&mut self.world);
                 let other = self.world.switch(mine);
                 let sent = &self.network.entries[given.open.entry as usize].sent;
-                let address = sent.address.split(['?', '#']).next().unwrap_or_default();
-                let to = self.store.name(&format!("{} {address}", sent.method));
+                let to = self.without_query(sent);
                 let arm = self.queue.arm(To::Reply(to));
                 let rank = Rank::of([arm].into(), &way);
                 let mut path = Waiting::at(Stand::at(other, way));

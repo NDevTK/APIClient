@@ -97,3 +97,40 @@ fn a_replaced_start_is_the_page_s_own() {
         const get = id => fetch(base + '/' + `/api/${id}/r`.replace(/^[/]+/, ''));";
     assert_eq!(records(script), ["get: GET v1/api/{}/r"]);
 }
+
+/// The page's own timers wait while a call goes on, and go on where the call waits for one.
+#[test]
+fn what_the_page_was_about_to_do_waits() {
+    let script = "let turns = 0; const ready = new Promise(is => setTimeout(is, 5000));
+        setInterval(() => { turns++; }, 10);
+        const load = async id => { await ready; fetch('of/' + id); };
+        const soon = async () => { const seen = turns; await new Promise(is => setTimeout(is, 50)); fetch(seen === turns ? 'quiet' : 'busy'); };";
+    let all = records(script);
+    assert_eq!(all, ["load: GET of/{}", "soon: GET quiet"]);
+    assert_eq!(all, within(1 << 27, script));
+}
+
+/// The methods beside one that asked are called before most of what lies elsewhere.
+#[test]
+fn one_that_asks_leads_to_those_beside_it() {
+    let others = "kept[kept.length] = function() { return 1; };".repeat(20);
+    let blocks = format!("{{ {others} }}").repeat(100);
+    let methods: String = (0..30)
+        .map(|i| format!("static m{i}(id) {{ return fetch('m{i}/' + id); }}"))
+        .collect();
+    let script = format!(
+        "<!doctype html><script>var kept = []; {} class Api {{ {methods} }} {}</script>",
+        blocks, blocks,
+    );
+    let store = renderer_page::store();
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, &script, &Visit::of(&visit));
+    while explorer.records.len() < 30 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    let called = explorer.called.len();
+    assert!(called < 1500, "{called} of 4,030 functions were called");
+}

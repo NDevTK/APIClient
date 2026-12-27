@@ -123,7 +123,6 @@ impl Item {
             }
             Item::Seek(seek) => seek.let_go(),
             Item::Attack(attack) => attack.let_go(),
-            Item::Uncalled(all) => all.stand.let_go(),
         }
     }
 }
@@ -152,6 +151,12 @@ impl Explorer<'_> {
         }
         if self.queue.let_go(&mut has_room) {
             return true;
+        }
+        for base in self.uncalled.bases.iter_mut().rev() {
+            base.stand.let_go();
+            if has_room() {
+                return true;
+            }
         }
         if let Some(pictures) = &mut self.pictures {
             pictures.let_go();
