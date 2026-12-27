@@ -12,6 +12,7 @@ pub mod name;
 pub mod node;
 pub mod observe;
 pub mod pointed;
+pub mod raised;
 pub mod ranges;
 pub mod shadow;
 
@@ -32,6 +33,9 @@ pub const KINDS: &[renderer_heap::Kind] = &[
     renderer_heap::Kind::of::<custom::Custom>(),
     renderer_heap::Kind::of::<focus::Focus>(),
     renderer_heap::Kind::of::<pointed::Pointed>(),
+    renderer_heap::Kind::of::<raised::Raised>(),
+    renderer_heap::Kind::of::<raised::Layers>(),
+    renderer_heap::Kind::of::<raised::Watcher>(),
     renderer_heap::Kind::of::<shadow::Root>(),
     renderer_heap::Kind::of::<shadow::Slot>(),
     renderer_heap::Kind::of::<Changes>(),

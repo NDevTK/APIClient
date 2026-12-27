@@ -3,8 +3,7 @@
 //! What came is there as a whole, so there is one turn for all that it brings: each event with its jobs behind it, as Chrome 159
 //! fires them for a body in one piece. A synchronous one rests where it is until its answer is there (`paused`), and no task runs.
 //!
-//! Residual: `responseXML` and a response type of `document` for an XML document, and one of `blob`. The diffs that build the
-//! XML parser and the Blob class bring them; until then a path that reads one ends by that name.
+//! Residual: a response type of `blob`. The diff that builds the Blob class brings it; until then a path that reads one ends by that name.
 
 use crate::address::{self, Resolved};
 use crate::blob;
@@ -14,7 +13,6 @@ use crate::event;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::headers::{Guard, Headers, is_token};
-use crate::markup;
 use crate::member::{Built, NEW, attribute, does, steps, web};
 use crate::mime::Mime;
 use crate::platform;
@@ -872,7 +870,18 @@ fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
         }
         Some(mime) if !mime.is_xml() => Next::Return(Value::NULL),
         _ if came(store, s.mem, r)[0] == 0.0 => Next::Return(Value::NULL),
-        _ => Next::Gap(markup::XML),
+        // One that says nothing of its type is `text/xml`: §3.6.6 Response MIME type.
+        mime => {
+            let text = match text_response(store, s.mem, r) {
+                Ok(text) => text,
+                Err(gap) => return Next::Gap(gap),
+            };
+            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence);
+            let kind = Value::name(store.name(&kind).0);
+            let address = body::address(store, s.mem, reply);
+            let given = [text, address, kind, Value::TRUE];
+            s.run(web(store).parse_xml, given, OWN, 1)
+        }
     }
 }
 

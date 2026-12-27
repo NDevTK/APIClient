@@ -3,6 +3,7 @@
 
 use crate::activation;
 use crate::address::{self, Resolved};
+use crate::dialog;
 use crate::event;
 use crate::exception;
 use crate::form_data;
@@ -58,8 +59,6 @@ pub const FORM: &[Built] = &[
 
 /// §4.10.22.3 "submit" the form in `A` by the button in `B` or null. `C`: whether its constraints and its listeners are asked, as
 /// they are not by submit().
-///
-/// Residual: `method=dialog` does nothing, as in a form outside of a dialog. The diff that builds the dialog element closes it.
 pub fn submit(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     /// The address that the form goes to.
@@ -113,7 +112,19 @@ pub fn submit(s: &mut Step<'_, '_>) -> Next {
                 return s.to(GOES);
             }
         }
-        GOES if said(s, "method", "formmethod").0 == "dialog" => {}
+        GOES if said(s, "method", "formmethod").0 == "dialog" => {
+            let Some(dialog) = dialog::around(s.interpreter, s.mem, form) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            let states = States { store, mem: s.mem };
+            // Chrome 159 differs from §4.10.22.3 step 11: without a button the result is the empty text.
+            let result = match submitter {
+                Some(button) => states.value(button, "value").unwrap_or(Value::HOLE),
+                None => Value::name(Name::EMPTY.0),
+            };
+            let given = [Value::object(dialog), result, Value::NULL];
+            return s.run_last(web(store).raised.close_dialog, given);
+        }
         GOES => {
             let given = [Value::object(form), s.at(B)];
             return s.run(web(store).collect, given, LIST, COLLECTED);

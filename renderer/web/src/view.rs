@@ -15,6 +15,7 @@ use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_dom::Node;
 use renderer_dom::node as dom;
+use renderer_dom::raised;
 use renderer_dom::ranges::{Point, index};
 use renderer_dom::shadow;
 use renderer_dom::{Kind, QName, Tree};
@@ -47,6 +48,16 @@ fn asked<R>(
     let styled = boxes::ready(s)?;
     let view = |view: Option<View<'_>>| view.map(|view| ask(&view));
     Ok(boxes::view(s.interpreter, s.mem, &styled, view))
+}
+
+/// Whether a point of the window lies in the rectangle around the boxes of an element.
+pub fn is_within(s: &mut Step<'_, '_>, r: Ref<Node>, point: [f64; 2]) -> Early<bool> {
+    let rect = asked(s, r, |view| view.rect(r))?;
+    Ok(rect.is_some_and(|[left, top, width, height]| {
+        let sides = [(left, width), (top, height)];
+        let mut sides = sides.iter().zip(point);
+        sides.all(|((from, size), at)| (*from..=from + size).contains(&at))
+    }))
 }
 
 /// The same with how wide each letter of a text is, for what is asked of a place within one.
@@ -182,6 +193,7 @@ fn offset_parent(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
         || r == root
         || r == body
         || position(r) == "fixed" && view.container(r).is_none()
+        || raised::is_on_top(mem, r)
     {
         return Ref::NONE;
     }

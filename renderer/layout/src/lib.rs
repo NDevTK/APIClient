@@ -4,6 +4,7 @@
 mod away;
 mod breaks;
 pub mod caret;
+mod counters;
 pub mod fields;
 mod flex;
 pub mod floats;
@@ -13,6 +14,7 @@ pub mod fragment;
 pub mod grid;
 pub mod hit;
 pub mod lines;
+pub mod lists;
 pub mod order;
 pub mod place;
 pub mod stacking;

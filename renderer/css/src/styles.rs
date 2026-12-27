@@ -49,6 +49,7 @@ struct Boxes {
     display: u16,
     position: u16,
     float: u16,
+    overlay: u16,
     overflow: [u16; 2],
     /// The style and the width of each side.
     borders: [(u16, u16); 4],
@@ -79,6 +80,7 @@ fn ids() -> &'static Ids {
             display: longhand("display"),
             position: longhand("position"),
             float: longhand("float"),
+            overlay: longhand("overlay"),
             overflow: [longhand("overflow-x"), longhand("overflow-y")],
             borders: ["top", "right", "bottom", "left"].map(|side| {
                 let of = |what: &str| longhand(&format!("border-{side}-{what}"));
@@ -134,6 +136,8 @@ pub enum Kind {
     Mark,
     /// `::before` or `::after`, for which `content: normal` is `none` (css-content-3 §2).
     Generated,
+    /// `::backdrop`, which is in the top layer.
+    Backdrop,
 }
 
 /// A value that a longhand has, and where it stands.
@@ -820,6 +824,15 @@ impl Making<'_> {
     /// What a computed value is by others of the element, once all have theirs.
     fn adjust(&mut self, is_root: bool, kind: Kind) {
         let ids = &ids().boxes;
+        // css-position-4 §3.1: what is in the top layer is out of the flow, and has a box.
+        if kind == Kind::Backdrop || self.word(ids.overlay) == "auto" {
+            if matches!(self.word(ids.position), "static" | "relative") {
+                self.put_word(ids.position, "absolute");
+            }
+            if self.word(ids.display) == "contents" {
+                self.put_word(ids.display, "block");
+            }
+        }
         // css-display-3 §2.7 Automatic Box Type Transformations, and css-position-3 §2.
         let away = matches!(self.word(ids.position), "absolute" | "fixed");
         if away {

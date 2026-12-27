@@ -3,13 +3,14 @@
 
 use crate::animation;
 use crate::convert::{self, Now};
+use crate::request::ImageFile;
 use crate::select::Queries;
 use crate::style::Blocks;
 use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
-    named, platform, reflect, rendering, resize, script, search_params, sheets, storage, svg,
-    tasks, url_record, window,
+    named, platform, popover, reflect, rendering, resize, script, search_params, sheets, storage,
+    svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_dom::custom::Registry;
@@ -218,6 +219,8 @@ pub struct Web {
     pub cache_came: Machine,
     /// `cookie::read`.
     pub cookies_read: Machine,
+    /// `sensors::tells`.
+    pub senses: Machine,
     /// `browser::calls_back`.
     pub calls_back: Machine,
     /// `broadcast::brings`.
@@ -276,6 +279,7 @@ pub struct Web {
     pub restore: Machine,
     /// That of `details`.
     pub toggle: Machine,
+    pub raised: toggling::Machines,
     /// Those of `unload` and of `refresh`.
     pub ask_to_leave: Machine,
     pub hide: Machine,
@@ -295,6 +299,7 @@ pub struct Web {
     pub exchange: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
+    pub parse_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
     /// `history::traverse`.
@@ -360,16 +365,16 @@ pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
 
 /// Who decodes the images of a page, of which the same bytes are the same at any time.
 pub trait Images {
-    /// The size of an image by its file, and the number that who draws the page knows it by, or none for bytes that are none.
-    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)>;
+    /// An image by its file and whether that is an SVG, or none for bytes that are none.
+    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
 }
 
 /// One that has sizes only.
-impl<F: Fn(Vec<u8>) -> Option<([u32; 2], u32)>> Images for F {
-    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)> {
-        self(file)
+impl<F: Fn(Vec<u8>, bool) -> Option<ImageFile>> Images for F {
+    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
+        self(file, is_svg)
     }
 
     fn pixels(&self, _: u32) -> Option<Pixels> {
@@ -695,6 +700,11 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
         Some((registry, from)) => custom_elements::behind(&mut call, registry, from, gives),
         None => gives,
     };
+    let gives = if bound.flags & flag::REACTIONS != 0 && bound.side != Side::Get {
+        popover::behind(&mut call, gives)
+    } else {
+        gives
+    };
     let store = call.interpreter.store;
     gives.map(|v| convert::given_back(store, call.mem, v))
 }
@@ -861,6 +871,7 @@ pub fn tables() -> Tables {
         2,
         crate::markup::parse_document,
     );
+    let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
     let serialize = machine(&mut tables, "serialize", 6, |s| {
         crate::markup::serialize(s, crate::markup::Of::Inside)
     });
@@ -923,6 +934,7 @@ pub fn tables() -> Tables {
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
     let cookies_read = machine(&mut tables, "cookies_read", 1, crate::cookie::read);
+    let senses = machine(&mut tables, "senses", 0, crate::sensors::tells);
     let calls_back = machine(&mut tables, "calls_back", 1, crate::browser::calls_back);
     let broadcast = machine(&mut tables, "broadcast", 0, crate::broadcast::brings);
     let permission_asked = machine(
@@ -991,6 +1003,8 @@ pub fn tables() -> Tables {
     });
     let selection_changed = machine(&mut tables, "selection_changed", 0, crate::selection::tell);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
+    let raised =
+        toggling::Machines::new(&mut |name, own, run| machine(&mut tables, name, own, run));
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
         let above = interface.parent.map(prototype_home);
@@ -1135,6 +1149,7 @@ pub fn tables() -> Tables {
         seals,
         cache_came,
         cookies_read,
+        senses,
         calls_back,
         broadcast,
         permission_asked,
@@ -1174,6 +1189,7 @@ pub fn tables() -> Tables {
         activate,
         restore,
         toggle,
+        raised,
         ask_to_leave,
         hide,
         refresh,
@@ -1188,6 +1204,7 @@ pub fn tables() -> Tables {
         exchange,
         extract,
         parse_document,
+        parse_xml,
         serialize,
         rejects,
         traverse,

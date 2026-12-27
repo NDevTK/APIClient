@@ -107,7 +107,9 @@ impl One {
             let caret = boxes::caret(store, mem, self.document);
             let page = Page {
                 caret: caret.map(|(of, at)| Caret { of, at }),
-                image: &|address: &str| boxes::image(store, mem, images, address),
+                image: &|address: &str, by_cors| {
+                    boxes::image(store, mem, images, (address, by_cors))
+                },
                 look: &|r| boxes::look(store, mem, r),
                 laid: view.laid(),
                 body: document::body(mem, self.document).some(),

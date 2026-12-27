@@ -177,6 +177,10 @@ Text.convertRectFromNode
 Text.getBoxQuads
 TextMetrics.emHeightAscent
 TextMetrics.emHeightDescent
+Touch.altitudeAngle
+Touch.azimuthAngle
+Touch.touchType
+TouchEvent.getModifierState
 Window.fence
 Window.getDigitalGoodsService
 Window.maximize

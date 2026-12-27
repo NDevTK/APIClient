@@ -1,11 +1,12 @@
 //! What layout reads of a style, as numbers and words of its own. Two styles that differ in nothing here lay a box out alike, so a box
 //! goes by these and not by its style (docs/renderer-design.md §15).
 
+use crate::counters::{self, Says};
 use crate::grid::style::{Grid, GridLine, Lines};
 use crate::store::{One, Ones};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
-use renderer_content::store::Store;
+use renderer_content::store::{Name, Store};
 use renderer_css::grammar::Grammar;
 use renderer_css::numeric::Unit;
 use renderer_css::style::{Computed, Style};
@@ -209,6 +210,8 @@ pub struct BoxStyle {
     pub outer: Outer,
     pub inner: Inner,
     pub is_list_item: bool,
+    /// It is the marker beside a list item: see `lists`.
+    pub is_marker: bool,
     pub position: Position,
     /// But for what `will-change` says, which is in that of a box: see `Holds::of`.
     pub holds: Holds,
@@ -246,6 +249,8 @@ pub struct BoxStyle {
     /// css-contain-3 §4.1 `content-visibility: hidden`: nothing in it is painted or hit. It is laid out all the same, for who asks for a
     /// place in it.
     pub skips: bool,
+    /// css-position-4 §3: it is in the top layer, so the window holds it.
+    pub is_top: bool,
     /// How it lays out its items, of a flex container, and what it says as an item itself.
     pub flex: Option<Flex>,
     /// The same of a grid container.
@@ -420,6 +425,10 @@ pub struct Font {
     /// In percent.
     pub stretch: Float,
     pub is_italic: bool,
+    /// css-fonts-4 §8.2 `font-optical-sizing`: whether a font with the axis `opsz` is taken at the text's size.
+    pub is_optical: bool,
+    /// §8.3 `font-variation-settings`: axes and their values.
+    pub axes: Vec<([u8; 4], Float)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -511,6 +520,8 @@ impl PageFaces {
 pub struct Styled {
     pub own: One<BoxStyle>,
     pub text: One<TextStyle>,
+    /// What it says of counters, if anything.
+    pub counts: Option<Arc<Vec<(Name, Says)>>>,
 }
 
 /// Every such value once, so that they are compared by their places.
@@ -541,6 +552,9 @@ impl Styles {
         let styled = Styled {
             own: self.boxes.put(own),
             text: self.texts.put(TextStyle::of(store, style, &self.faces.0)),
+            counts: Some(counters::said(style))
+                .filter(|all| !all.is_empty())
+                .map(Arc::new),
         };
         self.read.insert(place, (style.clone(), styled.clone()));
         styled
@@ -571,6 +585,14 @@ impl Styles {
     pub fn without_overflow(&mut self, of: &mut Styled) {
         let mut own = BoxStyle::clone(&of.own);
         own.overflow = [Overflow::Visible; 2];
+        of.own = self.boxes.put(own);
+    }
+
+    /// For a box of the top layer.
+    pub fn on_top(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        debug_assert!(own.is_out_of_flow(), "`Styles` takes it out of the flow");
+        own.is_top = true;
         of.own = self.boxes.put(own);
     }
 
@@ -702,6 +724,7 @@ impl BoxStyle {
             outer,
             inner,
             is_list_item: display.contains(&"list-item"),
+            is_marker: false,
             position: match word(style, "position") {
                 "relative" => Position::Relative,
                 "absolute" => Position::Absolute,
@@ -748,6 +771,7 @@ impl BoxStyle {
             is_anonymous: false,
             contained: contained(style),
             is_alone: is_alone(style),
+            is_top: false,
             skips: skips(style),
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
             grid: None,
@@ -837,6 +861,7 @@ impl BoxStyle {
             outer: Outer::Block,
             inner: Inner::Flow,
             is_list_item: false,
+            is_marker: false,
             position: Position::Static,
             holds: Holds::None,
             was_inline: false,
@@ -857,6 +882,7 @@ impl BoxStyle {
             is_anonymous: true,
             contained: [None; 2],
             is_alone: false,
+            is_top: false,
             skips: false,
             flex: None,
             grid: None,
@@ -1151,6 +1177,20 @@ impl TextStyle {
     }
 }
 
+fn axes(style: &Style) -> Vec<([u8; 4], Float)> {
+    let all = style.named("font-variation-settings");
+    let axis = |of: &[Item]| {
+        let [Item::String(tag), value] = of else {
+            return None;
+        };
+        let tag: Vec<u8> = all.values().texts[*tag as usize].to_string().into();
+        let (value, _) = all.values().number(*value)?;
+        Some((tag.try_into().ok()?, Float::of(value)))
+    };
+    let each = all.items().split(|item| *item == Item::Comma);
+    each.filter_map(axis).collect()
+}
+
 impl Font {
     fn of(store: &Store, style: &Style, faces: &PageFaces) -> Font {
         let number = |name: &str| style.named(name).number().map_or(0.0, |(number, _)| number);
@@ -1170,6 +1210,8 @@ impl Font {
             weight: Float::of(number("font-weight")),
             stretch: Float::of(number("font-stretch")),
             is_italic: word(style, "font-style") != "normal",
+            is_optical: word(style, "font-optical-sizing") == "auto",
+            axes: axes(style),
         };
         let own = font.families.iter().map(|family| match family {
             Family::Named(name) => faces.matching(name, &font),

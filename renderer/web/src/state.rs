@@ -1,8 +1,8 @@
 //! HTML §4.16.3 Pseudo-classes: what an element is, as selectors ask it.
 //!
-//! Residual. Not covered: what only a person's act or a script's call can change, where no such member is built: the pointer, popovers,
-//! modal dialogs and full screen. The next diffs build: each with its member, which answers here too. Absence shows as: `:modal` that
-//! does not follow `showModal()`.
+//! Residual. Not covered: what only a script's call can change, where no such member is built: full screen, and picture-in-picture. The next
+//! diffs build: each with its member, which answers here too. Absence shows as: `:fullscreen` that does not follow
+//! `requestFullscreen()`.
 
 use crate::control;
 use crate::reflect::lower;
@@ -18,6 +18,7 @@ use renderer_dom::fragment;
 use renderer_dom::interface::is_custom_name;
 use renderer_dom::node::{self, Node};
 use renderer_dom::pointed;
+use renderer_dom::raised;
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::store::Store;
@@ -154,6 +155,15 @@ impl States<'_> {
         })
     }
 
+    /// The first element of a tree with the `id`.
+    pub fn by_id(self, root: Ref<Node>, id: &Text) -> Option<Ref<Node>> {
+        self.tree(root).find(|r| {
+            let own = self.mem.get(*r).is_a(Kind::Element);
+            let own = own.then(|| self.value(*r, "id")).flatten();
+            own.is_some_and(|own| text::whole(self.store, self.mem, own) == *id)
+        })
+    }
+
     /// §4.10.17.3 "form owner", as far as attributes and the tree say it.
     pub fn form(self, r: Ref<Node>) -> Option<Ref<Node>> {
         let is_form = |r: &Ref<Node>| self.is_one(*r, &["form"]);
@@ -164,16 +174,7 @@ impl States<'_> {
             return above.or(given);
         };
         let id = text::whole(self.store, self.mem, id);
-        let is_it = |r: &Ref<Node>| {
-            let own = self
-                .mem
-                .get(*r)
-                .is_a(Kind::Element)
-                .then(|| self.value(*r, "id"));
-            own.flatten()
-                .is_some_and(|own| text::whole(self.store, self.mem, own) == id)
-        };
-        self.tree(self.root(r)).find(is_it).filter(is_form)
+        self.by_id(self.root(r), &id).filter(is_form)
     }
 
     /// The form owner of an element that has one: of those that §4.10.2 Categories lists, and of an image, which HTML associates with
@@ -365,6 +366,14 @@ impl Elements for States<'_> {
             }
             State::Target => fragment::of(self.mem, self.mem.get(r).owner()) == Some(r),
             State::Open => self.is_one(r, &["details", "dialog"]) && self.has(r, "open"),
+            State::Modal => raised::has(self.mem, r, raised::flag::MODAL),
+            State::PopoverOpen => raised::has(self.mem, r, raised::flag::SHOWS),
+            State::DialogInTopLayer => {
+                self.is_one(r, &["dialog"]) && raised::is_on_top(self.mem, r)
+            }
+            State::PopoverInTopLayer => {
+                raised::has(self.mem, r, raised::flag::SHOWS) && raised::is_on_top(self.mem, r)
+            }
             // §4.8.11.8: a media element is paused until something plays it, which nothing can yet.
             State::Paused => self.is_one(r, &["audio", "video"]),
             _ => false,

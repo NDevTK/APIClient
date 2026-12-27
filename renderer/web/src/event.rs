@@ -107,9 +107,20 @@ pub fn dictionary(interface: &Interface) -> Option<&'static Dictionary> {
     }
 }
 
-/// The dictionary whose members an event of the interface keeps. One that no script constructs has those of any event.
+/// The dictionary whose members an event of the interface keeps, but for one that has those of any event.
+fn own_fields(home: Home) -> Option<&'static Dictionary> {
+    // No script constructs a TextEvent, which has what a CompositionEvent has.
+    let is_text = home == Home::TextEvent;
+    let home = if is_text {
+        Home::CompositionEvent
+    } else {
+        home
+    };
+    dictionary(home.interface())
+}
+
 fn made_of(home: Home) -> &'static Dictionary {
-    let of = dictionary(home.interface()).or_else(|| dictionary(Home::Event.interface()));
+    let of = own_fields(home).or_else(|| dictionary(Home::Event.interface()));
     of.expect("an event's constructor takes a dictionary")
 }
 
@@ -142,7 +153,7 @@ pub fn field(home: Home, name: &str) -> Option<u32> {
     if home == Home::Event || !home.is(Home::Event) {
         return None;
     }
-    let mut fields = convert::fields(dictionary(home.interface())?);
+    let mut fields = convert::fields(own_fields(home)?);
     let place = fields.position(|field| field.0 == name);
     place.map(|place| place as u32)
 }
@@ -198,6 +209,28 @@ pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
             array
         }
     }
+}
+
+/// The member of the dictionary as an object of the interface, whose state is the `Row` that was given. Of what was not given it is null, or
+/// with `or_empty` an object of no items.
+pub fn object_of(
+    call: &mut Call<'_, '_>,
+    home: Home,
+    name: &str,
+    of: Home,
+    or_empty: bool,
+) -> Value {
+    let r = call.this_node();
+    let given = member(call.mem, r, home, name);
+    let row = match given.as_handle::<{ tag::STATE }, Row>() {
+        Some(row) => row,
+        None if given == Value::UNDEFINED && or_empty => Row::of(call.mem, List::default()),
+        None if given == Value::UNDEFINED => return Value::NULL,
+        None => return given,
+    };
+    let made = platform::make(call.interpreter, call.mem, of, Row::value(row));
+    set_member(call.mem, r, home, name, Value::object(made));
+    Value::object(made)
 }
 
 /// Web IDL §3.2.17 Dictionary types: an item of the list at this place of the dictionary as a script gets it.
@@ -322,12 +355,14 @@ pub fn create(
 }
 
 /// DOM §4.5 "createEvent(interface)": an event of the interface that this name in lower case is one of, with no type yet, or none.
-pub fn create_bare(call: &mut Call<'_, '_>, name: &str) -> Option<Result<Ref<Object>, Stop>> {
-    const NOT_BUILT: Stop = Stop::Gap("createEvent() of an interface that is not built");
+pub fn create_bare(call: &mut Call<'_, '_>, name: &str) -> Option<Ref<Object>> {
     let home = match name {
         "beforeunloadevent" => Home::BeforeUnloadEvent,
         "compositionevent" => Home::CompositionEvent,
         "customevent" => Home::CustomEvent,
+        "devicemotionevent" => Home::DeviceMotionEvent,
+        "deviceorientationevent" => Home::DeviceOrientationEvent,
+        "dragevent" => Home::DragEvent,
         "event" | "events" | "htmlevents" | "svgevents" => Home::Event,
         "focusevent" => Home::FocusEvent,
         "hashchangeevent" => Home::HashChangeEvent,
@@ -335,24 +370,15 @@ pub fn create_bare(call: &mut Call<'_, '_>, name: &str) -> Option<Result<Ref<Obj
         "messageevent" => Home::MessageEvent,
         "mouseevent" | "mouseevents" => Home::MouseEvent,
         "storageevent" => Home::StorageEvent,
+        "textevent" => Home::TextEvent,
         "uievent" | "uievents" => Home::UIEvent,
-        // The table of the interfaces does not have these yet.
-        "devicemotionevent"
-        | "deviceorientationevent"
-        | "dragevent"
-        | "textevent"
-        | "touchevent" => return Some(Err(NOT_BUILT)),
+        // A TouchEvent only where the machine has a screen that is touched.
         _ => return None,
     };
-    if crate::member::built(home).is_none() || dictionary(home.interface()).is_none() {
-        return Some(Err(Stop::Gap(
-            "createEvent() of an interface that is not built",
-        )));
-    }
     let r = create(call.interpreter, call.mem, home, "", 0, &[]);
     let state = of(call.mem, r);
     call.mem.edit(state).flags = flag::BARE;
-    Some(Ok(r))
+    Some(r)
 }
 
 /// The constructor of every interface of an event.
@@ -503,6 +529,10 @@ pub const UI: &[Built] = &[
     }),
     does("which", crate::keyboard::which),
 ];
+
+pub const TEXT: &[Built] = &[does("initTextEvent", |call| {
+    fill(call, Home::TextEvent, &["view", "data"])
+})];
 
 pub const STORAGE: &[Built] = &[does("initStorageEvent", |call| {
     let names = ["key", "oldValue", "newValue", "url", "storageArea"];

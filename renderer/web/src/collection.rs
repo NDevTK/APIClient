@@ -7,6 +7,7 @@
 
 use crate::attr;
 use crate::blob;
+use crate::data_transfer;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::platform;
@@ -627,10 +628,19 @@ pub fn own(
     }
     if matches!(
         home,
-        Home::FileList | Home::DOMRectList | Home::DOMStringList
+        Home::FileList | Home::DOMRectList | Home::DOMStringList | Home::TouchList
     ) && let Key::Index(index) = key
     {
         return blob::file(mem, r, index).map(|value| Property {
+            value,
+            attributes: ENUMERABLE | CONFIGURABLE,
+            place: Place::Computed,
+        });
+    }
+    if home == Home::DataTransferItemList
+        && let Key::Index(index) = key
+    {
+        return data_transfer::at(interpreter, mem, r, index).map(|value| Property {
             value,
             attributes: ENUMERABLE | CONFIGURABLE,
             place: Place::Computed,
@@ -798,7 +808,10 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
         Some(Home::NamedNodeMap) => attr::count(mem, r),
         Some(home) if plugins::is_list(home) => plugins::count(home),
         Some(home) if svg::is_list(home) => svg::count(interpreter, mem, r),
-        Some(Home::FileList | Home::DOMRectList | Home::DOMStringList) => blob::count(mem, r),
+        Some(Home::FileList | Home::DOMRectList | Home::DOMStringList | Home::TouchList) => {
+            blob::count(mem, r)
+        }
+        Some(Home::DataTransferItemList) => data_transfer::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),
         Some(Home::CSSRuleList | Home::StyleSheetList) => stylesheet::length(interpreter, mem, r),
         _ => 0,

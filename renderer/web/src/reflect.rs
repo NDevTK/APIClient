@@ -2,8 +2,9 @@
 
 use crate::address::{self, Resolved};
 use crate::element::change;
+use crate::state::States;
 use crate::tokens;
-use renderer_dom::{QName, Tree, attributes};
+use renderer_dom::{QName, Tree, attributes, node};
 use renderer_heap::Value;
 use renderer_idl::{How, Known, Positive, Reflect};
 use renderer_js::builtins::{Call, Stop};
@@ -14,9 +15,10 @@ use renderer_js::text;
 
 /// Whether attributes that reflect this way are built.
 ///
-/// Residual: the elements that an attribute names wait for the diff that keeps them. Until then a page finds no such member.
+/// Residual. Not covered: the attributes that name several elements, as `ariaLabelledByElements`. The next diff builds: their lists, beside
+/// `node::named`. Absence shows as: a page that finds no such member.
 pub fn is_built(of: &Reflect) -> bool {
-    !matches!(of.how, How::Element | How::Elements)
+    !matches!(of.how, How::Elements)
 }
 
 fn content(call: &Call<'_, '_>, of: &Reflect) -> Option<Value> {
@@ -87,7 +89,16 @@ pub fn get(call: &mut Call<'_, '_>, of: &Reflect) -> Result<Value, Stop> {
             }
         },
         How::Tokens => return tokens::of_attribute(call, of.content),
-        How::Element | How::Elements => {
+        How::Element => {
+            let states = States {
+                store: call.interpreter.store,
+                mem: call.mem,
+            };
+            let element = call.this.as_object().expect("checked by who calls");
+            let found = states.associated(element, of.content);
+            found.map_or(Value::NULL, Value::object)
+        }
+        How::Elements => {
             unreachable!("{} reflects in a way that is not built", of.content)
         }
     })
@@ -123,13 +134,18 @@ pub fn set(call: &mut Call<'_, '_>, of: &Reflect) -> Result<Value, Stop> {
         }
         How::Long { .. } | How::Double { .. } => Some(operate::to_text(call.mem, given)),
         How::Text | How::MaybeText | How::Known(..) | How::Url => Some(given),
-        How::Tokens | How::Element | How::Elements => {
+        How::Element if given == Value::NULL => None,
+        How::Element => Some(Value::name(Name::EMPTY.0)),
+        How::Tokens | How::Elements => {
             unreachable!("{} reflects in a way that is not built", of.content)
         }
     };
     let element = call.this.as_object().expect("checked by who calls");
     let name = QName::plain(call.store().name(of.content));
     change(call, element, name, value);
+    if matches!(of.how, How::Element) && given != Value::NULL {
+        node::set_named(call.mem, element, name.local(), node::of_value(given));
+    }
     Ok(Value::UNDEFINED)
 }
 

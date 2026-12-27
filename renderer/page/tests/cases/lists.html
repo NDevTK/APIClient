@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>@counter-style m { system: symbolic; symbols: x; } @counter-style n { system: symbolic; symbols: x; suffix: ""; }
+body { margin: 0; font: 10px/20px Ahem; } ol, ul { margin: 0; padding: 0; list-style: inside n; } .s { counter-reset: s; } .s p { counter-increment: s; margin: 0; } .s i::before { content: counters(s, "x", m); }</style>
+<ol id=list><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li></ol><div class=s id=told><p><i id=one>x</i></p><p><i id=two>x</i></p><div class=s><p><i id=three>x</i></p></div></div>
+<script>
+const at = id => document.getElementById(id), show = name => print(name, [...document.querySelectorAll("b")].map(b => b.offsetLeft).join(), "|", ["one", "two", "three"].map(id => at(id).getClientRects().length + ":" + at(id).getBoundingClientRect().width).join(" "));
+const list = at("list"), made = () => { const li = document.createElement("li"); li.innerHTML = "<b>x</b>"; return li; };
+show("at first");
+list.prepend(made()); show("one before");
+list.children[2].remove(); show("one less");
+list.start = 4; show("start"); list.reversed = true; show("reversed"); list.removeAttribute("start"); show("no start");
+list.append(made()); show("one more"); list.reversed = false; show("forwards");
+list.children[1].value = 7; show("value"); list.children[1].removeAttribute("value"); show("no value");
+list.children[1].style.display = "block"; show("a block"); list.children[1].style.display = "none"; show("none"); list.children[1].style.display = ""; show("again");
+list.style.listStyleType = "'xxx'"; show("a string"); list.style.listStyleType = "disc"; show("a disc"); list.style.listStyleType = "none"; show("nothing"); list.style.listStyleType = "";
+at("told").prepend(document.createElement("p")); show("counted"); at("told").style.counterReset = "s 3"; show("from 3"); at("told").firstChild.style.counterIncrement = "s -2"; show("down");
+const sheet = document.createElement("style"); document.head.append(sheet); show("a sheet"); sheet.textContent = "@counter-style n { system: symbolic; symbols: xx; suffix: ''; }"; show("another style"); sheet.textContent = "li::marker { content: counter(list-item, n) 'x' counter(list-item, n) }"; show("a marker"); sheet.remove(); show("as before");
+</script>

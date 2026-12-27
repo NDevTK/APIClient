@@ -32,6 +32,7 @@ fn run_with(
         renderer_js::KINDS,
         renderer_dom::KINDS,
         renderer_html::KINDS,
+        renderer_xml::KINDS,
         renderer_web::KINDS,
     ]
     .concat();

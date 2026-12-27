@@ -120,20 +120,15 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
     }
     if let Some(from) = from {
         let of = call.mem.get(from);
-        let (method, integrity, signal) = (of.method, of.integrity, of.signal);
-        let keepalive = of.keepalive;
+        let (method, integrity, keepalive) = (of.method, of.integrity, of.keepalive);
         let new = call.mem.edit(r);
-        (new.method, new.integrity, new.signal) = (method, integrity, signal);
-        new.keepalive = keepalive;
+        (new.method, new.integrity, new.keepalive) = (method, integrity, keepalive);
     }
     if let Some(keepalive) = of(call.mem, Init::Keepalive) {
         call.mem.edit(r).keepalive = u32::from(keepalive == Value::TRUE);
     }
     if let Some(integrity) = of(call.mem, Init::Integrity) {
         call.mem.edit(r).integrity = integrity;
-    }
-    if let Some(signal) = of(call.mem, Init::Signal) {
-        call.mem.edit(r).signal = signal;
     }
     if let Some(method) = of(call.mem, Init::Method) {
         let said = text::whole(store, call.mem, method).to_string();
@@ -210,7 +205,17 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         call.mem.edit(from).is_used = 1;
         call.mem.edit(r).body = old;
     }
+    let old = from.map_or(Value::NULL, |from| call.mem.get(from).signal);
+    let signal = of(call.mem, Init::Signal).unwrap_or(old);
+    depends(call.interpreter, call.mem, r, signal);
     Ok(r)
+}
+
+/// Gives the request a signal that depends on this one. Of none it stays without, until a script asks for one that nothing aborts.
+fn depends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, signal: Value) {
+    if signal != Value::NULL {
+        mem.edit(r).signal = abort::dependent(interpreter, mem, &[signal]);
+    }
 }
 
 /// The request that a RequestInfo stands for, for a member that takes no init.
@@ -278,6 +283,15 @@ pub const REQUEST: &[Built] = &[
     does("keepalive", |call| {
         Ok(Value::boolean(call.mem.get(this(call)).keepalive != 0))
     }),
+    does("signal", |call| {
+        let r = this(call);
+        let mut signal = call.mem.get(r).signal;
+        if signal == Value::NULL {
+            signal = abort::dependent(call.interpreter, call.mem, &[]);
+            call.mem.edit(r).signal = signal;
+        }
+        Ok(signal)
+    }),
     steps("clone", 0, |s| {
         let r = request::request(platform::state(s.mem, s.this_node()));
         if Whose::Request(r).is_taken(s.mem) {
@@ -293,8 +307,8 @@ pub const REQUEST: &[Built] = &[
         let r = Request::new(s.interpreter, s.mem, address, how);
         let new = s.mem.edit(r);
         (new.method, new.headers, new.body) = (method, headers, body);
-        (new.integrity, new.signal, new.keepalive) = (integrity, signal, keepalive);
-        new.written = written;
+        (new.integrity, new.keepalive, new.written) = (integrity, keepalive, written);
+        depends(s.interpreter, s.mem, r, signal);
         let r = platform::make(s.interpreter, s.mem, Home::Request, request::value(r));
         Next::Return(Value::object(r))
     }),
@@ -410,6 +424,7 @@ pub fn fetched(s: &mut Step<'_, '_>) -> Next {
     }
     let signal = s.mem.get(r).signal;
     abort::rejects_no_more(s.mem, signal, promise);
+    abort::lets_go(s.mem, signal);
     let (what, throws) = if answer == Value::NULL {
         let error = s.interpreter.type_error(s.mem, "Failed to fetch");
         (error, Value::TRUE)
