@@ -3,21 +3,20 @@
 //!
 //! A document that a navigation brings is for who runs the page (`Aim`, `tasks::leave`): until that one ends this one, the page
 //! goes on behind `location.href = ...`.
-//!
-//! Residual: the Navigation API and its events. The diff that builds them has `navigate` ask its listeners first; until then
-//! `navigation` is absent, and a router that needs it takes its other way.
 
 use crate::address::{self, Resolved};
 use crate::boxes;
 use crate::clone;
+use crate::crypto::uuid;
 use crate::event;
 use crate::exception;
 use crate::fragment::Why;
-use crate::frames;
+use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::javascript;
 use crate::kept;
 use crate::member::{Act, Built, attribute, does, steps, thread, web};
+use crate::navigation::{self, Api, By, Going, Kind};
 use crate::platform;
 use crate::request::{self, Aim, Request, Use};
 use crate::tasks;
@@ -27,77 +26,187 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
 use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
 use url::Url;
 
 record! {
-    /// The entries of the session history that are of this document.
-        pub struct Past = 63 {
+    /// The entries of the session history that are of this document. `History` and `Navigation` are two interfaces over them.
+    pub struct Past = 63 {
         /// Whether the document had the place of an entry given back: see `fragment`.
         has_restored: u16,
         /// How many entries of other documents are before and behind those of this one.
-        before: u32,
+        pub before: u32,
         behind: u32,
         /// The active one.
         index: u32,
-        /// `EACH` values an entry: its address, its serialized state, which is a copy that no script sees, and whether its "scroll
-        /// restoration mode" is `manual`, and its "scroll position data", a row of how far the window was scrolled once it was left.
+        /// A `Stay` each.
         entries: List<Value>,
         /// History's "state".
         state: Value,
+        /// What the navigation API keeps, once a script asked for it.
+        pub api: Ref<Api>,
     }
 }
 
-const EACH: u32 = 4;
-const ADDRESS: u32 = 0;
-const STATE: u32 = 1;
-const MANUAL: u32 = 2;
-const PLACE: u32 = 3;
+record! {
+    /// HTML §7.4.1.1 "session history entry".
+    pub struct Stay = 137 {
+        /// Its "scroll restoration mode" is `manual`.
+        is_manual: u16,
+        gap: u32,
+        pub address: Value,
+        /// Its "classic history API state", a copy that no script sees.
+        state: Value,
+        /// Its "scroll position data", a row of how far the window was scrolled once it was left, or null.
+        place: Value,
+        /// Its "navigation API key" and "navigation API ID", or holes until somebody asks for them.
+        key: Value,
+        id: Value,
+        /// Its "navigation API state", another such copy, or undefined.
+        pub kept: Value,
+        /// Its NavigationHistoryEntry, or a hole until somebody asks for it.
+        pub object: Value,
+    }
+}
+
+fn stay(v: Value) -> Ref<Stay> {
+    let stay = v.as_handle::<{ tag::STATE }, _>();
+    stay.expect("an entry")
+}
+
+impl Stay {
+    fn new(mem: &mut Mem, address: Value, state: Value) -> Ref<Stay> {
+        let (r, new) = mem.make::<Stay>(0);
+        (new.address, new.state, new.place) = (address, state, Value::NULL);
+        (new.key, new.id) = (Value::HOLE, Value::HOLE);
+        (new.kept, new.object) = (Value::UNDEFINED, Value::HOLE);
+        r
+    }
+
+    /// The key or, with `is_id`, the ID. Who shows the page is told of them once they are made, so that they come back with the entry.
+    pub fn name(
+        interpreter: &mut Interpreter<'_>,
+        mem: &mut Mem,
+        r: Ref<Stay>,
+        is_id: bool,
+    ) -> Value {
+        let own = |of: &Stay| if is_id { of.id } else { of.key };
+        if own(mem.get(r)) != Value::HOLE {
+            return own(mem.get(r));
+        }
+        let made = [(); 2].map(|()| uuid(interpreter, mem));
+        let made = made.map(|text| text::of_str(mem, &text));
+        let of = mem.edit(r);
+        for (own, new) in [&mut of.key, &mut of.id].into_iter().zip(made) {
+            if *own == Value::HOLE {
+                *own = new;
+            }
+        }
+        let is_active = current(interpreter, mem) == r;
+        if is_active && thread(interpreter).notes {
+            let machine = web(interpreter.store).entered;
+            tasks::queue(interpreter, mem, machine, [how_as(How::Replaced)]);
+        }
+        own(mem.get(r))
+    }
+}
 
 /// Makes the entry that a new window is at the one that the visit brings: its state as it is kept and as scripts get it.
-pub fn stands(interpreter: &Interpreter<'_>, mem: &mut Mem, state: [Value; 2], entry: Entry<'_>) {
+pub fn stands(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    state: [Value; 2],
+    entry: Entry<'_>,
+) {
+    let [kept, given] = state.map(|state| told(interpreter, mem, state));
     let r = past(interpreter, mem);
     let of = mem.edit(r);
-    (of.before, of.behind, of.state) = (entry.before, entry.behind, state[1]);
-    let entries = of.entries;
-    entries.set(mem, STATE, state[0]);
+    (of.before, of.behind) = (entry.before, entry.behind);
+    of.state = given.map_or(Value::NULL, |parts| parts[0]);
+    if let Some([state, key, id, kept]) = kept {
+        let r = current(interpreter, mem);
+        let of = mem.edit(r);
+        (of.state, of.kept) = (state, kept);
+        let name = |v: Value| if text::is_text(v) { v } else { Value::HOLE };
+        (of.key, of.id) = (name(key), name(id));
+    }
+}
+
+/// What `tells` laid out of an entry, but for something that it did not.
+fn told(interpreter: &mut Interpreter<'_>, mem: &mut Mem, state: Value) -> Option<[Value; 4]> {
+    let array = state.as_object()?;
+    let mut parts = [Value::NULL; 4];
+    for (i, part) in parts.iter_mut().enumerate() {
+        *part = interpreter.own(mem, array, Key::Index(i as u32))?.value;
+    }
+    Some(parts)
 }
 
 /// The history of a window that opens at the address.
 pub fn new(mem: &mut Mem, address: Value) -> Ref<Past> {
-    let entries = List::default().extend(mem, [address, Value::NULL, Value::FALSE, Value::NULL]);
+    let first = Stay::new(mem, address, Value::NULL);
+    let entries = List::default().extend(mem, [Value::handle::<{ tag::STATE }, _>(first)]);
     let (r, new) = mem.make::<Past>(0);
     (new.entries, new.state) = (entries, Value::NULL);
     r
 }
 
-fn past(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Past> {
+pub fn past(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Past> {
     mem.get(window::window(interpreter, mem)).past
+}
+
+/// The "classic history API state" of an entry.
+pub fn classic(mem: &Mem, r: Ref<Stay>) -> Value {
+    mem.get(r).state
+}
+
+/// History's "state" of the window.
+pub fn state(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
+    mem.get(past(interpreter, mem)).state
+}
+
+/// The active entry.
+pub fn current(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Stay> {
+    let of = mem.get(past(interpreter, mem));
+    stay(
+        of.entries
+            .get(mem, of.index)
+            .expect("the active one is there"),
+    )
+}
+
+/// Those of this document, in their order.
+pub fn entries(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Stay>> {
+    let of = mem.get(past(interpreter, mem));
+    of.entries.iter(mem).map(stay).collect()
+}
+
+/// The place of the active one among them.
+pub fn index(interpreter: &Interpreter<'_>, mem: &Mem) -> usize {
+    mem.get(past(interpreter, mem)).index as usize
 }
 
 /// "Save persisted state" to the active entry, which another takes the place of.
 fn save(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let r = past(interpreter, mem);
     let at = boxes::window_at(interpreter, mem).map(|side| Value::number(side.pixels()));
     let at = List::default().extend(mem, at);
-    let place = Row::of(mem, at);
-    let of = mem.get(r);
-    let (entries, i) = (of.entries, of.index * EACH + PLACE);
-    entries.set(mem, i, Row::value(place));
+    let place = Row::value(Row::of(mem, at));
+    let r = current(interpreter, mem);
+    mem.edit(r).place = place;
 }
 
 /// "Restore scroll position data": how far the window was scrolled at the active entry, unless the page sees to that.
 pub fn place(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[f64; 2]> {
-    let of = mem.get(past(interpreter, mem));
-    if of.part(mem, MANUAL) == Value::TRUE {
+    let of = mem.get(current(interpreter, mem));
+    if of.is_manual != 0 {
         return None;
     }
-    let place = Row::at(of.part(mem, PLACE));
-    let cells = mem.get(place).cells;
+    let cells = mem.get(Row::at(of.place)).cells;
     Some([0, 1].map(|axis| {
         let side = cells.get(mem, axis).and_then(Value::as_number);
         side.expect("a number for each axis")
@@ -112,38 +221,102 @@ pub fn has_restored(interpreter: &Interpreter<'_>, mem: &mut Mem) -> bool {
 
 impl Past {
     fn count(&self) -> u32 {
-        self.before + self.entries.len() / EACH + self.behind
+        self.before + self.entries.len() + self.behind
     }
+}
 
-    fn part(&self, mem: &Mem, part: u32) -> Value {
-        let value = self.entries.get(mem, self.index * EACH + part);
-        value.expect("the active entry has each part")
-    }
-
-    /// Makes an entry the active one: in the place of the one that is, or behind it, where those that were go.
-    fn enter(mem: &mut Mem, r: Ref<Past>, address: Value, state: Value, replaces: bool) {
-        let of = mem.get(r);
-        let (mut index, entries, manual) = (of.index, of.entries, of.part(mem, MANUAL));
-        if !replaces {
-            index += 1;
+/// Makes an entry the active one: in the place of the one that is, or behind it, where those that were go. Returns those that went.
+pub fn enter(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    address: Value,
+    states: [Value; 2],
+    replaces: bool,
+) -> Vec<Ref<Stay>> {
+    save(interpreter, mem);
+    let (r, old) = (past(interpreter, mem), current(interpreter, mem));
+    let key = match replaces && mem.get(old).object != Value::HOLE {
+        true => Stay::name(interpreter, mem, old, false),
+        false if replaces => mem.get(old).key,
+        false => Value::HOLE,
+    };
+    let is_manual = mem.get(old).is_manual;
+    let new = Stay::new(mem, address, states[0]);
+    let of = mem.edit(new);
+    (of.is_manual, of.key) = (is_manual, key);
+    let new = Value::handle::<{ tag::STATE }, _>(new);
+    let of = mem.get(r);
+    let (at, entries) = (of.index as usize, of.entries.iter(mem));
+    let mut entries: Vec<Value> = entries.collect();
+    let gone = match replaces {
+        true => vec![std::mem::replace(&mut entries[at], new)],
+        false => {
+            let gone = entries.split_off(at + 1);
+            entries.push(new);
+            gone
         }
-        let kept = entries.cut(mem, index * EACH);
-        let rest: Vec<Value> = if replaces {
-            let rest = (index + 1) * EACH..entries.len();
-            rest.filter_map(|i| entries.get(mem, i)).collect()
-        } else {
-            Vec::new()
-        };
-        let entries = kept.extend(
-            mem,
-            [address, state, manual, Value::NULL]
-                .into_iter()
-                .chain(rest),
-        );
-        let of = mem.edit(r);
-        (of.index, of.entries) = (index, entries);
-        of.behind = if replaces { of.behind } else { 0 };
+    };
+    let entries = List::default().extend(mem, entries);
+    let of = mem.edit(r);
+    (of.entries, of.state) = (entries, states[1]);
+    if !replaces {
+        (of.index, of.behind) = (of.index + 1, 0);
     }
+    window::set_address(interpreter, mem, address);
+    gone.into_iter().map(stay).collect()
+}
+
+/// Makes another entry of this document the active one, with its state as scripts get it.
+pub fn goes_to(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: Ref<Stay>, state: Value) {
+    save(interpreter, mem);
+    let index = entries(interpreter, mem).iter().position(|of| *of == to);
+    let r = past(interpreter, mem);
+    let of = mem.edit(r);
+    (of.index, of.state) = (index.expect("one of the document's") as u32, state);
+    let address = mem.get(to).address;
+    window::set_address(interpreter, mem, address);
+}
+
+/// How a `How` stands in a cell, and what one says.
+pub fn how_as(how: How) -> Value {
+    match how {
+        How::Pushed => Value::TRUE,
+        How::Replaced => Value::FALSE,
+        How::Went(delta) => Value::int(delta),
+    }
+}
+
+fn how_of(v: Value) -> How {
+    match v {
+        Value::TRUE => How::Pushed,
+        Value::FALSE => How::Replaced,
+        v => How::Went(v.as_int().expect("how an entry was entered")),
+    }
+}
+
+/// Tells who shows the page that the active entry has this address and state now, and came to be so as `A` says. What of the state goes there
+/// is an array of the classic state, the key, the ID and the navigation API state: see `told`.
+pub fn tells(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() == 0 {
+        if !thread(s.interpreter).notes {
+            return Next::Return(Value::UNDEFINED);
+        }
+        let of = s.mem.get(current(s.interpreter, s.mem));
+        let or_null = |v: Value| if v == Value::HOLE { Value::NULL } else { v };
+        let parts = [of.state, or_null(of.key), or_null(of.id), of.kept];
+        let parts = List::default().extend(s.mem, parts);
+        let parts = s.interpreter.array(s.mem, parts);
+        let keep = web(s.interpreter.store).keep;
+        return s.run(keep, [parts], OWN, 1);
+    }
+    let address = window::visited(s.interpreter, s.mem, "location.href");
+    let entry = Happened::Entry {
+        address,
+        state: kept::bytes(s.interpreter, s.mem, s.row(OWN)),
+        how: how_of(s.at(A)),
+    };
+    visit::happened(s.interpreter, s.mem, || entry);
+    Next::Return(Value::UNDEFINED)
 }
 
 pub const WINDOW: &[Built] = &[
@@ -221,7 +394,8 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
 fn depart_now(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
     let r = request(s.interpreter, s.mem, to, &aim);
     let machine = web(s.interpreter.store).depart;
-    tasks::queue(s.interpreter, s.mem, machine, [request::value(r)]);
+    let given = departure(s.mem, r, [Value::NULL; 2]);
+    tasks::queue(s.interpreter, s.mem, machine, given);
 }
 
 pub const HISTORY: &[Built] = &[
@@ -232,16 +406,14 @@ pub const HISTORY: &[Built] = &[
     attribute(
         "scrollRestoration",
         |call| {
-            let past = past(call.interpreter, call.mem);
-            let is_manual = call.mem.get(past).part(call.mem, MANUAL) == Value::TRUE;
+            let is_manual = call.mem.get(current(call.interpreter, call.mem)).is_manual != 0;
             let mode = if is_manual { "manual" } else { "auto" };
             Ok(Value::name(call.store().name(mode).0))
         },
         |call| {
-            let past = call.mem.get(past(call.interpreter, call.mem));
             let is_manual = call.given(0) == Value::name(call.store().name("manual").0);
-            let (entries, at) = (past.entries, past.index * EACH + MANUAL);
-            entries.set(call.mem, at, Value::boolean(is_manual));
+            let r = current(call.interpreter, call.mem);
+            call.mem.edit(r).is_manual = is_manual.into();
             Ok(Value::UNDEFINED)
         },
     ),
@@ -257,21 +429,33 @@ pub const HISTORY: &[Built] = &[
 
 /// "Delta traverse".
 fn delta(call: &mut Call<'_, '_>, delta: f64) -> Result<Value, Stop> {
-    go_on(call.interpreter, call.mem, delta);
+    if delta == 0.0 {
+        return Err(reloads(call.interpreter, call.mem));
+    }
+    go_on(call.interpreter, call.mem, delta, false);
     Ok(Value::UNDEFINED)
 }
 
-/// Goes so many entries on, or loads the document again where it is none.
-pub fn go_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, delta: f64) {
+/// §7.4.3 "reload" by a script.
+fn reloads(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Stop {
+    let going = Going::to_here(interpreter, mem);
+    Stop::Run(web(interpreter.store).goes, operands([going]))
+}
+
+/// Goes so many entries on, or loads the document again where it is none. `by_person`: by what the browser shows around the page.
+pub fn go_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, delta: f64, by_person: bool) {
+    let store = interpreter.store;
     if delta == 0.0 {
-        return tasks::leave(interpreter, mem, 0);
+        let going = Going::to_here(interpreter, mem);
+        tasks::queue(interpreter, mem, web(store).goes, [going, Value::TRUE]);
+        return;
     }
-    let traverse = web(interpreter.store).traverse;
-    tasks::queue(interpreter, mem, traverse, [Value::number(delta)]);
+    let given = [Value::number(delta), Value::boolean(by_person)];
+    tasks::queue(interpreter, mem, web(store).traverse, given);
 }
 
 /// The page's address as it is now, parsed.
-fn now(s: &Step<'_, '_>) -> Url {
+pub fn now(s: &Step<'_, '_>) -> Url {
     let address = window::visited(s.interpreter, s.mem, "location.href");
     let url = Url::parse(&address, None);
     url.expect("a document's address is one")
@@ -292,7 +476,7 @@ fn is_near(a: &Url, b: &Url) -> bool {
 }
 
 /// "Can have its URL rewritten".
-fn may_become(from: &Url, to: &Url) -> bool {
+pub fn may_become(from: &Url, to: &Url) -> bool {
     is_near(from, to)
         && match from.scheme() {
             "http" | "https" => true,
@@ -307,7 +491,6 @@ fn update(s: &mut Step<'_, '_>, replaces: bool) -> Next {
     const KEPT: usize = OWN;
     const GIVEN: usize = OWN + 1;
     const URL: usize = OWN + 2;
-    const NOTED: i32 = 4;
     let (data, url) = (s.given(0), s.given(2));
     match s.stage() {
         0 => clone::run(s, data, Value::HOLE, KEPT, 1),
@@ -336,101 +519,65 @@ fn update(s: &mut Step<'_, '_>, replaces: bool) -> Next {
             let kept = s.at(KEPT);
             clone::run(s, kept, Value::HOLE, GIVEN, 2)
         }
-        NOTED => {
-            let state = s.row(KEPT);
-            entered(s, How::of(replaces), state);
-            Next::Return(Value::UNDEFINED)
-        }
         _ => {
-            let r = past(s.interpreter, s.mem);
             let to = match s.at(URL) {
-                Value::HOLE => s.mem.get(r).part(s.mem, ADDRESS),
-                to => {
-                    window::set_address(s.interpreter, s.mem, to);
-                    to
-                }
+                Value::HOLE => s.mem.get(current(s.interpreter, s.mem)).address,
+                to => to,
             };
-            let (kept, given) = (s.at(KEPT), s.at(GIVEN));
-            save(s.interpreter, s.mem);
-            Past::enter(s.mem, r, to, kept, replaces);
-            s.mem.edit(r).state = given;
-            if thread(s.interpreter).notes {
-                let keep = web(s.interpreter.store).keep;
-                return s.run(keep, [kept], KEPT, NOTED);
-            }
-            Next::Return(Value::UNDEFINED)
+            let going = Going {
+                states: [s.at(KEPT), s.at(GIVEN)],
+                ..Going::new(
+                    if replaces { Kind::Replace } else { Kind::Push },
+                    to,
+                    By::History,
+                )
+            };
+            let given = [going.kept(s.mem)];
+            s.run_last(web(s.interpreter.store).goes, given)
         }
     }
 }
 
-/// Notes that an entry with this state is the active one, laid out as `kept` does.
-fn entered(s: &mut Step<'_, '_>, how: How, state: Ref<Row>) {
-    let address = window::visited(s.interpreter, s.mem, "location.href");
-    let state = kept::bytes(s.interpreter, s.mem, state);
-    let entry = Happened::Entry {
-        address,
-        state,
-        how,
-    };
-    visit::happened(s.interpreter, s.mem, || entry);
-}
-
-/// The task that goes as many entries on as the number in `A` says: §7.4.4.3 "apply the traverse history step".
+/// The task that goes as many entries on as the number in `A` says, or to the one that the row in `A` stands for: §7.4.4.3 "apply the
+/// traverse history step". `B`: whether a person did that by what the browser shows around the page.
 pub fn traverse(s: &mut Step<'_, '_>) -> Next {
-    const GIVEN: usize = OWN;
-    const BEFORE: usize = OWN + 1;
-    const NOTED: usize = OWN + 2;
-    let r = past(s.interpreter, s.mem);
-    match s.stage() {
-        0 => {
-            let (of, delta) = (s.mem.get(r), s.number(A));
-            let to = f64::from(of.index) + delta;
+    let all = entries(s.interpreter, s.mem);
+    let index = index(s.interpreter, s.mem);
+    let to = match s.at(A).as_number() {
+        Some(delta) => {
+            let (of, to) = (s.mem.get(past(s.interpreter, s.mem)), index as f64 + delta);
             let (first, end) = (-f64::from(of.before), f64::from(of.count() - of.before));
             if to < first || to >= end {
                 return Next::Return(Value::UNDEFINED);
             }
-            if to < 0.0 || to >= f64::from(of.entries.len() / EACH) {
+            if to < 0.0 || to >= all.len() as f64 {
                 tasks::leave(s.interpreter, s.mem, delta as i32);
                 return Next::Return(Value::UNDEFINED);
             }
-            save(s.interpreter, s.mem);
-            s.mem.edit(r).index = to as u32;
-            let of = s.mem.get(r);
-            let (address, kept) = (of.part(s.mem, ADDRESS), of.part(s.mem, STATE));
-            let before = window::visited_value(s.interpreter, s.mem, "location.href");
-            s.set(BEFORE, before);
-            window::set_address(s.interpreter, s.mem, address);
-            let context = Value::int(0);
-            let clone = web(s.interpreter.store).clone;
-            s.run(clone, [kept, context, Value::HOLE], GIVEN, 1)
+            to as usize
         }
-        1 => {
-            let state = s.at(GIVEN);
-            s.mem.edit(r).state = state;
-            if thread(s.interpreter).notes {
-                let kept = s.mem.get(r).part(s.mem, STATE);
-                let keep = web(s.interpreter.store).keep;
-                return s.run(keep, [kept], NOTED, 2);
-            }
-            s.to(3)
-        }
-        2 => {
-            let (how, state) = (How::Went(s.number(A) as i32), s.row(NOTED));
-            entered(s, how, state);
-            s.to(3)
-        }
-        _ => {
-            let (state, before) = (s.at(GIVEN), s.at(BEFORE));
-            tell(s, state, before, crate::target::OUTSIDE, Why::Traverses)
-        }
-    }
+        // One that is no longer there, or that another traversal went to.
+        None => match all.iter().position(|of| *of == stay(s.at(A))) {
+            Some(to) if to != index => to,
+            _ => return navigation::refuses(s, stay(s.at(A))),
+        },
+    };
+    let how = How::Went(to as i32 - index as i32);
+    let going = Going {
+        is_browsers: s.at(B) == Value::TRUE,
+        entry: Value::handle::<{ tag::STATE }, _>(all[to]),
+        how: how_as(how),
+        ..Going::new(Kind::Traverse, s.mem.get(all[to]).address, By::Traversal)
+    };
+    let given = [going.kept(s.mem), Value::TRUE];
+    s.run_last(web(s.interpreter.store).goes, given)
 }
 
 /// Gives the active entry's state to the scripts of a new document: §7.4.6.2 "restore the history object state".
 pub fn restore(s: &mut Step<'_, '_>) -> Next {
     let r = past(s.interpreter, s.mem);
     if s.stage() == 0 {
-        let kept = s.mem.get(r).part(s.mem, STATE);
+        let kept = s.mem.get(current(s.interpreter, s.mem)).state;
         let clone = web(s.interpreter.store).clone;
         return s.run(clone, [kept, Value::int(0), Value::HOLE], OWN, 1);
     }
@@ -441,7 +588,7 @@ pub fn restore(s: &mut Step<'_, '_>) -> Next {
 
 /// "Update document for history step application" behind the change: `popstate` now, and `hashchange` in a task if the fragment is
 /// another; and then the place of the document. `outside`: that of `target`, for a task.
-fn tell(s: &mut Step<'_, '_>, state: Value, before: Value, outside: i32, why: Why) -> Next {
+pub fn tell(s: &mut Step<'_, '_>, state: Value, before: Value, outside: i32, why: Why) -> Next {
     let store: &Store = s.interpreter.store;
     let global = Value::object(s.interpreter.intrinsic(s.mem, Intrinsic::Global));
     let after = window::visited_value(s.interpreter, s.mem, "location.href");
@@ -547,10 +694,7 @@ pub const LOCATION: &[Built] = &[
     does("origin", window::fixed::<9>),
     steps("assign", 1, |s| go(s, false)),
     steps("replace", 1, |s| go(s, true)),
-    does("reload", |call| {
-        tasks::leave(call.interpreter, call.mem, 0);
-        Ok(Value::UNDEFINED)
-    }),
+    does("reload", |call| Err(reloads(call.interpreter, call.mem))),
 ];
 
 /// The setter of `window.location`, assign(), replace() and the setter of `href`: §7.2.4 "location-object navigate" to what is given.
@@ -567,10 +711,10 @@ pub fn go(s: &mut Step<'_, '_>, replaces: bool) -> Next {
     leave(s, to, replaces)
 }
 
-/// Follows a link to an address: §7.4.2.2 "navigate".
-pub fn follow(s: &mut Step<'_, '_>, to: Value, aim: Aim) -> Next {
-    if aim.window.is_empty() && aim.download.is_none() {
-        return leave_by(s, to, aim);
+/// Follows a link to an address: §7.4.2.2 "navigate". `by`: the element whose link it is and whether a person clicked it.
+pub fn follow(s: &mut Step<'_, '_>, to: Value, aim: Aim, by: (Value, bool)) -> Next {
+    if aim.window.is_empty() {
+        return leave_by(s, to, aim, by);
     }
     navigate(s, to, aim);
     Next::Return(Value::UNDEFINED)
@@ -618,7 +762,7 @@ fn leave(s: &mut Step<'_, '_>, to: Value, replaces: bool) -> Next {
         replaces: replaces || !tasks::is_loaded(s.interpreter, s.mem),
         ..Aim::default()
     };
-    leave_by(s, to, aim)
+    leave_by(s, to, aim, (Value::NULL, false))
 }
 
 /// A request for another document, which nobody was told of yet.
@@ -639,66 +783,114 @@ pub fn request(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Value, aim: &Ai
 /// Asks who runs the page for another document.
 fn navigate(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
     let r = request(s.interpreter, s.mem, to, &aim);
-    send(s, r, &aim);
+    send(s, r);
 }
 
 /// The request of a navigation goes to who runs the page, or to the frame that it is for.
-fn send(s: &mut Step<'_, '_>, r: Ref<Request>, aim: &Aim) {
+pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
+    let aim = Aim::of(s.interpreter.store, s.mem, r);
+    let Some(frame) = elsewhere(s, &aim) else {
+        let own = Aim {
+            window: String::new(),
+            ..aim.clone()
+        };
+        let is_own = frames::chosen(s.interpreter, s.mem, &aim.window).is_some();
+        let aim = if is_own && aim.download.is_none() {
+            own
+        } else {
+            aim
+        };
+        aim.give(s.interpreter.store, s.mem, r);
+        return request::ask(s.interpreter, s.mem, r);
+    };
+    frames::navigate(s.interpreter, s.mem, frame, r);
+}
+
+/// The frame that a navigation is for, if it is not the page's own.
+fn elsewhere(s: &mut Step<'_, '_>, aim: &Aim) -> Option<Ref<Frame>> {
     let frame = match aim.download {
         None => frames::chosen(s.interpreter, s.mem, &aim.window),
         Some(_) => None,
     };
-    let Some(frame) = frame else {
-        return request::ask(s.interpreter, s.mem, r);
-    };
-    if frame != frames::top(s.interpreter, s.mem) {
-        return frames::navigate(s.interpreter, s.mem, frame, r);
-    }
-    let own = Aim {
-        window: String::new(),
-        ..aim.clone()
-    };
-    own.give(s.interpreter.store, s.mem, r);
-    request::ask(s.interpreter, s.mem, r);
+    frame.filter(|frame| *frame != frames::top(s.interpreter, s.mem))
 }
 
-/// The task that a form planned: it goes where the request in `A` says.
+/// What `depart` is given for the request. `by`: the button or the form, and the entries of what is posted, or nulls.
+pub fn departure(mem: &mut Mem, r: Ref<Request>, by: [Value; 2]) -> [Value; 2] {
+    let by = List::default().extend(mem, by);
+    [request::value(r), Row::value(Row::of(mem, by))]
+}
+
+/// The task that a form planned: it goes where the request in `A` says. `B`: see `departure`.
 pub fn depart(s: &mut Step<'_, '_>) -> Next {
     let r = request::request(s.at(A));
     let aim = Aim::of(s.interpreter.store, s.mem, r);
     let to = s.mem.get(r).address;
+    let cells = s.mem.get(s.row(B)).cells;
+    let [source, form] = [0, 1].map(|i| cells.get(s.mem, i).expect("both"));
     if s.mem.get(r).body == Value::NULL {
-        return follow(s, to, aim);
+        return follow(s, to, aim, (source, false));
     }
-    send(s, r, &aim);
-    Next::Return(Value::UNDEFINED)
+    let current = frames::current(s.interpreter, s.mem);
+    let frame = frames::chosen(s.interpreter, s.mem, &aim.window);
+    if !aim.window.is_empty() && frame != Some(current) {
+        send(s, r);
+        return Next::Return(Value::UNDEFINED);
+    }
+    let going = Going {
+        request: request::value(r),
+        source,
+        form,
+        ..Going::new(Kind::of(aim.replaces), to, By::Request)
+    };
+    let given = [going.kept(s.mem)];
+    s.run_last(web(s.interpreter.store).goes, given)
 }
 
-fn leave_by(s: &mut Step<'_, '_>, to: Value, mut aim: Aim) -> Next {
-    let store: &Store = s.interpreter.store;
-    let from = now(s);
-    if javascript::queue(s.interpreter, s.mem, to) {
+fn leave_by(s: &mut Step<'_, '_>, to: Value, aim: Aim, by: (Value, bool)) -> Next {
+    if aim.download.is_none() && javascript::queue(s.interpreter, s.mem, to) {
         return Next::Return(Value::UNDEFINED);
     }
-    let url =
-        Url::parse(&text::whole(store, s.mem, to).to_string(), None).expect("it was resolved");
-    let is_here = url.fragment().is_some() && url.without_fragment() == from.without_fragment();
-    aim.replaces |= url == from;
-    if !is_here {
-        navigate(s, to, aim);
-        return Next::Return(Value::UNDEFINED);
+    let going = Going {
+        source: by.0,
+        is_persons: by.1,
+        ..Going::by(s, to, aim)
+    };
+    let given = [going.kept(s.mem)];
+    s.run_last(web(s.interpreter.store).goes, given)
+}
+
+impl Going {
+    /// §7.4.2.2 "navigate" to an address: to a fragment of this document, or for another document.
+    pub fn by(s: &mut Step<'_, '_>, to: Value, mut aim: Aim) -> Going {
+        let from = now(s);
+        let url = text::whole(s.interpreter.store, s.mem, to).to_string();
+        let url = Url::parse(&url, None).expect("it was resolved");
+        let is_here = url.fragment().is_some() && url.without_fragment() == from.without_fragment();
+        aim.replaces |= url == from;
+        let kind = Kind::of(aim.replaces);
+        if let Some(name) = &aim.download {
+            let name = Value::name(s.interpreter.store.name(name).0);
+            let r = request(s.interpreter, s.mem, to, &aim);
+            return Going {
+                request: request::value(r),
+                download: name,
+                ..Going::new(Kind::Push, to, By::Request)
+            };
+        }
+        if is_here {
+            return Going::new(kind, to, By::Fragment);
+        }
+        let r = request(s.interpreter, s.mem, to, &aim);
+        Going {
+            request: request::value(r),
+            ..Going::new(kind, to, By::Request)
+        }
     }
-    let replaces = aim.replaces;
-    let before = window::visited_value(s.interpreter, s.mem, "location.href");
-    let r = past(s.interpreter, s.mem);
-    if !replaces {
-        s.mem.edit(r).state = Value::NULL;
+
+    /// §7.4.3 "reload".
+    pub fn to_here(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Value {
+        let to = mem.get(current(interpreter, mem)).address;
+        Going::new(Kind::Reload, to, By::Reload).kept(mem)
     }
-    window::set_address(s.interpreter, s.mem, to);
-    save(s.interpreter, s.mem);
-    Past::enter(s.mem, r, to, Value::NULL, replaces);
-    let state = Row::of(s.mem, List::default());
-    Row::push(s.mem, state, Value::NULL);
-    entered(s, How::of(replaces), state);
-    tell(s, Value::NULL, before, 0, Why::Navigates)
 }

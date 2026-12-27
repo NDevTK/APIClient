@@ -305,8 +305,14 @@ pub struct Web {
     pub parse_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
-    /// `history::traverse`.
+    /// `history::traverse` and `history::tells`, and those of `navigation`.
     pub traverse: Machine,
+    pub entered: Machine,
+    pub goes: Machine,
+    pub commits: Machine,
+    pub arrives: Machine,
+    pub finishes: Machine,
+    pub aborts: Machine,
     /// `forward`.
     forward: Machine,
     /// Those of `storage`, and the numbers of the functions that begin them.
@@ -905,7 +911,13 @@ pub fn tables() -> Tables {
     let keep = machine(&mut tables, "keep", 4, crate::kept::write);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
-    let traverse = machine(&mut tables, "traverse", 3, crate::history::traverse);
+    let traverse = machine(&mut tables, "traverse", 0, crate::history::traverse);
+    let entered = machine(&mut tables, "entered", 1, crate::history::tells);
+    let goes = machine(&mut tables, "goes", 2, crate::navigation::goes);
+    let commits = machine(&mut tables, "commits", 7, crate::navigation::commits);
+    let arrives = machine(&mut tables, "arrives", 0, crate::navigation::arrives);
+    let finishes = machine(&mut tables, "finishes", 1, crate::navigation::finishes);
+    let aborts = machine(&mut tables, "aborts", 2, crate::navigation::aborts);
     let forward = machine(&mut tables, "forward", 1, forward);
     let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
     let write_named = machine(&mut tables, "write_named", 0, named::writes_name);
@@ -1232,6 +1244,12 @@ pub fn tables() -> Tables {
         serialize,
         rejects,
         traverse,
+        entered,
+        goes,
+        commits,
+        arrives,
+        finishes,
+        aborts,
         forward,
         read_named,
         write_named,
