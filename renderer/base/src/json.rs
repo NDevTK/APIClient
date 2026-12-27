@@ -352,8 +352,19 @@ pub fn with(text: &[u16], pointer: &str, value: Option<&[u16]>) -> Option<Vec<u1
     let spliced = |from: usize, to: usize, by: &[u16]| [&text[..from], by, &text[to..]].concat();
     Some(match (find(text, pointer)?, value) {
         (Found::Value(of, _), Some(value)) => spliced(of.start, of.end, value),
-        // What stands behind an element would move.
-        (Found::Value(of, None), None) => spliced(of.start, of.end, &units("null")),
+        (Found::Value(of, None), None) if pointer.is_empty() => {
+            spliced(of.start, of.end, &units("null"))
+        }
+        // A list has no hole: it ends there.
+        (Found::Value(of, None), None) => {
+            let mut end = behind_space(text, of.end);
+            while is(text, end, b',') {
+                end = behind_space(text, behind_value(text, behind_space(text, end + 1)));
+            }
+            let before = text[..of.start].iter().rposition(|unit| !is_space(*unit));
+            let comma = before.filter(|at| is(text, *at, b','));
+            spliced(comma.unwrap_or(of.start), end, &[])
+        }
         (Found::Value(of, Some(begin)), None) => {
             let behind = behind_space(text, of.end);
             if is(text, behind, b',') {
@@ -485,7 +496,8 @@ mod tests {
             ("[]", "/0", Some("2"), Some("[2]")),
             ("[1]", "/1", Some("2"), Some("[1,2]")),
             ("[1]", "/2", Some("2"), None),
-            ("[1, 2]", "/0", None, Some("[null, 2]")),
+            ("[1, [2], 3]", "/1", None, Some("[1]")),
+            ("[ 1 ]", "/0", None, Some("[ ]")),
             (r#"{"a":1, "b":2}"#, "/a", None, Some(r#"{"b":2}"#)),
             (r#"{"a":1, "b":2}"#, "/b", None, Some(r#"{"a":1}"#)),
             (r#"{ "a":1 }"#, "/a", None, Some("{  }")),
