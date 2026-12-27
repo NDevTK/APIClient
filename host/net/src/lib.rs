@@ -21,6 +21,7 @@ pub mod proxy_auth;
 mod server_properties;
 mod tcp_socket_options;
 pub mod tls_sessions;
+pub mod web_socket;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -40,6 +41,7 @@ use apiclient_net_stack::base::net_errors_win::map_io_error;
 use apiclient_net_stack::http::http_response_headers::HttpResponseHeaders;
 use protocol::{FromProcess, ToProcess};
 pub use proxy_auth::CredentialState;
+use web_socket::{FromSocket, ToSocket};
 
 pub use apiclient_net_stack::base::privacy_mode::PrivacyMode;
 pub use apiclient_net_stack::base::request_priority::{
@@ -129,13 +131,16 @@ struct Route {
     proxy: Option<String>,
     peer: broker::Peer,
     credentials: CredentialState,
+    /// A WebSocket's, whose URL here is the http or https one its connection is for (ChangeWebSocketSchemeToHttpScheme).
+    is_socket: bool,
 }
 
 impl Route {
     /// The HTTP proxy that its connections are CONNECT tunnels through.
     fn tunnels_through(&self) -> Option<&str> {
         let proxy = self.proxy.as_deref()?;
-        (proxy.starts_with("http:") && self.url.starts_with("https:")).then_some(proxy)
+        let tunnels = self.is_socket || self.url.starts_with("https:");
+        (proxy.starts_with("http:") && tunnels).then_some(proxy)
     }
 
     /// The server that a tunnel leads to and that a TLS session is of.
@@ -151,6 +156,12 @@ struct Out {
     route: Route,
     /// The zone gave the send up (`cancel`): its answer is dropped.
     cancelled: bool,
+}
+
+/// A WebSocket the process holds, from its `Open` to its end.
+struct Socket {
+    route: Route,
+    told: web_socket::Told,
 }
 
 /// A connect job of the process, by the route of the send that it asked for last. Its connection may serve another of the pool's group,
@@ -212,6 +223,11 @@ pub struct NetProcess {
     next_id: u64,
     /// The sends out, by id, each answered exactly once.
     out: BTreeMap<u64, Out>,
+    /// The WebSockets, by ids of the sends' numbers, and what the process told of them since `take_socket_events`.
+    sockets: BTreeMap<u64, Socket>,
+    socket_events: Vec<(u64, FromSocket)>,
+    /// The routes of those that the zone dropped, whose Connect may be on its way.
+    dropped: BTreeMap<u64, Route>,
     /// The TLS session cache and what it keeps of each TLS connection handed to the process.
     tls_sessions: tls_sessions::TlsSessions,
     /// What the zone knows of the servers.
@@ -317,6 +333,9 @@ impl NetProcess {
             messages: protocol::messages(),
             next_id: 1,
             out: BTreeMap::new(),
+            sockets: BTreeMap::new(),
+            socket_events: Vec::new(),
+            dropped: BTreeMap::new(),
             tls_sessions: tls_sessions::TlsSessions::default(),
             servers: server_properties::ServerProperties::default(),
             proxy_auth: proxy_auth::ProxyAuth::default(),
@@ -421,11 +440,148 @@ impl NetProcess {
                     proxy,
                     peer,
                     credentials,
+                    is_socket: false,
                 },
                 cancelled: false,
             },
         );
         Ok(id)
+    }
+
+    /// Opens the WebSocket `open`, whose proxy is decided here, and answers the id its events carry
+    /// (`take_socket_events`); an error at once where the process broke earlier.
+    pub fn open_socket(
+        &mut self,
+        mut open: web_socket::Open,
+        credentials: CredentialState,
+    ) -> Result<u64, String> {
+        self.start_again()?;
+        let id = self.next_id;
+        self.next_id += 1;
+        open.proxy = match self.proxies.route(&open.url) {
+            proxy::Route::Direct => None,
+            proxy::Route::Proxy(p) => Some(p),
+        };
+        let url = open
+            .url
+            .strip_prefix("ws")
+            .map(|rest| format!("http{rest}"))
+            .expect("a WebSocket's URL is a ws or wss one");
+        let route = Route {
+            partition: open.partition.clone(),
+            privacy_mode: open.privacy_mode,
+            peer: broker::Peer::of(&url, open.proxy.as_deref()),
+            url,
+            proxy: open.proxy.clone(),
+            credentials,
+            is_socket: true,
+        };
+        let told = web_socket::Told::default();
+        self.sockets.insert(id, Socket { route, told });
+        self.tell_socket(id, ToSocket::Open(open));
+        Ok(id)
+    }
+
+    fn tell_socket(&self, id: u64, message: ToSocket) {
+        self.peer
+            .as_ref()
+            .expect("a process that holds a WebSocket has its peer")
+            .send(ToProcess::Socket { id, message }.encode());
+    }
+
+    fn socket_mut(&mut self, id: u64) -> &mut Socket {
+        self.sockets
+            .get_mut(&id)
+            .expect("a WebSocket is spoken to until its last event was taken")
+    }
+
+    /// How many bytes WebSocket `id` takes now.
+    pub fn socket_room(&self, id: u64) -> usize {
+        let sent = self.sockets.get(&id).map_or(0, |s| s.told.sent);
+        web_socket::CAPACITY - usize::try_from(sent).expect("the zone sends within the room")
+    }
+
+    /// Sends the next piece of a message on WebSocket `id`, within its room.
+    pub fn send_on_socket(
+        &mut self,
+        id: u64,
+        kind: web_socket::MessageType,
+        is_final: bool,
+        bytes: Vec<u8>,
+    ) {
+        assert!(
+            bytes.len() <= self.socket_room(id),
+            "a WebSocket is sent no more than its room"
+        );
+        self.socket_mut(id).told.sent += bytes.len() as u64;
+        self.tell_socket(
+            id,
+            ToSocket::Frame {
+                kind,
+                is_final,
+                bytes,
+            },
+        );
+    }
+
+    /// Begins WebSocket `id`'s closing handshake, once what was sent before has gone.
+    pub fn close_socket(&mut self, id: u64, code: u16, reason: String) {
+        self.tell_socket(id, ToSocket::Close { code, reason });
+    }
+
+    /// The zone has taken `bytes` of the frames WebSocket `id` told, so as many more may come.
+    pub fn socket_taken(&mut self, id: u64, bytes: u64) {
+        let told = &mut self.socket_mut(id).told;
+        told.untaken = told
+            .untaken
+            .checked_sub(bytes)
+            .expect("the zone takes what it was told");
+        self.tell_socket(id, ToSocket::Taken { bytes });
+    }
+
+    /// Ends WebSocket `id` as it stands. No event of it follows, those not yet taken included.
+    pub fn drop_socket(&mut self, id: u64) {
+        self.socket_events.retain(|(of, _)| *of != id);
+        if let Some(socket) = self.sockets.remove(&id) {
+            self.dropped.insert(id, socket.route);
+            self.tell_socket(id, ToSocket::Drop);
+        }
+    }
+
+    /// What the process told of its WebSockets since the last call, in order. After `Failed` or `Dropped` the
+    /// WebSocket is no more.
+    pub fn take_socket_events(&mut self) -> Vec<(u64, FromSocket)> {
+        std::mem::take(&mut self.socket_events)
+    }
+
+    /// A WebSocket's message, held to what the process may say of it.
+    fn socket_message(&mut self, id: u64, message: FromSocket) -> Result<(), String> {
+        let Some(socket) = self.sockets.get_mut(&id) else {
+            // One that the zone dropped may have been told of meanwhile; any other id is no WebSocket's.
+            if id < self.next_id && !self.out.contains_key(&id) {
+                return Ok(());
+            }
+            return Err(format!(
+                "the network process told of a WebSocket {id}, which is none"
+            ));
+        };
+        socket.told.check(&message)?;
+        if matches!(
+            message,
+            FromSocket::Failed { .. } | FromSocket::Dropped { .. }
+        ) {
+            self.sockets.remove(&id);
+            self.proxy_auth.end(id);
+        }
+        self.socket_events.push((id, message));
+        Ok(())
+    }
+
+    /// What the zone decided of a send or a WebSocket, which may ask for a connection.
+    fn route(&self, id: u64) -> Option<&Route> {
+        let send = self.out.get(&id).map(|out| &out.route);
+        let socket = || self.sockets.get(&id).map(|socket| &socket.route);
+        send.or_else(socket).or_else(|| self.dropped.get(&id))
     }
 
     /// Gives up send `id`, which is out: the process ends it as it stands and no answer of it is handed on.
@@ -572,6 +728,10 @@ impl NetProcess {
                 self.proxy_auth_challenge(job, send, &head)?;
                 return Ok(None);
             }
+            FromProcess::Socket { id, message } => {
+                self.socket_message(id, message)?;
+                return Ok(None);
+            }
         };
         let Some(out) = self.out.remove(&id) else {
             return Err(format!(
@@ -596,7 +756,7 @@ impl NetProcess {
                 "the network process asked a connection for its connect job {job} and send {send}, {why}"
             ))
         };
-        let Some(out) = self.out.get(&send) else {
+        let Some(route) = self.route(send).cloned() else {
             return refuse("which is no send that is out");
         };
         let is_known = match self.jobs.get(&job) {
@@ -613,7 +773,6 @@ impl NetProcess {
             return refuse("again, though no challenge of its tunnel was answered");
         }
         self.last_job = self.last_job.max(job);
-        let route = out.route.clone();
         let connecting = Some(broker::Connecting::start(
             &self.resolver,
             &route.partition,
@@ -643,7 +802,7 @@ impl NetProcess {
                 "the network process stated a proxy challenge of its connect job {job} for send {send}, {why}"
             ))
         };
-        let Some(Out { route, .. }) = self.out.get(&send) else {
+        let Some(route) = self.route(send).cloned() else {
             return refuse("which is no send that is out");
         };
         if route.tunnels_through().is_none() {
@@ -670,7 +829,7 @@ impl NetProcess {
         let m = match answer {
             proxy_auth::Answer::Restart(proxy_authorization) => {
                 if proxy_authorization.is_some() {
-                    record_proxy_authorization(route, identity);
+                    record_proxy_authorization(&route, identity);
                 }
                 ToProcess::RestartWithAuth {
                     job,
@@ -836,6 +995,13 @@ impl NetProcess {
         }
         self.written.clear();
         self.tls_sessions.forget_connections();
+        self.dropped.clear();
+        for id in std::mem::take(&mut self.sockets).into_keys() {
+            self.proxy_auth.end(id);
+            let message = why.to_owned();
+            self.socket_events
+                .push((id, FromSocket::Failed { message }));
+        }
         for (id, out) in std::mem::take(&mut self.out) {
             self.proxy_auth.end(id);
             if !out.cancelled {

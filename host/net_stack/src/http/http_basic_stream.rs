@@ -130,6 +130,11 @@ impl<S: StreamSocket + 'static> HttpBasicStream<S> {
         HttpBasicStream::new(connection, is_for_get_to_http_proxy, clock)
     }
 
+    /// The connection and what was read of it past the response's head, for the WebSocket that takes it over.
+    pub fn release_connection_and_read_buffer(&self) -> (StreamSocketHandle<S>, Vec<u8>) {
+        self.state.borrow_mut().release_connection_and_read_buffer()
+    }
+
     fn with_parser<R>(&self, f: impl FnOnce(&HttpStreamParser) -> R) -> R {
         f(self
             .state

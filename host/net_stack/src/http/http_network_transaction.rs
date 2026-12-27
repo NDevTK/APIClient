@@ -719,8 +719,8 @@ impl HttpNetworkTransaction {
         if version < HttpVersion::new(1, 0) && self.request_of().method == b"PUT" {
             return ERR_METHOD_NOT_SUPPORTED;
         }
-        // Any other informational response, 100 Continue among them, is skipped.
-        if response_code / 100 == 1 {
+        // Any other informational response, 100 Continue among them, is skipped, but for a WebSocket's upgrade.
+        if response_code / 100 == 1 && self.request_of().websocket.is_none() {
             self.read_past_informational_response();
             return OK;
         }
