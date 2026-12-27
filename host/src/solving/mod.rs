@@ -773,7 +773,11 @@ impl Solving {
                 page: *id,
                 is_visits: false,
             };
-            for (asked, has) in page.replay.known() {
+            let is_live = |of: &Worker| of.state != State::Ends;
+            let has_solver = page.solver.as_ref().is_some_and(is_live);
+            let known = page.replay.known().into_iter();
+            // A solver that is gone waits for nothing.
+            for (asked, has) in known.filter(|_| has_solver) {
                 match has {
                     Has::Answer(answer, took, namer) => {
                         let place = (false, asked.request.0);

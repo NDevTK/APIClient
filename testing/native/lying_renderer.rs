@@ -2,23 +2,24 @@
 //! and its network process: the page's address says which lie the visit's renderer tells. A lie ends that renderer and nothing else, and what
 //! crossed changes nothing. The renderer's next request shows the one, and the host's record of its end the other.
 
+// The others that use it need more of it.
+#[allow(dead_code)]
+#[path = "hosts.rs"]
+mod hosts;
+
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::Opens;
 use apiclient_messages::{
-    Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, Mode, Policy, Reader,
+    Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, Mode, Paths, Policy, Reader,
     Redirect, Request, Str, ToHost, ToRenderer, Way, frame,
 };
 use apiclient_sandbox::{Channel, Role, lockdown};
-use std::collections::BTreeSet;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
+use hosts::{Asked, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
+use std::io::{Read, Write};
+use std::sync::Arc;
+use std::time::Duration;
 
-const RENDERER: &str = "apiclient-renderer-process";
 const PAGE: Document = Document(1);
 
 /// What a renderer does in a row.
@@ -26,9 +27,11 @@ enum Act {
     Asks(Box<ToHost>),
     /// It waits for the last message of the answer to this request.
     Hears(u32),
+    /// Its process ends.
+    Ends,
 }
 
-use Act::{Asks, Hears};
+use Act::{Asks, Ends, Hears};
 
 fn asks(message: ToHost) -> Act {
     Asks(Box::new(message))
@@ -140,13 +143,21 @@ fn piece() -> Says {
     }
 }
 
-/// Each with whether the renderer goes on behind it, and what it does. What stands before the first `Hears` goes in one write, so the host
-/// reads it at once. `own`: the origin of the page.
-fn lies(own: &str) -> Vec<(&'static str, bool, Vec<Act>)> {
+struct Lie {
+    what: &'static str,
+    /// Whether the renderer goes on behind it. Of a solver's, whether the visit does.
+    goes_on: bool,
+    /// Whether the page's solver tells it.
+    is_solvers: bool,
+    acts: Vec<Act>,
+}
+
+/// What stands before the first `Hears` goes in one write, so the host reads it at once. `own`: the origin of the page.
+fn lies(own: &str) -> Vec<Lie> {
     let own = |path: &str| format!("{own}/{path}");
     let far = "http://far.test/";
     let socket = |request| asks(for_socket(ask(request, "ws://a.test/")));
-    vec![
+    let of_visits = [
         ("nothing", true, vec![]),
         (
             "gives up a frame that is elsewhere",
@@ -244,7 +255,34 @@ fn lies(own: &str) -> Vec<(&'static str, bool, Vec<Act>)> {
                 cancel(2),
             ],
         ),
-    ]
+        (
+            "asks for what no server has",
+            false,
+            vec![asks(ask(1, "ftp://a.test/")), asks(ask(2, &own("behind")))],
+        ),
+        (
+            "asks a host with an escape in its name",
+            true,
+            vec![asks(ask(1, "http://a*b.test/")), Hears(1)],
+        ),
+    ];
+    let of_solvers = [(
+        "is gone while a request of it waits for the visit's",
+        vec![asks(ask(1, &own("unasked"))), Ends],
+    )];
+    let of_visits = of_visits.into_iter().map(|(what, goes_on, acts)| Lie {
+        what,
+        goes_on,
+        is_solvers: false,
+        acts,
+    });
+    let of_solvers = of_solvers.into_iter().map(|(what, acts)| Lie {
+        what,
+        goes_on: true,
+        is_solvers: true,
+        acts,
+    });
+    of_visits.chain(of_solvers).collect()
 }
 
 /// The renderer's side.
@@ -254,12 +292,17 @@ fn renderer() -> ! {
     let _sealed = locked.seal();
     let mut reader = Reader::default();
     let mut opens = Vec::new();
-    while !next(&mut channel, &mut reader, |message| {
-        let ToRenderer::Opens { bytes, last, .. } = message else {
-            return false;
-        };
-        opens.extend_from_slice(bytes);
-        *last
+    let mut is_visits = false;
+    while !next(&mut channel, &mut reader, |message| match message {
+        ToRenderer::Commit { paths, .. } => {
+            is_visits = *paths == Paths::Visit;
+            false
+        }
+        ToRenderer::Opens { bytes, last, .. } => {
+            opens.extend_from_slice(bytes);
+            *last
+        }
+        _ => false,
     }) {}
     let opens = Opens::of(&opens).expect("the zone says how the page opens");
     let address = opens.address.to_string();
@@ -267,7 +310,12 @@ fn renderer() -> ! {
         .split_once("/?")
         .expect("the page's address has a query");
     let place: usize = place.parse().expect("the place of a lie");
-    let (_, _, acts) = lies(own).swap_remove(place);
+    let lie = lies(own).swap_remove(place);
+    let acts = match lie.is_solvers == is_visits {
+        // The one that tells no lie: the visit asks for something once the other is gone, at a later moment of the page.
+        true => vec![asks(ask(1, &format!("{own}/later"))), Hears(1)],
+        false => lie.acts,
+    };
     let mut last = 0;
     let mut said = Vec::new();
     for act in acts {
@@ -277,6 +325,10 @@ fn renderer() -> ! {
                     last = request.0;
                 }
                 said.extend(frame(&*message));
+            }
+            Ends => {
+                channel.write_all(&said).expect("the zone hears");
+                std::process::exit(0);
             }
             Hears(request) => {
                 channel.write_all(&said).expect("the zone hears");
@@ -298,7 +350,12 @@ fn renderer() -> ! {
             }
         }
     }
-    said.extend(frame(&ask(last + 1, &format!("{own}/after"))));
+    let after = with(ask(last + 1, &format!("{own}/after")), |message| {
+        if let ToHost::Ask { at, .. } = message {
+            *at = 100;
+        }
+    });
+    said.extend(frame(&after));
     // Where it lied, the zone may be gone by now.
     let _ = channel.write_all(&said);
     loop {
@@ -326,168 +383,72 @@ fn next(
     false
 }
 
-/// What the test sees of one host.
-enum Seen {
-    Asked(String),
-    Said(String),
-}
-
-/// Answers each request, and says what was asked for.
-fn serve(listener: &TcpListener, seen: &Sender<Seen>) {
-    let answer = |mut stream: TcpStream, seen: Sender<Seen>| {
-        let mut reader = BufReader::new(stream.try_clone().expect("a stream has a copy"));
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                return;
-            }
-            let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
-            while line != "\r\n" {
-                line.clear();
-                if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                    return;
-                }
-            }
-            let (length, body) = if path == "/slow" {
-                (9, "abc")
-            } else {
-                (3, "abc")
-            };
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ";
-            // The page may be gone, and the host's connection with it.
-            let _ = stream.write_all(format!("{head}{length}\r\n\r\n{body}").as_bytes());
-            if seen.send(Seen::Asked(path)).is_err() {
-                return;
-            }
-        }
-    };
-    for stream in listener.incoming() {
-        let (stream, seen) = (stream.expect("a connection"), seen.clone());
-        std::thread::spawn(move || answer(stream, seen));
+/// The answer to each request.
+fn answer(asked: &Asked) -> Sends {
+    if asked.path == "/later" {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let length = if asked.path == "/slow" { 9 } else { 3 };
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ";
+    Sends {
+        bytes: format!("{head}{length}\r\n\r\nabc").into(),
+        closes: false,
     }
 }
 
 /// Runs a host at the page of a lie. Why it is not as it should be.
-fn host(programs: &Path, place: usize, goes_on: bool) -> Result<(), String> {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = listener.local_addr().expect("it has an address").port();
-    let (seen, sees): (_, Receiver<Seen>) = channel();
-    let asked = seen.clone();
-    std::thread::spawn(move || serve(&listener, &asked));
-    let profile = programs.join(format!("profile-{place}"));
-    let host = programs.join(format!("apiclient-host{}", std::env::consts::EXE_SUFFIX));
-    let mut child = Command::new(host)
-        .arg("--user-data-dir")
-        .arg(&profile)
-        .args([
-            "--host-resolver-rules",
-            "MAP * 127.0.0.1",
-            "--disable-solver",
-        ])
-        .args(["--seed", &format!("http://localhost:{port}/?{place}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the host starts");
-    let errors = BufReader::new(child.stderr.take().expect("it is piped"));
-    let said = seen;
-    std::thread::spawn(move || {
-        for line in errors.lines().map_while(Result::ok) {
-            if said.send(Seen::Said(line)).is_err() {
-                return;
+fn run(programs: &Programs, place: usize, lie: &Lie) -> Result<(), String> {
+    let server: Server = Arc::new(answer);
+    let has = Has {
+        solver: lie.is_solvers,
+        grants: false,
+    };
+    let path = format!("/?{place}");
+    let mut host = Host::start(programs, &place.to_string(), server, &path, has);
+    loop {
+        match host.next(Duration::from_secs(60)) {
+            None => return Err(host.states("nothing came of it".to_owned())),
+            Some(Seen::Asked(path)) if path == "/behind" => {
+                return Err("what stands behind the lie was asked for".to_owned());
             }
-        }
-    });
-    let until = Instant::now() + Duration::from_secs(60);
-    let mut all = Vec::new();
-    let result = loop {
-        let left = until.saturating_duration_since(Instant::now());
-        let Ok(event) = sees.recv_timeout(left.min(Duration::from_millis(200))) else {
-            if let Some(status) = child.try_wait().expect("it is ours") {
-                break Err(format!("the host ended with {status}"));
+            Some(Seen::Asked(path)) if path == "/after" => {
+                if !lie.goes_on {
+                    return Err("the renderer goes on".to_owned());
+                }
+                // It has a moment for what the lie still does to it.
+                while let Some(seen) = host.next(Duration::from_millis(200)) {
+                    if let Seen::Ended(status) = seen {
+                        return host.is_well(status);
+                    }
+                }
+                return host.stop();
             }
-            if left.is_zero() {
-                break Err("nothing came of it".to_owned());
+            Some(Seen::Said(line)) if line.contains("@PAGEGONE") && lie.goes_on => {
+                return Err(line);
             }
-            continue;
-        };
-        match event {
-            Seen::Asked(path) if path == "/behind" => {
-                break Err("what stands behind the lie was asked for".to_owned());
-            }
-            Seen::Asked(path) if path == "/after" => {
-                break goes_on
-                    .then_some(())
-                    .ok_or("the renderer goes on".to_owned());
-            }
-            Seen::Said(line) if line.contains("@PAGEGONE") => {
-                break match goes_on {
-                    true => Err(line),
-                    false => Ok(()),
+            Some(Seen::Ended(status)) => {
+                return match lie.goes_on {
+                    true => Err(host.states(format!("the host ended with {status}"))),
+                    false => host.is_well(status),
                 };
             }
-            Seen::Asked(_) => {}
-            Seen::Said(line) => all.push(line),
+            Some(_) => {}
         }
-    };
-    // A host without a window ends in order once its page is gone, and one that has its page is there yet.
-    std::thread::sleep(Duration::from_millis(200));
-    let ended = child.try_wait().expect("it is ours");
-    child.kill().ok();
-    child.wait().expect("it is ours");
-    let result = match (result, ended) {
-        (Ok(()), Some(status)) if goes_on || !status.success() => {
-            Err(format!("the host ended with {status}"))
-        }
-        (result, _) => result,
-    };
-    result.map_err(|why| {
-        let last = all.len().saturating_sub(3);
-        format!("{why}\n    {}", all[last..].join("\n    "))
-    })
-}
-
-/// A directory with the host, its network process and this program in the renderer's place.
-fn programs() -> PathBuf {
-    let host = Path::new(env!("CARGO_BIN_EXE_apiclient-host"));
-    let own = std::env::temp_dir().join(format!("lying-renderer-{}", std::process::id()));
-    std::fs::create_dir(&own).expect("a directory of its own");
-    let suffix = std::env::consts::EXE_SUFFIX;
-    let network = format!("apiclient-net-process{suffix}");
-    let itself = std::env::current_exe().expect("a program has a path");
-    for (from, to) in [
-        (host.to_owned(), format!("apiclient-host{suffix}")),
-        (host.with_file_name(&network), network),
-        (itself, format!("{RENDERER}{suffix}")),
-    ] {
-        std::fs::copy(&from, own.join(to))
-            .unwrap_or_else(|why| panic!("{} is there with --workspace: {why}", from.display()));
     }
-    own
 }
 
 fn main() {
-    let itself = std::env::current_exe().expect("a program has a path");
-    if itself.file_stem().is_some_and(|name| name == RENDERER) {
+    if is_renderer() {
         renderer();
     }
-    let programs = programs();
-    let mut failed = BTreeSet::new();
-    for (place, (what, goes_on, _)) in lies("").into_iter().enumerate() {
-        let result = host(&programs, place, goes_on);
-        println!(
-            "{} {what}{}",
-            if result.is_ok() { "PASS" } else { "FAIL" },
-            result
-                .as_ref()
-                .err()
-                .map_or(String::new(), |why| format!(": {why}"))
-        );
-        if result.is_err() {
-            failed.insert(what);
-        }
-    }
-    std::fs::remove_dir_all(&programs).ok();
-    assert!(failed.is_empty(), "{failed:?}");
+    let programs = Programs::new(env!("CARGO_BIN_EXE_apiclient-host"));
+    let lies: Vec<_> = lies("").into_iter().enumerate().collect();
+    let failed = all(3, &lies, |(place, lie)| {
+        let result = run(&programs, *place, lie);
+        result.map_err(|why| format!("{}: {why}", lie.what))
+    });
+    failed.iter().for_each(|why| println!("FAIL {why}"));
+    println!("{} lies, {} failed", lies.len(), failed.len());
+    drop(programs);
+    assert!(failed.is_empty());
 }
