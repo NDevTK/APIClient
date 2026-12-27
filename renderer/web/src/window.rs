@@ -14,6 +14,7 @@ use crate::history::{self, Past};
 use crate::indexed_db::Factory;
 use crate::loading;
 use crate::member::{Act, Built, does, web};
+use crate::others;
 use crate::outside::{self, Outside};
 use crate::platform;
 use crate::rendering;
@@ -132,6 +133,13 @@ record! {
         /// The navigable that the page's own document is in, and the `Frame`s of the others in the order they were made: see `frames`.
         pub top: Ref<Frame>,
         pub frames: List<Value>,
+        /// Those of other renderers, the page's own among them, each behind those before it in its document: see `others`.
+        pub others: List<Value>,
+        /// Messages to them that wait, each a `Row`, and how many bytes went that were not taken yet.
+        pub posts: List<Value>,
+        pub posted: u32,
+        /// How many frames were made.
+        pub windows: u32,
         /// What is around the page, if a frame of another renderer shows it.
         pub outside: Ref<Outside>,
         /// All `Request`s that were made, by their numbers from 1 on.
@@ -250,6 +258,7 @@ pub const MEMBERS: &[Built] = &[
             let window = window(call.interpreter, call.mem);
             let (held, value) = (call.mem.get(window).held, call.given(0));
             held.set(call.mem, SOURCES.len() as u32, value);
+            others::is_named(call.interpreter, call.mem, value);
             Ok(Value::UNDEFINED)
         })),
     },

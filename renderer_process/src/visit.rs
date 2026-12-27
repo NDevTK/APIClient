@@ -5,11 +5,12 @@ use apiclient_messages::visit::{
     self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Size, Target,
     Window as Sizes,
 };
+use apiclient_messages::windows::{Change, Navigable, Post, Posted};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Browser, Did as Done, Entry, Happened, Hints, How as Entered,
-    Input, Keys, Left, Noted, Pointer, Says, Sent, Typed, Visit, Window,
+    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Happened, Hints,
+    How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sent, Typed, Visit, Window,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -24,6 +25,8 @@ pub struct Found<'a> {
     brands: Vec<[&'a str; 3]>,
     policies: Vec<(bool, &'a str)>,
     origins: Vec<&'a str>,
+    windows: Vec<u32>,
+    others: Vec<Became>,
 }
 
 impl<'a> Found<'a> {
@@ -49,6 +52,14 @@ impl<'a> Found<'a> {
                 .collect(),
             origins: match &of.within {
                 Some(within) => within.around.iter().map(|of| &of[..]).collect(),
+                None => Vec::new(),
+            },
+            windows: match &of.within {
+                Some(within) => within.windows.iter().map(|of| of.0).collect(),
+                None => Vec::new(),
+            },
+            others: match &of.within {
+                Some(within) => within.others.iter().map(became).collect(),
                 None => Vec::new(),
             },
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
@@ -106,6 +117,8 @@ impl<'a> Found<'a> {
             encoding,
             within: self.of.within.as_ref().map(|of| Around {
                 origins: &self.origins,
+                windows: &self.windows,
+                others: &self.others,
                 sandbox: of.sandbox.as_deref(),
                 base: &of.base,
                 own: &of.own,
@@ -133,6 +146,8 @@ pub fn done(input: &Given) -> Input {
         Given::Window { window } => Input::Window(sizes(window)),
         Given::Pointer { pointer } => Input::Pointer(points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
+        Given::Windows { change } => Input::Windows(became(change)),
+        Given::PostsTaken { bytes } => Input::PostsTaken(*bytes),
         Given::Key { key } => Input::Key(Typed {
             is_down: key.is_down,
             key: key.key.to_string(),
@@ -143,6 +158,60 @@ pub fn done(input: &Given) -> Input {
             text: key.text.to_string(),
             keys: held(&key.keys),
         }),
+    }
+}
+
+fn became(of: &Change) -> Became {
+    match of {
+        Change::Enters {
+            window,
+            around,
+            place,
+            name,
+        } => Became::Enters {
+            window: window.0,
+            around: around.0,
+            place: *place,
+            name: name.to_string(),
+        },
+        Change::Named { window, name } => Became::Named {
+            window: window.0,
+            name: name.to_string(),
+        },
+        Change::Leaves { window } => Became::Leaves { window: window.0 },
+    }
+}
+
+/// The same the other way.
+fn change(of: Became) -> Change {
+    match of {
+        Became::Enters {
+            window,
+            around,
+            place,
+            name,
+        } => Change::Enters {
+            window: Navigable(window),
+            around: Navigable(around),
+            place,
+            name: Str::cut(&name),
+        },
+        Became::Named { window, name } => Change::Named {
+            window: Navigable(window),
+            name: Str::cut(&name),
+        },
+        Became::Leaves { window } => Change::Leaves {
+            window: Navigable(window),
+        },
+    }
+}
+
+/// A message from a document of another renderer.
+pub fn posted(of: Posted) -> Input {
+    Input::Posted {
+        windows: [of.from.0, of.to.0],
+        origin: of.origin.to_string(),
+        value: of.value.to_vec(),
     }
 }
 
@@ -267,6 +336,15 @@ fn happened(of: Happened) -> Option<Did> {
                 Entered::Went(delta) => How::Went {
                     delta: Delta(delta),
                 },
+            },
+        },
+        Happened::Windows(of) => Did::Windows { change: change(of) },
+        Happened::Posts(of) => Did::Posts {
+            post: Post {
+                from: Navigable(of.from),
+                to: Navigable(of.to),
+                target: Str::new(of.target)?,
+                value: Bytes::new(of.value)?,
             },
         },
         Happened::ContentLoaded => Did::ContentLoaded,

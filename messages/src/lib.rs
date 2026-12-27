@@ -13,6 +13,7 @@ mod requests;
 pub mod sockets;
 pub mod streams;
 pub mod visit;
+pub mod windows;
 
 pub use field::{Bytes, Field, List, Piece, Str, Wrong};
 pub use frame::{LARGEST, Reader, frame};

@@ -6,7 +6,9 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
-use renderer_page::{Aim, Area, Around, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit};
+use renderer_page::{
+    Aim, Area, Around, Became, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit,
+};
 
 const ADDRESS: &str = "https://a.test/one/page?q=1#f";
 
@@ -561,11 +563,16 @@ fn a_page_goes_where_its_markup_and_open_say() {
     assert_eq!(printed, ["null null null true true false", "SyntaxError"]);
 }
 
+/// The first number that who shows the page gives a window.
+const OTHERS: u32 = 1 << 31;
+
 /// What a page knows of the documents around it is what who shows it says. The texts are Chrome 159's, of testing/wire_frames_native.mjs.
 #[test]
 fn a_framed_page_finds_what_is_around_it() {
     let around = Around {
         origins: &["https://b.test", "https://top.test"],
+        windows: &[OTHERS, OTHERS + 1],
+        others: &[],
         sandbox: None,
         base: "",
         own: "",
@@ -637,4 +644,77 @@ fn a_page_has_a_thousand_frames_and_no_more() {
         all[5].remove(); document.body.append(all[1001]); print(frames.length, !!all[1001].contentWindow);</script>";
     let expected = ["1000 true null null", "null", "1000 true"];
     assert_eq!(run(&plain(&sources), script, &[]).printed, expected);
+}
+
+/// Windows of other renderers come and go, and messages with them. As Chrome 159 has it by testing/wire_frames_native.mjs.
+#[test]
+fn windows_of_other_renderers_are_seen_and_told_of() {
+    let enters = |window, around, place, name: &str| Became::Enters {
+        window,
+        around,
+        place,
+        name: name.to_owned(),
+    };
+    let around = Around {
+        origins: &["https://b.test"],
+        windows: &[OTHERS],
+        others: &[
+            enters(OTHERS + 1, OTHERS, 0, "first"),
+            enters(OTHERS + 2, OTHERS, 2, "last"),
+            enters(OTHERS + 3, OTHERS + 2, 0, "deep"),
+            enters(OTHERS + 4, OTHERS + 9, 0, "nowhere"),
+        ],
+        sandbox: None,
+        base: "",
+        own: "",
+        is_cross_site: true,
+    };
+    let sources = [("location.href", ADDRESS)];
+    let visit = Visit {
+        within: Some(around),
+        ..plain(&sources)
+    };
+    let script = "<iframe name=mine></iframe><script>
+        print(parent.length, parent[1] === self, parent.first === parent[0], parent[2].deep === parent[2][0], parent[0].parent === parent, '3' in parent[2] ? 1 : 0);</script>";
+    let refused = "SecurityError";
+    let script = script.replace("'3' in parent[2] ? 1 : 0", "(() => { try { return '3' in parent[2] } catch (e) { return e.name } })()")
+        + "<script>const own = document.createElement('iframe'); document.body.prepend(own); name = 'me'; own.contentWindow.name = 'its'; own.remove();
+        parent.postMessage([1, 'a'], '*'); mine.eval(\"top.postMessage(2, '/')\"); parent.postMessage.call(parent[0], 3, 'https://c.test:443/x'); postMessage('here');
+        try { parent.postMessage(() => 1, '*') } catch (e) { print(e.message) }</script>";
+    let came = run(&visit, &script, &[]);
+    let expected = [
+        &format!("3 true true true true {refused}")[..],
+        "Failed to execute 'postMessage' on 'Window': () => 1 could not be cloned.",
+    ];
+    assert_eq!(came.printed, expected);
+    let mut posts = Vec::new();
+    let mut windows = Vec::new();
+    for what in came.happened {
+        match what {
+            Happened::Posts(post) => posts.push((post.from, post.to, post.target)),
+            Happened::Windows(of) => windows.push(of),
+            _ => {}
+        }
+    }
+    let named = |window, name: &str| Became::Named {
+        window,
+        name: name.to_owned(),
+    };
+    let expected = [
+        enters(1, 0, 0, "mine"),
+        enters(2, 0, 0, ""),
+        named(0, "me"),
+        named(2, "its"),
+        Became::Leaves { window: 2 },
+    ];
+    assert_eq!(windows, expected);
+    let expected = [
+        (0, OTHERS, "*"),
+        (1, OTHERS, "https://a.test"),
+        (0, OTHERS + 1, "https://c.test"),
+    ];
+    assert_eq!(
+        posts,
+        expected.map(|(from, to, target)| (from, to, target.to_owned()))
+    );
 }
