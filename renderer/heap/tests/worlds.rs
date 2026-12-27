@@ -454,6 +454,7 @@ record! {
         halves: List<u16>,
         words: List<u32>,
         values: List,
+        longs: List<u64>,
     }
 }
 
@@ -722,4 +723,62 @@ fn each_record_that_a_world_reaches_is_shown_once() {
     });
     let expected: Vec<u32> = (0..200).filter(|count| count % 3 != 0).collect();
     assert_eq!((shown, count), (expected, 133));
+}
+
+/// Bytes read and written through `load` and `store` beside the same through words and a plain vector, in worlds that fork.
+#[test]
+fn bytes_are_the_same_whoever_goes_over_them() {
+    let heap = Heap::new(&[Kind::of::<Lists>()], 1 << 30);
+    let mut random = Random(11);
+    let mut world = World::new(&heap);
+    let words = sized(40_000, 600) as u32;
+    let list = List::<u64>::with_room(&mut world.mem, words).lengthened(words);
+    let (row, new) = world.mem.make::<Lists>(0);
+    new.longs = list;
+    world.set_anchor(row);
+    let mut bytes = vec![0_u8; words as usize * 8];
+    let mut kept: Vec<(Root, Vec<u8>)> = Vec::new();
+    for turn in 0..sized(200_000, 4000) {
+        let at = random.below(bytes.len() - 8);
+        let bits = random.next();
+        let mem = &mut world.mem;
+        match random.below(7) {
+            0 => {
+                list.store::<1>(mem, at as u64, bits);
+                bytes[at] = bits as u8;
+            }
+            1 => {
+                list.store::<4>(mem, at as u64, bits);
+                bytes[at..at + 4].copy_from_slice(&bits.to_le_bytes()[..4]);
+            }
+            2 => {
+                list.store::<8>(mem, at as u64, bits);
+                bytes[at..at + 8].copy_from_slice(&bits.to_le_bytes());
+            }
+            3 => {
+                let at = at / 8 * 8;
+                list.set(mem, at as u32 / 8, bits);
+                bytes[at..at + 8].copy_from_slice(&bits.to_le_bytes());
+            }
+            4 => {
+                let at = at / 8 * 8;
+                let word = u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight"));
+                assert_eq!(list.get(mem, at as u32 / 8), Some(word));
+            }
+            _ => {
+                let mut expected = [0; 8];
+                expected[..2].copy_from_slice(&bytes[at..at + 2]);
+                assert_eq!(list.load::<2>(mem, at as u64), u64::from_le_bytes(expected));
+                let whole = u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight"));
+                assert_eq!(list.load::<8>(mem, at as u64), whole);
+            }
+        }
+        if turn % sized(5000, 700) == 0 {
+            kept.push((world.fork(), bytes.clone()));
+            let other = random.below(kept.len());
+            let (root, others) = kept.swap_remove(other);
+            kept.push((world.switch(root), std::mem::replace(&mut bytes, others)));
+            world.collect_all();
+        }
+    }
 }
