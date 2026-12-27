@@ -179,7 +179,7 @@ pub(crate) fn is_any_value<U: CodeUnit>(text: Text<'_, U>, span: Span) -> bool {
 }
 
 /// Whether each substitution in the span has the arguments that its function takes. What they come to is known later.
-fn is_substitutable<U: CodeUnit>(text: Text<'_, U>, span: Span) -> bool {
+pub(crate) fn is_substitutable<U: CodeUnit>(text: Text<'_, U>, span: Span) -> bool {
     (span.start..span.end).all(|at| {
         let token = text.tokens[at as usize];
         if !is_substitution(text, token) {
