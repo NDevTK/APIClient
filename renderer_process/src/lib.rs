@@ -166,13 +166,15 @@ fn solves(
             }
             Some(ToRenderer::Body {
                 document,
+                at,
                 bytes,
                 last,
             }) => {
                 let of = documents.get_mut(&document);
-                of.expect("it was committed")
-                    .body(&store, (faces, files), &bytes, last);
-                if last {
+                let of = of.expect("it was committed");
+                let was = of.runs;
+                of.body(&store, (faces, files), (&bytes, at), last);
+                if of.runs && !was {
                     running.push_back(document);
                 }
             }

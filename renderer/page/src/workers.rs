@@ -67,6 +67,10 @@ impl Pages<'_> {
 
     /// The clock of the agent that asked for the request `id`, with its jobs.
     pub(super) fn path_of(&self, world: &World, id: u32) -> Ref<Path> {
+        // That of its document is the page's own.
+        if id == 0 {
+            return Self::own_path(world);
+        }
         let top = world.mem.get(world.anchor::<Page>()).top;
         let realm = request::realm_of(&world.mem, world.mem.get(top).realm, id);
         let worker = worker::of_realm(&world.mem, realm);
@@ -189,15 +193,13 @@ impl Pages<'_> {
             self.limit = reach.unwrap_or(f64::NEG_INFINITY);
             self.goes_to(world, agent);
             match self.takes_up(world, &all, work) {
-                Some(Rest::Waits { time, .. }) => {
+                // The text of its document is the page's alone.
+                Some(Rest::Waits { requests, time }) => {
+                    wants |= requests > self.open_requests(world);
                     let clock = world.mem.get(Self::path(world)).time;
                     idle.push((time.map(|time| clock + time), agent));
                 }
                 Some(Rest::Done) => idle.push((None, agent)),
-                Some(Rest::Input) => {
-                    wants = true;
-                    idle.push((None, agent));
-                }
                 rest => return rest,
             }
         }
@@ -214,10 +216,7 @@ impl Pages<'_> {
             self.limit = f64::INFINITY;
             return self.takes_up(world, &all, work);
         }
-        if wants {
-            return Some(Rest::Input);
-        }
-        let requests = self.open_requests(world);
+        let requests = self.open_requests(world) + u32::from(wants);
         if due.is_none() && requests == 0 {
             return Some(Rest::Done);
         }
@@ -240,7 +239,7 @@ impl Pages<'_> {
         Self::set_work(world, agent, [own; 2]);
         world.mem.edit(world.anchor::<Page>()).until = own + SLICE;
         let rest = self.has_turn(world, work);
-        if matches!(rest, Some(Rest::Waits { .. } | Rest::Done | Rest::Input)) {
+        if matches!(rest, Some(Rest::Waits { .. } | Rest::Done)) {
             Self::set_work(world, agent, was);
         }
         rest

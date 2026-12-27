@@ -39,17 +39,12 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
                 renderer_js::read(&store, &mut world, text, entry, 1000).expect("built")
             }
             Rest::Ask(asked) => pages.answer(&mut world, asked.id, 0, Answer::Failed),
-            Rest::Waits { .. } | Rest::Missed(_) => {}
-            Rest::Input => {
-                let parser = Pages::parser(&world);
-                match texts.next() {
-                    Some(text) => {
-                        let text = Value::name(store.name(text).0);
-                        Parser::feed(&mut world.mem, parser, text);
-                    }
-                    None => Parser::close(&mut world.mem, parser),
-                }
+            // Nothing else is open: each request had its answer at once.
+            Rest::Waits { requests: 1.., .. } => {
+                let text = texts.next().map(|text| Value::name(store.name(text).0));
+                pages.feed(&mut world, text);
             }
+            Rest::Waits { .. } | Rest::Missed(_) => {}
             Rest::Fired(_) => fired += 1,
             Rest::Done => return (pages.interpreter.printed, Pages::thrown(&world), fired),
             rest => panic!("{rest:?}"),

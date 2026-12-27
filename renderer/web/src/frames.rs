@@ -58,7 +58,9 @@ record! {
         /// 1 while the document around it waits for this one to be loaded.
         delays: u32,
         /// `FAR` while it shows a document that no script here sees, with `COMES` where the next one is such.
-        is_far: u32,
+        is_far: u16,
+        /// 1 once its parser got a text: see `loading`.
+        pub has_text: u16,
         /// How far who runs the page is with the document: its own `Phase`.
         pub phase: u32,
         /// The number of the document that it shows (`number`), and that of the one that comes with the next task.
@@ -103,8 +105,8 @@ pub fn set_kind(store: &Store, mem: &mut Mem, frame: Ref<Frame>, kind: &str) {
     };
 }
 
-const COMES: u32 = 1;
-const FAR: u32 = 2;
+const COMES: u16 = 1;
+const FAR: u16 = 2;
 
 pub fn value(frame: Ref<Frame>) -> Value {
     Value::handle::<{ tag::STATE }, _>(frame)
@@ -710,13 +712,13 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
             comes_in(s.interpreter, s.mem, frame, (address, encoding));
             let is_srcdoc = address == about_srcdoc(s.interpreter);
             if !is_srcdoc || !text::has_parts(s.interpreter.store, s.mem, text) {
-                loading::feed(s.interpreter, s.mem, frame, text);
+                loading::takes(s.interpreter, s.mem, frame, text);
                 return Next::Return(Value::UNDEFINED);
             }
             let parser = s.mem.get(frame).parser;
             return markup::tell_host(s, Gives::Srcdoc, Reads::Html(parser), text, OWN, 2);
         }
-        loading::feed(s.interpreter, s.mem, frame, text);
+        loading::takes(s.interpreter, s.mem, frame, text);
         return Next::Return(Value::UNDEFINED);
     }
     goes_far(s.interpreter, s.mem, frame);
@@ -954,7 +956,7 @@ pub fn commit(
     let of = mem.edit(frame);
     (of.kind, of.headers) = (Value::HOLE, Ref::NONE);
     comes_in(interpreter, mem, frame, (address, Encoding::UTF_8));
-    loading::feed(interpreter, mem, frame, text);
+    loading::takes(interpreter, mem, frame, text);
 }
 
 /// The new document of the frame, and its parser before it was given a text.
