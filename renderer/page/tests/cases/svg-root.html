@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<iframe id="f" src="drawing.svg" width="200" height="100"></iframe>
+<script>
+  addEventListener('load', () => {
+    const inside = document.getElementById('f').contentDocument, id = (name) => inside.getElementById(name);
+    for (const name of ['root', 'foreign', 'p', 'r']) { const { x, y, width, height } = id(name).getBoundingClientRect(); print(name, x, y, width, height); }
+    for (const [x, y] of [[15, 8], [5, 45], [100, 50], [150, 80]]) print(inside.elementsFromPoint(x, y).map((r) => r.id).join());
+  });
+</script>

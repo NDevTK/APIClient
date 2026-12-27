@@ -412,7 +412,7 @@ impl<'a> Inside<'a> {
                 at,
                 id: *id,
                 style,
-                is_replaced: matches!(node.content, Content::Replaced(_)),
+                is_replaced: matches!(node.content, Content::Replaced(..)),
                 lines: [[0; 2]; 2],
                 align: aligned(grid, style, node.text.is_rtl),
             });

@@ -1393,6 +1393,7 @@ dependencies = [
  "renderer-js",
  "renderer-layout",
  "renderer-paint",
+ "renderer-svg",
  "renderer-web",
  "renderer-xml",
  "url",
@@ -1415,6 +1416,7 @@ dependencies = [
  "renderer-html",
  "renderer-js",
  "renderer-layout",
+ "renderer-svg",
  "url",
 ]
 
@@ -1456,6 +1458,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-svg"
+version = "0.0.0"
+dependencies = [
+ "math",
+ "raster",
+ "renderer-css",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-js",
+ "renderer-layout",
+ "unicode",
+]
+
+[[package]]
 name = "renderer-wasm"
 version = "0.0.0"
 dependencies = [
@@ -1486,6 +1502,7 @@ dependencies = [
  "renderer-idl",
  "renderer-js",
  "renderer-layout",
+ "renderer-svg",
  "renderer-xml",
  "unicode",
  "url",

@@ -47,7 +47,7 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
         shown: unit.shown,
         point: [own(0), own(1)],
     };
-    if let Content::Replaced(_) = laid.contents.get(at.of).content {
+    if let Content::Replaced(..) = laid.contents.get(at.of).content {
         let size = laid.layouter.get(at.fragment).size[0].pixels();
         return Some(beside(laid, at.shown, at.point[0] >= size / 2.0));
     }
@@ -112,7 +112,7 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
                     (piece.shows, &inline.items[piece.item as usize], side)
                 {
                     let inner = within(id, piece.item as usize, piece.at, fragment);
-                    if !matches!(laid.contents.get(*id).content, Content::Replaced(_)) {
+                    if !matches!(laid.contents.get(*id).content, Content::Replaced(..)) {
                         let x = inner.point[0];
                         if (0.0..piece.size[0].pixels()).contains(&x) {
                             at = inner;

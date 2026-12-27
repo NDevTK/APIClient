@@ -227,7 +227,7 @@ pub fn kind(node: &BoxNode) -> Kind {
     let style = &node.style;
     let is_clipped = |of: &Overflow| !matches!(of, Overflow::Visible | Overflow::Clip);
     match &node.content {
-        Content::Replaced(_) => Kind::Whole,
+        Content::Replaced(..) => Kind::Whole,
         _ if style.overflow.iter().any(is_clipped) || style.is_alone => Kind::Whole,
         Content::Flex(_) | Content::Grid(_) => Kind::Solid,
         // What a container for size queries lays out so.

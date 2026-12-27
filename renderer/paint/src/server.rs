@@ -5,14 +5,16 @@
 //! gaps, and a shape that has the colour behind the address or none.
 
 use crate::style::color;
-use crate::svg::{Canvas, Tree, diagonal, measured};
+use crate::svg::Canvas;
 use raster::gradient::{Gradient, Line, Spread};
 use raster::list::Paint;
-use raster::matrix::Matrix;
 use raster::path::{Point, Rect};
 use renderer_css::transform::{self, Flat};
 use renderer_dom::Node;
 use renderer_heap::Ref;
+use renderer_svg::length::{diagonal, measured};
+use renderer_svg::tree::Tree;
+use renderer_svg::view::{matrix, onto};
 
 pub enum Served {
     Paint(Paint),
@@ -20,28 +22,6 @@ pub enum Served {
     Nothing,
     /// The address names no paint server.
     Unknown,
-}
-
-/// The map from the unit square onto a rectangle.
-pub fn onto(of: Rect) -> Flat {
-    let [left, top, right, bottom] = [of.left, of.top, of.right, of.bottom].map(f64::from);
-    Flat([
-        [right - left, 0.0, 0.0],
-        [0.0, bottom - top, 0.0],
-        [left, top, 1.0],
-    ])
-}
-
-pub fn matrix(of: &Flat) -> Matrix {
-    let [x, y, shift] = of.0.map(|column| column.map(|side| side as f32));
-    Matrix {
-        a: x[0],
-        b: x[1],
-        c: y[0],
-        d: y[1],
-        e: shift[0],
-        f: shift[1],
-    }
 }
 
 /// §14.2: what a gradient does not say itself, the one says that its `href` names.

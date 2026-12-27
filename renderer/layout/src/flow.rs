@@ -729,7 +729,47 @@ impl Layouter {
             return;
         };
         let mut fragment = match &node.content {
-            Content::Replaced(natural) => replaced(*natural, layout.space, state),
+            Content::Replaced(natural, kids) => {
+                let fragment = replaced(*natural, layout.space, state);
+                let (corner, inner) = {
+                    let [corner, port] = fragment.port(&state.style);
+                    let of = |side: usize| fragment.padding[side];
+                    let start = [corner[0] + of(LEFT), corner[1] + of(TOP)];
+                    let less = [of(LEFT) + of(RIGHT), of(TOP) + of(BOTTOM)];
+                    (
+                        start,
+                        [0, 1].map(|axis: usize| (port[axis] - less[axis]).or_zero()),
+                    )
+                };
+                if let Some(done) = run.done.take().filter(|_| state.at > 0) {
+                    let step = state.at as u32 - 1;
+                    let loose = self.get(done).loose.iter();
+                    state
+                        .loose
+                        .extend(loose.map(|loose| loose.within(step, corner)));
+                    state.kids.push((corner, Some(done)));
+                }
+                if let Some(kid) = kids.get(state.at) {
+                    state.at += 1;
+                    let size = &contents.get(*kid).style.size;
+                    let sets = [0, 1].map(|axis: usize| match &size[axis] {
+                        Size::Of(length) => Set::To(length.get(inner[axis]).or_zero()),
+                        _ => unreachable!("`Styles::drawn` gives it a length"),
+                    });
+                    let space = Space {
+                        height: Some(inner[1]),
+                        sets,
+                        ..Space::open(inner[0])
+                    };
+                    run.stack.push(Frame::Layout(layout));
+                    self.lay(run, *kid, space);
+                    return;
+                }
+                Fragment {
+                    parts: Parts::Blocks(std::mem::take(&mut state.kids)),
+                    ..fragment
+                }
+            }
             Content::Table(table) => {
                 let is_rtl = node.text.is_rtl;
                 match self.table(contents, state, layout.space, table, is_rtl) {
@@ -1185,7 +1225,7 @@ impl Layouter {
         let rest = (space.width - margins - space.taken).max(across);
         let is_content =
             |size: &Size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent);
-        let is_replaced = matches!(node.content, Content::Replaced(_));
+        let is_replaced = matches!(node.content, Content::Replaced(..));
         let is_loose = matches!(space.sets[1], Set::Loose(_));
         let is_open = !matches!(style.size[0], Size::Of(_) | Size::Stretch) && !is_replaced;
         let height = height_of(style, space, &edges).filter(|_| !is_loose);
@@ -1343,7 +1383,7 @@ impl Layouter {
         }
         let widest = node.field.as_ref().and_then(|field| field.widest);
         match &node.content {
-            Content::Replaced(natural) => {
+            Content::Replaced(natural, _) => {
                 let width = natural.size[0].unwrap_or(LayoutUnit::whole(300));
                 measure.found = [width; 2];
             }
@@ -1394,7 +1434,7 @@ impl Layouter {
                             return;
                         };
                         let is_whole = is_context(style)
-                            || matches!(contents.get(*kid).content, Content::Replaced(_));
+                            || matches!(contents.get(*kid).content, Content::Replaced(..));
                         measure.take(style, is_whole, widths);
                     }
                     measure.at += 1;
@@ -1459,7 +1499,7 @@ impl Layouter {
                 [width.max(own[0] + across); 2]
             }
             (Some(width), _) => [width; 2],
-            (None, Content::Replaced(natural)) => {
+            (None, Content::Replaced(natural, _)) => {
                 let space = Space::open(zero);
                 let [width, _] = replaced_size(style, *natural, space, &edges);
                 [width; 2]
@@ -1485,7 +1525,7 @@ impl Layouter {
         // §5.2.2 Compressible Replaced Elements: it may be as small as what its share is of.
         let is_share = |size: &Size| matches!(size, Size::Of(length) if length.asks());
         let is_share = is_share(&style.size[0]) || is_share(&style.most[0]);
-        let own = match is_share && matches!(node.content, Content::Replaced(_)) {
+        let own = match is_share && matches!(node.content, Content::Replaced(..)) {
             true => [zero, own[1]],
             false => own,
         };

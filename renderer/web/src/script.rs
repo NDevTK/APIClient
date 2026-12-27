@@ -208,7 +208,7 @@ pub fn prepare(
 /// Where the script of an element is, if it is elsewhere. The attribute of an SVG script is `href`, with or without its namespace.
 pub fn source_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
     let of = |name| attributes::get(mem, r, name);
-    if mem.get(r).name() != QName::svg(Name::SCRIPT) {
+    if mem.get(r).name().space() != renderer_dom::Space::Svg {
         return of(QName::plain(Name::SRC));
     }
     let href = store.name("href");
