@@ -12,6 +12,7 @@ use crate::declaration::{DeclarationReader, Initials, Set};
 use crate::forms::formed;
 use crate::grammar::Grammar;
 use crate::keywords::kw;
+use crate::letter;
 use crate::numeric::Unit;
 use crate::parser::Text as Read;
 use crate::properties::{LONGHANDS, Property, longhand};
@@ -157,6 +158,8 @@ pub enum Kind {
     Generated,
     /// `::backdrop`, which is in the top layer.
     Backdrop,
+    /// `::first-letter`, which not all properties apply to: see `letter`.
+    Letter,
 }
 
 /// A value that a longhand has, and where it stands.
@@ -305,7 +308,8 @@ impl Styles {
             &cascade.set,
             (&variables, &alone),
         );
-        given.retain(|(own, _)| !invalid.contains(own));
+        let applies = |own: u16| on.kind != Kind::Letter || letter::applies(own);
+        given.retain(|(own, _)| !invalid.contains(own) && applies(*own));
         let mut making = Making::new(&self.environment, all, parent, (&initial, root), on);
         making.fonts(&mut given);
         if root.is_none() {

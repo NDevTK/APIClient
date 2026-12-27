@@ -4,10 +4,11 @@
 //!
 //! Behind a change the boxes of the elements that it reached are made again, and of those around them, which name them.
 //!
-//! Residual. Not covered: `::first-line` and `::first-letter`, and ruby, which is lines as others are. The next diffs build: each with its
-//! layout. Absence shows as: a paragraph whose first letter is as small as the others.
+//! Residual. Not covered: `::first-line`, and ruby, which is lines as others are. The next diffs build: each with its layout. Absence shows as:
+//! a paragraph whose first line is not in small capitals.
 
 mod fixup;
+pub mod letter;
 
 use crate::counters::{Begun, Counters, Passed};
 use crate::fields::{self, Control, Field};
@@ -22,6 +23,7 @@ use crate::style::{
 };
 use crate::table::model::{Span, Table};
 use crate::unit::LayoutUnit;
+use letter::Seeks;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
@@ -221,6 +223,10 @@ pub trait Source {
     fn style(&mut self, element: Ref<Node>, work: &mut Work) -> Poll<Arc<Style>>;
     /// The style of `::before` or `::after`, if a rule is about it.
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>>;
+    /// Whether a rule is about the `::first-letter` of an element that has its style.
+    fn has_letter(&mut self, element: Ref<Node>) -> bool;
+    /// The style of that, whose text is in an element that has the other style.
+    fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style>;
     /// The size of what an element that is replaced shows.
     fn natural(&mut self, element: Ref<Node>) -> Natural;
     /// None for an element that shows an image or waits for one, or is no `img`.
@@ -616,6 +622,9 @@ struct Open {
     begun: Begun,
     /// As of the builder where it begins.
     met: usize,
+    /// Whose first letter is sought behind it, as it floats, and whether an element around seeks its own in it.
+    outer: Option<Seeks>,
+    is_sought: bool,
 }
 
 impl Open {
@@ -829,6 +838,9 @@ pub struct Builder {
     holds: bool,
     /// The box of the element that was done last.
     delivered: Option<BoxId>,
+    /// Whose first letter comes next, and whether an element around sought its own in the box which is made next.
+    seeks: Option<Seeks>,
+    is_sought: bool,
 }
 
 /// The elements of HTML that show something else than what is in them.
@@ -860,6 +872,8 @@ impl Builder {
             met: 0,
             holds: false,
             delivered: None,
+            seeks: None,
+            is_sought: false,
             root,
             is_quirky: document.has(flag::QUIRKS),
             counts_texts: document.has(flag::QUIRKS) || document.has(flag::LIMITED_QUIRKS),
@@ -938,22 +952,13 @@ impl Builder {
                 Kind::Text | Kind::CDataSection => {
                     let units = text::units(source.store(), source.mem(), node.data());
                     work.charge(1 + units.len() as u64 / 16);
-                    let style = contents.styles.of(source.store(), &open.style).text;
-                    let shown = open.shown;
+                    let (style, shown) = (open.style.clone(), open.shown);
+                    let text = contents.styles.of(source.store(), &style).text;
                     self.stack.last_mut().expect("it is open").passes(behind);
-                    let units = transformed(&units, &style);
-                    self.boxes.wants.text(&style, &units);
-                    let run = self.run();
-                    let first = run.lines.items.len() as u32;
-                    run.put_text(&units, &style, shown);
-                    let last = run.lines.items.len() as u32;
-                    if first < last {
-                        run.of.push(Owned {
-                            items: (first, last),
-                            of: next,
-                            inner: None,
-                        });
-                    }
+                    let mut run = std::mem::take(self.run());
+                    let to = (&style, &text, shown);
+                    self.text_into(&mut run, (source, contents), &units, to, next);
+                    *self.run() = run;
                 }
                 _ => self.stack.last_mut().expect("it is open").passes(behind),
             }
@@ -1027,6 +1032,7 @@ impl Builder {
         let is_itself = self.inside.is_some() && self.stack.is_empty();
         if let Some(own) = self.boxes.kept.get(r).cloned()
             && !is_itself
+            && self.seeks.is_none()
             && own.holds.is_none_or(|of| of == self.inside)
             && self
                 .counters
@@ -1072,6 +1078,10 @@ impl Builder {
         }
         if is_replaced || is_break || is_later {
             self.passed = self.counters.end(begun, level);
+        }
+        let ends = is_replaced || is_break || is_later || name.is_html() && tag == "wbr";
+        if ends && !styled.own.is_floating() && !styled.own.is_out_of_flow() {
+            self.seeks = None;
         }
         if let Some(counters) = before {
             self.later(source, contents, (r, &style, &styled), (counters, level));
@@ -1128,6 +1138,10 @@ impl Builder {
             }
             _ => How::Fills(Box::new(Filled::new(&styled, &mut self.boxes.gaps))),
         };
+        let (outer, is_sought) = match how {
+            How::Fills(_) => self.seeks_in(source, &styled.own, r),
+            _ => (None, false),
+        };
         // An inline box has its own already, and its texts are shown as it is.
         let shown = match how {
             How::Inline => ShownId { of: r, part: 0 },
@@ -1142,6 +1156,8 @@ impl Builder {
             shown,
             begun,
             met: self.met,
+            outer,
+            is_sought,
         });
         if styled.own.is_list_item {
             self.marker(source, contents, r);
@@ -1504,19 +1520,26 @@ impl Builder {
         let (units, gap) = lists::content(source, &style, &mut self.counters);
         self.boxes.gaps.extend(gap);
         self.counters.end(begun, level);
-        let units = transformed(&units, &styled.text);
-        self.boxes.wants.text(&styled.text, &units);
         let shown = self.show(Some(&style), element);
-        if styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow {
-            let run = self.run();
-            let item = Item::Open(styled.own.clone(), styled.text.clone());
-            run.put(item, Some(shown), Ref::NONE);
-            run.put_text(&units, &styled.text, shown);
-            run.put(Item::Close, None, Ref::NONE);
+        let to = (&style, &styled.text, shown);
+        let is_inline = styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow;
+        if is_inline || styled.own.outer == Outer::Contents {
+            let mut run = std::mem::take(self.run());
+            if is_inline {
+                let item = Item::Open(styled.own.clone(), styled.text.clone());
+                run.put(item, Some(shown), Ref::NONE);
+            }
+            self.text_into(&mut run, (source, contents), &units, to, Ref::NONE);
+            if is_inline {
+                run.put(Item::Close, None, Ref::NONE);
+            }
+            *self.run() = run;
             return;
         }
+        let (outer, _) = self.seeks_in(source, &styled.own, Ref::NONE);
         let mut filled = Filled::new(&styled, &mut self.boxes.gaps);
-        filled.run.put_text(&units, &styled.text, shown);
+        self.text_into(&mut filled.run, (source, contents), &units, to, Ref::NONE);
+        self.seeks = outer;
         self.fill(
             source,
             contents,
@@ -1558,6 +1581,7 @@ impl Builder {
                 run.depth -= 1;
             }
             How::Fills(filled) => {
+                (self.seeks, self.is_sought) = (open.outer, open.is_sought);
                 let of = (open.element, &*open.style, open.shown);
                 self.fill(source, contents, of, (*filled, open.element));
             }
@@ -1687,7 +1711,9 @@ impl Builder {
         }
         // What the root and its body have for the window is not theirs, and they are around any change.
         let holds = std::mem::take(&mut self.holds).then_some(self.inside);
-        if (self.stack.len() > 1 || self.inside.is_some()) && !of.is_none() {
+        // What may have the first letter of an element around is made again each time.
+        let is_sought = std::mem::take(&mut self.is_sought);
+        if (self.stack.len() > 1 || self.inside.is_some()) && !of.is_none() && !is_sought {
             let kept = Kept {
                 id: new,
                 styled: styled.clone(),
