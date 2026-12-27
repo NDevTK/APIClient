@@ -1266,7 +1266,7 @@ fn pictures_a_second() {
         ] {
             let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
             let page = format!(
-                "{page}<script>let n = 0; const c = document.querySelector('.card'); function f() {{ c.style.marginLeft = n++ % 50 + 'px'; if (n < 12) requestAnimationFrame(f); else if (n < 40) setTimeout(f, 1); }} f();</script>"
+                "{page}<script>let n = 0; const c = document.querySelector('.card'); function f() {{ c.style.marginLeft = n++ % 50 + 'px'; requestAnimationFrame(f); }} f();</script>"
             );
             let mut of = opens("http://a.test/");
             of.window.page = Size { width, height };

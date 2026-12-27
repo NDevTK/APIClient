@@ -393,8 +393,8 @@ fn a_text_that_is_looked_for_in_a_list_is_solved() {
     ];
     let expected = expected.map(|(h, printed)| (h.to_string(), printed.to_string()));
     assert_eq!(free, expected);
-    // No name of the first list is in the second, whichever of the two it is, and the names were looked for from two paths.
-    assert_eq!((counts.solved, counts.proven), (3, 3));
+    // No name of the first list is in the second, whichever of the two it is.
+    assert_eq!((counts.solved, counts.proven), (3, 2));
 }
 
 /// A callback that answers with a comparison: the array's method asks the path what that is, once for each element.

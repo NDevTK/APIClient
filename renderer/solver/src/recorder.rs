@@ -4,6 +4,7 @@ use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
 use crate::record::{At, Body, Kept, Need, Place, Record, Run, Runs, Sighting, Source, What};
+use crate::sources;
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
 use renderer_base::json;
@@ -119,6 +120,9 @@ fn names(
     (format!("{} {path}", plain(method)), all)
 }
 
+/// How many of the replies that were made up a record names, the last first.
+const MADE_SAID: usize = 16;
+
 /// The sources that a record names, in the order in which it does.
 struct Named<'w> {
     store: &'w Store,
@@ -196,6 +200,10 @@ impl Named<'_> {
             of.source = inside.source;
             path = path.or_else(|| Some(inside.path.clone()));
         }
+        // Of the whole text of a reply that was made up, nothing is anybody's but what the page asked for.
+        let whole = self.way.source(of.source).filter(|_| path.is_none());
+        let is_asked = |of: &sources::Source| of.facts.iter().any(|fact| is_sought(fact));
+        is_built |= whole.is_some_and(|whole| whole.is_made && !is_asked(whole));
         Read {
             of,
             path,
@@ -240,8 +248,10 @@ impl Named<'_> {
             let json = json?;
             json::at(&json, &value.pointer).map(|of| json[of].to_vec())
         };
+        let mut from = value.sources().filter_map(|name| self.way.source(name));
+        let is_made = from.any(|of| of.is_made);
         let is = of(self.way.made(&value.steps));
-        if is == of(self.way.made_on_visit(&value.steps)) {
+        if !is_made && is == of(self.way.made_on_visit(&value.steps)) {
             return true;
         }
         let facts = self.way.source(value.name).into_iter();
@@ -582,6 +592,12 @@ impl Explorer<'_> {
             needs,
             unexplained: way.given() - given as u32,
             assumed: words(way.assumed).collect(),
+            made_up: way
+                .made
+                .iter()
+                .take(MADE_SAID)
+                .map(|of| of.words())
+                .collect(),
         });
         brings
     }

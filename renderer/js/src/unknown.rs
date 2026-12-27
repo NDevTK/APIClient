@@ -7,7 +7,7 @@ use crate::machine::Machine;
 use crate::matching;
 use crate::measure::{self, Measure};
 use crate::number;
-use crate::object::tag;
+use crate::object::{ObjectValue, tag};
 use crate::operate::{self, Fault, Kind};
 use crate::realm::Realm;
 use crate::spot::{self, SORTS, Sort, Spot};
@@ -604,6 +604,19 @@ pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
         Question::Is(v, _) | Question::Nullish(v) => sort(mem, v),
         _ => None,
     };
+    if let Question::Compare(compare @ (Compare::Equal | Compare::NotEqual), a, b) = question {
+        // §7.2.13 IsLooselyEqual ( x, y ): undefined and null are equal to themselves and each other alone.
+        let is_nullish = |v: Value| match known(mem, v) {
+            Some(v) if v.as_object().is_some() => None,
+            Some(v) => Some(v == Value::UNDEFINED || v == Value::NULL),
+            None => sort(mem, v).map(|of| of == Sort::Nothing),
+        };
+        if let (Some(a), Some(b)) = (is_nullish(a), is_nullish(b))
+            && (a || b)
+        {
+            return Some((a && b) == (compare == Compare::Equal));
+        }
+    }
     if let Question::Compare(Compare::StrictEqual | Compare::StrictNotEqual, a, b) = question {
         // §7.2.14 IsStrictlyEqual ( x, y ): values of two types are never equal.
         let is_plain =
@@ -776,6 +789,15 @@ fn keep(mem: &mut Mem, unknown: Ref<Unknown>, how: u32, other: Value, yes: bool)
     mem.edit(domain).asked = asked;
 }
 
+/// Says that an unknown number is none outside of these, both ends included, whatever comes from outside.
+pub fn lies(mem: &mut Mem, v: Value, low: f64, high: f64) {
+    if let Some(r) = as_unknown(v) {
+        let domain = domain(mem, r);
+        let of = mem.edit(domain);
+        (of.may_be_nan, of.low, of.high) = (0, low, high);
+    }
+}
+
 fn domain(mem: &mut Mem, unknown: Ref<Unknown>) -> Ref<Domain> {
     mem.get(unknown).domain.some().unwrap_or_else(|| {
         let (r, new) = mem.make::<Domain>(0);
@@ -788,8 +810,14 @@ fn domain(mem: &mut Mem, unknown: Ref<Unknown>) -> Ref<Domain> {
 /// What the path has settled already.
 fn settled(mem: &Mem, question: Question) -> Option<bool> {
     if let Question::Truth(v) = question {
-        let truth = mem.get(as_unknown(v)?).truth;
-        return (truth != 0).then_some(truth == 2);
+        let of = mem.get(as_unknown(v)?);
+        // Every value that is no truth is 0 as a number, or none.
+        let is_beyond = |of: Ref<Domain>| {
+            let of = mem.get(of);
+            of.may_be_nan == 0 && (of.low > 0.0 || of.high < 0.0)
+        };
+        let has_truth = of.truth != 0 || of.domain.some().is_some_and(is_beyond);
+        return has_truth.then_some(of.truth != 1);
     }
     if let Question::Match(pattern, v, at) = question {
         return found(mem, as_unknown(v)?, MATCH + pattern, Value::int(at as i32));

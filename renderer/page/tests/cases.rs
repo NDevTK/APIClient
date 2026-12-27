@@ -37,7 +37,11 @@ fn kind_of(name: &str) -> String {
         "css" => "text/css",
         "js" => "text/javascript",
         "json" => "application/json",
+        "png" => "image/png",
         "svg" => "image/svg+xml",
+        "txt" => "text/plain",
+        "xhtml" => "application/xhtml+xml",
+        "xml" => "text/xml",
         _ => "text/html",
     };
     kind.to_owned()
@@ -233,7 +237,12 @@ struct Files(Mutex<Vec<Vec<u8>>>);
 impl Images for Files {
     fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
         let Some(fragment) = drawn else {
-            // As any image that comes over the network, but for what the pages have as none.
+            // A PNG of the size that it says, and any other as those that come over the network, but for what the pages have as none.
+            if file.starts_with(b"\x89PNG") {
+                let side = |at: usize| file.get(at..at + 4)?.try_into().ok();
+                let side = |at| side(at).map(u32::from_be_bytes);
+                return Some(ImageFile::of([side(16)?, side(20)?], 1));
+            }
             return (file != b"no").then(|| ImageFile::of([3, 4], 1));
         };
         let image = Drawings::new(Shared::default()).image(&file.as_slice().into(), fragment)?;
@@ -1160,6 +1169,21 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 #[test]
 fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
     check("clip-paths");
+}
+
+#[test]
+fn markup_of_xml_is_read_and_written_as_in_chrome() {
+    check("xml-markup");
+}
+
+#[test]
+fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
+    check("svg-load");
+}
+
+#[test]
+fn documents_that_are_no_html_are_as_in_chrome() {
+    check("documents");
 }
 
 #[test]

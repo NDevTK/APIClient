@@ -6,6 +6,7 @@ use crate::list::{Node, Shape};
 use crate::matrix::Matrix;
 use crate::path::{Area, Point};
 use crate::shadow::Boxes;
+use crate::spare;
 use crate::tile::{Pixel, Tile};
 use std::ops::Range;
 
@@ -65,10 +66,12 @@ fn blur(tile: &mut Tile, [across, down]: &[Blur; 2]) {
         return;
     }
     if let Some(across) = &across.0 {
-        let mut turned = gauss::turned(&tile.pixels, width);
+        let mut turned = spare::clear(tile.pixels.len());
+        gauss::turn(&tile.pixels, width, &mut turned);
         let height = tile.area.height() as usize;
         gauss::down(across, turned.as_flattened_mut(), height * 4);
-        tile.pixels = gauss::turned(&turned, height);
+        gauss::turn(&turned, height, &mut tile.pixels);
+        spare::give(turned);
     }
     if let Some(down) = &down.0 {
         gauss::down(down, tile.pixels.as_flattened_mut(), width * 4);

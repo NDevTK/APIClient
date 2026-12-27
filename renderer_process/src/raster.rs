@@ -36,8 +36,6 @@ pub enum Told {
 
 /// The layer of a tile, and its column and its row on the page.
 type At = [u32; 3];
-static NOTES: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-macro_rules! note { ($($a:tt)*) => { NOTES.lock().unwrap().push_str(&format!($($a)*)) } }
 
 #[derive(Default)]
 struct Drawing {
@@ -197,9 +195,7 @@ impl Now {
     fn draw(&self, piece: &Piece, memory: &Region) {
         let all = piece.iter().map(|(_, area, _)| *area);
         let all = all.reduce(Part::with).expect("a piece has a tile");
-        let t0 = std::time::Instant::now();
         let drawn = self.drawn(piece[0].0[0], all);
-        let t1 = t0.elapsed();
         for (_, area, place) in piece {
             let write = |pixels: &[Pixel]| memory.write(*place as usize * TILE_BYTES, pixels);
             match piece.len() {
@@ -207,7 +203,6 @@ impl Now {
                 _ => write(&drawn.piece(*area).pixels),
             }
         }
-        let _ = t1;
     }
 
     /// An area of a layer.
@@ -294,10 +289,7 @@ impl Drawing {
         art: &mut Art,
     ) -> Option<Frame> {
         if self.now.is_none() || !self.waiting.is_empty() && !self.is_new {
-            let t0 = std::time::Instant::now();
-            let waited = self.waiting.len();
             let mut new = Now::of(self.waiting.pop_front()?, art);
-            note!("now {:?} waiting {waited}", t0.elapsed());
             match self.now.take().filter(|old| new.is_drawn_as(old)) {
                 // With what was made for the tiles that are still to come.
                 Some(old) => new.picture = old.picture.clone(),
@@ -342,9 +334,7 @@ impl Drawing {
         // What is not seen is drawn for a frame of its own, or for none where the page has another picture by then.
         let [seen, others] = missing;
         let missing = if seen.is_empty() { others } else { seen };
-        let t0 = std::time::Instant::now();
         let is_drawn = self.draws(&now, &missing, places, memory, hands);
-        note!("draws {} in {:?} layers {}", missing.len(), t0.elapsed(), now.layers.all.len());
         let is_more = is_new || is_drawn;
         if !is_more {
             return None;
@@ -395,8 +385,6 @@ impl Drawing {
         memory: &Arc<Region>,
         hands: &Hands,
     ) -> bool {
-        let l = &now.list;
-        let kinds = |f: &dyn Fn(&raster::list::Item) -> bool| l.items.iter().filter(|i| f(i)).count();
         let mut pieces = now.pieces(missing, hands.count());
         for piece in &mut pieces {
             piece.retain_mut(|(at, area, place)| {
@@ -417,13 +405,7 @@ impl Drawing {
         pieces.retain(|piece| !piece.is_empty());
         let count = pieces.len();
         let (now, memory) = (now.clone(), memory.clone());
-        let pieces = Arc::new(pieces);
-        for _ in 0..300 {
-            let (now, memory, pieces) = (now.clone(), memory.clone(), pieces.clone());
-            let t = std::time::Instant::now();
-            hands.all(count, move |at| now.draw(&pieces[at], &memory));
-            note!("<all {:?}>", t.elapsed());
-        }
+        hands.all(count, move |at| now.draw(&pieces[at], &memory));
         count > 0
     }
 
@@ -504,7 +486,6 @@ pub fn run(
         for (document, of) in documents.iter_mut().filter(|(_, of)| of.has_turn()) {
             if let Some(frame) = of.draw(&mut places, memory, hands, &mut art) {
                 let document = *document;
-                say(&ToHost::Gap { document, what: apiclient_messages::Str::cut(&std::mem::take(&mut *NOTES.lock().unwrap())), on: apiclient_messages::On::Page });
                 say(&ToHost::Drawn { document, frame });
                 has_more = true;
             }

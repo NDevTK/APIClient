@@ -463,6 +463,11 @@ impl Step<'_> {
             self.settled = false;
             self.mem.edit(node).set_flag(node_flag::OPEN, false);
         }
+        let is_svg = name == QName::svg(Name::SVG) && !self.has(flag::AHEAD);
+        if is_svg && !node::is_outer_svg(self.mem, node) {
+            self.ended = self.ended.push(self.mem, Value::object(node));
+            self.stopped = self.stopped.or(Some(Rest::Quantum));
+        }
     }
 
     pub fn pop(&mut self) {
