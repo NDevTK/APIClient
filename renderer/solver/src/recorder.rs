@@ -6,7 +6,6 @@ use crate::network::Marks;
 use crate::record::{
     At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What,
 };
-use crate::sources;
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
 use renderer_base::{Text, json};
@@ -281,8 +280,7 @@ impl<'w> Named<'w> {
         }
         // Of the whole text of a reply that was made up, nothing is anybody's but what the page asked for.
         let whole = self.way.source(of.source).filter(|_| path.is_none());
-        let is_asked = |of: &sources::Source| of.facts.iter().any(|fact| is_sought(fact));
-        is_built |= whole.is_some_and(|whole| whole.is_made && !is_asked(whole));
+        is_built |= whole.is_some_and(|whole| whole.is_made && !whole.is_sought);
         Read {
             of,
             path,
@@ -333,11 +331,8 @@ impl<'w> Named<'w> {
         if !is_made && is == of(self.way.made_on_visit(&value.steps)) {
             return true;
         }
-        let facts = self.way.source(value.name).into_iter();
-        let mut facts = facts.flat_map(|of| of.facts.iter());
-        let mut values = self.way.values.iter();
-        facts.any(|fact| is_sought(fact))
-            || values.any(|of| of.held.name == value.name && is_found(of))
+        let of = self.way.source(value.name);
+        of.is_some_and(|of| of.is_sought) || self.way.found.get(value.name.0).is_some()
     }
 
     fn runs(&mut self, parts: Vec<Part>) -> Vec<Run<Text>> {
@@ -602,28 +597,6 @@ fn what_of_value(what: &Asks) -> What {
     What::Other(words)
 }
 
-/// The same as `is_sought` for a value that is no text.
-fn is_found(of: &Wanted) -> bool {
-    let equals = matches!(
-        of.what,
-        Asks::Compare(Compare::Equal | Compare::StrictEqual, _)
-    );
-    let differs = matches!(
-        of.what,
-        Asks::Compare(Compare::NotEqual | Compare::StrictNotEqual, _)
-    );
-    !of.given && (equals && of.yes || differs && !of.yes)
-}
-
-/// Whether the page asked for the text that the source holds: a value that it has a use for.
-fn is_sought(fact: &Fact) -> bool {
-    let asks_for = match &fact.test {
-        Test::Equal(_) | Test::Holds { .. } | Test::Number { .. } | Test::Pattern(_) => true,
-        Test::Length { .. } | Test::Unit { .. } | Test::Json => false,
-    };
-    asks_for && fact.yes && !fact.given && fact.number.is_some()
-}
-
 impl Explorer<'_> {
     /// Says the request that the path asks for, unless one like it was said: then only the values that are new in it, if the page
     /// asked for them. One is said again of a path that needed less for it. `number` is that of the `Ask`. Whether it goes where none went,
@@ -714,8 +687,8 @@ impl Explorer<'_> {
         let covers = |of: &(Marks, bool)| of.0.are_of(marks) && of.1 <= lacks;
         if said.paths.iter().any(covers) {
             let mut facts = named.names.iter().filter_map(|name| way.source(*name));
-            let is_found = way.values.iter().any(|of| is_found(of));
-            let is_sought = facts.any(|of| of.facts.iter().any(|fact| is_sought(fact)));
+            let is_found = way.found.len() > 0;
+            let is_sought = facts.any(|of| of.is_sought);
             if is_new && (is_sought || is_found) {
                 self.sightings.push(Sighting {
                     record: said.number,

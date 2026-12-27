@@ -239,3 +239,18 @@ fn the_first_request_of_a_call_has_all_its_parts() {
     ];
     assert_eq!(all, expected);
 }
+
+/// What is said of a request does not go through the whole path that makes it, which a build with checks counts.
+#[test]
+fn a_path_of_many_requests_is_not_walked_at_each() {
+    let script = "const each = all => all.map(id => fetch('each/' + id));";
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+    while explorer.records.len() < 150 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+}
