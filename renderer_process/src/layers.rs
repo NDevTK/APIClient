@@ -9,6 +9,7 @@
 //! as: a header that jumps back as a page is scrolled whose scripts keep it from drawing.
 
 use apiclient_messages::picture::{FILTERED, LAYERS, STEPS};
+use raster::filter::Filter;
 use raster::list::{Item, List};
 use std::ops::Range;
 
@@ -53,7 +54,10 @@ pub fn layers(list: &List, still: Option<u32>, cost: impl Fn(u32) -> u64) -> Lay
     let has_backdrop = |group: &u32| list.groups[*group as usize].backdrop.is_some();
     let fits = |group: u32| {
         let own = list.groups[group as usize].backdrop.as_ref();
-        own.is_some_and(|own| own.filters.steps.len() <= STEPS)
+        own.is_some_and(|own| {
+            let steps = &own.filters.steps;
+            steps.len() <= STEPS && steps.iter().all(Filter::is_function)
+        })
     };
     let (mut is_flat, mut spent) = (false, 0);
     let mut all = vec![Layer {
@@ -101,7 +105,7 @@ pub fn layers(list: &List, still: Option<u32>, cost: impl Fn(u32) -> u64) -> Lay
 #[cfg(test)]
 mod tests {
     use super::*;
-    use raster::filter::{Backdrop, Filter, Filters};
+    use raster::filter::{Backdrop, Filters};
     use raster::list::{Group, Paint, Shape, Transform};
     use raster::matrix::Matrix;
     use raster::mode::Mode;

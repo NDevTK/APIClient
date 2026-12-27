@@ -44,6 +44,8 @@ pub struct Document<'s> {
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
     pub runs: bool,
+    /// The moment that it said last at which something of it moves.
+    moves: Option<u32>,
     /// How much work it did.
     pub done: u64,
 }
@@ -104,6 +106,7 @@ impl<'s> Document<'s> {
             content: Vec::new(),
             inputs: 0,
             runs: false,
+            moves: None,
             done: 0,
         }
     }
@@ -391,8 +394,26 @@ impl<'s> Document<'s> {
         let rests = !self.runs && (self.work == 0 || *waits != Waits::Answers);
         if rests {
             self.work = 0;
+            self.moves = None;
         }
         rests
+    }
+
+    /// The window takes another picture of the visit from now on, or no more until it says so.
+    pub fn looks(&mut self, is_on: bool) {
+        if let State::Solving(explorer) = &mut self.state {
+            explorer.looks(is_on);
+        }
+    }
+
+    /// When something that the person sees of the visit at rest moves, once for each such moment.
+    pub fn moves(&mut self) -> Option<u32> {
+        let State::Solving(explorer) = &self.state else {
+            return None;
+        };
+        let rests = !self.runs && self.work == 0;
+        let at = explorer.moves_at().filter(|_| rests)?.ceil() as u32;
+        (self.moves.replace(at) != Some(at)).then_some(at)
     }
 }
 

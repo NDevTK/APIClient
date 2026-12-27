@@ -1,14 +1,25 @@
-//! What a group's picture goes through before it is laid on what is below: colours by a matrix (`SkColorFilter_Matrix.cpp`), a blur
-//! (`SkBlurEngine.cpp`) and a shadow (`SkDropShadowImageFilter.cpp`). Measured in Chrome 159 drawing in software.
+//! What a group's picture goes through before it is laid on what is below: the pictures that a `filter` element makes of it, each of others, and
+//! the functions of the `filter` property. Measured in Chrome 159 drawing in software.
+//!
+//! Residual. Not covered: Skia's layer space, in which a filter works along the sides of a turned picture and is turned then: here it works
+//! along those of the screen. The next diff builds: a layer in the space of the filter's transform without its turn. Absence shows as: a blur of
+//! two different widths, or the edge of a filter's region, that is not turned with its element. And the edges of what is moved by a part of a
+//! pixel, which show as much of it there.
 
-use crate::gauss;
+mod color;
+mod effect;
+
+pub use color::Coloring;
+pub use effect::Mix;
+
 use crate::list::{Node, Shape};
 use crate::matrix::Matrix;
-use crate::path::{Area, Point};
-use crate::shadow::Boxes;
-use crate::spare;
+use crate::mode::rounded;
+use crate::path::{Area, Path, Point, Rect};
 use crate::tile::{Pixel, Tile};
-use std::ops::Range;
+use color::Colors;
+use effect::Blur;
+use std::sync::Arc;
 
 /// What is done to a picture, in the space of this transform.
 #[derive(Clone, PartialEq, Debug)]
@@ -33,109 +44,266 @@ pub enum Filter {
     Blur(f32),
     /// Of what is there, so far beside it, by a standard deviation and in a colour, below it.
     Shadow([f32; 2], f32, [u8; 4]),
+    /// That of an element, whose last picture is what comes of it. None where nothing does.
+    Element(Arc<[Step]>),
+}
+
+impl Filter {
+    /// Whether it is of a function of CSS, and not of an element.
+    pub fn is_function(&self) -> bool {
+        !matches!(self, Filter::Element(_))
+    }
+}
+
+/// filter-effects-1 §9 Filter primitives: a picture made of others.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Step {
+    pub effect: Effect,
+    /// The steps before it that it is made of, and what the filter is given for none.
+    pub from: Vec<Option<u32>>,
+    /// §9.2 Filter primitive subregion: what of it is seen.
+    pub within: Option<Rect>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Effect {
+    Colors(Coloring),
+    Blur([f32; 2]),
+    /// The colours of this and of a flood are not multiplied, in parts of one.
+    Shadow([f32; 2], [f32; 2], [f32; 4]),
+    /// So far beside where it was.
+    Offset([f32; 2]),
+    Flood([f32; 4]),
+    /// The first over the second.
+    Mix(Mix),
+    /// Each over the one before it.
+    Merge,
+    /// The most of what is so far around each pixel, or the least.
+    Spread(bool, [f32; 2]),
+    /// What is within a rectangle again and again.
+    Tile(Rect),
 }
 
 /// The steps as they are on the screen.
-pub struct Made(Vec<Step>);
+pub struct Made(Vec<Drawn>);
 
-enum Step {
-    Colors([[f32; 5]; 4]),
+struct Drawn {
+    on: On,
+    from: Vec<Option<u32>>,
+    within: Option<Area>,
+}
+
+enum On {
+    Colors(Coloring),
     Blur([Blur; 2]),
-    Shadow([i32; 2], [Blur; 2], [u8; 4]),
+    Shadow([f32; 2], [Blur; 2], [f32; 4]),
+    Offset([i32; 2]),
+    Flood(Pixel),
+    Mix(Mix),
+    Merge,
+    Spread(bool, [i32; 2]),
+    Tile(Area),
 }
 
-/// GaussPass of SkBlurEngine.cpp, or none where its boxes are a pixel long.
-struct Blur(Option<Boxes>);
-
-impl Blur {
-    fn new(sigma: f32) -> Blur {
-        // SkBlurImageFilter.cpp, kMaxSigma.
-        let boxes = (sigma > 0.0).then(|| Boxes::new(sigma.min(532.0)));
-        Blur(boxes.filter(|boxes| boxes.reach() > 0))
-    }
-
-    fn reach(&self) -> i32 {
-        self.0.as_ref().map_or(0, |boxes| boxes.reach() as i32)
-    }
-}
-
-/// Along the rows, and then down.
-fn blur(tile: &mut Tile, [across, down]: &[Blur; 2]) {
-    let width = tile.area.width() as usize;
-    if width == 0 || tile.pixels.is_empty() {
-        return;
-    }
-    if let Some(across) = &across.0 {
-        let mut turned = spare::clear(tile.pixels.len());
-        gauss::turn(&tile.pixels, width, &mut turned);
-        let height = tile.area.height() as usize;
-        gauss::down(across, turned.as_flattened_mut(), height * 4);
-        gauss::turn(&turned, height, &mut tile.pixels);
-        spare::give(turned);
-    }
-    if let Some(down) = &down.0 {
-        gauss::down(down, tile.pixels.as_flattened_mut(), width * 4);
-    }
-}
-
-/// SkColorFilter_Matrix, one behind the other: on the colour itself, not multiplied, each cut to what there is. In parts of 255.
-#[derive(Clone, Copy)]
-struct Coloring<'m> {
-    all: &'m [Step],
-    /// A pixel that it was asked for, as the next is often the same.
-    last: Option<(Pixel, [f32; 4])>,
-}
-
-impl Coloring<'_> {
-    fn of(&mut self, pixel: Pixel) -> [f32; 4] {
-        if let Some((known, to)) = self.last
-            && known == pixel
-        {
-            return to;
-        }
-        let mut color = pixel.map(|v| f32::from(v) / 255.0);
-        for step in self.all {
-            let Step::Colors(matrix) = step else {
-                unreachable!("they are all of colours");
-            };
-            let [r, g, b, a] = color;
-            let by = if a > 0.0 { 1.0 / a } else { 0.0 };
-            let from = [r * by, g * by, b * by, a, 1.0];
-            let [r, g, b, a] = matrix.map(|row| {
-                let sum: f32 = row.iter().zip(from).map(|(m, v)| m * v).sum();
-                sum.clamp(0.0, 1.0)
-            });
-            color = [r * a, g * a, b * a, a];
-        }
-        let to = color.map(|v| v * 255.0);
-        self.last = Some((pixel, to));
-        to
-    }
-
-    fn run(&mut self, tile: &mut Tile) {
-        if self.all.is_empty() {
-            return;
-        }
-        for pixel in &mut tile.pixels {
-            *pixel = self.of(*pixel).map(|v| (v + 0.5) as u8);
-        }
-    }
-
-    /// Lays a pixel on another. Skia colours it only then, so that it is rounded once.
-    fn lay(&mut self, pixel: Pixel, below: Pixel) -> Pixel {
-        if self.all.is_empty() {
-            let rest = 256 - u32::from(pixel[3]);
-            return std::array::from_fn(|at| {
-                pixel[at] + ((u32::from(below[at]) * rest) >> 8) as u8
-            });
-        }
-        let own = self.of(pixel);
-        let rest = 1.0 - own[3] / 255.0;
-        std::array::from_fn(|at| (own[at] + f32::from(below[at]) * rest + 0.5) as u8)
-    }
+/// A picture that is there where it is needed, and what its colours go through behind it.
+#[derive(Clone)]
+struct Value {
+    tile: Tile,
+    colors: Vec<Coloring>,
 }
 
 const FAR: f32 = 1e8;
+
+/// The whole pixels around a rectangle, or those that are whole within it. What rounding makes of a whole number is none more.
+fn sides(of: Rect, is_out: bool) -> Area {
+    const LEAST: f32 = 1e-3;
+    let (by, less) = if is_out {
+        (LEAST, true)
+    } else {
+        (-LEAST, false)
+    };
+    let low = |v: f32| match less {
+        true => (v + by).floor(),
+        false => (v + by).ceil(),
+    };
+    let high = |v: f32| match less {
+        true => (v - by).ceil(),
+        false => (v - by).floor(),
+    };
+    let whole = |v: f32| v.clamp(-FAR, FAR) as i32;
+    Area {
+        left: whole(low(of.left)),
+        top: whole(low(of.top)),
+        right: whole(high(of.right)),
+        bottom: whole(high(of.bottom)),
+    }
+}
+
+/// The smallest area around two, either of which may be none.
+fn joined(one: Option<Area>, other: Area) -> Option<Area> {
+    match one {
+        _ if other.is_empty() => one,
+        None => Some(other),
+        Some(one) => Some(one.with(other)),
+    }
+}
+
+impl On {
+    /// What of the pictures that it is made of is needed for an area of it.
+    fn reads(&self, area: Area) -> Area {
+        let around = |area: Area, [x, y]: [i32; 2]| Area {
+            left: area.left.saturating_sub(x),
+            top: area.top.saturating_sub(y),
+            right: area.right.saturating_add(x),
+            bottom: area.bottom.saturating_add(y),
+        };
+        let beside = |area: Area, [x, y]: [i32; 2]| Area {
+            left: area.left.saturating_sub(x),
+            top: area.top.saturating_sub(y),
+            right: area.right.saturating_sub(x),
+            bottom: area.bottom.saturating_sub(y),
+        };
+        let reach = |of: &[Blur; 2]| [of[0].reach(), of[1].reach()];
+        match self {
+            On::Colors(_) | On::Mix(_) | On::Merge => area,
+            On::Flood(_) => Area::default(),
+            On::Blur(of) => around(area, reach(of)),
+            On::Shadow(by, of, _) => {
+                let (by, rest) = effect::apart(*by);
+                let own = area.with(around(beside(area, by), reach(of)));
+                // Of the pixels before those as well.
+                let more = rest.map(|rest| i32::from(rest > 0.0));
+                around(own, more)
+            }
+            On::Offset(by) => beside(area, *by),
+            On::Spread(_, by) => around(area, *by),
+            On::Tile(of) => *of,
+        }
+    }
+
+    /// Whether it makes something of nothing.
+    fn fills(&self) -> bool {
+        match self {
+            On::Flood(color) => color[3] > 0,
+            On::Colors(of) => of.fills(),
+            On::Mix(Mix::Sum([.., more])) => *more > 0.0,
+            _ => false,
+        }
+    }
+
+    /// The picture of an area, where there is any.
+    fn make(&self, mut from: Vec<Option<Value>>, area: Area) -> Option<Value> {
+        let plain = |tile| {
+            let colors = Vec::new();
+            Some(Value { tile, colors })
+        };
+        match self {
+            On::Flood(color) => {
+                let mut tile = Tile::new(area);
+                tile.pixels.fill(*color);
+                return plain(tile);
+            }
+            On::Mix(mix) => {
+                let of = [0, 1].map(|at| {
+                    let of = from.get(at)?.as_ref()?;
+                    Some((&of.tile, Colors::new(&of.colors)))
+                });
+                return plain(effect::mixed(*mix, of, area));
+            }
+            On::Merge if from.len() > 1 => {
+                let mut tile = Tile::new(area);
+                for of in from.into_iter().flatten() {
+                    lay(&of, &mut tile, area);
+                }
+                return plain(tile);
+            }
+            On::Colors(of) if of.fills() && from.iter().all(Option::is_none) => {
+                from = vec![plain(Tile::new(area))];
+            }
+            _ => {}
+        }
+        let mut of = from.into_iter().next().flatten()?;
+        match self {
+            On::Colors(more) => of.colors.push(more.clone()),
+            On::Blur(by) => {
+                of.settle();
+                effect::blur(&mut of.tile, by);
+            }
+            On::Shadow(by, blur, color) => {
+                let colors = Colors::new(&of.colors);
+                let below = effect::shadow(&of.tile, colors.clone(), *by, blur, *color);
+                let mut own = colors;
+                for (pixel, below) in of.tile.pixels.iter_mut().zip(below) {
+                    *pixel = own.lay(*pixel, below);
+                }
+                of.colors.clear();
+            }
+            On::Offset([x, y]) => of.tile.area = of.tile.area.shifted(*x, *y),
+            On::Spread(is_most, by) => {
+                of.settle();
+                effect::spread(&mut of.tile, *is_most, *by);
+            }
+            On::Tile(source) => {
+                of.settle();
+                of.tile = effect::repeated(&of.tile, *source, area);
+            }
+            On::Merge => {}
+            On::Flood(_) | On::Mix(_) => unreachable!("it was made above"),
+        }
+        Some(of)
+    }
+}
+
+/// Lays a picture on another in an area that both have.
+fn lay(of: &Value, below: &mut Tile, area: Area) {
+    let mut colors = Colors::new(&of.colors);
+    for y in area.top..area.bottom {
+        let own = of.tile.seen(y, area.left, area.right);
+        let pixels = below.row(y, area.left, area.right);
+        for (pixel, own) in pixels.iter_mut().zip(own) {
+            *pixel = colors.lay(*own, *pixel);
+        }
+    }
+}
+
+impl Value {
+    fn settle(&mut self) {
+        Colors::new(&self.colors).run(&mut self.tile);
+        self.colors.clear();
+    }
+
+    /// Leaves nothing of it outside of `within`, and has it cover all of `own`.
+    fn cut(&mut self, within: Area, own: Area) {
+        let area = self.tile.area;
+        if within.meet(area) == area && own.meet(area) == own {
+            return;
+        }
+        if self.colors.iter().any(Coloring::fills) {
+            self.settle();
+        }
+        if own.meet(area) != own {
+            let mut tile = Tile::new(own);
+            let both = own.meet(area).meet(within);
+            for y in both.top..both.bottom {
+                let from = self.tile.seen(y, both.left, both.right);
+                tile.row(y, both.left, both.right).copy_from_slice(from);
+            }
+            self.tile = tile;
+            return;
+        }
+        let width = area.width().max(1) as usize;
+        for (y, row) in (area.top..).zip(self.tile.pixels.chunks_exact_mut(width)) {
+            let is_in = (within.top..within.bottom).contains(&y);
+            let place = |x: i32| x.clamp(area.left, area.right).abs_diff(area.left) as usize;
+            let (left, right) = match is_in && within.left < within.right {
+                true => (place(within.left), place(within.right)),
+                false => (width, width),
+            };
+            row[..left].fill([0; 4]);
+            row[right..].fill([0; 4]);
+        }
+    }
+}
 
 impl Made {
     /// `matrix` leads to the screen.
@@ -144,82 +312,163 @@ impl Made {
         let along = |x: f32, y: f32| matrix.map(Point::new(x, y)) - zero;
         let long = |by: Point| (by.x * by.x + by.y * by.y).sqrt();
         let scale = [long(along(1.0, 0.0)), long(along(0.0, 1.0))];
-        let blur = |sigma: f32| scale.map(|scale| Blur::new(sigma * scale));
-        let steps = steps.iter().map(|step| match step {
-            Filter::Colors(matrix) => Step::Colors(*matrix),
-            Filter::Blur(sigma) => Step::Blur(blur(*sigma)),
-            Filter::Shadow([x, y], sigma, color) => {
+        let blur = |sigma: [f32; 2]| [0, 1].map(|axis| Blur::new(sigma[axis] * scale[axis]));
+        // No picture is so large that one further away would be another.
+        let far = |v: f32| v.clamp(-FAR, FAR) as i32;
+        let shadow = |[x, y]: [f32; 2], sigma, color| {
+            let by = along(x, y);
+            On::Shadow([by.x, by.y].map(|v| v.clamp(-FAR, FAR)), blur(sigma), color)
+        };
+        let seen = |of: Rect, is_out: bool| {
+            let of = Path::rect(of).mapped(matrix).bounds();
+            of.map_or(Area::default(), |of| sides(of, is_out))
+        };
+        let effect = |of: &Effect| match of {
+            Effect::Colors(of) => On::Colors(of.clone()),
+            Effect::Blur(sigma) => On::Blur(blur(*sigma)),
+            Effect::Shadow(by, sigma, color) => shadow(*by, *sigma, *color),
+            Effect::Offset([x, y]) => {
                 let by = along(*x, *y);
-                // No picture is so large that one further away would be another.
-                let by = [by.x, by.y].map(|v| v.round().clamp(-FAR, FAR) as i32);
-                Step::Shadow(by, blur(*sigma), *color)
+                // Each pixel is the one that its middle was in.
+                On::Offset([by.x, by.y].map(|v| far(-(0.5 - v).floor())))
             }
-        });
-        Made(steps.collect())
+            Effect::Flood([r, g, b, a]) => On::Flood([r * a, g * a, b * a, *a].map(rounded)),
+            Effect::Mix(mix) => On::Mix(*mix),
+            Effect::Merge => On::Merge,
+            Effect::Spread(is_most, by) => {
+                // SkMorphologyImageFilter.cpp, kMaxRadii.
+                let by = [0, 1].map(|axis| (by[axis] * scale[axis]).round().clamp(0.0, 256.0));
+                On::Spread(*is_most, by.map(|by| by as i32))
+            }
+            Effect::Tile(of) => On::Tile(seen(*of, false)),
+        };
+        let mut all: Vec<Drawn> = Vec::with_capacity(steps.len());
+        for step in steps {
+            let first = all.len() as u32;
+            let last = first.checked_sub(1);
+            let mut put = |on| {
+                all.push(Drawn {
+                    on,
+                    from: vec![last],
+                    within: None,
+                });
+            };
+            match step {
+                Filter::Colors(rows) => put(On::Colors(Coloring::Matrix(*rows))),
+                Filter::Blur(sigma) => put(On::Blur(blur([*sigma; 2]))),
+                Filter::Shadow(by, sigma, color) => {
+                    let color = color.map(|v| f32::from(v) / 255.0);
+                    put(shadow(*by, [*sigma; 2], color));
+                }
+                Filter::Element(own) => all.extend(own.iter().map(|step| {
+                    Drawn {
+                        on: effect(&step.effect),
+                        from: step
+                            .from
+                            .iter()
+                            .map(|of| of.map_or(last, |of| Some(first + of)))
+                            .collect(),
+                        within: step.within.map(|of| seen(of, true)),
+                    }
+                })),
+            }
+        }
+        Made(all)
+    }
+
+    /// Of which area each step is needed, and the picture, for one of this area of the last.
+    fn wanted(&self, area: Area) -> (Vec<Option<Area>>, Option<Area>) {
+        let mut all = vec![None; self.0.len()];
+        let mut picture = None;
+        match all.last_mut() {
+            Some(last) => *last = Some(area),
+            None => picture = Some(area),
+        }
+        for (at, step) in self.0.iter().enumerate().rev() {
+            let own = all[at].map(|own: Area| step.within.map_or(own, |within| own.meet(within)));
+            let Some(own) = own.filter(|own| !own.is_empty()) else {
+                continue;
+            };
+            let reads = step.on.reads(own);
+            for from in &step.from {
+                debug_assert!(
+                    from.is_none_or(|from| (from as usize) < at),
+                    "it is made before"
+                );
+                let to = from.map_or(&mut picture, |from| &mut all[from as usize]);
+                *to = joined(*to, reads);
+            }
+        }
+        (all, picture)
     }
 
     /// Of which area the picture is needed, for one of this area.
     pub(crate) fn needs(&self, area: Area) -> Area {
-        let around = |area: Area, blur: &[Blur; 2]| {
-            let [x, y] = [blur[0].reach(), blur[1].reach()];
-            Area {
-                left: area.left.saturating_sub(x),
-                top: area.top.saturating_sub(y),
-                right: area.right.saturating_add(x),
-                bottom: area.bottom.saturating_add(y),
-            }
+        let nothing = Area {
+            right: area.left,
+            bottom: area.top,
+            ..area
         };
-        let beside = |area: Area, [x, y]: [i32; 2]| Area {
-            left: area.left.saturating_sub(x),
-            top: area.top.saturating_sub(y),
-            right: area.right.saturating_sub(x),
-            bottom: area.bottom.saturating_sub(y),
-        };
-        self.0.iter().rev().fold(area, |area, step| match step {
-            Step::Colors(_) => area,
-            Step::Blur(blur) => around(area, blur),
-            Step::Shadow(by, blur, _) => area.with(around(beside(area, *by), blur)),
-        })
+        self.wanted(area).1.unwrap_or(nothing)
     }
 
-    /// What becomes of a picture but for the colours that come last, which are given. At its edges it is not what it would be with more of
-    /// it: see `needs`.
-    fn run(&self, tile: &mut Tile) -> Coloring<'_> {
-        let mut first = 0;
-        let colors = |steps: Range<usize>| Coloring {
-            all: &self.0[steps],
-            last: None,
-        };
-        for (at, step) in self.0.iter().enumerate() {
-            match step {
-                Step::Colors(_) => continue,
-                Step::Blur(of) => {
-                    colors(first..at).run(tile);
-                    blur(tile, of);
-                }
-                Step::Shadow(by, of, color) => {
-                    let below = shadow(tile, colors(first..at), *by, of, *color);
-                    let mut own = colors(first..at);
-                    for (pixel, below) in tile.pixels.iter_mut().zip(below) {
-                        *pixel = own.lay(*pixel, below);
-                    }
-                }
-            }
-            first = at + 1;
+    /// Whether something of it is in an area, whatever its picture is.
+    pub(crate) fn fills(&self, area: Area) -> bool {
+        let within = self.0.last().and_then(|last| last.within);
+        self.0.iter().any(|step| step.on.fills())
+            && within.is_none_or(|within| !within.meet(area).is_empty())
+    }
+
+    /// What becomes of a picture that has what `needs` says of this area.
+    fn run(&self, tile: Tile, area: Area) -> Option<Value> {
+        let (wanted, _) = self.wanted(area);
+        let mut picture = Some(Value {
+            tile,
+            colors: Vec::new(),
+        });
+        // How often each is asked for still, the picture behind them.
+        let count = self.0.len();
+        let place = |of: Option<u32>| of.map_or(count, |of| of as usize);
+        let mut left = vec![0; count + 1];
+        let used = self.0.iter().zip(&wanted).filter(|(_, own)| own.is_some());
+        for of in used.flat_map(|(step, _)| &step.from) {
+            left[place(*of)] += 1;
         }
-        colors(first..self.0.len())
+        let mut all: Vec<Option<Value>> = vec![None; count];
+        for (at, step) in self.0.iter().enumerate() {
+            let Some(own) = wanted[at] else {
+                continue;
+            };
+            let mut take = |of: &Option<u32>| {
+                left[place(*of)] -= 1;
+                let is_last = left[place(*of)] == 0;
+                let from = of.map_or(&mut picture, |of| &mut all[of as usize]);
+                if is_last { from.take() } else { from.clone() }
+            };
+            let from = step.from.iter().map(&mut take).collect();
+            let seen = step.within.map_or(own, |within| own.meet(within));
+            if seen.is_empty() {
+                continue;
+            }
+            let mut made = step.on.make(from, seen);
+            if let (Some(made), Some(within)) = (&mut made, step.within) {
+                made.cut(within, own);
+            }
+            all[at] = made;
+        }
+        match all.pop() {
+            Some(last) => last,
+            None => picture,
+        }
     }
 
     /// Lays what becomes of a picture in an area on another, which has a part of its own.
-    pub(crate) fn lay(&self, mut tile: Tile, below: &mut Tile, within: Area) {
-        let mut colors = self.run(&mut tile);
+    pub(crate) fn lay(&self, tile: Tile, below: &mut Tile, within: Area) {
         let area = below.area.meet(within);
-        for y in area.top..area.bottom {
-            let own = tile.row(y, area.left, area.right);
-            let pixels = below.row(y, area.left, area.right);
-            for (pixel, own) in pixels.iter_mut().zip(own) {
-                *pixel = colors.lay(*own, *pixel);
-            }
+        if let Some(of) = self.run(tile, below.area)
+            && !area.is_empty()
+        {
+            lay(&of, below, area);
         }
     }
 
@@ -229,14 +478,11 @@ impl Made {
         let all = self.needs(area);
         let side = |from: i32, to: i32| u64::try_from(i64::from(to) - i64::from(from)).unwrap_or(0);
         let pixels = side(all.left, all.right).saturating_mul(side(all.top, all.bottom));
-        let long = |of: &[Blur; 2]| {
-            let is_long = |of: &Blur| of.0.as_ref().is_some_and(gauss::is_long);
-            if of.iter().any(is_long) { 3 } else { 1 }
-        };
-        let steps = self.0.iter().map(|step| match step {
-            Step::Colors(_) => 1,
-            Step::Blur(of) => long(of),
-            Step::Shadow(_, of, _) => 1 + long(of),
+        let long = |of: &[Blur; 2]| if of.iter().any(Blur::is_long) { 3 } else { 1 };
+        let steps = self.0.iter().map(|step| match &step.on {
+            On::Blur(of) => long(of),
+            On::Shadow(_, of, _) => 1 + long(of),
+            _ => 1,
         });
         pixels.saturating_mul(steps.sum::<u64>().max(1))
     }
@@ -269,6 +515,10 @@ impl Made {
     /// What becomes of what is below in an area within the bounds of a backdrop, at whose sides it is mirrored.
     pub fn behind(&self, below: &Tile, area: Area, bounds: Area) -> Tile {
         let mut own = Tile::new(self.needs(area));
+        if own.area.is_empty() {
+            // It goes by nothing that is below, as a flood does.
+            return self.part(own, area);
+        }
         let mirrored = |at: i32, from: i32, to: i32| {
             let size = to - from;
             let within = (at - from).rem_euclid(2 * size);
@@ -298,34 +548,13 @@ impl Made {
     }
 
     /// What becomes of a picture in a part of its area.
-    pub(crate) fn part(&self, mut tile: Tile, area: Area) -> Tile {
-        self.run(&mut tile).run(&mut tile);
-        tile.part(area)
-    }
-}
-
-/// SkDropShadowImageFilter: only how much is there counts for the shadow.
-fn shadow(
-    tile: &Tile,
-    mut colors: Coloring<'_>,
-    [x, y]: [i32; 2],
-    of: &[Blur; 2],
-    color: [u8; 4],
-) -> Vec<Pixel> {
-    let mut cover = tile.clone();
-    colors.run(&mut cover);
-    blur(&mut cover, of);
-    let (width, height) = (tile.area.width(), tile.area.height());
-    let alpha = f32::from(color[3]) / 255.0;
-    let own = [color[0], color[1], color[2], 255];
-    let one = |(x, y): (i32, i32)| {
-        if !(0..width).contains(&x) || !(0..height).contains(&y) {
-            return [0; 4];
+    pub(crate) fn part(&self, tile: Tile, area: Area) -> Tile {
+        match self.run(tile, area) {
+            Some(mut of) => {
+                of.settle();
+                of.tile.part(area)
+            }
+            None => Tile::new(area),
         }
-        let cover = cover.pixels[y as usize * width as usize + x as usize][3];
-        let cover = alpha * f32::from(cover) / 255.0;
-        own.map(|v| (f32::from(v) * cover + 0.5) as u8)
-    };
-    let places = (0..height).flat_map(|down| (0..width).map(move |across| (across - x, down - y)));
-    places.map(one).collect()
+    }
 }

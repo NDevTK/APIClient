@@ -90,6 +90,8 @@ enum Next {
     Input,
     /// The page's own timer or frame.
     Page,
+    /// A frame that the page does not hear of: something in it moves, and the person looks.
+    Moves,
 }
 
 impl Explorer<'_> {
@@ -129,14 +131,16 @@ impl Explorer<'_> {
     pub(crate) fn goes_on_alone(&mut self, here: &mut Here, passes: Option<f64>) -> bool {
         let now = self.since();
         let answer = self.next_answer(here);
+        let moves = self.moves_at();
         let person = self.person.as_mut().expect("the visit is alone");
         let start = self.pages.interpreter.start;
         let answer = answer.map(|given| (given.at - start, Next::Answer(given)));
         let input = person.inputs.front().map(|(at, _)| (*at, Next::Input));
         let page = passes.map(|passes| (now + passes, Next::Page));
-        let all = [answer, input, page].into_iter().flatten();
+        let moves = moves.map(|at| (at, Next::Moves));
+        let all = [answer, input, page, moves].into_iter().flatten();
         let all = all.map(|(at, next)| (at.max(now), next));
-        let first = all.min_by(|a, b| a.0.total_cmp(&b.0));
+        let first = all.clone().min_by(|a, b| a.0.total_cmp(&b.0));
         person.due = first.map(|(at, _)| at);
         let Some((at, next)) = first.filter(|(at, _)| *at <= self.gone) else {
             self.visit_at = person.due.map_or(self.gone, |due| due.min(self.gone));
@@ -144,6 +148,14 @@ impl Explorer<'_> {
         };
         match next {
             Next::Page => {}
+            Next::Moves => {
+                // It shows what is so now: what lay between was not to be seen in time.
+                let others = all.filter(|(_, next)| !matches!(next, Next::Moves));
+                let until = others.map(|(at, _)| at).fold(self.gone, f64::min);
+                self.pages.pass(&mut self.world, until.max(now) - now);
+                self.pages.waits_again(&mut self.world);
+                self.moved();
+            }
             Next::Answer(given) => self.give_answer(here, given),
             Next::Input => {
                 let (_, input) = person.inputs.pop_front().expect("one was looked at");

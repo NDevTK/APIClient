@@ -283,7 +283,9 @@ fn outline(shape: &Shape, matrix: &Matrix) -> Shape {
         Shape::Rect(of) | Shape::Whole(of) => {
             Shape::Path(Path::rect(*of).mapped(matrix), Rule::NonZero)
         }
-        Shape::Path(path, rule) => Shape::Path(path.mapped(matrix), *rule),
+        Shape::Path(path, rule) | Shape::Sharp(path, rule) => {
+            Shape::Path(path.mapped(matrix), *rule)
+        }
         Shape::Line(path, pen) => around(path, pen),
         Shape::Frame(of, pen) => around(&Path::rect(*of), pen),
     }

@@ -13,6 +13,7 @@ pub mod css;
 pub mod effects;
 pub mod keyframes;
 pub mod members;
+pub mod moving;
 pub mod playback;
 pub mod timing;
 
