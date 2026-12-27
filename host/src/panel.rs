@@ -4,6 +4,7 @@
 use std::sync::mpsc::Receiver;
 
 use apiclient_net_stack::json_object;
+use apiclient_view::endpoint::GroupKey;
 use apiclient_view::surface::Feed;
 use apiclient_window::Key;
 use apiclient_zone::record_store::RecordStore;
@@ -378,12 +379,19 @@ impl PanelView {
         true
     }
 
-    /// What the window is to show: the tab's state, with a detail read from `feed` and a refusal group's release from `zone`'s
+    /// What the window is to show: the tab's state, with a detail read from `store` and a refusal group's release from `zone`'s
     /// policy.
-    pub fn state(&mut self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) -> PanelState {
+    pub fn state(
+        &mut self,
+        store: &RecordStore,
+        zone: &ZoneFetch,
+        speakers: &[Speaker],
+    ) -> PanelState {
+        let feed = store.feed();
+        let list_of = |key: &GroupKey, at| store.list_of(key, at).cloned();
         let mut state = match self.tab {
-            Tab::Findings => self.findings.view(feed, speakers),
-            Tab::Api => self.api.view(feed, speakers),
+            Tab::Findings => self.findings.view(feed, speakers, &list_of),
+            Tab::Api => self.api.view(feed, speakers, &list_of),
             Tab::NotSent => self.egress.view(&|o, s, v| zone.grant(o, s, v)),
             Tab::Gaps => self.gaps.view(),
         };
