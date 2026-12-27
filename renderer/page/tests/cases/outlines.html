@@ -1,0 +1,21 @@
+<!doctype html><style>
+body { margin: 0; font: 10px/1 Ahem } div { width: 100px } .o { outline: 9px solid red; outline-offset: 4px }
+</style><body><div id=a>xx <span id=s>yyy <b id=i>zz</b></span></div><div id=b tabindex=0>b</div><a id=c href=#>c <img id=m width=8 height=8 alt=""></a><button id=d>d</button><div id=w style="height:900px;width:1264px"></div>
+<script>/*print*/
+const all = [a, s, i, b, c, m, d, w];
+const places = () => all.map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height, e.scrollWidth, e.scrollHeight, e.offsetWidth] }).join(";") + "|" + [document.documentElement.scrollWidth, document.documentElement.scrollHeight, document.documentElement.clientWidth];
+const before = places(), said = [];
+const outline = e => { const o = getComputedStyle(e); return [o.outlineStyle, o.outlineWidth, o.outlineColor, o.outlineOffset].join(" ") };
+print("before", outline(a), "/", outline(b));
+for (const e of all) { e.className = "o"; print("outline", e.id, places() === before, outline(e)); e.className = "" }
+for (const e of [b, c, d]) { e.focus({ focusVisible: true }); print("focus", e.id, document.activeElement.id, places() === before, outline(e), "/", outline(a)) }
+d.style.colorScheme = "dark"; print("dark", outline(d)); d.style.colorScheme = ""; d.blur(); print("blur", outline(d), places() === before);
+a.style.cssText = "outline: thick dashed"; print(a.style.outline, "/", outline(a)); a.style.cssText = "outline: 1.6px auto"; print(a.style.outline, "/", outline(a));
+a.style.cssText = "outline: hidden"; print(JSON.stringify(a.style.outline)); a.style.cssText = "outline: red"; print(a.style.outline, "/", outline(a)); a.style.cssText = "outline: 3px solid; outline-offset: -2.7px"; print(outline(a));
+for (const of of ["input", "checkbox", "radio", "select", "textarea", "iframe", "summary", "body"]) {
+  const is = of === "checkbox" || of === "radio", e = of === "body" ? document.body : document.createElement(is ? "input" : of);
+  if (is) e.type = of; if (of === "body") e.tabIndex = 0; else a.append(e); if (of === "summary") e.tabIndex = 0;
+  e.focus({ focusVisible: true }); print(of, document.activeElement === e, outline(e)); if (of !== "body") e.remove();
+}
+print("hit", document.elementFromPoint(112, 5)?.id, document.elementFromPoint(5, 5).id);
+</script>

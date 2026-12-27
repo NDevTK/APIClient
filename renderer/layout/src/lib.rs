@@ -20,6 +20,7 @@ pub mod hit;
 pub mod lines;
 pub mod lists;
 pub mod order;
+pub mod outline;
 pub mod place;
 pub mod shape;
 pub mod stacking;
