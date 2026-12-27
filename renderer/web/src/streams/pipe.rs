@@ -168,6 +168,10 @@ impl Cx<'_, '_, '_> {
 
     pub fn pipe_writes(&mut self, r: Ref<Pipe>, chunk: Value, write: Value) {
         let writer = self.s.mem.get(r).writer;
+        // The destination had an error, and the pipe let go of it in between: the chunk is nobody's.
+        if self.s.mem.get(writer).stream.is_none() {
+            return self.fulfil(write);
+        }
         self.then(Do::Write, [handle(writer), chunk]);
         self.then(Do::PipeWrote, [handle(r), write]);
     }

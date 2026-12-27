@@ -7,6 +7,7 @@
 pub mod drawing;
 pub mod picture;
 pub mod source;
+mod workers;
 
 use renderer_base::Work;
 use renderer_dom::{Changes, Node, Tree};
@@ -30,7 +31,8 @@ pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, Use, Wants, fragment_of,
+    Aim, Client, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, Use, Wants,
+    fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
 use renderer_web::script::{self, Prepared};
@@ -81,6 +83,14 @@ record! {
         leaving: u32,
         /// The text a script writes, while the driver that asked for it looks, or a hole.
         written: Value,
+        /// Beside workers: how much work the page itself did, how much it had done as its task began, and at how much the agent whose turn it is
+        /// lets another have one. See `workers`.
+        work: f64,
+        began_at: f64,
+        until: f64,
+        /// 1 once who runs the page was told of the turn that is about to begin.
+        turned: u32,
+        gap2: u32,
     }
 }
 
@@ -216,6 +226,9 @@ pub enum Rest {
     /// The parser has read what it has: more of the document goes to [`Parser::feed`], or [`Parser::close`]. It never comes again
     /// once a script opened the document, whose rest is for nobody then.
     Input,
+    /// An agent of the page has had its turn while another does nothing ([`Pages::is_idle`]), which may have what comes until this moment of its
+    /// clock: an answer, or something that a person does. The page goes on in any case.
+    Turn(f64),
     /// HTML §8.1.7.3 Processing model, "update the rendering": no task runs, for a driver that asked with [`Pages::frame`].
     Frame,
     /// No task runs, for a driver that asked with [`Pages::between`].
@@ -273,6 +286,11 @@ pub struct Pages<'s> {
     pub between: Option<u32>,
     /// The names by which a script opens and closes the document: see `reopen`.
     names: [Name; 2],
+    /// How much time has gone by outside, in milliseconds since 1970, for a page that a person has before them: no clock of its agents is
+    /// ahead of it while one of them has something to do. None: see `workers`.
+    pub now: Option<f64>,
+    /// Until when the clock of the agent may pass that takes up its next task.
+    limit: f64,
 }
 
 /// What the clock of a page shows first, in milliseconds since 1970: the 24th of December 2026.
@@ -301,6 +319,8 @@ impl<'s> Pages<'s> {
             notes: false,
             frame: false,
             between: None,
+            now: None,
+            limit: f64::NEG_INFINITY,
             names: [reopen::OPENS, reopen::CLOSES].map(|name| store.name(name)),
         }
     }
@@ -381,7 +401,7 @@ impl<'s> Pages<'s> {
         world: &mut World,
         run: impl FnOnce(&mut Interpreter<'s>, &mut Mem) -> R,
     ) -> R {
-        self.interpreter.stand(&world.mem, Self::path(world));
+        self.interpreter.stand(&world.mem, Self::own_path(world));
         let top = world.mem.get(world.anchor::<Page>()).top;
         let (home, realm) = (self.interpreter.realm, world.mem.get(top).realm);
         self.interpreter.enter_realm(&mut world.mem, realm);
@@ -432,10 +452,11 @@ impl<'s> Pages<'s> {
         world.mem.edit(path).time += time;
     }
 
-    /// Has a page that rests with [`Rest::Waits`] rest there once more when it goes on, instead of letting time pass.
+    /// Has a page that rests with [`Rest::Waits`] or [`Rest::Turn`] rest there once more when it goes on, instead of letting time pass.
     pub fn waits_again(&self, world: &mut World) {
         let page = world.anchor::<Page>();
-        world.mem.edit(page).waited = 0;
+        let page = world.mem.edit(page);
+        (page.waited, page.turned) = (0, 0);
     }
 
     /// What the page asks for, as who sends it reads it.
@@ -623,7 +644,8 @@ impl<'s> Pages<'s> {
     /// Answers the request `id`, whose document, where it is one of a frame, is `number` from then on ([`Sent::document`]), any from 1 on that no
     /// other has. One that nobody waits for any more is left as it is.
     pub fn answer(&mut self, world: &mut World, id: u32, number: u32, answer: Answer) {
-        self.interpreter.stand(&world.mem, Self::path(world));
+        let path = self.path_of(world, id);
+        self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
         let answer = match answer {
             Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
@@ -640,7 +662,8 @@ impl<'s> Pages<'s> {
 
     /// This comes of the request `id`, which has more than one answer. One that the page let go of hears nothing.
     pub fn hears(&mut self, world: &mut World, id: u32, comes: &Comes) {
-        self.interpreter.stand(&world.mem, Self::path(world));
+        let path = self.path_of(world, id);
+        self.interpreter.stand(&world.mem, path);
         request::hears(&mut self.interpreter, &mut world.mem, id, comes);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
@@ -692,7 +715,15 @@ impl<'s> Pages<'s> {
         }
     }
 
+    /// That of the agent whose stack the world stands on: the page, or a worker of it.
     pub fn path(world: &World) -> Ref<Path> {
+        match world.stack.agent() {
+            0 => Self::own_path(world),
+            agent => world.mem.get(Self::worker(world, agent)).path,
+        }
+    }
+
+    fn own_path(world: &World) -> Ref<Path> {
         world.mem.get(world.anchor::<Page>()).path
     }
 
@@ -747,44 +778,63 @@ impl<'s> Pages<'s> {
                     delta => Leaves::Go(delta),
                 });
             }
-            let page = world.anchor::<Page>();
-            if let Some(pauses) = world.mem.get(page).pauses.some() {
-                if world.mem.get(pauses).answer == Value::HOLE {
-                    let requests = self.open_requests(world);
-                    return Rest::Waits {
-                        requests,
-                        time: None,
+            let is_page = world.stack.agent() == 0 && !self.has_workers(world);
+            let rest = match is_page {
+                true => {
+                    let page = world.mem.get(world.anchor::<Page>());
+                    self.limit = match page.waited {
+                        0 => f64::NEG_INFINITY,
+                        _ => f64::INFINITY,
                     };
+                    self.goes_on(world, work)
                 }
-                world.mem.edit(page).pauses = Ref::NONE;
-                machine::answer(&mut world.stack, Value::UNDEFINED);
-            }
-            if world.mem.get(page).written != Value::HOLE {
-                let page = world.mem.edit(page);
-                let (into, text) = (page.into, std::mem::take(&mut page.written));
-                let of = world.mem.get(into);
-                // A parser that waits for a script reads nothing before it ran: the text stands ready, and the writer goes on.
-                let (parser, is_blocked) = (of.parser, !of.blocks.is_none());
-                world.mem.edit(world.anchor::<Page>()).parses = u8::from(!is_blocked);
-                Self::put(world, parser, text);
-                if is_blocked {
-                    machine::answer(&mut world.stack, Value::UNDEFINED);
-                }
-            }
-            let rest = if world.mem.get(page).parses != 0 {
-                match self.parse(world, work) {
-                    Went::Rest(rest) => Some(rest),
-                    Went::On => None,
-                    went => unreachable!("a script waits for what the parser reads: {went:?}"),
-                }
-            } else if world.stack.size() > 0 {
-                self.script(world, work)
-            } else {
-                self.next(world, work)
+                false => self.turns(world, work),
             };
             if let Some(rest) = rest {
+                if matches!(rest, Rest::Waits { .. }) {
+                    let page = world.anchor::<Page>();
+                    world.mem.edit(page).waited = 1;
+                }
                 return rest;
             }
+        }
+    }
+
+    /// The page's own agent goes on, or says why it does not.
+    fn goes_on(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
+        let page = world.anchor::<Page>();
+        if let Some(pauses) = world.mem.get(page).pauses.some() {
+            if world.mem.get(pauses).answer == Value::HOLE {
+                return Some(Rest::Waits {
+                    requests: self.open_requests(world),
+                    time: None,
+                });
+            }
+            world.mem.edit(page).pauses = Ref::NONE;
+            machine::answer(&mut world.stack, Value::UNDEFINED);
+        }
+        if world.mem.get(page).written != Value::HOLE {
+            let page = world.mem.edit(page);
+            let (into, text) = (page.into, std::mem::take(&mut page.written));
+            let of = world.mem.get(into);
+            // A parser that waits for a script reads nothing before it ran: the text stands ready, and the writer goes on.
+            let (parser, is_blocked) = (of.parser, !of.blocks.is_none());
+            world.mem.edit(world.anchor::<Page>()).parses = u8::from(!is_blocked);
+            Self::put(world, parser, text);
+            if is_blocked {
+                machine::answer(&mut world.stack, Value::UNDEFINED);
+            }
+        }
+        if world.mem.get(page).parses != 0 {
+            match self.parse(world, work) {
+                Went::Rest(rest) => Some(rest),
+                Went::On => None,
+                went => unreachable!("a script waits for what the parser reads: {went:?}"),
+            }
+        } else if world.stack.size() > 0 {
+            self.script(world, work)
+        } else {
+            self.next(world, work)
         }
     }
 
@@ -820,6 +870,9 @@ impl<'s> Pages<'s> {
         self.interpreter.stand(&world.mem, Self::path(world));
         while world.stack.size() > 0 {
             world.stack.pop(&world.mem);
+        }
+        if world.stack.agent() != 0 {
+            return Self::abandons(world);
         }
         let page = world.anchor::<Page>();
         let of = world.mem.edit(page);
@@ -959,7 +1012,6 @@ impl<'s> Pages<'s> {
 
     /// Begins the next task of all windows, or says that there is none now. `wants`: the page's parser has read what there is.
     fn task(&mut self, world: &mut World, all: &[Ref<Frame>], wants: bool) -> Option<Rest> {
-        let page = world.anchor::<Page>();
         let mut first: Option<((f64, f64), Ref<Frame>)> = None;
         for frame in all {
             self.enter(world, *frame);
@@ -974,7 +1026,8 @@ impl<'s> Pages<'s> {
             self.enter(world, frame);
         }
         let due = first.and_then(|_| tasks::due(&self.interpreter, &mut world.mem));
-        if due.is_none_or(|due| due > 0.0) {
+        let now = world.mem.get(Self::path(world)).time;
+        if due.is_none_or(|due| due > 0.0 && now + due > self.limit) {
             if wants {
                 return Some(Rest::Input);
             }
@@ -982,13 +1035,10 @@ impl<'s> Pages<'s> {
             if due.is_none() && requests == 0 {
                 return Some(Rest::Done);
             }
-            if due.is_none() || world.mem.get(page).waited == 0 {
-                world.mem.edit(page).waited = 1;
-                return Some(Rest::Waits {
-                    requests,
-                    time: due,
-                });
-            }
+            return Some(Rest::Waits {
+                requests,
+                time: due,
+            });
         }
         let next = tasks::next(&self.interpreter, &mut world.mem);
         let (machine, given) = next.expect("a task is due");

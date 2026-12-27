@@ -1,0 +1,103 @@
+<!doctype html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+const own = location.origin, name = text => String(text).split(own).join("OWN").replace(/OWN\/[0-9a-f-]{36}/g, "UUID");
+const says = (what, f) => { try { print(what, name(f())); } catch (e) { print(what, e instanceof DOMException, e.name, name(e.message)); } };
+const wait = ms => new Promise(done => setTimeout(done, ms));
+says("no arguments:", () => new Worker());
+says("called:", () => Worker("a.js"));
+says("no address:", () => new Worker("http://["));
+says("another origin:", () => new Worker("http://a.test/a.js"));
+says("a wrong type:", () => new Worker("a.js", { type: "x" }));
+says("a wrong init:", () => new Worker("a.js", 5));
+print(Object.getOwnPropertyNames(Worker.prototype).sort().join(), Worker.length, typeof importScripts, typeof WorkerGlobalScope);
+
+// One that posts what it says, until it says "end".
+const runs = (label, worker, on = () => {}) => new Promise(done => {
+  worker.onmessage = e => {
+    if (e.data === "end") { worker.terminate(); return done(); }
+    if (typeof e.data === "string") print(label, name(e.data));
+    else on(e, worker);
+  };
+  worker.onerror = e => {
+    print(label, `${e.constructor.name} ${e.type} ${e.target === worker} ${e.cancelable} ${e.bubbles}`, name([e.message, e.filename, e.lineno, e.colno, e.error].join("|")));
+    e.preventDefault();
+    if (e.message === undefined) done();
+  };
+  worker.onmessageerror = () => print(label, "messageerror");
+});
+const of = (f, ...more) => new Worker(URL.createObjectURL(new Blob([`(${f})(${more.map(JSON.stringify).join()})`], { type: "text/javascript" })));
+
+(async () => {
+  await runs("global", new Worker("worker_global.js?a=1#b", { name: "its name" }));
+  await runs("blob", of(() => {
+    const says = f => { try { return String(f()); } catch (e) { return `${e.name}: ${e.message}`; } };
+    postMessage(`${self.origin} ${location.protocol} ${name === ""} ${says(() => new Request("/a").url)}`);
+    postMessage("end");
+  }));
+  await runs("data", new Worker("data:text/javascript,postMessage(origin + ' ' + location.href); postMessage('end')"));
+
+  const echo = new Worker("worker_echo.js");
+  let answers = [];
+  echo.addEventListener("message", e => { answers.push(e); });
+  echo.onmessage = null;
+  const says_it = async (value, ...more) => { echo.postMessage(value, ...more); while (!answers.length) await wait(5); return answers.shift(); };
+  let e = await says_it("a text");
+  print("echo", JSON.stringify(e.data), e.constructor.name, e.origin === "", e.source, e.ports.length, e.lastEventId === "", e.target === echo, e.isTrusted);
+  e = await says_it({ a: [1, new Date(5), new Map([["k", new Set([1])]]), /x/g], n: null, u: undefined });
+  print("echo", e.data.a[1] instanceof Date, e.data.a[2] instanceof Map, e.data.a[2].get("k").has(1), String(e.data.a[3]), "u" in e.data);
+  const bytes = new Uint8Array([1, 2, 3]);
+  e = await says_it(bytes, [bytes.buffer]);
+  print("echo", bytes.length, e.data instanceof Uint8Array, e.data.join());
+  says("a function", () => echo.postMessage(() => 1));
+  says("itself", () => echo.postMessage(echo));
+  says("a wrong list", () => echo.postMessage(1, [1]));
+  const channel = new MessageChannel();
+  const heard = new Promise(done => { channel.port1.onmessage = e => done(e.data); });
+  echo.postMessage("take", [channel.port2]);
+  channel.port1.postMessage("over the port");
+  print("port", await heard);
+  echo.terminate();
+  echo.terminate();
+  echo.postMessage("nobody hears");
+
+  await runs("missing", new Worker("no such file.js"));
+  await new Promise(done => { new Worker("data.json").onerror = e => { print("no script", e.message); e.preventDefault(); done(); }; });
+  await runs("not JavaScript", of(() => { postMessage("begins"); setTimeout(() => { postMessage("later"); postMessage("end"); }); undefinedThing(); }));
+  const syntax = new Worker(URL.createObjectURL(new Blob(["postMessage(1);\nlet let = 1"])));
+  await new Promise(done => { syntax.onmessage = () => print("syntax", "ran"); syntax.onerror = e => { print("syntax", e.constructor.name, name(e.message)); e.preventDefault(); done(); }; });
+  await runs("throws", of(() => {
+    onerror = (...of) => { postMessage(`onerror ${of.length} ${of[0]} ${of[4] instanceof RangeError}`); return of[0].includes("kept"); };
+    addEventListener("error", e => postMessage(`event ${e.constructor.name} ${e.message} ${e.defaultPrevented}`));
+    setTimeout(() => { throw new RangeError("kept"); });
+    setTimeout(() => { throw new RangeError("told"); });
+    setTimeout(() => { throw { a: 1 }; });
+    addEventListener("unhandledrejection", e => postMessage(`rejection ${e.reason}`));
+    setTimeout(() => Promise.reject("why"));
+    setTimeout(() => postMessage("end"), 50);
+  }));
+  await runs("closes", of(() => {
+    setTimeout(() => postMessage("never"), 0);
+    Promise.resolve().then(() => { postMessage("a job"); postMessage("end"); });
+    postMessage(String(close()));
+    postMessage("behind close");
+  }));
+  await runs("imports", new Worker("worker_imports.js"));
+  await runs("nested", new Worker("worker_nested.js"));
+
+  // The page goes on while a worker computes.
+  let ticks = 0;
+  const ticking = setInterval(() => { ticks++; }, 5);
+  const busy = of(() => { onmessage = () => postMessage("heard"); for (const end = Date.now() + 30; Date.now() < end;); postMessage("computed"); });
+  busy.postMessage(1);
+  const said = [];
+  await new Promise(done => { busy.onmessage = e => { said.push(e.data); if (e.data === "heard") done(); }; });
+  clearInterval(ticking);
+  print("busy", said.join(), ticks > 1);
+  const endless = of(() => { postMessage("begins"); for (;;); });
+  await new Promise(done => { endless.onmessage = done; });
+  await wait(1);
+  endless.terminate();
+  print("done");
+})();
+</script>

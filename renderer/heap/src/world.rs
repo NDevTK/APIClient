@@ -136,6 +136,8 @@ struct Turn {
     traced: u64,
     written: Vec<u64>,
     loose: Vec<u64>,
+    /// `Stack::aside`.
+    aside: Vec<(u64, u64)>,
 }
 
 impl Turn {
@@ -434,6 +436,7 @@ impl World {
             traced: self.stack.traced.min(stood.base),
             written: std::mem::take(&mut self.mem.written),
             loose: std::mem::take(&mut self.mem.loose),
+            aside: std::mem::take(&mut self.stack.aside),
         };
         let was = Root {
             heap: self.mem.heap.clone(),
@@ -464,6 +467,7 @@ impl World {
         self.mem.unpacked = turn.unpacked;
         self.mem.written = turn.written;
         self.mem.loose = turn.loose;
+        self.stack.aside = turn.aside;
         self.anchor = rest.anchor;
         self.parted = rest.parted;
         self.kept = rest.kept;

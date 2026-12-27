@@ -44,7 +44,8 @@ pub fn closures(world: &World, is_wanted: impl Fn(u32) -> bool) -> (Vec<Closure>
     let (mut all, mut met) = (Vec::new(), HashSet::new());
     let mut places = HashMap::new();
     let mut looked = world.each::<Object>(&mut |r, object| {
-        // Those of the engine itself are not the page's to call.
+        // Residual. Not covered: the functions of a frame and of a worker. The next diff builds: a call in the realm and on the stack of the
+        // agent whose function it is. Absence shows as: a worker's script of which nothing is called that it does not call itself.
         if !object.is(Class::Function) || object.has(flag::INNER) {
             return;
         }

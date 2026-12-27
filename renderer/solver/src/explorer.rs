@@ -1060,6 +1060,16 @@ impl<'s> Explorer<'s> {
                         break false;
                     }
                 }
+                Rest::Turn(until) => {
+                    if Pages::is_idle(&self.world) {
+                        match self.acts(&mut here, false) {
+                            Next::Done => continue,
+                            Next::Lost => break false,
+                            Next::Nothing => here.way.stood += 1,
+                        }
+                    }
+                    self.hears_until(&mut here, until);
+                }
                 Rest::Done if self.acts(&mut here, true) == Next::Done => {}
                 _ => break false,
             }
@@ -1205,6 +1215,8 @@ impl<'s> Explorer<'s> {
             self.pages.notes = is_visit;
             self.pages.frame = is_visit && self.shows_more(here.way.work);
             self.rests_between(&here);
+            let start = self.pages.interpreter.start;
+            self.pages.now = self.person.is_some().then_some(start + self.gone);
             let rest = self.pages.run(&mut self.world, work);
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
@@ -1339,6 +1351,25 @@ impl<'s> Explorer<'s> {
                     here.way.stood += 1;
                 }
                 Rest::Frame => self.visit_shows(here.way.work),
+                Rest::Turn(until) => {
+                    let is_idle = Pages::is_idle(&self.world);
+                    if self.person.is_some() {
+                        if is_idle {
+                            self.goes_on_alone(&mut here, None);
+                        }
+                        continue;
+                    }
+                    if is_idle {
+                        match self.acts(&mut here, false) {
+                            Next::Done => continue,
+                            Next::Lost => return self.loses(here),
+                            Next::Nothing => {}
+                        }
+                        self.invites(&mut here, Stands::Between);
+                        here.way.stood += 1;
+                    }
+                    self.hears_until(&mut here, until);
+                }
                 Rest::Between => match self.acts(&mut here, false) {
                     Next::Done => {}
                     Next::Lost => return self.loses(here),
