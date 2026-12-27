@@ -1,16 +1,16 @@
 //! What a key writes in a field, and where it leaves the caret: Input Events 2 §4.1.2 "inputType values" for `input` and `textarea`.
 
-use crate::control::{self, place};
+use crate::control;
+use crate::editing::frame_selection;
 use crate::event;
-use crate::focus;
 use crate::state::States;
 use crate::visit::Keys;
 use renderer_dom::Tree;
-use renderer_dom::control::flag;
 use renderer_dom::focus as kept;
-use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::node::Node;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::Step;
 use renderer_js::object::ObjectValue;
 use renderer_js::realm::Intrinsic;
@@ -28,15 +28,8 @@ pub struct Write {
 }
 
 /// Whether the person writes in the element.
-fn is_field(states: States<'_>, r: Ref<Node>) -> bool {
-    const DATES: [&str; 5] = ["date", "datetime-local", "month", "time", "week"];
-    let is_one = states.is_one(r, &["textarea"])
-        || states.is_one(r, &["input"]) && !states.is_input(r, &DATES);
-    is_one && focus::takes_text(states, r)
-}
-
 fn is_open(states: States<'_>, r: Ref<Node>) -> bool {
-    is_field(states, r) && !states.has(r, "readonly") && !states.is_disabled(r)
+    frame_selection::takes(states, r) && !states.has(r, "readonly") && !states.is_disabled(r)
 }
 
 fn is_low(unit: u16) -> bool {
@@ -169,7 +162,8 @@ impl Write {
     }
 
     /// Writes it. Whether it changes anything.
-    pub fn goes_into(&self, store: &Store, mem: &mut Mem, r: Ref<Node>) -> bool {
+    pub fn goes_into(&self, interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+        let store: &Store = interpreter.store;
         if self.from == self.to && self.new.is_empty() {
             return false;
         }
@@ -181,7 +175,7 @@ impl Write {
         let value = text::of_units(mem, &units);
         control::set_value(mem, r, value);
         let at = (self.from + self.new.len()) as u32;
-        place(mem, r, Some((at, at)));
+        frame_selection::choose(interpreter, mem, r, (at, at), false);
         true
     }
 }
@@ -193,67 +187,4 @@ pub fn is_changed(store: &Store, mem: &mut Mem, page: Ref<Node>, r: Ref<Node>) -
     };
     let now = control::value(store, mem, r);
     text::whole(store, mem, now) != text::whole(store, mem, before)
-}
-
-/// Has the key move the caret of the field, or the end of its selection with Shift. Whether it is one that does so.
-pub fn moves(store: &Store, mem: &mut Mem, r: Ref<Node>, key: &str, keys: Keys) -> bool {
-    let states = States { store, mem };
-    if !is_field(states, r) || keys.alt {
-        return false;
-    }
-    let units = states.written_in(r);
-    let length = units.len();
-    let (from, to) = states.chosen(r, length as u32);
-    let (from, to) = (from as usize, to as usize);
-    if key.eq_ignore_ascii_case("a") && (keys.control || keys.meta) {
-        place(mem, r, Some((0, length as u32)));
-        return true;
-    }
-    let is_back = node::control(mem, r).is_some_and(|held| held.has(flag::BACKWARD));
-    let (stays, goes) = if is_back { (to, from) } else { (from, to) };
-    const LINE: u16 = b'\n' as u16;
-    let line = |at: usize| units[..at].iter().rposition(|unit| *unit == LINE);
-    let start = |at: usize| line(at).map_or(0, |at| at + 1);
-    let end = |at: usize| {
-        let rest = units[at..].iter().position(|unit| *unit == LINE);
-        rest.map_or(length, |more| at + more)
-    };
-    let is_open = from != to && !keys.shift;
-    let now = match key {
-        "ArrowLeft" if is_open => from,
-        "ArrowRight" if is_open => to,
-        "ArrowLeft" | "ArrowRight" => {
-            let is_on = key == "ArrowRight";
-            let step = if keys.control { word } else { beside };
-            step(&units, goes, is_on)
-        }
-        "Home" if keys.control => 0,
-        "End" if keys.control => length,
-        "Home" => start(goes),
-        "End" => end(goes),
-        // Residual: the lines are those of the text and not those that its box breaks it into. The next diff has the field's own boxes.
-        // It shows as a caret that jumps over a long paragraph.
-        "ArrowUp" => match line(goes) {
-            None => 0,
-            Some(last) => (start(last) + goes - start(goes)).min(last),
-        },
-        "ArrowDown" => match end(goes) {
-            at if at == length => length,
-            at => (at + 1 + goes - start(goes)).min(end(at + 1)),
-        },
-        _ => return false,
-    };
-    let anchor = if keys.shift { stays } else { now };
-    Changes::note(mem, r);
-    let at = (anchor.min(now) as u32, anchor.max(now) as u32);
-    place(mem, r, Some(at));
-    if anchor != now {
-        let way = if now < anchor {
-            flag::BACKWARD
-        } else {
-            flag::FORWARD
-        };
-        node::control_mut(mem, r).set(way, true);
-    }
-    true
 }

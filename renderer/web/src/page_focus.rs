@@ -247,7 +247,10 @@ pub fn tabs(s: &mut Step<'_, '_>) -> Next {
             temporal::enters(s.interpreter.store, s.mem, next, is_on);
             return s.run_last(
                 web.refocus,
-                [Value::object(next), Value::int(focus::SCROLLS)],
+                [
+                    Value::object(next),
+                    Value::int(focus::SCROLLS | focus::TABBED),
+                ],
             );
         };
         s.set(INSIDE, Value::object(next));

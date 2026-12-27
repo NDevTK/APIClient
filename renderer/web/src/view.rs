@@ -113,7 +113,7 @@ pub fn asked_with<R>(
 }
 
 /// The same with how wide each letter of a text is, for what is asked of a place within one.
-fn asked_with_faces<R>(
+pub fn asked_with_faces<R>(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     ask: impl FnOnce(&View<'_>, Advances<'_>) -> R,
@@ -619,6 +619,11 @@ pub struct Top {
     pub part: u32,
     /// The scroll bar of the element or of the window that it is on.
     pub bar: Option<scroll_bar::Place>,
+}
+
+/// Whether a point is on a text of what was found there.
+pub fn is_text(at: &renderer_layout::hit::At) -> bool {
+    matches!(at.on, On::Text)
 }
 
 /// The element that is on top at this point of the window, or none outside of it.
