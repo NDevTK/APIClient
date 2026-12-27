@@ -129,7 +129,7 @@ th,td{padding:6px 12px 6px 0;border-bottom:1px solid var(--line);vertical-align:
 </style></head><body>
 <h1>APIClient test results</h1><p class="soft">Read from the runs' own result files on the ci-results branch. Built ${day(new Date().toISOString())}.</p>
 <h2>Test262, the JavaScript standard's tests</h2>${t262Section}
-<h2>Web platform tests, in the browser</h2><p class="soft">Of the subtests that Chrome passes by wpt.fyi, how many we pass. All are run each night after a change. Pages compared as pictures are not run yet.</p>
+<h2>Web platform tests, in the browser</h2><p class="soft">Of the subtests that Chrome passes by wpt.fyi, how many we pass. All are run each night after a change. A page that is compared with another as pictures counts as one.</p>
 <div class="scroll"><div class="wpt"><table><thead><tr><th>Area</th><th>Share</th><th>We pass</th><th>Chrome passes</th><th>Pages</th></tr></thead></table>
 ${wptSection}</div></div>
 <h2>Every test, for what landed</h2><p class="soft">Format, lints and the workspace's tests.</p>${systems(['Linux', 'Windows'], tests)}

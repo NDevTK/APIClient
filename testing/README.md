@@ -90,7 +90,7 @@ it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all i
 
 ## The web platform tests
 
-`.github/workflows/wpt.yml` runs all of them once a night in the release programs, on four machines, where the browser changed. The table
+`.github/workflows/wpt.yml` runs all of them once a night in the release programs, on five machines, where the browser changed. The table
 beside Chrome's own results is `ci/<revision>/wpt.md` on the `ci-results` branch, and on the results page by area
 (`testing/wpt/areas.json`). For a change, run what it touches, by an area or by paths, on one machine:
 
@@ -105,3 +105,5 @@ node testing/wpt/chrome_run.mjs <chrome.json>
 node testing/wpt/run.mjs <programs> <wpt checkout> <manifest> <out.jsonl> /dom/nodes/ /css/css-grid/
 node testing/wpt/table.mjs <chrome.json> <chrome version> <wpt revision> <out.jsonl>
 ```
+
+Pages that are compared as pictures are among them; `--pictures <dir>` keeps the two pictures of each that fails.

@@ -1,5 +1,5 @@
 # The web platform tests, against their own server, in the browser as it ships (testing/wpt/run.mjs): all of them once a night, where the
-# browser changed, on four machines; and for a change, started by hand, an area or paths on one (testing/README.md). The revision of the
+# browser changed, on five machines; and for a change, started by hand, an area or paths on one (testing/README.md). The revision of the
 # tests is the last on which wpt.fyi ran the followed Chrome, so the table says what we pass of what that Chrome passes. It is
 # ci/<sha>/wpt.md on the ci-results branch, wpt-<area>.md for an area, and in the run's summary alone for paths.
 name: wpt
@@ -45,7 +45,7 @@ jobs:
       - name: New since the last table
         id: ask
         run: |
-          case "$WHAT" in all) echo 'parts=[1,2,3,4]' ;; *) echo 'parts=[1]' ;; esac | tee -a "$GITHUB_OUTPUT"
+          case "$WHAT" in all) echo 'parts=[1,2,3,4,5]' ;; *) echo 'parts=[1]' ;; esac | tee -a "$GITHUB_OUTPUT"
           case "$GITHUB_EVENT_NAME" in
             workflow_dispatch) echo run=true ;;
             *) bash testing/ci/once_a_day.sh wpt.md audio cookies crypto fonts host math media messages raster renderer renderer_process \
