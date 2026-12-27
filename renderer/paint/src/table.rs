@@ -14,7 +14,6 @@ use renderer_layout::style::{BoxStyle, Part};
 use renderer_layout::table::model::Winner;
 use renderer_layout::tree::Content;
 use renderer_layout::unit::LayoutUnit;
-use std::collections::BTreeSet;
 
 const ZERO: LayoutUnit = LayoutUnit::ZERO;
 
@@ -42,7 +41,7 @@ fn style_of<'a>(laid: Laid<'a>, unit: Unit, winner: &Winner) -> Option<&'a Style
 }
 
 /// §5.3.3.1: the collapsed borders, each along the slots that have the same one. Where two meet the wider one goes on, or both.
-pub fn rules(laid: Laid<'_>, unit: Unit, gaps: &mut BTreeSet<&'static str>) -> Vec<(Shape, Color)> {
+pub fn rules(laid: Laid<'_>, unit: Unit) -> Vec<(Shape, Color)> {
     let mut found = Vec::new();
     let fragment = unit.fragment(laid);
     let Content::Table(table) = &laid.contents.get(unit.of).content else {
@@ -98,8 +97,8 @@ pub fn rules(laid: Laid<'_>, unit: Unit, gaps: &mut BTreeSet<&'static str>) -> V
             true => area.rect.right - area.rect.left,
             false => area.rect.bottom - area.rect.top,
         };
-        let borders = Borders::alone(style, SIDES[usize::from(winner.side)], is_down, thick, gaps);
-        found.extend(borders.shapes(area, gaps).shapes);
+        let borders = Borders::alone(style, SIDES[usize::from(winner.side)], is_down, thick);
+        found.extend(borders.shapes(area).alone());
     };
     // How far a line goes on into a corner, or ends before it: by the half of the other one's width.
     let ends = |row: usize, column: usize, own: Winner, is_down: bool| {
