@@ -8,8 +8,8 @@ use crate::member::{Built, attribute, does};
 use crate::platform;
 use crate::state::States;
 use renderer_content::store::Name;
-use renderer_dom::QName;
 use renderer_dom::node::Node;
+use renderer_dom::{QName, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -231,17 +231,11 @@ pub const HTML: &[Built] = &[
 ];
 
 /// §3.2.3's "[[CryptographicNonce]]": what a script gave the element for one, as long as its attribute stays what it was then.
-///
-/// Residual: an element that comes into a document with a policy in its headers keeps the attribute, where it is to be emptied. The messages of
-/// a page's policy bring that; until then a page reads its nonces from the attributes as well.
 pub const NONCE: &[Built] = &[attribute(
     "nonce",
     |call| {
-        let this = call.this_node();
-        let own = states(call).value(this, "nonce");
-        let given = given_nonce(call.interpreter, call.mem, this);
-        let value = given.or(own).unwrap_or(Value::name(Name::EMPTY.0));
-        Ok(value)
+        let nonce = nonce(call.interpreter, call.mem, call.this_node());
+        Ok(nonce.unwrap_or(Value::name(Name::EMPTY.0)))
     },
     |call| {
         let (this, given) = (call.this_node(), call.given(0));
@@ -249,6 +243,26 @@ pub const NONCE: &[Built] = &[attribute(
         Ok(Value::UNDEFINED)
     },
 )];
+
+/// The nonce of an element, or none for one that never had any.
+pub fn nonce(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Value> {
+    let given = given_nonce(interpreter, mem, r);
+    let store = interpreter.store;
+    given.or_else(|| States { store, mem }.value(r, "nonce"))
+}
+
+/// The element came into a document with a policy in its headers: its attribute is emptied, and what it was stays its nonce.
+pub fn hide_nonce(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let store = interpreter.store;
+    let own = States { store, mem }.value(r, "nonce");
+    if own.is_none_or(|own| text::len(store, mem, own) == 0) {
+        return;
+    }
+    let nonce = nonce(interpreter, mem, r).expect("its attribute says one");
+    let empty = Value::name(Name::EMPTY.0);
+    attributes::set(store, mem, r, QName::plain(store.name("nonce")), empty);
+    set_nonce(interpreter, mem, r, nonce);
+}
 
 fn given_nonce(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Value> {
     let store = interpreter.store;

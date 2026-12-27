@@ -405,7 +405,7 @@ pub fn updates(s: &mut Step<'_, '_>) -> Next {
     let is_lazy = is_lazy(interpreter, mem, r);
     let new = match is_lazy {
         true => request::of_element(interpreter, mem, Use::LazyImage, r, to, how),
-        false => script::ask(interpreter, mem, Use::Image, r, to),
+        false => script::ask(interpreter, mem, (Use::Image, false), r, to),
     };
     match new {
         Some(new) if is_lazy => rendering::waits_near(interpreter, mem, new),

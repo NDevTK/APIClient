@@ -164,7 +164,7 @@ fn fits(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, of: &Sho
         (true, false) => "cursor: zoom-out;",
     };
     let style = text::of_str(mem, &look(true, cursor));
-    element::change_of(interpreter, mem, r, QName::plain(Name::STYLE), Some(style));
+    element::declares(interpreter, mem, r, style);
     if !wants && !was_small || wants && !was_small && !is_large {
         return;
     }

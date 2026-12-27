@@ -1,0 +1,35 @@
+# Google Chrome for Testing 159.0.8154.112
+#document connect-src | enforce | http://HOST/to?http%3A%2F%2FFAR%2Fdata.json | "" | script-src 'self' 'nonce-a' blob:; frame-src 'self' blob: http://c.test; img-src 'self'; connect-src 'self'; form-action 'self' | 200
+#document form-action | enforce | http://c.test/? | "" | script-src 'self' 'nonce-a' blob:; frame-src 'self' blob: http://c.test; img-src 'self'; connect-src 'self'; form-action 'self' | 200
+#document frame-src | enforce |  | "" | script-src 'self' 'nonce-a' blob:; frame-src 'self' blob: http://c.test; img-src 'self'; connect-src 'self'; form-action 'self' | 200
+#document img-src | enforce | http://HOST/to?http%3A%2F%2FFAR%2Fwide.png | "" | script-src 'self' 'nonce-a' blob:; frame-src 'self' blob: http://c.test; img-src 'self'; connect-src 'self'; form-action 'self' | 200
+#document img-src | report | http://HOST/to?http%3A%2F%2FFAR%2Fwide.png | "" | img-src 'none' | 200
+#document img-src | report | http://HOST/to?http%3A%2F%2FFAR%2Fwide.png | "" | img-src 'none' | 200
+#document img-src | report | http://HOST/wide.png | "" | img-src 'none' | 200
+#document script-src-elem | enforce | http://HOST/to?http%3A%2F%2FFAR%2Fran.js | "" | script-src 'self' 'nonce-a' blob:; frame-src 'self' blob: http://c.test; img-src 'self'; connect-src 'self'; form-action 'self' | 200
+#document script-src-elem | report | http://HOST/to?http%3A%2F%2FFAR%2Fran.js | "" | script-src 'nonce-a' 'report-sample' | 200
+#document script-src-elem | report | http://HOST/to?http%3A%2F%2FFAR%2Fran.js | "" | script-src 'nonce-a' 'report-sample' | 200
+#document script-src-elem | report | http://HOST/to?ran.js | "" | script-src 'nonce-a' 'report-sample' | 200
+#document script-src-elem | report | http://HOST/to?ran.js | "" | script-src 'nonce-a' 'report-sample' | 200
+#document worker-src | report | blob | "" | script-src 'nonce-a' 'report-sample' | 200
+#document worker-src | report | http://HOST/policies-worker.js | "" | script-src 'nonce-a' 'report-sample' | 200
+fetch TypeError: Failed to fetch
+fetch of its own 200 true
+frame behind a redirect hidden
+frame of a blob seen
+frame of nothing seen
+frame that no frame may show hidden
+frame with its own seen
+image behind a redirect error
+image load
+nonce a "" a
+of a blob EvalError Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'self' 'nonce-a' blob:".
+of nothing EvalError Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'self' 'nonce-a' blob:".
+ran
+script behind a redirect error
+script behind a redirect to its own load
+third script-src-elem | enforce | inline | "" | script-src 'self' 'nonce-a' blob:; frame-src 'self' blob: http://c.test; img-src 'self'; connect-src 'self'; form-action 'self' | 200
+third script-src-elem | report | inline | "say(\"runs without a nonce\")" | script-src 'nonce-a' 'report-sample' | 200
+with its own evaluates 1
+worker of a blob EvalError; TypeError: Failed to fetch; script-src eval true; script-src eval true; connect-src http://b.test:1/ true
+worker with its own 1; TypeError: Failed to fetch; connect-src http://b.test:1/ true

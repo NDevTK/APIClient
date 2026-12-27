@@ -1,0 +1,81 @@
+<!-- lasts 13000 -->
+<!doctype html>
+<body>
+<script>/*print*/</script>
+<script>
+  // What asks a server beneath each policy, in a document of its own that states the policy by a meta element: what is violated, and what the
+  // element or the call hears, in the order of the letters.
+  const all = [];
+  const hears = name => `onload="say('${name} load')" onerror="say('${name} error')"`;
+  const parsed = {
+    script: `<script src=ran.js><\/script>`,
+    "script with a nonce": `<script nonce=a src=ran.js><\/script>`,
+    "script of data": `<script nonce=b src="data:text/javascript,ran()"><\/script>`,
+    module: `<script type=module src=ran.js><\/script>`,
+    image: `<img src=wide.png>`,
+    "image of data": `<img src="data:image/png;base64,AAAA">`,
+    style: `<link rel=stylesheet href=one.css>`,
+    "style inline": `<style>body { color: red }</style><script nonce=a>say(getComputedStyle(document.body).color)<\/script>`,
+    "style with a nonce": `<style nonce=a>body { color: red }</style><script nonce=a>say(getComputedStyle(document.body).color)<\/script>`,
+    "style attribute": `<p id=p style="color: red"><script nonce=a>say(getComputedStyle(p).color, p.getAttribute("style"))<\/script>`,
+    "backdrop": `<p style="background: url(wide.png)">x`,
+    frame: `<iframe src=child.html></iframe>`,
+    "frame of data": `<iframe src="data:text/html,x"></iframe>`,
+    "frame of nothing": `<iframe src="about:blank"></iframe>`,
+    audio: `<audio src=silent.wav></audio>`,
+    preload: `<link rel=preload as=script href=ran.js>`,
+    prefetch: `<link rel=prefetch href=ran.js>`,
+    "module preload": `<link rel=modulepreload href=ran.js>`,
+    base: `<base href="http://b.test/"><script nonce=a>say(document.baseURI)<\/script>`,
+  };
+  const made = {
+    fetch: () => { fetch("data.json").then(r => say(r.status), e => say(String(e))); },
+    "fetch of data": () => { fetch("data:,x").then(r => say(r.status), e => say(String(e))); },
+    "fetch elsewhere": () => { fetch("http://b.test:1/x?y#z").then(r => say(r.status), e => say(String(e))); },
+    "fetch of a blob": () => { fetch(URL.createObjectURL(new Blob(["x"]))).then(r => say(r.status), e => say(String(e))); },
+    XMLHttpRequest: () => { const x = new XMLHttpRequest(); x.onloadend = () => say(x.status); x.onerror = () => say("error"); x.open("GET", "data.json"); x.send(); },
+    "XMLHttpRequest in place": () => { setTimeout(() => { const x = new XMLHttpRequest(); x.open("GET", "data.json", false); try { x.send(); say(x.status); } catch (e) { say(String(e)); } }, 700); },
+    beacon: () => { say(navigator.sendBeacon("data.json", "x")); },
+    WebSocket: () => { const w = new WebSocket("ws://b.test:1/"); say("made", w.readyState); w.onerror = () => say("error"); w.onclose = e => say("close " + e.code); },
+    EventSource: () => { const e = new EventSource("http://b.test:1/"); say("made", e.readyState); e.onerror = () => say("error", e.readyState); },
+    Worker: () => { try { const w = new Worker("ran.js"); say("made"); w.onerror = () => say("error"); } catch (e) { say(String(e)); } },
+    "script made": () => { const s = document.createElement("script"); s.src = "ran.js"; s.onload = () => say("load"); s.onerror = () => say("error"); document.head.append(s); },
+    "script written": () => { document.write("<script src=ran.js><\/script>"); },
+    "script of an attacker": () => { const s = document.createElement("script"); s.src = "http://b.test:1/x"; s.onerror = () => say("error"); document.head.append(s); },
+    "image made": () => { const i = new Image(); i.onload = () => say("load"); i.onerror = () => say("error"); i.src = "wide.png"; },
+    import: () => { import("./ran.js").then(() => say("imported"), e => say(String(e))); },
+    "style set": () => { const p = document.createElement("p"); p.setAttribute("style", "color: red"); p.style.top = "1px"; say(p.getAttribute("style")); p.style.cssText = "color: blue"; say(p.getAttribute("style")); },
+    "style copied": () => { const p = document.createElement("p"); p.innerHTML = "<b style='color: red'></b>"; say(p.innerHTML, p.firstChild.style.color); },
+    "style made": () => { const s = document.createElement("style"); s.textContent = "body { color: red }"; document.head.append(s); say(getComputedStyle(document.body).color, String(s.sheet)); },
+    "sheet made": () => { const s = new CSSStyleSheet(); s.replaceSync("body { color: red }"); document.adoptedStyleSheets = [s]; say(getComputedStyle(document.body).color); },
+    "base made": () => { const b = document.createElement("base"); b.href = "http://b.test/"; document.head.append(b); say(b.href, document.baseURI); },
+    font: () => { new FontFace("x", "url(ahem.ttf)").load().then(() => say("load"), e => say(String(e))); },
+    WebAssembly: () => { WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(String, String).then(say); try { say(String(new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])))); } catch (e) { say(String(e)); } },
+  };
+  function one(policy, title, content) {
+    const lines = [], place = all.push([title, lines]) - 1;
+    const frame = document.createElement("iframe");
+    frame.srcdoc = `<script>
+      var say = (...given) => parent.said(${place}, given.join(" ")), ran = () => say("ran");
+      document.addEventListener("securitypolicyviolation", e => say([e.effectiveDirective, e.blockedURI, JSON.stringify(e.sample), e.target.nodeName].join(" ")));
+      for (const type of ["load", "error"]) document.addEventListener(type, e => { say(type, e.target.nodeName); }, true);
+    <\/script><meta http-equiv=content-security-policy content="${policy}"><body>${content}`;
+    document.body.append(frame);
+  }
+  window.said = (place, line) => all[place][1].push(line.replaceAll(location.host, "HOST"));
+  onload = async () => {
+    for (const [policy, ...only] of [
+      ["default-src 'none'; script-src 'nonce-a'; base-uri 'none'; form-action 'none'"],
+      ["default-src 'self'; script-src 'nonce-a' 'strict-dynamic'; base-uri 'self'; form-action 'self'", "script", "script with a nonce", "image", "image of data", "preload", "module preload", "Worker", "script made", "script written"],
+      ["script-src 'self' 'nonce-a'; style-src 'nonce-a' http://b.test; img-src data:; connect-src data: blob: ws:; frame-src data:", "script", "script of data", "style with a nonce", "frame of data", "base", "fetch of data", "fetch of a blob", "style made", "base made"],
+    ]) {
+      all.push([`-- ${policy}`, []]);
+      const is = ([title]) => !only.length || only.includes(title);
+      for (const [title, content] of Object.entries(parsed).filter(is)) one(policy, title, content);
+      for (const [title, run] of Object.entries(made).filter(is)) one(policy, title, `<script nonce=a>(${run.toString().replaceAll("</", "<\\/")})()<\/script>`);
+      await new Promise(done => setTimeout(done, 2500));
+      for (const frame of [...document.querySelectorAll("iframe")]) frame.remove();
+    }
+    for (const [title, lines] of all) print(title, lines.sort().join("; "));
+  };
+</script>

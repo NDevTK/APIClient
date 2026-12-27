@@ -66,6 +66,49 @@ pub struct Load<'a> {
     pub is_parsers: bool,
 }
 
+/// As Chrome says it: its name and its words with a space between.
+impl std::fmt::Display for Directive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)?;
+        self.value.iter().try_for_each(|word| write!(f, " {word}"))
+    }
+}
+
+/// Whether the address of a load decides, by this directive.
+enum Judges<'a> {
+    Allows,
+    Blocks,
+    Address(&'a Directive),
+}
+
+/// The words of a directive and the self-origin of its policy, which judge the addresses behind a redirect.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Guard {
+    sources: Vec<Source>,
+    own: Option<Url>,
+}
+
+impl Guard {
+    /// `words`: the directive's value, with spaces between. `own`: the origin, serialized.
+    pub fn new(words: &str, own: &str) -> Guard {
+        let words: Vec<String> = words.split_ascii_whitespace().map(str::to_owned).collect();
+        Guard {
+            sources: sources(&words),
+            own: Url::parse(own, None),
+        }
+    }
+
+    /// How many source expressions it has, each of which a check looks at.
+    pub fn count(&self) -> usize {
+        self.sources.len()
+    }
+
+    /// Whether an address that so many redirects led to matches.
+    pub fn allows(&self, url: &Url, redirects: u32) -> bool {
+        matches(&self.sources, url, self.own.as_ref(), redirects)
+    }
+}
+
 /// What the directive `trusted-types` allows: Trusted Types §4.2 "Integration with Content Security Policy".
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TypeNames<'a> {
@@ -123,26 +166,38 @@ impl Policy {
         list.iter().find_map(|name| self.directive(name))
     }
 
-    /// Whether it forbids anything that a page's scripts, markup, frames, forms and requests do.
-    pub fn restricts(&self) -> bool {
-        let forbids = |of: &Directive| {
-            !matches!(
+    /// Whether it says something that no part of the renderer applies: `sandbox`, and Trusted Types.
+    pub fn is_ahead(&self) -> bool {
+        let is_one = |of: &Directive| {
+            matches!(
                 &of.name[..],
-                "frame-ancestors"
-                    | "upgrade-insecure-requests"
-                    | "block-all-mixed-content"
-                    | "report-uri"
-                    | "report-to"
+                "sandbox" | "require-trusted-types-for" | "trusted-types"
             )
         };
-        self.directives.iter().any(forbids)
+        self.directives.iter().any(is_one)
     }
 
     /// §6.7.2.1 "Does request violate policy?", or the response to it where `load` has its address. `own`: the address of the policy's
     /// self-origin, or none for an opaque one.
     pub fn blocks_load(&self, load: &Load<'_>, own: Option<&Url>) -> bool {
+        match self.judges(load) {
+            Judges::Allows => false,
+            Judges::Blocks => true,
+            Judges::Address(of) => !matches(&of.sources, load.url, own, load.redirects),
+        }
+    }
+
+    /// What of it still judges the addresses that redirects lead the load to.
+    pub fn guard(&self, load: &Load<'_>) -> Option<&Directive> {
+        match self.judges(load) {
+            Judges::Address(of) => Some(of),
+            Judges::Allows | Judges::Blocks => None,
+        }
+    }
+
+    fn judges(&self, load: &Load<'_>) -> Judges<'_> {
         let Some(directive) = self.governs(load.directive) else {
-            return false;
+            return Judges::Allows;
         };
         let list = &directive.sources[..];
         // §6.7.1.1 "Script directives pre-request check". A worker has it where it is `script-src` that stands for `worker-src`.
@@ -151,18 +206,17 @@ impl Policy {
             "worker-src" => directive.name == "script-src",
             _ => false,
         };
-        if (is_script || load.directive == "style-src-elem") && has_nonce(list, load.nonce) {
-            return false;
+        let has_nonce = has_nonce(list, load.nonce);
+        if (is_script || load.directive == "style-src-elem") && has_nonce
+            || is_script && has_integrity(list, load.integrity)
+        {
+            return Judges::Allows;
         }
-        if is_script {
-            if has_integrity(list, load.integrity) {
-                return false;
-            }
-            if has(list, Keyword::StrictDynamic) {
-                return load.is_parsers;
-            }
+        match is_script && has(list, Keyword::StrictDynamic) {
+            true if load.is_parsers => Judges::Blocks,
+            true => Judges::Allows,
+            false => Judges::Address(directive),
         }
-        !matches(list, load.url, own, load.redirects)
     }
 
     /// §6.1.10.3 "script-src Inline Check" and those like it. `nonce`: that of an element that is nonceable, §6.7.3.1. `digest`: the hash of
@@ -198,15 +252,9 @@ impl Policy {
         !list.iter().any(&mut is_it)
     }
 
-    /// The source list that §4.4.1 and §4.5.1 ask.
-    fn compiles(&self) -> Option<&Directive> {
-        let own = self.directive("script-src");
-        own.or_else(|| self.directive("default-src"))
-    }
-
     /// §4.4.1 "EnsureCSPDoesNotBlockStringCompilation". `has_types`: whether the realm requires trusted types for scripts.
     pub fn blocks_eval(&self, has_types: bool) -> bool {
-        self.compiles().is_some_and(|of| {
+        self.governs("script-src").is_some_and(|of| {
             let is_typed = has_types && has(&of.sources, Keyword::TrustedTypesEval);
             !is_typed && !has(&of.sources, Keyword::UnsafeEval)
         })
@@ -214,7 +262,7 @@ impl Policy {
 
     /// §4.5.1 "EnsureCSPDoesNotBlockWasmByteCompilation".
     pub fn blocks_wasm(&self) -> bool {
-        self.compiles().is_some_and(|of| {
+        self.governs("script-src").is_some_and(|of| {
             !has(&of.sources, Keyword::UnsafeEval) && !has(&of.sources, Keyword::WasmUnsafeEval)
         })
     }
@@ -263,6 +311,7 @@ impl Policy {
 /// §6.8.3 "Get fetch directive fallback list".
 fn fallbacks(effective: &str) -> &'static [&'static str] {
     match effective {
+        "script-src" => &["script-src", "default-src"],
         "script-src-elem" => &["script-src-elem", "script-src", "default-src"],
         "script-src-attr" => &["script-src-attr", "script-src", "default-src"],
         "style-src-elem" => &["style-src-elem", "style-src", "default-src"],
@@ -275,7 +324,8 @@ fn fallbacks(effective: &str) -> &'static [&'static str] {
         "media-src" => &["media-src", "default-src"],
         "font-src" => &["font-src", "default-src"],
         "img-src" => &["img-src", "default-src"],
-        _ => unreachable!("{effective} is no fetch directive"),
+        "default-src" => &["default-src"],
+        _ => &[],
     }
 }
 

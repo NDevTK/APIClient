@@ -15,6 +15,7 @@ use crate::node::name_of;
 use crate::player;
 use crate::refresh;
 use crate::script::{self, Prepared};
+use crate::security_policy;
 use crate::sheets;
 use crate::stylesheet;
 use crate::svg_files;
@@ -494,6 +495,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                         if refresh::is_meta(s.mem, next) {
                             refresh::meta(s.interpreter, s.mem, next);
                         }
+                        security_policy::enters(s.interpreter, s.mem, next);
                         if sheets::is_owner(s.mem, next) {
                             stylesheet::forget(s.interpreter.store, s.mem, next);
                         }

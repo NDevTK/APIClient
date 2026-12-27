@@ -15,6 +15,7 @@ use crate::member::{Built, NEW, does, steps, web};
 use crate::module;
 use crate::platform;
 use crate::request::{self, Client, How, Request, Use};
+use crate::security_policy;
 use crate::target::{self, OUTSIDE};
 use crate::tasks;
 use crate::window;
@@ -261,6 +262,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     let is_told = request::is_told(mem, r);
     frames::within(interpreter, mem, mem.get(me).realm, |interpreter, mem| {
         window::set_address(interpreter, mem, address);
+        security_policy::of_reply(interpreter, mem, body::of(answer));
         let frame = frames::current(interpreter, mem);
         if is_told {
             mem.edit(frame).shown = number;
