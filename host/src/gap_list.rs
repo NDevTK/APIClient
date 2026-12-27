@@ -7,11 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use apiclient_view::surface::{Change, Construct, Feed, GapRow, Row, RowKey};
 
-use crate::panel_state::{
-    Count, Detail, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Tab,
-};
+use crate::panel_state::{Count, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Tab};
 use crate::record_detail::{DetailLine, Lines};
-use crate::record_list::Paged;
 use crate::record_row::counted;
 use crate::text_filter::Words;
 
@@ -31,10 +28,8 @@ pub struct GapList {
     /// The constructs in the order the zone first learned them.
     order: BTreeMap<u64, Construct>,
     words: Words,
-    first: usize,
-    /// The construct whose detail is shown, and its first line in view.
+    /// The construct whose detail is shown.
     detail: Option<Construct>,
-    detail_first: usize,
 }
 
 impl GapList {
@@ -78,14 +73,12 @@ impl GapList {
             }
         }
         self.seen = feed.revision();
-        self.first = self.first.min(self.count().1.saturating_sub(1));
         any
     }
 
     pub fn filter(&mut self, words: &Words) {
         if self.words != *words {
             self.words = words.clone();
-            self.first = 0;
         }
     }
 
@@ -109,8 +102,8 @@ impl GapList {
         self.constructs[c].rows.values().any(|r| r.on_visit)
     }
 
-    fn detail_lines(&self, c: &Construct, columns: usize) -> Vec<DetailLine> {
-        let mut l = Lines::new(columns);
+    fn detail_lines(&self, c: &Construct) -> Vec<DetailLine> {
+        let mut l = Lines::default();
         l.heading("Not built");
         l.field("what", &c.message);
         l.field(
@@ -149,27 +142,19 @@ impl GapList {
             lead: String::new(),
             main: c.message.clone(),
             sub: format!("{pages} of {at}{on}"),
+            mark: None,
             tone: RowTone::Plain,
         }
     }
 
-    /// The panel's state with `slots` row slots.
-    pub fn view(&self, room: Room) -> PanelState {
-        let rows: Vec<RowView> = self
-            .passing()
-            .skip(self.first)
-            .take(room.slots)
-            .map(|c| self.row(c))
-            .collect();
-        let n = room.lines();
+    /// The panel's state.
+    pub fn view(&self) -> PanelState {
+        let rows: Vec<RowView> = self.passing().map(|c| self.row(c)).collect();
         let detail = self.detail.as_ref().map(|c| {
-            let lines = self.detail_lines(c, room.columns);
-            let first = self.detail_first.min(lines.len().saturating_sub(1));
+            let lines = self.detail_lines(c);
             Detail {
                 title: c.message.clone(),
-                total: lines.len(),
-                lines: lines.into_iter().skip(first).take(n).collect(),
-                first,
+                lines,
                 gone: !self.constructs.contains_key(c),
                 grant: None,
                 copies: Vec::new(),
@@ -180,18 +165,8 @@ impl GapList {
             }
         });
         PanelState {
-            first: self.first,
-            total: self.count().1,
             detail,
             ..PanelState::of(Tab::Gaps, rows)
-        }
-    }
-
-    /// The view moved to start where `to` says.
-    pub fn show_from(&mut self, to: Paged) {
-        match to {
-            Paged::List(first) => self.first = first.min(self.count().1.saturating_sub(1)),
-            Paged::Detail(first) => self.detail_first = first,
         }
     }
 
@@ -204,7 +179,6 @@ impl GapList {
                     return Err(format!("slot {k} showed no gap"));
                 };
                 self.detail = Some(c.clone());
-                self.detail_first = 0;
             }
             PanelIntent::List if !list_shown => self.detail = None,
             PanelIntent::Row(_) | PanelIntent::List => {
@@ -220,13 +194,9 @@ impl GapList {
             PanelIntent::Sort | PanelIntent::Attacker => {
                 return Err("the Gaps list has one order".to_owned());
             }
-            PanelIntent::Tab(_)
-            | PanelIntent::Filter
-            | PanelIntent::FilterClear
-            | PanelIntent::PageUp
-            | PanelIntent::PageDown => {
+            PanelIntent::Tab(_) | PanelIntent::Filter | PanelIntent::FilterClear => {
                 unreachable!(
-                    "the panel's close, tabs, filter and pagers are the session's PanelView's to answer"
+                    "the panel's tabs and its filter are the session's PanelView's to answer"
                 )
             }
         }
@@ -237,7 +207,6 @@ impl GapList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel_state::room;
 
     fn gap(partition: &str, message: &str, reached: u64) -> Row {
         Row::Gap(GapRow {
@@ -261,7 +230,7 @@ mod tests {
         feed.upsert(gap("https://a.test", "unbuilt v", 1));
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
-        let shown = l.view(room(5));
+        let shown = l.view();
         let rows: Vec<(&str, &str)> = shown
             .rows
             .iter()
@@ -279,13 +248,13 @@ mod tests {
         feed.remove(&gap("https://a.test", "unbuilt v", 1).key());
         l.fold(&feed);
         l.filter(&Words::of("BUILT A"));
-        assert_eq!((l.count(), l.view(room(5)).total), ((2, 1), 1));
+        assert_eq!((l.count(), l.view().rows.len()), ((2, 1), 1));
         l.filter(&Words::default());
         feed.upsert(gap("https://a.test", "unbuilt a", 5));
         feed.remove(&gap("https://b.test", "unbuilt z", 1).key());
         feed.remove(&gap("https://a.test", "unbuilt z", 3).key());
         l.fold(&feed);
-        let rows: Vec<String> = l.view(room(5)).rows.into_iter().map(|r| r.sub).collect();
+        let rows: Vec<String> = l.view().rows.into_iter().map(|r| r.sub).collect();
         assert_eq!(rows, ["5 pages of https://a.test"]);
     }
 
@@ -297,14 +266,14 @@ mod tests {
         feed.upsert(gap("https://a.test", "unbuilt a", 2));
         feed.upsert(gap("https://b.test", "unbuilt a", 1));
         l.fold(&feed);
-        let shown = l.view(room(3));
+        let shown = l.view();
         assert!(l.act(PanelIntent::Sort, &shown).is_err());
         assert!(
             l.act(PanelIntent::Row(1), &shown).is_err(),
             "slot 1 showed nothing"
         );
         l.act(PanelIntent::Row(0), &shown).unwrap();
-        let d = l.view(room(40)).detail.expect("the detail is shown");
+        let d = l.view().detail.expect("the detail is shown");
         assert_eq!(d.title, "unbuilt a");
         let origins: Vec<&str> = d
             .lines
@@ -313,9 +282,9 @@ mod tests {
             .map(|x| x.value.as_str())
             .collect();
         assert_eq!(origins, ["https://a.test", "https://b.test"]);
-        let shown = l.view(room(3));
+        let shown = l.view();
         assert!(l.act(PanelIntent::Grant, &shown).is_err());
         l.act(PanelIntent::List, &shown).unwrap();
-        assert_eq!(l.view(room(3)).detail, None);
+        assert_eq!(l.view().detail, None);
     }
 }

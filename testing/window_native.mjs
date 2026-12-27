@@ -62,7 +62,7 @@ function pixel(name, x, y) {
 }
 // The window opens this wide.
 const WIDTH = 1400;
-const PANEL = panel(WIDTH), API = PANEL.click(17, 0), SEND = PANEL.click(3, 2);
+const PANEL = panel(WIDTH), API = PANEL.tabs.api, SEND = PANEL.first;
 const FIND = [
   'wait 6000', ...picture('findings'), ...API, 'wait 500', ...picture('requests'),
 ];

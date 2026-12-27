@@ -84,6 +84,8 @@ impl PointerInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Area {
     Page,
+    /// The solver panel, which is a document as the page is.
+    Panel,
     /// What the browser draws itself.
     Browser,
 }

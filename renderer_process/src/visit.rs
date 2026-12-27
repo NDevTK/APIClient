@@ -118,6 +118,14 @@ pub fn done(input: &Given) -> Input {
     }
 }
 
+/// What a page of the browser's own holds.
+pub fn filled(of: &told::Content) -> Input {
+    Input::Content {
+        markup: of.markup.to_string(),
+        seen: of.seen.to_string(),
+    }
+}
+
 fn held(of: &told::Keys) -> Keys {
     let told::Keys {
         alt,

@@ -14,7 +14,7 @@ use apiclient_view::surface::{
 };
 use apiclient_view::unknown::spelled;
 
-use crate::panel_state::{RowRef, RowTone, RowView, Section};
+use crate::panel_state::{Mark, RowRef, RowTone, RowView, Section};
 use crate::poc_steps;
 use crate::record_detail;
 use crate::request_text::RequestText;
@@ -71,16 +71,29 @@ pub fn attacker_part(a: &ApiRow) -> Option<String> {
     Some(format!("an attacker can choose: {}", parts.join(", ")))
 }
 
-/// When the page sends `a`, what an attacker chooses of it, and whether it spends the person's session, each in a few
-/// words.
-fn when_sent(a: &ApiRow) -> Vec<String> {
-    let how = match a.provenance {
-        Provenance::Observed => "sent on this visit",
-        Provenance::Derived => "sent by the page's code",
-        Provenance::Forced => "behind a check this visit did not pass",
-    };
-    // What an attacker has the page do says more than whether this visit did it.
-    let mut said = vec![attacker_part(a).unwrap_or_else(|| how.to_owned())];
+/// Whether the page sends `a`.
+fn mark(a: &ApiRow) -> Mark {
+    match a.provenance {
+        Provenance::Observed => Mark::Sent(Vec::new()),
+        Provenance::Derived => Mark::Unsent,
+        Provenance::Forced => Mark::Checked,
+    }
+}
+
+/// What a mark says, for the text filter.
+pub fn marked(mark: &Mark) -> String {
+    match mark {
+        Mark::Sent(answers) if answers.is_empty() => "sent".to_owned(),
+        Mark::Sent(answers) => format!("sent, {}", answers.join(", ")),
+        Mark::Unsent => "not sent yet".to_owned(),
+        Mark::Checked => "behind a check".to_owned(),
+        Mark::Held => "held back".to_owned(),
+    }
+}
+
+/// What an attacker chooses of `a`, what it sends and whether it spends the person's session, each in a few words.
+fn says(a: &ApiRow) -> Vec<String> {
+    let mut said: Vec<String> = attacker_part(a).into_iter().collect();
     said.extend(a.body.as_ref().and_then(fields_sent));
     if a.credentials
         .iter()
@@ -120,32 +133,33 @@ fn body_words(b: &Body) -> Vec<&str> {
     words
 }
 
-/// That the person's page sent what `sent` holds, how often, what came back and what its bodies and cookies were.
-fn page_sent(sent: &[&ObservedRow]) -> Vec<String> {
-    let mut said = vec!["sent by this page".to_owned()];
+/// How often the person's page sent what `sent` holds, what its bodies and cookies were, and what came back.
+fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
+    let mut said = Vec::new();
     let times: u64 = sent.iter().map(|o| o.exchanges).sum();
     if times > 1 {
         said.push(format!("{times} times"));
     }
     // What came back, each kind once.
     let answer = |r: &ObservedRequest| match &r.outcome {
-        Outcome::Answered { status, .. } => format!("answered {status}"),
+        Outcome::Answered { status, .. } => status.to_string(),
         Outcome::NetworkError(_) => "not answered".to_owned(),
         Outcome::Declined(_) => "held back".to_owned(),
     };
     let requests = || sent.iter().flat_map(|o| &o.requests);
-    said.extend(requests().map(answer).collect::<BTreeSet<String>>());
+    let answers = requests().map(answer).collect::<BTreeSet<String>>();
     let fields = requests().filter_map(|r| fields_sent(r.body.as_ref()?));
     said.extend(fields.collect::<BTreeSet<String>>());
     if requests().any(|r| !r.cookies.is_empty()) {
         said.push("with cookies".to_owned());
     }
-    said
+    (said, Mark::Sent(answers.into_iter().collect()))
 }
 
 /// What the person's page sent to an address no record's endpoint takes.
 pub fn observed(o: &ObservedRow) -> Record {
-    let said = page_sent(&[o]);
+    let (said, mark) = page_sent(&[o]);
+    let marked = marked(&mark);
     let address = record_detail::observed_address(o);
     let main = match &o.key.operation {
         Some(o) => format!("{address} {}", operation(o)),
@@ -153,6 +167,7 @@ pub fn observed(o: &ObservedRow) -> Record {
     };
     let mut words: Vec<&str> = vec![&main, &o.key.origin, &o.key.method];
     words.extend(said.iter().map(String::as_str));
+    words.push(&marked);
     for r in &o.requests {
         words.extend([r.address.as_str(), &r.destination]);
         for p in &r.params {
@@ -169,6 +184,7 @@ pub fn observed(o: &ObservedRow) -> Record {
             key: RowRef::Row(RowKey::Observed(o.key.clone())),
             lead: o.key.method.clone(),
             main,
+            mark: Some(mark),
             sub: String::new(),
             tone: RowTone::Plain,
         },
@@ -185,7 +201,8 @@ pub fn observed(o: &ObservedRow) -> Record {
 pub fn api(a: &ApiRow) -> Record {
     let r = RequestText::new(a);
     let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
-    let said = when_sent(a);
+    let (said, mark) = (says(a), mark(a));
+    let marked = marked(&mark);
     let spelled = spelled(&a.address);
     let mut engine: Vec<&str> = vec![&spelled, &a.partition, &a.door, &r.address];
     engine.extend(a.params.iter().map(|p| p.name.as_str()));
@@ -206,6 +223,7 @@ pub fn api(a: &ApiRow) -> Record {
         key: RowRef::Row(RowKey::Record(a.partition.clone(), a.identity)),
         lead: r.method.clone(),
         main: if own.is_empty() { "/" } else { own }.to_owned(),
+        mark: Some(mark),
         sub: String::new(),
         tone: if a.class == RecordClass::SecurityApi {
             RowTone::Attacker
@@ -213,7 +231,7 @@ pub fn api(a: &ApiRow) -> Record {
             RowTone::Plain
         },
     };
-    engine.extend([view.lead.as_str(), &view.main]);
+    engine.extend([view.lead.as_str(), &view.main, &marked]);
     engine.extend(said.iter().map(String::as_str));
     let text = lower(&engine);
     Record {
@@ -247,6 +265,7 @@ pub fn finding(f: &FindingRow) -> Record {
         key: RowRef::Row(RowKey::Record(f.partition.clone(), f.identity)),
         lead: String::new(),
         main: record_detail::finding_sentence(f),
+        mark: None,
         sub: String::new(),
         tone: RowTone::Proven,
     };
@@ -340,10 +359,11 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
     let rows: Vec<Record> = records.iter().map(|(_, a)| api(a)).collect();
     let best = rows.first().expect("a group holds a record");
 
-    let mut said = if sent.is_empty() {
-        best.said.clone()
+    let (mut said, mark) = if sent.is_empty() {
+        (best.said.clone(), best.view.mark.clone())
     } else {
-        page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>())
+        let (said, mark) = page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>());
+        (said, Some(mark))
     };
     for line in records.iter().filter_map(|(_, a)| attacker_part(a)) {
         if !said.contains(&line) {
@@ -386,6 +406,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
             key: RowRef::Row(RowKey::Group(g.key.clone())),
             lead: best.view.lead.clone(),
             main,
+            mark,
             sub: String::new(),
             tone: best.view.tone,
         },

@@ -256,6 +256,9 @@ pub struct Web {
     pub player: Machine,
     /// `image::updates`.
     pub image_updates: Machine,
+    /// Those of `own_page`.
+    pub fill: Machine,
+    pub nears: Machine,
     /// `image::decode`.
     pub decode: Machine,
     /// `selection::tell`.
@@ -1036,6 +1039,8 @@ pub fn tables() -> Tables {
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
     let player = machine(&mut tables, "player", 2, crate::player::run);
+    let fill = machine(&mut tables, "fill", 1, crate::own_page::fill);
+    let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let decode = machine(&mut tables, "decode", 3, crate::image::decode);
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
@@ -1179,6 +1184,8 @@ pub fn tables() -> Tables {
         clone_node,
         player,
         image_updates,
+        fill,
+        nears,
         decode,
         normalize,
         hashes,
