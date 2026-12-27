@@ -11,7 +11,7 @@ use crate::fact::{Fact, Held, Learned, Said, Step, Wanted, said};
 use crate::network::{Given, Left, Marks, Network, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
-use crate::plan::Plan;
+use crate::plan::{Asked, Plan};
 use crate::queue::{BESIDE, Queue, Rank, To};
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
@@ -684,7 +684,7 @@ impl<'s> Explorer<'s> {
             aim,
             ..
         } = &mut *seek;
-        let search = search.get_or_insert_with(|| self::search(plan, held, arm, aim));
+        let search = search.get_or_insert_with(|| self::search(plan, held, arm, aim, work));
         match search.step(work) {
             // The arm does not wait for its text: it goes on without an example, and once more if one is found.
             Answer::More => {
@@ -840,7 +840,8 @@ impl<'s> Explorer<'s> {
         way.reads(Source {
             held,
             facts: self.texts(source),
-            asked: 0,
+            asked: Asked::default(),
+            digest: 0,
             read,
             ..known.clone()
         });
@@ -1382,7 +1383,8 @@ impl<'s> Explorer<'s> {
             visit,
             class,
             facts: self.texts(source),
-            asked: 0,
+            asked: Asked::default(),
+            digest: 0,
             read,
             within: None,
         });
@@ -1691,11 +1693,14 @@ fn within(way: &Way, value: &Held, literal: Option<&Text>) -> Option<Put> {
     }))
 }
 
-fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim) -> Search {
-    let search = Search::new(
-        Alphabet::any(),
-        plan.questions(held, &arm.sources, &aim.tried),
-    );
+/// How many units of a text are copied for one unit of work.
+const COPIED: usize = 64;
+
+fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim, work: &mut Work) -> Search {
+    let questions = plan.questions(held, &arm.sources, &aim.tried);
+    // Each has the text once.
+    work.charge((questions.len() * (1 + held.len() / COPIED)) as u64);
+    let search = Search::new(Alphabet::any(), questions);
     match &aim.attack {
         Some(attack) => search.with_payload(attack.payload.clone()),
         None => search,

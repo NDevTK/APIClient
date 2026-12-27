@@ -3,6 +3,7 @@
 use crate::number::{Interval, Number};
 use renderer_base::{Text, json};
 use renderer_regexp::Program;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Where a text stands in the string, for [`Test::Holds`].
@@ -40,6 +41,21 @@ pub enum Test {
     Json,
     /// The pattern matches it, searched from its beginning: §22.2.6.16 RegExp.prototype.test.
     Pattern(Arc<Program>),
+}
+
+impl Hash for Test {
+    /// Two patterns that differ are told apart by who holds them: their programs are long.
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Test::Equal(text) => text.hash(state),
+            Test::Holds { text, place } => (text, place).hash(state),
+            Test::Length { least, most } => (least, most).hash(state),
+            Test::Unit { index, ranges } => (index, ranges).hash(state),
+            Test::Number { interval, nan } => (interval, nan).hash(state),
+            Test::Json | Test::Pattern(_) => {}
+        }
+    }
 }
 
 /// A test's state is two numbers. `OVER.0` in the first: the answer stands whatever follows, 1 in the second for yes.

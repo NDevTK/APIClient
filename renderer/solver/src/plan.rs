@@ -2,6 +2,7 @@
 
 use crate::fact::{Fact, Step};
 use crate::sources::{Source, Sources};
+use crate::trail::Trail;
 use renderer_base::{Text, decode};
 use renderer_js::origin::{ALL, Bound, Cutting, Places};
 use renderer_js::store::Name;
@@ -39,6 +40,45 @@ enum Kind {
     Whole,
     /// The same with the facts alone that hold for every text. What the others say of another one, only the page itself shows.
     ForEvery,
+}
+
+/// What a plan has to know of all that a path was asked of a source, put together as each question comes: a plan is made at every one,
+/// and going through all before it would take the path the square of their count.
+#[derive(Clone)]
+pub(crate) struct Asked {
+    /// Whether each fact that says something the domain asks holds for every text.
+    every: bool,
+    /// The units that each fact is about whose answer was given to the path, the last fact first.
+    given: Trail<Part>,
+}
+
+impl Default for Asked {
+    fn default() -> Asked {
+        Asked {
+            every: true,
+            given: Trail::default(),
+        }
+    }
+}
+
+impl Asked {
+    /// With one more fact about the source `name`. What the sources of a path hold stays what it is.
+    pub fn with(&self, fact: &Fact, name: Name, of: &Sources) -> Asked {
+        let mut asked = self.clone();
+        if !fact.given && !self.every {
+            return asked;
+        }
+        let source = source(of, name);
+        // One that says nothing the domain asks leaves more texts, never fewer.
+        let sought = Sought::of(fact, name, source.whole(), &source.held, of);
+        if let Some(sought) = sought {
+            asked.every &= sought.holds == Holds::ForEvery;
+            if fact.given {
+                asked.given = asked.given.with(sought.run);
+            }
+        }
+        asked
+    }
 }
 
 /// What is sought so that a source's text has every answer of a path.
@@ -109,25 +149,17 @@ impl Plan {
 
     fn of(last: &Fact, name: Name, of: &Sources) -> Vec<Plan> {
         let source = source(of, name);
-        let whole = Part {
-            from: 0,
-            to: source.held.len() as u32,
-        };
+        let whole = source.whole();
         let Some(sought) = Sought::of(last, name, whole, &source.held, of) else {
             return Vec::new();
         };
         let mut parts = vec![sought.run];
         let last = sought.holds;
-        let mut all = true;
-        for fact in source.facts.iter() {
-            // One that says nothing the domain asks leaves more texts, never fewer.
-            let Some(sought) = Sought::of(fact, name, whole, &source.held, of) else {
-                continue;
-            };
-            all &= sought.holds == Holds::ForEvery;
-            let is_new = |part: &Part| part.is_apart(sought.run) && *part != sought.run;
-            if fact.given && parts.iter().all(is_new) {
-                parts.push(sought.run);
+        let all = source.asked.every;
+        for run in source.asked.given.iter() {
+            let is_new = |part: &Part| part.is_apart(*run) && part != run;
+            if parts.iter().all(is_new) {
+                parts.push(*run);
             }
         }
         parts.sort_by_key(|part| part.from);
@@ -229,6 +261,15 @@ impl Plan {
 
     pub fn is_at_end(&self) -> bool {
         self.left.is_empty()
+    }
+}
+
+impl Source {
+    fn whole(&self) -> Part {
+        Part {
+            from: 0,
+            to: self.held.len() as u32,
+        }
     }
 }
 
