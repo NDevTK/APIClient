@@ -3,6 +3,7 @@
 //! says what it came from; a question whose answer the path has not fixed is asked of the driver, which runs a world for
 //! each answer.
 
+use crate::codes::{self, Code};
 use crate::machine::Machine;
 use crate::matching;
 use crate::measure::{self, Measure};
@@ -41,6 +42,8 @@ record! {
         asked: Ref<Asked>,
         /// What it measures, for a number that is a place in a text.
         pub measure: Ref<Measure>,
+        /// What it has to do with the code of a unit, for such a code, what is made of it, and the text of the unit.
+        pub code: Ref<Code>,
         /// Where it stands, for a value inside of a JSON text.
         pub spot: Ref<Spot>,
     }
@@ -235,13 +238,20 @@ fn text_from(store: &Store, mem: &mut Mem, unknown: Ref<Unknown>, is: Value) -> 
     }
 }
 
+/// Says of the unknown that it is this text on the path.
+pub(crate) fn settles_text(store: &Store, mem: &mut Mem, unknown: Ref<Unknown>, is: Value) {
+    let text = text_from(store, mem, unknown, is);
+    mem.edit(unknown).settled = text;
+    measure::settles(mem, unknown, text::len(store, mem, is));
+}
+
 /// The value itself where it is known or the path has settled it.
 pub fn known(mem: &Mem, v: Value) -> Option<Value> {
     let Some(r) = as_unknown(v) else {
         return Some(v);
     };
     match mem.get(r).settled {
-        Value::HOLE => measure::settled(mem, r),
+        Value::HOLE => measure::settled(mem, r).or_else(|| codes::settled(mem, r)),
         settled => Some(settled),
     }
 }
@@ -488,7 +498,7 @@ pub fn holds(mem: &Mem, v: Value) -> Holds {
 /// The question to ask for `question`, and whether its answer is the other one: where it is about a true or false that is
 /// itself an answer, the question behind that.
 pub fn behind(store: &Store, mem: &Mem, question: Question) -> (Question, bool) {
-    if let Some(behind) = measure::behind(mem, question) {
+    if let Some(behind) = of_part(store, mem, question) {
         return behind;
     }
     let (v, negated) = match question {
@@ -503,7 +513,8 @@ pub fn behind(store: &Store, mem: &Mem, question: Question) -> (Question, bool) 
                 return (question, unequal);
             }
             if let Some(question) = of_number(store, mem, a, b) {
-                return (question, unequal);
+                let (question, turned) = of_part(store, mem, question).unwrap_or((question, false));
+                return (question, unequal != turned);
             }
             match (known(mem, a), known(mem, b)) {
                 (None, Some(k)) if k == Value::TRUE || k == Value::FALSE => {
@@ -535,8 +546,13 @@ pub fn behind(store: &Store, mem: &Mem, question: Question) -> (Question, bool) 
         how => Question::Compare(COMPARES[how as usize - 1], asked.a, asked.b),
     };
     // The path may know more of a place by now than when it was asked.
-    let (behind, turned) = measure::behind(mem, behind).unwrap_or((behind, false));
+    let (behind, turned) = of_part(store, mem, behind).unwrap_or((behind, false));
     (behind, (negated != (asked.negated != 0)) != turned)
+}
+
+/// The question about a text that is behind one about its length, a place in it or the code of a unit.
+fn of_part(store: &Store, mem: &Mem, question: Question) -> Option<(Question, bool)> {
+    measure::behind(mem, question).or_else(|| codes::behind(store, mem, question))
 }
 
 /// What it asks to compare `word`, which `typeof` said of a value in JSON, with a known one.
@@ -652,10 +668,9 @@ pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
     let (question, negated) = behind(store, mem, question);
     let answer = match question.map(|v| known(mem, v)) {
         Some(known) => known.of_known(store, mem).unwrap_or(false),
-        None => match differs(store, mem, question) {
-            Some(answer) => answer,
-            None => settled(mem, question)?,
-        },
+        None => codes::fixed(store, mem, question)
+            .or_else(|| differs(store, mem, question))
+            .or_else(|| settled(mem, question))?,
     };
     Some(answer != negated)
 }
@@ -965,6 +980,9 @@ fn stands_in(store: &Store, mem: &mut Mem, v: Value, r: Ref<Unknown>) {
 }
 
 pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool) {
+    if codes::learned(store, mem, question, yes) {
+        return;
+    }
     if let Question::Truth(v) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
         mem.edit(r).truth = if yes { 2 } else { 1 };
@@ -1000,11 +1018,10 @@ pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool
     let (unknown, compare, other, negated) = normal(mem, question);
     let yes = yes != negated;
     if let (Compare::StrictEqual, true, Some(value)) = (compare, yes, known(mem, other)) {
-        let value = match text::is_text(value) {
-            true => text_from(store, mem, unknown, value),
-            false => value,
-        };
-        mem.edit(unknown).settled = value;
+        match text::is_text(value) {
+            true => settles_text(store, mem, unknown, value),
+            false => mem.edit(unknown).settled = value,
+        }
         return;
     }
     if let Some(k) = bound(mem, compare, other) {

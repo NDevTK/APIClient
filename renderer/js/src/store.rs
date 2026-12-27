@@ -2,6 +2,7 @@
 //! objects, which are contents too.
 
 use crate::builtins::Tables;
+use crate::codes::Classes;
 use crate::pattern::Patterns;
 use crate::wasm::Modules;
 use renderer_base::{Numbered, Shelf};
@@ -89,6 +90,7 @@ pub struct Store {
     pub content: content::Store,
     shapes: Shelf<Shape>,
     pub(crate) patterns: Patterns,
+    pub(crate) classes: Classes,
     pub wasm: Modules,
     indexes: Mutex<Indexes>,
     /// The names of the built-in functions, by the function's number.
@@ -115,6 +117,7 @@ impl Store {
             content: content::Store::new(),
             shapes: Shelf::default(),
             patterns: Patterns::default(),
+            classes: Classes::default(),
             wasm: Modules::default(),
             indexes: Mutex::default(),
             natives: OnceLock::new(),
