@@ -18,7 +18,8 @@ struct Job {
     does: Box<dyn Fn(usize) + Send + Sync>,
     count: usize,
     next: AtomicUsize,
-    /// Told of each piece that is done.
+    /// The pieces that are not done, of which the last is told.
+    left: AtomicUsize,
     done: Sender<()>,
 }
 
@@ -31,8 +32,10 @@ impl Job {
                 return;
             }
             (self.does)(piece);
-            // Whoever waits for it stays until all are done.
-            let _ = self.done.send(());
+            // Whoever waits is woken once.
+            if self.left.fetch_sub(1, Ordering::AcqRel) == 1 {
+                let _ = self.done.send(());
+            }
         }
     }
 }
@@ -60,6 +63,7 @@ impl Hands {
             does: Box::new(does),
             count,
             next: AtomicUsize::new(0),
+            left: AtomicUsize::new(count),
             done,
         });
         for hand in self.0.iter().take(count.saturating_sub(1)) {
@@ -67,7 +71,7 @@ impl Hands {
                 .expect("a thread that draws ends last");
         }
         job.work();
-        for _ in 0..count {
+        if count > 0 {
             is_done.recv().expect("the job is held here");
         }
     }

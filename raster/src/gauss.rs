@@ -113,12 +113,11 @@ pub(crate) fn down(boxes: &Boxes, bytes: &mut [u8], width: usize) {
     }
 }
 
-/// The columns of a picture as its rows.
-pub(crate) fn turned<T: Copy + Default>(pixels: &[T], width: usize) -> Vec<T> {
+/// The columns of a picture as its rows, put into another that has as many pixels.
+pub(crate) fn turn<T: Copy>(pixels: &[T], width: usize, to: &mut [T]) {
     /// So many rows and columns at once, which stay near.
     const SIDE: usize = 16;
     let height = pixels.len() / width;
-    let mut to = vec![T::default(); pixels.len()];
     for top in (0..height).step_by(SIDE) {
         for left in (0..width).step_by(SIDE) {
             for y in top..(top + SIDE).min(height) {
@@ -129,6 +128,12 @@ pub(crate) fn turned<T: Copy + Default>(pixels: &[T], width: usize) -> Vec<T> {
             }
         }
     }
+}
+
+/// The same in new memory.
+pub(crate) fn turned<T: Copy + Default>(pixels: &[T], width: usize) -> Vec<T> {
+    let mut to = vec![T::default(); pixels.len()];
+    turn(pixels, width, &mut to);
     to
 }
 
