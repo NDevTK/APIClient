@@ -20,6 +20,7 @@ use crate::outside::{self, Outside};
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
+use crate::scheme;
 use crate::security_policy::Container;
 use crate::storage::Area;
 use crate::tasks::{self, Loop};
@@ -162,7 +163,8 @@ record! {
     /// How large a window is now: what shows the page, the browser's window around it and the screen, as in `visit::Window`. One in a
     /// frame has the last two from the page's own.
     pub struct Extent = 127 {
-        gap: u16,
+        /// The bits of `scheme`.
+        scheme: u16,
         /// Of one in a frame one more than the number of changes that the document around it had when it was looked at: see
         /// `frames::measures`. 0 before.
         pub measured: u32,
@@ -880,22 +882,27 @@ impl Extent {
             view: self.view,
             outer: self.outer,
             screen: self.screen,
+            prefers_dark: self.scheme & scheme::ASKED != 0,
         }
     }
 
     fn set(&mut self, of: Sizes) {
         (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
+        self.scheme &= !scheme::ASKED;
+        self.scheme |= u16::from(of.prefers_dark) * scheme::ASKED;
     }
 
-    /// The window of a frame, whose container was looked at with this count, is so large inside. Whether it was looked at before and had
-    /// another size, which a frame of its own tells it.
-    pub fn measure(&mut self, view: Option<[u32; 2]>, count: u32) -> bool {
+    /// The window of a frame, whose container was looked at with this count, is so large inside, and its document is of an element of this
+    /// scheme. Whether it was looked at before and had another size or scheme, which a frame of its own tells it.
+    pub fn measure(&mut self, view: Option<[u32; 2]>, scheme: u16, count: u32) -> bool {
         let (is_first, was) = (self.measured == 0, self.view);
+        let is_other = self.scheme != scheme;
         (self.view, self.measured) = (view.unwrap_or(was), count);
+        self.scheme = scheme;
         if is_first {
             self.framed = self.view;
         }
-        !is_first && self.view != was
+        !is_first && (self.view != was || is_other)
     }
 }
 
@@ -908,9 +915,15 @@ pub fn sizes(interpreter: &Interpreter<'_>, mem: &Mem) -> Sizes {
         true => sizes,
         false => Sizes {
             view: sizes.view,
+            prefers_dark: sizes.prefers_dark,
             ..mem.get(mem.get(of_realm(mem, top.realm)).extent).sizes()
         },
     }
+}
+
+/// What the document of the realm that runs has from the element that shows it: the bits of `scheme`.
+pub fn scheme(interpreter: &Interpreter<'_>, mem: &Mem) -> u16 {
+    mem.get(mem.get(window(interpreter, mem)).extent).scheme
 }
 
 /// The task of a window that has other sizes from now on, which stand in `A` as numbers. The styles and the boxes are made again where
@@ -919,13 +932,14 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
     let cells = s.mem.get(s.row(A)).cells;
     let side = |i| cells.get(s.mem, i).and_then(Value::as_number);
     let pair = |i| [i, i + 1].map(|i| side(i).expect("a number for each side") as u32);
+    let extent = s.mem.get(window(s.interpreter, s.mem)).extent;
+    let was = s.mem.get(extent).sizes();
     let new = Sizes {
         view: pair(0),
         outer: pair(2),
         screen: pair(4),
+        ..was
     };
-    let extent = s.mem.get(window(s.interpreter, s.mem)).extent;
-    let was = s.mem.get(extent).sizes();
     s.mem.edit(extent).set(new);
     if (was.view, was.screen) != (new.view, new.screen) {
         is_resized(s.interpreter, s.mem);

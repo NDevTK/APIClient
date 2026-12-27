@@ -1415,6 +1415,7 @@ impl Session {
             .panel
             .state(self.store.feed(), &self.zone, &self.speakers);
         let [findings, requests, ..] = panel.counts.map(|(held, _)| held);
+        let is_early = panel.solver.is_early();
         let is_panel_gone = view.panel_page.own.is_gone();
         if view.is_panel_open {
             let own = (&self.pump, &mut self.solving);
@@ -1445,6 +1446,7 @@ impl Session {
             is_panel_gone,
             findings,
             requests,
+            is_early,
         }));
     }
 }

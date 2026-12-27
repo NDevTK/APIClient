@@ -2,6 +2,7 @@
 //! any of them, with the open lists in a row, so that no page nests them deeper than its memory allows.
 
 use crate::an_plus_b::an_plus_b;
+use crate::keywords;
 use crate::parser::{Span, Text};
 use crate::pseudo::{Argument, Element, State, group};
 use crate::selector::{
@@ -1063,16 +1064,8 @@ fn transition_names<U: Unit>(text: Text<'_, U>, store: &Store, inside: Span) -> 
         let ident = text
             .get(at)
             .filter(|t| at < inside.end && t.kind == Kind::Ident)?;
-        // css-values-4 §4.2: a custom ident is none of these.
-        let wide = [
-            "inherit",
-            "initial",
-            "unset",
-            "revert",
-            "revert-layer",
-            "default",
-        ];
-        (!wide.iter().any(|w| source.is(ident, w))).then(|| store.intern(source.name_text(ident)))
+        let name = source.name_text(ident);
+        (!keywords::is_reserved(&name.to_string())).then(|| store.intern(name))
     };
     let mut names = vec![store.name("*")];
     let star = text.get(at).is_some_and(|t| source.is_delim(t, b'*'));

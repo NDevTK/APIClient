@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<style>
+@property --n{syntax:"<number>";inherits:false;initial-value:0}
+@property --i{syntax:"<integer>";inherits:false;initial-value:0}
+@property --l{syntax:"<length>";inherits:true;initial-value:0px}
+@property --lp{syntax:"<length-percentage>";inherits:false;initial-value:0px}
+@property --p{syntax:"<percentage>";inherits:false;initial-value:0%}
+@property --a{syntax:"<angle>";inherits:false;initial-value:0deg}
+@property --t{syntax:"<time>";inherits:false;initial-value:0s}
+@property --r{syntax:"<resolution>";inherits:false;initial-value:1dppx}
+@property --c{syntax:"<color>";inherits:false;initial-value:black}
+@property --ls{syntax:"<length>+";inherits:false;initial-value:0px}
+@property --lc{syntax:"<length>#";inherits:false;initial-value:0px}
+@property --cs{syntax:"<color>+";inherits:false;initial-value:black}
+@property --tf{syntax:"<transform-function>";inherits:false;initial-value:rotate(0deg)}
+@property --tl{syntax:"<transform-list>";inherits:false;initial-value:rotate(0deg)}
+@property --w{syntax:"<custom-ident>";inherits:false;initial-value:none}
+@property --m{syntax:"<number> | <length> | auto";inherits:false;initial-value:auto}
+@property --s{syntax:"<string>";inherits:false;initial-value:"x"}
+@property --u{syntax:"*";inherits:true}
+#o{font-size:20px;color:rgb(0,0,100)} #d{font-size:10px;--k:7px;--under:red}
+</style>
+<div id="o"><div id="d"><b id="k"></b></div></div>
+<script>/*print*/
+// css-properties-values-api-1 §2.4 and css-variables-1 §2: custom properties that move, and what names them meanwhile.
+const values = (names, of = d) => names.map(name => getComputedStyle(of).getPropertyValue(name)).join(" | ");
+const at = (frames, options, share, names, of) => {
+  const all = [].concat(share).map(share => { const a = d.animate(frames, {duration: 1000, fill: "both", ...options}); a.pause(); a.currentTime = share * 1000; const said = values(names, of); a.cancel(); return said; });
+  print(JSON.stringify(frames), JSON.stringify(options), "=>", all.join(" / "));
+};
+const S = [0, .25, .5, .75, 1];
+for (const [name, ...ends] of [["--n", "1", "2"], ["--n", "0.1", "-5"], ["--i", "1", "4"], ["--i", "-3", "2"], ["--l", "10px", "5em"], ["--l", "0px", "100px"], ["--lp", "10px", "50%"], ["--lp", "10%", "50%"], ["--lp", "calc(1px + 10%)", "20px"], ["--p", "10%", "20%"], ["--a", "0deg", "1turn"], ["--a", "10deg", "100grad"], ["--t", "1s", "3000ms"], ["--r", "1dppx", "96dpi"], ["--r", "1dppx", "3dppx"],
+  ["--c", "red", "blue"], ["--c", "currentcolor", "white"], ["--c", "transparent", "red"], ["--c", "rgb(0 0 0 / .4)", "rgb(200 100 50)"], ["--c", "oklab(0.5 0.1 0.1)", "oklab(0.7 0 0.1)"], ["--ls", "1px 2px", "3px 6px"], ["--ls", "1px 2px", "3px"], ["--ls", "1px 2px", "3px 6px 9px"], ["--lc", "1px, 2px", "3px, 6px"], ["--lc", "1px", "2px, 3px"], ["--cs", "red lime", "blue black"],
+  ["--tf", "translateX(0px)", "translateX(100px)"], ["--tf", "translateX(0px)", "rotate(80deg)"], ["--tl", "translateX(0px) scale(1)", "translateX(100px) scale(3)"], ["--tl", "translateX(10px)", "translateX(20px) rotate(90deg)"], ["--tl", "rotate(10deg)", "scale(2)"], ["--w", "a", "b"], ["--m", "1", "3"], ["--m", "1px", "3px"], ["--m", "1", "3px"], ["--m", "auto", "3px"], ["--s", "'a'", "'b'"], ["--u", "1px", "3px"], ["--x", "1px", "3px"], ["--x", "", "3px"], ["--x", "initial", "3px"], ["--x", "3px", "inherit"], ["--n", "initial", "2"], ["--n", "unset", "2"]]) at({[name]: ends}, {}, S, [name]);
+// What is beneath.
+d.style.cssText = "--n:10;--l:1em;--a:20deg;--c:rgb(10,20,30);--ls:1px 1px;--tl:scale(2);--x:beneath;--i:7;--p:5%;--lp:3px";
+for (const [name, value] of [["--n", "4"], ["--i", "4"], ["--l", "4px"], ["--lp", "4%"], ["--p", "4%"], ["--a", "4deg"], ["--c", "rgb(100,100,100)"], ["--ls", "1px 2px"], ["--ls", "1px"], ["--tl", "rotate(40deg)"], ["--tl", "scale(3)"], ["--x", "over"]]) {
+  at({[name]: value}, {}, S, [name]);
+  for (const composite of ["add", "accumulate"]) at({[name]: [value, value]}, {composite}, .5, [name]);
+}
+d.style.cssText = "";
+for (const [name, below, own] of [["transform", "scale(2)", "rotate(40deg)"], ["transform", "skewX(20deg)", "rotate(30deg)"], ["transform", "rotate(30deg)", "skewX(20deg)"], ["--tl", "scale(3)", "translateX(5px)"], ["transform", "rotateX(30deg)", "scale3d(2,3,4)"], ["transform", "perspective(100px)", "scale(2)"]]) { d.style.cssText = `${name}:${below}`; at({[name]: [own, own]}, {composite: "accumulate"}, .5, [name]); }
+d.style.cssText = "";
+// What names one that moves.
+at({"--n": ["0", "1"]}, {}, S, ["--n", "opacity"]);
+d.style.cssText = "opacity:var(--n);width:var(--l);--y:var(--x) y;--l2:calc(var(--l) * 2);height:var(--l2);--v:var(--n)";
+at({"--n": ["0", "1"], "--l": ["0px", "10px"], "--x": ["a", "b"]}, {}, S, ["--n", "opacity", "width", "--y", "--l2", "height", "--v"]);
+at({"--l": ["0px", "10px"], "--n": ["0", "1"], "--u": ["1", "2"]}, {}, .75, ["--l", "--n", "--u"], k);
+d.style.cssText = "";
+// var() inside of a keyframe, by what moves there as well.
+at({width: ["var(--k)", "27px"]}, {}, S, ["width"]);
+at({width: ["var(--none, 3px)", "27px"]}, {}, S, ["width"]);
+at({width: ["var(--none)", "27px"]}, {}, S, ["width"]);
+at({"--k": ["1px", "101px"], width: ["var(--k)", "var(--k)"]}, {}, S, ["--k", "width"]);
+at({"--k": ["1px", "101px"], width: ["var(--k)", "1000px"]}, {}, S, ["--k", "width"]);
+at({"--l": ["0px", "100px"], width: ["var(--l)", "1000px"], height: ["calc(var(--l) + 1px)", "calc(var(--l) + 1px)"]}, {}, S, ["--l", "width", "height"]);
+at({"--c": ["red", "blue"], color: ["var(--c)", "var(--c)"], background: ["var(--c)", "white"]}, {}, S, ["--c", "color", "background-color"]);
+at({"--k": ["initial", "3px"], width: ["var(--k, 50px)", "var(--k, 50px)"]}, {}, S, ["--k", "width"]);
+at({"--k": ["var(--k)", "3px"], width: ["var(--k, 50px)", "var(--k, 50px)"]}, {}, S, ["--k", "width"]);
+at({"--p1": ["var(--p2)", "var(--p2)"], "--p2": ["1px", "2px"], width: ["var(--p1)", "var(--p1)"]}, {}, S, ["--p1", "--p2", "width"]);
+at({"--l": ["var(--k)", "var(--k)"], "--k": ["1px", "2px"]}, {}, S, ["--l", "--k"]);
+at({"--l": ["var(--lp)", "10px"], "--lp": ["2px", "4px"]}, {}, S, ["--l", "--lp"]);
+at({"--l": ["1em", "2em"], fontSize: ["10px", "30px"]}, {}, S, ["--l", "font-size"]);
+at({fontSize: ["var(--l)", "var(--l)"], "--l": ["10px", "30px"], width: ["1em", "1em"]}, {}, S, ["--l", "font-size", "width"]);
+at({border: ["var(--k) solid red", "var(--k) solid blue"], "--k": ["1px", "9px"]}, {}, S, ["border-left-width", "border-left-color"]);
+at({transform: ["translateX(var(--l))", "translateX(var(--l))"], "--l": ["0px", "100px"]}, {}, S, ["transform"]);
+at({fontSize: ["10px", "30px"], width: ["1em", "1em"], height: ["1em", "100px"], lineHeight: ["1em", "2em"]}, {}, S, ["font-size", "width", "height", "line-height"]);
+at({color: ["rgb(240,0,0)", "rgb(0,0,240)"], backgroundColor: ["currentcolor", "white"], outlineColor: "currentcolor"}, {}, S, ["color", "background-color", "outline-color"]);
+d.style.cssText = "--y:var(--n);opacity:var(--n);width:10px";
+at({"--n": ["0", "1"], opacity: ["var(--y)", "0.5"], width: "calc(var(--y) * 100px)"}, {}, S, ["--n", "opacity", "width"]);
+at({"--n": ["0", "1"], opacity: "0.5"}, {}, S, ["--n", "opacity"]);
+at({"--n": ["0", "1"], opacity: ["0.25", "0.25"]}, {composite: "add"}, S, ["--n", "opacity"]);
+d.style.cssText = "";
+at({zIndex: ["-3", "2"]}, {}, S, ["z-index"]); at({zIndex: ["-1", "-2"]}, {}, S, ["z-index"]); at({"--i": ["-1", "-2"]}, {}, S, ["--i"]);
+at({"--x": ["revert", "3px"]}, {}, S, ["--x"]);
+// Rules, and one animation over another.
+const sheet = document.createElement("style"); document.head.append(sheet);
+const rules = (css, names, own = "") => { sheet.textContent = css; d.style.cssText = own; print(css, own, "=>", values(names)); sheet.textContent = ""; d.style.cssText = ""; };
+const P = "1s linear -0.25s paused both";
+rules(`@keyframes a{from{--n:0}to{--n:4}} #d{animation:a ${P};--n:9}`, ["--n"]);
+rules(`@keyframes a{to{--n:4}} #d{animation:a ${P};--n:8}`, ["--n"]);
+rules(`@keyframes a{from,to{--e:rgb(0,255,0);background-color:var(--e)}} #d{animation:a ${P}}`, ["--e", "background-color"]);
+rules(`@keyframes a{from,to{--e:rgb(0,255,0)}} @keyframes b{from,to{background-color:var(--e)}} #d{animation:a ${P},b ${P}}`, ["--e", "background-color"]);
+rules(`@keyframes a{from,to{background-color:var(--e)}} @keyframes b{from,to{--e:rgb(0,255,0)}} #d{animation:a ${P},b ${P}}`, ["--e", "background-color"]);
+rules(`@keyframes a{from,to{--n:4}} @keyframes b{to{--n:8}} #d{animation:a ${P},b ${P}}`, ["--n"]);
+rules(`@keyframes a{from,to{--n:4}} #d{animation:a ${P};--n:3!important;opacity:calc(var(--n) / 10)}`, ["--n", "opacity"]);
+rules(`@keyframes a{from{--under:initial}to{--under:initial}} #d{animation:a ${P};color:var(--under,rgb(1,2,3))}`, ["--under", "color"]);
+sheet.textContent = `@keyframes a{from{--n:0;--x:var(--n);width:1em}to{--n:4;--l:1em}} #d{animation:a ${P}}`; print(JSON.stringify(d.getAnimations()[0].effect.getKeyframes().map(({offset, width, ...of}) => [offset, of["--n"], of["--x"], of["--l"], width]))); sheet.textContent = "";
+// css-transitions-1 §3: a registered one has a way, any other needs allow-discrete.
+const told = [];
+const moves = (declarations, name, from, to, names = [name]) => {
+  d.style.cssText = `transition:none;${name}:${from}`; values(names); d.style.cssText = `${declarations};${name}:${from}`; values(names);
+  d.style.cssText = `${declarations};${name}:${to}`; values(names);
+  const all = document.getAnimations(); const list = all.map(a => { a.pause(); a.currentTime = 250; return a.transitionProperty + " " + JSON.stringify(a.effect.getKeyframes().map(({[name]: own, offset}) => [offset, own])); });
+  print(declarations, name, from, to, "=>", list.sort().join() || "none", values(names)); for (const a of all) a.cancel(); d.style.cssText = "";
+};
+for (const T of ["transition:--n 1s linear", "transition:all 1s linear", "transition:--x 1s linear", "transition:--N 1s linear"]) moves(T, "--n", "0", "4");
+moves("transition:all 1s linear", "--x", "0", "4"); moves("transition:--x 1s linear", "--x", "0", "4"); moves("transition:--x 1s linear allow-discrete", "--x", "0", "4"); moves("transition:all 1s linear allow-discrete", "--x", "0", "4");
+moves("transition:all 1s linear", "--l", "1em", "4em"); moves("transition:all 1s linear", "--c", "red", "blue"); moves("transition:--w 1s linear", "--w", "a", "b"); moves("transition:--m 1s linear", "--m", "1", "3px"); moves("transition:--ls 1s linear", "--ls", "1px", "3px 4px"); moves("transition:--ls 1s linear", "--ls", "1px 2px", "3px 4px"); moves("transition:--tl 1s linear", "--tl", "scale(1)", "scale(2)"); moves("transition:--u 1s linear", "--u", "1px", "2px"); moves("transition:--n 1s linear", "--n", "1", "1.0");
+moves("transition:opacity 1s linear,--n 1s linear,color 1s linear", "opacity:0;color:red;--n", "0", "1;opacity:1;color:blue", ["--n", "opacity"]);
+moves("transition:--x 1s linear allow-discrete", "--none", "0", "4;--x:3"); moves("transition:--x 1s linear allow-discrete", "--x", "3", "initial"); moves("transition:--n 1s linear", "--n", "3", "initial"); moves("transition:--n 1s linear", "--n", "initial", "4"); moves("transition:--l 1s linear", "font-size:10px;--l", "1em", "2em;font-size:20px"); moves("transition:--n 1s linear,--i 1s linear", "--i:1;--n", "1", "2;--i:3", ["--n", "--i"]); moves("transition:--i 1s linear,--n 1s linear", "--n:1;--i", "1", "2;--n:3", ["--n", "--i"]);
+moves("transition:--n 1s linear;opacity:var(--n)", "--n", "0", "1", ["--n", "opacity"]); moves("transition:all 1s linear;opacity:var(--n)", "--n", "0", "1", ["--n", "opacity"]); moves("transition:opacity 1s linear;opacity:var(--n)", "--n", "0", "1", ["--n", "opacity"]);
+</script>

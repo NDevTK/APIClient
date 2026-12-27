@@ -62,10 +62,16 @@ pub(crate) struct Way {
     given: u32,
     /// How often it went on with what nobody did: see [`Way::force`].
     forces: u32,
+    /// The comparisons of an unknown's size that a path with a call was asked once, by their arms: see [`Way::goes_round`].
+    pub bounds: Table<()>,
     /// The arms it comes from.
     pub marks: Trail<Mark>,
+    /// How many marks of all paths were set as none of these was.
+    clear: Cell<u32>,
     /// What it was asked of values in JSON that are no texts.
     pub values: Trail<Rc<Wanted>>,
+    /// The names of those of which one is [`Wanted::is_found`].
+    pub found: Table<()>,
     /// What was done to the page from outside, each once it stood, and what is to be done as it stands again.
     pub acts: Vec<Act>,
     pub due: Vec<Act>,
@@ -123,6 +129,9 @@ impl Way {
                         });
                     }
                 }
+                if wanted.is_found() {
+                    way.found.set(wanted.held.name.0, ());
+                }
                 way.values = self.values.with(Rc::new(wanted));
             }
         }
@@ -145,6 +154,7 @@ impl Way {
             if let Some(of) = self.sources.get(source) {
                 let learned = Source {
                     facts: of.facts.with(fact.clone()),
+                    is_sought: of.is_sought || fact.is_sought(),
                     digest: digest(of.digest, own),
                     ..of.clone()
                 };
@@ -177,6 +187,7 @@ impl Way {
             visit: text,
             class,
             facts: Trail::default(),
+            is_sought: false,
             asked: RefCell::default(),
             digest: 0,
             read,
@@ -340,8 +351,13 @@ impl Way {
         &self.answers
     }
 
-    pub fn is_replaced(&self) -> bool {
-        self.marks.iter().any(|mark| mark.get())
+    /// Whether a text led another path to one of its arms. `set`: how many marks of all paths are.
+    pub fn is_replaced(&self, set: u32) -> bool {
+        let is = self.clear.get() != set && self.marks.iter().any(|mark| mark.get());
+        if !is {
+            self.clear.set(set);
+        }
+        is
     }
 }
 

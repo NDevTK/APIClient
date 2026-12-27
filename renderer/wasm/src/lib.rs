@@ -9,6 +9,7 @@ mod module;
 mod numeric;
 mod op;
 mod reader;
+pub mod simd;
 mod types;
 
 pub use compiler::{Compiler, Step};

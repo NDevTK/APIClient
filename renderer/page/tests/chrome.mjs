@@ -26,7 +26,7 @@ const PRINT = milliseconds => `const kept = sessionStorage.getItem("printed"), l
 // The tests' font is one of the machine's for this Chrome, so a page has it from its first line on.
 const FONTS = `<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${
   fileURLToPath(new URL("../../layout/tests/", import.meta.url))}</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>`;
-const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", png: "image/png", svg: "image/svg+xml", wav: "audio/wav", webm: "video/webm", txt: "text/plain", xhtml: "application/xhtml+xml", xml: "text/xml" };
+const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", wrong: "text/javascript", png: "image/png", svg: "image/svg+xml", wav: "audio/wav", webm: "video/webm", txt: "text/plain", xhtml: "application/xhtml+xml", xml: "text/xml" };
 
 // Does the acts to the page by Chrome's DevTools protocol over two pipes: messages that end in a zero byte.
 async function act(browser, acts) {
@@ -140,6 +140,11 @@ async function comes(response, search) {
   else if (given.ends !== "stays") response.end();
 }
 
+// The Chrome that runs, which ends with this program, also where that is stopped from outside.
+let running = null;
+process.on("exit", () => running?.kill());
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => process.exit(1));
+
 async function load(name) {
   const page = readFileSync(join(cases, `${name}.html`), "utf8");
   const named = /<!-- person ([^>]*) -->/.exec(page), lasts = /<!-- lasts (\d+) -->/.exec(page);
@@ -189,6 +194,7 @@ async function load(name) {
     ...acts ? ["--remote-debugging-pipe"] : [], `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/${name}.html`],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: { ...process.env, FONTCONFIG_FILE: join(profile, "fonts.conf") } });
   const ended = new Promise((_, reject) => browser.on("exit", () => reject(new Error("Chrome ended without an answer"))));
+  running = browser;
   if (acts) act(browser, acts);
   const lines = await Promise.race([answer, ended]);
   const exit = ended.catch(() => {});

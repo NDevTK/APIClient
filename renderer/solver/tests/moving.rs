@@ -1,0 +1,212 @@
+//! What the person sees move has a frame each time that it is another, and nothing else has one.
+
+use raster::list::List;
+use renderer_faces::{Ask, FaceTable, Font, Shared};
+use renderer_solver::{Explorer, Shown, Visit, Waits};
+
+const AHEM: &[u8] = include_bytes!("../../layout/tests/Ahem.ttf");
+
+/// The machine has one font.
+fn answers(faces: &Shared) {
+    let own = Font {
+        file: 0,
+        instance: 0,
+    };
+    let answer = |table: &mut FaceTable, ask: &Ask| match ask {
+        Ask::Question(number, _) => table.answered(*number, Some(own)),
+        Ask::File(file) => table.came(*file, AHEM, true),
+    };
+    let mut table = faces.table();
+    loop {
+        let asks = table.asks();
+        if asks.is_empty() {
+            return;
+        }
+        asks.iter().for_each(|ask| answer(&mut table, ask));
+    }
+}
+
+const STYLE: &str = "<!doctype html><style>
+@keyframes turns { to { transform: rotate(360deg) } } @keyframes slides { from { transform: translateX(-900px) } to { transform: translateX(0) } }
+@keyframes fades { to { opacity: 0 } } @keyframes blinks { 0%, 49% { opacity: 1 } 50%, 100% { opacity: 0 } }
+div { width: 80px; height: 40px; background: red } .turns { animation: turns 2s linear infinite }</style>";
+
+/// What a run of three seconds showed: how many frames the page asked for in the second half of it for what moves alone, how many pictures were
+/// painted, how often it went on, and the list at each moment.
+#[derive(Default)]
+struct Run {
+    frames: usize,
+    painted: usize,
+    turns: usize,
+    lists: Vec<(f64, List)>,
+}
+
+fn frames(markup: &str, looks: bool) -> usize {
+    run(markup, looks, FAST).frames
+}
+
+/// How often, and by how much work each, a picture is gone on with at each moment.
+const FAST: (u32, u32) = (100, 1_000_000);
+const SLOW: (u32, u32) = (2, 60);
+
+/// `looks`: whether the window takes pictures.
+fn run(markup: &str, looks: bool, (steps, work): (u32, u32)) -> Run {
+    let store = renderer_page::store();
+    let page = STYLE.to_owned() + markup;
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&[])
+    };
+    let mut page = Explorer::new(&store, &page, &visit);
+    let faces = Shared::default();
+    page.measures_with(Box::new(faces.clone()));
+    page.paints_with(faces.clone());
+    let (mut now, mut run) = (0.0, Run::default());
+    while now < 3000.0 {
+        page.clock(now);
+        let mut waits = page.turn(10_000);
+        while matches!(waits, Waits::New) {
+            answers(&faces);
+            page.hears();
+            waits = page.turn(10_000);
+        }
+        for _ in 0..steps {
+            answers(&faces);
+            page.hears();
+            match page.paint(work) {
+                Some((at, Shown::Page(picture))) => {
+                    run.painted += 1;
+                    run.lists.push((at, picture.painted.list.clone()));
+                }
+                Some((at, Shown::Moves(moves))) => {
+                    let (_, last) = run.lists.last().expect("one was painted before");
+                    run.lists.push((at, moves.of(last)));
+                }
+                None => {}
+            }
+        }
+        page.looks(looks);
+        let waits = match waits {
+            Waits::Time(at) => at.max(now + 0.001),
+            _ => f64::INFINITY,
+        };
+        run.turns += 1;
+        assert!(run.turns < 3000, "at {now} the page waits until {waits}");
+        now = match page.moves_at() {
+            Some(at) if at < waits => {
+                assert!(at > now - 1.0, "a frame at {at}, which is {now} now");
+                run.frames += usize::from(at > 1500.0);
+                at.max(now)
+            }
+            _ => waits,
+        };
+    }
+    run
+}
+
+#[test]
+fn what_is_seen_to_move_has_frames() {
+    for (page, wanted) in [
+        ("<div class=turns></div>", 88..92),
+        ("<div style='animation: slides 60s linear'></div>", 88..92),
+        (
+            "<div style='animation: turns 2s steps(8) infinite'></div>",
+            5..8,
+        ),
+        (
+            "<div style='animation: blinks 2s linear infinite'></div>",
+            1..4,
+        ),
+        (
+            "<svg width=90 height=90><circle r=20><animate attributeName=r to=90 dur=9s /></circle></svg>",
+            88..92,
+        ),
+        (
+            "<svg width=90 height=90><circle r=20><animate attributeName=r values=1;2;3;4 calcMode=discrete dur=2s repeatCount=indefinite /></circle></svg>",
+            2..5,
+        ),
+        (
+            "<div style='transition: width 60s' id=d></div><script>setTimeout(() => { d.style.width = '900px' }, 100)</script>",
+            88..92,
+        ),
+        (
+            "<div id=d></div><script>d.animate([{ width: '80px' }, { width: '600px' }], 60000)</script>",
+            88..92,
+        ),
+        (
+            "<div style='transition: transform 60s linear' id=d></div><script>setTimeout(() => { d.style.transform = 'translateX(900px)' }, 200)</script>",
+            88..92,
+        ),
+    ] {
+        let found = frames(page, true);
+        assert!(wanted.contains(&found), "{page}: {found}");
+        assert_eq!(frames(page, false), 0, "{page}, which nobody looks at");
+    }
+}
+
+#[test]
+fn what_nobody_sees_move_has_none() {
+    for page in [
+        "<div></div>",
+        "<p style='height: 5000px'></p><div class=turns></div>",
+        "<div class=turns style='display: none'></div>",
+        "<svg width=90 height=90 style='display: none'><circle r=20><animate attributeName=r to=90 dur=9s /></circle></svg>",
+        "<svg width=90 height=90><circle r=20><set attributeName=r to=90 dur=9s /></circle></svg>",
+        "<svg width=90 height=90 onload=pauseAnimations()><circle r=20><animate attributeName=r to=90 dur=9s /></circle></svg>",
+        "<div class=turns style='visibility: hidden'></div>",
+        "<div class=turns style='animation-play-state: paused'></div>",
+        "<div class=turns style='animation-iteration-count: 0.5; animation-fill-mode: both'></div>",
+        "<div class=turns style='animation-delay: 60s'></div>",
+        "<section style='height: 20px; overflow: hidden'><p style='height: 300px'></p><div class=turns></div></section>",
+    ] {
+        assert_eq!(frames(page, true), 0, "{page}");
+    }
+}
+
+/// A page that shows the same but for its title in each frame is painted anew each time, and shows the same.
+#[test]
+fn a_map_or_an_opacity_moves_without_another_painting() {
+    const TITLES: &str = "<script>let n = 0; const next = () => { document.body.title = n++; requestAnimationFrame(next) }; next()</script>";
+    for page in [
+        "<div class=turns>text</div>",
+        "<p style='margin: 20.3px; opacity: .7'><div style='animation: slides 3s linear infinite'><div class=turns></div></div></p>",
+        "<div style='animation: fades 1s alternate infinite; overflow: hidden'>a<b>b</b></div>",
+        // The page has frames of its own, which change nothing.
+        "<div class=turns></div><script>new IntersectionObserver(() => {}).observe(document.querySelector('.turns'))</script>",
+        "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>",
+        "<div style='transition: all 2s' id=d></div><script>setTimeout(() => { d.style.cssText = 'scale: 2 .5; opacity: 0; transition: all 2s' }, 505)</script>",
+    ] {
+        let own = run(page, true, FAST);
+        let other = run(&(page.to_owned() + TITLES), true, FAST);
+        assert!(own.painted < 12, "{page}: painted {} times", own.painted);
+        assert!(
+            other.painted > 150,
+            "{page}: painted {} times",
+            other.painted
+        );
+        let mut both = 0;
+        for (at, list) in &own.lists {
+            let same = other
+                .lists
+                .iter()
+                .rfind(|(own, _)| (own - at).abs() < 0.001);
+            let Some((_, same)) = same else { continue };
+            assert_eq!(list.transforms, same.transforms, "{page} at {at}");
+            assert_eq!(list.groups, same.groups, "{page} at {at}");
+            both += 1;
+        }
+        assert!(both > 100, "{page}: {both} moments");
+    }
+}
+
+/// While the first picture is made the page has further frames of its own.
+#[test]
+fn a_picture_that_takes_longer_than_a_frame_is_not_made_again_for_what_moves() {
+    let page = "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>";
+    let own = run(page, true, SLOW);
+    // What follows it is of when it was whole.
+    let whole = own.lists[1].0;
+    assert!(whole > 30.0, "it was whole at {whole}");
+    assert!(own.painted < 12, "painted {} times", own.painted);
+    assert!(own.lists.len() > 100, "{} pictures", own.lists.len());
+}

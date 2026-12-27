@@ -160,6 +160,8 @@ enum Next {
     Input,
     /// The page's own timer or frame.
     Page,
+    /// A frame that the page does not hear of: something in it moves, and the person looks.
+    Moves,
 }
 
 impl Explorer<'_> {
@@ -206,16 +208,27 @@ impl Explorer<'_> {
         let page = passes.map(|passes| (now + passes, Next::Page));
         let all = [answer, input, page].into_iter().flatten();
         let all = all.map(|(at, next)| (at.max(now), next));
-        let first = all.min_by(|a, b| a.0.total_cmp(&b.0));
-        person.due = first.map(|(at, _)| at);
+        let own = all.min_by(|a, b| a.0.total_cmp(&b.0));
+        let due = own.map(|(at, _)| at);
+        person.due = due;
+        let moves = self.moves_at().map(|at| (at, Next::Moves));
+        let first = moves.or(own);
         let Some((at, next)) = first.filter(|(at, _)| *at <= self.gone) else {
-            self.visit_at = person.due.map_or(self.gone, |due| due.min(self.gone));
+            self.visit_at = due.map_or(self.gone, |due| due.min(self.gone));
             return false;
         };
         match next {
             Next::Page => {}
+            Next::Moves => {
+                // It shows what is so now: what lay between was not to be seen in time.
+                let until = due.map_or(self.gone, |due| due.min(self.gone));
+                self.pages.pass(&mut self.world, until.max(now) - now);
+                self.pages.waits_again(&mut self.world);
+                self.moved();
+            }
             Next::Answer(given) => self.give_answer(here, given),
             Next::Input => {
+                let person = self.person.as_mut().expect("just seen");
                 let (_, input) = person.inputs.pop_front().expect("one was looked at");
                 self.pages.pass(&mut self.world, at - now);
                 match input.changes() {
@@ -225,6 +238,14 @@ impl Explorer<'_> {
             }
         }
         true
+    }
+
+    /// When the visit, which rests, has a frame for its animations alone, if the person sees one move. At one moment the page's own frame comes
+    /// first, which shows what moves as well: two clocks that count from other moments round it by less than a millisecond.
+    pub fn moves_at(&self) -> Option<f64> {
+        let due = self.person.as_ref()?.due;
+        let at = self.pictures.as_ref()?.moves_at()?;
+        due.is_none_or(|due| at + 1.0 < due).then_some(at)
     }
 
     /// The visit rests until something comes.

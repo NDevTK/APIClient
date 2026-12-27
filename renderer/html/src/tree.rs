@@ -744,7 +744,7 @@ impl Step<'_> {
                 true
             }
             SCRIPT | SVG_SCRIPT if self.has(flag::AHEAD) => true,
-            _ if name == self.names.uses => !self.has(flag::AHEAD),
+            _ if self.names.of_drawings.contains(&name) => !self.has(flag::AHEAD),
             // `tell_style` has it once its text is there.
             STYLE | SVG_STYLE => false,
             // A policy may refuse a handler or a style, or have the nonce hidden, and a style may ask for something.

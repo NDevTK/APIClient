@@ -4,9 +4,8 @@
 //! its containing block, which lays it out once its own size is known. So a fragment names no box around it, and one that is found
 //! again holds wherever it is.
 //!
-//! Residual. Not covered: `align-self` and `justify-self` of a box between two insets, which Chrome 159 goes by; and one whose containing
-//! block is given by an anchor. The next diff builds: the alignment of css-align-3 in what the insets leave. Absence shows as: a panel
-//! with `inset: 0; place-self: center` that fills the window.
+//! Residual. Not covered: a box whose containing block is given by an anchor. The next diff builds: css-anchor-position-1. Absence shows as:
+//! a menu that stands at the corner of the window.
 
 use crate::floats::BesideId;
 use crate::flow::{
@@ -16,7 +15,7 @@ use crate::form;
 use crate::fragment::{Away, Edge, FragmentId, Loose, Point};
 use crate::place::Area;
 use crate::store::{BoxId, Contents};
-use crate::style::{BOTTOM, BoxStyle, LEFT, RIGHT, Size, TOP};
+use crate::style::{Align, Aligned, BOTTOM, BoxStyle, ItemStyle, LEFT, Length, RIGHT, Size, TOP};
 use crate::tree::Content;
 use crate::unit::LayoutUnit;
 
@@ -30,6 +29,8 @@ pub(crate) struct Waits {
     pub around: Area,
     /// The text of the containing block runs from the right to the left.
     pub is_rtl: bool,
+    /// Its containing block scrolls to what goes over its end.
+    pub scrolls: bool,
 }
 
 /// The boxes that one box holds, being laid out one after the other.
@@ -54,13 +55,76 @@ pub(crate) struct Placed {
 
 /// How a box stands along each axis, but for its size.
 struct Stands {
-    /// The corner and the size of its containing block without what its insets take.
-    from: Point,
-    room: Point,
+    /// The corner and the size of its containing block, and what its insets take of that at both ends.
+    corner: Point,
+    size: Point,
+    insets: [[LayoutUnit; 2]; 2],
     margin: [[Option<LayoutUnit>; 2]; 2],
     ends: [Edge; 2],
     /// Neither inset is `auto`.
     is_between: [bool; 2],
+    /// css-align-3 §4.4: how each axis has it where it is larger than its room.
+    over: [Over; 2],
+    /// Where the containing block has its start.
+    starts: [Edge; 2],
+    /// How far what holds it goes to its ends for a box that is not to go out of it.
+    limits: [[LayoutUnit; 2]; 2],
+}
+
+/// css-align-3 §4.4.1.2 Self-Alignment for Absolutely Positioned Boxes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Over {
+    /// As it is aligned.
+    Unsafe,
+    /// It begins where its room does.
+    Safe,
+    /// Said by none of the words: it is moved until it goes out of what holds it no more, or no further than it has to.
+    Unsaid,
+}
+
+/// The edge that a word has a box at in the axis 0 across or 1 down, for a containing block whose text goes from the right.
+fn edge(item: &ItemStyle, axis: usize, is_rtl: bool) -> Edge {
+    let align = [item.justify, item.align][axis].map_or(Align::Normal, |of| of.0);
+    let is_low = axis == 0 && is_rtl;
+    let is_own = axis == 1 || item.is_rtl == is_rtl;
+    let is_end = match align {
+        Align::Center => return Edge::Center,
+        Align::End | Align::FlexEnd | Align::LastBaseline => true,
+        Align::SelfStart => !is_own,
+        Align::SelfEnd => is_own,
+        Align::Left => is_low,
+        Align::Right => !is_low,
+        _ => false,
+    };
+    if is_end != is_low {
+        Edge::End
+    } else {
+        Edge::Start
+    }
+}
+
+/// The same in the static-position rectangle of a block, whose `justify-items` this is. Chrome 159 has `left` be the start and `right` the
+/// end there, of a text from the right too, and nothing of `align-items`.
+/// `in_line`: `self-start` is the left there for a text from the left, wherever the line begins.
+pub(crate) fn ends(
+    item: &ItemStyle,
+    justify: Option<Aligned>,
+    is_rtl: bool,
+    in_line: bool,
+) -> [Edge; 2] {
+    let justify = item.justify.or(justify);
+    let item = &ItemStyle {
+        justify,
+        is_rtl: item.is_rtl != (in_line && is_rtl),
+        ..item.clone()
+    };
+    let across = match justify {
+        Some((Align::Left, _)) => is_rtl,
+        Some((Align::Right, _)) => !is_rtl,
+        _ => return [edge(item, 0, is_rtl), edge(item, 1, false)],
+    };
+    let across = if across { Edge::End } else { Edge::Start };
+    [across, edge(item, 1, false)]
 }
 
 impl Placing {
@@ -80,9 +144,12 @@ impl Stands {
     /// §3.5.1 Resolving auto Insets and §3.5.2 Resolving Overconstrained Insets.
     fn of(style: &BoxStyle, waits: &Waits) -> Stands {
         let ([corner, size], stand) = (waits.around, &waits.loose.stand);
+        let zero = LayoutUnit::ZERO;
+        let is_rtl = waits.is_rtl;
         let mut stands = Stands {
-            from: corner,
-            room: size,
+            corner,
+            size,
+            insets: [[zero; 2]; 2],
             margin: [0, 1].map(|axis: usize| {
                 [STARTS[axis], ENDS[axis]].map(|side| {
                     let margin = style.margin[side].as_ref();
@@ -91,6 +158,13 @@ impl Stands {
             }),
             ends: [Edge::Start; 2],
             is_between: [false; 2],
+            over: [Over::Unsafe; 2],
+            starts: [if is_rtl { Edge::End } else { Edge::Start }, Edge::Start],
+            limits: match (waits.scrolls, is_rtl) {
+                (false, _) => [[zero; 2]; 2],
+                (true, false) => [[zero, -LayoutUnit::MAX]; 2],
+                (true, true) => [[-LayoutUnit::MAX, zero], [zero, -LayoutUnit::MAX]],
+            },
         };
         for axis in 0..2 {
             let inset = |side: usize| {
@@ -98,43 +172,58 @@ impl Stands {
                     .as_ref()
                     .map(|inset| inset.get(size[axis]))
             };
-            let zero = LayoutUnit::ZERO;
-            let is_low = axis == 0 && waits.is_rtl;
             // Where its edges would be from those of the containing block.
             let near = stand.at[axis] - corner[axis];
             let far = size[axis] - near - stand.size[axis];
-            let (start, end, edge) = match (inset(STARTS[axis]), inset(ENDS[axis])) {
+            let align = [style.item.justify, style.item.align][axis];
+            let is_safe = align.is_some_and(|(_, is_safe)| is_safe);
+            let over = if is_safe { Over::Safe } else { Over::Unsafe };
+            let (start, end, edge, over) = match (inset(STARTS[axis]), inset(ENDS[axis])) {
                 (None, None) => match stand.ends[axis] {
-                    Edge::Start => (near, zero, Edge::Start),
-                    Edge::End => (zero, far, Edge::End),
+                    Edge::Start => (near, zero, Edge::Start, over),
+                    Edge::End => (zero, far, Edge::End, over),
                     Edge::Center => {
                         let near = near + stand.size[axis].half();
                         let far = size[axis] - near;
                         let twice = |of: LayoutUnit| size[axis] - (of + of);
                         match near <= far {
-                            true => (zero, twice(near), Edge::Center),
-                            false => (twice(far), zero, Edge::Center),
+                            true => (zero, twice(near), Edge::Center, over),
+                            false => (twice(far), zero, Edge::Center, over),
                         }
                     }
                 },
-                (Some(start), None) => (start, zero, Edge::Start),
-                (None, Some(end)) => (zero, end, Edge::End),
+                (Some(start), None) => (start, zero, Edge::Start, Over::Unsafe),
+                (None, Some(end)) => (zero, end, Edge::End, Over::Unsafe),
                 (Some(start), Some(end)) => {
                     stands.is_between[axis] = true;
-                    (start, end, if is_low { Edge::End } else { Edge::Start })
+                    let is_said = matches!(align, None | Some((Align::Normal, _)))
+                        || style.item.is_unsafe[axis];
+                    let over = if is_safe || is_said {
+                        over
+                    } else {
+                        Over::Unsaid
+                    };
+                    (start, end, edge(&style.item, axis, is_rtl), over)
                 }
             };
-            let room = size[axis] - start - end;
             // The weaker one gives way where nothing is left between them.
-            stands.from[axis] = corner[axis]
-                + match edge {
-                    Edge::End if room < zero => start + room,
-                    _ => start,
-                };
-            stands.room[axis] = room.or_zero();
-            stands.ends[axis] = edge;
+            let less = (size[axis] - start - end).min(zero);
+            let weaker = match stands.is_between[axis] {
+                true => stands.starts[axis],
+                false => edge,
+            };
+            stands.insets[axis] = match weaker {
+                Edge::End => [start + less, end],
+                _ => [start, end + less],
+            };
+            (stands.ends[axis], stands.over[axis]) = (edge, over);
         }
         stands
+    }
+
+    fn room(&self, axis: usize) -> LayoutUnit {
+        let [start, end] = self.insets[axis];
+        self.size[axis] - start - end
     }
 
     fn margins(&self, axis: usize) -> LayoutUnit {
@@ -143,32 +232,55 @@ impl Stands {
     }
 
     /// §4.2 Auto Margins and §4.3 Self-Alignment: the corner of the box once its size is known.
-    fn corner(&self, size: Point, is_rtl: bool) -> Point {
-        [0, 1].map(|axis: usize| {
-            let rest = self.room[axis] - size[axis] - self.margins(axis);
-            let [start, end] = self.margin[axis];
-            let far = |end: LayoutUnit| self.from[axis] + self.room[axis] - end - size[axis];
-            if self.is_between[axis] {
-                match (start, end) {
-                    (None, None) if axis == 0 && rest < LayoutUnit::ZERO => {
-                        return match is_rtl {
-                            true => far(LayoutUnit::ZERO),
-                            false => self.from[axis],
-                        };
-                    }
-                    (None, None) => return self.from[axis] + rest.half(),
-                    (None, Some(_)) => return self.from[axis] + rest,
-                    (Some(start), None) => return self.from[axis] + start,
-                    _ => {}
+    fn corner(&self, size: Point) -> Point {
+        [0, 1].map(|axis: usize| self.corner[axis] + self.place(axis, size[axis]))
+    }
+
+    /// How far from the start of the containing block its border box is.
+    fn place(&self, axis: usize, size: LayoutUnit) -> LayoutUnit {
+        let zero = LayoutUnit::ZERO;
+        let [near, far] = self.insets[axis];
+        let rest = self.room(axis) - size - self.margins(axis);
+        let is_rtl = self.starts[axis] == Edge::End;
+        if self.is_between[axis] {
+            match self.margin[axis] {
+                [None, None] if axis == 0 && rest < zero => {
+                    return if is_rtl { near + rest } else { near };
                 }
+                [None, None] => return near + rest.half(),
+                [None, Some(_)] => return near + rest,
+                [Some(start), None] => return near + start,
+                _ => {}
             }
-            let (start, end) = (start.unwrap_or_default(), end.unwrap_or_default());
-            match self.ends[axis] {
-                Edge::Start => self.from[axis] + start,
-                Edge::End => far(end),
-                Edge::Center => self.from[axis] + start + rest.half(),
-            }
-        })
+        }
+        // From here on it is that of the margin box.
+        let whole = size + self.margins(axis);
+        let is_over = rest < zero;
+        let edge = match self.over[axis] {
+            Over::Safe if is_over => self.starts[axis],
+            _ => self.ends[axis],
+        };
+        let mut at = match edge {
+            Edge::Start => near,
+            Edge::Center => near + rest.half(),
+            Edge::End => near + rest,
+        };
+        if self.over[axis] == Over::Unsaid {
+            let [least, most] = match is_over {
+                true => [
+                    near.min(self.limits[axis][0]),
+                    far.min(self.limits[axis][1]),
+                ],
+                false => [near, far],
+            };
+            let last = self.size[axis] - most - whole;
+            // The start of what holds it counts more.
+            at = match is_rtl {
+                true => at.max(least).min(last),
+                false => at.min(last).max(least),
+            };
+        }
+        at + self.margin[axis][0].unwrap_or_default()
     }
 }
 
@@ -207,7 +319,7 @@ impl Layouter {
     fn placed(&self, placing: &mut Placing, stands: Stands, id: FragmentId) {
         let waits = placing.waits[placing.at - 1].clone();
         let fragment = self.get(id);
-        let at = stands.corner(fragment.size, waits.is_rtl);
+        let at = stands.corner(fragment.size);
         for loose in &fragment.loose {
             let way: Vec<u32> = waits.loose.way.steps().collect();
             let way = way.into_iter().rev();
@@ -227,6 +339,7 @@ impl Layouter {
                         false => loose,
                     };
                     placing.waits.push(Waits {
+                        scrolls: placing.is_window && !loose.is_fixed,
                         loose,
                         around,
                         is_rtl,
@@ -267,17 +380,40 @@ impl Layouter {
             beside: BesideId::NONE,
             taken: LayoutUnit::ZERO,
             above: LayoutUnit::ZERO,
-            more: LayoutUnit::ZERO,
+            more: [LayoutUnit::ZERO; 2],
             page: None,
+            clamp: None,
             is_item: false,
+            justify: None,
             sets: [Set::Own; 2],
         };
         let edges = edges(style, [around[0]; 2]);
         let sums = [edges[LEFT] + edges[RIGHT], edges[TOP] + edges[BOTTOM]];
         let room =
-            [0, 1].map(|axis: usize| (stands.room[axis] - stands.margins(axis)).max(sums[axis]));
+            [0, 1].map(|axis: usize| (stands.room(axis) - stands.margins(axis)).max(sums[axis]));
+        // Between two insets one goes as far as they let it: by itself where nothing is said, and where that is, by `stretch`.
+        let is_normal = |axis: usize| {
+            let align = [style.item.justify, style.item.align][axis];
+            matches!(align, None | Some((Align::Normal, _)))
+        };
+        let is_stretched = |axis: usize| {
+            let align = [style.item.justify, style.item.align][axis];
+            let is_open = style.size[axis] == Size::Auto && stands.is_between[axis];
+            is_open && matches!(align, Some((Align::Stretch, _)))
+        };
         if let Content::Replaced(natural, _) = &node.content {
-            let size = replaced_size(style, *natural, space, &edges);
+            let mut own = BoxStyle::clone(style);
+            for axis in 0..2 {
+                if is_stretched(axis) {
+                    let less = if style.by_border {
+                        LayoutUnit::ZERO
+                    } else {
+                        sums[axis]
+                    };
+                    own.size[axis] = Size::Of(Length::Of(room[axis] - less));
+                }
+            }
+            let size = replaced_size(&own, *natural, space, &edges);
             space.sets = size.map(Set::To);
             return Some(space);
         }
@@ -292,11 +428,16 @@ impl Layouter {
         let is_wide = style.size[0] == Size::Auto;
         // A table is as large as what is in it, as in Chrome 159.
         let is_table = matches!(node.content, Content::Table(_));
-        let is_open =
-            |axis: usize| style.size[axis] == Size::Auto && stands.is_between[axis] && !is_table;
-        // With a ratio the height goes by a width that is known: §4.1, "ratio-dependent axis".
-        let is_by_width = style.ratio.is_some() && (!is_wide || stands.is_between[0]);
-        let fills = [is_open(0), is_open(1) && !is_by_width];
+        let is_open = |axis: usize| {
+            let is_open = style.size[axis] == Size::Auto && stands.is_between[axis];
+            is_open && is_normal(axis) && !is_table
+        };
+        // With a ratio one side goes by the other where that is known: §4.1, "ratio-dependent axis".
+        let has_ratio = style.ratio.is_some();
+        let is_high = style.size[1] != Size::Auto || is_stretched(1);
+        let is_across = is_stretched(0) || is_open(0) && !(has_ratio && is_high);
+        let is_by_width = has_ratio && (!is_wide || is_across);
+        let fills = [is_across, is_stretched(1) || is_open(1) && !is_by_width];
         let down = height(&style.size[1])
             .or(fills[1].then_some(room[1]))
             .map(within);

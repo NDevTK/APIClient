@@ -140,6 +140,8 @@ fn sizes(of: &Sizes) -> Window {
         view: size(&of.page),
         outer: size(&of.whole),
         screen: size(&of.screen),
+        // The window is light until there is a setting.
+        prefers_dark: false,
     }
 }
 

@@ -1267,8 +1267,8 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
         }
         _ => {
             let v = s.at(A);
-            // Nobody knows where the match lies, nor what is behind it.
-            let is_nowhere = s.at(DONE) == Value::HOLE || as_unknown(s.at(PLACE)).is_some();
+            // Nobody knows where the match lies, nor what is behind it: a page that compared the place knows no more of the end.
+            let is_nowhere = s.at(DONE) == Value::HOLE || as_unknown(s.frame[PLACE]).is_some();
             if !is_nowhere && s.number(PLACE) < s.number(DONE) {
                 return s.to(11);
             }
@@ -1376,7 +1376,7 @@ fn replacement(s: &mut Step<'_, '_>, cells: [usize; 6]) -> Result<Value, Next> {
     if of.iter().all(|v| unknown::known(s.mem, *v).is_some()) {
         return Ok(made);
     }
-    Ok(unknown::derived(s.mem, &of, made))
+    Ok(unknown::derived_text(s.mem, &of, made))
 }
 
 /// §22.2.6.14 RegExp.prototype [ %Symbol.split% ] ( string, limit ).

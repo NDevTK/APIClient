@@ -331,7 +331,7 @@ fn write(
     let state = Row::at(platform::state(mem, r));
     let cells = mem.get(state).cells;
     let mut cells = cells.cut(mem, WRITTEN - 1);
-    if block.has_long_numbers() {
+    if block.says_more(store) {
         let exact = text::of_units(mem, &block.exact_text(store));
         cells = cells.extend(mem, [Value::HOLE, text, exact]);
     }

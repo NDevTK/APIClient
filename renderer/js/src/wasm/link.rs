@@ -2,7 +2,7 @@
 //! Instantiation, in one machine.
 
 use super::call::{bits, reference as taken};
-use super::run::{number, reference};
+use super::run::{number, reference, vector};
 use super::{Activation, Compiled, Function, Global, Instance, Memory, Table, exported};
 use crate::bytes::Bytes;
 use crate::machine::{self, A, B, C, D, Machine, Next, OWN, Step};
@@ -209,6 +209,10 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
         if kind.of.is_reference() {
             let v = reference(s.mem, r, of, init);
             s.mem.edit(global).reference = v;
+        } else if kind.of == Type::V128 {
+            let [low, high] = vector(s.mem, globals, init);
+            let of = s.mem.edit(global);
+            (of.number, of.high) = (low, high);
         } else {
             let v = number(s.mem, globals, init);
             s.mem.edit(global).number = v;

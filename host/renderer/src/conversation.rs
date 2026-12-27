@@ -4,7 +4,7 @@ use crate::requests::{Asked, Asking, is_first_of_worker};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, LAYERS, TILES, Tile, UNSHOWN};
-use apiclient_messages::records::{Finding, Long, Step};
+use apiclient_messages::records::{Finding, Long, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
@@ -99,6 +99,10 @@ pub struct Conversation {
     files: HashMap<File, Asks>,
     /// The number of the last frame of each document, and of the last that was shown.
     frames: HashMap<Document, [u32; 2]>,
+    /// Of how many units each text is that the records of a document name, by its number.
+    texts: HashMap<Document, Vec<u32>>,
+    /// How many questions were said that led the paths of each document.
+    questions: HashMap<Document, u32>,
     /// How many inputs each document was given.
     inputs: HashMap<Document, u32>,
 }
@@ -318,6 +322,7 @@ impl Conversation {
             | ToHost::Socket { .. }
             | ToHost::Cancel { .. }
             | ToHost::Taken { .. }
+            | ToHost::Moves { .. }
             | ToHost::FrameGone { .. }
             | ToHost::FrameSized { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
@@ -448,6 +453,11 @@ impl Conversation {
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
+                ToHost::Moves { document, .. } => {
+                    self.judge(document, &message)?;
+                    self.judge_paths(document, Paths::Visit)?;
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
                 ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
                 | ToHost::Resting { document, .. } => {
@@ -501,7 +511,48 @@ impl Conversation {
         if matches!(&long, Long::Finding { finding } if !opens(finding)) {
             return Err(Broken::Attack(document));
         }
+        self.judge_texts(document, &long)?;
         Ok(Some(Heard::Long(document, Box::new(long))))
+    }
+
+    /// The texts and the questions of a document are counted, and none is named that was not said.
+    fn judge_texts(&mut self, document: Document, long: &Long) -> Result<(), Broken> {
+        let texts = self.texts.entry(document).or_default();
+        if let Long::Text { text } = long {
+            if text.number as usize != texts.len() {
+                return Err(Broken::Order(document));
+            }
+            let length = text.text.encode_utf16().count();
+            texts.push(
+                u32::try_from(length).expect("a text has fewer units than it may have bytes"),
+            );
+        }
+        let stands = |of: &Words| {
+            of.behind.as_ref().is_none_or(|behind| {
+                let end = behind.at.checked_add(of.length);
+                let whole = texts.get(behind.text as usize);
+                end.is_some_and(|end| whole.is_some_and(|whole| end <= *whole))
+            })
+        };
+        let questions = self.questions.entry(document).or_default();
+        let last = match long {
+            Long::Record { record } => record.needs,
+            Long::Question { question } => {
+                let names = question.of.iter().flat_map(|part| part.from.iter());
+                let mut names = names.map(|place| place.source as usize);
+                if question.number != *questions || names.any(|of| of >= question.sources.len()) {
+                    return Err(Broken::Order(document));
+                }
+                question.before
+            }
+            _ => None,
+        };
+        if last.is_some_and(|last| last >= *questions) {
+            return Err(Broken::Order(document));
+        }
+        *questions += u32::from(matches!(long, Long::Question { .. }));
+        let all_stand = long.words().into_iter().all(stands);
+        all_stand.then_some(()).ok_or(Broken::Order(document))
     }
 
     /// A frame comes at any time from the document's last bytes on, at rest as well: a person who scrolls sees more of it.
@@ -537,7 +588,7 @@ impl Conversation {
     fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {
         // The document of a frame does not rest by itself.
         let page = match message {
-            ToHost::Resting { .. } => document,
+            ToHost::Resting { .. } | ToHost::Moves { .. } => document,
             _ => self.page(document),
         };
         let state = self
@@ -548,7 +599,10 @@ impl Conversation {
             // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
             (
                 State::Resting,
-                ToHost::Gap { .. } | ToHost::FrameGone { .. } | ToHost::FrameSized { .. },
+                ToHost::Gap { .. }
+                | ToHost::FrameGone { .. }
+                | ToHost::FrameSized { .. }
+                | ToHost::Moves { .. },
             ) => Ok(()),
             (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
@@ -741,6 +795,8 @@ mod tests {
             down: 0,
             holds: List::new(Vec::new()).expect("it is short"),
             ground: 0,
+            thumb: 0,
+            track: 0,
             stills: 0,
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
@@ -760,6 +816,19 @@ mod tests {
             memory: 0,
             done: 0,
         }
+    }
+
+    fn moves(document: u32) -> ToHost {
+        let document = Document(document);
+        ToHost::Moves { document, at: 0 }
+    }
+
+    /// A visit says at work and at rest that something of it moves.
+    #[test]
+    fn a_page_at_rest_moves() {
+        let said = [moves(1), resting(1), moves(1)];
+        let (heard, result) = hear(&said);
+        assert_eq!((heard.len(), result), (3, Ok(())));
     }
 
     /// What is heard of these messages, however the stream is cut.
@@ -1014,6 +1083,8 @@ mod tests {
                 Broken::Order(Document(1)),
             ),
             (vec![resting(1), threw(1)], Broken::Order(Document(1))),
+            (vec![moves(2)], Broken::Paths(Document(2))),
+            (vec![moves(3)], Broken::Unknown(Document(3))),
             // A frame has the next number and a place that there is, and two wait at most.
             (vec![drawn(3, 1, 0)], Broken::Unknown(Document(3))),
             (vec![drawn(2, 1, 0)], Broken::Order(Document(2))),

@@ -1,0 +1,24 @@
+<!doctype html><style>div { background: Canvas; border: 1px solid ButtonBorder } i { color: light-dark(#111, #eee) }</style><body><div id=l>x<i id=i>x</i></div><div id=d>x<i id=j>x</i></div>
+<script>/*print*/
+const root = document.documentElement, color = (e, p = "color") => getComputedStyle(e)[p];
+const all = () => [color(root), color(document.body), color(l), color(l, "backgroundColor"), color(i), "/", color(d), color(d, "backgroundColor"), color(j), color(j, "outlineColor"), color(root, "colorScheme"), color(d, "colorScheme"), matchMedia("(prefers-color-scheme: light)").matches].join(" ");
+print("begin", all()); d.style.colorScheme = "dark"; print("dark div", all());
+const names = "AccentColor AccentColorText ActiveText LinkText VisitedText ButtonBorder ButtonText CanvasText FieldText MarkText Canvas Field ButtonFace GrayText Mark ThreeDFace ButtonHighlight WindowFrame Menu -webkit-link -webkit-activelink".split(" ");
+for (const e of [l, d]) { print(names.map(n => { e.style.backgroundColor = n; return n + ":" + color(e, "backgroundColor") }).join(" ")); e.style.backgroundColor = "" }
+const metas = []; const meta = (content, name = "color-scheme") => { const m = document.createElement("meta"); m.name = name; m.content = content; metas.push(m); return m };
+for (const content of ["dark", "light dark", "dark light", "only dark", "dark only", "normal", "DARK", " dark ", "sepia", "sepia dark", "", "12px", "only", "inherit", "dark, light", "dark!important"]) { const m = meta(content); document.head.append(m); print("meta", JSON.stringify(content), all()); m.remove() }
+print("removed", all());
+const one = meta("dark"), two = meta("light"); document.body.append(two); print("body light", all()); document.head.append(one); print("head dark", all());
+one.content = "light"; print("changed", all()); one.content = "nothing at all"; print("idents", all()); one.content = "1"; two.content = "dark"; print("second", all()); one.name = "x"; two.name = "Color-Scheme"; print("names", all()); two.name = "y"; print("none", all());
+root.style.colorScheme = "dark"; print("root", all()); root.style.color = "initial"; print("initial", all()); l.style.colorScheme = "light"; l.style.color = "initial"; print("light in dark", all()); l.style.color = "unset"; print("unset", all()); l.style.cssText = ""; root.style.colorScheme = "normal"; two.name = "color-scheme"; print("normal", all());
+root.style.cssText = "color-scheme: light"; print("own light", all()); root.style.cssText = ""; two.remove(); print("end", all());
+document.body.innerHTML += ""; print(CSS.supports("color-scheme", "only"), CSS.supports("color-scheme", "dark only light"));
+const asks = (own, page) => new Promise(done => { const m = page && meta(page); if (m) document.head.append(m); const f = document.createElement("iframe"); f.style.colorScheme = own; f.srcdoc = "<p>x"; f.onload = () => { const w = f.contentWindow; print("frame", own, page, w.matchMedia("(prefers-color-scheme: dark)").matches, w.getComputedStyle(w.document.body).color); f.remove(); if (m) m.remove(); done() }; document.body.append(f) });
+(async () => { for (const [own, page] of [["", ""], ["dark", ""], ["light", ""], ["light dark", ""], ["", "dark"], ["normal", "light"], ["only dark", "light"]]) await asks(own, page);
+  const frames = async () => { print(f.contentWindow.innerWidth); for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame) };
+  const f = document.createElement("iframe"); f.srcdoc = "<p>x"; await new Promise(r => { f.onload = r; document.body.append(f) });
+  const lists = ["(prefers-color-scheme: dark)", "(min-width: 200px)"].map(q => { const list = f.contentWindow.matchMedia(q); list.onchange = e => print("change", q, e.matches); return list });
+  await frames(); f.style.width = "100px"; await frames();
+  f.style.colorScheme = "dark"; f.style.width = "300px"; await frames(); print("last", lists.map(l => l.matches));
+  })();
+</script>

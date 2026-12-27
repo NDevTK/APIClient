@@ -94,6 +94,13 @@ nothing is shown. Each build of `programs.yml` runs it, so it reads every landin
 node testing/apps_window.mjs <programs> <directory> [--pictures <directory>] [open-webui]
 ```
 
+`testing/moving_window.mjs` has two pictures of pages that move by themselves alone, by animations and transitions, which have to differ, and of
+pages that show nothing of that, which have to take no time of the processor. `programs.yml` runs it as well:
+
+```
+node testing/moving_window.mjs <programs> [spinner]
+```
+
 ## Proofs in real Chrome
 
 `testing/poc_chrome.mjs` opens the attacks a result calls proven in real Chrome, from an attacker's page and with

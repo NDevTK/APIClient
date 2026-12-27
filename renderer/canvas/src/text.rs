@@ -9,6 +9,7 @@
 use fonts::{Drawing, Face, Picture, Piece};
 use raster::matrix::Matrix;
 use raster::path::{Path, Point, Step};
+use raster::stroke::{Cap, Join, Pen};
 
 /// Above this size Chrome draws the outline that a glyph has at `LARGE`, made larger.
 const MASKED: f32 = 256.0;
@@ -75,7 +76,20 @@ impl Set {
             Drawing::Nothing => None,
             Drawing::Outline(pieces) => {
                 let place = |[x, y]: [f32; 2]| origin + self.rest.map(Point::new(x, y));
-                Some(Glyph::Outline(path(pieces, place)))
+                let more = self.more(face);
+                if more <= 0.0 {
+                    return Some(Glyph::Outline(path(pieces, place)));
+                }
+                // As wide as that of the size that it has, in the one that it is drawn in.
+                let size = if self.is_masked { self.own } else { LARGE };
+                let more = face.made().thicker(size) * self.size / size;
+                let path = path(pieces, |[x, y]| Point::new(x, y));
+                let onto = Matrix {
+                    e: origin.x,
+                    f: origin.y,
+                    ..self.rest
+                };
+                Some(Glyph::Outline(thick(&path, more).mapped(&onto)))
             }
             Drawing::Picture(picture) => {
                 let onto = Matrix {
@@ -86,6 +100,11 @@ impl Set {
                 Some(Glyph::Picture(picture, onto))
             }
         }
+    }
+
+    /// How much wider the line along a glyph of a face is that is made bold, in the coordinates of the text. The fill has one so wide.
+    pub fn more(&self, face: &Face) -> f32 {
+        face.made().thicker(self.own)
     }
 
     /// The outline of a glyph on the screen, none for one that is drawn otherwise.
@@ -130,6 +149,18 @@ impl Set {
             (true, false, false) => Point::new(quarter(origin.x), quarter(origin.y)),
         }
     }
+}
+
+/// An outline with a line of this width along it.
+pub fn thick(path: &Path, width: f32) -> Path {
+    // SkPaint's own, which no text changes.
+    let pen = Pen {
+        width,
+        cap: Cap::Butt,
+        join: Join::Miter,
+        limit: 4.0,
+    };
+    path.thickened(&pen, 1.0)
 }
 
 /// An outline with each of its points where `place` has it.

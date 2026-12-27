@@ -58,6 +58,13 @@ pub struct Line {
 }
 
 impl Line {
+    /// The same with a line that is wider by so much.
+    pub fn wider(&self, by: f32) -> Line {
+        let mut own = self.clone();
+        own.pen.width += by;
+        own
+    }
+
     /// The shape that is drawn along a path under a map.
     pub fn along(&self, path: Path, matrix: &Matrix) -> Shape {
         match self.dashes.is_empty() {

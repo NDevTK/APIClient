@@ -2,9 +2,11 @@
 
 mod below;
 mod changes;
+mod moves;
 
 pub use below::Below;
 pub use changes::Changes;
+pub use moves::Moves;
 
 use crate::clip::{Masked, Region};
 use crate::fill::fill;
@@ -21,6 +23,7 @@ use crate::rect;
 use crate::repeat::Repeated;
 use crate::rows::Sink;
 use crate::shadow::{self, Shadow};
+use crate::shared::Shared;
 use crate::stroke::Pen;
 use crate::text::Toned;
 use crate::tile::{Ink, Painter, Pixel, Tile, premultiplied};
@@ -37,9 +40,9 @@ pub struct List {
     pub transforms: Vec<Transform>,
     pub clips: Vec<Clip>,
     pub groups: Vec<Group>,
-    pub items: Vec<Item>,
+    pub items: Shared<Item>,
     /// What the patterns in it repeat, of which a later one may be in an earlier one.
-    pub swatches: Vec<Swatch>,
+    pub swatches: Shared<Swatch>,
 }
 
 /// A list that others are painted with. All in it is in its first transform.
@@ -48,7 +51,7 @@ pub struct Swatch {
     pub transforms: Vec<Transform>,
     pub clips: Vec<Clip>,
     pub groups: Vec<Group>,
-    pub items: Vec<Item>,
+    pub items: Shared<Item>,
 }
 
 impl List {
@@ -318,18 +321,38 @@ impl<L: Deref<Target = List>> Picture<L> {
 
     /// One whose patterns were drawn before.
     pub(crate) fn of_swatch(list: L, area: Area, album: Arc<Album>, drawn: Drawn) -> Picture<L> {
-        let bounds = |item: &Item| {
-            let matrix = list.matrix(item.transform);
-            Path::rect(item.shape.bounds()?).mapped(&matrix).bounds()
-        };
+        Picture {
+            filters: Self::filters_of(&list),
+            backdrops: Self::behind_all(&list, area),
+            bounds: list
+                .items
+                .iter()
+                .map(|of| moves::bounds(&list, of))
+                .collect(),
+            list,
+            area,
+            album,
+            drawn,
+            is_swatch: true,
+            regions: Mutex::default(),
+            made: Mutex::default(),
+        }
+    }
+
+    /// What each group's picture goes through, or nothing where none has a filter.
+    fn filters_of(list: &List) -> Vec<Option<filter::Made>> {
         let made = |group: &Group| {
             let own = group.filters.as_ref()?;
             Some(filter::Made::new(&own.steps, &list.matrix(own.transform)))
         };
-        let filters = match list.groups.iter().any(|group| group.filters.is_some()) {
+        match list.groups.iter().any(|group| group.filters.is_some()) {
             true => list.groups.iter().map(made).collect(),
             false => Vec::new(),
-        };
+        }
+    }
+
+    /// What each group's picture begins as, or nothing where no group has a backdrop.
+    fn behind_all(list: &List, area: Area) -> Vec<Option<Behind>> {
         let first = list.first_items();
         let made = |(number, group): (usize, &Group)| {
             let own = group.backdrop.as_ref()?;
@@ -342,21 +365,9 @@ impl<L: Deref<Target = List>> Picture<L> {
                 first: first[number]?,
             })
         };
-        let backdrops = match list.groups.iter().any(|group| group.backdrop.is_some()) {
+        match list.groups.iter().any(|group| group.backdrop.is_some()) {
             true => list.groups.iter().enumerate().map(made).collect(),
             false => Vec::new(),
-        };
-        Picture {
-            filters,
-            backdrops,
-            bounds: list.items.iter().map(bounds).collect(),
-            list,
-            area,
-            album,
-            drawn,
-            is_swatch: true,
-            regions: Mutex::default(),
-            made: Mutex::default(),
         }
     }
 

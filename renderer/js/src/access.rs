@@ -3,6 +3,7 @@
 
 use crate::assumed::Assumed;
 use crate::call::{Args, Invoke};
+use crate::codes;
 use crate::convert::{self, Unary};
 use crate::interpret::{Interpreter, Leave, Rest};
 use crate::machine::{Machine, Unit, operands, unit};
@@ -106,6 +107,11 @@ impl Interpreter<'_> {
         if matches!(how, Unary::Text | Unary::Key) && unknown::sort(mem, a) == Some(Sort::Text) {
             return Ok(unknown::known(mem, a).unwrap_or(a));
         }
+        if matches!(how, Unary::Number | Unary::Numeric)
+            && unknown::sort(mem, a) == Some(Sort::Number)
+        {
+            return Ok(unknown::known(mem, a).unwrap_or(a));
+        }
         let store = self.store;
         if how == Unary::Text
             && let Some(is) = unknown::known(mem, a)
@@ -116,6 +122,11 @@ impl Interpreter<'_> {
         if matches!(how, Unary::Text | Unary::Key) && unknown::sort(mem, a) == Some(Sort::Number) {
             unknown::always(mem, v, Sort::Text);
             unknown::is_said_of(mem, v, a);
+        }
+        match how {
+            Unary::Negate => codes::stepped(mem, v, a, Math::Mul, -1.0, false),
+            Unary::BitNot => codes::stepped(mem, v, a, Math::Xor, -1.0, false),
+            _ => {}
         }
         match how {
             Unary::Text => unknown::always(mem, v, Sort::Text),
@@ -276,6 +287,9 @@ impl Interpreter<'_> {
         if let Some(any) = self.of_every(mem, from, key) {
             let got = self.get_of(mem, any, key);
             return self.reached(mem, got, from, key);
+        }
+        if key == Key::Name(Name::LENGTH) && unknown::sort(mem, from) == Some(Sort::Text) {
+            return Ok(measure::length(self.store, mem, from));
         }
         let known = known.filter(|v| *v != Value::UNDEFINED && *v != Value::NULL);
         let example = match known.map(|v| self.get_of(mem, v, key)) {

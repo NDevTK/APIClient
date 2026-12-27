@@ -112,6 +112,32 @@ pub struct Front<'a> {
 }
 
 impl<'a> Front<'a> {
+    /// That of a serialized front alone (§4.5 URL serializing): neither a user nor a password has a `:` or an `@` that is not encoded. A text
+    /// that is no front has places as well, all of them in it.
+    pub fn of(text: &'a str) -> Front<'a> {
+        let scheme = text.find(':').map_or(text.len(), |colon| colon + 1);
+        let [mut username, mut host, mut host_end] = [scheme; 3];
+        if let Some(rest) = text[scheme..].strip_prefix("//") {
+            let begin = scheme + 2;
+            let user = rest.find('@').unwrap_or(0);
+            username = begin + rest[..user].find(':').unwrap_or(user);
+            host = begin + rest.find('@').map_or(0, |at| at + 1);
+            // The colons of an IPv6 address stand in its brackets.
+            let name = text[host..].rfind(']').map_or(host, |end| host + end);
+            host_end = text[name..]
+                .find(':')
+                .map_or(text.len(), |port| name + port);
+        }
+        let place = |place: usize| u32::try_from(place).expect("an address of less than 4 GB");
+        Front {
+            text,
+            scheme: place(scheme),
+            username: place(username),
+            host: place(host),
+            host_end: place(host_end),
+        }
+    }
+
     fn between(self, from: u32, to: u32) -> &'a str {
         &self.text[from as usize..to as usize]
     }
@@ -300,7 +326,7 @@ impl Url {
     }
 
     pub fn scheme(&self) -> &str {
-        self.between(0, self.scheme - 1)
+        self.between(0, self.scheme).trim_end_matches(':')
     }
 
     pub fn username(&self) -> &str {

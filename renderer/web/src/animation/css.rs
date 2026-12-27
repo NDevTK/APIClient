@@ -4,9 +4,9 @@
 //! Such an event is wherever the styles are brought up for a frame or for who asks. What changed since the last one is what
 //! `Resolver` has made again.
 //!
-//! Residual. Not covered: transitions of custom properties and by the names of logical longhands; `@starting-style`; and keyframes that a
-//! rule changes while they run. The next diffs build: a transition of a registered name; the style before the first one; and the
-//! animations that a name's rule is in. Absence shows as: a panel that opens at once where another browser has it slide.
+//! Residual. Not covered: transitions by the names of logical longhands; `@starting-style`; and keyframes that a rule changes while they
+//! run. The next diffs build: the longhand that a logical one is; the style before the first one; and the animations that a name's rule
+//! is in. Absence shows as: a panel that opens at once where another browser has it slide.
 
 use super::members::part;
 use super::timing::{Fill, Phase, Timing};
@@ -22,10 +22,11 @@ use crate::sheets::{self, Styled};
 use crate::state::States;
 use crate::{event, event::flag, platform, rendering, target, window};
 use renderer_base::{Text, Work};
+use renderer_css::block::Of;
 use renderer_css::keyframes::{Frame, with_ends};
 use renderer_css::keywords::kw;
 use renderer_css::motion::{self, Named};
-use renderer_css::properties::{LONGHANDS, longhand};
+use renderer_css::properties::{LONGHANDS, Property, longhand};
 use renderer_css::recalc::Moved;
 use renderer_css::style::{Computed, Style};
 use renderer_css::{interpolate, value_text};
@@ -200,7 +201,7 @@ fn settle(interpreter: &mut Interpreter<'_>, mem: &mut Mem, styled: &Styled, mov
             continue;
         }
         let animates = animations(interpreter, mem, styled, &moved);
-        if transitions(interpreter, mem, &moved) || animates {
+        if transitions(interpreter, mem, styled, &moved) || animates {
             begun.insert(moved.element);
         }
     }
@@ -208,14 +209,14 @@ fn settle(interpreter: &mut Interpreter<'_>, mem: &mut Mem, styled: &Styled, mov
 
 /// css-display-4 §2.9: whether an element that is `display: none` from now on is shown until the transition of that ends.
 fn stays(store: &Store, moved: &Moved) -> bool {
-    let display = Some(longhand("display"));
+    let display = Of::Property(Property(longhand("display")));
     let is_hidden = motion::is_none(&moved.after)
         && moved
             .before
             .as_ref()
             .is_some_and(|before| !motion::is_none(before));
     is_hidden
-        && motion::transition(store, &moved.after, display, None)
+        && motion::transition(store, &moved.after, display)
             .is_some_and(|(timing, allows)| allows && timing.combined() > 0.0)
 }
 
@@ -469,7 +470,12 @@ fn start(
 }
 
 /// css-transitions-1 §3: which properties begin or end to go from one value to another, whether any does.
-fn transitions(interpreter: &mut Interpreter<'_>, mem: &mut Mem, moved: &Moved) -> bool {
+fn transitions(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    styled: &Styled,
+    moved: &Moved,
+) -> bool {
     let store = interpreter.store;
     let old = rows(store, mem, moved.element, TRANSITIONS);
     let Some(before) = moved.before.as_deref() else {
@@ -481,8 +487,31 @@ fn transitions(interpreter: &mut Interpreter<'_>, mem: &mut Mem, moved: &Moved) 
     }
     let exact = |value: &Computed| value_text::write_exactly(store, value.values(), value.items());
     let current = after.get(longhand("color"));
-    let is_way =
-        |at, from: &Computed, to: &Computed| interpolate::is_continuous(at, from, to, current);
+    let is_way = |of, from: &Computed, to: &Computed| match of {
+        Of::Property(at) => interpolate::is_continuous(at.0, from, to, current),
+        Of::Custom(name) => styled.is_continuous(store, name, [from, to], current),
+    };
+    let value = |style: &Style, of| match of {
+        Of::Property(at) => style.get(at.0).clone(),
+        Of::Custom(name) => styled.custom(style, name),
+    };
+    // Those that a transition may be of. The custom ones are behind the others, by their names.
+    let mut customs = motion::customs(store, after);
+    let known = old.iter().filter_map(|row| {
+        let name = Name(item(mem, *row, runs::PROPERTY).as_name()?);
+        store
+            .text(name)
+            .to_string()
+            .starts_with("--")
+            .then_some(name)
+    });
+    customs.extend(known);
+    customs.sort_by_key(|name| store.text(*name).to_string());
+    customs.dedup();
+    let longhands = motion::in_order().iter().copied();
+    let longhands = longhands.filter(|at| motion::may_change(*at));
+    let all = longhands.map(|at| Of::Property(Property(at)));
+    let all = all.chain(customs.into_iter().map(Of::Custom));
     let (mut now, mut changed) = (old.clone(), false);
     let mut begin = Vec::new();
     let frames = rendering::of(interpreter, mem);
@@ -490,31 +519,35 @@ fn transitions(interpreter: &mut Interpreter<'_>, mem: &mut Mem, moved: &Moved) 
     // As in Chrome 159 what an animation is seen of begins no transition.
     let moved_by = super::effects(store, mem, moved.element).into_iter();
     let moved_by = moved_by.filter(|layer| !layer.is_transition);
-    let moved_by: HashSet<u16> = moved_by.filter_map(|layer| layer.longhand()).collect();
-    for at in motion::in_order().iter().copied() {
-        let name = store.name(LONGHANDS[usize::from(at)].name);
-        let to = after.get(at);
+    let moved_by: HashSet<Of> = moved_by.map(|layer| layer.of).collect();
+    for of in all {
+        let (name, longhand_of) = match of {
+            Of::Property(at) => (store.name(LONGHANDS[usize::from(at.0)].name), Some(at.0)),
+            Of::Custom(name) => (name, None),
+        };
+        let to = &value(after, of);
         let is_it = |row: &Value| item(mem, *row, runs::PROPERTY) == Value::name(name.0);
         let own = now.iter().position(is_it);
-        let was = before.get(at);
-        if own.is_none() && (was == to || moved_by.contains(&at)) || !motion::may_change(at) {
+        let was = &value(before, of);
+        if own.is_none() && (was == to || moved_by.contains(&of)) {
             continue;
         }
         // Chrome 159 has a border without a line keep its width, which is said to be 0 where it is asked for.
-        let line = LONGHANDS[usize::from(at)].name.strip_suffix("-width");
+        let line =
+            longhand_of.and_then(|at| LONGHANDS[usize::from(at)].name.strip_suffix("-width"));
         let line = line.filter(|name| name.starts_with("border-") && !name.ends_with("image"));
         if let Some(line) = line.map(|name| longhand(&format!("{name}-style")))
             && [before, after].iter().any(|of| of.get(line).is(kw::NONE))
         {
             continue;
         }
-        let said = motion::transition(store, after, Some(at), None);
+        let said = motion::transition(store, after, of);
         let row = own.map(|own| now[own]).filter(|row| {
             let animation = item(mem, *row, runs::ANIMATION);
             super::state(interpreter, mem, animation) != State::Finished
         });
         let from = if row.is_some() {
-            moved.shown.get(at)
+            &value(&moved.shown, of)
         } else {
             was
         };
@@ -528,7 +561,7 @@ fn transitions(interpreter: &mut Interpreter<'_>, mem: &mut Mem, moved: &Moved) 
             now.remove(own);
         }
         let goes = said.filter(|(timing, allows)| {
-            from != to && timing.combined() > 0.0 && (*allows || is_way(at, from, to))
+            from != to && timing.combined() > 0.0 && (*allows || is_way(of, from, to))
         });
         let mut way = goes.map(|(timing, _)| Way {
             start: exact(from),

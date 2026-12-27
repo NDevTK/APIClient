@@ -850,8 +850,18 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         // §25.5.2.2 SerializeJSONProperty ( state, key, holder ).
         10 => {
             let v = s.at(VALUE);
-            if spot::of(s.mem, v).is_some() && unknown::example(s.mem, v).is_none() {
-                need!(s.ask_sort(v));
+            let is_open = matches!(unknown::example(s.mem, v), None | Some(Value::UNDEFINED));
+            if spot::of(s.mem, v).is_some() && unknown::known(s.mem, v).is_none() && is_open {
+                if unknown::sort(s.mem, v).is_none() {
+                    // Whatever is there has a text, and which members it has is not asked for that.
+                    //
+                    // Residual: what a page reads from that text again is not known to be what is there. The next diff keeps the place
+                    // beside the text. Absence shows as: a page that copies its state by JSON asks for the members under another name.
+                    if need!(s.ask_whether(Question::Is(v, Sort::Nothing))) {
+                        return s.give(VALUE, Value::UNDEFINED, 10);
+                    }
+                    return s.to(12);
+                }
                 return match unknown::known(s.mem, v) {
                     Some(known) => s.give(VALUE, known, 10),
                     // One of a primitive sort, which has no `toJSON`.
@@ -859,6 +869,20 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                 };
             }
             match operate::kind(v) {
+                // One that is read from JSON has no function of its own, so another text says nothing else here.
+                Kind::Object(r)
+                    if s.mem.get(r).is(Class::Json)
+                        && s.interpreter
+                            .own(s.mem, r, Key::Name(Name::TO_JSON))
+                            .is_none() =>
+                {
+                    let above = s.mem.get(r).prototype.some();
+                    let above = above.map_or(Value::UNDEFINED, Value::object);
+                    match above {
+                        Value::UNDEFINED => s.to(12),
+                        above => s.get_name(above, Name::TO_JSON, NOW, 11),
+                    }
+                }
                 Kind::Object(_) | Kind::BigInt(_) => s.get_name(v, Name::TO_JSON, NOW, 11),
                 _ => s.to(12),
             }
@@ -1095,6 +1119,8 @@ fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
     let store = s.interpreter.store;
     let Some(example) = unknown::example(s.mem, v) else {
         let text = unknown::without_example(store, s.mem, &[v], Sort::Text);
+        // Whatever it is, it is not the empty text.
+        unknown::is_never_empty(s.mem, text);
         return Ok(Some(text));
     };
     if unknown::known(s.mem, v).is_none() && text::is_text(example) {
@@ -1121,7 +1147,7 @@ fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
         }
     }
     let text = text::of_units(s.mem, &units);
-    Ok(Some(unknown::derived(s.mem, &[v], text)))
+    Ok(Some(unknown::derived_text(s.mem, &[v], text)))
 }
 
 /// The quoted form of `v`, whose units are those of `text`: `v` itself between the quotes where none of them has to be escaped.
@@ -1134,7 +1160,7 @@ fn quoted(s: &mut Step<'_, '_>, v: Value, text: Value) -> Result<Value, Next> {
         v
     } else {
         let escaped = text::of_units(s.mem, &units[1..units.len() - 1]);
-        unknown::derived(s.mem, &[v], escaped)
+        unknown::derived_text(s.mem, &[v], escaped)
     };
     let text = s.join(mark, inside)?;
     s.join(text, mark)

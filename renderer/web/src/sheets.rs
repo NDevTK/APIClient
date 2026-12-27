@@ -15,7 +15,7 @@ use crate::style::tokenized;
 use crate::tree::is_connected;
 use crate::visit::Window;
 use crate::{address, body, document, fonts, imports, media};
-use crate::{platform, script, stylesheet, svg_files, tasks, window};
+use crate::{platform, scheme, script, stylesheet, svg_files, tasks, window};
 use ::fonts::Face;
 use encoding::Encoding;
 use renderer_base::hash::Seeded;
@@ -33,11 +33,12 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::recalc::{Moved, Past};
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{InLayer, Rules, Used};
+use renderer_css::scheme::Schemes;
 use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::{Reader, Sheet};
 use renderer_css::stand::Stands;
-use renderer_css::style::Style;
+use renderer_css::style::{Computed, Style};
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -103,6 +104,7 @@ pub struct Styled {
     /// The address that those of the sheets of `style` elements are relative to.
     base: Option<Arc<Base>>,
     is_quirky: bool,
+    pub schemes: Schemes,
     /// The window that its media queries were asked of.
     sizes: Window,
     /// The elements that have or may have a sheet.
@@ -695,11 +697,13 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let base = text::whole(interpreter.store, mem, base).to_string();
     let base = Base::of(&base, node::encoding(mem, document));
     let is_quirky = mem.get(document).has(flag::QUIRKS);
+    let schemes = scheme::of_page(interpreter.store, mem, document, sizes.prefers_dark);
     let faces = fonts::of_page(interpreter, mem);
     let fonts = fonts_of(interpreter, &faces);
     let stand = changed.as_ref().zip(old.as_ref()).filter(|(changed, old)| {
         old.base.as_deref() == base.as_ref()
             && old.is_quirky == is_quirky
+            && old.schemes == schemes
             && old.fonts == fonts
             && old.adopted == adopted
             && !old.has_other_sheets(mem, None, (&old.owners, &old.adopted), changed)
@@ -719,6 +723,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 quirks: is_quirky,
                 base: base.clone(),
                 fonts: fonts.clone(),
+                schemes,
                 ..Environment::default()
             };
             let (rules, maker) = set(interpreter, used, environment, sizes);
@@ -803,6 +808,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         boxes,
         base,
         is_quirky,
+        schemes,
         owners,
         faces,
         fonts,
@@ -1108,10 +1114,32 @@ impl Styled {
         resolver.length(&maker, self.matching(answers), element, unit)
     }
 
+    /// See `Maker::custom`.
+    pub fn custom(&self, style: &Style, name: Name) -> Computed {
+        held(&self.maker).custom(style, name)
+    }
+
+    /// See `Maker::is_continuous`.
+    pub fn is_continuous(
+        &self,
+        store: &Store,
+        name: Name,
+        ends: [&Computed; 2],
+        current: &Computed,
+    ) -> bool {
+        held(&self.maker).is_continuous(store, name, ends, current)
+    }
+
     /// See `Resolver::over`.
     pub fn over(&self, answers: &Answers<'_>, r: Ref<Node>, text: Text) -> Option<Arc<Style>> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         resolver.over(&mut maker, &self.scopes, self.matching(answers), r, text)
+    }
+
+    /// See `Resolver::moved`.
+    pub fn moved(&self, answers: &Answers<'_>, r: Ref<Node>) -> Option<Arc<Style>> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        resolver.moved(&mut maker, &self.scopes, self.matching(answers), r)
     }
 
     /// The style by the second declarations of what is in something that has the first.

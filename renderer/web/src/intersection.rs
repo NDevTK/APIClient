@@ -4,7 +4,7 @@
 //! `clip-path`; and targets in the documents of frames. The next diffs build: the painting order, which says what covers what; and each
 //! of the others with what makes it. Absence shows as: an advertisement that counts itself as never seen.
 
-use crate::boxes::{self, Rect, View, client_size};
+use crate::boxes::{self, Rect, View};
 use crate::given::Given;
 use crate::member::{Built, NEW, does, thread, web};
 use crate::request::{self, Use};
@@ -296,7 +296,7 @@ pub const OBSERVER: &[Built] = &[
 ];
 
 /// The sides of an area from the left on: where it begins along both axes, and where it ends.
-type Sides = [f64; 4];
+pub type Sides = [f64; 4];
 
 const ALL: Sides = [
     f64::NEG_INFINITY,
@@ -310,7 +310,7 @@ fn sides([left, top, width, height]: Rect) -> Sides {
 }
 
 /// What two areas have in common, which ends before it begins where that is nothing.
-fn common(a: Sides, b: Sides) -> Sides {
+pub fn common(a: Sides, b: Sides) -> Sides {
     let [left, top] = [0, 1].map(|axis: usize| a[axis].max(b[axis]));
     let [right, bottom] = [2, 3].map(|axis: usize| a[axis].min(b[axis]));
     [left, top, right, bottom]
@@ -330,18 +330,8 @@ fn grown(rect: Rect, margin: &Margin) -> Rect {
 
 /// The padding box of an element that cuts off what is in it, along both axes or as far as nothing is cut.
 fn port(view: &View<'_>, r: Ref<Node>, margin: Option<&Margin>) -> Option<Rect> {
-    let own = view.own(r)?;
+    let (own, rect) = view.port_of(r)?;
     let cuts = own.style.overflow.map(|of| of != Overflow::Visible);
-    if cuts == [false; 2] {
-        return None;
-    }
-    let (at, border, size) = (view.rect(r), boxes::client_corner(&own), client_size(&own));
-    let rect = [
-        at[0] + border[0].pixels(),
-        at[1] + border[1].pixels(),
-        size[0].pixels(),
-        size[1].pixels(),
-    ];
     let rect = match margin {
         Some(margin) if own.style.scrolls() => grown(rect, margin),
         _ => rect,
@@ -405,6 +395,19 @@ fn left_by(view: &View<'_>, asks: &Asks, r: Option<Ref<Node>>, known: &mut Left)
         known.insert(r, left);
     }
     left
+}
+
+/// What the window and all boxes around an element leave of it, or none where they leave nothing.
+pub fn left_around(view: &View<'_>, r: Ref<Node>) -> Option<Sides> {
+    let nothing = [(0.0, false); 4];
+    let asks = Asks {
+        root: None,
+        root_margin: nothing,
+        scroll_margin: nothing,
+        thresholds: Vec::new(),
+    };
+    let left = left_by(view, &asks, view.container(r), &mut Left::default())?;
+    Some(common(left, sides(window(view))))
 }
 
 /// What a frame finds of a target.

@@ -32,7 +32,7 @@ use renderer_layout::hit::On;
 use renderer_layout::lines::{Faces, Units};
 use renderer_layout::place::Advances;
 use renderer_layout::stacking::stacks;
-use renderer_layout::style::{Inner, Overflow, TextStyle, length, word, words};
+use renderer_layout::style::{Inner, TextStyle, length, word, words};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashSet;
 
@@ -49,7 +49,12 @@ pub fn asked<R>(
     }
     let styled = boxes::ready(s)?;
     let view = |view: Option<View<'_>>| view.map(|view| ask(&view));
-    Ok(boxes::view(s.interpreter, s.mem, &styled, view))
+    let found = boxes::view(s.interpreter, s.mem, &styled, view);
+    // A length in a unit of a font that no style asked for is one of a font that was not measured.
+    match styled.asks_fonts() {
+        true => Err(Next::More),
+        false => Ok(found),
+    }
 }
 
 /// Whether an element is one in a drawing, which has no box but a `foreignObject`.
@@ -207,7 +212,8 @@ fn scroll_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
         if let Scrolls::Window = scrolls(view, r) {
             return view.window().whole()[AXIS];
         }
-        let size = view.own(r).map(|own| scroll_size(&own)[AXIS]);
+        let own = view.laid().inside_of(r);
+        let size = own.map(|(own, _)| scroll_size(&own)[AXIS]);
         size.unwrap_or_default()
     })
 }
@@ -570,15 +576,8 @@ fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> Option<Rect> {
     let [[x, y], size] = [window.start, window.size].map(|of| of.map(LayoutUnit::pixels));
     let mut left = cut(of(place), of([x, y, size[0], size[1]]));
     let mut around = std::iter::successors(view.container(r), |r| view.container(*r));
-    let hides = |r: &Ref<Node>| {
-        let own = view.own(*r)?;
-        (own.style.overflow != [Overflow::Visible; 2]).then_some((*r, own))
-    };
-    while let Some((of_box, own)) = around.find_map(|r| hides(&r)) {
-        let (at, border) = (view.rect(of_box), boxes::client_corner(&own));
-        let size = client_size(&own).map(LayoutUnit::pixels);
-        let corner = [0, 1].map(|axis: usize| at[axis] + border[axis].pixels());
-        left = cut(left, of([corner[0], corner[1], size[0], size[1]]));
+    while let Some((_, port)) = around.find_map(|r| view.port_of(r)) {
+        left = cut(left, of(port));
     }
     (left[2] > left[0] && left[3] > left[1]).then_some(left)
 }
@@ -834,9 +833,8 @@ pub fn bring(
         let corner = match scroller == document {
             true => view.window().start.map(LayoutUnit::pixels),
             false => {
-                let of = view.own(scroller).expect("it scrolls");
-                let (at, border) = (view.rect(scroller), boxes::client_corner(&of));
-                [at[0] + border[0].pixels(), at[1] + border[1].pixels()]
+                let (_, port) = view.port_of(scroller).expect("it scrolls");
+                [port[0], port[1]]
             }
         };
         let (of, size) = match scroller == document {

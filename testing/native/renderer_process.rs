@@ -8,7 +8,9 @@
 
 use apiclient_messages::fonts::{File, Font, Question};
 use apiclient_messages::picture::{Area as Part, Frame, MEMORY, TILE, TILES, Tile, Wanted};
-use apiclient_messages::records::{Content, Finding, Long, Record, Runs, Sighting, Step};
+use apiclient_messages::records::{
+    self, Behind, Content, Finding, Held, Long, Record, Runs, Sighting, Step, Text, Words,
+};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Size, Target, Window};
 use apiclient_messages::{
@@ -213,6 +215,9 @@ struct Said {
     threw: Vec<String>,
     asked: Vec<Asked>,
     records: Vec<Record>,
+    /// Those that its records name, by their numbers.
+    texts: Vec<Text>,
+    questions: Vec<records::Question>,
     did: Vec<(u32, Did)>,
 }
 
@@ -246,6 +251,8 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Did { at, did } => said.did.push((at, did)),
                 Long::Finding { finding } => said.findings.push(finding),
                 Long::Sighting { .. } => {}
+                Long::Question { question } => said.questions.push(question),
+                Long::Text { text } => said.texts.push(text.text),
             },
             event if heard.gives_font(&event) => {}
             event if heard.gives_time(&event) => {}
@@ -805,7 +812,7 @@ fn a_visit_finds_what_another_left() {
 }
 
 /// What breaks the conversation, by how the stand-in does it. `None` where it speaks as it may: the control.
-fn breaks() -> [(&'static str, Option<IsExpected>); 22] {
+fn breaks() -> [(&'static str, Option<IsExpected>); 23] {
     let bytes = |broken: &Broken| matches!(broken, Broken::Bytes(_));
     let paths = |broken: &Broken| *broken == Broken::Paths(Document(1));
     [
@@ -831,6 +838,7 @@ fn breaks() -> [(&'static str, Option<IsExpected>); 22] {
         ("draws", Some(paths)),
         ("forces", Some(paths)),
         ("finds", Some(paths)),
+        ("names", Some(|b| *b == Broken::Order(Document(1)))),
         (
             "unopened",
             Some(|broken| *broken == Broken::Attack(Document(1))),
@@ -948,6 +956,8 @@ fn stand_in(mode: &str) -> ! {
             down: 0,
             holds: List::new(Vec::new()).expect("short"),
             ground: 0,
+            thumb: 0,
+            track: 0,
             stills: 0,
             tiles: List::new(vec![tile]).expect("short"),
             backdrops: List::new(Vec::new()).expect("none"),
@@ -1025,6 +1035,20 @@ fn stand_in(mode: &str) -> ! {
             sighting: Sighting {
                 record: 1,
                 held: List::new(Vec::new()).expect("short"),
+            },
+        }),
+        "names" => part(Long::Sighting {
+            sighting: Sighting {
+                record: 1,
+                held: List::new(vec![Held {
+                    source: 0,
+                    text: Words {
+                        begin: Text::new("a").expect("short"),
+                        length: 1,
+                        behind: Some(Behind { text: 0, at: 0 }),
+                    },
+                }])
+                .expect("short"),
             },
         }),
         "unopened" => part(Long::Finding {
@@ -1297,6 +1321,41 @@ fn no_renderer_fills_or_holds_the_zone() {
 
 /// A check that fails in the sealed renderer is stated with its place, and the process aborts. The zone's side sends nothing out of
 /// order, so the bytes of a document that was not committed go around it.
+fn a_reply_is_said_once() {
+    // Each record has a question of its own about the one reply, and those before it.
+    let page = "<!doctype html><script>fetch('/all').then(r => r.text()).then(text => {
+            for (let i = 0; i < 200; i++) if (text.includes('no ' + i + '.')) fetch('/api/' + i);
+        });</script>";
+    const LONG: usize = 500_000;
+    let server = |asked: &Asked| {
+        if asked.way.forced || asked.way.pinned {
+            return Answer::Unsent;
+        }
+        let words = (0..200).step_by(2).map(|i| format!("no {i}. "));
+        let text = words.collect::<String>() + &"x".repeat(LONG);
+        Answer::Reply(reply(&asked.address, 200, text.into_bytes()))
+    };
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
+    heard.commit(1, "http://a.test/", "", page.as_bytes());
+    let said = solve_with(&mut heard, 1, server);
+    let size = |long: Long| long.bytes().expect("it was said").len();
+    let texts: usize = said.texts.iter().map(|text| text.len()).sum();
+    let (count, asked) = (said.records.len(), said.questions.len());
+    let questions = said.questions.into_iter();
+    let questions: usize = questions
+        .map(|question| size(Long::Question { question }))
+        .sum();
+    let records = said.records.into_iter();
+    let records: usize = records.map(|record| size(Long::Record { record })).sum();
+    let long = said.texts.iter().filter(|text| text.len() > LONG).count();
+    assert!(
+        count >= 100 && long == 1 && records + questions < 200_000,
+        "{count} records of {records} bytes, {asked} questions of {questions} bytes, {} texts of {texts} bytes, {long} of them of the whole reply",
+        said.texts.len()
+    );
+    heard.end();
+}
+
 fn a_crash_is_stated() {
     let (ours, theirs) = channel();
     let program = Path::new(RENDERER);
@@ -1364,6 +1423,7 @@ fn main() {
     what_stands_still_is_drawn_once();
     a_renderer_that_breaks_the_conversation_is_ended();
     no_renderer_fills_or_holds_the_zone();
+    a_reply_is_said_once();
     a_crash_is_stated();
     println!("renderer_process: every test passed");
 }

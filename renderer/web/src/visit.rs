@@ -133,6 +133,8 @@ pub struct Window {
     pub view: [u32; 2],
     pub outer: [u32; 2],
     pub screen: [u32; 2],
+    /// mediaqueries-5 §11.5: the person asks for the dark scheme.
+    pub prefers_dark: bool,
 }
 
 impl Default for Window {
@@ -141,6 +143,7 @@ impl Default for Window {
             view: [1280, 720],
             outer: [1280, 807],
             screen: [1920, 1080],
+            prefers_dark: false,
         }
     }
 }

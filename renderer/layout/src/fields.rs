@@ -6,9 +6,10 @@
 //! of sight.
 
 use crate::store::BoxId;
-use crate::style::{BoxStyle, Collapse, Length, TextStyle};
+use crate::style::{BoxStyle, Collapse, Length, Overflow, TextStyle, word};
 use crate::tree::Natural;
 use crate::unit::LayoutUnit;
+use renderer_css::style::Style;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{Mem, Ref};
@@ -37,16 +38,20 @@ pub enum Drawn {
     Select,
     Checkbox,
     Radio,
+    Range,
+    Progress,
 }
 
 /// What a control is to be drawn as, where its box says no more than how large it is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look {
     pub kind: Drawn,
     pub is_on: bool,
     /// Neither on nor off.
     pub is_mixed: bool,
     pub is_disabled: bool,
+    /// How far a range or a progress is, of 1, or none for one that does not say it.
+    pub share: Option<f32>,
 }
 
 /// What a control has in its box.
@@ -199,11 +204,13 @@ pub fn in_line(style: &TextStyle) -> TextStyle {
     }
 }
 
-/// Beside the text of a select, as Chrome 159 has it: the arrow stands behind it.
-pub fn of_choice() -> BoxStyle {
-    let whole = |side| Length::Of(LayoutUnit::whole(side));
+/// Beside the text of a select, as Chrome 159 has it: the arrow stands behind it, where the page leaves it its look.
+pub fn of_choice(style: &Style) -> BoxStyle {
+    let has_look = word(style, "appearance") != "none";
+    let whole = |side| Length::Of(LayoutUnit::whole(if has_look { side } else { 0 }));
     BoxStyle {
         padding: [whole(1), whole(16), whole(1), whole(4)],
+        overflow: [Overflow::Clip; 2],
         ..BoxStyle::anonymous()
     }
 }

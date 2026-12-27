@@ -1,4 +1,5 @@
 //! Draws each page of `pictures/` with its frames and its canvases and expects the pixels that Chrome had: renderer/paint/tests/pictures.mjs asked it.
+//! What is drawn here is written to the file that the environment names `PICTURE`, to be looked at beside Chrome's.
 
 use raster::Tile;
 use raster::list::{List, Picture};
@@ -147,6 +148,11 @@ fn check(markup: &str, expected: &str, most: u8) {
                 }
             }
         }
+        if let Some(to) = std::env::var_os("PICTURE") {
+            let bytes: Vec<u8> = tile.pixels.iter().flat_map(|of| of[..3].to_vec()).collect();
+            let head = format!("P6 {} {} 255\n", SIZE[0], SIZE[1]).into_bytes();
+            std::fs::write(to, [head, bytes].concat()).expect("written");
+        }
         let first = wrong[..wrong.len().min(20)].join("\n");
         assert!(wrong.is_empty(), "{} pixels\n{first}", wrong.len());
     }
@@ -214,6 +220,47 @@ fn canvases_show_what_was_drawn_on_them() {
     let markup = include_str!("pictures/canvas.html");
     // Chrome lays the picture of a canvas on a page by SkRasterPipeline, which rounds the products of what can be seen through otherwise.
     check(markup, include_str!("pictures/canvas.txt"), 1);
+}
+
+#[test]
+fn controls_are_drawn_in_both_schemes() {
+    let markup = include_str!("pictures/controls.html");
+    // The edges of their round corners, and those of a field that is not enabled.
+    check(markup, include_str!("pictures/controls.txt"), 14);
+}
+
+#[test]
+fn ranges_and_progresses_are_drawn_in_both_schemes() {
+    let markup = include_str!("pictures/gauges.html");
+    // Their round ends.
+    check(markup, include_str!("pictures/gauges.txt"), 28);
+}
+
+#[test]
+fn a_fieldset_has_its_legend_in_its_border() {
+    let markup = include_str!("pictures/fieldsets.html");
+    // Two corners where sides of two shades meet.
+    check(markup, include_str!("pictures/fieldsets.txt"), 20);
+}
+
+#[test]
+fn the_text_of_a_field_is_cut_while_it_has_no_focus() {
+    let markup = include_str!("pictures/cut-fields.html");
+    check(markup, include_str!("pictures/cut-fields.txt"), 0);
+}
+
+#[test]
+fn a_font_without_a_bold_or_slanted_face_gets_one() {
+    let markup = include_str!("pictures/made-faces.html");
+    // The ends of one that is slanted.
+    check(markup, include_str!("pictures/made-faces.txt"), 7);
+}
+
+#[test]
+fn a_dark_scheme_has_a_dark_ground() {
+    let markup = include_str!("pictures/schemes.html");
+    // See raster/src/scroll_bar.rs for the round ends of a thumb.
+    check(markup, include_str!("pictures/schemes.txt"), 5);
 }
 
 #[test]

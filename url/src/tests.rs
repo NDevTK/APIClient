@@ -1,3 +1,4 @@
+use super::Front;
 use super::{Encoding, Origin, Url};
 use crate::parser::Parser;
 
@@ -97,6 +98,7 @@ fn an_address_is_whole_again_of_its_parts() {
             (of.front(), of.path(), of.query()),
             (url.front(), url.path(), query)
         );
+        assert_eq!(Front::of(url.front().text), url.front());
         // Its record is the one it was made of.
         assert_eq!(Url::of(&url.record()).as_str(), text);
     }
@@ -107,6 +109,20 @@ fn an_address_is_whole_again_of_its_parts() {
         url.host_str().expect("a host"),
     ];
     assert_eq!((parts, url.port()), (["u", "p", "h"], Some(1)));
+}
+
+#[test]
+fn what_is_no_front_has_its_places_in_it() {
+    for text in [
+        "", "null", "a:", "a:/", "a://", "://", "a://@", "a://:@:", "]:[@",
+    ] {
+        let of = Front::of(text);
+        let parts = [of.protocol(), of.username(), of.password(), of.host_name()];
+        assert!(parts.iter().all(|part| text.contains(part)), "{text:?}");
+        assert!(text.contains(of.port()));
+        let whole = Url::of_parts(of, "/p", false, None, None);
+        assert!(whole.as_str().ends_with("/p") && text.starts_with(whole.scheme()));
+    }
 }
 
 #[test]

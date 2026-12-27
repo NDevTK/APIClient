@@ -1,7 +1,7 @@
 //! The visit has its picture while its scripts run, between two of its tasks.
 
 use renderer_faces::{Ask, FaceTable, Font, Shared};
-use renderer_solver::{Explorer, Visit, Waits};
+use renderer_solver::{Explorer, Shown, Visit, Waits};
 
 /// It makes one box higher in each of so many tasks, none of which waits for another.
 const PAGE: &str = "<!doctype html><div id=box style='background: red'></div><script>
@@ -74,7 +74,7 @@ p.style.cssText = 'font-family: Other; height: 77777px'; p.append('new'); docume
     let mut height = 0;
     loop {
         let waits = page.turn(10_000);
-        if let Some((_, picture)) = page.paint(100) {
+        if let Some((_, Shown::Page(picture))) = page.paint(100) {
             height = picture.size[1];
         }
         let asks = faces.table().asks();

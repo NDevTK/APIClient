@@ -214,6 +214,13 @@ pub enum Solver {
     Full,
 }
 
+impl Solver {
+    /// Whether it ended before it had run what it could reach.
+    pub fn is_early(self) -> bool {
+        !matches!(self, Solver::Running | Solver::Done)
+    }
+}
+
 impl PanelState {
     /// `tab`'s list of `rows`; what the panel shows on every tab is the session's to
     /// state.

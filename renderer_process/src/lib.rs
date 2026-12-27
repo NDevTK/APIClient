@@ -73,7 +73,14 @@ fn crashed(panic: &std::panic::PanicHookInfo<'_>) {
     std::process::abort();
 }
 
-fn listen(to: &Sender<ToRenderer>, draw: Option<&Sender<Draws>>) {
+/// What the documents' thread hears.
+enum Hears {
+    Zone(ToRenderer),
+    /// The window takes another picture of the document, or no more until it is told that it does.
+    Looks(Number, bool),
+}
+
+fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
     let (channel, _) = CHANNEL.get().expect("it is set before anything runs");
     let mut channel: &Channel = channel;
     let mut reader = Reader::default();
@@ -94,7 +101,7 @@ fn listen(to: &Sender<ToRenderer>, draw: Option<&Sender<Draws>>) {
                     let draw = draw.expect("the zone is shown what it gave memory for");
                     draw.send(Draws::Shown(document, frame, wants)).is_ok()
                 }
-                message => to.send(message).is_ok(),
+                message => to.send(Hears::Zone(message)).is_ok(),
             };
             assert!(is_taken, "no thread of this process ends first");
         }
@@ -129,9 +136,16 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
     }
 }
 
+/// Says when something that is seen of a document moves, where that is new.
+fn say_moves(document: Number, of: &mut Document<'_>) {
+    if let Some(at) = of.moves() {
+        say(&ToHost::Moves { document, at });
+    }
+}
+
 /// Runs the documents within `most` bytes of memory.
 fn solves(
-    from: &Receiver<ToRenderer>,
+    from: &Receiver<Hears>,
     draw: Option<&Sender<Draws>>,
     (files, faces): (&Arc<Files>, &Shared),
     most: u64,
@@ -147,6 +161,16 @@ fn solves(
             Some(from.recv().expect("the listener ends the process"))
         } else {
             from.try_recv().ok()
+        };
+        let next = match next {
+            Some(Hears::Zone(message)) => Some(message),
+            Some(Hears::Looks(document, is_on)) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                of.looks(is_on);
+                say_moves(document, of);
+                continue;
+            }
+            None => None,
         };
         match next {
             Some(ToRenderer::Commit {
@@ -255,10 +279,11 @@ fn solves(
                 for (number, of) in &mut documents {
                     let picture = of.paint(QUANTUM, &mut |said| say(&said.of(*number)));
                     if let Some((at, picture)) = picture {
-                        let told = Draws::Page(*number, at, picture);
+                        let told = Draws::Looks(*number, at, picture);
                         let draw = draw.expect("a visit is given memory to draw in");
                         draw.send(told)
                             .expect("the drawing thread never ends first");
+                        say_moves(*number, of);
                     }
                 }
                 let Some(document) = running.pop_front() else {
@@ -289,19 +314,24 @@ fn solves(
                 did.for_each(|did| say_did(&mut requests, document, of, did));
                 faces::asks(&mut faces.table()).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
-                let (records, sightings) = of.records();
-                let records = records.iter().map(|of| {
-                    let asked = of
-                        .asked
-                        .and_then(|number| requests.number(document, number));
-                    records::record(of, asked)
-                });
-                let sightings = sightings.iter().map(records::sighting);
-                let findings = of.findings();
-                let findings = findings.iter().map(records::finding);
-                for long in records.chain(sightings).chain(findings) {
-                    records::said(document, long).iter().for_each(say);
+                let (questions, records, sightings) = of.records();
+                let mut say_long = |long| records::said(document, long).iter().for_each(say);
+                for question in &questions {
+                    let long = records::question(question, &mut of.texts);
+                    of.texts.before(long).for_each(&mut say_long);
                 }
+                for record in &records {
+                    let asked = record.asked;
+                    let asked = asked.and_then(|number| requests.number(document, number));
+                    let long = records::record(record, asked, &mut of.texts);
+                    of.texts.before(long).for_each(&mut say_long);
+                }
+                for sighting in &sightings {
+                    let long = records::sighting(sighting, &mut of.texts);
+                    of.texts.before(long).for_each(&mut say_long);
+                }
+                let findings = of.findings();
+                findings.iter().map(records::finding).for_each(say_long);
                 if of.runs {
                     running.push_back(document);
                 } else if of.rests(&waits) {
@@ -314,6 +344,7 @@ fn solves(
                         memory: renderer_solver::taken() as u64,
                         done: of.done,
                     });
+                    say_moves(document, of);
                 }
             }
         }
@@ -339,13 +370,20 @@ pub fn run(says: Says) -> ! {
     let mut threads: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
     if let Some(memory) = memory {
         let (tell, drawn) = channel();
+        let looked = to.clone();
         draw = Some(tell);
         let files = files.clone();
         let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
         let (hands, others) = Hands::new(hands::count(processors) - 1);
         threads.push(Box::new(move || {
             raster_memory::keep(KEPT);
-            raster::run(&drawn, &Arc::new(memory), &hands, files, &say);
+            let looks = |document, is_on| {
+                let told = Hears::Looks(document, is_on);
+                looked
+                    .send(told)
+                    .expect("the documents' thread never ends first");
+            };
+            raster::run(&drawn, &Arc::new(memory), &hands, files, (&say, &looks));
         }));
         for other in others {
             threads.push(Box::new(move || {

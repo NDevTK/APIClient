@@ -13,7 +13,7 @@ use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
-use crate::record::{Record, Sighting};
+use crate::record::{self, Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
@@ -401,6 +401,8 @@ pub struct Explorer<'s> {
     /// How many requests differ in no more than their queries, headers and bodies, by the rest: see `is_another`.
     pub(crate) asked_of: HashMap<Name, u32>,
     spent: u64,
+    /// How many arms a text has led to that ran, or waited, with their answers given.
+    marked: u32,
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
     walked: u64,
@@ -453,6 +455,8 @@ pub struct Explorer<'s> {
     pub records: Vec<Record>,
     /// Other values that a record's sources held on a path that made it too.
     pub sightings: Vec<Sighting>,
+    /// The questions that the records name, each behind the one before it.
+    pub questions: Vec<record::Question>,
     /// What the page did, in its order, on the path that is the visit: the one of neither of `Marks`, as it goes the first time.
     /// Each with the milliseconds since the page began, by its own clock. Who shows the page takes them out.
     pub did: Vec<(f64, Did)>,
@@ -541,6 +545,7 @@ impl<'s> Explorer<'s> {
             spent: 0,
             worked: 0,
             walked: 0,
+            marked: 0,
             queue: Queue::default(),
             again: VecDeque::new(),
             is_apart: visit.is_apart,
@@ -569,6 +574,7 @@ impl<'s> Explorer<'s> {
             network,
             records: Vec::new(),
             sightings: Vec::new(),
+            questions: Vec::new(),
             did: Vec::new(),
             recorder: Recorder::default(),
             pictures: None,
@@ -712,9 +718,10 @@ impl<'s> Explorer<'s> {
         match next {
             None => {}
             Some(Turn::Of(Item::World(waiting)))
-                if waiting.stand.way.is_replaced() || self.is_done(waiting.aim.as_ref()) => {}
+                if waiting.stand.way.is_replaced(self.marked)
+                    || self.is_done(waiting.aim.as_ref()) => {}
             Some(Turn::Of(Item::Seek(seek)))
-                if seek.of.is_replaced() || self.is_done(Some(&seek.aim)) => {}
+                if seek.of.is_replaced(self.marked) || self.is_done(Some(&seek.aim)) => {}
             Some(Turn::Of(Item::World(waiting))) => self.run(waiting, &mut work),
             Some(Turn::Of(Item::Seek(seek))) => self.search(seek, &mut work),
             Some(Turn::Of(Item::Attack(attack))) => self.seek_attack(*attack),
@@ -967,6 +974,7 @@ impl<'s> Explorer<'s> {
         way.reads(Source {
             held,
             facts: self.texts(source),
+            is_sought: false,
             asked: RefCell::default(),
             digest: 0,
             read,
@@ -1467,7 +1475,7 @@ impl<'s> Explorer<'s> {
         };
         if let Some(aim) = here.aim.take_if(|aim| is_there(aim)) {
             self.counts.solved += 1;
-            aim.mark.set(true);
+            self.marked += u32::from(!aim.mark.replace(true));
         }
         self.miss(here.aim.take());
     }
@@ -1570,6 +1578,7 @@ impl<'s> Explorer<'s> {
             visit,
             class,
             facts: self.texts(source),
+            is_sought: false,
             asked: RefCell::default(),
             digest: 0,
             read,
@@ -1723,7 +1732,8 @@ impl<'s> Explorer<'s> {
             }
             here.replay = None;
         }
-        let answer = likely.unwrap_or(true);
+        let answer = self.is_given(question).or(likely);
+        let answer = answer.unwrap_or_else(|| here.way.goes_round(question, yes));
         let (mine, other) = (fact(answer), fact(!answer));
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
             self.counts.proven += 1;
@@ -1750,12 +1760,12 @@ impl<'s> Explorer<'s> {
             let asks = mine.as_ref().or(other.as_ref());
             if came && aim.is_answered_without(asks) {
                 self.counts.solved += 1;
-                aim.mark.set(true);
+                self.marked += u32::from(!aim.mark.replace(true));
                 // This one is another question, and nobody's yet.
                 here.from = here.from.min(number);
             } else if came && likely == Some(aim.answer) {
                 self.counts.solved += 1;
-                aim.mark.set(true);
+                self.marked += u32::from(!aim.mark.replace(true));
             } else {
                 self.counts.strayed += 1;
                 if came && likely.is_some() {

@@ -16,7 +16,8 @@ use raster::list::{Paint, Shape, pen_scale};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Path, Rect, Rule};
-use renderer_canvas::text::{Glyph, Set};
+use raster::stroke::Pen;
+use renderer_canvas::text::{Glyph, Set, thick};
 use renderer_css::keywords::kw;
 use renderer_css::style::Style;
 use renderer_css::transform::Flat;
@@ -344,7 +345,10 @@ impl Walk {
         let (faces, pictures) = letters;
         let (within, port) = (place.within, place.around.port);
         let figure = match tag {
-            "image" => Some(Figure::Rect(place::boxed(tree, r, style, port))),
+            "image" => {
+                let own = place::boxed(tree, r, style, port);
+                (!own.is_empty()).then_some(Figure::Rect(own))
+            }
             _ => Figure::of(tree, r, style, port),
         };
         if figure.is_none() && !is_container(tag) && tag != "text" {
@@ -989,7 +993,17 @@ fn write(
                     _ => None,
                 };
                 let Some(color) = color else {
-                    let outline = own.lined(&glyph.face, glyph.glyph, glyph.at, |path| path);
+                    let more = own.more(&glyph.face);
+                    let outline = own.lined(&glyph.face, glyph.glyph, glyph.at, |path| {
+                        match pen.is_none() && more > 0.0 {
+                            true => thick(&path, more),
+                            false => path,
+                        }
+                    });
+                    let pen = pen.map(|pen| Pen {
+                        width: pen.width + more,
+                        ..pen
+                    });
                     let Some(path) = outline else {
                         continue;
                     };

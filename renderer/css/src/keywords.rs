@@ -45,6 +45,20 @@ keywords! {
     R "r", G "g", B "b", H "h", S "s", L "l", W "w", C "c", A "a", X "x", Y "y", Z "z", ALPHA "alpha",
 }
 
+/// css-cascade-5 §7.3 CSS-wide keywords, by its name in whatever case.
+pub fn wide(name: &str) -> Option<Keyword> {
+    let all = &NAMED[..usize::from(kw::DEFAULT.0)];
+    let at = all
+        .iter()
+        .position(|word| name.eq_ignore_ascii_case(word))?;
+    Some(Keyword(at as u16))
+}
+
+/// css-values-4 §4.2 `<custom-ident>`: whether a name can be none that an author chooses, since it is a wide keyword or `default`.
+pub fn is_reserved(name: &str) -> bool {
+    wide(name).is_some() || name.eq_ignore_ascii_case(NAMED[usize::from(kw::DEFAULT.0)])
+}
+
 /// All of them, once the definitions are read.
 #[derive(Debug)]
 pub struct Keywords {

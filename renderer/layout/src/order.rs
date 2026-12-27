@@ -373,7 +373,8 @@ impl Walk {
                 content @ (Content::Blocks(_)
                 | Content::Table(_)
                 | Content::Part(_)
-                | Content::Columns(_)),
+                | Content::Columns(_)
+                | Content::Fieldset(_)),
                 Parts::Blocks(_) | Parts::Some(_),
             ) => {
                 let boxes = content.kids().expect("they are boxes");
@@ -863,6 +864,9 @@ pub trait Eye {
     /// A piece of a line that is no box of its own.
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
 
+    /// The sign at the end of a line that is cut, above its pieces.
+    fn ellipsis(&mut self, _laid: Laid<'_>, _found: &Found, _own: &Lines, _line: &Line) {}
+
     /// An outline, above all else that is in the group and is not positioned: css-ui-4 §3.
     fn outline(&mut self, _laid: Laid<'_>, _of: Ringed, _work: &mut Work) {}
 }
@@ -1111,6 +1115,10 @@ impl Order {
                     if let Some(of) = of {
                         let at = of.map(|of| of as usize);
                         self.piece(laid, (&context, own, all), at, eye, work);
+                    } else if own.unit.part.is_none() {
+                        work.charge(all.len() as u64 / 16);
+                        let cut = all.iter().filter(|line| line.ellipsis.is_some());
+                        cut.for_each(|line| eye.ellipsis(laid, &self.found, own, line));
                     }
                     return;
                 }
@@ -1120,8 +1128,14 @@ impl Order {
                     Some(_) => [lines, line, piece + 1],
                 };
                 self.tasks.push(Task::Lines(context.clone(), group, next));
-                if all.get(line).is_some_and(|line| piece < line.pieces.len()) {
-                    self.piece(laid, (&context, own, all), [line, piece], eye, work);
+                match all.get(line) {
+                    Some(of) if piece < of.pieces.len() => {
+                        self.piece(laid, (&context, own, all), [line, piece], eye, work);
+                    }
+                    Some(of) if of.ellipsis.is_some() => {
+                        eye.ellipsis(laid, &self.found, own, of);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1135,7 +1149,12 @@ impl Order {
         eye: &mut impl Eye,
         work: &mut Work,
     ) {
-        let piece = &lines[line].pieces[piece];
+        let whole = &lines[line].pieces[piece];
+        let ellipsis = lines[line].ellipsis.as_deref();
+        let left = ellipsis.map_or(Some(*whole), |cut| cut.left_of(piece, whole));
+        let Some(piece) = &left else {
+            return;
+        };
         if let Shows::Box(_) | Shows::Away = piece.shows {
             let atomic = own.atomics.iter().find(|(item, _)| *item == piece.item);
             // One that is out of the flow may stand in another column.

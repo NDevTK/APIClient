@@ -147,8 +147,10 @@ impl Spot {
                 Key::Name(name) => store.text(name).to_string(),
                 Key::Index(index) => index.to_string(),
                 Key::Open(name) => {
-                    let example = unknown::example(mem, name).expect("made with one");
-                    text::whole(store, mem, example).to_string()
+                    let example = unknown::example(mem, name);
+                    example.map_or("?".to_owned(), |example| {
+                        text::whole(store, mem, example).to_string()
+                    })
                 }
             };
             pointer.push('/');
@@ -418,7 +420,8 @@ pub fn is_open(mem: &Mem, r: Ref<Object>) -> bool {
     of.is(Class::Array) && !mem.get(array_elements(of)).spot.is_none()
 }
 
-/// Has the path say that an array of the text ends where it does, or how many more elements it has: each is a member that the text lacks.
+/// Has the path say that an array of the text ends where it does, or how many more elements it has: each is a member that the text lacks. Of one
+/// that has some it is asked first whether it is empty, which is another matter to most pages than how many there are.
 /// Whoever reads the length of an array or comes to its end asks it once.
 pub fn end_of(
     interpreter: &mut Interpreter<'_>,
@@ -426,6 +429,15 @@ pub fn end_of(
     object: Ref<Object>,
 ) -> Result<(), Question> {
     let elements = array_elements(mem.get(object));
+    let first = mem.get(elements).list.get(mem, 0);
+    if let Some(first) = first.filter(|v| of(mem, *v).is_some()) {
+        let is_empty = Question::Is(first, Sort::Nothing);
+        if unknown::fixed(interpreter.store, mem, is_empty).ok_or(is_empty)? {
+            let of = mem.edit(elements);
+            (of.length, of.list, of.spot) = (0, List::default(), Ref::default());
+            return Ok(());
+        }
+    }
     while let Some(spot) = mem.get(elements).spot.some() {
         let length = mem.get(spot).length;
         // A page that added elements of its own did so behind the end, as it stood there.

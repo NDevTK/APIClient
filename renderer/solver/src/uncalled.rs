@@ -5,11 +5,19 @@ use crate::act::{Act, Does, Next, Stands};
 use crate::explorer::{Explorer, Here, Waiting};
 use crate::queue::{Arm, Queue, Rank, To};
 use crate::stand::Stand;
-use crate::tally::{Stage, Tally};
+use crate::tally::{NAMES, Stage, Tally};
 use crate::way::Way;
+use renderer_base::Text;
+use renderer_content::code::{Compare, Op};
+use renderer_heap::{Ref, Value};
 use renderer_js::closures::{Closure, closures};
+use renderer_js::interpret;
+use renderer_js::property::Key;
+use renderer_js::spot::{self, Sort, Spot};
 use renderer_js::store::{Name, Store};
-use std::collections::{BTreeMap, BTreeSet};
+use renderer_js::unknown::{self, Question, as_unknown};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// A function of the page that nothing in it was seen to call.
@@ -57,6 +65,8 @@ pub(crate) struct Base {
 enum For {
     /// One of those that lie as far from each other as they can.
     Itself,
+    /// It names an address, or a part of one, in a text of its own: see [`those_that_name`].
+    Names,
     /// It stands behind, or before, one whose call led to a request, with so many between them that led to none.
     Beside { misses: u32, is_behind: bool },
 }
@@ -69,6 +79,10 @@ pub(crate) struct Uncalled {
     /// Each by a number that is the less the farther it is from all with a less one: its place among those of its script with the bits
     /// turned round.
     spread: BTreeSet<(u32, Place)>,
+    /// The same, of those that name an address.
+    names: BTreeSet<(u32, Place)>,
+    /// Where each of these begins, by the script.
+    naming: HashMap<u32, HashSet<u32>>,
     /// Where one that led to a request has another beside it: how many led to none on the way there.
     beside: BTreeSet<(u32, Place, bool)>,
 }
@@ -81,7 +95,7 @@ impl For {
         }
     }
 
-    /// For itself, or beside one that led to a request, near it or farther.
+    /// For itself, beside one that led to a request, near it or farther, or for the address that it names.
     fn kind(self) -> usize {
         match self {
             For::Itself => 0,
@@ -89,12 +103,26 @@ impl For {
                 misses: 0..NEAR, ..
             } => 1,
             For::Beside { .. } => 2,
+            For::Names => NAMES,
         }
     }
 }
 
 /// What the source of a function's arguments is called, before the function.
 const ARGUMENTS: &str = "arguments of ";
+
+/// What the language asks of any object, or finds above it: no member of what somebody gives a function as data.
+const METHODS: [&str; 9] = [
+    "constructor",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "then",
+    "toJSON",
+    "toLocaleString",
+    "toString",
+    "valueOf",
+];
 
 /// How many records a walk through a world looks at for a unit of work.
 const LOOKS: u64 = 4;
@@ -115,16 +143,28 @@ impl Uncalled {
         {
             self.beside.pop_first();
         }
-        while self.spread.first().is_some_and(|(_, place)| !waits(place)) {
-            self.spread.pop_first();
+        for all in [&mut self.spread, &mut self.names] {
+            while all.first().is_some_and(|(_, place)| !waits(place)) {
+                all.pop_first();
+            }
         }
         let beside = self.beside.first().copied();
         let beside =
             beside.map(|(misses, place, is_behind)| (For::Beside { misses, is_behind }, place));
         let itself = self.spread.first().map(|(_, place)| (For::Itself, *place));
-        let value = |(why, _): &(For, Place)| tally.value(Stage::of(why.kind(), 0));
-        let both = itself.into_iter().chain(beside);
-        both.max_by(|a, b| value(a).total_cmp(&value(b)))
+        let names = self.names.first().map(|(_, place)| (For::Names, *place));
+        let value =
+            |(why, place): &(For, Place)| tally.value(Stage::of(self.kind(*why, *place), false, 0));
+        let all = itself.into_iter().chain(names).chain(beside);
+        all.max_by(|a, b| value(a).total_cmp(&value(b)))
+    }
+
+    /// What is counted of its calls: those of one that names an address by themselves, whatever they are made for.
+    fn kind(&self, why: For, place: Place) -> usize {
+        match is_naming(&self.naming, place) {
+            true => NAMES,
+            false => why.kind(),
+        }
     }
 
     /// Looks at the one next to the place in its script, with so many between it and one that led to a request: it is to be called, or it goes on
@@ -147,7 +187,7 @@ impl Uncalled {
                     return;
                 }
                 Some((
-                    _,
+                    place,
                     Of::Goes {
                         arm,
                         why,
@@ -155,7 +195,9 @@ impl Uncalled {
                     },
                 )) if reason.is_nearer(*why) => {
                     (*why, *has_passed) = (reason, false);
-                    queue.is_of_kind(*arm, reason.kind());
+                    if !is_naming(&self.naming, *place) {
+                        queue.is_of_kind(*arm, reason.kind());
+                    }
                     return;
                 }
                 Some((_, Of::Goes { .. } | Of::Asked)) | None => return,
@@ -164,12 +206,65 @@ impl Uncalled {
     }
 }
 
+fn is_naming(all: &HashMap<u32, HashSet<u32>>, (script, from): Place) -> bool {
+    all.get(&script).is_some_and(|all| all.contains(&from))
+}
+
 /// How many functions that asked for nothing lie at the most between one that did and one that is called for that, and between those that are
 /// near.
 ///
 /// Placeholders: the methods of a class that a generator wrote stand side by side, and those that somebody wrote among others.
 const FAR: u32 = 16;
 const NEAR: u32 = 2;
+
+/// The functions of a script that have a string, or a part of a template, in their own code that is an address or a part of one: units without a
+/// space, with a letter behind a `/` that begins it or is behind a name. The name of a file is none. Each by the unit that it begins at.
+///
+/// The text is not read as a script here: what is taken for one and is none costs a function its place in an order.
+///
+/// `functions`: where each begins and ends.
+fn those_that_name(text: &Text, functions: impl Iterator<Item = (u32, u32)>) -> HashSet<u32> {
+    let functions = functions.map(|(from, to)| (from, Reverse(to)));
+    let mut functions: Vec<_> = functions.collect();
+    functions.sort_unstable();
+    let mut functions = functions.into_iter().peekable();
+    let mut inside: Vec<(u32, u32)> = Vec::new();
+    let mut found = HashSet::new();
+    // Of the text that a quote began: whether it has such a `/`, whether a dot is behind the last, and the unit before.
+    let mut part: Option<(bool, bool, u8)> = None;
+    for (at, unit) in (0..).zip(text.units()) {
+        inside.truncate(inside.iter().rposition(|of| of.1 > at).map_or(0, |i| i + 1));
+        while let Some((from, Reverse(to))) = functions.next_if(|of| of.0 <= at) {
+            inside.push((from, to));
+        }
+        let unit = u8::try_from(unit).unwrap_or(b'_');
+        part = match (unit, part) {
+            (b'"' | b'\'' | b'`' | b'$', Some((true, false, _))) => {
+                found.extend(inside.last().map(|of| of.0));
+                (unit != b'$').then_some((false, false, 0))
+            }
+            (b'"' | b'\'' | b'`' | b'}', _) => Some((false, false, 0)),
+            (b'$' | b'<' | b'>' | b'\\' | b'(' | b')' | b'{', _) => None,
+            (_, Some(_)) if unit.is_ascii_whitespace() => None,
+            (b'/', Some((is_one, _, before))) => Some((
+                is_one,
+                false,
+                if before == 0 || before.is_ascii_alphanumeric() {
+                    b'/'
+                } else {
+                    b':'
+                },
+            )),
+            (_, Some((is_one, has_dot, before))) => Some((
+                is_one || before == b'/' && unit.is_ascii_alphabetic(),
+                has_dot || unit == b'.',
+                unit,
+            )),
+            (_, None) => None,
+        };
+    }
+    found
+}
 
 impl Called {
     /// The function, for a person.
@@ -225,7 +320,17 @@ impl Explorer<'_> {
         places.sort_unstable();
         for script in places.chunk_by(|a, b| a.0 == b.0) {
             for (i, place) in (0u32..).zip(script) {
-                self.uncalled.spread.insert((i.reverse_bits(), *place));
+                let (source, _) = self.store.source_of(place.0);
+                let naming = self.uncalled.naming.entry(place.0);
+                naming.or_insert_with(|| {
+                    let functions = source.tree.functions.iter();
+                    those_that_name(&source.text, functions.map(|of| (of.from, of.to)))
+                });
+                let all = match is_naming(&self.uncalled.naming, *place) {
+                    true => &mut self.uncalled.names,
+                    false => &mut self.uncalled.spread,
+                };
+                all.insert((i.reverse_bits(), *place));
             }
         }
         self.waits_to_call();
@@ -233,13 +338,17 @@ impl Explorer<'_> {
 
     fn waits_to_call(&mut self) {
         let next = self.uncalled.next(&self.queue.tally);
-        self.queue.is_to_call(next.map(|(why, _)| why.kind()));
+        let kind = next.map(|(why, place)| self.uncalled.kind(why, place));
+        self.queue.is_to_call(kind);
     }
 
     /// Another path goes on from where the next of them stands with a call of it, which it has at once.
     pub(crate) fn calls_next(&mut self) -> Option<Box<Waiting>> {
         let (why, place, Waits { closure, base }) = loop {
-            let (why, place) = self.uncalled.next(&self.queue.tally)?;
+            let Some((why, place)) = self.uncalled.next(&self.queue.tally) else {
+                self.waits_to_call();
+                return None;
+            };
             let of = self.uncalled.all.insert(place, Of::Over);
             let Some(Of::Waits(waits)) = of else {
                 unreachable!("it waits to be called");
@@ -271,7 +380,7 @@ impl Explorer<'_> {
             has_passed: false,
         };
         self.uncalled.all.insert(place, goes);
-        self.queue.is_of_kind(arm, why.kind());
+        self.queue.is_of_kind(arm, self.uncalled.kind(why, place));
         self.queue.counts_turn(arm);
         stand.way.due = vec![Act {
             at,
@@ -373,6 +482,67 @@ impl Explorer<'_> {
         matches!(self.acts(here, true), Next::Done)
     }
 
+    /// Whether the property that the path is to read is read off a list: it is called, as the instruction before a call has the object right behind
+    /// where the function goes, or it is the length or an element.
+    fn is_as_of_a_list(&self) -> bool {
+        let at = interpret::asks_at(&self.world.mem, &self.world.stack);
+        let op = at.map(|(code, at)| (self.store.code(code), at as usize));
+        let Some((code, Op::GetProperty { to, object, site })) =
+            op.map(|(code, at)| (code, code.ops[at]))
+        else {
+            return true;
+        };
+        object == to + 1 || code.sites[site as usize].name == Name::LENGTH
+    }
+
+    /// The answer for an argument of such a call, or a member of one, of which nothing is known: that it is there. Whoever calls the function gives it
+    /// what it takes, and a request has all its parts then.
+    pub(crate) fn is_given(&self, question: Question) -> Option<bool> {
+        let (store, mem) = (self.store, &self.world.mem);
+        let is_open = |v: Value| {
+            let spot = spot::of(mem, v)
+                .filter(|_| matches!(unknown::example(mem, v), None | Some(Value::UNDEFINED)));
+            // A list has one element, an object no member more than the page asks for and no function, and none is inside of another of its name.
+            let is_more = |spot: &Ref<Spot>| {
+                let key = mem.get(*spot).key;
+                let mut above = mem.get(*spot).above.some();
+                let is_inside = std::iter::from_fn(|| {
+                    let of = mem.get(above?);
+                    above = of.above.some();
+                    Some(of.key == key)
+                });
+                let is_method = |name: Name| METHODS.contains(&&store.text(name).to_string()[..]);
+                as_unknown(key).is_some()
+                    || matches!(Key::from_kept(key), Key::Name(name) if is_method(name))
+                    || matches!(Key::from_kept(key), Key::Index(1..))
+                    || is_inside.into_iter().any(|is| is)
+            };
+            let spot = spot.filter(|spot| !is_more(spot));
+            let whole = spot.map(|spot| Spot::place(store, mem, spot).0);
+            let source = whole
+                .and_then(as_unknown)
+                .and_then(|of| mem.get(of).source());
+            source.is_some_and(|source| is_arguments(&store.text(source).to_string()))
+        };
+        let is_none = |v| matches!(v, Value::UNDEFINED | Value::NULL);
+        let (question, negated) = unknown::behind(store, mem, question);
+        let answer = match question {
+            Question::Truth(v) if is_open(v) => true,
+            // What the page reads of it and calls is a list's, and what it reads alone may be a member that is called as one of these.
+            Question::Is(v, Sort::List) if is_open(v) => self.is_as_of_a_list(),
+            // It is what it is taken for first.
+            Question::Is(v, sort) if is_open(v) && sort != Sort::Nothing => true,
+            Question::Nullish(v) | Question::Is(v, Sort::Nothing) if is_open(v) => false,
+            Question::Compare(compare, a, b)
+                if is_open(a) && is_none(b) || is_none(a) && is_open(b) =>
+            {
+                matches!(compare, Compare::NotEqual | Compare::StrictNotEqual)
+            }
+            _ => return None,
+        };
+        Some(answer != negated)
+    }
+
     /// Whether no path with the call of this one asked for anything.
     fn is_to_ask(&self, here: &Here) -> bool {
         let place = here.way.called().map(|called| called.place);
@@ -394,6 +564,28 @@ impl Explorer<'_> {
 }
 
 impl Way {
+    /// The answer where nothing says one: yes. But a call's path goes round once in a loop over what nobody knows the end of: where it is asked at
+    /// the same place again which of two is less, it is the other. And no path takes a pattern to match behind a match. That is the order in which
+    /// the two answers go on and no end of either: the path of the other waits, one arm further from the first with each round.
+    pub fn goes_round(&mut self, question: Question, asked: Arm) -> bool {
+        if let Question::Match(_, _, 1..) = question {
+            return false;
+        }
+        let is_bound = matches!(
+            question,
+            Question::Compare(
+                Compare::Less | Compare::LessEqual | Compare::Greater | Compare::GreaterEqual,
+                ..
+            )
+        );
+        if !is_bound || self.called().is_none() {
+            return true;
+        }
+        let is_first = self.bounds.get(asked).is_none();
+        self.bounds.set(asked, ());
+        is_first
+    }
+
     /// The function of the page that it was given a call of last.
     pub fn called(&self) -> Option<&Rc<Called>> {
         let acts = self.acts.iter().chain(&self.due).rev();
@@ -402,5 +594,49 @@ impl Way {
             _ => None,
         })
         .next()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::those_that_name;
+    use crate::way::Way;
+    use renderer_base::Text;
+    use renderer_heap::Value;
+    use renderer_js::unknown::Question;
+
+    /// A pattern that strips an argument would else match it for ever. The other answer waits like that of any question.
+    #[test]
+    fn a_path_takes_one_match() {
+        let mut way = Way::default();
+        let mut takes = |at| way.goes_round(Question::Match(1, Value::UNDEFINED, at), 0);
+        assert_eq!([takes(0), takes(1), takes(4)], [true, false, false]);
+    }
+
+    #[test]
+    fn functions_name_addresses() {
+        let texts = [
+            ("() => '/api/users'", true),
+            ("id => `${base}/users/${id}`", true),
+            ("() => 'v1/users'", true),
+            ("() => 'https://a.test/users'", true),
+            ("() => './chunk/a.js'", false),
+            ("() => 'and / or'", false),
+            ("a => a / b / 'c'", false),
+            ("() => '</p>'", false),
+            ("() => { const inner = () => '/api/users' }", false),
+        ];
+        for (text, is_one) in texts {
+            let inner = text.find("() => '/api/users' }").filter(|at| *at > 0);
+            let functions = [(0, text.len() as u32)].into_iter();
+            let functions = functions.chain(inner.map(|at| (at as u32, at as u32 + 18)));
+            let found = those_that_name(&Text::from(text), functions);
+            assert_eq!(found.contains(&0), is_one, "{text}");
+            assert_eq!(
+                found.len(),
+                usize::from(is_one || inner.is_some()),
+                "{text}"
+            );
+        }
     }
 }

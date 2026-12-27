@@ -5,12 +5,15 @@
 //! put into them. The next diff builds: a machine that holds the element's cascade. Absence shows as: a step that takes far longer than
 //! its work where a rule sets ten thousand custom properties.
 
+use crate::block::Of;
 use crate::cascade::{self, Cascade, Declared, Origin, Winner, is_logical, logical};
-use crate::compute::{Computing, Context, Environment, FACE, Face, NORMAL_LINE, Shares};
+use crate::compute::{Computing, Context, Environment, FACE, Face, NORMAL_LINE, Shares, color_of};
 use crate::containers::Size;
+use crate::custom::Customs;
 use crate::declaration::{DeclarationReader, Initials, Set};
 use crate::forms::formed;
 use crate::grammar::Grammar;
+use crate::interpolate::{self, Way};
 use crate::keywords::kw;
 use crate::letter;
 use crate::numeric::Unit;
@@ -22,11 +25,10 @@ use crate::token::Source;
 use crate::tokenizer::Tokens;
 use crate::unit::Unit as CodeUnit;
 use crate::value::{Item, Value, Values};
-use crate::variables::{Cut, Own, Sources, Variables, whole};
+use crate::variables::{Cut, Known, Own, Put, Putting, Sources, Variables, whole};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_content::store::{Name, Store};
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::task::Poll;
@@ -45,6 +47,8 @@ struct Ids {
     math_depth: u16,
     math_style: u16,
     face: [u16; 5],
+    /// Of each whether it is of the background or of the borders.
+    look: Vec<bool>,
     boxes: Boxes,
 }
 
@@ -54,6 +58,9 @@ struct Boxes {
     position: u16,
     float: u16,
     overlay: u16,
+    /// `-webkit-box-orient` and `-webkit-line-clamp`.
+    old_direction: u16,
+    line_clamp: u16,
     overflow: [u16; 2],
     /// The style and the width of each side.
     borders: [(u16, u16); 4],
@@ -81,11 +88,21 @@ fn ids() -> &'static Ids {
         math_depth: longhand("math-depth"),
         math_style: longhand("math-style"),
         face: FACE.map(longhand),
+        look: {
+            let is_look = |name: &str| {
+                let is_border = name.starts_with("border-");
+                name.starts_with("background-")
+                    || is_border && !matches!(name, "border-collapse" | "border-spacing")
+            };
+            LONGHANDS.iter().map(|one| is_look(one.name)).collect()
+        },
         boxes: Boxes {
             display: longhand("display"),
             position: longhand("position"),
             float: longhand("float"),
             overlay: longhand("overlay"),
+            old_direction: longhand("-webkit-box-orient"),
+            line_clamp: longhand("-webkit-line-clamp"),
             overflow: [longhand("overflow-x"), longhand("overflow-y")],
             borders: ["top", "right", "bottom", "left"].map(|side| {
                 let of = |what: &str| longhand(&format!("border-{side}-{what}"));
@@ -154,6 +171,10 @@ pub enum Kind {
     Control,
     /// The same of a `button`, whose own box may be left out.
     Button,
+    /// A `legend`, which is a block wherever it is, as in Chrome 159.
+    Legend,
+    /// A `table`, whose text does not go where the blocks around it are sent, as in Chrome 159.
+    Table,
     /// What shows something else than what is in it, or ends a line.
     Replaced,
     /// `::before` or `::after`, for which `content: normal` is `none` (css-content-3 §2).
@@ -219,6 +240,75 @@ impl Styles {
         context.length(value, unit)
     }
 
+    /// The custom properties that a text names.
+    pub(crate) fn names(&mut self, store: &Store, text: &Text) -> Vec<Name> {
+        let cut = self.cut(store, text);
+        cut.map_or(Vec::new(), |cut| cut.names().collect())
+    }
+
+    /// Whether it is a custom property that has any value, so that no two have a way.
+    pub(crate) fn is_any(&self, of: Of) -> bool {
+        match of {
+            Of::Property(_) => false,
+            Of::Custom(name) => {
+                let of = self.registered.get(&name);
+                of.is_none_or(|of| of.syntax.is_any())
+            }
+        }
+    }
+
+    /// The computed value of a longhand or of a custom property, if it has one.
+    pub(crate) fn value(&self, style: &Style, of: Of) -> Option<Computed> {
+        match of {
+            Of::Property(property) => Some(style.get(property.0).clone()),
+            Of::Custom(name) => {
+                let text = self.variable(&style.variables, &style.alone, name)?;
+                Some(of_text((*text).clone()))
+            }
+        }
+    }
+
+    /// The same for a custom property, or none where it has no way between them.
+    pub(crate) fn mixed(
+        &self,
+        store: &Store,
+        name: Name,
+        ends: [&Computed; 2],
+        way: Way,
+        current: &Computed,
+    ) -> Option<Computed> {
+        let of = self.registered.get(&name)?;
+        let mixed = of.syntax.between(store, ends.map(text_of), way, current);
+        mixed.map(of_text)
+    }
+
+    /// Two computed values of a longhand or a custom property put together, or the one that is meant where they cannot be.
+    pub(crate) fn between(
+        &self,
+        store: &Store,
+        of: Of,
+        [from, to]: [&Computed; 2],
+        way: Way,
+        current: &Computed,
+    ) -> Computed {
+        match (of, way) {
+            (Of::Property(property), Way::Share(share)) => {
+                interpolate::animated(property.0, from, to, share, current)
+            }
+            (Of::Property(property), way) => {
+                let accumulates = matches!(way, Way::Accumulate);
+                interpolate::combined(property.0, from, to, accumulates, current)
+            }
+            (Of::Custom(name), way) => {
+                match (self.mixed(store, name, [from, to], way, current), way) {
+                    (Some(mixed), _) => mixed,
+                    (None, Way::Share(share)) if share < 0.5 => from.clone(),
+                    _ => to.clone(),
+                }
+            }
+        }
+    }
+
     /// §6.2 Style Container Features: whether the custom property of the element has this value, or any but its initial one.
     pub(crate) fn has_custom(
         &self,
@@ -236,6 +326,7 @@ impl Styles {
             size: pixels(near.style, ids().font_size),
             line: line(near.style),
             font: &|| self.environment.fonts.shares(face(near.style)),
+            dark: near.style.is_dark,
             ..Context::outside(&self.environment)
         };
         let value = match of {
@@ -273,6 +364,7 @@ impl Styles {
             size: pixels(parent, ids.font_size),
             line: line(parent),
             face: face(parent),
+            is_dark: parent.is_dark,
             is_known: [false; 2],
             in_cycle: HashSet::default(),
         };
@@ -307,6 +399,7 @@ impl Styles {
             making.fonts(&mut given);
             (fonts.size, fonts.line) = (making.context.size, making.context.line);
             fonts.face = making.face();
+            fonts.is_dark = making.context.dark;
             fonts.is_known = [true, is_line];
         };
         let mut given = self.given(
@@ -333,6 +426,9 @@ impl Styles {
             is_sized: making.is_sized,
             blockifies: false,
             was_inline: false,
+            is_clamped: false,
+            is_styled: false,
+            is_dark: making.context.dark,
         };
         // Of a flow-relative longhand and its physical one the stronger stays.
         if given.iter().any(|(longhand, _)| is_logical(*longhand)) {
@@ -359,6 +455,14 @@ impl Styles {
             }
             making.context.vertical = flow.vertical;
         }
+        let sets = |(longhand, one): &(u16, Given)| {
+            let of = match one {
+                Given::Declared(winner) => winner.of,
+                Given::Parsed(_, _, of) => *of,
+            };
+            all[usize::from(of)].origin == Origin::Author && ids.look[usize::from(*longhand)]
+        };
+        style.is_styled = given.iter().any(sets);
         for (longhand, one) in &given {
             making.set(*longhand, one);
         }
@@ -375,6 +479,7 @@ impl Styles {
         }
         style.blockifies = making.blockifies;
         style.was_inline = making.was_inline;
+        style.is_clamped = making.is_clamped;
         for (row, made) in making.rows.into_iter().enumerate() {
             style.rows[row] = match made {
                 Ok(values) => self.rows.put(row, values),
@@ -384,7 +489,7 @@ impl Styles {
         style
     }
 
-    /// What each of the longhands has once all is put in. One that is invalid then is as one without a declaration.
+    /// What each of the longhands has once all is put in.
     fn given(
         &mut self,
         store: &Store,
@@ -409,12 +514,13 @@ impl Styles {
                 let one = self.put_in(store, on, given, text, variables);
                 // What it comes to may be that it is reverted.
                 match &one {
-                    Some(Given::Parsed(parsed, value, _))
+                    Given::Parsed(parsed, value, _)
                         if let Some(reverted) = of.reverted(parsed.0.get(*value)) =>
                     {
-                        winner = cascade.below(all, *longhand, won, reverted);
+                        winner =
+                            cascade.below(all, Of::Property(Property(*longhand)), won, reverted);
                     }
-                    _ => break one,
+                    _ => break Some(one),
                 }
             };
             given.extend(one.map(|one| (*longhand, one)));
@@ -435,8 +541,7 @@ impl Styles {
         cut.map_or(Vec::new(), |cut| cut.names().collect())
     }
 
-    /// css-variables-1 §2.2 and §3: the custom properties, each once those are known that it names, those that are inherited and the
-    /// others. One in a cycle is invalid.
+    /// The custom properties, those that are inherited and the others: see `custom`.
     fn variables(
         &mut self,
         store: &Store,
@@ -449,101 +554,34 @@ impl Styles {
         if cascade.custom.is_empty() {
             return (around.clone(), Arc::default(), HashSet::default());
         }
-        let waits = RefCell::new(HashSet::default());
         let registered = self.registered.clone();
-        let mut own: Own = HashMap::default();
-        let mut open: HashMap<Name, Arc<Cut>, Seeded> = HashMap::default();
         let environment = self.environment.clone();
         let context = Context {
             size: fonts.size,
             line: fonts.line,
             font: &|| environment.fonts.shares(fonts.face.clone()),
+            dark: fonts.is_dark,
             containers: on.containers,
             ..Context::outside(&environment)
         };
-        let settled = |name: Name, text: Option<Text>| {
-            let of = registered.get(&name);
-            let text = text.filter(|_| !fonts.in_cycle.contains(&name));
-            let text = match (text, of) {
-                (Some(text), Some(of)) => {
-                    let asks = of.syntax.asks_font(store, &context, &text);
-                    if asks[0] && !fonts.is_known[0] || asks[1] && !fonts.is_known[1] {
-                        waits.borrow_mut().insert(name);
-                    }
-                    of.syntax.computed(store, &context, &text)
-                }
-                (text, _) => text,
-            };
-            // css-properties-values-api-1 §2.4: one that is no longer valid is as one without a declaration.
-            match (text, of) {
-                (None, Some(of)) if of.inherits => around.get(name).cloned().or(of.initial.clone()),
-                (None, Some(of)) => of.initial.clone(),
-                (text, _) => text.map(Arc::new),
-            }
+        let customs = Customs {
+            store,
+            all,
+            cascade,
+            parent,
+            registered: &registered,
+            attribute: on.attribute,
+            context: &context,
+            is_known: fonts.is_known,
+            in_cycle: &fonts.in_cycle,
         };
-        for (name, winner) in &cascade.custom {
-            let values = all[usize::from(winner.of)].values;
-            match *values.get(winner.value) {
-                [Item::Tokens(text)] => {
-                    let text = &values.texts[text as usize];
-                    match self.cut(store, text) {
-                        Some(cut) => {
-                            open.insert(*name, cut);
-                        }
-                        None => {
-                            own.insert(*name, settled(*name, Some(text.clone())));
-                        }
-                    }
-                }
-                [Item::Keyword(kw::INITIAL)] => {
-                    let initial = registered.get(name).and_then(|of| of.initial.clone());
-                    own.insert(*name, initial);
-                }
-                [Item::Keyword(kw::INHERIT)] => {
-                    own.insert(
-                        *name,
-                        self.variable(&parent.variables, &parent.alone, *name),
-                    );
-                }
-                // §2: a custom property is inherited, but for one that is registered so.
-                _ => {}
-            }
-        }
-        for group in groups(&open) {
-            let in_cycle = group.len() > 1 || open[&group[0]].names().any(|name| name == group[0]);
-            for name in group {
-                let get = |name: Name| match (own.get(&name), registered.get(&name)) {
-                    (Some(value), _) => value.clone(),
-                    (None, Some(of)) if !of.inherits => of.initial.clone(),
-                    (None, of) => {
-                        let around = around.get(name).cloned();
-                        around.or_else(|| of?.initial.clone())
-                    }
-                };
-                if open[&name]
-                    .names()
-                    .any(|name| waits.borrow().contains(&name))
-                {
-                    waits.borrow_mut().insert(name);
-                }
-                let value = if in_cycle {
-                    None
-                } else {
-                    let from = Sources {
-                        variable: &get,
-                        attribute: on.attribute,
-                    };
-                    open[&name].substituted(store, &from)
-                };
-                own.insert(name, settled(name, value));
-            }
-        }
+        let (own, waits) = customs.found(&mut |text| self.cut(store, text));
         let is_alone = |name: &Name| registered.get(name).is_some_and(|of| !of.inherits);
         let (alone, own): (Own, Own) = own.into_iter().partition(|(name, _)| is_alone(name));
         (
             Variables::with(around, own),
             Variables::with(&Arc::default(), alone),
-            waits.into_inner(),
+            waits,
         )
     }
 
@@ -560,7 +598,8 @@ impl Styles {
         cut
     }
 
-    /// What a longhand has of the text that the property was given, once all is put in.
+    /// What a longhand has of the text that the property was given, once all is put in: `unset` where that is nothing of the property's, which
+    /// is css-variables-1 §3.1 Invalid Variables.
     fn put_in(
         &mut self,
         store: &Store,
@@ -568,28 +607,53 @@ impl Styles {
         (property, longhand, of): (u16, u16, u16),
         text: &Text,
         (variables, alone): (&Variables, &Variables),
-    ) -> Option<Given> {
-        let cut = self.cut(store, text)?;
-        let from = Sources {
-            variable: &|name| self.variable(variables, alone, name),
-            attribute: on.attribute,
-        };
-        let text = cut.substituted(store, &from)?;
-        let key = (property, text);
-        let parsed = match self.parsed.get(&key) {
-            Some(parsed) => parsed.clone(),
-            None => {
-                let quirks = self.environment.quirks;
-                let parsed = match &key.1 {
-                    Text::Latin1(units) => read(store, Property(property), &units[..], quirks),
-                    Text::Units(units) => read(store, Property(property), &units[..], quirks),
-                };
-                self.parsed.insert(key, parsed.clone());
-                parsed
+    ) -> Given {
+        let text = self.cut(store, text).and_then(|cut| {
+            let from = Sources {
+                variable: &|name| Known::Value(self.variable(variables, alone, name)),
+                attribute: on.attribute,
+            };
+            match cut.step(store, &from, &mut Putting::default(), false) {
+                Put::Done(text) => text,
+                Put::Asks(_) => unreachable!("all are known"),
             }
-        }?;
-        let value = parsed.1.iter().find(|(own, _)| *own == longhand)?.1;
-        Some(Given::Parsed(parsed, value, of))
+        });
+        let parsed = text.and_then(|text| self.parsed(store, property, text));
+        let parsed = parsed.or_else(|| self.parsed(store, property, Text::from("unset")));
+        let parsed = parsed.expect("each property has the CSS-wide keywords");
+        let own = parsed.1.iter().find(|(own, _)| *own == longhand);
+        let value = own.expect("what a property has for a longhand is said").1;
+        Given::Parsed(parsed, value, of)
+    }
+
+    /// What a text is as the value of a property, if it is one.
+    fn parsed(&mut self, store: &Store, property: u16, text: Text) -> Parsed {
+        let key = (property, text);
+        if let Some(parsed) = self.parsed.get(&key) {
+            return parsed.clone();
+        }
+        let quirks = self.environment.quirks;
+        let parsed = match &key.1 {
+            Text::Latin1(units) => read(store, Property(property), &units[..], quirks),
+            Text::Units(units) => read(store, Property(property), &units[..], quirks),
+        };
+        self.parsed.insert(key, parsed.clone());
+        parsed
+    }
+}
+
+/// The text of a custom property as a value, and back.
+pub(crate) fn of_text(text: Text) -> Computed {
+    let mut values = Values::default();
+    let text = values.text(text);
+    values.items = vec![Item::Tokens(text)];
+    Computed::of(values)
+}
+
+fn text_of(value: &Computed) -> &Text {
+    match value.items() {
+        [Item::Tokens(text)] => &value.values().texts[*text as usize],
+        _ => unreachable!("a custom property has a text"),
     }
 }
 
@@ -631,76 +695,8 @@ fn read<U: CodeUnit>(store: &Store, property: Property, units: &[U], quirks: boo
     }
 }
 
-/// The names in groups that name each other, each group behind those that it names: Tarjan's algorithm on a stack of its own.
-fn groups(open: &HashMap<Name, Arc<Cut>, Seeded>) -> Vec<Vec<Name>> {
-    let mut groups = Vec::new();
-    // Number and the lowest number that it reaches; whether it is still on the path.
-    let mut seen: HashMap<Name, (u32, u32, bool), Seeded> = HashMap::default();
-    let mut path: Vec<Name> = Vec::new();
-    for start in open.keys() {
-        let mut calls = vec![(*start, Vec::new(), true)];
-        while let Some((name, mut next, is_new)) = calls.pop() {
-            if is_new {
-                if seen.contains_key(&name) {
-                    continue;
-                }
-                let number = seen.len() as u32;
-                seen.insert(name, (number, number, true));
-                path.push(name);
-                next = open[&name]
-                    .names()
-                    .filter(|name| open.contains_key(name))
-                    .collect();
-            }
-            let mut deeper = None;
-            while let Some(other) = next.last().copied() {
-                match seen.get(&other).copied() {
-                    None => {
-                        deeper = Some(other);
-                        break;
-                    }
-                    Some((_, low, on_path)) => {
-                        next.pop();
-                        let own = seen.get_mut(&name).expect("it was put there");
-                        if on_path {
-                            own.1 = own.1.min(low);
-                        }
-                    }
-                }
-            }
-            if let Some(other) = deeper {
-                calls.push((name, next, false));
-                calls.push((other, Vec::new(), true));
-                continue;
-            }
-            let (number, low, _) = seen[&name];
-            if number == low {
-                let at = path
-                    .iter()
-                    .rposition(|on| *on == name)
-                    .expect("it is on the path");
-                let group = path.split_off(at);
-                for name in &group {
-                    seen.get_mut(name).expect("it was put there").2 = false;
-                }
-                groups.push(group);
-            }
-        }
-    }
-    groups
-}
-
 fn pixels(style: &Style, longhand: u16) -> f64 {
     style.get(longhand).number().map_or(0.0, |(value, _)| value)
-}
-
-/// css-color-adjust-1 §2.3: whether the scheme is the dark one, on a machine whose person asked for none.
-pub fn is_dark(scheme: &Computed) -> bool {
-    let has = |word: &str| {
-        let word = Grammar::get().keywords.find(word);
-        word.is_some_and(|word| scheme.items().contains(&Item::Keyword(word)))
-    };
-    has("dark") && !has("light")
 }
 
 fn line(style: &Style) -> f64 {
@@ -778,6 +774,7 @@ struct Making<'a> {
     is_sized: bool,
     blockifies: bool,
     was_inline: bool,
+    is_clamped: bool,
     context: Context<'a>,
     /// None for that of the root itself.
     root: Option<&'a Style>,
@@ -804,6 +801,8 @@ struct Fonts {
     size: f64,
     line: f64,
     face: Face,
+    /// The element has the dark colours, which is known with the size.
+    is_dark: bool,
     /// The two are the element's own.
     is_known: [bool; 2],
     /// These name something that waits for what is made of them: css-variables-1 §2.3 Resolving Dependency Cycles.
@@ -837,6 +836,7 @@ impl<'a> Making<'a> {
             is_sized: parent.is_sized,
             blockifies: false,
             was_inline: false,
+            is_clamped: false,
             context: Context {
                 environment,
                 size: pixels(parent, ids.font_size),
@@ -871,7 +871,10 @@ impl Making<'_> {
                 self.set(id, &one);
             }
         }
-        self.context.dark = is_dark(self.get(ids.color_scheme));
+        self.context.dark = self.environment.schemes.is_dark(self.get(ids.color_scheme));
+        if std::ptr::eq(self.parent, self.initial) {
+            self.put(ids.color, self.initial_of(ids.color));
+        }
         self.size(size.as_ref());
         if let Some(height) = height {
             self.line_height(&height);
@@ -948,11 +951,27 @@ impl Making<'_> {
         let inherits = LONGHANDS[usize::from(longhand)].inherited;
         let from = match word {
             kw::INHERIT => self.parent,
-            kw::INITIAL => self.initial,
+            kw::INITIAL => return Some(self.initial_of(longhand)),
             _ if inherits => self.parent,
-            _ => self.initial,
+            _ => return Some(self.initial_of(longhand)),
         };
         Some(from.get(longhand).clone())
+    }
+
+    /// The computed value of the initial one, which is `CanvasText` for `color`.
+    fn initial_of(&self, longhand: u16) -> Computed {
+        let word = Grammar::get().keywords.find("canvastext");
+        let text = word.and_then(|word| color_of(word, self.context.dark));
+        match text.filter(|_| longhand == ids().color) {
+            Some(text) => {
+                let items = vec![Item::Color(text)];
+                Computed::of(Values {
+                    items,
+                    ..Values::default()
+                })
+            }
+            None => self.initial.get(longhand).clone(),
+        }
     }
 
     fn set(&mut self, longhand: u16, given: &Given) {
@@ -993,7 +1012,7 @@ impl Making<'_> {
         };
         let items = computing.items(longhand, items);
         if computing.is_invalid {
-            return self.initial.get(longhand).clone();
+            return self.initial_of(longhand);
         }
         let mut values = computing.to;
         values.items = items;
@@ -1077,7 +1096,12 @@ impl Making<'_> {
         // css-display-3 Appendix B: Effects of display: contents on Unusual Elements, and what Chrome 159 makes of a control.
         let is_control = matches!(kind, Kind::Mark | Kind::Control | Kind::Button);
         match self.word(ids.display) {
-            "contents" if !matches!(kind, Kind::Plain | Kind::Generated | Kind::Button) => {
+            "contents"
+                if !matches!(
+                    kind,
+                    Kind::Plain | Kind::Generated | Kind::Button | Kind::Legend | Kind::Table
+                ) =>
+            {
                 self.put_word(ids.display, "none");
             }
             "inline" | "inline-table" if is_control => self.put_word(ids.display, "inline-block"),
@@ -1087,13 +1111,17 @@ impl Making<'_> {
             }
             _ => {}
         }
+        if kind == Kind::Table && self.word(ids.text_align).starts_with("-webkit-") {
+            self.put_word(ids.text_align, "start");
+        }
         // css-display-3 §2.7 Automatic Box Type Transformations, and css-position-3 §2.
         let away = matches!(self.word(ids.position), "absolute" | "fixed");
         if away {
             self.put_word(ids.float, "none");
         }
+        let is_block = is_root || kind == Kind::Legend;
         let blockified =
-            is_root || away || self.parent.blockifies || self.word(ids.float) != "none";
+            is_block || away || self.parent.blockifies || self.word(ids.float) != "none";
         // css-display-3 §2.8 The Root Element's Principal Box: the root has one.
         if is_root && self.word(ids.display) == "contents" {
             self.put_word(ids.display, "block");
@@ -1103,9 +1131,20 @@ impl Making<'_> {
             self.was_inline = is_inline(display);
             self.put_word(ids.display, block);
         }
+        // css-overflow-4 §5.4: as in Chrome 159 a box of the old kind that goes down and has its lines counted is a block.
+        let is_old = matches!(self.word(ids.display), "-webkit-box" | "-webkit-inline-box");
+        if is_old
+            && matches!(self.word(ids.old_direction), "vertical" | "block-axis")
+            && self.word(ids.line_clamp) != "none"
+        {
+            let is_line = self.word(ids.display) == "-webkit-inline-box";
+            let block = if is_line { "inline-block" } else { "flow-root" };
+            self.put_word(ids.display, block);
+            self.is_clamped = true;
+        }
+        // Chrome 159 leaves what is in one of the old kind as it is.
         self.blockifies = match display {
-            "flex" | "inline-flex" | "grid" | "inline-grid" | "-webkit-box"
-            | "-webkit-inline-box" => true,
+            "flex" | "inline-flex" | "grid" | "inline-grid" => true,
             "contents" => self.parent.blockifies,
             _ => false,
         };
@@ -1347,5 +1386,8 @@ fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
         is_sized: false,
         blockifies: false,
         was_inline: false,
+        is_clamped: false,
+        is_styled: false,
+        is_dark: false,
     }
 }

@@ -29,6 +29,7 @@ use crate::outside;
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
+use crate::scheme;
 use crate::script;
 use crate::security_policy;
 use crate::tasks::{self, Ready};
@@ -234,10 +235,12 @@ pub fn ancestors(interpreter: &Interpreter<'_>, mem: &Mem, of: Ref<Frame>) -> Ve
     near.chain(outside::origins(interpreter, mem)).collect()
 }
 
-/// The window around a frame.
+/// The window around a frame, which its own navigable shows still.
 fn around(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Window>> {
     let element = mem.get(frame).element.some()?;
-    window::showing(mem, mem.get(element).owner())
+    let around = window::showing(mem, mem.get(element).owner())?;
+    let realm = realm_here(mem, mem.get(around).frame)?;
+    (window::of_realm(mem, realm) == around).then_some(around)
 }
 
 /// The navigable of the document that its container is in.
@@ -277,7 +280,7 @@ pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
 }
 
 /// §7.3.1.5 "document-tree child navigables" of a document, in the order of their elements.
-fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<Ref<Frame>> {
+pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<Ref<Frame>> {
     let is_one = |frame: &Ref<Frame>| {
         let element = mem.get(*frame).element;
         mem.get(element).owner() == document && is_connected(mem, element)
@@ -1115,6 +1118,7 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
     let of = mem.edit(frame);
     (of.is_far, of.is_initial) = (FAR, 0);
     (of.parser, of.xml) = (Ref::NONE, Ref::NONE);
+    (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
     of.shown = of.comes;
     let old = std::mem::take(&mut of.realm).some();
     if let Some(proxy) = mem.get(frame).proxy.some() {
@@ -1123,6 +1127,7 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
     }
     if let Some(old) = old {
         drop_requests(interpreter, mem, old);
+        worker::is_left(interpreter, mem, old);
     }
 }
 
@@ -1345,19 +1350,28 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
         let element = s.mem.get(frame).element;
         let found = boxes::ready_as_is(s).map(|styled| {
             let size = |view: Option<View<'_>>| {
+                let shows = view.as_ref().map_or(0, |view| {
+                    scheme::within(&view.style(element), styled.schemes)
+                });
                 let own = view.and_then(|view| view.own(element).map(|own| content_size(&own)));
-                own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32))
+                let size = own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32));
+                (size, shows)
             };
             boxes::view(s.interpreter, s.mem, &styled, size)
         });
         s.interpreter.enter_realm(s.mem, home);
-        let size = found?;
-        if s.mem.edit(extent).measure(size, count) {
+        let (size, shows) = found?;
+        if s.mem.edit(extent).measure(size, shows, count) {
             let realm = s.mem.get(frame).realm;
             within(s.interpreter, s.mem, realm, window::is_resized);
         }
     }
     Ok(())
+}
+
+/// HTML §7.3.1.1: the document of the frame whose realm runs is the "initial about:blank" that it began with.
+pub fn is_initial(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(current(interpreter, mem)).is_initial != 0
 }
 
 /// The documents of the page's frames that this renderer has, each with how often something in it was scrolled, how often something was
@@ -1380,13 +1394,14 @@ pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u
         .collect()
 }
 
-/// The document that a container shows in its box of this size, for a picture of it in a world of its own. None for one of another
+/// The document that a container shows in its box of this size, with these bits of `scheme`, for a picture of it in a world of its own. None for one of another
 /// renderer.
 pub fn pictured(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     element: Ref<Node>,
     size: [u32; 2],
+    shows: u16,
 ) -> Option<Ref<Node>> {
     let frame = of_element(interpreter, mem, element)?;
     let Frame { realm, is_far, .. } = *mem.get(frame);
@@ -1396,7 +1411,7 @@ pub fn pictured(
     let window = window::of_realm(mem, realm);
     let extent = mem.get(window).extent;
     let count = mem.get(extent).measured;
-    mem.edit(extent).measure(Some(size), count);
+    mem.edit(extent).measure(Some(size), shows, count);
     Some(mem.get(window).document)
 }
 

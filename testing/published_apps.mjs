@@ -10,7 +10,8 @@ export const die = (said) => { console.error('[apps] ' + said); process.exit(2);
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
-/* The endpoints of an OpenAPI file in YAML as FastAPI writes it: a path at two spaces, a method at four. */
+/* The endpoints of an OpenAPI file in YAML as FastAPI writes it, a path at two spaces, a method at four, and at six what it takes: each as its
+ * method, its path and whether it takes a body. */
 function ofOpenApi(file) {
   const all = [];
   let path = null;
@@ -19,19 +20,24 @@ function ofOpenApi(file) {
     const at = /^ {2}(\/.*):$/.exec(line);
     if (at) path = at[1];
     const method = /^ {4}([a-z]+):$/.exec(line);
-    if (path && method && METHODS.includes(method[1])) all.push([method[1].toUpperCase(), path]);
+    if (path && method && METHODS.includes(method[1])) all.push([method[1].toUpperCase(), path, false]);
+    if (/^ {6}requestBody:$/.test(line)) all.at(-1)[2] = true;
   }
   if (!all.length) die(`${file} states no endpoint`);
   return all;
 }
 
-/* The endpoints of a FastAPI program by its decorators: a file's `router`, under the prefix that who includes it gives it. */
+/* The endpoints of a FastAPI program by its decorators: a file's `router`, under the prefix that who includes it gives it. A body is a form or a
+ * file among the parameters of the function. */
 function ofFastApi(root) {
   const all = [];
   const read = (file, name, prefix) => {
     const text = readFileSync(file, 'utf8');
     const decorated = new RegExp(`^@${name}\\.(${METHODS.join('|')})\\(\\s*(['"])(.*?)\\2`, 'gm');
-    for (const [, method, , path] of text.matchAll(decorated)) all.push([method.toUpperCase(), prefix + path]);
+    for (const of of text.matchAll(decorated)) {
+      const takes = /\bdef \w+\(([^]*?)\)(?: ->[^\n]*)?:\n/.exec(text.slice(of.index))?.[1] ?? '';
+      all.push([of[1].toUpperCase(), prefix + of[3], /\bform_data\b|\bUploadFile\b|: \w+Form\b/.test(takes)]);
+    }
     const included = new RegExp(`^ *${name}\\.include_router\\(\\s*(\\w+?)(?:\\.router|_router)(?:, prefix=(['"])(.*?)\\2)?`, 'gm');
     for (const [, module, , under] of text.matchAll(included)) {
       const places = [join(root, 'routers', `${module}.py`), join(root, 'routers', module, '__init__.py'), join(dirname(file), `${module}.py`)];
@@ -47,7 +53,31 @@ function ofFastApi(root) {
 /* The endpoints of an OpenAPI file in JSON. */
 function ofJson(file) {
   const { paths } = JSON.parse(readFileSync(file, 'utf8'));
-  return Object.entries(paths).flatMap(([path, of]) => METHODS.filter((method) => of[method]).map((method) => [method.toUpperCase(), path]));
+  return Object.entries(paths).flatMap(([path, of]) => METHODS.filter((method) => of[method]).map((method) => [method.toUpperCase(), path, !!of[method].requestBody]));
+}
+
+/* The endpoints of an MLflow server: those of its services, whose descriptors spell the method, the path and the version that it came with, and those
+ * that it adds by name. Its front end asks for them under `ajax-api`. */
+function ofMlflow(root) {
+  const all = new Map();
+  const add = (method, path) => all.set(`${method} ${path}`, [method, path, method !== 'GET' && method !== 'DELETE']);
+  for (const name of ['service', 'model_registry', 'mlflow_artifacts', 'webhooks']) {
+    const text = readFileSync(join(root, 'protos', `${name}_pb2.py`), 'utf8');
+    const spelled = /(GET|POST|PUT|PATCH|DELETE)\\x12(?:\\x[0-9a-f]{2}|\\[nrt'"\\]|[^\\/])?(\/[\w/{}.:=*-]+?)\\x1a\\x04\\x08\\x0(\d)/g;
+    for (const [, method, path, version] of text.matchAll(spelled)) add(method, `/ajax-api/${version}.0${path}`);
+  }
+  const text = readFileSync(join(root, 'server/handlers.py'), 'utf8') + readFileSync(join(root, 'server/__init__.py'), 'utf8');
+  const named = /_get_ajax_path\(\s*"([^"]+)"(?:, version=(\d))?\),\s*\w+,\s*\[([^\]]+)\]/g;
+  for (const [, path, version, methods] of text.matchAll(named)) {
+    for (const [, method] of methods.matchAll(/"(\w+)"/g)) add(method, `/ajax-api/${version ?? 2}.0${path}`);
+  }
+  const routed = /@app\.route\(\s*_add_static_prefix\("(\/[^"]+)"\),?(?:\s*methods=\[([^\]]+)\])?/g;
+  for (const [, path, methods] of text.matchAll(routed)) {
+    for (const [, method] of (methods ?? '"GET"').matchAll(/"(\w+)"/g)) add(method, path.replace(/<(?:\w+:)?(\w+)>/g, '{$1}'));
+  }
+  add('POST', '/graphql');
+  if (all.size < 100) die(`${root} states ${all.size} endpoints`);
+  return [...all.values()];
 }
 
 /* Each app: its archives, by their addresses and SHA-256, with the parts of each that are wanted; the site as its server gives it, made in
@@ -105,9 +135,23 @@ export const APPS = {
     site: (of, site) => cpSync(join(of, 'nc-lib-gui-0.301.3/package/lib/dist'), join(site, 'dashboard'), { recursive: true }),
     endpoints: (of) => {
       const text = readFileSync(join(of, 'nocodb-sdk-0.301.3/package/build/module/lib/Api.js'), 'utf8');
-      return [...text.matchAll(/@request ([A-Z]+):(\S+)/g)].map(([, method, path]) => [method, path]);
+      return text.split('@request ').slice(1).map((of) => [...of.match(/^([A-Z]+):(\S+)/).slice(1), /^\s*body:/m.test(of)]);
     },
     api: /^\/(?!dashboard\/)/,
+  },
+  /* React, packed by webpack. */
+  mlflow: {
+    archives: [[
+      'https://files.pythonhosted.org/packages/73/3f/d2d8b712b02be6f8dad7c8d8ef943c13c438aa21b3b8c86e8e9089d7d565/mlflow-3.19.0-py3-none-any.whl',
+      'd2886a303ba9b3d6c1704fbe20c79b78f3fc0bf1653b4d87cdb0250f5a0a2f71',
+      ['mlflow/server/js/build/*', 'mlflow/protos/*', 'mlflow/server/__init__.py', 'mlflow/server/handlers.py'],
+    ]],
+    site: (of, site) => {
+      cpSync(join(of, 'mlflow/server/js/build'), join(site, 'static-files'), { recursive: true });
+      cpSync(join(site, 'static-files/index.html'), join(site, 'index.html'));
+    },
+    endpoints: (of) => ofMlflow(join(of, 'mlflow')),
+    api: /^\/(ajax-api|graphql|get-artifact|model-versions|version|health)\b/,
   },
 };
 

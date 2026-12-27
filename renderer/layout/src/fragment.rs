@@ -2,6 +2,7 @@
 //! alike in one space have one (docs/renderer-design.md §15).
 
 use crate::columns::page::Broke;
+use crate::ellipsis::Ellipsis;
 use crate::floats::Float;
 use crate::grid::Drawn;
 use crate::lines::Units;
@@ -118,7 +119,10 @@ pub struct Fragment {
     /// The floats in it that what stands behind it is beside as well, of a box that begins no formatting context of its own.
     pub floats: Vec<Float>,
     /// Of a table: the part without its captions, which its borders are around. css-tables-3 §5.3.1.
+    /// Of a fieldset with a legend that is higher than its border: from the middle of the legend down.
     pub frame: Option<Area>,
+    /// Of a fieldset: where its legend stands, behind which its border is not painted. Nothing where it has none.
+    pub gap: Option<Area>,
     /// Of a table whose borders are collapsed: from where to where its columns go and its rows, from its corner.
     pub slots: Option<Arc<[Vec<[LayoutUnit; 2]>; 2]>>,
     /// Of a part of a table with cells: where those are that begin in it, which its background is seen in. §5.3.2.
@@ -130,6 +134,8 @@ pub struct Fragment {
     /// Of a box that columns cut, what part this one is.
     pub cut: Option<Cut>,
     pub broke: Broke,
+    /// Where `-webkit-line-clamp` counts the lines in it: how many were left before it, and how many are behind it.
+    pub clamp: Option<[i32; 2]>,
 }
 
 /// The box of a container with what is in it, and the size that its content box has: see `Content::Later`.
@@ -171,12 +177,14 @@ impl Fragment {
             away: Vec::new(),
             floats: Vec::new(),
             frame: None,
+            gap: None,
             slots: None,
             seen: Vec::new(),
             drawn: None,
             grown: None,
             cut: None,
             broke: Broke::default(),
+            clamp: None,
         }
     }
 
@@ -268,6 +276,18 @@ pub struct Stand {
     pub ends: [Edge; 2],
 }
 
+impl Stand {
+    /// Where nothing is to align in: at the start of a line that goes so.
+    pub(crate) fn point(at: Point, is_rtl: bool) -> Stand {
+        let across = if is_rtl { Edge::End } else { Edge::Start };
+        Stand {
+            at,
+            size: [LayoutUnit::ZERO; 2],
+            ends: [across, Edge::Start],
+        }
+    }
+}
+
 /// The way from a box down to one in it: the number among the children or the items of each that is on it. A longer one shares its end.
 #[derive(Clone, Default, Debug)]
 pub struct Way(Option<Arc<(u32, Way)>>);
@@ -311,19 +331,14 @@ pub struct Loose {
 }
 
 impl Loose {
-    /// For a child of a number that would begin at a place, its left or its right edge there.
-    pub(crate) fn new(step: u32, id: BoxId, style: &BoxStyle, is_rtl: bool, at: Point) -> Loose {
-        let across = if is_rtl { Edge::End } else { Edge::Start };
+    /// For a child of a number that would stand there, aligned in the rectangle that this is.
+    pub(crate) fn new(step: u32, id: BoxId, style: &BoxStyle, stand: Stand) -> Loose {
         Loose {
             way: Way::default().behind(step),
             id,
             is_fixed: style.position == Position::Fixed,
             is_top: style.is_top,
-            stand: Stand {
-                at,
-                size: [LayoutUnit::ZERO; 2],
-                ends: [across, Edge::Start],
-            },
+            stand,
         }
     }
 
@@ -429,6 +444,8 @@ pub struct Line {
     /// How its paragraph goes.
     pub is_rtl: bool,
     pub pieces: Vec<Piece>,
+    /// It is cut, and ends with a sign for that.
+    pub ellipsis: Option<Box<Ellipsis>>,
 }
 
 /// What a line has of an item.
