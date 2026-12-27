@@ -343,7 +343,7 @@ pub const WINDOW: &[Built] = &[steps("fetch", 1, |s| {
     abort::ends(s.mem, signal, r);
     let body = s.mem.get(r).body;
     if body.as_object().is_some() {
-        match stream::take(s, body) {
+        match stream::take_whole(s, body) {
             Some(bytes) => s.mem.edit(r).body = bytes,
             // The request leaves once its stream is at its end.
             None => return stream::asks(s, body, r, promise),
@@ -413,16 +413,16 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
     Next::Return(Value::TRUE)
 })];
 
-/// The task of a request of `fetch()` that was answered.
+/// The task of a request of `fetch()` that was answered, with the answer: a response, whose body may come behind it, or null.
 pub fn fetched(s: &mut Step<'_, '_>) -> Next {
-    let r = request::request(s.at(A));
-    let (promise, answer) = (s.mem.get(r).promise, s.mem.get(r).answer);
+    let (r, answer) = (request::request(s.at(A)), s.at(B));
+    let promise = s.mem.get(r).promise;
     if !promise::is_pending(s.mem, promise) {
         return Next::Return(Value::UNDEFINED);
     }
-    let signal = s.mem.get(r).signal;
-    abort::ends_not(s.mem, signal, r);
-    abort::lets_go(s.mem, signal);
+    if s.mem.get(r).coming.is_none() {
+        abort::is_answered(s.mem, r);
+    }
     let (what, throws) = if answer == Value::NULL {
         let error = s.interpreter.type_error(s.mem, "Failed to fetch");
         (error, Value::TRUE)

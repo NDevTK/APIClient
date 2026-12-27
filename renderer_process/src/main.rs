@@ -92,6 +92,7 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
                 .iter()
                 .for_each(say);
         }
+        Told::Took { number, bytes } => requests.takes(page, number, bytes, &say),
         Told::Gone(number) => requests.gone(page, number).iter().for_each(say),
         Told::Says {
             at,

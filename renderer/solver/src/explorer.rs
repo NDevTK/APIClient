@@ -331,6 +331,11 @@ pub enum Did {
         says: Says,
         bytes: Vec<u8>,
     },
+    /// It read so many more bytes of the answer to the request of this number.
+    Took {
+        number: u32,
+        bytes: u32,
+    },
 }
 
 /// What came of the other answers.
@@ -1148,10 +1153,7 @@ impl<'s> Explorer<'s> {
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
-                let at = self.since();
-                let all = self.pages.happened(&mut self.world);
-                self.did
-                    .extend(all.into_iter().map(|of| (at, Did::Here(of))));
+                self.happened(&here);
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();
