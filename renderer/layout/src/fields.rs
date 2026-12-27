@@ -71,6 +71,15 @@ pub enum Drawn {
     Progress,
 }
 
+/// GetWebThemeState: what the control's colours go by.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Touch {
+    None,
+    Hovered,
+    Pressed,
+    Disabled,
+}
+
 /// What a control is to be drawn as, where its box says no more than how large it is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look {
@@ -78,7 +87,7 @@ pub struct Look {
     pub is_on: bool,
     /// Neither on nor off.
     pub is_mixed: bool,
-    pub is_disabled: bool,
+    pub touch: Touch,
     /// Its picker is open.
     pub is_open: bool,
     /// How far a range or a progress is, of 1, or none for one that does not say it.
