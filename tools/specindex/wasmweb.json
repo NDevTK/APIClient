@@ -1,0 +1,52 @@
+{
+ "spec": "WebAssembly Web API",
+ "key": "wasmweb",
+ "base": "https://webassembly.github.io/spec/web-api/",
+ "specUpdated": "11 December 2026",
+ "fetched": "2026-12-27",
+ "sections": {
+  "1": {
+   "title": "Introduction",
+   "page": "",
+   "id": "intro"
+  },
+  "2": {
+   "title": "Streaming Module Compilation and Instantiation",
+   "page": "",
+   "id": "streaming-modules"
+  },
+  "3": {
+   "title": "Serialization",
+   "page": "",
+   "id": "serialization"
+  },
+  "4": {
+   "title": "Developer-Facing Display Conventions",
+   "page": "",
+   "id": "conventions"
+  },
+  "5": {
+   "title": "Media-type Registration",
+   "page": "",
+   "id": "mediaType"
+  },
+  "6": {
+   "title": "Security and Privacy Considerations",
+   "page": "",
+   "id": "security-considerations"
+  },
+  "7": {
+   "title": "Change History",
+   "page": "",
+   "id": "change-history"
+  },
+  "7.1": {
+   "title": "Release 2.0",
+   "page": "",
+   "id": "release-20"
+  }
+ },
+ "dfns": {},
+ "ops": {},
+ "uses": {}
+}

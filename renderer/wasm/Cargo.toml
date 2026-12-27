@@ -1,0 +1,12 @@
+# WebAssembly's binary format: a module's decoder, its validation and the instructions that run it, one machine that rests at the quantum.
+[package]
+name = "renderer-wasm"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+renderer-base.workspace = true

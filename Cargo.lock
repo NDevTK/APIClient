@@ -1341,6 +1341,7 @@ dependencies = [
  "renderer-heap",
  "renderer-locale",
  "renderer-regexp",
+ "renderer-wasm",
  "unicode",
 ]
 
@@ -1445,6 +1446,13 @@ version = "0.0.0"
 dependencies = [
  "renderer-base",
  "renderer-regexp",
+]
+
+[[package]]
+name = "renderer-wasm"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
 ]
 
 [[package]]

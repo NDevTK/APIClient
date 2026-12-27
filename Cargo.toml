@@ -75,6 +75,7 @@ renderer-dom = { path = "renderer/dom" }
 renderer-faces = { path = "renderer/faces" }
 renderer-heap = { path = "renderer/heap" }
 renderer-html = { path = "renderer/html" }
+renderer-wasm = { path = "renderer/wasm" }
 renderer-xml = { path = "renderer/xml" }
 renderer-idl = { path = "renderer/idl" }
 renderer-js = { path = "renderer/js" }
