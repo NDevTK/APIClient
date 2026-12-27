@@ -337,7 +337,7 @@ fn eager(s: &mut Step<'_, '_>, how: Eager) -> Next {
         5 => {
             let answer = s.at(ANSWER);
             let asks = matches!(how, Eager::Some | Eager::Every | Eager::Find);
-            let yes = asks && need!(array::truth(s, answer));
+            let yes = asks && need!(s.truth(answer));
             s.catch_no_more();
             let at = s.number(AT) + 1.0;
             s.set_number(AT, at);
@@ -966,7 +966,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
                     finish(s, answer, false)
                 }
                 FILTER => {
-                    let yes = need!(array::truth(s, answer));
+                    let yes = need!(s.truth(answer));
                     counted(s, 1.0);
                     if yes {
                         return finish(s, s.frame[VALUE], false);
