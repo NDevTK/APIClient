@@ -189,6 +189,7 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
     }
     let types = is_down && !keys.control && !keys.alt;
     Changed::Key(Key {
+        act: 1,
         is_down,
         key: if name == "Space" { " " } else { name },
         code,

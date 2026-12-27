@@ -119,6 +119,7 @@ pub enum Input {
 /// A `Key` with its texts.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Typed {
+    pub act: u32,
     pub is_down: bool,
     pub key: String,
     pub code: String,
@@ -166,6 +167,7 @@ impl Input {
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
             Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
+                act: of.act,
                 is_down: of.is_down,
                 key: &of.key,
                 code: &of.code,

@@ -33,6 +33,8 @@ pub struct Shown {
     pub refused: Option<String>,
     /// Whether the solver panel stands beside the page, which it covers no part of.
     pub is_panel_open: bool,
+    /// The window has the whole screen, and the page all of it.
+    pub is_full: bool,
     /// Whether its process ended and is not started again by itself.
     pub is_panel_gone: bool,
     /// What the page asks the person.
@@ -137,8 +139,11 @@ pub struct Parts {
 }
 
 impl Parts {
-    /// Of a window whose panel the person gave this width.
-    pub fn of([width, height]: [u32; 2], scale: f64, wanted: Option<f64>) -> Parts {
+    /// Of a window whose panel the person gave this width. `is_full`: it has the whole screen, and neither the tabs nor the toolbar are seen.
+    ///
+    /// Residual. Not covered: Chrome's words on how to leave it, which stand over the page for a while. The next diff builds: them, over the page as a
+    /// dialog is. Absence shows as: a person who does not know of F11.
+    pub fn of([width, height]: [u32; 2], scale: f64, wanted: Option<f64>, is_full: bool) -> Parts {
         let panel = panel_width(f64::from(width) / scale, wanted) * scale;
         let line = (scale.round() as u32).max(1);
         let edge = (f64::from(width) - panel).round().max(0.0) as u32;
@@ -146,7 +151,10 @@ impl Parts {
             width,
             height,
             scale,
-            top: toolbar::height(scale).min(height),
+            top: match is_full {
+                true => 0,
+                false => toolbar::height(scale).min(height),
+            },
             edge: edge.saturating_sub(line),
             line,
         }
@@ -370,6 +378,7 @@ mod tests {
             page: Page::Runs,
             refused: None,
             is_panel_open: true,
+            is_full: false,
             is_panel_gone: false,
             dialog: None,
             downloads: Vec::new(),
@@ -381,7 +390,7 @@ mod tests {
 
     #[test]
     fn an_act_finds_what_it_is_on() {
-        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None));
+        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None, false));
         let bar = |x: f64| screen.at((x, 58.0));
         assert_eq!(bar(20.0), Some(Act::Back));
         assert_eq!(bar(300.0), Some(Act::Address));
@@ -401,7 +410,7 @@ mod tests {
     /// The panel's edge is where the panel begins, and is taken hold of below the toolbar alone.
     #[test]
     fn the_panel_has_an_edge() {
-        let parts = Parts::of([1200, 800], 1.0, Some(480.0));
+        let parts = Parts::of([1200, 800], 1.0, Some(480.0), false);
         let (page, panel) = (parts.page(true), parts.panel());
         assert_eq!((page.width, panel.left, panel.width), (719, 720, 480));
         assert_eq!((page.top, page.height), (panel.top, panel.height));
@@ -442,7 +451,7 @@ mod tests {
                 }),
                 ..shown()
             };
-            let screen = Screen::of(&shown, Parts::of(size, scale, None));
+            let screen = Screen::of(&shown, Parts::of(size, scale, None, false));
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
             screen.paint_over(&mut target, screen.parts.page(true));

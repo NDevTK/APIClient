@@ -199,6 +199,7 @@ pub fn done(own: u32, input: &Given) -> Input {
         },
         Given::Stands { .. } => unreachable!("the document takes it: `Document::stands`"),
         Given::Key { key } => Input::Key(Typed {
+            act: key.act,
             is_down: key.is_down,
             key: key.key.to_string(),
             code: key.code.to_string(),
@@ -527,6 +528,7 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Closes(window) => Did::Closes {
             window: Navigable(window),
         },
+        Happened::LeavesKey(act) => Did::LeavesKey { act },
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),
             is_left,

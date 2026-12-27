@@ -22,7 +22,7 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::monitor::MonitorHandle;
 pub use winit::window::CursorIcon;
-use winit::window::{CustomCursor, Window, WindowId};
+use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
 /// The window the host opens, maximised on the primary monitor.
 pub struct Spec {
@@ -216,6 +216,8 @@ pub enum Wake {
     Shell,
     /// The window comes to the person's front.
     Raise,
+    /// The window has the whole screen, or as much as it had before.
+    FillsScreen(bool),
     /// The zone began to end: the window closes and the loop ends, as a browser closes its windows when it quits.
     Close,
 }
@@ -249,6 +251,11 @@ impl Waker {
     /// with that process's start and activates the surface with it. Absence shows as the window staying behind.
     pub fn raise(&self) -> bool {
         self.send(Wake::Raise)
+    }
+
+    /// Gives the window the whole screen that it is on, or as much as it had before that.
+    pub fn fills_screen(&self, is_full: bool) -> bool {
+        self.send(Wake::FillsScreen(is_full))
     }
 
     /// Closes the window and ends its loop, whose `run` then returns; the shell's `closed` is not called, since
@@ -337,6 +344,12 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                 if let Some(o) = &self.open {
                     o.window.set_minimized(false);
                     o.window.focus_window();
+                }
+            }
+            Wake::FillsScreen(is_full) => {
+                if let Some(o) = &self.open {
+                    let full = is_full.then_some(Fullscreen::Borderless(None));
+                    o.window.set_fullscreen(full);
                 }
             }
             Wake::Close => {

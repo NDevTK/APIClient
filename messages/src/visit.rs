@@ -301,6 +301,8 @@ choice! {
 record! {
     /// UI Events §3.5.1 Interface KeyboardEvent.
     pub struct Key {
+        /// Greater than that of the act before it. By this a page says what it left of it: `Did::LeavesKey`.
+        pub act: u32,
         pub is_down: bool,
         pub key: Str<32>,
         pub code: Str<32>,
@@ -417,6 +419,8 @@ choice! {
         MayLeave { asks: bool, } = 22,
         /// The document has the person keep a file whose bytes it has itself.
         Saves { file: Saved, } = 23,
+        /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
+        LeavesKey { act: u32, } = 42,
     }
 }
 
