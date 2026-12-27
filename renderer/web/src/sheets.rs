@@ -1120,6 +1120,12 @@ impl Styled {
         resolver.over(&mut maker, &self.scopes, self.matching(answers), r, text)
     }
 
+    /// See `Resolver::moved`.
+    pub fn moved(&self, answers: &Answers<'_>, r: Ref<Node>) -> Option<Arc<Style>> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        resolver.moved(&mut maker, &self.scopes, self.matching(answers), r)
+    }
+
     /// The style by the second declarations of what is in something that has the first.
     pub fn nested(&self, store: &Store, [outer, own]: [Text; 2]) -> Arc<Style> {
         let mut maker = held(&self.maker);

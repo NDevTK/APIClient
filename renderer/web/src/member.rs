@@ -345,6 +345,7 @@ pub struct Web {
     pub serialize_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
+    pub animates: u32,
     /// `history::traverse` and `history::tells`, and those of `navigation`.
     pub traverse: Machine,
     pub entered: Machine,
@@ -1079,6 +1080,7 @@ pub fn tables(is_asked: bool) -> Tables {
         number
     };
     let rejects = function(module::rejects);
+    let animates = function(crate::smil::heard);
     let reads_named = function(named::read_named);
     let writes_named = function(named::write_named);
     let parse_address = machine(&mut tables, "parse_address", 5, url_record::parse);
@@ -1427,6 +1429,7 @@ pub fn tables(is_asked: bool) -> Tables {
         serialize_xml,
         serialize,
         rejects,
+        animates,
         traverse,
         entered,
         goes,

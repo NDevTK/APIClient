@@ -40,6 +40,13 @@ const TYPES_OF: [(&str, &str); 4] = [
     ("onwebkittransitionend", "webkitTransitionEnd"),
 ];
 
+/// SMIL Animation 3 §3.8: those of an animation in a drawing.
+const OF_ANIMATIONS: [(&str, &str); 3] = [
+    ("onbegin", "beginEvent"),
+    ("onend", "endEvent"),
+    ("onrepeat", "repeatEvent"),
+];
+
 /// Whether the member is an event handler IDL attribute.
 pub fn is_one(member: &Member) -> bool {
     let What::Attribute([(of, _)], Set::Yes, None) = &member.what else {
@@ -56,6 +63,15 @@ pub fn is_one(member: &Member) -> bool {
 pub fn kind(name: &str) -> &str {
     let odd = TYPES_OF.iter().find(|of| of.0 == name);
     odd.map_or(&name[2..], |of| of.1)
+}
+
+/// The same for a member of this object.
+fn kind_in<'a>(call: &Call<'_, '_>, name: &'a str) -> &'a str {
+    let of = OF_ANIMATIONS.iter().find(|of| of.0 == name);
+    match of.filter(|_| call.this.as_object().is_some_and(|r| is_svg(call.mem, r))) {
+        Some((_, kind)) => kind,
+        None => kind(name),
+    }
 }
 
 /// The names of the content attributes.
@@ -79,6 +95,11 @@ impl Names {
                 names.attributes.insert(name, (kind, is_windows));
                 names.of_kind.insert(kind, name);
             }
+        }
+        for (name, kind) in OF_ANIMATIONS {
+            let (name, kind) = (store.name(name), store.name(kind));
+            names.attributes.insert(name, (kind, false));
+            names.of_kind.insert(kind, name);
         }
         names
     }
@@ -254,7 +275,7 @@ fn target_of(call: &mut Call<'_, '_>, kind: Name) -> Option<Ref<Object>> {
 
 /// The getter of an event handler IDL attribute.
 pub fn read(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
-    let kind = call.store().name(kind(name));
+    let kind = call.store().name(kind_in(call, name));
     let Some(target) = target_of(call, kind) else {
         return Ok(Value::NULL);
     };
@@ -275,7 +296,7 @@ pub fn read(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
 }
 
 pub fn write(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
-    let (kind, value) = (call.store().name(kind(name)), call.given(0));
+    let (kind, value) = (call.store().name(kind_in(call, name)), call.given(0));
     if let Some(target) = target_of(call, kind) {
         let list = listeners(call.interpreter, call.mem, target);
         let is_passive = target::is_passive(call.interpreter, call.mem, kind, target);

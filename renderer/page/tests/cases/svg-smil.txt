@@ -1,0 +1,72 @@
+# Google Chrome for Testing 159.0.8154.112
+true 0 0 4 0 false
+true 0
+0 rect 10/10 10/10 20/20 20/20 2/2 1/0 10px 20px 20px rgb(255, 0, 0) 0.5 1px none   null
+0 circle 0 5 1 stop 0
+0 transform 2,0,1,0,0,1,5,5 | 4,0,1,0,0,1,0,0 | 3,0,1,0,0,1,0,0 of 2,0,1,0,0,1,5,5 matrix(1, 0, 0, 1, 5, 5) 5 5 10 10
+0 translate 2,0,1,0,0,1,0,0 matrix(1, 0, 0, 1, 0, 0)
+0 motion 0 0 10 4 | 0 0 10 4 | 0 0 10 4 none none
+0 path path("M 0 0 L 10 0 L 10 10 Z") 0 0 10 10 points 0,0 10,0 10,10 3
+0 text 10 10 link #two #one
+0 view 0 0 10 10 1
+1 rect 20/10 20/10 30/20 38.333/20 2/2 1/0 20px 30px 38.3333px rgb(191, 0, 64) 0.625 2px rgb(0, 255, 0)   null
+1 circle 5 15 1 stop 0.25
+1 transform 2,0,1,0,0,1,5,5 | 4,22.5,0.924,0.383,-0.383,0.924,4.588,-3.066 | 3,0,1.25,0,0,1.25,0,0 of 2,0,1,0,0,1,5,5 matrix(1.15485, 0.478354, -0.478354, 1.15485, 9.58804, 1.93437) 4.804 1.934 16.332 16.332
+1 translate 2,0,1,0,0,1,20,10 matrix(1, 0, 0, 1, 20, 10)
+1 motion 50 0 10 4 | 25 0 10 4 | 22.5 0 10 4 none none
+1 path path("M 0 0 L 12.5 2.5 L 10 15 Z") 0 0 12.5 15 points 0,0 12.5,0 12.5,12.5 3
+1 text 15 15 link #two #one
+1 view 0 0 15 20 2
+1.5 rect 25/10 25/10 35/20 34.167/20 2/2 9/0 25px 35px 34.1667px rgb(159, 0, 96) 0.6875 2.5px rgb(0, 255, 0)   null
+1.5 circle 8.941 17.5 3 stop 0.375
+1.5 transform 2,0,1,0,0,1,5,5 | 4,33.75,0.831,0.556,-0.556,0.831,7.241,-3.87 | 3,0,1.375,0,0,1.375,0,0 of 2,0,1,0,0,1,5,5 matrix(1.14327, 0.763909, -0.763909, 1.14327, 12.241, 1.1296) 4.602 1.13 19.072 19.072
+1.5 translate 2,0,1,0,0,1,30,15 matrix(1, 0, 0, 1, 30, 15)
+1.5 motion 75 0 10 4 | 37.5 0 10 4 | 30 3.75 10 4 none none
+1.5 path path("M 0 0 L 13.75 3.75 L 10 17.5 Z") 0 0 13.75 17.5 points 0,0 13.75,0 13.75,13.75 3
+1.5 text 17.5 17.5 link #two #one
+1.5 view 0 0 17.5 25 2.5
+2.5 rect 35/10 35/10 37.5/20 28.75/20 2/2 9/0 35px 37.5px 28.75px rgb(96, 0, 159) 0.8125 3.5px none on  null
+2.5 circle 12.5 27.5 3 stop 0.625
+2.5 transform 2,0,1,0,0,1,5,5 | 4,56.25,0.556,0.831,-0.831,0.556,12.759,-3.87 | 3,0,1.625,0,0,1.625,0,0 of 2,0,1,0,0,1,5,5 matrix(0.902802, 1.35114, -1.35114, 0.902802, 17.759, 1.1296) 4.248 1.13 22.539 22.539
+2.5 translate 2,0,1,0,0,1,10,5 matrix(1, 0, 0, 1, 10, 5)
+2.5 motion 96 25 4 10 | 87.5 0 10 4 | 30 26.25 10 4 none none
+2.5 path path("M 0 0 L 16.25 6.25 L 10 22.5 Z") 0 0 16.25 22.5 points 0,0 16.25,0 16.25,16.25 3
+2.5 text 22.5 22.5 link #three #one
+2.5 view 0 0 22.5 35 3.5
+3 rect 40/10 40/10 35/20 27.5/20 2/2 3/0 40px 35px 27.5px rgb(64, 0, 191) 0.875 4px none on  null
+3 circle 15 5 3 stop 0.75
+3 transform 2,0,1,0,0,1,5,5 | 4,67.5,0.383,0.924,-0.924,0.383,15.412,-3.066 | 3,0,1.75,0,0,1.75,0,0 of 2,0,1,0,0,1,5,5 matrix(0.669696, 1.61679, -1.61679, 0.669696, 20.412, 1.93437) 4.244 1.934 22.865 22.865
+3 translate 2,0,1,0,0,1,20,10 matrix(1, 0, 0, 1, 20, 10)
+3 motion 96 50 4 10 | 100 25 10 4 | 30 37.5 10 4 none none
+3 path path("M 0 0 L 17.5 7.5 L 10 25 Z") 0 0 17.5 25 points 0,0 17.5,0 17.5,17.5 3
+3 text 25 25 link #three #one
+3 view 0 0 25 40 4
+4 rect 10/10 10/10 20/20 25/20 2/2 0/0 10px 20px 25px rgb(0, 0, 255) 0.5 1px none on  null
+4 circle 5 5 3 stop 0
+4 transform 2,0,1,0,0,1,5,5 of 2,0,1,0,0,1,5,5 matrix(1, 0, 0, 1, 5, 5) 5 5 10 10
+4 translate 2,0,1,0,0,1,0,0 matrix(1, 0, 0, 1, 0, 0)
+4 motion 0 0 10 4 | 0 0 10 4 | 0 0 10 4 none none
+4 path path("M 0 0 L 10 0 L 10 10 Z") 0 0 10 10 points 0,0 10,0 10,10 3
+4 text 10 10 link #one #one
+4 view 0 0 10 10 0
+5 rect 10/10 10/10 20/20 25/20 2/2 0/0 10px 20px 25px rgb(0, 0, 255) 0.5 1px none on  null
+5 circle 5 5 3 stop 0
+5 transform 2,0,1,0,0,1,5,5 of 2,0,1,0,0,1,5,5 matrix(1, 0, 0, 1, 5, 5) 5 5 10 10
+5 translate 2,0,1,0,0,1,20,10 matrix(1, 0, 0, 1, 20, 10)
+5 motion 0 0 10 4 | 0 0 10 4 | 0 0 10 4 none none
+5 path path("M 0 0 L 10 0 L 10 10 Z") 0 0 10 10 points 0,0 10,0 10,10 3
+5 text 10 10 link #one #one
+5 view 0 0 10 10 0
+0.5 rect 15/10 15/10 25/20 32.5/20 2/2 1/0 15px 25px 32.5px rgb(223, 0, 32) 0.5625 1.5px none   null
+0.5 circle 1.059 7.5 3 stop 0.125
+0.5 transform 2,0,1,0,0,1,5,5 | 4,11.25,0.981,0.195,-0.195,0.981,2.143,-1.759 | 3,0,1.125,0,0,1.125,0,0 of 2,0,1,0,0,1,5,5 matrix(1.10338, 0.219477, -0.219477, 1.10338, 7.14305, 3.24124) 4.948 3.241 13.229 13.229
+0.5 translate 2,0,1,0,0,1,10,5 matrix(1, 0, 0, 1, 10, 5)
+0.5 motion 25 0 10 4 | 12.5 0 10 4 | 11.25 0 10 4 none none
+0.5 path path("M 0 0 L 11.25 1.25 L 10 12.5 Z") 0 0 11.25 12.5 points 0,0 11.25,0 11.25,11.25 3
+0.5 text 12.5 12.5 link #two #one
+0.5 view 0 0 12.5 15 1.5
+null
+InvalidStateError Failed to execute 'getStartTime' on 'SVGAnimationElement': No current interval.
+NotSupportedError Failed to execute 'getSimpleDuration' on 'SVGAnimationElement': No simple duration defined.
+0
+undefined

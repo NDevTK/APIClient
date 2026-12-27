@@ -6,7 +6,8 @@ use crate::observe;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::object::ObjectValue;
 use renderer_js::object::Row;
-use renderer_js::store::Store;
+use renderer_js::property;
+use renderer_js::store::{Name, Store};
 
 /// Attributes a record holds itself: more are in the list its one cell names.
 const DIRECT: usize = 15;
@@ -239,4 +240,18 @@ pub fn value_of(mem: &Mem, r: Ref<Node>) -> Value {
 
 pub fn get(mem: &Mem, element: Ref<Node>, name: QName) -> Option<Value> {
     Attributes::find(mem, node::attributes(mem, element), name)
+}
+
+/// The key under which an element keeps a `Row` of what SMIL animations make of its attributes, names and values by turns.
+pub fn animated_key(store: &Store) -> Name {
+    property::own_key(store, "animated attributes")
+}
+
+/// SMIL Animation 3 §3.5 "presentation value": what an animation has an attribute without a namespace be, if one does.
+pub fn animated(store: &Store, mem: &Mem, element: Ref<Node>, name: Name) -> Option<Value> {
+    let all = property::kept(store, mem, element, animated_key(store))?;
+    let all = mem.get(Row::at(all)).cells;
+    let at = (0..all.len()).step_by(2);
+    let mut found = at.filter(|at| all.get(mem, *at) == Some(Value::name(name.0)));
+    found.next().and_then(|at| all.get(mem, at + 1))
 }
