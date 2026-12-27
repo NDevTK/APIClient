@@ -4,7 +4,7 @@ use crate::abort;
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, does, steps, web};
-use crate::{platform, tasks, window};
+use crate::{platform, root, tasks};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::promise::{self, Reaction};
@@ -32,12 +32,12 @@ fn cell(mem: &Mem, request: Value, i: u32) -> Value {
 
 /// The requests that are not over, those that are held among them, in the order they were made.
 fn all(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Row> {
-    let site = window::site(interpreter, mem);
-    if let Some(known) = mem.get(site).locks.some() {
+    let of = root::partition(interpreter, mem);
+    if let Some(known) = mem.get(of).locks.some() {
         return known;
     }
     let new = Row::of(mem, List::default());
-    mem.edit(site).locks = new;
+    mem.edit(of).locks = new;
     new
 }
 

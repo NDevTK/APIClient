@@ -1,12 +1,7 @@
-//! HTML §7.3.1 Navigables: the documents that the frames of a page show and that are of another origin than the document around them. Each
-//! is a page of its own here, with a visit in a renderer of its own, and the zone's record of it is made from the response and from the
-//! records of the documents around it: nothing that its renderer or that of its container says of it counts.
-//!
-//! Residual. Not covered: a renderer for all documents of one origin in a page, so two frames of one origin are apart as if they were of two.
-//! The next diff builds: the clusters of docs/renderer-design.md section 12, "Frames of other origins". Absence shows as:
-//! `parent.frames[1].document` that throws where Chrome has it.
+//! HTML §7.3.1 Navigables: the documents that the frames of a page show and that are of another origin than the document around them. Those of
+//! one origin in a tab are one page here, with a visit in a renderer of its own, and the zone's record of each is made from the response and from
+//! the records of the documents around it: nothing that its renderer or that of its container says of it counts.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,12 +12,12 @@ use apiclient_net::Header;
 use apiclient_renderer::Asked;
 use apiclient_zone::egress_policy::DocRecord;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
-use csp::sandbox::Flags;
+use csp::sandbox::{Flags, both};
 use fetch_metadata::Origin;
 use mime_sniff::Comes;
 use url::Url;
 
-use super::PageId;
+use super::{PageId, Root};
 use crate::fetch::{
     DocumentRecord, Outcome, Response, computed_type, get, is_attachment, isomorphic,
 };
@@ -62,11 +57,11 @@ pub struct Framed {
 pub enum Far {
     /// It is there, and its container did not say yet how large it is.
     Comes(Box<Framed>),
-    /// This page shows it, and when its container was told that it is elsewhere, until that one was told that it is loaded as well.
-    Is(PageId, Option<Instant>),
+    /// This page has it, and when its container was told that it is elsewhere, until that one was told that it is loaded as well.
+    Is(Root, Option<Instant>),
     /// The same after it went to a fragment of itself, for which its container says `load` once it said how large it is: as Chrome 159
     /// (testing/wire_frame_goes_native.mjs).
-    Moves(PageId),
+    Moves(Root),
     /// No renderer has it.
     Nothing,
 }
@@ -83,27 +78,12 @@ pub enum Came {
     Stays,
 }
 
-fn words(of: &str) -> BTreeSet<String> {
-    let all = of.split_ascii_whitespace();
-    all.map(str::to_ascii_lowercase).collect()
-}
-
 /// HTML §7.1.1 "serialization of an origin", as a page sees it.
 pub fn shown(origin: &Origin) -> String {
     match origin {
         Origin::Opaque(_) => "null".to_owned(),
         origin => serialized_origin(origin),
     }
-}
-
-/// The words that both sandboxes allow.
-fn both(around: Option<&str>, own: Option<&str>) -> Option<String> {
-    let allowed = match (around, own) {
-        (None, None) => return None,
-        (Some(one), None) | (None, Some(one)) => words(one),
-        (Some(a), Some(b)) => words(a).intersection(&words(b)).cloned().collect(),
-    };
-    Some(Vec::from_iter(allowed).join(" "))
 }
 
 /// Whether the response of a document at this address refuses frames in documents of these origins. One that the renderer of its container
@@ -129,10 +109,14 @@ fn refuses(headers: &[Header], url: &Url, around: &[Origin]) -> bool {
 /// Who asks for the document of a frame, by the zone's records.
 pub struct Container<'a> {
     pub page: PageId,
-    /// The document that has the container.
+    /// The document that asks, which is of the origin of the one that has the container.
     pub record: &'a DocumentRecord,
-    /// What is around that document, where a frame shows it too.
+    /// What is around the outermost document of the page that this one is in, where a frame shows that.
     pub around: Option<&'a Around>,
+    /// The origins of that document and of those around it, the innermost first.
+    pub origins: Arc<[Origin]>,
+    /// Whether one of these is of another site than the outermost.
+    pub is_cross_site: bool,
     pub top_level_site: &'a str,
     /// The document of another renderer that has the frame go there, where one has.
     pub by: Option<&'a DocumentRecord>,
@@ -180,14 +164,12 @@ impl Going {
 impl Container<'_> {
     /// What stands around the document that this request led to.
     fn holds(&self, request: Request, frame: &FrameOf) -> Around {
-        let above = self.around.into_iter().flat_map(|of| of.origins.iter());
-        let origins = std::iter::once(&self.record.origin).chain(above);
         let sandbox = self.around.and_then(|of| of.sandbox.as_deref());
         Around {
             page: self.page,
             request,
             window: frame.window,
-            origins: origins.cloned().collect(),
+            origins: self.origins.clone(),
             sandbox: both(sandbox, frame.sandbox.as_deref()),
             name: frame.name.to_string(),
             own: String::new(),
@@ -316,7 +298,7 @@ impl Container<'_> {
             false => self.record.referrer_policy,
         };
         let is_alone = matches!(origin, Origin::Opaque(_));
-        let is_cross_site = self.record.is_cross_site || is_alone || site_of_origin(&origin) != top;
+        let is_cross_site = self.is_cross_site || is_alone || site_of_origin(&origin) != top;
         // No response brought what the address itself has.
         let is_brought = super::requests::is_served(&response.url_list[0]);
         let document = visit::Document {
@@ -377,24 +359,5 @@ impl TryFrom<&Framed> for Within {
             base: Str::new(&of.base[..]).ok_or(())?,
             own: Str::new(&of.around.own[..]).ok_or(())?,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_frame_may_do_what_every_sandbox_around_it_allows() {
-        let of = |around: Option<&str>, own: Option<&str>| both(around, own);
-        assert_eq!(of(None, None), None);
-        assert_eq!(of(None, Some("")).as_deref(), Some(""));
-        let words = "allow-scripts ALLOW-SAME-ORIGIN";
-        let both = of(Some(words), None).expect("it is in one");
-        assert_eq!(both, "allow-same-origin allow-scripts");
-        assert_eq!(
-            of(Some(words), Some("allow-scripts allow-forms")).as_deref(),
-            Some("allow-scripts")
-        );
     }
 }

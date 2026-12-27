@@ -1,0 +1,24 @@
+<!-- lasts 2000 -->
+<body><script>/*print*/
+// What one document writes the others of its origin hear of, and it itself does not.
+localStorage.clear(); sessionStorage.clear();
+const heard = [], frames_ = [0, 1].map(i => document.body.appendChild(document.createElement("iframe")).contentWindow);
+const hears = (w, name) => w.addEventListener("storage", e => heard.push([name, e.key, e.oldValue, e.newValue, new URL(e.url).pathname, e.storageArea === w[e.storageArea === w.localStorage ? "localStorage" : "sessionStorage"], e.storageArea === w.localStorage, e.isTrusted, e instanceof w.StorageEvent, e.bubbles, e.cancelable].join()));
+hears(window, "page"); hears(frames_[0], "first"); hears(frames_[1], "second");
+const wait = milliseconds => new Promise(done => setTimeout(done, milliseconds));
+const says = async (what, does) => { does(); const now = heard.length; await wait(100); print(what, now, heard.splice(0).sort().join(" | ")); };
+(async () => {
+  await wait(300);
+  await says("sets", () => localStorage.setItem("a", 1));
+  await says("sets the same", () => localStorage.setItem("a", 1));
+  await says("a frame sets another", () => { frames_[0].localStorage.a = 2; });
+  await says("of the session", () => { frames_[1].sessionStorage.b = 3; });
+  await says("removes", () => localStorage.removeItem("a"));
+  await says("removes none", () => { localStorage.removeItem("a"); delete localStorage.c; });
+  await says("clears", () => { localStorage.clear(); sessionStorage.clear(); });
+  await says("clears none", () => localStorage.clear());
+  document.querySelector("iframe").remove();
+  await says("without the first", () => localStorage.setItem("d", "x"));
+  localStorage.clear();
+})();
+</script>

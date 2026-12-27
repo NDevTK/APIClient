@@ -15,7 +15,7 @@ use renderer_js::object::{ObjectValue, Row};
 use renderer_js::realm::Intrinsic;
 use renderer_js::text;
 
-/// The numbers from here on are given by who runs the page, those before by `enters`, and 0 is the page's own window.
+/// The numbers from here on are given by who runs the page, those before by `enters`, and 0 is the window of the first document.
 const OTHERS: u32 = 1 << 31;
 
 /// What became of a window, by the numbers of windows.
@@ -94,21 +94,20 @@ record! {
     }
 }
 
-/// The windows around the page's own, the innermost first, by their numbers. The page's own is the one of the last.
-pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: &[u32]) -> Ref<Frame> {
+/// The windows around that of the renderer's first document, the innermost first, by their numbers.
+pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: &[u32]) {
     let mut all = Vec::new();
     let mut frame = Ref::NONE;
     for number in around.iter().rev() {
         frame = frames::other(mem, frame, *number);
         all.push(frames::value(frame));
     }
-    let own = frames::top(interpreter, mem);
+    let own = frames::current(interpreter, mem);
     mem.edit(own).outer = frame;
     all.push(frames::value(own));
     let site = window::site(interpreter, mem);
     let all = List::default().extend(mem, all);
     mem.edit(site).others = all;
-    frame
 }
 
 pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
@@ -116,7 +115,7 @@ pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
     others.iter(mem).map(frames::at).collect()
 }
 
-/// How many windows of the page are known here that none of its own frames is, but for the outermost.
+/// How many windows of the page are known here whose containers are not, but for the outermost, which has none.
 pub fn count(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
     let others = mem.get(window::site(interpreter, mem)).others;
     others.len().saturating_sub(1)
@@ -125,14 +124,13 @@ pub fn count(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
 /// The window of this number, if it is there.
 pub fn find(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Option<Ref<Frame>> {
     let all = match number {
-        0 => vec![frames::top(interpreter, mem)],
-        OTHERS.. => all(interpreter, mem),
+        0 | OTHERS.. => all(interpreter, mem),
         _ => frames::all(interpreter, mem),
     };
     let mut found = all
         .into_iter()
         .filter(|frame| mem.get(*frame).number == number);
-    found.find(|frame| frames::is_alive(mem, *frame))
+    found.find(|frame| frames::is_known(mem, *frame))
 }
 
 /// Those in the document that this one shows, in their order: it is one that another renderer shows.
@@ -140,14 +138,6 @@ pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Vec
     let mut all = all(interpreter, mem);
     all.retain(|of| mem.get(*of).outer == frame);
     all
-}
-
-/// Its name, as far as it is known here.
-pub fn name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) -> String {
-    match mem.get(frame).name {
-        Value::HOLE => frames::target_name(interpreter, mem, frame),
-        name => text::whole(interpreter.store, mem, name).to_string(),
-    }
 }
 
 /// Another renderer says this of one of its windows.
@@ -183,13 +173,14 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
         Became::Shows { window, origin } => {
             if let Some(frame) = find(interpreter, mem, *window) {
                 mem.edit(frame).origin = Value::name(interpreter.store.name(origin).0);
+                frames::is_shown_elsewhere(interpreter, mem, frame);
             }
         }
         Became::Leaves { window } => {
             if let Some(frame) = find(interpreter, mem, *window) {
                 frames::leaves(mem, frame);
                 let mut all = all(interpreter, mem);
-                all.retain(|of| frames::is_alive(mem, *of));
+                all.retain(|of| frames::is_known(mem, *of));
                 let all = List::default().extend(mem, all.into_iter().map(frames::value));
                 mem.edit(site).others = all;
             }

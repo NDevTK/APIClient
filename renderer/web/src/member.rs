@@ -201,6 +201,7 @@ pub struct Web {
     pub loaded: Machine,
     pub frame_shows: Machine,
     pub frame_loads: Machine,
+    pub retires: Machine,
     pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
@@ -1140,6 +1141,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
+    let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
@@ -1349,6 +1351,7 @@ pub fn tables(is_asked: bool) -> Tables {
         loaded,
         frame_shows,
         frame_loads,
+        retires,
         frame_told,
         parse_address,
         encode,

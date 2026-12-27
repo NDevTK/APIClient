@@ -11,10 +11,11 @@ use crate::requests::{
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
 use crate::visit::{Input, Size};
+use crate::windows::Navigable;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
 /// The number that the host gave a document of this renderer. A renderer names one that it was given, or it breaks the conversation.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Document(pub u32);
 
 impl Field for Document {
@@ -42,6 +43,10 @@ choice! {
             /// How many bytes its paths may take together, and no more than the sandbox allows.
             memory: u64,
         } = 1,
+        /// A document of the origin of this one, which is a visit, stands beside it from here on, in the window of this number whose container is
+        /// in another renderer: HTML §8.1.2 "agent clusters" has the two reach each other. What it finds and its bytes follow as behind `Commit`,
+        /// and its paths, its work and its rest are those of `page`.
+        Joins { document: Document, page: Document, window: Navigable, } = 20,
         /// The next bytes of the `visit::Opens` of a document, before any of its own, and whether they are the last.
         Opens {
             document: Document,

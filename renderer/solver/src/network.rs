@@ -76,8 +76,8 @@ pub enum Came {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Left {
     To { sent: Box<Sent>, aim: Aim },
-    Reload,
-    Go(i32),
+    Reload(u32),
+    Go(u32, i32),
 }
 
 struct Entry {
@@ -590,8 +590,8 @@ impl Explorer<'_> {
                     aim: self.pages.aim(&self.world, asked),
                 }
             }
-            Leaves::Reload => Left::Reload,
-            Leaves::Go(delta) => Left::Go(delta),
+            Leaves::Reload(document) => Left::Reload(document),
+            Leaves::Go(document, delta) => Left::Go(document, delta),
         };
         if is_visit {
             self.did.push((self.since(), Did::Left(left)));
@@ -816,7 +816,7 @@ impl Explorer<'_> {
             match comes {
                 Comes::Markup(text) => {
                     let text = text.map(|text| Value::name(text.0));
-                    self.pages.feed(&mut self.world, text);
+                    self.pages.feed(&mut self.world, 0, text);
                 }
                 comes => self.pages.hears(&mut self.world, given.open.id, &comes),
             }
