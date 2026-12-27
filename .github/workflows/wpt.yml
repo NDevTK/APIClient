@@ -48,7 +48,7 @@ jobs:
           case "$WHAT" in all) echo 'parts=[1,2,3,4,5]' ;; *) echo 'parts=[1]' ;; esac | tee -a "$GITHUB_OUTPUT"
           case "$GITHUB_EVENT_NAME" in
             workflow_dispatch) echo run=true ;;
-            *) bash testing/ci/once_a_day.sh wpt.md audio cookies crypto fonts host math media messages raster renderer renderer_process \
+            *) bash testing/ci/once_a_day.sh wpt.md audio cookies crypto encoding fonts host math media messages mime_sniff raster renderer renderer_process \
                  unicode url testing/wpt Cargo.lock "$GITHUB_SHA" ;;
           esac | tee -a "$GITHUB_OUTPUT"
       - name: Revision

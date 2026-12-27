@@ -902,6 +902,7 @@ fn stand_in(mode: &str) -> ! {
             ground: 0,
             stills: 0,
             tiles: List::new(vec![tile]).expect("short"),
+            backdrops: List::new(Vec::new()).expect("none"),
         };
         frame(&ToHost::Drawn {
             document,

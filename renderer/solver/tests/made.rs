@@ -22,6 +22,7 @@ fn within<T>(
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(VISIT));
+    explorer.calls_uncalled = false;
     for turn in 0.. {
         assert!(turn < 20_000, "it does not end: {script}");
         let waits = explorer.turn(1000);

@@ -15,17 +15,20 @@ use crate::image;
 use crate::imports;
 use crate::links;
 use crate::member::{Played, Thread, web};
-use crate::mime::Mime;
 use crate::module;
+use crate::picture_document;
 use crate::player;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
-use renderer_dom::node::Node;
+use encoding::Encoding;
+use mime_sniff::MimeType;
+use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Record, Ref, Value, record};
+use renderer_html::encoding::Kind;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
@@ -474,8 +477,8 @@ impl Reply {
 
     /// Whether its body is an SVG file where an image was asked for, which Chrome 159 goes by the type alone for.
     pub fn is_drawing(&self) -> bool {
-        let kind = Mime::parse(&self.kind_of_content());
-        kind.is_some_and(|kind| kind.essence == "image/svg+xml")
+        let kind = MimeType::parse(&self.kind_of_content());
+        kind.is_some_and(|kind| kind.essence() == "image/svg+xml")
     }
 }
 
@@ -575,10 +578,12 @@ pub fn of_element(
     let r = Request::new(interpreter, mem, address, how);
     let is_checked = !matches!(purpose, Use::Image | Use::LazyImage);
     let integrity = QName::plain(interpreter.store.name("integrity"));
-    let integrity = attributes::get(mem, element, integrity).filter(|_| is_checked);
+    // A processing instruction that names a sheet has none.
+    let is_checked = is_checked && mem.get(element).is_a(renderer_dom::Kind::Element);
+    let integrity = is_checked.then(|| attributes::get(mem, element, integrity));
     let new = mem.edit(r);
     (new.purpose, new.element) = (purpose as u16, element);
-    new.integrity = integrity.unwrap_or(new.integrity);
+    new.integrity = integrity.flatten().unwrap_or(new.integrity);
     new.written = written.unwrap_or(Value::HOLE);
     Some(r)
 }
@@ -736,11 +741,15 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     // The document of a `data:` address has an origin of its own, and so is none for a frame here.
     let is_away =
         matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_data;
-    if !(is_blob || is_data) || is_away {
+    let is_image = matches!(purpose, Use::Image | Use::LazyImage);
+    let own = is_image.then(|| picture_document::reply(interpreter, mem, r));
+    let own = own.flatten();
+    if own.is_none() && !(is_blob || is_data) || is_away {
         return None;
     }
     let is_get = text::whole(interpreter.store, mem, method).to_string() == "GET";
     let reply = match is_blob {
+        _ if own.is_some() => own,
         true => blob::reply(interpreter, mem, &address).filter(|_| is_get),
         false => of_data(&address),
     };
@@ -786,7 +795,7 @@ fn of_data(address: &str) -> Option<Reply> {
         true => format!("text/plain{kind}"),
         false => kind.to_owned(),
     };
-    let kind = match Mime::parse(&whole) {
+    let kind = match MimeType::parse(&whole) {
         Some(_) => whole,
         None => "text/plain;charset=US-ASCII".to_owned(),
     };
@@ -1086,12 +1095,32 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             imports::begins(interpreter, mem, r);
         }
         _ => {
-            mem.edit(r).answer = match answer {
-                Value::NULL => Value::NULL,
-                reply => body::script_of(interpreter, mem, body::of(reply)),
-            };
+            let reply = (answer != Value::NULL).then(|| body::of(answer));
+            let reply = reply.filter(|reply| body::is_taken(mem, *reply));
+            mem.edit(r).answer = reply.map_or(Value::NULL, |reply| {
+                let around = Some(encoding_for(interpreter, mem, r));
+                body::text_of(interpreter.store, mem, reply, Kind::Text, around).0
+            });
             script::answered(interpreter, mem, me);
         }
+    }
+}
+
+/// HTML §4.12.1.1 step 25 "encoding" of a script and §4.2.4 that of a link: what the element's `charset` says, or else the document's.
+pub fn encoding_for(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Encoding {
+    let Some(element) = mem.get(r).element.some() else {
+        return node::encoding(mem, window::document(interpreter, mem));
+    };
+    let store = interpreter.store;
+    // The processing instruction of a sheet has none.
+    let is_element = mem.get(element).is_a(renderer_dom::Kind::Element);
+    let get = || attributes::get(mem, element, QName::plain(store.name("charset")));
+    let label = is_element.then(get).flatten();
+    let label = label.map(|label| text::whole(store, mem, label).to_string());
+    match label.filter(|label| !label.is_empty()) {
+        // Chrome 159 takes one that names none for windows-1252.
+        Some(label) => Encoding::of_label(&label).unwrap_or(Encoding::WINDOWS_1252),
+        None => node::encoding(mem, mem.get(element).owner()),
     }
 }
 

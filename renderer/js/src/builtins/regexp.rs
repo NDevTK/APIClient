@@ -444,7 +444,7 @@ pub fn initialize(s: &mut Step<'_, '_>) -> Next {
             let id = s.at(PATTERN).as_int().expect("its number") as u32;
             let pattern = store.pattern(id);
             let made = pattern.made().expect("the driver made it");
-            s.work.charge(made.work);
+            s.interpreter.pays_for(s.mem, id, made.work, s.work);
             if let Err(error) = &made.program {
                 let (source, flags) = (store.text(pattern.source), store.text(pattern.flags));
                 let message = error.message(source, flags).to_string();

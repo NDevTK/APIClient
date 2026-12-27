@@ -33,10 +33,15 @@ impl Tile {
     }
 
     /// What it has of an area that lies in its own.
-    pub(crate) fn part(self, area: Area) -> Tile {
-        if area == self.area {
-            return self;
+    pub fn part(self, area: Area) -> Tile {
+        match area == self.area {
+            true => self,
+            false => self.piece(area),
         }
+    }
+
+    /// A copy of what it has of an area that lies in its own.
+    pub fn piece(&self, area: Area) -> Tile {
         let rows = (area.top..area.bottom).map(|y| self.within(y, area.left, area.right));
         Tile {
             area,
@@ -48,6 +53,10 @@ impl Tile {
     pub(crate) fn lay_on(&self, below: &mut Tile, opacity: f32) {
         let part = (opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u32 + 1;
         for (pixel, over) in below.pixels.iter_mut().zip(&self.pixels) {
+            // Most of a group is empty often, and that leaves what is below.
+            if *over == [0; 4] {
+                continue;
+            }
             let rest = 0xFFFF - u32::from(over[3]) * part;
             let rest = (rest + (rest >> 8)) >> 8;
             for (own, over) in pixel.iter_mut().zip(over) {
@@ -326,8 +335,17 @@ impl Painter<'_> {
                 return;
             }
             let own = self.colors(y, [left, right], first);
+            let is_plain = self.mode == Mode::SrcOver && cover == 255;
             let pixels = self.tile.row(y, left, right);
             for (pixel, own) in pixels.iter_mut().zip(own) {
+                match own[3] {
+                    255 if is_plain => {
+                        *pixel = own;
+                        continue;
+                    }
+                    0 if is_plain && own == [0; 4] => continue,
+                    _ => {}
+                }
                 *pixel = self.mode.lay(own, cover, *pixel);
             }
             return;

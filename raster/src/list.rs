@@ -2,7 +2,7 @@
 
 use crate::clip::{Masked, Region};
 use crate::fill::fill;
-use crate::filter::{self, Filters};
+use crate::filter::{self, Backdrop, Filters};
 use crate::gradient::{Color, Gradient, Made, Shades};
 use crate::hair;
 use crate::image::{self, Album, Pixels, Stretched};
@@ -68,6 +68,10 @@ impl List {
             ..of
         });
         self.clips.extend(all);
+        let filtered = |own: Filters| Filters {
+            transform: within(own.transform, transforms),
+            ..own
+        };
         let all = inner.groups.into_iter().map(|of| Group {
             parent: grouped(of.parent),
             // What a filter makes goes on where the items end.
@@ -75,9 +79,10 @@ impl List {
                 (None, None) => None,
                 (clip, _) => within(clip, clips),
             },
-            filters: of.filters.map(|own| {
-                Box::new(Filters {
-                    transform: within(own.transform, transforms),
+            filters: of.filters.map(|own| Box::new(filtered(*own))),
+            backdrop: of.backdrop.map(|own| {
+                Box::new(Backdrop {
+                    filters: filtered(own.filters),
                     ..*own
                 })
             }),
@@ -129,6 +134,8 @@ pub struct Group {
     pub is_light: bool,
     /// What its picture goes through first.
     pub filters: Option<Box<Filters>>,
+    /// What its picture begins as, where that is not nothing.
+    pub backdrop: Option<Box<Backdrop>>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -243,6 +250,18 @@ pub struct Picture<L> {
     bounds: Vec<Option<Rect>>,
     /// What each group's picture goes through on the screen, if any does so.
     filters: Vec<Option<filter::Made>>,
+    /// What each group's picture begins as, likewise.
+    backdrops: Vec<Option<Behind>>,
+}
+
+/// The backdrop of a group on the screen.
+struct Behind {
+    made: filter::Made,
+    matrix: Matrix,
+    /// The whole pixels around its shape that are in the picture.
+    bounds: Area,
+    /// The first item of the group.
+    first: usize,
 }
 
 /// What is made once for an item and the scale it is drawn in.
@@ -273,8 +292,25 @@ impl<L: Deref<Target = List>> Picture<L> {
             true => list.groups.iter().map(made).collect(),
             false => Vec::new(),
         };
+        let first = list.first_items();
+        let made = |(number, group): (usize, &Group)| {
+            let own = group.backdrop.as_ref()?;
+            let matrix = list.matrix(own.filters.transform);
+            let (path, _) = own.shape.on_screen(&matrix);
+            Some(Behind {
+                made: filter::Made::new(&own.filters.steps, &matrix),
+                matrix,
+                bounds: path.bounds()?.outside().meet(area),
+                first: first[number]?,
+            })
+        };
+        let backdrops = match list.groups.iter().any(|group| group.backdrop.is_some()) {
+            true => list.groups.iter().enumerate().map(made).collect(),
+            false => Vec::new(),
+        };
         Picture {
             filters,
+            backdrops,
             bounds: list.items.iter().map(bounds).collect(),
             list,
             area,
@@ -288,10 +324,66 @@ impl<L: Deref<Target = List>> Picture<L> {
         self.draw_items(0..self.bounds.len(), tile);
     }
 
-    /// Draws no items but these.
+    /// Draws no items but these, on a tile that has the area of `drawn_for`.
     pub fn draw_items(&self, items: Range<usize>, tile: &mut Tile) {
+        self.draw_parts(items, tile, false);
+    }
+
+    /// Draws how much of its backdrop a group shows, by its alpha.
+    pub fn draw_cover(&self, items: Range<usize>, tile: &mut Tile) {
+        self.draw_parts(items, tile, true);
+    }
+
+    /// Whether something below is seen through filters among these items.
+    pub fn has_backdrop(&self, items: &Range<usize>) -> bool {
+        let mut all = self.backdrops.iter().flatten();
+        all.any(|of| items.contains(&of.first))
+    }
+
+    /// The whole pixels around the backdrop of a group.
+    pub fn backdrop_bounds(&self, group: u32) -> Option<Area> {
+        Some(self.behind(group)?.bounds)
+    }
+
+    /// `filter::Made::cost` of as much of the backdrop of a group as a window of this size has at once.
+    pub fn backdrop_cost(&self, group: u32, [width, height]: [i32; 2]) -> u64 {
+        let cost = |of: &Behind| {
+            let Area { left, top, .. } = of.bounds;
+            let window = Area {
+                left,
+                top,
+                right: left.saturating_add(width),
+                bottom: top.saturating_add(height),
+            };
+            of.made.cost(of.bounds.meet(window))
+        };
+        self.behind(group).map_or(0, cost)
+    }
+
+    fn behind(&self, group: u32) -> Option<&Behind> {
+        self.backdrops.get(group as usize)?.as_ref()
+    }
+
+    /// Which area has to be drawn for a part of the picture to be right, since a backdrop among the items has something of what is beside
+    /// that in it.
+    pub fn drawn_for(&self, items: &Range<usize>, area: Area) -> Area {
+        let all = self.backdrops.iter().enumerate().rev();
+        let all = all.filter_map(|(at, of)| Some((at, of.as_ref()?)));
+        let all = all.filter(|(_, of)| items.contains(&of.first));
+        all.fold(area, |area, (at, of)| {
+            let own = self.needed(Some(at as u32), area);
+            match of.made.needs_below(own, of.bounds) {
+                more if more.is_empty() => area,
+                more => area.with(more),
+            }
+        })
+    }
+
+    /// Residual. Not covered: a backdrop on both sides of a line between two squares, each of which is drawn by itself. The next diff builds:
+    /// the squares of an area drawn item by item. Absence shows as: an edge in what is blurred each 16384 pixels.
+    fn draw_parts(&self, items: Range<usize>, tile: &mut Tile, is_cover: bool) {
         for (area, origin) in squares(self.area, tile.area) {
-            self.draw_square(items.clone(), area, origin, tile);
+            self.draw_square(items.clone(), (area, origin), tile, is_cover);
         }
     }
 
@@ -309,8 +401,7 @@ impl<L: Deref<Target = List>> Picture<L> {
         if self.filters.is_empty() {
             return area;
         }
-        let chain = std::iter::successors(group, |at| self.list.groups[*at as usize].parent);
-        let chain: Vec<u32> = chain.collect();
+        let chain: Vec<u32> = self.list.chain(group).collect();
         let made = chain
             .iter()
             .rev()
@@ -319,7 +410,13 @@ impl<L: Deref<Target = List>> Picture<L> {
     }
 
     /// Draws a part of the picture with the origin of its coordinates here.
-    fn draw_square(&self, numbers: Range<usize>, area: Area, origin: [i32; 2], tile: &mut Tile) {
+    fn draw_square(
+        &self,
+        numbers: Range<usize>,
+        (area, origin): (Area, [i32; 2]),
+        tile: &mut Tile,
+        is_cover: bool,
+    ) {
         let [x, y] = origin;
         let shift = Matrix::shift(-x as f32, -y as f32);
         let tile_area = tile.area;
@@ -331,6 +428,8 @@ impl<L: Deref<Target = List>> Picture<L> {
         let mut layers = Layers {
             groups: &self.list.groups,
             filters: &self.filters,
+            backdrops: &self.backdrops,
+            is_cover,
             open: Vec::new(),
             tile,
             region: &region,
@@ -497,10 +596,28 @@ impl<L: Deref<Target = List>> Picture<L> {
 }
 
 impl List {
+    /// A group and those around it.
+    fn chain(&self, group: Node) -> impl Iterator<Item = u32> + '_ {
+        std::iter::successors(group, |at| self.groups[*at as usize].parent)
+    }
+
+    /// The first item of each group, or of one in it.
+    fn first_items(&self) -> Vec<Option<usize>> {
+        let mut first = vec![None; self.groups.len()];
+        for (number, item) in self.items.iter().enumerate() {
+            let mut group = item.group;
+            while let Some(at) = group.filter(|at| first[*at as usize].is_none()) {
+                first[at as usize] = Some(number);
+                group = self.groups[at as usize].parent;
+            }
+        }
+        first
+    }
+
     /// Whether what a group is laid on changes where nothing of the group is.
     fn reaches_outside(&self, group: Node) -> bool {
-        let mut chain = std::iter::successors(group, |at| self.groups[*at as usize].parent);
-        chain.any(|at| self.groups[at as usize].mode.reaches_outside())
+        self.chain(group)
+            .any(|at| self.groups[at as usize].mode.reaches_outside())
     }
 
     /// What a group as a whole is cut to.
@@ -510,7 +627,7 @@ impl List {
     }
 
     /// What a transform and those above it make of the coordinates in it.
-    fn matrix(&self, mut node: Node) -> Matrix {
+    pub fn matrix(&self, mut node: Node) -> Matrix {
         let mut chain = Vec::new();
         while let Some(at) = node {
             let of = &self.transforms[at as usize];
@@ -537,11 +654,50 @@ fn is_near(bounds: Rect, area: Area) -> bool {
 struct Layers<'l, 't> {
     groups: &'l [Group],
     filters: &'l [Option<filter::Made>],
+    backdrops: &'l [Option<Behind>],
+    /// A backdrop is white, whatever is below it.
+    is_cover: bool,
     open: Vec<(u32, Tile)>,
     tile: &'t mut Tile,
     /// What a clip leaves of the picture.
     region: &'l dyn Fn(Node) -> Arc<Region>,
     origin: [i32; 2],
+}
+
+impl Behind {
+    /// Puts what a group begins as on its layer.
+    fn lay(&self, shape: &Shape, below: Option<&Tile>, layer: &mut Tile, origin: [i32; 2]) {
+        let area = layer.area.meet(self.bounds);
+        if area.is_empty() {
+            return;
+        }
+        let mut picture = match below {
+            Some(below) => self.made.behind(below, area, self.bounds),
+            None => Tile {
+                area,
+                pixels: vec![[255; 4]; area.width() as usize * area.height() as usize],
+            },
+        };
+        let [x, y] = origin;
+        let matrix = Matrix::shift(-x as f32, -y as f32).after(&self.matrix);
+        let draw = |shape: &Shape, from: &Tile, to: &mut Tile| {
+            let mut painter = Painter {
+                tile: to,
+                ink: Ink::Layer(from, 255),
+                origin,
+                mode: Mode::SrcOver,
+                exact: [0.0; 4],
+            };
+            draw_shape(shape, &matrix, area.shifted(-x, -y), false, &mut painter);
+        };
+        // As in Chrome 159 a pixel at a slanted edge has nothing of it where its middle is outside.
+        if let Some(whole) = shape.bounds().filter(|_| !matrix.keeps_rects()) {
+            let mut within = Tile::new(area);
+            draw(&Shape::Whole(whole), &picture, &mut within);
+            picture = within;
+        }
+        draw(shape, &picture, layer);
+    }
 }
 
 impl Layers<'_, '_> {
@@ -556,11 +712,16 @@ impl Layers<'_, '_> {
         for of in &chain[same..] {
             let below = self.open.last().map_or(&*self.tile, |(_, tile)| tile);
             let filter = self.filters.get(*of as usize).and_then(Option::as_ref);
-            let layer = match (filter, self.groups[*of as usize].begins_below) {
+            let mut layer = match (filter, self.groups[*of as usize].begins_below) {
                 (Some(filter), _) => Tile::new(filter.needs(below.area)),
                 (None, true) => below.clone(),
                 (None, false) => Tile::new(below.area),
             };
+            let behind = self.backdrops.get(*of as usize).and_then(Option::as_ref);
+            if let (Some(behind), Some(own)) = (behind, &self.groups[*of as usize].backdrop) {
+                let below = (!self.is_cover).then_some(below);
+                behind.lay(&own.shape, below, &mut layer, self.origin);
+            }
             self.open.push((*of, layer));
         }
         match self.open.last_mut() {

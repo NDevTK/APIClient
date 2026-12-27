@@ -207,12 +207,13 @@ fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wanted: K
         .trim()
         .to_owned();
     let fits = match wanted {
-        Kind::Script => script::is_javascript(&kind),
+        Kind::Script => mime_sniff::javascript_essence(&kind),
         Kind::Json => kind == "application/json" || kind == "text/json" || kind.ends_with("+json"),
         Kind::Text => true,
     };
-    if fits {
-        body::script_of(interpreter, mem, reply)
+    if fits && body::is_taken(mem, reply) {
+        // "UTF-8 decode", whatever its type says.
+        body::decoded(store, mem, body::parts(mem, reply).2)
     } else {
         Value::NULL
     }

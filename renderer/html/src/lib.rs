@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod body;
-mod decode;
+pub mod encoding;
 mod entities;
 mod foreign;
 mod gather;
@@ -17,7 +17,6 @@ mod tokenizer;
 mod tree;
 mod unit;
 
-pub use decode::Decoder;
 pub use place::Place;
 pub use state::{Parser, Start};
 

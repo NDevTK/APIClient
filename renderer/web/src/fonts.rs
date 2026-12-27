@@ -15,6 +15,7 @@ use crate::member::{Built, NEW, attribute, does, thread, web};
 use crate::request::{self, How, Request, Use};
 use crate::{event, exception, platform, sheets, target, tasks, window};
 use crypto::digest::EvpMd;
+use encoding::Encoding;
 use renderer_base::Text;
 use renderer_css::block::Of;
 use renderer_css::rules::Rules;
@@ -52,7 +53,8 @@ record! {
         place: u32,
         /// The number of its bytes for `Faces::own`, in two halves, 0 before they are there.
         number: [u32; 2],
-        gap: u32,
+        /// The number of the encoding of the sheet, and 0 for UTF-8 of one that a script made.
+        encoding: u32,
         /// The bytes, once they are there, or a hole.
         bytes: Value,
         /// Of one that a rule has: what tells that rule from others, else a hole. The rule's sheet, and what that has for its base.
@@ -528,11 +530,14 @@ fn ask_next(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Face>) -> b
         let Part::Url(address) = part else { continue };
         let address = text::of_str(mem, &address);
         let document = window::document(interpreter, mem);
-        let (base, sheet) = (mem.get(r).base, mem.get(r).sheet);
-        let to = match base {
-            Value::HOLE => address::resolve(interpreter, mem, document, address),
-            base => address::resolve_with(interpreter, mem, base, address),
+        let of = mem.get(r);
+        let (base, sheet) = (of.base, of.sheet);
+        let encoding = Encoding::of_number(of.encoding as u8);
+        let base = match base {
+            Value::HOLE => address::base_of(interpreter, mem, document),
+            base => base,
         };
+        let to = address::resolve_with(interpreter, mem, (base, encoding), address);
         if let Resolved::Is(address) = to {
             // css-fonts-4 §4.8.2: "potentially CORS-enabled" with the credentials of one's own origin.
             let how = How::of_element(Some("anonymous"));
@@ -580,13 +585,15 @@ struct Said {
     source: String,
     from: u32,
     base: Option<String>,
+    encoding: Encoding,
 }
 
 fn said(store: &Store, rules: &Rules) -> Vec<Said> {
     let mut all: Vec<Said> = Vec::new();
     for (sheet, nth) in &rules.faces {
         let used = &rules.sheets()[*sheet as usize];
-        let base = used.base.as_deref().map(ToString::to_string);
+        let base = used.base.as_deref().map(|base| base.url.to_string());
+        let encoding = used.base.as_deref().map(|base| base.encoding);
         let mut key = base.clone().unwrap_or_default();
         let mut texts = [const { None }; 14];
         let mut source = None;
@@ -612,6 +619,7 @@ fn said(store: &Store, rules: &Rules) -> Vec<Said> {
             source,
             from,
             base: base.filter(|_| from != 0),
+            encoding: encoding.unwrap_or(Encoding::UTF_8),
         });
     }
     all
@@ -693,6 +701,7 @@ fn of_rule(interpreter: &mut Interpreter<'_>, mem: &mut Mem, said: &Said, key: V
     (face.texts, face.source, face.loaded) = (texts, source, promise);
     (face.bytes, face.rule, face.is_in) = (Value::HOLE, key, 1);
     (face.sheet, face.base) = (sheet, base.unwrap_or(Value::HOLE));
+    face.encoding = said.encoding.number().into();
     let object = platform::make(interpreter, mem, Home::FontFace, face_value(r));
     mem.edit(r).object = Value::object(object);
     r

@@ -15,6 +15,7 @@ use renderer_base::{Text, Work};
 use renderer_faces::Shared;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
+use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
@@ -37,7 +38,11 @@ fn kind_of(name: &str) -> String {
         "css" => "text/css",
         "js" => "text/javascript",
         "json" => "application/json",
+        "png" => "image/png",
         "svg" => "image/svg+xml",
+        "txt" => "text/plain",
+        "xhtml" => "application/xhtml+xml",
+        "xml" => "text/xml",
         _ => "text/html",
     };
     kind.to_owned()
@@ -49,6 +54,7 @@ fn echo(sent: Sent) -> Reply {
     let text = |text: &str| {
         let text = text.replace('\\', "\\\\").replace('"', "\\\"");
         let text = text.replace('\r', "\\r").replace('\n', "\\n");
+        let text = text.replace('\x1B', "\\u001b");
         format!("\"{text}\"")
     };
     let headers = sent.headers.into_iter();
@@ -233,7 +239,12 @@ struct Files(Mutex<Vec<Vec<u8>>>);
 impl Images for Files {
     fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
         let Some(fragment) = drawn else {
-            // As any image that comes over the network, but for what the pages have as none.
+            // A PNG of the size that it says, and any other as those that come over the network, but for what the pages have as none.
+            if file.starts_with(b"\x89PNG") {
+                let side = |at: usize| file.get(at..at + 4)?.try_into().ok();
+                let side = |at| side(at).map(u32::from_be_bytes);
+                return Some(ImageFile::of([side(16)?, side(20)?], 1));
+            }
             return (file != b"no").then(|| ImageFile::of([3, 4], 1));
         };
         let image = Drawings::new(Shared::default()).image(&file.as_slice().into(), fragment)?;
@@ -266,7 +277,9 @@ impl Images for Files {
 /// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
 fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
-    let markup = std::fs::read_to_string(file(&format!("{name}.html"))).expect("a page");
+    let bytes = std::fs::read(file(&format!("{name}.html"))).expect("a page");
+    let (units, encoding) = encoding::text(&bytes, Kind::Html, None, None);
+    let markup = String::from_utf16(&units).expect("whole characters");
     let mut acts = acts(&markup).into_iter();
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
@@ -276,7 +289,11 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
-    pages.open(&mut world, &Visit::of(&sources));
+    let visit = Visit {
+        encoding,
+        ..Visit::of(&sources)
+    };
+    pages.open(&mut world, &visit);
     let next = world.fork();
     let mut opened = world.switch(next);
     let parser = Pages::parser(&world);
@@ -403,6 +420,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         _ if sent.loads != 0 => Answer::Elsewhere,
                         _ if sent.frame.is_some() && sent.is_far(origin) => Answer::Elsewhere,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
+                        _ if address.starts_with("pieces?") => {
+                            Answer::Reply(at_once(&sent.address, &address["pieces?".len()..]))
+                        }
                         Err(_)
                             if asked.purpose == Use::Fetch
                                 || is_own
@@ -494,6 +514,19 @@ fn in_pieces(address: &str, query: &str) -> Vec<(f64, Comes)> {
         Some(_) => {}
     }
     all
+}
+
+/// The same for a request that wants all of it.
+fn at_once(address: &str, query: &str) -> Reply {
+    let (mut whole, mut body) = (Reply::default(), Vec::new());
+    for (_, comes) in in_pieces(address, query) {
+        match comes {
+            Comes::Head(head) => whole = head,
+            Comes::Bytes(bytes) => body.extend(bytes),
+            Comes::Ends(_) | Comes::Socket(_) => {}
+        }
+    }
+    Reply { body, ..whole }
 }
 
 /// The server of `speak` and `streams` in chrome.mjs, as the one that says what comes of the page's sockets and event streams.
@@ -646,6 +679,11 @@ fn the_keys_do_to_a_page_what_they_do_in_chrome() {
 fn replies_are_read_as_they_come_as_in_chrome() {
     check("pieces");
     check("xhr_pieces");
+}
+
+#[test]
+fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
+    check("encodings");
 }
 
 #[test]
@@ -1160,6 +1198,21 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 #[test]
 fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
     check("clip-paths");
+}
+
+#[test]
+fn markup_of_xml_is_read_and_written_as_in_chrome() {
+    check("xml-markup");
+}
+
+#[test]
+fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
+    check("svg-load");
+}
+
+#[test]
+fn documents_that_are_no_html_are_as_in_chrome() {
+    check("documents");
 }
 
 #[test]

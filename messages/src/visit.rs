@@ -15,6 +15,8 @@ record! {
     pub struct Opens {
         /// As URL §4.5 "URL serializing" writes it, with its fragment.
         pub address: Text,
+        /// The essence of its type, which has a document by `mime_sniff::Comes`.
+        pub kind: Str<256>,
         /// HTML §7.3.1: the target name of the navigable that shows it.
         pub name: Text,
         /// `document.referrer`, empty without one.
@@ -34,6 +36,8 @@ record! {
         pub time: u64,
         /// The value of the response's header `Refresh`, or empty.
         pub refresh: Text,
+        /// The parameter `charset` of its Content-Type, or empty.
+        pub charset: Str<64>,
         /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
         pub apart: bool,
         /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
@@ -321,6 +325,7 @@ impl Opens {
         let empty = || List::new(Vec::new()).expect("it is short");
         Some(Opens {
             address: Str::new(address)?,
+            kind: Str::new("text/html")?,
             name: none(),
             referrer: none(),
             cookies: List::new(Vec::new())?,
@@ -350,6 +355,7 @@ impl Opens {
             },
             window: Window::COMMON,
             refresh: none(),
+            charset: Str::new("")?,
             apart: false,
             seed: 0,
             secret: [0; 4],

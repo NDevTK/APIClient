@@ -16,6 +16,7 @@ use crate::tree::is_connected;
 use crate::visit::Window;
 use crate::{address, body, document, fonts, imports, media};
 use crate::{platform, script, stylesheet, tasks, window};
+use encoding::Encoding;
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
@@ -38,6 +39,7 @@ use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
+use renderer_html::encoding as sniffed;
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Object, Row, tag};
 use renderer_js::property;
@@ -48,11 +50,11 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::Poll;
-use url::Url;
+use url::Base;
 
-/// The place in memory of a sheet, which its rules keep, the text of what its addresses are relative to, where its rules stand, and what
+/// The place in memory of a sheet, which its rules keep, what its addresses are relative to, where its rules stand, and what
 /// brought it.
-type Place = (usize, Option<String>, Range<u32>, Arc<[InLayer]>, u32);
+type Place = (usize, Option<Arc<Base>>, Range<u32>, Arc<[InLayer]>, u32);
 
 /// The rules of a document, with what makes styles of them, by the sheets that they are of.
 struct Set {
@@ -94,7 +96,7 @@ pub struct Styled {
     resolver: Mutex<Resolver>,
     pub boxes: Making,
     /// The address that those of the sheets of `style` elements are relative to.
-    base: Option<Arc<Url>>,
+    base: Option<Arc<Base>>,
     is_quirky: bool,
     /// The window that its media queries were asked of.
     sizes: Window,
@@ -121,13 +123,61 @@ fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub fn is_link(mem: &Mem, r: Ref<Node>) -> bool {
-    mem.get(r).name() == QName::html(Name::LINK)
+    match mem.get(r).is_a(Kind::Element) {
+        true => mem.get(r).name() == QName::html(Name::LINK),
+        false => is_instruction(mem, r),
+    }
+}
+
+/// Associating Style Sheets with XML documents 1.0 §3 The xml-stylesheet processing instruction: whether it may be one by its place, which
+/// is outside of the root. What it says are "pseudo-attributes", of the names of a link's.
+pub fn is_instruction(mem: &Mem, r: Ref<Node>) -> bool {
+    let node = mem.get(r);
+    let is_top = |r: Ref<Node>| mem.get(r).is_a(Kind::Document);
+    node.is_a(Kind::ProcessingInstruction) && node.parent().some().is_some_and(is_top)
+}
+
+/// The value of an attribute, or of a pseudo-attribute.
+pub fn said(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<Value> {
+    if mem.get(r).is_a(Kind::Element) {
+        return attributes::get(mem, r, QName::plain(store.name(name)));
+    }
+    let data = text::whole(store, mem, mem.get(r).data()).to_string();
+    let mut rest = data.trim_ascii_start();
+    while let Some((of, behind)) = rest.split_once('=') {
+        let behind = behind.trim_ascii_start();
+        let quote = behind.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let (value, next) = behind[1..].split_once(quote)?;
+        if of.trim_ascii() == name {
+            let value = [
+                ("&lt;", "<"),
+                ("&gt;", ">"),
+                ("&quot;", "\""),
+                ("&apos;", "'"),
+                ("&amp;", "&"),
+            ]
+            .iter()
+            .fold(value.to_owned(), |value, (from, to)| {
+                value.replace(from, to)
+            });
+            return Some(Value::name(store.name(&value).0));
+        }
+        rest = next.trim_ascii_start();
+    }
+    None
 }
 
 /// HTML §4.6.7.21 Link type "stylesheet": whether the link names a sheet that is to be loaded.
 fn is_sheet(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     let of = |name| word(interpreter.store, mem, r, name);
-    let rel = of("rel").unwrap_or_default();
+    let rel = match mem.get(r).is_a(Kind::Element) {
+        true => of("rel").unwrap_or_default(),
+        false if mem.get(r).name() != QName::plain(interpreter.store.name("xml-stylesheet")) => {
+            return false;
+        }
+        false if of("alternate").as_deref() == Some("yes") => return false,
+        false => "stylesheet".to_owned(),
+    };
     let has = |of: &str| rel.split_ascii_whitespace().any(|word| word == of);
     has("stylesheet")
         && !has("alternate")
@@ -142,7 +192,7 @@ fn is_css(kind: Option<String>) -> bool {
 
 /// The attribute's value in lower case.
 fn word(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
-    let value = attributes::get(mem, r, QName::plain(store.name(name)))?;
+    let value = said(store, mem, r, name)?;
     let text = text::whole(store, mem, value).to_string();
     Some(text.trim_ascii().to_ascii_lowercase())
 }
@@ -150,7 +200,7 @@ fn word(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
 /// Whether the `media` of a link or a style element holds.
 pub fn applies(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     let store = interpreter.store;
-    let Some(media) = attributes::get(mem, r, QName::plain(store.name("media"))) else {
+    let Some(media) = said(store, mem, r, "media") else {
         return true;
     };
     let text = text::whole(store, mem, media);
@@ -206,7 +256,7 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
         return;
     }
     let store: &Store = interpreter.store;
-    let href = attributes::get(mem, r, QName::plain(store.name("href")));
+    let href = said(store, mem, r, "href");
     let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
     let blocks = by_parser && applies(interpreter, mem, r);
     let purpose = purpose(interpreter, mem, blocks);
@@ -273,26 +323,32 @@ pub fn holds_no_script(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Requ
 }
 
 /// The request of a link was answered: the sheet holds from now on, and the element hears of it in a task.
-///
-/// Residual: a sheet is read as UTF-8, as a script is (`body::script_of`).
 pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
     let sheet = match answer {
         Value::NULL => Value::NULL,
         reply => {
             let reply = body::of(reply);
-            // One of another type is there for Chrome 159, and is empty.
-            let text = match body::script_of(interpreter, mem, reply) {
-                Value::NULL => Value::NULL,
-                _ if !is_text_css(interpreter, mem, r, reply) => Value::name(Name::EMPTY.0),
-                text => text,
-            };
-            match text {
-                Value::NULL => Value::NULL,
-                text => {
-                    let address = body::address(interpreter.store, mem, reply);
-                    let sheet = List::default().extend(mem, [text, address]);
-                    Row::value(Row::of(mem, sheet))
+            if body::is_taken(mem, reply) {
+                // css-syntax-3 §3.2 "environment encoding": that of the sheet that imports it, or of the document.
+                let by = mem.get(r).sheet.some().map(|by| mem.get(by).answer);
+                let by = by.and_then(|by| by.as_handle::<{ tag::STATE }, Row>());
+                let around = match by {
+                    Some(sheet) => encoding(mem, sheet),
+                    None => request::encoding_for(interpreter, mem, r),
+                };
+                let store = interpreter.store;
+                let (mut text, of) =
+                    body::text_of(store, mem, reply, sniffed::Kind::Css, Some(around));
+                if !is_text_css(interpreter, mem, r, reply) {
+                    // One of another type is there for Chrome 159, and is empty.
+                    text = Value::name(Name::EMPTY.0);
                 }
+                let address = body::address(store, mem, reply);
+                let cells = [text, address, Value::int(of.number().into())];
+                let sheet = List::default().extend(mem, cells);
+                Row::value(Row::of(mem, sheet))
+            } else {
+                Value::NULL
             }
         }
     };
@@ -338,7 +394,7 @@ pub fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
         QName::svg(Name::STYLE),
         QName::html(Name::LINK),
     ];
-    node.is_a(Kind::Element) && names.contains(&node.name())
+    node.is_a(Kind::Element) && names.contains(&node.name()) || is_instruction(mem, r)
 }
 
 /// The elements of a document or a shadow root that have or may have a sheet, in the order of the tree.
@@ -348,21 +404,31 @@ pub fn owners(mem: &Mem, scope: Ref<Node>) -> Vec<Ref<Node>> {
     all.filter(|r| is_owner(mem, *r)).collect()
 }
 
-/// The text of the sheet that the element has, and what its addresses are relative to, a hole for the document's own base. None where it
-/// has none, or none yet.
-pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 2]> {
+/// The text of the sheet that the element has, what its addresses are relative to and the number of its encoding, both holes for those of
+/// the document. None where it has none, or none yet.
+pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 3]> {
     let store: &Store = interpreter.store;
     if !is_link(mem, r) {
         let is_one = is_css(word(store, mem, r, "type"));
         let text = is_one.then(|| script::child_text(store, mem, r).ok());
-        return Some([text.flatten()?, Value::HOLE]);
+        return Some([text.flatten()?, Value::HOLE, Value::HOLE]);
     }
     let key = thread(interpreter).request;
     let kept = interpreter.own_name(mem, r, key)?;
     let answer = mem.get(request(kept.value)).answer;
     let sheet = answer.as_handle::<{ tag::STATE }, Row>()?;
     let cells = mem.get(sheet).cells;
-    Some([0, 1].map(|i| cells.get(mem, i).expect("a text and an address")))
+    Some([0, 1, 2].map(|i| cells.get(mem, i).expect("what `answered` put there")))
+}
+
+/// The encoding of a sheet that came: the last cell of the `Row`.
+pub fn encoding(mem: &Mem, sheet: Ref<Row>) -> Encoding {
+    let number = mem.get(sheet).cells.get(mem, 2);
+    of_number(number.expect("what `answered` put there"))
+}
+
+fn of_number(v: Value) -> Encoding {
+    Encoding::of_number(v.as_int().expect("a number of an encoding") as u8)
 }
 
 /// The address that a link's sheet was asked for by, which is all that a script learns of where it is.
@@ -372,12 +438,12 @@ pub fn asked(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Opti
     Some(mem.get(request(kept)).address)
 }
 
-/// Where the imports of an element's sheet begin. `address`: that of `own`.
+/// Where the imports of an element's sheet begin. `address`, `encoding`: those of `own`.
 pub fn from(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Node>,
-    address: Value,
+    [address, encoding]: [Value; 2],
 ) -> imports::From<'static> {
     let store: &Store = interpreter.store;
     let key = thread(interpreter).request;
@@ -385,15 +451,19 @@ pub fn from(
         .own_name(mem, r, key)
         .filter(|_| is_link(mem, r))
         .map(|kept| request(kept.value));
-    let base = match address {
-        Value::HOLE => address::base_of(interpreter, mem, mem.get(r).owner()),
-        address => address,
+    let document = mem.get(r).owner();
+    let (base, encoding) = match address {
+        Value::HOLE => (
+            address::base_of(interpreter, mem, document),
+            node::encoding(mem, document),
+        ),
+        address => (address, of_number(encoding)),
     };
     let of = |v| text::whole(store, mem, v).to_string();
     imports::From {
         texts: &[],
         quirks: false,
-        base: Url::parse(&of(base), None).map(Arc::new),
+        base: Base::of(&of(base), encoding).map(Arc::new),
         address: by.map(|by| of(mem.get(by).address)),
         by: by.unwrap_or(Ref::NONE),
     }
@@ -426,7 +496,7 @@ fn sheets(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     scope: Ref<Node>,
-    base: Option<&Arc<Url>>,
+    base: Option<&Arc<Base>>,
 ) -> (Vec<Used>, Vec<Ref<Node>>) {
     let store: &Store = interpreter.store;
     let document = match mem.get(scope).is_a(Kind::Document) {
@@ -440,7 +510,7 @@ fn sheets(
     let mut alone = 0;
     let owners = owners(mem, scope);
     for r in &owners {
-        let Some([text, address]) =
+        let Some([text, address, encoding]) =
             own(interpreter, mem, *r).filter(|_| applies(interpreter, mem, *r))
         else {
             continue;
@@ -454,7 +524,7 @@ fn sheets(
         let from = imports::From {
             texts: &texts,
             quirks,
-            ..from(interpreter, mem, *r, address)
+            ..from(interpreter, mem, *r, [address, encoding])
         };
         let whole = imports::follow(interpreter, mem, from, &machine, (None, &mut alone));
         used.extend(whole.used);
@@ -471,7 +541,7 @@ fn sheets(
             Value::HOLE => base.cloned(),
             address => {
                 let address = text::whole(store, mem, address).to_string();
-                Url::parse(&address, None).map(Arc::new)
+                Base::of(&address, node::encoding(mem, document)).map(Arc::new)
             }
         };
         for text in texts {
@@ -609,7 +679,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         (changed, restyled) = (Some(others), own);
     }
     let base = address::base_of(interpreter, mem, document);
-    let base = Url::parse(&text::whole(interpreter.store, mem, base).to_string(), None);
+    let base = text::whole(interpreter.store, mem, base).to_string();
+    let base = Base::of(&base, node::encoding(mem, document));
     let is_quirky = mem.get(document).has(flag::QUIRKS);
     let stand = changed.as_ref().zip(old.as_ref()).filter(|(changed, old)| {
         old.base.as_deref() == base.as_ref()
@@ -718,7 +789,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
 fn within(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    (document, base): (Ref<Node>, Option<&Arc<Url>>),
+    (document, base): (Ref<Node>, Option<&Arc<Base>>),
     sizes: Window,
     old: Option<(&[Ref<Node>], &Styled)>,
 ) -> Vec<Within> {
@@ -773,7 +844,7 @@ fn within(
 }
 
 fn place(used: &Used) -> Place {
-    let base = used.base.as_deref().map(Url::to_string);
+    let base = used.base.clone();
     let sheet = Arc::as_ptr(&used.sheet) as usize;
     (
         sheet,
@@ -802,7 +873,7 @@ fn tree_rules(interpreter: &mut Interpreter<'_>, used: Vec<Used>, window: Window
 fn set(
     interpreter: &mut Interpreter<'_>,
     used: Vec<Used>,
-    (base, quirks): (Option<Arc<Url>>, bool),
+    (base, quirks): (Option<Arc<Base>>, bool),
     sizes: Window,
 ) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
     let environment = Environment {

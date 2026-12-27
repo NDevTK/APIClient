@@ -12,6 +12,7 @@ use crate::convert::Unary;
 use crate::date::Person;
 use crate::iterate::Taken;
 use crate::machine::{self, Machine, Next, Operands, Step, operands};
+use crate::map::Map;
 use crate::object::{Class, Environment, Object, ObjectValue, Row, flag, function, tag};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Got, Key, Place, Put, array_elements, got, shape_of, share};
@@ -230,6 +231,19 @@ impl<'s> Interpreter<'s> {
         (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);
         (path.modules, path.imports) = (Ref::NONE, Ref::NONE);
         (path.rejected, path.handled_late) = (Ref::NONE, Ref::NONE);
+    }
+
+    /// Charges the path for the making of a pattern the first time that it asks for it, whoever made it: a literal in a function that is
+    /// called often is compiled once.
+    pub fn pays_for(&self, mem: &mut Mem, id: u32, made: u64, work: &mut Work) {
+        let known = mem.get(self.path).patterns.some();
+        let patterns = known.unwrap_or_else(|| Map::new(mem));
+        mem.edit(self.path).patterns = patterns;
+        let id = Value::int(id as i32);
+        if Map::find(self.store, mem, patterns, id).is_none() {
+            Map::add(self.store, mem, patterns, id, Value::HOLE, Value::HOLE);
+            work.charge(made);
+        }
     }
 
     /// Says which path the interpreter's own methods are about, before they are called from outside of a run.
@@ -1579,7 +1593,7 @@ impl<'s> Interpreter<'s> {
                     let Some(made) = store.pattern(id).made() else {
                         break Err(Before::Pattern(id));
                     };
-                    work.charge(made.work);
+                    self.pays_for(mem, id, made.work, work);
                     let above = self.intrinsic(mem, Intrinsic::RegexpPrototype);
                     let pattern = Value::int(id as i32);
                     at!(to) = Value::object(self.regexp_under(mem, above, pattern));

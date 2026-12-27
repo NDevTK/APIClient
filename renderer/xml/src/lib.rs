@@ -1,23 +1,23 @@
 //! HTML §14.2 Parsing XML documents, as Chrome 159 does it: with the crate `xml`, whose grammar this is, and Blink's XMLDocumentParserRs
 //! above it. A document that is not well formed has what came before the fault, behind a page that says so.
 //!
-//! Residual. Not covered: a document that runs scripts, as one that is navigated to does; a fragment (HTML §14.4 Parsing XML fragments);
-//! and where an unknown in the text goes, which is read as the text that it held. The next diffs build: a rest at the end of a script
-//! element, as `renderer_html::Rest::Script`; the namespaces of a context element; and texts cut from the source. Absence shows as: a gap
-//! that says "the markup of an XML document", and a path that does not know what of a document came from the attacker.
+//! Residual. Not covered: where an unknown in the text goes, which is read as the text that it held. The next diff builds texts that are
+//! cut from the source. Absence shows as a path that does not know what of a document came from the attacker.
 #![forbid(unsafe_code)]
 
 mod declaration;
 mod doctype;
 mod lexer;
+mod place;
 mod reader;
 mod tag;
 mod tree;
 
 use crate::lexer::{Lexer, Position, State as Lexing};
+pub use crate::place::Place;
 use crate::reader::{Buffer, Reader, Seen, State, Written};
 use renderer_base::Work;
-use renderer_dom::Node;
+use renderer_dom::{Node, Tree};
 use renderer_heap::{Kind, List, Mem, Ref, Value, record};
 use renderer_js::store::Store;
 use renderer_js::text::{self, Laying};
@@ -29,16 +29,23 @@ pub enum Rest {
     Quantum,
     /// The world is to be traced before the next step.
     Full,
+    /// A script element has ended, which is prepared before the parser goes on, as HTML §14.2 has it.
+    Script(Ref<Node>),
+    /// An element of the name of `Parser::held` is to be made by the constructor that a script defined for it, and `Parser::insert_held`
+    /// to be told.
+    Custom,
     /// The input so far is read: more of it goes on, or `Parser::close`.
     Input,
     /// The tree is whole.
     Done,
 }
 
-pub const KINDS: &[Kind] = &[Kind::of::<Parser>()];
+pub const KINDS: &[Kind] = &[Kind::of::<Parser>(), Kind::of::<Beside>()];
 
 /// The numbers and the short texts of a reader that rests, in the order of `Step::load`.
 const NUMBERS: usize = 19;
+const STATE: usize = 12;
+const SEEN: usize = 14;
 const TEXTS: usize = 10;
 
 record! {
@@ -56,7 +63,10 @@ record! {
         source: Value,
         laying: Value,
         at: u32,
-        gap: u32,
+        /// Whether the document is one of a window, so that its scripts run.
+        is_shown: u16,
+        /// Whether what is read are the nodes of a part of a document, which stand in the first `current`.
+        is_fragment: u16,
         document: Ref<Node>,
         current: Ref<Node>,
         leaf: Ref<Node>,
@@ -70,6 +80,26 @@ record! {
         defaults: List<Value>,
         /// The input that nobody read.
         coming: List<Value>,
+        /// See `Parser::take_made`.
+        made: List<Value>,
+        /// See `Parser::take_ended`.
+        ended: List<Value>,
+        /// Nothing, or a `Beside`.
+        beside: Ref<Beside>,
+    }
+}
+
+record! {
+    /// What few parsers have.
+    pub struct Beside = 100 {
+        gap: u16,
+        gap2: u32,
+        /// The element that stands for the custom one that `Rest::Custom` asks for, and where that goes.
+        held: Ref<Node>,
+        held_into: Ref<Node>,
+        /// See `Parser::take_declaration` and `Parser::unbound`.
+        declaration: Value,
+        unbound: Value,
     }
 }
 
@@ -80,13 +110,75 @@ const WRONG: u8 = 2;
 const WINDOW: usize = 1024;
 
 impl Parser {
-    /// A parser of a whole document, which has no input yet and in which no script runs.
-    pub fn new(mem: &mut Mem, document: Ref<Node>) -> Ref<Parser> {
+    /// A parser of a whole document, which has no input yet. `is_shown`: whether it is one of a window, so that its scripts run.
+    pub fn new(mem: &mut Mem, document: Ref<Node>, is_shown: bool) -> Ref<Parser> {
         let (r, new) = mem.make::<Parser>(0);
+        new.is_shown = is_shown.into();
         (new.document, new.current) = (document, document);
         (new.leaf_text, new.buffer, new.queue) = (Value::HOLE, Value::HOLE, Value::HOLE);
         (new.source, new.laying) = (Value::HOLE, Value::HOLE);
         r
+    }
+
+    fn beside(mem: &Mem, r: Ref<Parser>) -> Option<&Beside> {
+        mem.get(r).beside.some().map(|beside| mem.get(beside))
+    }
+
+    /// HTML §14.4 Parsing XML fragments: a parser of what comes into the node `into`, whose document it is for. `spaces` are the names of
+    /// the prefixes and namespaces that hold there, one behind the other and the innermost last; the empty name is the default's prefix.
+    pub fn fragment(mem: &mut Mem, into: Ref<Node>, spaces: &[Value]) -> Ref<Parser> {
+        let document = mem.get(into).owner();
+        let r = Parser::new(mem, document, false);
+        let spaces = List::default().extend(mem, spaces.iter().copied());
+        // No end tag has the name of the element that stands around the text: it has none.
+        let none = Value::name(renderer_js::store::Name::EMPTY.0);
+        let around = renderer_dom::node::value(into);
+        let count = Value::number(spaces.len().into());
+        let open = List::default().extend(mem, [around, none, none, none, count]);
+        let mut numbers = [0; NUMBERS];
+        (numbers[STATE], numbers[SEEN]) = (State::Content as u32, Seen::Element as u32);
+        let numbers = List::default().extend(mem, numbers);
+        let of = mem.edit(r);
+        (of.current, of.is_fragment) = (into, 1);
+        (of.spaces, of.open, of.numbers) = (spaces, open, numbers);
+        r
+    }
+
+    /// The element whose name, attributes and `is` value the custom one is to have.
+    pub fn held(mem: &Mem, r: Ref<Parser>) -> Ref<Node> {
+        Parser::beside(mem, r).map_or(Ref::NONE, |of| of.held)
+    }
+
+    /// The parser that rested with `Rest::Custom` gets the element.
+    pub fn insert_held(mem: &mut Mem, r: Ref<Parser>, new: Ref<Node>) {
+        let beside = mem.edit(mem.get(r).beside);
+        let held = std::mem::replace(&mut beside.held, Ref::NONE);
+        let into = std::mem::replace(&mut beside.held_into, Ref::NONE);
+        let of = mem.edit(r);
+        if of.current == held {
+            of.current = new;
+        }
+        let made = of.made;
+        let made = made.push(mem, renderer_dom::node::value(new));
+        mem.edit(r).made = made;
+        if mem.get(new).parent().is_none() {
+            renderer_dom::node::append(mem, into, new);
+        }
+    }
+
+    /// The XML declaration as a serializer writes it, once it is read. None where there is none, or it was asked for before.
+    pub fn take_declaration(mem: &mut Mem, r: Ref<Parser>) -> Option<Value> {
+        let of = mem.get(r);
+        let is_read = of.numbers.get(mem, SEEN as u32) >= Some(Seen::Declaration as u32);
+        let beside = of.beside.some().filter(|_| is_read)?;
+        let declaration = &mut mem.edit(beside).declaration;
+        Some(std::mem::replace(declaration, Value::HOLE)).filter(|of| *of != Value::HOLE)
+    }
+
+    /// What Chrome 159 says of a fragment's attribute whose prefix nothing declares, if that ended it.
+    pub fn unbound(mem: &Mem, r: Ref<Parser>) -> Option<Value> {
+        let said = Parser::beside(mem, r)?.unbound;
+        Some(said).filter(|said| *said != Value::HOLE)
     }
 
     /// Adds `text` to the end of the input.
@@ -134,6 +226,29 @@ impl Parser {
             }
         }
         None
+    }
+
+    /// The nodes that ask for something or may be more than their name and attributes say, since this was asked
+    /// last: `made` of the web's element.rs is for each.
+    pub fn take_made(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
+        let made = mem.get(r).made;
+        if made.is_empty() {
+            return Vec::new();
+        }
+        mem.edit(r).made = List::default();
+        let get = |at| made.get(mem, at).map(renderer_dom::node::of_value);
+        (0..made.len()).filter_map(get).collect()
+    }
+
+    /// The svg elements inside of others that ended since this was asked last, for each of which it rests.
+    pub fn take_ended(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
+        let ended = mem.get(r).ended;
+        if ended.is_empty() {
+            return Vec::new();
+        }
+        mem.edit(r).ended = List::default();
+        let get = |at| ended.get(mem, at).map(renderer_dom::node::of_value);
+        (0..ended.len()).filter_map(get).collect()
     }
 
     /// Whether what it read is not well formed.
@@ -192,7 +307,8 @@ impl Reader<'_> {
             }
             text::read(self.store, self.mem, source, at, &mut units[..count]);
             // XML §4.3.3: a byte order mark is no part of the document.
-            if (self.mem.get(r).next, at, units[0]) == (1, 0, 0xFEFF) {
+            let is_mark = (self.mem.get(r).next, at, units[0]) == (1, 0, 0xFEFF);
+            if is_mark && !self.is_fragment {
                 self.mem.edit(r).at = 1;
                 continue;
             }
@@ -236,6 +352,9 @@ impl Reader<'_> {
                 self.says(&wrong);
                 return (read, Some(Rest::Done));
             }
+            if let Some(rest) = self.stopped.take() {
+                return (read, Some(rest));
+            }
         }
     }
 }
@@ -261,6 +380,10 @@ fn load<'a>(store: &'a Store, mem: &'a mut Mem, r: Ref<Parser>) -> Reader<'a> {
         Value::HOLE => String::new(),
         queue => text::whole(store, mem, queue).to_string(),
     };
+    let beside = Parser::beside(mem, r)
+        .map_or((Ref::NONE, Ref::NONE, Value::HOLE, Value::HOLE), |of| {
+            (of.held, of.held_into, of.declaration, of.unbound)
+        });
     Reader {
         store,
         lexer: Lexer {
@@ -275,9 +398,9 @@ fn load<'a>(store: &'a Store, mem: &'a mut Mem, r: Ref<Parser>) -> Reader<'a> {
             queue: queue.chars().collect(),
         },
         attribute_at: position(10),
-        state: State::of(n[12] as u8),
+        state: State::of(n[STATE] as u8),
         back: State::of(n[13] as u8),
-        seen: Seen::of(n[14] as u8),
+        seen: Seen::of(n[SEEN] as u8),
         quote: tree::quote_of(n[15]),
         is_eleven: n[16] != 0,
         is_alone: n[17] != 0,
@@ -301,6 +424,15 @@ fn load<'a>(store: &'a Store, mem: &'a mut Mem, r: Ref<Parser>) -> Reader<'a> {
         current: of.current,
         leaf: of.leaf,
         leaf_text: of.leaf_text,
+        is_shown: of.is_shown != 0,
+        made: of.made,
+        ended: of.ended,
+        is_fragment: of.is_fragment != 0,
+        held: beside.0,
+        held_into: beside.1,
+        declaration: beside.2,
+        unbound: beside.3,
+        stopped: None,
         walked: 0,
         is_wrong: false,
         mem,
@@ -367,4 +499,16 @@ fn save(mut reader: Reader<'_>, r: Ref<Parser>) {
     (of.attributes, of.open, of.spaces) = (reader.attributes, reader.open, reader.spaces);
     (of.entities, of.defaults) = (reader.entities, reader.defaults);
     (of.current, of.leaf, of.leaf_text) = (reader.current, reader.leaf, reader.leaf_text);
+    (of.made, of.ended) = (reader.made, reader.ended);
+    let is_plain =
+        reader.held.is_none() && [reader.declaration, reader.unbound] == [Value::HOLE; 2];
+    if of.beside.is_none() && !is_plain {
+        let beside = reader.mem.make::<Beside>(0).0;
+        reader.mem.edit(r).beside = beside;
+    }
+    if let Some(beside) = reader.mem.get(r).beside.some() {
+        let of = reader.mem.edit(beside);
+        (of.held, of.held_into) = (reader.held, reader.held_into);
+        (of.declaration, of.unbound) = (reader.declaration, reader.unbound);
+    }
 }

@@ -4,8 +4,9 @@ use crate::images::{Asked, Files};
 use crate::visit::{Found, Told, did, done, filled};
 use apiclient_messages::visit::{Content, Input, Opens};
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
+use encoding::Encoding;
 use renderer_faces::Shared;
-use renderer_html::Decoder;
+use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer, Picture};
@@ -16,11 +17,10 @@ use std::sync::Arc;
 enum State<'s> {
     /// What it finds comes, as so many bytes of an `Opens` so far.
     Opening(Vec<u8>),
-    /// Its bytes come, as the text that they are so far.
+    /// So many of its bytes came, whose encoding is known once all are there.
     Loading {
         opens: Box<Opens>,
-        decoder: Decoder,
-        markup: String,
+        body: Vec<u8>,
     },
     Solving(Box<Explorer<'s>>),
 }
@@ -107,16 +107,12 @@ impl<'s> Document<'s> {
             let opens = Opens::of(all).expect("the zone says what a document finds");
             self.state = State::Loading {
                 opens: Box::new(opens),
-                decoder: Decoder::past_mark(),
-                markup: String::new(),
+                body: Vec::new(),
             };
         }
     }
 
     /// Takes the next bytes, and begins once they are the last.
-    ///
-    /// Residual: every document is read as UTF-8. HTML §13.2.3.2 "Determining the character encoding" comes with a decoder for
-    /// each encoding; until then a page in another shows U+FFFD where its letters are beyond ASCII.
     pub fn body(
         &mut self,
         store: &'s Store,
@@ -124,21 +120,28 @@ impl<'s> Document<'s> {
         bytes: &[u8],
         last: bool,
     ) {
-        let State::Loading {
-            opens,
-            decoder,
-            markup,
-        } = &mut self.state
-        else {
+        let State::Loading { opens, body } = &mut self.state else {
             panic!("bytes of a document came before what it finds, or behind its last");
         };
-        for text in decoder.decode(bytes, last) {
-            markup.push_str(&text.to_string());
-        }
+        body.extend_from_slice(bytes);
         if last {
             let is_visit = self.paths == Paths::Visit;
-            let found = Found::new(opens);
-            let mut explorer = Explorer::within(self.memory, store, markup, &found.visit(is_visit));
+            let of = mime_sniff::Comes::of(&opens.kind).expect("the zone gives what is shown");
+            let (markup, file, encoding) = if of == mime_sniff::Comes::Picture {
+                (Vec::new(), &body[..], Encoding::UTF_8)
+            } else {
+                let header = Encoding::of_label(&opens.charset);
+                let (markup, encoding) = sniffed::text(body, of.into(), header, None);
+                (markup, &[][..], encoding)
+            };
+            let markup = String::from_utf16(&markup).expect("a decoder makes whole characters");
+            let found = Found::new(opens, file);
+            let mut explorer = Explorer::within(
+                self.memory,
+                store,
+                &markup,
+                &found.visit(is_visit, encoding),
+            );
             explorer.measures_with(Box::new(faces.clone()));
             let files = files.clone();
             explorer.reads_images_with(Box::new(Asked(files)));

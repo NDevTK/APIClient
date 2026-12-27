@@ -38,8 +38,7 @@ pub fn color(style: &Style, name: &str) -> Option<Color> {
 
 /// What the style asks of its box's own picture that painting does not do yet, by the longhands that ask it.
 pub fn unpainted(style: &Style, gaps: &mut std::collections::BTreeSet<&'static str>) {
-    const ELSE: [(&str, &str, &str); 4] = [
-        ("backdrop-filter", "none", "`backdrop-filter`"),
+    const ELSE: [(&str, &str, &str); 3] = [
         ("border-image-source", "none", "`border-image`"),
         ("offset-path", "none", "`offset-path`"),
         ("outline-style", "none", "`outline`"),
