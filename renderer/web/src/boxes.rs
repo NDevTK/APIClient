@@ -52,7 +52,7 @@ use renderer_layout::tree::{
 };
 use renderer_layout::unit::LayoutUnit;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::Poll;
 
 /// What documents of a thread were laid out with, which one alike finds again.
@@ -62,6 +62,7 @@ pub struct Layouts {
     whole: usize,
     contents: Contents,
     layouter: Layouter,
+    places: Recent,
 }
 
 /// A store that boxes were put into is left to who still has it where it is so many times as large as the document that comes.
@@ -112,9 +113,20 @@ pub struct Making {
     by_examples: AtomicBool,
     /// All was asked for that they want.
     asked: AtomicBool,
-    /// Where they stand, as they were scrolled when a point of the window was asked for last.
-    places: Mutex<Option<Arc<Places>>>,
+    /// Where they stand, as they were scrolled when a point of the window was asked for last, among those of others, by this.
+    places: Recent,
+    this: Arc<()>,
 }
+
+/// Where the boxes of the documents stand that were asked for a point last: a list of all of them for each, which paths do not share, and which
+/// is made again in one walk. So those that wait for long have none.
+#[derive(Clone, Default)]
+struct Recent(Arc<Mutex<Vec<Listed>>>);
+
+type Listed = (Weak<()>, Arc<Places>);
+
+/// How many of them stand: for the path that runs, and those that part from it.
+const RECENT: usize = 4;
 
 /// The work of one step, which the question paid for: see `Work::rest`.
 const PIECE: u32 = 1 << 15;
@@ -141,6 +153,7 @@ impl Making {
         });
         drop(old);
         let layouts = kept.get_or_insert_default().clone();
+        let places = held(&layouts).places.clone();
         let before = before.filter(|before| Arc::ptr_eq(&before.layouts, &layouts));
         let boxes = before.and_then(|before| match &*held(&before.stage) {
             Some(Stage::Done(_, boxes)) => Some(boxes.clone()),
@@ -152,7 +165,8 @@ impl Making {
             before: Mutex::new(boxes),
             by_examples: AtomicBool::new(false),
             asked: AtomicBool::new(false),
-            places: Mutex::default(),
+            places,
+            this: Arc::default(),
         }
     }
 
@@ -762,7 +776,7 @@ pub struct View<'a> {
     store: &'a Store,
     document: Ref<Node>,
     scrolled: Name,
-    places: &'a Mutex<Option<Arc<Places>>>,
+    making: &'a Making,
 }
 
 /// Asks the boxes of a document, once `ready` has them: `ask` gets none where it has none.
@@ -804,7 +818,7 @@ pub fn view<R>(
         store,
         document,
         scrolled,
-        places: &styled.boxes.places,
+        making: &styled.boxes,
     };
     ask(Some(view))
 }
@@ -1018,12 +1032,16 @@ impl<'a> View<'a> {
     /// Residual: they are found in one go. The diff that gives a pass over the boxes a machine rests in it; until then one step looks at all
     /// the boxes of a page.
     pub fn places(&self, work: &mut Work) -> Arc<Places> {
-        let mut kept = held(self.places);
-        let last = kept.as_mut().and_then(Arc::get_mut);
-        if !last.is_some_and(|of| of.follow(self.laid)) {
-            *kept = Some(Places::new(self.laid).into());
-        }
-        let places = kept.clone().expect("they were made");
+        let this = &self.making.this;
+        let mut kept = held(&self.making.places.0);
+        let is_this = |of: &Weak<()>| std::ptr::eq(of.as_ptr(), Arc::as_ptr(this));
+        let last = kept.iter().position(|(of, _)| is_this(of));
+        let last = last.map(|at| kept.remove(at).1);
+        let last = last.and_then(|last| Arc::try_unwrap(last).ok());
+        let last = last.and_then(|mut last| last.follow(self.laid).then_some(last));
+        let places = Arc::new(last.unwrap_or_else(|| Places::new(self.laid)));
+        kept.truncate(RECENT - 1);
+        kept.insert(0, (Arc::downgrade(this), places.clone()));
         work.charge(places.work());
         places
     }
