@@ -1234,6 +1234,11 @@ fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
 }
 
 #[test]
+fn drawings_say_where_their_elements_are_as_in_chrome() {
+    check("svg-geometry");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }

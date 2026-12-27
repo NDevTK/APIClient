@@ -128,6 +128,7 @@ pub mod stylesheet;
 pub mod submission;
 mod subtle;
 pub mod svg;
+pub mod svg_geometry;
 pub mod svg_length;
 pub mod svg_load;
 pub mod tables;
@@ -600,7 +601,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGAnimatedString, &[svg::ANIMATED]),
     (Home::SVGAnimatedTransformList, &[svg::ANIMATED_OBJECT]),
     (Home::SVGElement, &[named::DATASET, style::INLINE, focus::ELEMENT, html_element::NONCE, svg::ELEMENT]),
-    (Home::SVGGraphicsElement, &[svg::GRAPHICS]),
+    (Home::SVGGeometryElement, &[svg_geometry::GEOMETRY]),
+    (Home::SVGGraphicsElement, &[svg::GRAPHICS, svg_geometry::GRAPHICS]),
+    (Home::SVGTextContentElement, &[svg_geometry::TEXT]),
     (Home::SVGLength, &[svg::QUANTITY]),
     (Home::SVGLengthList, &[svg::LIST]),
     (Home::SVGMarkerElement, &[svg::MARKER]),
