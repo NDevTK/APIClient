@@ -260,9 +260,13 @@ impl Namer {
             }
             _ => return None,
         };
+        // Chrome 159 has a classic script name others by its element's policy alone.
+        let is_classic =
+            asked.destination == Destination::Script && matches!(asked.mode, Mode::NoCors);
+        let own = stated_policy(&response.headers).filter(|_| !is_classic);
         Some(Namer {
             address: response.url_list.last().cloned().expect("it has one"),
-            policy: stated_policy(&response.headers).or(above),
+            policy: own.or(above),
         })
     }
 }

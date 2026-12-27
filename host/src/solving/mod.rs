@@ -252,6 +252,8 @@ struct Visited {
     asked: BTreeMap<u32, AskedFor>,
     /// The style sheets and scripts that each of the renderers was given, by whether it is the visit's and by the number of its request.
     namers: BTreeMap<(bool, u32), Namer>,
+    /// What each request was for and what became of it, in words, for whoever reads why a renderer was ended for one.
+    fates: BTreeMap<(bool, u32), (String, &'static str)>,
     /// Whether it was told that the solver has nothing left.
     is_told: bool,
     /// Whether the solver ended for want of memory.
@@ -805,6 +807,7 @@ impl Solving {
             frames: VecDeque::new(),
             asked: BTreeMap::new(),
             namers: BTreeMap::new(),
+            fates: BTreeMap::new(),
             is_told: false,
             is_full: false,
             is_own: false,
@@ -1016,9 +1019,7 @@ impl Solving {
                     Has::Answer(answer, took, namer) => {
                         let place = (false, asked.request.0);
                         page.namers.extend(namer.map(|namer| (place, namer)));
-                        if let Some(solver) = &mut page.solver {
-                            solver.answer(&asked, answer, took, &page.document);
-                        }
+                        page.answers(false, &asked, answer, took);
                     }
                     Has::More => {
                         if let Some(solver) = &mut page.solver {
@@ -1284,6 +1285,14 @@ impl Solving {
 impl Visited {
     fn answers(&mut self, is_visits: bool, asked: &Asked, answer: Answer, took: u32) {
         let page = self.document.clone();
+        if let Some((_, fate)) = self.fates.get_mut(&(is_visits, asked.request.0)) {
+            *fate = match &answer {
+                Answer::Reply(_) => "had a reply",
+                Answer::Failed => "failed",
+                Answer::Unsent => "was not sent",
+                Answer::Elsewhere => "is elsewhere",
+            };
+        }
         if let Some(worker) = self.worker(is_visits) {
             worker.answer(asked, answer, took, &page);
         }
@@ -1619,6 +1628,9 @@ impl Visited {
         if self.is_own {
             return Err("a page of the browser's own asks for nothing".to_owned());
         }
+        let of = format!("{:?} {}", asked.destination, asked.address);
+        self.fates
+            .insert((who.is_visits, asked.request.0), (of, "is open"));
         if who.is_visits {
             self.comes(asked.at);
             let place = self.replay.makes((*asked).clone());
@@ -1646,10 +1658,20 @@ impl Visited {
         let Some(by) = asked.by else {
             return Ok(None);
         };
-        let found = self.namers.get(&(who.is_visits, by.0));
-        let found =
-            found.ok_or_else(|| format!("a style sheet or a script by request {}", by.0))?;
-        Ok(Some(found))
+        let place = (who.is_visits, by.0);
+        let why = || {
+            let whose = if who.is_visits { "visit" } else { "solver" };
+            let (of, fate) = match self.fates.get(&place) {
+                Some((of, fate)) => (&of[..], *fate),
+                None => ("nothing", "was never asked for"),
+            };
+            let (address, to) = (&asked.address, &asked.destination);
+            let (own, by) = (asked.request.0, by.0);
+            format!(
+                "the {whose}'s request {own}, {to:?} {address}, by request {by}, which was for {of} and {fate}"
+            )
+        };
+        self.namers.get(&place).map(Some).ok_or_else(why)
     }
 
     /// Begins the fetch for a request, which leaves when real time comes to the moment that the page's clock had: that clock may

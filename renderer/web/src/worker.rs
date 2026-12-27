@@ -265,8 +265,12 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
         if is_told {
             mem.edit(frame).shown = number;
         }
-        if is_module {
-            module::load_worker(interpreter, mem, address, text, r);
+        match is_module {
+            true => module::load_worker(interpreter, mem, address, text, r),
+            false => {
+                let host = module::classic(interpreter, mem, r, body::of(answer));
+                mem.edit(r).module = host;
+            }
         }
     });
     let its = mem.edit(path);
@@ -386,7 +390,8 @@ pub fn next(
         return tasks::next(interpreter, mem);
     }
     let address = window::visited_value(interpreter, mem, "location.href");
-    let given = [script, address, Value::HOLE, Value::HOLE, Value::HOLE];
+    let host = mem.get(mem.get(r).request).module;
+    let given = [script, address, Value::HOLE, host, Value::HOLE];
     Some((web(interpreter.store).worker_runs, given))
 }
 
@@ -401,7 +406,8 @@ pub fn due(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Worker>) -> Opti
     tasks::place(interpreter, mem).map(|(due, _)| due)
 }
 
-/// §8.1.4.4 "run a classic script", of the text in `A` at the address in `B`, or "run a module script" where `A` is one. `C`: whether what it throws goes on, and is not reported.
+/// §8.1.4.4 "run a classic script", of the text in `A` at the address in `B`, or "run a module script" where `A` is one. `C`: whether what it
+/// throws goes on, and is not reported. `D`: `module::classic` of it.
 pub fn runs(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const READ: i32 = 1;
@@ -426,7 +432,7 @@ pub fn runs(s: &mut Step<'_, '_>) -> Next {
         0 => s.read_script(s.at(A), GOT, READ),
         READ => {
             let address = s.at(B);
-            match s.script_read(GOT, address, address) {
+            match s.script_read(GOT, s.at(D), address) {
                 Ok(script) => {
                     if !throws {
                         s.catch_at(THREW);
@@ -601,5 +607,6 @@ fn imports(s: &mut Step<'_, '_>) -> Next {
     s.set_number(RAN, f64::from(ran) + 1.0);
     let address = s.mem.get(r).address;
     let machine = web(store).worker_runs;
-    s.run(machine, [text, address, Value::TRUE], GOT, NEXT)
+    let host = module::classic(s.interpreter, s.mem, r, body::of(answer));
+    s.run(machine, [text, address, Value::TRUE, host], GOT, NEXT)
 }

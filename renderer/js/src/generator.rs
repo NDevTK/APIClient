@@ -193,7 +193,7 @@ impl Interpreter<'_> {
             Op::Import { a, .. } => {
                 let cells = stack.frame();
                 let (specifier, options) = (cells[a as usize], cells[a as usize + 1]);
-                let from = self.loaded_as(mem, cells[cell::FUNCTION as usize]);
+                let from = self.host_of(mem, cells[cell::FUNCTION as usize]);
                 Leave::Call(Machine::Import, operands([from, specifier, options]))
             }
             Op::ImportMeta { to } => {
