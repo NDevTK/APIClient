@@ -299,7 +299,8 @@ impl States<'_> {
         match self.held(r) {
             Some(held) if held.has(flag::PLACED) => (held.start.min(length), held.end.min(length)),
             Some(held) if held.value != Value::HOLE => (length, length),
-            _ => (0, 0),
+            _ if self.is_one(r, &["textarea"]) => (0, 0),
+            _ => (length, length),
         }
     }
 
@@ -589,8 +590,22 @@ pub fn place(mem: &mut Mem, r: Ref<Node>, at: Option<(u32, u32)>) {
     (held.start, held.end) = at.unwrap_or((0, 0));
 }
 
+/// The value says what stands in the fields of a date from now on, and not the person.
+fn fields_go_by_value(mem: &mut Mem, r: Ref<Node>) {
+    if let Some(edit) = node::control(mem, r).and_then(|held| held.edit.some()) {
+        let of = mem.edit(edit);
+        (of.is_own, of.typed) = (0, Value::HOLE);
+    }
+}
+
 /// Sets the value as a script does, which makes it dirty.
 pub fn set_value(mem: &mut Mem, r: Ref<Node>, value: Value) {
+    fields_go_by_value(mem, r);
+    writes_value(mem, r, value);
+}
+
+/// The same for the value that the fields of a date make.
+pub fn writes_value(mem: &mut Mem, r: Ref<Node>, value: Value) {
     let held = node::control_mut(mem, r);
     held.value = value;
     held.set(flag::CLEANED, false);
@@ -739,6 +754,8 @@ pub fn changed(
         }
         "type" => {
             let now = states.input_type(r);
+            fields_go_by_value(mem, r);
+            let states = States { store, mem };
             let (old, new) = (mode(&before.kind), mode(&now));
             if old == Mode::Filename && new != Mode::Filename && states.held(r).is_some() {
                 node::control_mut(mem, r).value = Value::HOLE;
@@ -757,11 +774,17 @@ pub fn changed(
             }
             clean(store, mem, r, &before.value);
         }
-        "min" | "max" | "step" => clean(store, mem, r, &before.value),
+        "min" | "max" | "step" => {
+            clean(store, mem, r, &before.value);
+            fields_go_by_value(mem, r);
+        }
         "value" => {
             let is_clean = |held: &Control| held.has(flag::CLEANED);
             if states.held(r).is_some_and(is_clean) {
                 node::control_mut(mem, r).value = Value::HOLE;
+            }
+            if node::control(mem, r).is_some_and(|held| held.value == Value::HOLE) {
+                fields_go_by_value(mem, r);
             }
         }
         _ => {}
@@ -829,6 +852,8 @@ pub fn reset(store: &Store, mem: &mut Mem, r: Ref<Node>) {
         if node::control(mem, r).is_some() {
             let held = node::control_mut(mem, r);
             held.value = Value::HOLE;
+            fields_go_by_value(mem, r);
+            let held = node::control_mut(mem, r);
             let own = flag::HELD | flag::DIRTY | flag::NONE | flag::PLACED | flag::CLEANED;
             held.set(own | flag::ON, false);
         }

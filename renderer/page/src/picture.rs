@@ -5,7 +5,7 @@
 //! one group with something else, by an opacity, a filter, a mask or a blending. The next diff builds: the picture of such a frame through a
 //! matrix in the window. Absence shows as: an embedded player that is empty as its box fades in.
 
-use crate::{Pages, selected, tasks};
+use crate::{Pages, tasks};
 use raster::list::{Moves, Node as Space};
 use raster::path::Rect;
 use raster::scroll_bar::Colors;
@@ -21,8 +21,7 @@ use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
 pub use renderer_paint::{Area as ScrollArea, Parts};
 use renderer_paint::{
-    Caret, Changing, Filled, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, Selected,
-    bar_colors,
+    Caret, Changing, Filled, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, bar_colors,
 };
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
@@ -129,8 +128,6 @@ struct One {
     within: Option<(usize, Hole)>,
     painter: Option<Painter>,
     canvases: canvas::Shown,
-    /// What of it is selected, once that was asked.
-    selected: Option<Option<Arc<Selected>>>,
     is_begun: bool,
     /// What it shows.
     shows: Option<Picture>,
@@ -146,7 +143,6 @@ impl One {
             is_within,
             within,
             painter: None,
-            selected: None,
             canvases: canvas::Shown::default(),
             is_begun: false,
             shows: None,
@@ -186,8 +182,6 @@ impl One {
             || !frames::is_initial(interpreter, mem) && scheme::is_around(interpreter, mem);
         let around = (self.within.is_some() || self.is_within).then(is_around);
         let mut ends = [Point::default(); 2];
-        let chosen = selected::ends(interpreter, mem, self.document);
-        let answers = Answers::new(store, mem);
         let step = boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
                 return Poll::Ready(There::Yes);
@@ -208,16 +202,9 @@ impl One {
             };
             let corner = window.start.map(|side| whole(side) as f32);
             let caret = boxes::caret(store, mem, self.document);
-            let selected = self.selected.get_or_insert_with(|| {
-                let page = (&*styled, &answers);
-                let chosen_of = |ends| selected::selected(view.laid(), self.document, page, ends);
-                let chosen = chosen.map(chosen_of).filter(|all| !all.is_empty());
-                chosen.map(Arc::new)
-            });
             let page = Page {
                 around,
                 caret: caret.map(|(of, at)| Caret { of, at }),
-                selected: selected.as_ref(),
                 image: &|address: &str, by_cors| {
                     boxes::image(store, mem, images, (address, by_cors))
                 },

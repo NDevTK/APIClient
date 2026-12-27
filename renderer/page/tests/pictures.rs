@@ -323,6 +323,12 @@ fn the_parts_of_controls_are_drawn_in_both_schemes() {
 }
 
 #[test]
+fn dates_and_times_have_their_fields() {
+    let markup = include_str!("pictures/dates.html");
+    check(markup, include_str!("pictures/dates.txt"), 14);
+}
+
+#[test]
 fn ranges_and_progresses_are_drawn_in_both_schemes() {
     let markup = include_str!("pictures/gauges.html");
     // Their round ends.
@@ -340,13 +346,6 @@ fn a_fieldset_has_its_legend_in_its_border() {
 fn the_text_of_a_field_is_cut_while_it_has_no_focus() {
     let markup = include_str!("pictures/cut-fields.html");
     check(markup, include_str!("pictures/cut-fields.txt"), 0);
-}
-
-#[test]
-fn what_is_selected_has_the_ground_and_the_colour_of_that() {
-    let markup = include_str!("pictures/selected.html");
-    // What is half seen, whose group is rounded apart.
-    check(markup, include_str!("pictures/selected.txt"), 1);
 }
 
 #[test]

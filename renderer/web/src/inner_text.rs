@@ -71,8 +71,6 @@ pub fn of_range(s: &mut Step<'_, '_>, [start, end]: [Point; 2]) -> Early<Vec<u16
             true => None,
             false => range::from(s.mem, end),
         },
-        is_before: !node::has_data(s.mem.get(end.0))
-            && (end.1 == 0 || node::children(s.mem, end.0).nth(end.1 as usize).is_some()),
     };
     Ok(rendered(s, around, Some(part))?.unwrap_or_default())
 }
@@ -83,8 +81,6 @@ struct Part {
     end: Point,
     first: Option<Ref<Node>>,
     stop: Option<Ref<Node>>,
-    /// It ends before something in an element, so the lines that end before that are in it.
-    is_before: bool,
 }
 
 /// What the element shows, or a part of that, or none for one that is not rendered, once the styles of all in it are there.
@@ -232,22 +228,9 @@ impl Shown<'_> {
 
     /// The walk comes to a node.
     fn comes_to(&mut self, r: Ref<Node>) {
-        let Some(part) = &self.part else {
-            return;
-        };
-        let (starts, stops) = (part.first == Some(r), part.stop == Some(r));
-        let ends = self.is_inside && stops && part.is_before;
-        self.is_inside = (self.is_inside || starts) && !stops;
-        if ends {
-            self.ends();
-        }
-    }
-
-    /// What is asked for ends behind the lines that ended.
-    fn ends(&mut self) {
-        let breaks = std::mem::take(&mut self.breaks);
-        if !self.units.is_empty() {
-            self.units.extend(std::iter::repeat_n(NEW_LINE, breaks));
+        if let Some(part) = &self.part {
+            self.is_inside |= part.first == Some(r);
+            self.is_inside &= part.stop != Some(r);
         }
     }
 
@@ -256,9 +239,6 @@ impl Shown<'_> {
         let is_inside = self.is_inside;
         let ends = self.part.as_ref().map(|part| [part.start, part.end]);
         self.is_inside &= ends.is_none_or(|[_, end]| end.0 != r);
-        if is_inside && ends.is_some_and(|[_, end]| end == (r, 0)) {
-            self.ends();
-        }
         if !flow.is_seen || !is_inside {
             return;
         }
@@ -292,9 +272,7 @@ impl Shown<'_> {
                     if !flow.keeps_spaces {
                         self.space = false;
                     }
-                    self.space = false;
-                    self.put(NEW_LINE);
-                    self.starts = true;
+                    self.ends_with(NEW_LINE);
                 }
                 SPACE | 0x09 | NEW_LINE | 0x0D if !flow.keeps_spaces => {
                     self.space |= !self.starts && !self.spaced;
@@ -387,10 +365,8 @@ impl Shown<'_> {
         ];
 
         let collapse = of("white-space-collapse");
-        // css-ui-4 §6.1: what cannot be selected is no part of a selection's text.
-        let is_off = self.part.is_some() && of("user-select") == "none";
         let flow = Flow {
-            is_seen: of("visibility") == "visible" && !is_off,
+            is_seen: of("visibility") == "visible",
             keeps_spaces: matches!(collapse, "preserve" | "break-spaces"),
             keeps_breaks: collapse != "collapse",
             case: of("text-transform"),
@@ -451,9 +427,7 @@ impl Shown<'_> {
         // Of a range Chrome says a second line behind a paragraph or a heading alone, where its margin is one.
         let breaks = match self.part {
             None if is(&["p"]) => [2, 2],
-            Some(_)
-                if !(is_out || is_floating) && is(&["p", "h1", "h2", "h3", "h4", "h5", "h6"]) =>
-            {
+            Some(_) if is(&["p", "h1", "h2", "h3", "h4", "h5", "h6"]) => {
                 let size = |name| {
                     let size = of(name).trim_end_matches("px").parse::<f64>();
                     size.unwrap_or(0.0)
@@ -461,13 +435,10 @@ impl Shown<'_> {
                 let has_margin = size("margin-bottom") * 2.0 >= size("font-size");
                 [1, 1 + usize::from(has_margin)]
             }
-            Some(_) if is_out || is_floating => [0, 0],
             _ => [1, 1],
         };
-        if breaks != [0, 0] {
-            self.requires(breaks[0]);
-            self.tasks.push(Task::Requires(breaks[1]));
-        }
+        self.requires(breaks[0]);
+        self.tasks.push(Task::Requires(breaks[1]));
         if of("content-visibility") != "hidden" {
             self.inside(r, flow, is_flexible);
         }

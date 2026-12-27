@@ -6,7 +6,7 @@ use crate::markup;
 use crate::member::{Built, NEW, does, steps, web};
 use crate::platform;
 use crate::tree::{self, Mode};
-use crate::{boxes, character_data, geometry, node as nodes, view, window};
+use crate::{boxes, character_data, geometry, node as nodes, selection, view, window};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Node};
 use renderer_dom::ranges::{self, End, Point, index, length, position};
@@ -160,7 +160,7 @@ fn stand(call: &mut Call<'_, '_>, start: Point, end: Point) -> Result<Value, Sto
     let range = this(call);
     if ends(call.mem, range) != [start, end] {
         ranges::set(call.mem, range, start, end);
-        crate::editing::frame_selection::changed_by(call.interpreter, call.mem, call.this);
+        selection::changed_by(call.interpreter, call.mem, call.this);
     }
     Ok(Value::UNDEFINED)
 }

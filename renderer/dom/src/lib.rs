@@ -29,6 +29,7 @@ pub const KINDS: &[renderer_heap::Kind] = &[
     renderer_heap::Kind::of::<Attributes>(),
     renderer_heap::Kind::of::<node::Extra>(),
     renderer_heap::Kind::of::<control::Control>(),
+    renderer_heap::Kind::of::<control::Edit>(),
     renderer_heap::Kind::of::<node::State>(),
     renderer_heap::Kind::of::<custom::Registry>(),
     renderer_heap::Kind::of::<custom::Agent>(),

@@ -2,16 +2,16 @@
 //! browser does with a key that no listener took: writes in a field (`typing`), goes on to the next stop, clicks, or scrolls. The orders
 //! are Chrome 159's.
 //!
-//! Residual. Not covered: typing into what is `contenteditable`, the fields of dates, the arrows on a radio button, composition,
-//! undoing, and the clipboard. The next diffs build: editing commands on ranges of the document; the parts of a date;
+//! Residual. Not covered: typing into what is `contenteditable`, the arrows on a radio button, composition,
+//! undoing, and the clipboard. The next diffs build: editing commands on ranges of the document;
 //! and the paste as an act of the person's of its own. Absence shows as: an editor whose keys are heard and write nothing.
 
-use crate::editing::frame_selection::{self, Moves};
 use crate::member::web;
 use crate::person;
 use crate::select_type::{self, Does, Fires};
 use crate::state::States;
 use crate::target::OUTSIDE;
+use crate::temporal::{self, Goes};
 use crate::typing;
 use crate::visit::{Key, Keys};
 use crate::{control, document, event, frames, page_focus, picker, pointer, tasks, view, window};
@@ -191,7 +191,8 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     let at = target(s);
     let states = States { store, mem: s.mem };
     let by = person::key_of(states, at);
-    let is_choice = select_type::is_select(states, at) && !states.is_disabled(at);
+    let is_date = states.temporal(at).is_some();
+    let is_choice = is_date || select_type::is_select(states, at) && !states.is_disabled(at);
     match s.stage() {
         0 if picker::is_own(s.interpreter, s.mem) => match of.is_down {
             true => picker::types(s, (&of.key, &of.text), of.keys),
@@ -236,6 +237,8 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
         DOWN if is_choice => s.to(CHOOSES),
         CHOOSES | LOOKS => {
             let found = match s.stage() {
+                CHOOSES if is_date => temporal::keydown(s, at, &of.key, of.keys),
+                _ if is_date => temporal::keypress(s, at, &of.text),
                 CHOOSES => need!(select_type::keydown(s, at, &of.key, of.keys)),
                 _ => need!(select_type::keypress(s, at, &of.text, of.keys)),
             };
@@ -278,18 +281,22 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     WRITES,
                 );
             }
-            let is_far = of.keys.control || of.keys.meta;
-            if is_far && !of.keys.alt && of.key.eq_ignore_ascii_case("a") {
-                return s.run_last(web(store).selects_all, [Value::object(at)]);
-            }
-            match need!(frame_selection::key(s, at, &of.key, of.keys)) {
-                Moves::No => {}
-                Moves::Moved => return Next::Return(Value::UNDEFINED),
-                Moves::Selects => return s.run_last(web(store).selected, [Value::object(at)]),
+            if typing::moves(store, s.mem, at, &of.key, of.keys) {
+                return Next::Return(Value::UNDEFINED);
             }
             let is_free = !(of.keys.control || of.keys.meta || of.keys.alt);
             match (&of.key[..], by) {
                 ("Tab", _) if is_free => {
+                    if let Some(fires) = temporal::goes(store, s.mem, at, Goes::Tab(!of.keys.shift))
+                    {
+                        return match fires {
+                            Fires::Nothing => Next::Return(Value::UNDEFINED),
+                            _ => s.run_last(
+                                web(store).choice_tells,
+                                [Value::object(at), Value::TRUE],
+                            ),
+                        };
+                    }
                     let is_on = Value::boolean(!of.keys.shift);
                     s.run_last(web(store).tabs, [is_on, Value::HOLE])
                 }
@@ -320,7 +327,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 // Input Events 2 §4.1.2: in a field of one line it submits, behind the event for what was written.
                 return s.to(SUBMITS);
             }
-            if !write.goes_into(s.interpreter, s.mem, at) {
+            if !write.goes_into(store, s.mem, at) {
                 return Next::Return(Value::UNDEFINED);
             }
             let event = write.event(s, "input", 0);

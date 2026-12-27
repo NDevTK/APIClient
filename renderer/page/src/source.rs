@@ -98,6 +98,8 @@ pub fn source(name: &str) -> Source {
             true => (Class::Attacker, Some(ORIGIN)),
             false => (Class::Attacker, None),
         },
+        // HTML §8.9.1 Simple dialogs: whether a person says OK, and what they write is any text.
+        name if name.starts_with("answer ") => (Class::Other, Some("^(?:true|false)$")),
         // RFC 9110 §15 Status Codes, and none below 200, which end no exchange.
         name if name.starts_with(STATUS) => (Class::Other, Some("^[2-5][0-9][0-9]$")),
         // What a server answers is the attacker's where the server is.

@@ -24,18 +24,20 @@ pub fn read(store: &Store) -> Arc<Sheet> {
             let mut items = sheet.values.items.iter_mut();
             let item = items.find(|item| Some(**item) == justify);
             *item.expect("it is in the text") = Item::Keyword(kw::INTERNAL_CENTER);
-            // The pseudo-elements of the text that no page can name either.
+            // Of its pseudo-elements that have no standard's name, those that no page can name either.
             let named = [
                 ("-webkit-alt-text", Element::AltText),
                 ("-webkit-broken-image", Element::BrokenImage),
+                ("-webkit-date-parts", Element::DateParts),
                 ("-webkit-default-summary", Element::DefaultSummary),
                 ("-webkit-optgroup-label", Element::OptgroupLabel),
             ];
             let named = named.map(|(name, element)| (store.name(name).0, element));
             for part in &mut sheet.selectors.parts {
-                if let Simple::Element(element @ Element::Webkit, name) = part {
-                    let own = named.iter().find(|(own, _)| own == name);
-                    (*element, *name) = (own.expect("the text names no other").1, 0);
+                if let Simple::Element(element @ Element::Webkit, name) = part
+                    && let Some((_, own)) = named.iter().find(|(own, _)| own == name)
+                {
+                    (*element, *name) = (*own, 0);
                 }
             }
             Arc::new(sheet)

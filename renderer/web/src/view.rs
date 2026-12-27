@@ -113,7 +113,7 @@ pub fn asked_with<R>(
 }
 
 /// The same with how wide each letter of a text is, for what is asked of a place within one.
-pub fn asked_with_faces<R>(
+fn asked_with_faces<R>(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     ask: impl FnOnce(&View<'_>, Advances<'_>) -> R,
@@ -610,17 +610,15 @@ pub fn window_at(s: &mut Step<'_, '_>) -> Early<[f64; 2]> {
 }
 
 /// What the pointer is on.
+#[derive(Clone, Copy)]
 pub struct Top {
     pub element: Ref<Node>,
-    /// css-ui-4 §6.1 `cursor`.
+    /// css-ui-4 §6.1 `cursor` of the pointer there.
     pub cursor: &'static str,
+    /// Which part of a control it is: `fields::Part::number`.
+    pub part: u32,
     /// The scroll bar of the element or of the window that it is on.
     pub bar: Option<scroll_bar::Place>,
-}
-
-/// Whether a point is on a text of what was found there.
-pub fn is_text(at: &renderer_layout::hit::At) -> bool {
-    matches!(at.on, On::Text)
 }
 
 /// The element that is on top at this point of the window, or none outside of it.
@@ -631,6 +629,7 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
         let on_bar = |element: Ref<Node>, bar| Top {
             element,
             cursor: "default",
+            part: 0,
             bar: Some(bar),
         };
         if !view.window().sees(point) {
@@ -643,6 +642,7 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
             return Some(on_bar(bar.of, bar));
         }
         let is_text = first.is_some_and(|at| matches!(at.on, On::Text));
+        let part = first.map_or(0, |at| at.part);
         let first = first.map(|at| at.element);
         let r = first.or_else(|| node::document_element(view.mem(), document).some())?;
         // Its images, each before a comma, are not looked at.
@@ -655,6 +655,7 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
         Some(Top {
             element: r,
             cursor,
+            part,
             bar: None,
         })
     })?;

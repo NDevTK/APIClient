@@ -19,7 +19,6 @@ use crate::outline::Tracing;
 use crate::parts::{Key, Parts, Recording, caret_in};
 use crate::reach::Reach;
 use crate::scrolls::{self, Area, Scrolls};
-use crate::selected::{Chosen, Compared, Marks, Selected};
 use crate::shadow;
 use crate::style::{Color, color, has, inks, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
@@ -41,7 +40,7 @@ use renderer_heap::Ref;
 use renderer_layout::ellipsis;
 use renderer_layout::fields::{Drawn, Look};
 use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
-use renderer_layout::lines::{Faces, Units};
+use renderer_layout::lines::Faces;
 use renderer_layout::lists;
 use renderer_layout::order::{
     Along, Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Span, Unit,
@@ -50,8 +49,8 @@ use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{self, is, is_visible, opacity};
 use renderer_layout::stops;
-use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP, TextStyle};
-use renderer_layout::tree::{Content, Inline, Item as OfText, Natural, Pictured, Shown, ShownId};
+use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP};
+use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured, Shown, ShownId};
 use renderer_layout::unit::LayoutUnit;
 use renderer_svg::figure::shape_of;
 use renderer_svg::tree::Tree;
@@ -79,8 +78,6 @@ pub struct Page<'a> {
     /// The area that the page's background fills.
     pub canvas: Rect,
     pub caret: Option<Caret>,
-    /// What of it is selected, if anything is.
-    pub selected: Option<&'a Arc<Selected>>,
     /// The number and the size of an image that a style names, once it is there.
     pub image: Images<'a>,
     /// How many of these came: another number, other answers.
@@ -104,8 +101,8 @@ pub struct Changing {
 
 /// css-ui-4 §5.2 "insertion caret", in front of this unit of the text of a field.
 ///
-/// Residual. Not covered: that it blinks. The next diff builds: the caret as an animation of its own part of the picture, as those of CSS
-/// have theirs. Absence shows as: a caret that stands still.
+/// Residual. Not covered: that it blinks, and what is selected. The next diff builds: both with the selection of a document. Absence shows
+/// as: a caret that stands still, and Control and A that change nothing to be seen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Caret {
     pub of: Ref<Node>,
@@ -284,8 +281,6 @@ pub(crate) struct Drawing {
     pub(crate) held: Vec<Held>,
     pub(crate) has_text: bool,
     pub(crate) parts: Parts,
-    /// What is selected, and how that differs from what was as each part was painted.
-    pub(crate) compared: Compared,
     /// The parts that are being painted, each in the one before. None for one that is not noted.
     pub(crate) recordings: Vec<Option<Recording>>,
     /// The `svg` that is being painted, the box that it met last, and those which wait for one, if there is more of them.
@@ -587,8 +582,10 @@ fn is_bare(laid: Laid<'_>, unit: Unit) -> bool {
             && border::widths(style) == [0.0; 4]
             && NONE.iter().all(|name| is(style.named(name), "none"))
     };
-    let style = unit.shown(laid).style.as_deref();
+    let shown = unit.shown(laid);
+    let style = shown.style.as_deref();
     style.is_none_or(|style| style.facts.ask(stacking::fact::BARE, || find(style)))
+        && shown.drawn.is_none()
         && unit.fragment(laid).bars == [LayoutUnit::ZERO; 2]
         && unit.style(laid).columns.is_none()
 }
@@ -705,10 +702,7 @@ impl Painter {
     pub fn new(page: Page<'_>) -> Painter {
         Painter {
             order: Order::new(page.laid),
-            drawing: Drawing {
-                compared: Compared::new(page.selected.cloned()),
-                ..Drawing::default()
-            },
+            drawing: Drawing::default(),
         }
     }
 
@@ -945,8 +939,6 @@ impl Eye for Hand<'_> {
         let key = Key::text(self.page, found, own, from);
         let place = (own.unit.space, own.unit.clip);
         let is_there = self.drawing.has_part(self.page, place, key);
-        let marks = Marks::lines(own.unit.inline(self.page.laid));
-        self.drawing.part_goes_by(|beside| beside.marks.add(marks));
         let around = own.unit.decoration.map(|of| found.decorations[of]);
         if around.is_some_and(|of| of.has_ground) {
             debug_assert!(!is_there, "a background asks what this covers");
@@ -996,6 +988,18 @@ impl Eye for Hand<'_> {
 }
 
 impl Drawing {
+    /// What the browser draws for a control or a part of one, where the page leaves it its look.
+    fn look(&mut self, page: Page<'_>, shown: &Shown, style: &Style) -> Option<Look> {
+        // Chrome has the signs of these as images, which `appearance` does not take away.
+        let is_sign = matches!(shown.drawn, Some(Drawn::Calendar | Drawn::Clock));
+        if !is_sign && is(style.named("appearance"), "none") {
+            return None;
+        }
+        let look = (page.look)(shown.of, shown.drawn);
+        self.part_goes_by(|beside| beside.looks.push((shown.of, shown.drawn, look)));
+        look
+    }
+
     /// The space that a stacking context is painted in: css-transforms-2 §3, and css-color-4 §12 Transparency. None for one that shows
     /// nothing.
     fn enter(&mut self, page: Page<'_>, unit: Unit) -> Option<Unit> {
@@ -1156,14 +1160,7 @@ impl Drawing {
         let shown = laid.boxes.shown(outline.of.shown(laid));
         let style = shown.style.as_deref();
         let style = style.expect("what has an outline has a style");
-        let look = match is(style.named("appearance"), "none") {
-            true => None,
-            false => {
-                let look = (page.look)(shown.of, shown.drawn);
-                self.part_goes_by(|beside| beside.looks.push((shown.of, shown.drawn, look)));
-                look
-            }
-        };
+        let look = self.look(page, shown, style);
         match outline.step(laid, (style, look), work) {
             Some(drawn) => {
                 let unit = outline.of.unit;
@@ -1602,14 +1599,7 @@ impl Drawing {
             }
             None => (area, place_in),
         };
-        let look = match is(style.named("appearance"), "none") {
-            true => None,
-            false => {
-                let look = (page.look)(shown.of, shown.drawn);
-                self.part_goes_by(|beside| beside.looks.push((shown.of, shown.drawn, look)));
-                look
-            }
-        };
+        let look = self.look(page, shown, style);
         let drawn = look.map(|look| {
             let inset = |side: usize| own.border[side] + fragment.padding[side];
             let [left, top] = [inset(LEFT), inset(TOP)];
@@ -1710,8 +1700,6 @@ impl Drawing {
         let Some(style) = shown.style.as_deref() else {
             return;
         };
-        let marks = Marks::element(shown.of);
-        self.part_goes_by(|beside| beside.marks.add(marks));
         let tree = Tree { laid };
         let is_drawing = tree.tag(shown.of).as_deref() == Some("svg");
         if !is_drawing && !is_visible(style) {
@@ -1841,13 +1829,6 @@ impl Drawing {
             self.put((unit.space, clip), area, color);
         }
         self.put_with((unit.space, clip), Shape::Rect(to), picture);
-        // Of a canvas Chrome 159 shows nothing of it.
-        let is_image = own.is_none() && matches!(natural.shows, Pictured::Image(_));
-        let selected = page.selected.filter(|_| is_image);
-        let selected = selected.and_then(|all| all.of_element(unit.shown(laid).of));
-        if let Some(color) = selected.and_then(|of| of.ground) {
-            self.put((unit.space, clip), Shape::Rect(pixels(at, size)), color);
-        }
     }
 
     /// What is painted with this style goes by the images that it names.
@@ -1965,17 +1946,16 @@ impl Drawing {
     /// far down its baseline.
     fn paint_glyphs(
         &mut self,
-        (laid, found): (Laid<'_>, &Found),
+        laid: Laid<'_>,
+        found: &Found,
         own: &Lines,
         (style, mut decoration): (&Style, Option<u32>),
         glyphs: Glyphs,
         (at, width, ascent): (Point, LayoutUnit, LayoutUnit),
-        (ink, has_shadow): (Option<Color>, bool),
     ) {
         let place_in = (own.unit.space, own.unit.clip);
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let (fill, line, around) = inks(style);
-        let fill = ink.or(fill);
         let (mut under, mut over) = (Vec::new(), Vec::new());
         let (mut grounds, mut has_lines) = (Vec::new(), true);
         while let Some(of) = decoration {
@@ -2001,11 +1981,7 @@ impl Drawing {
                 ascent: ascent.float(),
                 glyphs: &glyphs.outlines,
             };
-            let [mut below, mut above] = along.lines(own, &mut self.painted.gaps);
-            if let Some(ink) = ink {
-                let all = below.iter_mut().chain(&mut above);
-                all.for_each(|(_, color)| *color = ink);
-            }
+            let [below, above] = along.lines(own, &mut self.painted.gaps);
             // Those of the boxes around come first.
             under.splice(0..0, below);
             over.splice(0..0, above);
@@ -2034,19 +2010,17 @@ impl Drawing {
             }
             self.has_text |= self.through.takes(&grounds, within, &all);
         }
-        if has_shadow {
-            for (shape, paint) in shadow::of_text(style, &glyphs.outlines, current) {
-                self.put_with(place_in, shape, paint);
+        for (shape, paint) in shadow::of_text(style, &glyphs.outlines, current) {
+            self.put_with(place_in, shape, paint);
+        }
+        if !is(style.named("text-shadow"), "none") {
+            if !glyphs.pictures.is_empty() {
+                self.painted.gaps.insert("the shadow of a glyph in colours");
             }
-            if !is(style.named("text-shadow"), "none") {
-                if !glyphs.pictures.is_empty() {
-                    self.painted.gaps.insert("the shadow of a glyph in colours");
-                }
-                if line.is_some() {
-                    self.painted
-                        .gaps
-                        .insert("the shadow of a line around a text");
-                }
+            if line.is_some() {
+                self.painted
+                    .gaps
+                    .insert("the shadow of a line around a text");
             }
         }
         let seen = |(_, color): &(Shape, Color)| color[3] > 0;
@@ -2103,8 +2077,7 @@ impl Drawing {
         let (drawn, _) = ellipsis::sign(faces, text, &ellipsis.text, line.is_rtl);
         let glyphs = glyphs::placed(drawn, text, page.pictures, from, current[3]);
         let along = (at, ellipsis.width, ascent);
-        let of = (style, unit.decoration);
-        self.paint_glyphs((laid, found), own, of, glyphs, along, (None, true));
+        self.paint_glyphs(laid, found, own, (style, unit.decoration), glyphs, along);
     }
 
     fn paint_piece(
@@ -2174,76 +2147,25 @@ impl Drawing {
                 let ascent = faces.metrics(text).ascent;
                 let place = [at[0].float(), (at[1] + ascent).float()];
                 let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+                let of = (&mut *faces, page.pictures);
                 let spread = lines[line].spread.as_deref();
-                let drawn = |faces: &mut FaceTable, alpha: u8, part: [u32; 2]| {
-                    let of = (faces, page.pictures);
-                    let how = (alpha, spread, part);
-                    glyphs::drawn(of, text, &inline.units, piece.units(), place, how)
-                };
-                let of = (style, own.decoration(piece.item));
-                let glyphs = drawn(&mut *faces, current[3], [from, to]);
-                let chosen = chosen_in(page, inline, (from, to));
-                let Some(chosen) = chosen else {
-                    let along = (at, piece.size[0], ascent);
-                    self.paint_glyphs((laid, found), own, of, glyphs, along, (None, true));
-                    return;
-                };
-                for (shape, paint) in shadow::of_text(style, &glyphs.outlines, current) {
-                    self.put_with(place_in, shape, paint);
-                }
-                let mut widths = Vec::new();
-                faces.advances(text, &inline.units, piece.units(), &mut widths);
-                if let Some(spread) = spread {
-                    spread.widen(from, &mut widths);
-                }
-                let [first, last] = [chosen.units[0].max(from), chosen.units[1].min(to)];
-                // From the left end of the piece to a unit.
-                let across = |unit: u32| {
-                    let before = &widths[..(unit - from) as usize];
-                    let before = LayoutUnit::of(before.iter().sum::<f32>());
-                    match (unit == to, piece.is_rtl()) {
-                        (true, false) => piece.size[0],
-                        (true, true) => LayoutUnit::ZERO,
-                        (false, false) => before,
-                        (false, true) => piece.size[0] - before,
-                    }
-                };
-                let sides = |part: [u32; 2]| {
-                    let [one, other] = part.map(across);
-                    [one.min(other), one.max(other)]
-                };
-                let ends_line = lines[line].pieces.iter().all(|of| {
-                    matches!(of.shows, Shows::Inline(_) | Shows::Away)
-                        || of.item_and_unit() <= piece.item_and_unit()
-                });
-                let goes_on = chosen.units[1] > to || chosen.units[1] == to && chosen.goes_on;
-                let [mut left, mut right] = sides([first, last]);
-                // Where a text goes against its paragraph Chrome 159 shows no end of the line.
-                if ends_line && goes_on && piece.is_rtl() == lines[line].is_rtl {
-                    let space = space_width(faces, text);
-                    match lines[line].is_rtl {
-                        true => left -= space,
-                        false => right += space,
-                    }
-                }
-                if let Some(ground) = chosen.highlight.ground {
-                    let rect = line_high(&lines[line], piece, unit.at, [left, right]);
-                    self.put(place_in, Shape::Rect(rect), ground);
-                }
-                let ink = chosen.highlight.ink;
-                for (part, ink) in [
-                    ([from, first], None),
-                    ([first, last], ink),
-                    ([last, to], None),
-                ] {
-                    if part[0] < part[1] {
-                        let alpha = ink.unwrap_or(current)[3];
-                        let glyphs = drawn(&mut *faces, alpha, part);
-                        let [left, right] = sides(part);
-                        let along = ([at[0] + left, at[1]], right - left, ascent);
-                        self.paint_glyphs((laid, found), own, of, glyphs, along, (ink, false));
-                    }
-                }
+                let glyphs = glyphs::drawn(
+                    of,
+                    text,
+                    &inline.units,
+                    piece.units(),
+                    place,
+                    (current[3], spread),
+                );
+                let along = ([at[0], at[1]], piece.size[0], ascent);
+                self.paint_glyphs(
+                    laid,
+                    found,
+                    own,
+                    (style, own.decoration(piece.item)),
+                    glyphs,
+                    along,
+                );
             }
             (Shows::Hyphen(_), OfText::Text(.., text)) => {
                 let ascent = faces.metrics(text).ascent;
@@ -2254,21 +2176,10 @@ impl Drawing {
                 let glyphs = glyphs::placed(drawn, text, page.pictures, from, current[3]);
                 let along = (at, piece.size[0], ascent);
                 let of = (style, own.decoration(piece.item));
-                self.paint_glyphs((laid, found), own, of, glyphs, along, (None, true));
+                self.paint_glyphs(laid, found, own, of, glyphs, along);
             }
             // The part of a line that ends there.
-            (Shows::Text(from, to), OfText::Break(_)) => {
-                let chosen = chosen_in(page, inline, (from, to.max(from + 1)));
-                if let Some(ground) = chosen.and_then(|chosen| chosen.highlight.ground) {
-                    let space = space_width(faces, &laid.contents.get(unit.of).text);
-                    let sides = match lines[line].is_rtl {
-                        true => [LayoutUnit::ZERO - space, LayoutUnit::ZERO],
-                        false => [LayoutUnit::ZERO, space],
-                    };
-                    let rect = line_high(&lines[line], piece, unit.at, sides);
-                    self.put(place_in, Shape::Rect(rect), ground);
-                }
-            }
+            (Shows::Text(..), OfText::Break(_)) => {}
             (Shows::Text(..), OfText::Mark(mark, text)) => {
                 let of = lists::place(*mark, faces.metrics(text), text.font.size.get());
                 let place = [0, 1].map(|axis: usize| at[axis] + of[0][axis]);
@@ -2322,26 +2233,4 @@ impl Drawing {
             _ => unreachable!("a text is of an item that is one"),
         }
     }
-}
-
-/// What is selected of these units of some lines.
-fn chosen_in(page: Page<'_>, inline: &Inline, (from, to): (u32, u32)) -> Option<Chosen> {
-    let all = page.selected?.of_lines(inline)?;
-    let meets = |of: &&Chosen| of.units[0] < to && from < of.units[1];
-    all.iter().find(meets).copied()
-}
-
-/// How wide the end of a line is that is selected.
-fn space_width(faces: &mut FaceTable, style: &TextStyle) -> LayoutUnit {
-    let mut width = Vec::new();
-    faces.advances(style, &[0x20], Units::is_from_left(0..1), &mut width);
-    LayoutUnit::of(width.iter().sum())
-}
-
-/// The ground of what is selected in a piece, from one place in it to the other: as high as the line, and as the piece where that is more.
-fn line_high(line: &Line, piece: &Piece, at: Point, [left, right]: [LayoutUnit; 2]) -> Rect {
-    let top = line.top.min(piece.at[1]);
-    let bottom = (line.top + line.height).max(piece.at[1] + piece.size[1]);
-    let corner = [at[0] + piece.at[0] + left, at[1] + top];
-    pixels(corner, [right - left, bottom - top])
 }

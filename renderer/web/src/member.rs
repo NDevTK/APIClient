@@ -305,16 +305,8 @@ pub struct Web {
     pub nears: Machine,
     /// `image::decode`.
     pub decode: Machine,
-    /// `editing::frame_selection::tell`.
+    /// `selection::tell`.
     pub selection_changed: Machine,
-    pub field_selection_changed: Machine,
-    /// `editing::frame_selection::tell_select`.
-    pub selected: Machine,
-    /// `editing::frame_selection::selects_all` and `editing::selection_controller::selects`.
-    pub selects_all: Machine,
-    pub selects: Machine,
-    /// `editing::selection_controller::autoscrolls`.
-    pub selection_scrolls: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -417,6 +409,8 @@ pub struct Thread {
     pub missed: Vec<&'static str>,
     /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
     pub notes: bool,
+    /// Whether a person has the page before them, who answers its dialogs.
+    pub has_person: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1262,42 +1256,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
         crate::node::clone(s, false)
     });
-    let selection_changed = machine(
-        &mut tables,
-        "selection_changed",
-        0,
-        crate::editing::frame_selection::tell,
-    );
-    let field_selection_changed = machine(
-        &mut tables,
-        "field_selection_changed",
-        0,
-        crate::editing::frame_selection::tell_field,
-    );
-    let selected = machine(
-        &mut tables,
-        "selected",
-        0,
-        crate::editing::frame_selection::tell_select,
-    );
-    let selects_all = machine(
-        &mut tables,
-        "selects_all",
-        1,
-        crate::editing::frame_selection::selects_all,
-    );
-    let selects = machine(
-        &mut tables,
-        "selects",
-        1,
-        crate::editing::selection_controller::selects,
-    );
-    let selection_scrolls = machine(
-        &mut tables,
-        "selection_scrolls",
-        0,
-        crate::editing::selection_controller::autoscrolls,
-    );
+    let selection_changed = machine(&mut tables, "selection_changed", 0, crate::selection::tell);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let raised =
         toggling::Machines::new(&mut |name, own, run| machine(&mut tables, name, own, run));
@@ -1499,11 +1458,6 @@ pub fn tables(is_asked: bool) -> Tables {
         tell_abort,
         proceed,
         selection_changed,
-        field_selection_changed,
-        selected,
-        selects_all,
-        selects,
-        selection_scrolls,
         streams,
         settings,
         idle,
@@ -1585,6 +1539,7 @@ pub fn tables(is_asked: bool) -> Tables {
             listens: Vec::new(),
             curves: HashMap::default(),
             notes: false,
+            has_person: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),

@@ -3,8 +3,7 @@
 use crate::address::{self, Resolved};
 use crate::blob;
 use crate::collection::{self, Filter};
-use crate::control::{self, Mode, mode, set_value, stepped, to_number};
-use crate::editing::frame_selection;
+use crate::control::{self, Mode, choose, mode, place, set_value, stepped, to_number};
 use crate::element;
 use crate::exception;
 use crate::frames;
@@ -14,7 +13,6 @@ use crate::moment;
 use crate::node::set_text_content;
 use crate::platform;
 use crate::state::States;
-use crate::tasks;
 use crate::tree::{self, Mode as Insert, or_null};
 use crate::view;
 use crate::window;
@@ -128,9 +126,8 @@ fn set_number(call: &mut Call<'_, '_>, to: f64) {
 
 fn write(call: &mut Call<'_, '_>, text: &str) {
     let (this, value) = (call.this_node(), text::of_str(call.mem, text));
-    let was = frame_selection::in_field(call.interpreter.store, call.mem, this);
     set_value(call.mem, this, value);
-    frame_selection::forget(call.interpreter, call.mem, this, was);
+    place(call.mem, this, None);
 }
 
 /// Forgets where the selection of a text control is, or puts it there.
@@ -177,10 +174,9 @@ pub const INPUT: &[Built] = &[
                     Some(clean) => text::of_str(call.mem, &clean),
                     None => given,
                 };
-                let was = frame_selection::in_field(call.interpreter.store, call.mem, this);
                 set_value(call.mem, this, given);
                 if now != before {
-                    frame_selection::forget(call.interpreter, call.mem, this, was);
+                    place(call.mem, this, None);
                 }
             }
             Mode::Default | Mode::DefaultOn => put(call, "value", Some(given)),
@@ -377,19 +373,10 @@ fn selected(call: &Call<'_, '_>) -> Option<(u32, u32)> {
     Some(states(call).chosen(call.this_node(), length))
 }
 
-/// "Set the selection range", with the events of that.
-fn choose_range(call: &mut Call<'_, '_>, field: Ref<Node>, at: (u32, u32), way: u16) {
-    let is_back = way == flag::BACKWARD;
-    if frame_selection::choose(call.interpreter, call.mem, field, at, is_back) {
-        let machine = web(call.interpreter.store).selected;
-        tasks::queue(call.interpreter, call.mem, machine, [Value::object(field)]);
-    }
-}
-
 fn choose_all(call: &mut Call<'_, '_>) {
     let length = units(call).map_or(0, |units| units.len() as u32);
     let this = call.this_node();
-    choose_range(call, this, (0, length), 0);
+    place(call.mem, this, Some((0, length)));
 }
 
 const NO_SELECTION: &str = "does not support selection.";
@@ -413,7 +400,8 @@ fn set_edge(call: &mut Call<'_, '_>, is_start: bool) -> Result<Value, Stop> {
     };
     let direction = way(call);
     let this = call.this_node();
-    choose_range(call, this, at, direction);
+    place(call.mem, this, Some(at));
+    node::control_mut(call.mem, this).set(direction, true);
     Ok(Value::UNDEFINED)
 }
 
@@ -429,7 +417,7 @@ fn direction(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let said = match way(call) {
         flag::FORWARD => "forward",
         flag::BACKWARD => "backward",
-        _ => "forward",
+        _ => "none",
     };
     Ok(Value::name(call.store().name(said).0))
 }
@@ -447,7 +435,8 @@ fn set_direction(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         return Err(refuse_selection(call));
     };
     let (this, way) = (call.this_node(), way_of(call, 0));
-    choose_range(call, this, at, way);
+    place(call.mem, this, Some(at));
+    node::control_mut(call.mem, this).set(way, true);
     Ok(Value::UNDEFINED)
 }
 
@@ -458,7 +447,8 @@ fn set_range(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let length = units.len() as u32;
     let [start, end] = [0, 1].map(|i| (call.number(i) as u32).min(length));
     let (this, way) = (call.this_node(), way_of(call, 2));
-    choose_range(call, this, (start.min(end), end), way);
+    place(call.mem, this, Some((start.min(end), end)));
+    node::control_mut(call.mem, this).set(way, true);
     Ok(Value::UNDEFINED)
 }
 
@@ -501,7 +491,7 @@ fn set_range_text(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     };
     let (this, value) = (call.this_node(), text::of_units(call.mem, &units));
     set_value(call.mem, this, value);
-    choose_range(call, this, at, 0);
+    place(call.mem, this, Some(at));
     Ok(Value::UNDEFINED)
 }
 
@@ -522,10 +512,9 @@ pub const TEXT_AREA: &[Built] = &[
     attribute("value", value, |call| {
         let (this, given) = (call.this_node(), call.text_or_empty(0));
         let before = states(call).area_value(this);
-        let was = frame_selection::in_field(call.interpreter.store, call.mem, this);
         set_value(call.mem, this, given);
         if states(call).area_value(this) != before {
-            frame_selection::forget(call.interpreter, call.mem, this, was);
+            place(call.mem, this, None);
         }
         Ok(Value::UNDEFINED)
     }),
@@ -674,7 +663,7 @@ pub const OPTION: &[Built] = &[
             let name = QName::plain(store.name("selected"));
             attributes::set(store, call.mem, r, name, Value::name(Name::EMPTY.0));
         }
-        control::choose(store, call.mem, r, call.given(3) == Value::TRUE);
+        choose(store, call.mem, r, call.given(3) == Value::TRUE);
         node::control_mut(call.mem, r).set(flag::DIRTY, false);
         platform::made(call, r)
     }),
@@ -701,7 +690,7 @@ pub const OPTION: &[Built] = &[
         },
         |call| {
             let (this, to) = (call.this_node(), call.given(0) == Value::TRUE);
-            control::choose(call.interpreter.store, call.mem, this, to);
+            choose(call.interpreter.store, call.mem, this, to);
             Ok(Value::UNDEFINED)
         },
     ),

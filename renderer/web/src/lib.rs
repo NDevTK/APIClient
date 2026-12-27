@@ -37,7 +37,6 @@ pub mod devices;
 mod dialog;
 mod direction;
 pub mod document;
-pub mod editing;
 pub mod element;
 pub mod encoding;
 pub mod event;
@@ -127,6 +126,7 @@ mod sensors;
 pub mod shadow;
 pub mod sheets;
 mod shown;
+pub mod simple_dialog;
 pub mod smil;
 pub mod source_set;
 pub mod speech;
@@ -145,6 +145,7 @@ pub mod svg_load;
 pub mod tables;
 pub mod target;
 pub mod tasks;
+mod temporal;
 pub mod timeline;
 mod toggling;
 pub mod tokens;
@@ -228,6 +229,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<channel::Port>(),
     Kind::of::<security_policy::Policy>(),
     Kind::of::<security_policy::Container>(),
+    Kind::of::<simple_dialog::Dialog>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
@@ -690,6 +692,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         custom_elements::WINDOW,
         base64::WINDOW,
                 ambient::WINDOW,
+                simple_dialog::WINDOW,
         browser::WINDOW,
         frames::WINDOW,
                 browser::BARS,
