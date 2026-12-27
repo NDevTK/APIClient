@@ -37,7 +37,6 @@ use renderer_js::object::{ObjectValue, Row};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
-use renderer_layout::fragment::Point;
 use renderer_layout::style::word;
 use std::sync::Arc;
 
@@ -308,7 +307,7 @@ pub fn is_focusable(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<bool> {
     let styled = boxes::ready(s)?;
     let found = boxes::view(s.interpreter, s.mem, &styled, |view| {
         let port = view.and_then(|view| view.scroller(r));
-        port.is_some_and(|port| port.most() != Point::default())
+        port.is_some_and(|port| port.goes() != [false; 2])
     });
     Ok(found)
 }

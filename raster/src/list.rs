@@ -571,7 +571,7 @@ impl<L: Deref<Target = List>> Picture<L> {
             });
             let shape = Shape::Rect(of.tile);
             draw_alone((&shape, of.motif.plain()), &matrix, &self.album, &mut tile);
-            let pixels = Arc::new(Pixels::multiplied(size, tile.pixels));
+            let pixels = Arc::new(Pixels::multiplied(size, tile.take()));
             *own = Some(Again::Pixels(size, pixels.clone()));
             pixels
         })
@@ -686,10 +686,11 @@ impl Behind {
         }
         let mut picture = match below {
             Some(below) => self.made.behind(below, area, self.bounds),
-            None => Tile {
-                area,
-                pixels: vec![[255; 4]; area.width() as usize * area.height() as usize],
-            },
+            None => {
+                let mut white = Tile::new(area);
+                white.pixels.fill([255; 4]);
+                white
+            }
         };
         let [x, y] = origin;
         let matrix = Matrix::shift(-x as f32, -y as f32).after(&self.matrix);

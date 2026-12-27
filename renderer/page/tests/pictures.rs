@@ -119,6 +119,13 @@ fn frames_show_their_documents() {
 }
 
 #[test]
+fn frames_and_boxes_have_their_bars_where_their_text_begins() {
+    let markup = include_str!("pictures/frame-bars.html");
+    // See raster/src/scroll_bar.rs for the round ends of a thumb.
+    check(markup, include_str!("pictures/frame-bars.txt"), 5);
+}
+
+#[test]
 fn canvases_show_what_was_drawn_on_them() {
     let markup = include_str!("pictures/canvas.html");
     // Chrome lays the picture of a canvas on a page by SkRasterPipeline, which rounds the products of what can be seen through otherwise.

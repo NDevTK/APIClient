@@ -949,14 +949,21 @@ fn load(call: &Call<'_, '_>, r: Ref<Object>) -> Values {
 }
 
 fn load_of(store: &Store, mem: &Mem, r: Ref<Object>) -> Values {
+    match transform_of(mem, r) {
+        Some(of) => of_numbers(&matrix_of(&load_own(store, mem, of))),
+        None => load_own(store, mem, r),
+    }
+}
+
+/// The transform whose matrix this is.
+fn transform_of(mem: &Mem, r: Ref<Object>) -> Option<Ref<Object>> {
+    let owner = cell(mem, r, OWNER).as_object();
+    owner.filter(|_| home_of(mem, r) == Home::SVGMatrix)
+}
+
+fn load_own(store: &Store, mem: &Mem, r: Ref<Object>) -> Values {
     let home = home_of(mem, r);
     let owner = cell(mem, r, OWNER).as_object();
-    if home == Home::SVGMatrix
-        && let Some(of) = owner
-    {
-        let values = load_of(store, mem, of);
-        return of_numbers(&matrix_of(&values));
-    }
     if let Some(element) = owner.filter(|r| mem.get(*r).is_node()) {
         let name = Name(cell(mem, r, ATTRIBUTE).as_name().expect("its attribute"));
         let given = text_of(store, mem, element, name);
@@ -1003,14 +1010,15 @@ fn save(call: &mut Call<'_, '_>, r: Ref<Object>, values: &Values) {
 }
 
 fn save_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, values: &Values) {
+    let (r, values) = match transform_of(mem, r) {
+        Some(of) => {
+            let matrix = values.numbers[..6].try_into().expect("six numbers");
+            (of, &transform(1, 0.0, [0.0; 2], matrix))
+        }
+        None => (r, values),
+    };
     let home = home_of(mem, r);
     let owner = cell(mem, r, OWNER).as_object();
-    if home == Home::SVGMatrix
-        && let Some(of) = owner
-    {
-        let matrix = values.numbers[..6].try_into().expect("six numbers");
-        return save_of(interpreter, mem, of, &transform(1, 0.0, [0.0; 2], matrix));
-    }
     if let Some(element) = owner.filter(|r| mem.get(*r).is_node()) {
         let name = Name(cell(mem, r, ATTRIBUTE).as_name().expect("its attribute"));
         let text = written(home, values);
