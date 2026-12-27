@@ -119,6 +119,9 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
         }
         Told::Took { number, bytes } => requests.takes(page, number, bytes, &say),
         Told::Gone(number) => requests.gone(page, number).iter().for_each(say),
+        Told::Sized(number, size) => {
+            requests.sized(page, number, size).iter().for_each(say);
+        }
         Told::Says {
             at,
             number,
@@ -234,6 +237,19 @@ fn solves(
                 let of = documents.get_mut(&document).expect("it was committed");
                 let was = of.runs;
                 of.content(at, &bytes, last);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
+            }
+            Some(ToRenderer::Posted {
+                document,
+                at,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.posted(at, &bytes, last);
                 if of.runs && !was {
                     running.push_back(document);
                 }

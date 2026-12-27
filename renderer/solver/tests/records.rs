@@ -161,6 +161,18 @@ fn requests(script: &str) -> Vec<String> {
     all.collect()
 }
 
+/// What a frame has by its address or its `srcdoc` is no server's, so it is no request of the app.
+#[test]
+fn a_frame_that_no_server_is_asked_for_has_no_record() {
+    let script = "for (const [name, value] of [['srcdoc', '<p>'], ['src', 'data:text/html,a'], ['src', 'https://b.test/f']]) {
+        const f = document.createElement('iframe'); f.sandbox = 'allow-scripts'; f.setAttribute(name, value); document.documentElement.append(f) }";
+    let (records, _) = records(script, "");
+    let addresses = records
+        .iter()
+        .map(|record| spelled(&record.sources, &record.address));
+    assert_eq!(addresses.collect::<Vec<_>>(), ["https://b.test/f"]);
+}
+
 #[test]
 fn a_request_says_where_its_units_came_from() {
     for (script, expected) in [

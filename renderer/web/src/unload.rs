@@ -1,15 +1,16 @@
 //! HTML §7.5.9 Unloading documents: what a document's window hears before another document takes its place.
 
 use crate::event::{self, flag};
+use crate::frames;
 use crate::member::web;
 use crate::target::{OUTSIDE, OVERRIDES};
 use crate::window;
 
-use renderer_heap::Value;
+use renderer_heap::{List, Value};
 use renderer_idl::Home;
-use renderer_js::machine::{Next, OWN, Step};
-use renderer_js::object::ObjectValue;
-use renderer_js::realm::Intrinsic;
+use renderer_js::machine::{Machine, Next, OWN, Step};
+use renderer_js::object::{ObjectValue, Row};
+use renderer_js::realm::{Intrinsic, realm_value};
 
 use renderer_js::text;
 
@@ -45,8 +46,11 @@ pub fn ask(s: &mut Step<'_, '_>) -> Next {
     s.return_boolean(is_said || s.at(GOT) != Value::TRUE)
 }
 
-/// "Unload" the document, as far as it is seen: Chrome 159 fires no `unload` any more.
+/// "Unload a document and its descendants", as far as it is seen: Chrome 159 fires no `unload` any more. Those of its frames that another
+/// renderer has hear of it there.
 pub fn hide(s: &mut Step<'_, '_>) -> Next {
+    /// A `Row` of the realms of the frames in it that did not hear it yet, the last first.
+    const REST: usize = OWN + 1;
     let dispatch = web(s.interpreter.store).dispatch;
     match s.stage() {
         0 => {
@@ -70,6 +74,28 @@ pub fn hide(s: &mut Step<'_, '_>) -> Next {
             let given = [Value::object(event), document, Value::int(OUTSIDE)];
             s.run(dispatch, given, OWN, 2)
         }
-        _ => Next::Return(Value::UNDEFINED),
+        2 => {
+            let document = window::document(s.interpreter, s.mem);
+            let inner = frames::below(s.interpreter, s.mem, document).into_iter();
+            let inner = inner.filter_map(|frame| frames::realm_here(s.mem, frame));
+            let mut inner = Vec::from_iter(inner.map(realm_value));
+            inner.reverse();
+            let inner = List::default().extend(s.mem, inner);
+            let inner = Row::value(Row::of(s.mem, inner));
+            s.set(REST, inner);
+            s.to(3)
+        }
+        _ => {
+            let rest = s.row(REST);
+            let cells = s.mem.get(rest).cells;
+            let Some(last) = cells.len().checked_sub(1) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            let realm = cells.get(s.mem, last).expect("one of them");
+            let cells = cells.cut(s.mem, last);
+            s.mem.edit(rest).cells = cells;
+            let hide = Value::int(web(s.interpreter.store).hide.number());
+            s.run(Machine::InRealm, [realm, hide], OWN, 3)
+        }
     }
 }

@@ -3,6 +3,8 @@
 use crate::images::Files;
 use crate::sockets::Socket;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
+use apiclient_messages::visit::Size;
+use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
     Redirect, Request, Str, ToHost, ToRenderer, Way,
@@ -29,6 +31,8 @@ struct Open {
     /// The answer as far as it came, and what `Violates` said of it.
     reply: Reply,
     violates: Vec<u32>,
+    /// What `FrameIs` said.
+    referrer: Option<String>,
 }
 
 pub struct Requests {
@@ -123,6 +127,7 @@ impl Requests {
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
             reply: Reply::default(),
             violates: Vec::new(),
+            referrer: None,
         };
         self.open.insert(request, open);
         if ask.sent.destination == For::Socket {
@@ -150,6 +155,17 @@ impl Requests {
         let request = self.number(page, number - 1)?;
         let document = self.askers.remove(&request)?;
         Some(ToHost::FrameGone { document, request })
+    }
+
+    /// The message that the frame which shows it has a content box of this size.
+    pub fn sized(&self, page: Document, number: u32, size: Size) -> Option<ToHost> {
+        let request = self.number(page, number - 1)?;
+        let document = *self.askers.get(&request)?;
+        Some(ToHost::FrameSized {
+            document,
+            request,
+            size,
+        })
     }
 
     /// The zone's number of a request, or none for one that was never asked for.
@@ -325,8 +341,13 @@ impl Requests {
                 reply.body.extend_from_slice(&bytes);
                 None
             }
-            ToRenderer::FrameIs { request, document } => {
-                let open = self.open.get(&request).expect(OPEN);
+            ToRenderer::FrameIs {
+                request,
+                document,
+                referrer,
+            } => {
+                let open = self.open.get_mut(&request).expect(OPEN);
+                open.referrer = Some(referrer.to_string());
                 let number = (open.document, open.number + 1);
                 self.frames.insert(number, document);
                 None
@@ -365,6 +386,7 @@ impl Requests {
                     End::Whole if open.is_media => played(&open.reply),
                     End::Whole => Answer::Reply(Reply {
                         violates: open.violates,
+                        referrer: open.referrer,
                         ..open.reply
                     }),
                 };
@@ -445,14 +467,15 @@ fn asking(
     } = &*ask.sent;
     let frame = match frame {
         Some(of) => Some(FrameOf {
+            window: Navigable(of.window),
             name: Str::new(&of.name[..])?,
             sandbox: match &of.sandbox {
                 Some(words) => Some(Str::new(&words[..])?),
                 None => None,
             },
             allow: Str::new(&of.allow[..])?,
-            policy: Str::new(&of.policy[..])?,
             replaces: of.replaces,
+            goes: of.goes,
         }),
         None => None,
     };

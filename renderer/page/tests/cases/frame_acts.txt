@@ -1,0 +1,285 @@
+# Google Chrome for Testing 159.0.8154.112
+state body,true,false body,false,false body,false,false body,false,false
+-- a frame focuses
+top blur window none 
+frame focus window none 
+frame focus input#i none 
+frame focusin input#i none 
+state iframe#f,true,false input#i,true,false body,false,false body,false,false
+-- another focuses
+frame blur input#i none 
+frame focusout input#i none 
+frame blur window none 
+nested focus window none 
+nested focus button#k none 
+nested focusin button#k none 
+state iframe#f,true,false iframe#n,true,false button#k,true,false body,false,false
+-- the top focuses
+nested blur button#k none 
+nested focusout button#k none 
+nested blur window none 
+top focus window none 
+top focus input#a none 
+top focusin input#a none 
+state input#a,true,false body,false,false body,false,false body,false,false
+-- focus of a frame
+top blur input#a iframe#f 
+top focusout input#a iframe#f 
+top blur window none 
+frame focus window none 
+top focus iframe#f input#a 
+top focusin iframe#f input#a 
+state iframe#f,true,false body,true,false body,false,false body,false,false
+-- focus of a window
+frame blur window none 
+other focus window none 
+state iframe#f,true,false body,false,false body,false,false body,true,false
+-- focus of its parent
+top focus iframe#f none 
+top focusin iframe#f none 
+other blur window none 
+top focus window none 
+state iframe#f,true,false body,false,false body,false,false body,false,false
+-- blur of a frame
+top blur iframe#f none 
+top focusout iframe#f none 
+state body,true,false body,false,false body,false,false body,false,false
+-- blur of its own
+top blur window none 
+frame focus window none 
+top focus iframe#f none 
+top focusin iframe#f none 
+frame blur window none 
+top focus window none 
+top blur iframe#f none 
+top focusout iframe#f none 
+state body,true,false body,false,false body,false,false body,false,false
+-- focus and window.focus
+top blur window none 
+frame focus window none 
+top focus iframe#f none 
+top focusin iframe#f none 
+top focus iframe#f none 
+top focusin iframe#f none 
+frame blur window none 
+top focus window none 
+state iframe#f,true,false body,false,false body,false,false body,false,false
+-- a frame inside
+top blur iframe#f none 
+top focusout iframe#f none 
+top blur window none 
+frame focus window none 
+frame blur window none 
+nested focus window none 
+frame focus iframe#n none 
+frame focusin iframe#n none 
+state iframe#f,true,false iframe#n,true,false body,true,false body,false,false
+-- the end
+nested blur window none 
+top focus window none 
+top focus input#z none 
+top focusin input#z none 
+top blur input#z none 
+top focusout input#z none 
+state body,true,false iframe#n,false,false body,false,false body,false,false
+top pointerover body none  50,60 0 0,0
+top mouseover body none  50,60 0 0,0
+top pointermove body none  50,60 0 0,0
+top mousemove body none  50,60 0 0,0
+top pointerout body iframe#f  200,250 0 0,0
+top pointerover iframe#f body  200,250 0 0,0
+top mouseout body iframe#f  200,250 0 0,0
+top mouseover iframe#f body  200,250 0 0,0
+frame pointerover body none  100,150 0 0,0
+frame mouseover body none  100,150 0 0,0
+frame pointermove body none  100,150 0 0,0
+frame mousemove body none  100,150 0 0,0
+frame pointermove body none  110,155 0 10,5
+frame mousemove body none  110,155 0 10,5
+frame pointerout body none  -80,-80 0 0,0
+frame mouseout body none  -80,-80 0 0,0
+top pointerout iframe#f input#a  20,20 0 0,0
+top pointerover input#a iframe#f  20,20 0 0,0
+top mouseout iframe#f input#a  20,20 0 0,0
+top mouseover input#a iframe#f  20,20 0 0,0
+top pointermove input#a none  20,20 0 -190,-235
+top mousemove input#a none  20,20 0 -190,-235
+top pointerdown input#a none  20,20 1 0,0
+top mousedown input#a none  20,20 1 0,0
+top focus input#a none 
+top focusin input#a none 
+top pointerup input#a none  20,20 0 0,0
+top mouseup input#a none  20,20 0 0,0
+top click input#a none  20,20 0 0,0
+state input#a,true,true iframe#n,false,true body,false,true body,false,true
+top keydown input#a none x
+top keypress input#a none x
+top input input#a none 
+top keyup input#a none x
+state input#a,true,true iframe#n,false,true body,false,true body,false,true
+top pointerout input#a iframe#f  120,120 0 0,0
+top pointerover iframe#f input#a  120,120 0 0,0
+top mouseout input#a iframe#f  120,120 0 0,0
+top mouseover iframe#f input#a  120,120 0 0,0
+frame pointerover input#i none  20,20 0 0,0
+frame mouseover input#i none  20,20 0 0,0
+frame pointermove input#i none  20,20 0 0,0
+frame mousemove input#i none  20,20 0 0,0
+frame pointerdown input#i none  20,20 1 0,0
+frame mousedown input#i none  20,20 1 0,0
+top change input#a none 
+top blur input#a none 
+top focusout input#a none 
+top blur window none 
+frame focus window none 
+frame blur iframe#n input#i 
+frame focusout iframe#n input#i 
+frame focus input#i iframe#n 
+frame focusin input#i iframe#n 
+frame pointerup input#i none  20,20 0 0,0
+frame mouseup input#i none  20,20 0 0,0
+frame click input#i none  20,20 0 0,0
+state iframe#f,true,true input#i,true,true body,false,true body,false,true
+frame keydown input#i none y
+frame keypress input#i none y
+frame input input#i none 
+frame keyup input#i none y
+state iframe#f,true,true input#i,true,true body,false,true body,false,true
+frame keydown input#i none Tab
+frame change input#i none 
+frame blur input#i none 
+frame focusout input#i none 
+frame blur window none 
+nested focus window none 
+nested focus button#k none 
+nested focusin button#k none 
+nested keyup button#k none Tab
+state iframe#f,true,true iframe#n,true,true button#k,true,true body,false,true
+nested keydown button#k none Tab
+nested blur button#k none 
+nested focusout button#k none 
+nested blur window none 
+frame focus window none 
+frame focus input#j none 
+frame focusin input#j none 
+frame keyup input#j none Tab
+state iframe#f,true,true input#j,true,true body,false,true body,false,true
+frame keydown input#j none Tab
+frame blur input#j none 
+frame focusout input#j none 
+frame blur window none 
+other focus window none 
+other keyup body none Tab
+state iframe#g,true,true body,false,true body,false,true body,true,true
+other keydown body none Tab
+other blur window none 
+top focus window none 
+top focus input#z none 
+top focusin input#z none 
+top keyup input#z none Tab
+state input#z,true,true body,false,true body,false,true body,false,true
+top keydown input#z none Shift
+top keydown input#z none Tab
+top blur input#z none 
+top focusout input#z none 
+top blur window none 
+other focus window none 
+other keyup body none Tab
+state iframe#g,true,true body,false,true body,false,true body,true,true
+other keyup body none Shift
+state iframe#g,true,true body,false,true body,false,true body,true,true
+frame pointerout input#i iframe#n  20,60 0 0,0
+frame pointerover iframe#n input#i  20,60 0 0,0
+frame mouseout input#i iframe#n  20,60 0 0,0
+frame mouseover iframe#n input#i  20,60 0 0,0
+nested pointerover button#k none  10,10 0 0,0
+nested mouseover button#k none  10,10 0 0,0
+nested pointermove button#k none  10,10 0 0,0
+nested mousemove button#k none  10,10 0 0,0
+nested pointerdown button#k none  10,10 1 0,0
+nested mousedown button#k none  10,10 1 0,0
+other blur window none 
+nested focus window none 
+nested focus button#k none 
+nested focusin button#k none 
+nested pointerup button#k none  10,10 0 0,0
+nested mouseup button#k none  10,10 0 0,0
+nested click button#k none  10,10 0 0,0
+state iframe#f,true,true iframe#n,true,true button#k,true,true body,false,true
+nested pointerout button#k none  250,120 0 0,0
+nested mouseout button#k none  250,120 0 0,0
+frame pointerout iframe#n none  260,170 0 0,0
+frame mouseout iframe#n none  260,170 0 0,0
+top pointerout iframe#f div#cover  360,270 0 0,0
+top pointerover div#cover iframe#f  360,270 0 0,0
+top mouseout iframe#f div#cover  360,270 0 0,0
+top mouseover div#cover iframe#f  360,270 0 0,0
+top pointermove div#cover none  360,270 0 240,110
+top mousemove div#cover none  360,270 0 240,110
+top pointerdown div#cover none  360,270 1 0,0
+top mousedown div#cover none  360,270 1 0,0
+nested blur button#k none 
+nested focusout button#k none 
+nested blur window none 
+top focus window none 
+top pointerup div#cover none  360,270 0 0,0
+top mouseup div#cover none  360,270 0 0,0
+top click div#cover none  360,270 0 0,0
+state body,true,true body,false,true body,false,true body,false,true
+top pointerout div#cover iframe#f  200,250 0 0,0
+top pointerover iframe#f div#cover  200,250 0 0,0
+top mouseout div#cover iframe#f  200,250 0 0,0
+top mouseover iframe#f div#cover  200,250 0 0,0
+frame pointerover body none  100,150 0 0,0
+frame mouseover body none  100,150 0 0,0
+frame pointermove body none  100,150 0 0,0
+frame mousemove body none  100,150 0 0,0
+frame pointerdown body none  100,150 1 0,0
+frame mousedown body none  100,150 1 0,0
+top blur window none 
+frame focus window none 
+frame pointerout body none  -40,160 1 0,0
+frame mouseout body none  -40,160 1 0,0
+top pointerout iframe#f body  60,260 1 0,0
+top pointerover body iframe#f  60,260 1 0,0
+top mouseout iframe#f body  60,260 1 0,0
+top mouseover body iframe#f  60,260 1 0,0
+top pointermove body none  60,260 1 -140,10
+top mousemove body none  60,260 1 -140,10
+top pointerout body iframe#g  500,150 1 0,0
+top pointerover iframe#g body  500,150 1 0,0
+top mouseout body iframe#g  500,150 1 0,0
+top mouseover iframe#g body  500,150 1 0,0
+other pointerover html none  50,50 1 0,0
+other mouseover html none  50,50 1 0,0
+other pointermove html none  50,50 1 0,0
+other mousemove html none  50,50 1 0,0
+other pointerup html none  50,50 0 0,0
+other mouseup html none  50,50 0 0,0
+state iframe#f,true,true body,true,true body,false,true body,false,true
+other pointermove html none  51,51 0 1,1
+other mousemove html none  51,51 0 1,1
+other pointerout html none  -400,160 0 0,0
+other mouseout html none  -400,160 0 0,0
+top pointerout iframe#g body  50,260 0 0,0
+top pointerover body iframe#g  50,260 0 0,0
+top mouseout iframe#g body  50,260 0 0,0
+top mouseover body iframe#g  50,260 0 0,0
+top pointermove body none  50,260 0 -451,109
+top mousemove body none  50,260 0 -451,109
+top pointerdown body none  50,260 1 0,0
+top mousedown body none  50,260 1 0,0
+frame blur window none 
+top focus window none 
+top pointerout body iframe#f  200,250 1 0,0
+top pointerover iframe#f body  200,250 1 0,0
+top mouseout body iframe#f  200,250 1 0,0
+top mouseover iframe#f body  200,250 1 0,0
+frame pointerover body none  100,150 1 0,0
+frame mouseover body none  100,150 1 0,0
+frame pointermove body none  100,150 1 0,0
+frame mousemove body none  100,150 1 0,0
+frame pointerup body none  100,150 0 0,0
+frame mouseup body none  100,150 0 0,0
+frame click body none  100,150 0 0,0
+state body,true,true body,false,true body,false,true body,false,true

@@ -1,15 +1,18 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
+use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
     self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Size, Target,
     Window as Sizes,
 };
+use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input,
-    Keys, Left, Noted, Pointer, Says, Sent, Typed, Visit, Window,
+    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Happened, Hints,
+    How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed, Visit, Window,
+    others,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -23,6 +26,9 @@ pub struct Found<'a> {
     languages: Vec<&'a str>,
     brands: Vec<[&'a str; 3]>,
     policies: Vec<(bool, &'a str)>,
+    origins: Vec<&'a str>,
+    windows: Vec<u32>,
+    others: Vec<Became>,
 }
 
 impl<'a> Found<'a> {
@@ -46,6 +52,18 @@ impl<'a> Found<'a> {
                 .iter()
                 .map(|of| (of.is_enforced, &of.header[..]))
                 .collect(),
+            origins: match &of.within {
+                Some(within) => within.around.iter().map(|of| &of[..]).collect(),
+                None => Vec::new(),
+            },
+            windows: match &of.within {
+                Some(within) => within.windows.iter().map(|of| of.0).collect(),
+                None => Vec::new(),
+            },
+            others: match &of.within {
+                Some(within) => within.others.iter().map(became).collect(),
+                None => Vec::new(),
+            },
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
             brands: of
                 .browser
@@ -99,6 +117,16 @@ impl<'a> Found<'a> {
             is_plain,
             is_apart: self.of.apart,
             encoding,
+            within: self.of.within.as_ref().map(|of| Around {
+                origins: &self.origins,
+                windows: &self.windows,
+                others: &self.others,
+                sandbox: of.sandbox.as_deref(),
+                base: &of.base,
+                own: &of.own,
+                is_cross_site: of.is_cross_site,
+                site: &of.site,
+            }),
         }
     }
 }
@@ -123,6 +151,30 @@ pub fn done(input: &Given) -> Input {
         Given::Window { window } => Input::Window(sizes(window)),
         Given::Pointer { pointer } => Input::Pointer(points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
+        Given::Windows { change } => Input::Windows(became(change)),
+        Given::FrameGoes { window, number } => Input::FrameGoes {
+            window: window.0,
+            number: *number,
+        },
+        Given::Moves { address, replaces } => Input::Moves {
+            address: address.to_string(),
+            replaces: *replaces,
+        },
+        Given::PostsTaken { bytes } => Input::PostsTaken(*bytes),
+        Given::PortCloses { port } => Input::PortCloses(port.0),
+        Given::Focuses { window, is_left } => Input::Focuses {
+            window: window.0,
+            is_left: *is_left,
+        },
+        Given::Tabs { window, is_on } => Input::Tabs {
+            window: window.0,
+            is_on: *is_on,
+        },
+        Given::Turns { window, by } => Input::Turns {
+            window: window.0,
+            delta: [by.0, by.1],
+        },
+        Given::Touches => Input::Touched,
         Given::Key { key } => Input::Key(Typed {
             is_down: key.is_down,
             key: key.key.to_string(),
@@ -133,6 +185,76 @@ pub fn done(input: &Given) -> Input {
             text: key.text.to_string(),
             keys: held(&key.keys),
         }),
+    }
+}
+
+fn became(of: &Change) -> Became {
+    match of {
+        Change::Enters {
+            window,
+            around,
+            place,
+            name,
+        } => Became::Enters {
+            window: window.0,
+            around: around.0,
+            place: *place,
+            name: name.to_string(),
+        },
+        Change::Named { window, name } => Became::Named {
+            window: window.0,
+            name: name.to_string(),
+        },
+        Change::Leaves { window } => Became::Leaves { window: window.0 },
+        Change::Shows { window, origin } => Became::Shows {
+            window: window.0,
+            origin: origin.to_string(),
+        },
+    }
+}
+
+/// The same the other way.
+fn change(of: Became) -> Change {
+    match of {
+        Became::Enters {
+            window,
+            around,
+            place,
+            name,
+        } => Change::Enters {
+            window: Navigable(window),
+            around: Navigable(around),
+            place,
+            name: Str::cut(&name),
+        },
+        Became::Named { window, name } => Change::Named {
+            window: Navigable(window),
+            name: Str::cut(&name),
+        },
+        Became::Leaves { window } => Change::Leaves {
+            window: Navigable(window),
+        },
+        Became::Shows { .. } => unreachable!("a renderer says no origin"),
+    }
+}
+
+fn goes(of: &others::PortGoes) -> ports::Goes {
+    ports::Goes {
+        port: Port(of.number),
+        is_new: of.is_new,
+        heard: of.heard,
+    }
+}
+
+/// A message from a document of another renderer.
+pub fn posted(of: Posted) -> Input {
+    Input::Posted {
+        from: match of.from {
+            From::Window { from, to, origin } => Sender::Window([from.0, to.0], origin.to_string()),
+            From::Port { port } => Sender::Port(port.0),
+        },
+        value: of.value.to_vec(),
+        ports: of.ports.iter().map(|port| port.0).collect(),
     }
 }
 
@@ -183,6 +305,8 @@ pub enum Told {
     Did(u32, Option<Box<Long>>),
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
+    /// The content box of that frame is so large.
+    Sized(u32, Size),
     /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
@@ -201,6 +325,10 @@ pub fn did((at, did): (f64, Done)) -> Told {
             what: Happened::FrameGone(number),
             ..
         }) => return Told::Gone(number),
+        Done::Here(Noted {
+            what: Happened::FrameSized(number, [width, height]),
+            ..
+        }) => return Told::Sized(number, Size { width, height }),
         Done::Here(of) => (of.document, happened(of.what)),
         Done::Left(of) => {
             let document = match &of {
@@ -253,6 +381,42 @@ fn happened(of: Happened) -> Option<Did> {
                 },
             },
         },
+        Happened::Windows(of) => Did::Windows { change: change(of) },
+        Happened::Posts(of) => Did::Posts {
+            post: Post {
+                to: match of.to {
+                    others::To::Window { from, to, target } => To::Window {
+                        from: Navigable(from),
+                        to: Navigable(to),
+                        target: Str::new(target)?,
+                    },
+                    others::To::Port(number) => To::Port { port: Port(number) },
+                },
+                ports: List::new(of.ports.iter().map(goes).collect())?,
+                value: Bytes::new(of.value)?,
+            },
+        },
+        Happened::Focuses { window, is_left } => Did::Focuses {
+            window: Navigable(window),
+            is_left,
+        },
+        Happened::Tabs { window, is_on } => Did::Tabs {
+            window: Navigable(window),
+            is_on,
+        },
+        Happened::Turns([across, down]) => Did::Turns {
+            by: Place(across, down),
+        },
+        Happened::Port(does) => Did::Ports {
+            does: match does {
+                others::Does::Starts(of) => ports::Does::Starts { port: Port(of) },
+                others::Does::Closes(of) => ports::Does::Closes { port: Port(of) },
+                others::Does::Heard(of, count) => ports::Does::Heard {
+                    port: Port(of),
+                    count,
+                },
+            },
+        },
         Happened::ContentLoaded => Did::ContentLoaded,
         Happened::Loaded => Did::Loaded,
         Happened::Cookie(cookie) => Did::Cookie {
@@ -266,7 +430,7 @@ fn happened(of: Happened) -> Option<Did> {
             key: maybe(key)?,
             value: maybe(value)?,
         },
-        Happened::FrameGone(_) | Happened::Took { .. } => {
+        Happened::FrameGone(_) | Happened::FrameSized(..) | Happened::Took { .. } => {
             unreachable!("it has a message of its own")
         }
     })
@@ -304,6 +468,7 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         window: Str::new(aim.window)?,
         policy: Str::new(aim.policy)?,
         is_download: aim.download.is_some(),
+        other: (aim.other != 0).then_some(Navigable(aim.other)),
     })
 }
 

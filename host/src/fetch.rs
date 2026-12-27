@@ -61,6 +61,8 @@ pub struct DocumentRecord {
     pub record: DocRecord,
     /// Whether it is a worker.
     pub is_worker: bool,
+    /// Whether it, or a document around it, is of another site than the page: RFC 6265bis-22 §5.2.1 has it no "site for cookies" then.
+    pub is_cross_site: bool,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -220,9 +222,13 @@ fn is_third_party(f: &Fetch, current: &Url) -> bool {
         return false;
     };
     let is_other = |site: String| site != *top_level;
+    // The document that has a frame go somewhere need not be one that the frame is in: testing/wire_frame_goes_native.mjs.
+    let is_frames = f.r.destination.is_navigation();
     f.r.credentials == Credentials::Include
         && f.r.destination != Destination::Document
-        && (is_other(site_of_url(current)) || is_other(site_of_origin(&client.origin)))
+        && (client.is_cross_site
+            || is_other(site_of_url(current))
+            || !is_frames && is_other(site_of_origin(&client.origin)))
 }
 
 /// Isomorphic decode (Infra §4.6 Strings), the text form a header's bytes cross as.
@@ -336,7 +342,9 @@ fn jar_uri(u: &Url) -> Uri<'_> {
     Uri {
         host,
         path: u.path(),
-        secure: matches!(u.scheme(), "https" | "wss"),
+        // Chrome 159 has a cookie that is `Secure` from and for this machine by plain HTTP too.
+        secure: matches!(u.scheme(), "https" | "wss")
+            || fetch_metadata::potentially_trustworthy(&origin_of_url(u)),
     }
 }
 
@@ -753,6 +761,8 @@ struct Fetch {
     body_class: Body,
     page: Vec<(Vec<u8>, Vec<u8>, Bytes)>,
     policy: ReferrerPolicy,
+    /// "Request's referrer": of the hop before, whose own is what this one's is made of, so what a redirect cut stays cut.
+    referrer: Option<String>,
     tainting: Tainting,
     /// `sent` once a hop of it left for another party, `answered-locally` while every hop was answered from
     /// the HTTP cache or an observed answer's record.
@@ -823,6 +833,7 @@ impl Fetch {
             body_class: r.body_class,
             page: r.page_headers.clone(),
             policy: r.referrer_policy,
+            referrer: r.referrer.clone(),
             tainting: Tainting::Basic,
             hop: None,
             stream: None,
@@ -994,6 +1005,8 @@ enum Next {
 /// holds another fetch, a page or the person.
 pub struct ZoneFetch {
     pub policy: Zone,
+    /// How many origins that are no one else's were given a number.
+    opaque: u64,
     /// Where the policy's table persists in the profile.
     grants: GrantStore,
     pub jar: Jar,
@@ -1042,6 +1055,7 @@ impl ZoneFetch {
             policy,
             grants,
             jar: Jar::new(),
+            opaque: 0,
             cache: HttpCache::new(),
             preflights: PreflightCache::new(),
             record: AnswerRecord::default(),
@@ -1628,11 +1642,15 @@ impl ZoneFetch {
         }
     }
 
-    /// HTML §3.1.4 `document.cookie` as the document reads it: a set-cookie-string for each cookie that it may see. The person's top
-    /// document is same-site with itself.
+    /// HTML §3.1.4 `document.cookie` as the document reads it: a set-cookie-string for each cookie that it may see. None of one whose origin
+    /// is no one else's.
     pub fn document_cookies(&mut self, document: &DocumentRecord) -> Vec<String> {
         let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
-        let view = self.jar.document_view(jar_uri(&url), true, now());
+        if matches!(document.origin, Origin::Opaque(_)) {
+            return Vec::new();
+        }
+        let same_site = !document.is_cross_site;
+        let view = self.jar.document_view(jar_uri(&url), same_site, now());
         view.iter()
             .map(|cookie| String::from_utf8_lossy(cookie).into_owned())
             .collect()
@@ -1641,11 +1659,19 @@ impl ZoneFetch {
     /// The document sets a cookie by this set-cookie-string.
     pub fn document_sets_cookie(&mut self, document: &DocumentRecord, cookie: &str) {
         let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
-        let source = Source::NonHttp { same_site: true };
+        let source = Source::NonHttp {
+            same_site: !document.is_cross_site,
+        };
         // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
         let _ignored = self
             .jar
             .receive(jar_uri(&url), cookie.as_bytes(), source, now());
+    }
+
+    /// The number of one more origin that is no one else's. Below these are those of the workers that a renderer names.
+    pub fn opaque(&mut self) -> u64 {
+        self.opaque += 1;
+        (1 << 32) + self.opaque
     }
 
     /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them.
@@ -2166,7 +2192,9 @@ impl ZoneFetch {
             )
         };
         let referer = match &r.client {
-            Some(_) => r
+            // Referrer Policy §8.3: "If document's origin is an opaque origin, return no referrer."
+            Some(client) if matches!(client.origin, Origin::Opaque(_)) => None,
+            Some(_) => f
                 .referrer
                 .as_ref()
                 .and_then(|from| request_referrer(from, f.policy, current.as_str())),
@@ -2184,12 +2212,14 @@ impl ZoneFetch {
             (None, _) => true,
             // The "site for cookies" of a worker whose origin is no one else's is null in Chrome 159.0.8154.112: it has no site.
             (Some(c), _) if c.is_worker && matches!(c.origin, Origin::Opaque(_)) => false,
+            (Some(c), _) if c.is_cross_site && !top_level_navigation => false,
             (Some(c), t) => {
                 let reference = match t {
                     Some(t) if !top_level_navigation => t.clone(),
                     _ => site_of_origin(&c.origin),
                 };
-                f.url_list.iter().all(|u| site_of_url(u) == reference)
+                site_of_origin(&c.origin) == reference
+                    && f.url_list.iter().all(|u| site_of_url(u) == reference)
             }
         };
         let safe_method = method_is_safe(&f.method);
@@ -2278,6 +2308,7 @@ impl ZoneFetch {
             None if f.method == "POST" || f.method == "PUT" => Some(0),
             None => None,
         };
+        f.referrer.clone_from(&referer);
         Ok((
             Hop {
                 index,
@@ -2692,6 +2723,7 @@ pub(crate) mod tests {
             body_class: Body::None,
             page: Vec::new(),
             policy: r.referrer_policy,
+            referrer: r.referrer.clone(),
             tainting: Tainting::Basic,
             hop: None,
             stream: None,
@@ -2743,6 +2775,7 @@ pub(crate) mod tests {
             referrer_policy: ReferrerPolicy::default(),
             record: p.f.doc,
             is_worker: false,
+            is_cross_site: false,
         });
         p.f = Fetch::new(
             r,
@@ -2774,6 +2807,7 @@ pub(crate) mod tests {
                 referrer_policy: ReferrerPolicy::default(),
                 record: f.doc,
                 is_worker: false,
+                is_cross_site: false,
             });
             f.request_origin = origin_of_url(&seen);
             z.hop_facts(&mut f).map(|_| ())
@@ -2803,6 +2837,7 @@ pub(crate) mod tests {
             referrer_policy: ReferrerPolicy::default(),
             record: f.doc,
             is_worker: false,
+            is_cross_site: false,
         });
         f.request_origin = origin_of_url(&seen);
         f.method = "POST".to_owned();
@@ -2967,6 +3002,7 @@ pub(crate) mod tests {
                     pinned: false,
                 },
                 is_worker: false,
+                is_cross_site: false,
             });
             z.preview(r, site.to_owned()).expect("it would leave")
         };

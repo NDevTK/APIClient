@@ -161,7 +161,8 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         let start = Start {
             document,
             // The standard asks the context's document; of a template Chrome 159 asks that of its contents, where no script runs.
-            scripting: document == window::document(s.interpreter, s.mem),
+            scripting: document == window::document(s.interpreter, s.mem)
+                && node::runs_scripts(s.mem, document),
             keeps_mode: true,
             shadow_roots: s.at(E) == Value::TRUE,
         };
@@ -535,7 +536,11 @@ fn is_raw(s: &Step<'_, '_>, parent: Ref<Node>) -> bool {
     }
     match parent.name().local() {
         N::STYLE | N::SCRIPT | N::XMP | N::IFRAME | N::NOEMBED | N::NOFRAMES | N::PLAINTEXT => true,
-        N::NOSCRIPT => parent.owner() == window::document(s.interpreter, s.mem),
+        N::NOSCRIPT => {
+            let document = parent.owner();
+            document == window::document(s.interpreter, s.mem)
+                && node::runs_scripts(s.mem, document)
+        }
         _ => false,
     }
 }

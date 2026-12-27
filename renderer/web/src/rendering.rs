@@ -6,6 +6,7 @@
 
 use crate::animation;
 use crate::event;
+use crate::frames;
 use crate::media;
 use crate::member::web;
 use crate::picture_document;
@@ -25,6 +26,7 @@ use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, OWN, Step};
 use renderer_js::map::Map;
+use renderer_js::need;
 use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
@@ -178,7 +180,10 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     if of.is_framed != 0 && of.due <= next {
         return;
     }
-    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
+    let is_watched = !of.sizes.is_empty()
+        || !of.crossings.is_empty()
+        || !of.lazy.is_empty()
+        || frames::has_far(interpreter, mem);
     let is_open = !tasks::is_render_blocked(interpreter, mem);
     if of.is_held != 0 && is_open {
         return ask(interpreter, mem);
@@ -528,6 +533,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
         }
         CROSSES => {
+            need!(frames::tells_sizes(s));
             // What the observers see is what the document is now.
             let document = window::document(s.interpreter, s.mem);
             let count = Changes::count(s.mem, document);

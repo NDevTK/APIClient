@@ -2,8 +2,9 @@
 
 use crate::images::{Asked, Files};
 use crate::records::Texts;
-use crate::visit::{Found, Told, did, done, filled};
+use crate::visit::{Found, Told, did, done, filled, posted};
 use apiclient_messages::visit::{Content, Input, Opens};
+use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
@@ -41,7 +42,7 @@ pub struct Document<'s> {
     /// The texts that its records name.
     pub texts: Texts,
     threw: Known,
-    /// So many bytes of the next `Content` came.
+    /// So many bytes of the next `Content` or `Posted` came: none of one stands between those of another.
     content: Vec<u8>,
     /// How many inputs it was given.
     pub inputs: u32,
@@ -247,6 +248,16 @@ impl<'s> Document<'s> {
             let bytes = std::mem::take(&mut self.content);
             let content = Content::of(&bytes).expect("the zone says what its page holds");
             self.does(at, filled(&content));
+        }
+    }
+
+    /// The next bytes of a message from a document of another renderer.
+    pub fn posted(&mut self, at: u32, bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let message = Posted::of(&bytes).expect("the zone says what it brings");
+            self.does(at, posted(message));
         }
     }
 

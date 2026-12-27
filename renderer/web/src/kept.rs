@@ -1,15 +1,21 @@
 //! HTML §2.7 Safe passing of structured data, for data that leaves the world: the state of a session history entry, which who shows
 //! the page keeps and gives to the document that the entry brings back. `write` lays a value that `clone` made out as a row of
-//! primitives, which are written as bytes, and `read` makes the value of such bytes.
+//! primitives and bytes, and `read` makes the value of what `bytes` wrote of that.
+//!
+//! Residual. Not covered: a CryptoKey, an ImageBitmap, a FileList, a module of WebAssembly and the `stack` of an error. The next diff builds:
+//! `Mark`s for them. Absence shows as: `history.state` that is null, and a `messageerror` for what the page posted.
 
-use crate::exception;
 use crate::platform;
+use crate::{blob, boxes, canvas, exception};
 use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::Home;
 use renderer_js::bigint::{self, BigInt};
+use renderer_js::builtins::buffer::buffer_of;
 use renderer_js::builtins::regexp::pattern_id;
+use renderer_js::bytes::{Bytes, ELEMENTS, Element, Window};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
-use renderer_js::machine::{A, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::pattern;
@@ -40,13 +46,26 @@ enum Mark {
     Date,
     /// The source and the flags.
     Pattern,
-    /// The place of its prototype in `ERRORS`, and its message or undefined.
+    /// The place of its prototype in `ERRORS`, and its message or undefined. Its cause follows, if it has one.
     Error,
     /// The name and the message of a DOMException.
     Exception,
+    /// The most bytes that it may have or undefined, and its bytes.
+    Buffer,
+    /// The kind of its elements, where it begins and its length or undefined. Its buffer follows.
+    Elements,
+    View,
+    /// Its type, its name or undefined, when it was changed and its bytes.
+    Blob,
+    /// Its width and its height. The array of its pixels follows.
+    Image,
+    /// The place of a MessagePort among those that the value takes along.
+    Port,
+    /// Something that is not covered: nothing is read of the whole.
+    Lacks,
 }
 
-const MARKS: [Mark; 11] = [
+const MARKS: [Mark; 18] = [
     Mark::Again,
     Mark::End,
     Mark::Plain,
@@ -58,12 +77,27 @@ const MARKS: [Mark; 11] = [
     Mark::Pattern,
     Mark::Error,
     Mark::Exception,
+    Mark::Buffer,
+    Mark::Elements,
+    Mark::View,
+    Mark::Blob,
+    Mark::Image,
+    Mark::Port,
+    Mark::Lacks,
 ];
 
 impl Mark {
     /// Whether other values follow until an end does.
     fn opens(self) -> bool {
-        matches!(self, Mark::Plain | Mark::Array | Mark::Map | Mark::Set)
+        matches!(
+            self,
+            Mark::Error | Mark::Plain | Mark::Array | Mark::Map | Mark::Set
+        ) || self.ends()
+    }
+
+    /// Whether the object is made once what follows is there.
+    fn ends(self) -> bool {
+        matches!(self, Mark::Elements | Mark::View | Mark::Image)
     }
 }
 
@@ -77,7 +111,7 @@ const ERRORS: [Intrinsic; 7] = [
     Intrinsic::UriErrorPrototype,
 ];
 
-/// Lays out the value in `A`, which `clone` made: a `Row`.
+/// Lays out the value in `A`, which `clone` made: a `Row`. `B`: a `Row` of the ports that go along, if any do.
 pub fn write(s: &mut Step<'_, '_>) -> Next {
     const OUT: usize = OWN;
     /// A `Map` of the objects that began to their numbers.
@@ -120,7 +154,7 @@ pub fn write(s: &mut Step<'_, '_>) -> Next {
             };
             open.set(s.mem, last + 2, Value::int(place as i32 + 1));
             let r = object.as_object().expect("what is open is an object");
-            if matches!(s.mem.get(r).class(), Class::Map | Class::Set) {
+            if !matches!(s.mem.get(r).class(), Class::Array | Class::Ordinary) {
                 begin(s, [OUT, SEEN, OPEN], item);
                 return Next::More;
             }
@@ -139,6 +173,12 @@ pub fn write(s: &mut Step<'_, '_>) -> Next {
             s.to(1)
         }
     }
+}
+
+/// What stands in the place of an open one's keys that has so much in it.
+fn held(s: &mut Step<'_, '_>, of: Option<Value>) -> Value {
+    let all = List::default().extend(s.mem, of);
+    Row::value(Row::of(s.mem, all))
 }
 
 fn mark(mem: &mut Mem, out: Ref<Row>, mark: Mark) {
@@ -211,7 +251,63 @@ fn begin(s: &mut Step<'_, '_>, [out, seen, open]: [usize; 3], v: Value) {
             parts.push(Value::int(ERRORS.iter().position(is).unwrap_or(0) as i32));
             let message = s.interpreter.own_name(s.mem, r, Name::MESSAGE);
             parts.push(message.map_or(Value::UNDEFINED, |message| message.value));
+            let cause = s.interpreter.own_name(s.mem, r, Name::CAUSE);
+            items = held(s, cause.map(|cause| cause.value));
             Mark::Error
+        }
+        Class::Buffer => {
+            let r = Bytes::at(s.mem, r);
+            let of = s.mem.get(r);
+            let most = of.is_resizable().then(|| Value::number(of.most().into()));
+            let bytes = Value::handle::<{ tag::STATE }, _>(r);
+            parts.extend([most.unwrap_or(Value::UNDEFINED), bytes]);
+            Mark::Buffer
+        }
+        class @ (Class::TypedArray | Class::DataView) => {
+            let window = Window::of(s.mem, r);
+            let [buffer, offset, length, element] = window.cells();
+            let length = window.length.map_or(Value::UNDEFINED, |_| length);
+            parts.extend([element, offset, length]);
+            items = held(s, Some(buffer));
+            match class {
+                Class::DataView => Mark::View,
+                _ => Mark::Elements,
+            }
+        }
+        Class::Platform if platform::implements(store, s.mem, r, Home::Blob) => {
+            let of = blob::of(store, s.mem, v).expect("it is one");
+            let of = s.mem.get(of);
+            let (bytes, kind, name) = (of.bytes, of.kind, of.name);
+            let name = if name == Value::HOLE {
+                Value::UNDEFINED
+            } else {
+                name
+            };
+            let modified = Value::number(of.modified);
+            let known = |v| example(s.mem, v).unwrap_or(Value::name(Name::EMPTY.0));
+            parts.extend([known(kind), known(name), modified, known(bytes)]);
+            Mark::Blob
+        }
+        Class::Platform if platform::is_made_as(s.mem, r, Home::ImageData) => {
+            parts.extend(canvas::image_sides(s.mem, r));
+            let data = canvas::data_of(s.mem, r);
+            items = held(s, Some(Value::object(data)));
+            Mark::Image
+        }
+        Class::Platform if platform::is_made_as(s.mem, r, Home::MessagePort) => {
+            let row = s.at(B).as_handle::<{ tag::STATE }, Row>();
+            let ports = row.map(|row| s.mem.get(row).cells).unwrap_or_default();
+            let place = ports.iter(s.mem).position(|port| port == v);
+            let place = place.expect("a value with a port that does not go along is no copy");
+            parts.push(Value::int(place as i32));
+            Mark::Port
+        }
+        Class::Platform if !platform::is_made_as(s.mem, r, Home::DOMException) => {
+            boxes::missed(
+                s.interpreter,
+                "a value of the web that is kept or posted as bytes",
+            );
+            Mark::Lacks
         }
         Class::Platform => {
             // Its name and its message.
@@ -245,6 +341,10 @@ mod byte {
     pub const TEXT: u8 = 6;
     /// The same of a BigInt's digits.
     pub const BIG: u8 = 7;
+    /// The count of the units in 4 bytes, and each in one.
+    pub const LATIN1: u8 = 8;
+    /// The count in 4 bytes, and the bytes of a buffer.
+    pub const BYTES: u8 = 9;
 }
 
 fn big_of(v: Value) -> Option<Ref<BigInt>> {
@@ -254,9 +354,12 @@ fn big_of(v: Value) -> Option<Ref<BigInt>> {
 /// The bytes of a row that `write` laid out.
 pub fn bytes(interpreter: &Interpreter<'_>, mem: &Mem, row: Ref<Row>) -> Vec<u8> {
     let mut out = Vec::new();
-    let put = |out: &mut Vec<u8>, kind, units: &[u16]| {
+    let begin = |out: &mut Vec<u8>, kind, count: usize| {
         out.push(kind);
-        out.extend((units.len() as u32).to_le_bytes());
+        out.extend((count as u32).to_le_bytes());
+    };
+    let put = |out: &mut Vec<u8>, kind, units: &[u16]| {
+        begin(out, kind, units.len());
         out.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
     };
     let cells = mem.get(row).cells;
@@ -269,6 +372,12 @@ pub fn bytes(interpreter: &Interpreter<'_>, mem: &Mem, row: Ref<Row>) -> Vec<u8>
             Value::NULL => out.push(byte::NULL),
             Value::FALSE => out.push(byte::FALSE),
             Value::TRUE => out.push(byte::TRUE),
+            v if v.tag() == tag::STATE => {
+                let r: Ref<Bytes> = v.as_handle::<{ tag::STATE }, _>().expect("just asked");
+                let row = Bytes::row(mem, r, 0, mem.get(r).length());
+                begin(&mut out, byte::BYTES, row.len());
+                out.extend(row);
+            }
             v => match (v.as_number(), big_of(v)) {
                 (Some(number), _) => {
                     out.push(byte::NUMBER);
@@ -278,11 +387,15 @@ pub fn bytes(interpreter: &Interpreter<'_>, mem: &Mem, row: Ref<Row>) -> Vec<u8>
                     let digits: Vec<u16> = bigint::text(mem, big, 16).encode_utf16().collect();
                     put(&mut out, byte::BIG, &digits);
                 }
-                _ => put(
-                    &mut out,
-                    byte::TEXT,
-                    &text::units(interpreter.store, mem, v),
-                ),
+                _ => {
+                    let units = text::units(interpreter.store, mem, v);
+                    if units.iter().any(|unit| *unit > 0xff) {
+                        put(&mut out, byte::TEXT, &units);
+                        continue;
+                    }
+                    begin(&mut out, byte::LATIN1, units.len());
+                    out.extend(units.iter().map(|unit| *unit as u8));
+                }
             },
         }
     }
@@ -295,7 +408,14 @@ struct Read<'a> {
     bytes: &'a [u8],
 }
 
-impl Read<'_> {
+impl<'a> Read<'a> {
+    fn row(&mut self) -> Option<&'a [u8]> {
+        let count = u32::from_le_bytes(self.take()?) as usize;
+        let (row, rest) = self.bytes.split_at_checked(count)?;
+        self.bytes = rest;
+        Some(row)
+    }
+
     fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
         let (first, rest) = self.bytes.split_first_chunk::<N>()?;
         self.bytes = rest;
@@ -319,6 +439,10 @@ impl Read<'_> {
             byte::TRUE => Value::TRUE,
             byte::NUMBER => Value::number(f64::from_le_bytes(self.take()?)),
             byte::TEXT => text::of_units(mem, &self.units()?),
+            byte::LATIN1 => {
+                let units = self.row()?.iter().map(|unit| u16::from(*unit));
+                text::of_units(mem, &Vec::from_iter(units))
+            }
             byte::BIG => {
                 let digits = String::from_utf16(&self.units()?).ok()?;
                 let (sign, digits) = match digits.strip_prefix('-') {
@@ -350,14 +474,28 @@ impl Read<'_> {
 
 /// An object whose content is read.
 struct Open {
-    r: Ref<Object>,
+    /// None yet of a kind that `ends`.
+    r: Option<Ref<Object>>,
     kind: Mark,
-    /// The key whose value comes next.
+    /// Which it is of all, and the parts of one that is made at its end.
+    number: usize,
+    parts: Vec<Value>,
+    /// The key whose value comes next, or of a kind that `ends` what is in it.
     key: Option<Value>,
 }
 
 /// The value that `bytes` wrote, in the interpreter's realm, or none for bytes that say none.
 pub fn read(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> Option<Value> {
+    read_with(interpreter, mem, given, &[])
+}
+
+/// The same of a value that came with these ports.
+pub fn read_with(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    given: &[u8],
+    ports: &[Value],
+) -> Option<Value> {
     let mut from = Read { bytes: given };
     let mut all: Vec<Value> = Vec::new();
     let mut open: Vec<Open> = Vec::new();
@@ -372,11 +510,44 @@ pub fn read(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> O
                     *all.get(usize::try_from(number).ok()?)?
                 }
                 Mark::End => {
-                    let last = open.pop().filter(|last| last.key.is_none())?;
+                    let last = open.pop()?;
+                    let r = match (last.r, last.key) {
+                        (Some(r), None) => r,
+                        (None, Some(held)) => {
+                            let r = ended(interpreter, mem, (last.kind, &last.parts), held)?;
+                            let v = Value::object(r);
+                            all[last.number] = v;
+                            if let Some(around) = open.last_mut() {
+                                put(interpreter, mem, around, v)?;
+                            }
+                            r
+                        }
+                        _ => return None,
+                    };
                     match open.is_empty() {
-                        true => return Some(Value::object(last.r)),
+                        true => return Some(Value::object(r)),
                         false => continue,
                     }
+                }
+                Mark::Port => {
+                    let place = from.value(mem)?.as_int()?;
+                    let port = *ports.get(usize::try_from(place).ok()?)?;
+                    all.push(port);
+                    port
+                }
+                kind if kind.ends() => {
+                    let count = if kind == Mark::Image { 2 } else { 3 };
+                    let parts: Option<_> = (0..count).map(|_| from.value(mem)).collect();
+                    let number = all.len();
+                    all.push(Value::HOLE);
+                    open.push(Open {
+                        r: None,
+                        kind,
+                        number,
+                        parts: parts?,
+                        key: None,
+                    });
+                    continue;
                 }
                 _ => {
                     let new = begun(interpreter, mem, &mut from, kind)?;
@@ -385,12 +556,21 @@ pub fn read(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> O
                     v
                 }
             };
+            // One that is not whole is in nothing yet.
+            if v == Value::HOLE {
+                return None;
+            }
             if let Some(last) = open.last_mut() {
                 put(interpreter, mem, last, v)?;
             }
             if kind.opens() {
-                let r = v.as_object().expect("it was just made");
-                open.push(Open { r, kind, key: None });
+                open.push(Open {
+                    r: v.as_object(),
+                    kind,
+                    number: all.len() - 1,
+                    parts: Vec::new(),
+                    key: None,
+                });
             }
         } else if let Some(last) = open.last_mut() {
             put(interpreter, mem, last, v)?;
@@ -403,7 +583,15 @@ pub fn read(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> O
 
 /// Puts the next value into an object that is read.
 fn put(interpreter: &mut Interpreter<'_>, mem: &mut Mem, into: &mut Open, v: Value) -> Option<()> {
-    let (r, store) = (into.r, interpreter.store);
+    let Some(r) = into.r else {
+        // One thing is in it.
+        return into.key.replace(v).is_none().then_some(());
+    };
+    let store = interpreter.store;
+    if into.kind == Mark::Error {
+        interpreter.define_own(mem, r, Key::Name(Name::CAUSE), v, HIDDEN);
+        return Some(());
+    }
     if into.kind != Mark::Set && into.key.is_none() {
         into.key = Some(v);
         return Some(());
@@ -478,8 +666,100 @@ fn begun(
             let texts = [name, message].map(|name| store.text(name).to_string());
             return Some(exception::object(interpreter, mem, &texts[0], &texts[1]));
         }
-        Mark::Again | Mark::End => return None,
+        Mark::Buffer => {
+            let most = match from.value(mem)? {
+                Value::UNDEFINED => None,
+                most => Some(whole(most)?),
+            };
+            let row = from.take::<1>().filter(|[kind]| *kind == byte::BYTES);
+            let row = row.and_then(|_| from.row())?;
+            let length = u32::try_from(row.len()).ok()?;
+            if most.is_some_and(|most| most < length) {
+                return None;
+            }
+            let bytes = Bytes::of(mem, length, most);
+            Bytes::set_row(mem, bytes, 0, row);
+            let above = interpreter.intrinsic(mem, Intrinsic::BufferPrototype);
+            return Some(interpreter.buffer_under(mem, bytes, above));
+        }
+        Mark::Blob => {
+            let mut next = || from.value(mem);
+            let [kind, name, modified, bytes] = [next()?, next()?, next()?, next()?];
+            let name = if name == Value::UNDEFINED {
+                Value::HOLE
+            } else {
+                name
+            };
+            let is_name = name == Value::HOLE || text::is_text(name);
+            let units = |v| text::units(store, mem, v);
+            let is_one = is_name && text::is_text(kind) && text::is_text(bytes);
+            if !is_one || units(bytes).iter().any(|unit| *unit > 0xff) {
+                return None;
+            }
+            let modified = modified.as_number()?;
+            return Some(blob::make(interpreter, mem, [bytes, kind, name], modified));
+        }
+        Mark::Again
+        | Mark::End
+        | Mark::Elements
+        | Mark::View
+        | Mark::Image
+        | Mark::Port
+        | Mark::Lacks => return None,
     };
     let above = interpreter.intrinsic(mem, above);
     Some(interpreter.object_of(mem, class, above, own.as_slice()))
+}
+
+fn whole(v: Value) -> Option<u32> {
+    let number = v.as_number()?;
+    Some(number as u32).filter(|whole| f64::from(*whole) == number)
+}
+
+/// The object that has `held` in it, by its parts.
+fn ended(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (kind, parts): (Mark, &[Value]),
+    held: Value,
+) -> Option<Ref<Object>> {
+    let held = held.as_object()?;
+    if kind == Mark::Image {
+        let is_array = mem.get(held).is(Class::TypedArray);
+        let window = is_array.then(|| Window::of(mem, held))?;
+        let sides = [whole(parts[0])?, whole(parts[1])?];
+        let size = u64::from(sides[0]) * u64::from(sides[1]) * 4;
+        let is_one = window.element == Element::Uint8Clamped;
+        let is_whole = window.now(mem).map(u64::from) == Some(size) && size > 0;
+        return (is_one && is_whole)
+            .then(|| canvas::image_data(interpreter, mem, sides, Value::object(held)));
+    }
+    let element = *ELEMENTS.get(whole(parts[0])? as usize)?;
+    let offset = whole(parts[1])?;
+    let length = match parts[2] {
+        Value::UNDEFINED => None,
+        length => Some(whole(length)?),
+    };
+    let room =
+        buffer_of(mem, Value::object(held)).map(|_| mem.get(Bytes::at(mem, held)).length())?;
+    let size = u64::from(if kind == Mark::View {
+        1
+    } else {
+        element.size()
+    });
+    let end = u64::from(offset) + u64::from(length.unwrap_or(0)) * size;
+    if end > room.into() || u64::from(offset) % size != 0 {
+        return None;
+    }
+    let window = Window {
+        buffer: held,
+        offset,
+        length,
+        element,
+    };
+    if kind == Mark::Elements {
+        return Some(interpreter.typed_array(mem, window));
+    }
+    let above = interpreter.intrinsic(mem, Intrinsic::DataViewPrototype);
+    Some(interpreter.object_of(mem, Class::DataView, above, &window.cells()))
 }

@@ -479,7 +479,7 @@ impl Run {
     /// The window without its scroll bars.
     pub fn room(&self) -> Point {
         let bars = self.bars();
-        [0, 1].map(|axis: usize| self.window.size[axis] - bars[axis])
+        [0, 1].map(|axis: usize| (self.window.size[axis] - bars[axis]).max(LayoutUnit::ZERO))
     }
 
     /// The same with its place in the window.
