@@ -81,6 +81,8 @@ pub mod flag {
     pub const GIVES: u16 = 1 << 11;
     /// Of a select: its picker is open.
     pub const OPEN: u16 = 1 << 12;
+    /// Of a field: its `selectionchange` waits.
+    pub const TELLS: u16 = 1 << 13;
 }
 
 impl Control {

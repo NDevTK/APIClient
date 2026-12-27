@@ -6,6 +6,7 @@
 
 pub mod drawing;
 pub mod picture;
+mod selected;
 pub mod source;
 mod workers;
 
