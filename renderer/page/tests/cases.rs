@@ -634,6 +634,16 @@ fn the_frames_of_a_frameset_load_as_in_chrome() {
 }
 
 #[test]
+fn web_audio_has_and_refuses_what_it_does_in_chrome() {
+    check("sounds");
+}
+
+#[test]
+fn an_audio_graph_renders_what_it_does_in_chrome() {
+    check("audio");
+}
+
+#[test]
 fn dialogs_open_and_close_as_in_chrome() {
     check("dialogs");
 }
@@ -823,6 +833,11 @@ fn the_history_of_a_document_is_that_of_chrome() {
 #[test]
 fn observers_hear_scripts_and_the_parser_as_in_chrome() {
     check("observe");
+}
+
+#[test]
+fn a_noscript_has_no_box_where_scripts_run() {
+    check("noscript");
 }
 
 #[test]

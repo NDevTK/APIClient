@@ -861,7 +861,11 @@ pub fn arguments(s: &mut Step<'_, '_>) -> Next {
     let all: Vec<Value> = (0..given.len())
         .filter_map(|i| given.get(s.mem, i))
         .collect();
-    let takes = member::takes(s.interpreter, s.mem, number, &all);
+    let Some(takes) = member::takes(s.interpreter, s.mem, number, &all) else {
+        let context = member::context(number, 0);
+        let why = web(s.interpreter.store).refusal(context, member::UNRESOLVED);
+        return s.type_error(&why);
+    };
     let Some((to, how)) = member::taken(takes, at, given.len()) else {
         let all = s.mem.get(out).cells;
         let all: Vec<Value> = (0..at).filter_map(|i| all.get(s.mem, i)).collect();

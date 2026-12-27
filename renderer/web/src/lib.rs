@@ -7,6 +7,7 @@ pub mod address;
 pub mod ambient;
 pub mod animation;
 pub mod attr;
+pub mod audio;
 pub mod base64;
 pub mod blob;
 pub mod body;
@@ -149,6 +150,10 @@ use renderer_idl::Home;
 pub const KINDS: &[Kind] = &[
     Kind::of::<collection::Collection>(),
     Kind::of::<window::Window>(),
+    Kind::of::<audio::Context>(),
+    Kind::of::<audio::Unit>(),
+    Kind::of::<audio::Dial>(),
+    Kind::of::<audio::Sound>(),
     Kind::of::<window::Site>(),
     Kind::of::<frames::Frame>(),
     Kind::of::<window::Extent>(),
@@ -224,6 +229,34 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortSignal, &[abort::SIGNAL]),
         (Home::AbstractRange, &[range::ABSTRACT]),
     (Home::Attr, &[attr::ATTR]),
+    (Home::AnalyserNode, &[audio::node::ANALYSER]),
+    (Home::AudioBuffer, &[audio::buffer::BUFFER]),
+    (Home::AudioBufferSourceNode, &[audio::node::PLAYER]),
+    (Home::AudioContext, &[audio::context::CONTEXT]),
+    (Home::AudioDestinationNode, &[audio::node::DESTINATION]),
+    (Home::AudioListener, &[audio::node::LISTENER]),
+    (Home::AudioNode, &[audio::node::NODE]),
+    (Home::AudioParam, &[audio::param::PARAM]),
+    (Home::AudioScheduledSourceNode, &[audio::node::SOURCE]),
+    (Home::BaseAudioContext, &[audio::context::BASE, audio::node::FACTORIES]),
+    (Home::BiquadFilterNode, &[audio::node::BIQUAD]),
+    (Home::ChannelMergerNode, &[audio::node::MERGER]),
+    (Home::ChannelSplitterNode, &[audio::node::SPLITTER]),
+    (Home::ConstantSourceNode, &[audio::node::CONSTANT]),
+    (Home::ConvolverNode, &[audio::node::CONVOLVER]),
+    (Home::DelayNode, &[audio::node::DELAY]),
+    (Home::DynamicsCompressorNode, &[audio::node::COMPRESSOR]),
+    (Home::GainNode, &[audio::node::GAIN]),
+    (Home::IIRFilterNode, &[audio::node::IIR]),
+    (Home::OfflineAudioContext, &[audio::context::OFFLINE]),
+    (Home::OscillatorNode, &[audio::node::OSCILLATOR]),
+    (Home::PannerNode, &[audio::node::PANNER]),
+    (Home::PeriodicWave, &[audio::context::WAVE]),
+    (Home::ScriptProcessorNode, &[audio::node::SCRIPT]),
+    (Home::StereoPannerNode, &[audio::node::STEREO]),
+    (Home::WaveShaperNode, &[audio::node::SHAPER]),
+    (Home::AudioProcessingEvent, &[event::NEW_ONE]),
+    (Home::OfflineAudioCompletionEvent, &[event::NEW_ONE]),
         (Home::BarProp, &[browser::BAR]),
     (Home::BatteryManager, &[browser::BATTERY]),
     (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
