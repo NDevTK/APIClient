@@ -468,8 +468,7 @@ impl<'s> Explorer<'s> {
         let mut world = World::new(&heap);
         let empty = world.fork();
         pages.open(&mut world, visit);
-        let markup = Value::name(store.name(markup).0);
-        pages.feed(&mut world, markup);
+        pages.feed_visit(&mut world, visit, markup);
         let kept = world.fork();
         let root = world.switch(empty);
         let address = visit.sources.iter().find(|of| of.0 == "location.href");

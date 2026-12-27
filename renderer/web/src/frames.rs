@@ -251,6 +251,17 @@ fn within<R>(
     result
 }
 
+/// Runs this in the realm of the document that the frame shows.
+pub fn inside<R>(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    frame: Ref<Frame>,
+    run: impl FnOnce(&mut Interpreter<'_>, &mut Mem) -> R,
+) -> R {
+    let realm = mem.get(frame).realm.some().unwrap_or(interpreter.realm);
+    within(interpreter, mem, realm, run)
+}
+
 /// Runs this in the realm of the window that shows the document, or in the one that runs where none does.
 pub fn within_that_of<R>(
     interpreter: &mut Interpreter<'_>,
@@ -655,8 +666,8 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     if address != Value::HOLE {
         if s.stage() < 2 {
             comes_in(s.interpreter, s.mem, frame, address);
-            let is_markups = text::has_parts(s.interpreter.store, s.mem, text);
-            if !is_markups || address != about_srcdoc(s.interpreter) {
+            let is_srcdoc = address == about_srcdoc(s.interpreter);
+            if !is_srcdoc || !text::has_parts(s.interpreter.store, s.mem, text) {
                 loading::feed(s.interpreter, s.mem, frame, text);
                 return Next::Return(Value::UNDEFINED);
             }
@@ -853,6 +864,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
         .iter()
         .any(|of| kind.starts_with(of));
     let (kind, text) = match Comes::of(&kind) {
+        Some(Comes::Picture) => (&kind[..], answer),
         Some(_) => (&kind[..], body::whole_text(store, mem, reply)),
         None if is_media || kind == "application/pdf" => {
             (loading::HTML, Value::name(Name::EMPTY.0))

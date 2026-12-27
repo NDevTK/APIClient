@@ -127,6 +127,7 @@ impl Vectors {
                             begins_below: false,
                             is_light: false,
                             filters: None,
+                            backdrop: None,
                             mode: item.mode,
                             clip: item.clip,
                         });

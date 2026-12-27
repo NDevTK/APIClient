@@ -648,7 +648,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let sound = old
         .as_ref()
         .filter(|old| old.sizes == sizes && !old.boxes.took_examples());
-    let told = sound.and_then(|old| Changes::told(mem, document, old.seen));
+    let told = sound.map(|old| Changes::told(mem, document, old.seen));
     // Those of which nothing but their own style changed, apart.
     let (mut changed, mut restyled) = (None, Vec::new());
     if let Some(told) = told {

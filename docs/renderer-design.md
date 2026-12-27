@@ -56,9 +56,10 @@ the DOM's crate declares a word. Attributes are one record of names and values. 
 it is one only if it is at least a quarter of it, so a node keeps no more than four times its own length alive. An element, a text
 or a value made of an unknown says which of its units made it.
 
-Each document remembers which nodes changed last, about thirty, and the number of the last change, in one block. What is derived
-from the tree remembers the number it was derived at, and one that fell behind the row takes the whole document as changed. So the
-first change behind a fork costs a world one block more, however deep the node lies.
+Each document remembers the last change of each node that changed, by its number, in a log that grows with how many nodes changed and
+does not keep them. What is derived from the tree remembers the number it was derived at and asks for those behind it. So the
+first change behind a fork costs a world two blocks more, however deep the node lies, and a change of any size leaves what it does
+not reach to be shared.
 
 A handle means nothing outside its world and its build. The panel, the messages (section 12) and any memo key on the world and the handle; a
 journal entry, a recipe and a finding name things as `docs/spec/time-travel-resume.md` says, never by handle.
@@ -240,8 +241,8 @@ side makes room for; a download is a request whose answer the zone keeps for the
   `Changed`.
 - **The renderer rasters.** A thread reads a finished display list and draws it into tiles of shared memory. `Drawn` names the tiles, by
   layers: what goes by as the page is scrolled and what stands still in the window, from below. With one for each scroll area come its
-  transform, clip and opacity. The host composes them and nothing
-  more, so no list crosses the edge, and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
+  transform, clip and opacity. The host composes them, with
+  a filter of what is below a layer where the frame names one (filter-effects-2 §2.1) and within a limit that it counts itself, and nothing more, so no list crosses the edge, and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
   drawing uses too. Were a graphics processor to raster, this is decided again.
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on

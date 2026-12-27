@@ -577,13 +577,14 @@ pub enum Comes {
     Text,
     /// A text that Chrome 159 has another tree for.
     Json,
+    Picture,
 }
 
 impl Comes {
     /// That of a type's essence.
     ///
-    /// Residual. Not covered: a picture, a sound and a film, for which none is said. The next diff builds: the documents of §7.5.6 for
-    /// them. Absence shows as "A document of the type image/png is not shown yet." in the window.
+    /// Residual. Not covered: a sound and a film, for which none is said. The next diff builds: the documents of §7.5.6 for them. Absence
+    /// shows as "A document of the type video/mp4 is not shown yet." in the window.
     ///
     /// None for one that is saved, or shown by a plug-in: as Chrome 159 has it, another `+xml` than those of
     /// XHTML and SVG, and `text/csv`, are such.
@@ -598,6 +599,7 @@ impl Comes {
             _ if json => Comes::Json,
             "text/csv" => return None,
             _ if essence.starts_with("text/") || javascript_essence(essence) => Comes::Text,
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp" => Comes::Picture,
             _ => return None,
         })
     }

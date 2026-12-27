@@ -5,6 +5,7 @@
 //! shown, or shown by a plug-in. The next diffs build: the two views in a shadow tree of the browser's, and downloads. Absence shows as:
 //! the bare texts of a sitemap one behind the other.
 
+use crate::picture_document;
 use crate::platform;
 use crate::scan;
 use crate::window;
@@ -70,9 +71,16 @@ pub fn begin(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>
     (of.parser, of.xml) = (html, xml);
 }
 
-/// That parser gets the whole text of its document.
-pub fn feed(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, given: Value) {
+/// That parser gets the whole text of its document, or what the browser writes for a picture, of which the reply is given that brought it.
+pub fn feed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, given: Value) {
     let store = interpreter.store;
+    if comes(interpreter, mem, frame) == Comes::Picture {
+        let markup = frames::inside(interpreter, mem, frame, |interpreter, mem| {
+            picture_document::begins(interpreter, mem, given)
+        });
+        let markup = text::of_str(mem, &markup);
+        return Reads::of(mem, frame).takes(mem, markup);
+    }
     // Half of a pair is no character of the bytes that a document comes in.
     let whole = text::whole(store, mem, given);
     let sent = Text::from(&whole.to_string()[..]);
@@ -81,10 +89,9 @@ pub fn feed(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, giv
         Comes::Html | Comes::Xml if sent == whole => given,
         Comes::Html | Comes::Xml => Value::name(store.intern(sent).0),
         Comes::Text | Comes::Json => text::of_str(mem, &around(comes, &sent.to_string())),
+        Comes::Picture => unreachable!("it has no text"),
     };
-    let reads = Reads::of(mem, frame);
-    reads.feed(mem, given);
-    reads.close(mem);
+    Reads::of(mem, frame).takes(mem, given);
 }
 
 /// §7.5.4 Loading text documents, its "start tag" of a pre element, and what Chrome 159 has around
@@ -148,6 +155,12 @@ impl Reads {
             Reads::Html(parser) => Some(parser),
             _ => None,
         }
+    }
+
+    /// Has the whole of its input.
+    fn takes(self, mem: &mut Mem, text: Value) {
+        self.feed(mem, text);
+        self.close(mem);
     }
 
     pub fn feed(self, mem: &mut Mem, text: Value) {

@@ -14,6 +14,7 @@ use renderer_solver::{
 /// What the page finds, with what of it the solver borrows.
 pub struct Found<'a> {
     of: &'a Opens,
+    file: &'a [u8],
     sources: [(&'static str, &'a str); 3],
     cookies: Vec<&'a str>,
     local: Vec<(&'a str, &'a str)>,
@@ -23,10 +24,12 @@ pub struct Found<'a> {
 }
 
 impl<'a> Found<'a> {
-    pub fn new(of: &'a Opens) -> Found<'a> {
+    /// `file`: the bytes of a document that is a picture, or nothing.
+    pub fn new(of: &'a Opens, file: &'a [u8]) -> Found<'a> {
         let items = |items: &'a [Item]| items.iter().map(|of| (&of.key[..], &of.value[..]));
         Found {
             of,
+            file,
             // By their names in the renderer (renderer/page/src/source.rs).
             sources: [
                 ("location.href", &of.address),
@@ -52,6 +55,7 @@ impl<'a> Found<'a> {
         Visit {
             sources: &self.sources,
             kind: &self.of.kind,
+            file: self.file,
             cookies: &self.cookies,
             local: &self.local,
             session: &self.session,
