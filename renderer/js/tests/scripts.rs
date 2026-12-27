@@ -136,6 +136,48 @@ fn codes_have_the_names_that_chrome_gives_them() {
 
 /// As `a_locale_says_what_chrome_says_of_it`.
 #[test]
+fn an_array_is_opened_and_closed_as_in_chrome() {
+    let expected: Vec<&str> = include_str!("texts/queues.txt").lines().collect();
+    check(include_str!("texts/queues.js"), &expected);
+}
+
+/// What a script takes of a path's work.
+fn work_of(source: &str) -> u64 {
+    let store = Store::new();
+    let (mut world, _) = begin(&store, source);
+    let mut interpreter = Interpreter::new(&store);
+    let mut charged = 0;
+    loop {
+        let mut work = Work::new(1 << 16);
+        let path = world.anchor();
+        let rest = interpreter.run(&mut world.mem, &mut world.stack, path, &mut work);
+        charged += work.charged();
+        match rest {
+            Rest::Quantum => {}
+            Rest::Full => world.collect(),
+            Rest::Missing(code) => renderer_js::make(&store, code, 1 << 20).expect("built"),
+            Rest::Done(_) => return charged,
+            rest => panic!("{rest:?}"),
+        }
+    }
+}
+
+/// A queue is emptied in as much work for each element however many it has.
+#[test]
+fn taking_the_first_element_costs_the_same_of_any_array() {
+    for take in ["q.shift()", "q.splice(0, 1)"] {
+        let of = |count: u32| {
+            work_of(&format!(
+                "var q = Array.from({{ length: {count} }}, (_, i) => i); while (q.length) {take};"
+            ))
+        };
+        let (few, many) = (of(4_000), of(8_000));
+        assert!(many < few * 21 / 10, "{take}: {few} and {many}");
+    }
+}
+
+/// As `a_locale_says_what_chrome_says_of_it`.
+#[test]
 fn a_text_is_segmented_as_in_chrome() {
     let expected: Vec<&str> = include_str!("texts/segmenter.txt").lines().collect();
     check(include_str!("texts/segmenter.js"), &expected);
