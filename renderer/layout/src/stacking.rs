@@ -6,6 +6,13 @@ use renderer_css::grammar::Grammar;
 use renderer_css::style::{Computed, Style};
 use renderer_css::value::Item;
 
+/// The numbers of what is asked of a style: see `Facts`.
+pub mod fact {
+    pub const PLAIN: u32 = 0;
+    pub const DECORATED: u32 = 1;
+    pub const RINGED: u32 = 2;
+}
+
 /// CSS 2 §9.9.1 `z-index`: none for `auto`.
 fn level(style: &Style) -> Option<i32> {
     let (number, _) = style.named("z-index").number()?;
@@ -111,9 +118,11 @@ fn is_contained(style: &Style) -> bool {
 
 /// CSS 2 §9.9.1 Specifying the stack level: the level of the stacking context that a box makes, or none where it makes none.
 pub fn stacks(store: &Store, style: &Style, is_positioned: bool, is_fixed: bool) -> Option<i32> {
-    let is_plain = PLAIN.iter().all(|(name, none)| is(style.named(name), none))
-        && !is_contained(style)
-        && !will_stack(store, style);
+    let is_plain = style.facts.ask(fact::PLAIN, || {
+        PLAIN.iter().all(|(name, none)| is(style.named(name), none))
+            && !is_contained(style)
+            && !will_stack(store, style)
+    });
     let level = level(style).filter(|_| is_positioned);
     let stacks = !is_plain || is_fixed || opacity(style) < 1.0 || level.is_some();
     stacks.then_some(level.unwrap_or(0))
@@ -131,5 +140,6 @@ pub fn is_visible(style: &Style) -> bool {
 
 /// Whether the box has a decoration of its own for the texts in it.
 pub fn is_decorated(style: &Style) -> bool {
-    !is(style.named("text-decoration-line"), "none")
+    let is_so = || !is(style.named("text-decoration-line"), "none");
+    style.facts.ask(fact::DECORATED, is_so)
 }
