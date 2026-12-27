@@ -1033,7 +1033,7 @@ impl Drawing {
         self.put_with(place, shape, Paint::Color(color));
     }
 
-    fn put_with(&mut self, (space, clip): In, shape: Shape, paint: Paint) {
+    pub(crate) fn put_with(&mut self, (space, clip): In, shape: Shape, paint: Paint) {
         let item = Has::Item(self.painted.list.items.len());
         let around = self.drawn(space.group);
         if let Some(group) = around {

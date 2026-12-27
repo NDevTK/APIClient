@@ -4,6 +4,7 @@
 use crate::filter;
 use crate::paint::{Drawing, Page, pixels};
 use crate::shadow;
+use raster::list::{Paint, Shape};
 use raster::path::Rect;
 use renderer_css::style::Style;
 use renderer_layout::order::{Found, Unit};
@@ -25,6 +26,9 @@ impl Drawing {
             group,
             area: None,
         });
+        // It may show something where the box shows nothing.
+        let (nothing, nowhere) = (Paint::Color([0; 4]), Shape::Rect(Rect::default()));
+        self.put_with((unit.space, unit.clip), nowhere, nothing);
     }
 
     /// A box, or a part of one that lines have, was met. What a box between cuts does not count.

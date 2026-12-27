@@ -430,8 +430,9 @@ impl<L: Deref<Target = List>> Picture<L> {
     /// Whether any of these items may show in the area.
     pub fn is_near(&self, items: Range<usize>, area: Area) -> bool {
         let is_in = |at: usize| {
-            let area = || self.needed(self.list.items[at].group, area);
-            self.bounds[at].is_none_or(|bounds| is_near(bounds, area()))
+            let group = self.list.items[at].group;
+            let is_near = |bounds| is_near(bounds, self.needed(group, area));
+            self.bounds[at].is_none_or(is_near) || self.fills(group, area)
         };
         items.into_iter().any(is_in)
     }
