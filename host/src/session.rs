@@ -470,6 +470,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            apart: document.is_apart,
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
             ..Opens::at(&document.record.url)?
@@ -702,10 +703,10 @@ impl Session {
         for said in heard.said {
             self.keep(document.clone(), said);
         }
-        if let Some(slices) = heard.done {
+        if let Some(units) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                json_object!("url": &document.url, "slices": slices)
+                json_object!("url": &document.url, "units": units)
             );
         }
     }

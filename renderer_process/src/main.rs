@@ -259,6 +259,7 @@ fn run(
                         at,
                         inputs: of.inputs,
                         memory: renderer_solver::taken() as u64,
+                        done: of.done,
                     });
                 }
             }

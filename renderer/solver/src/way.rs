@@ -3,6 +3,7 @@
 use crate::act::Act;
 use crate::fact::{Fact, Held, Learned, Step, Wanted};
 use crate::network::Requests;
+use crate::plan::Asked;
 use crate::sources::{Read, Source, Sources};
 use crate::step;
 use crate::table::Table;
@@ -107,8 +108,13 @@ impl Way {
                 (wanted.given, wanted.number) = (given, Some(self.questions));
                 wanted.all.iter().for_each(|held| way.know(held));
                 for source in wanted.held.sources() {
-                    way.sources
-                        .learn(source, |of| (of.facts.clone(), wanted.digest(of.asked)));
+                    if let Some(of) = way.sources.get(source) {
+                        let digest = wanted.digest(of.digest);
+                        way.sources.learn(Source {
+                            digest,
+                            ..of.clone()
+                        });
+                    }
                 }
                 way.values = self.values.with(Rc::new(wanted));
             }
@@ -132,8 +138,15 @@ impl Way {
             if fact.sources().take(at).any(|before| before == source) {
                 continue;
             }
-            let learned = |of: &Source| (of.facts.with(fact.clone()), fact.digest(of.asked));
-            self.sources.learn(source, learned);
+            if let Some(of) = self.sources.get(source) {
+                let learned = Source {
+                    facts: of.facts.with(fact.clone()),
+                    asked: of.asked.with(&fact, source, &self.sources),
+                    digest: fact.digest(of.digest),
+                    ..of.clone()
+                };
+                self.sources.learn(learned);
+            }
         }
     }
 
@@ -161,7 +174,8 @@ impl Way {
             visit: text,
             class,
             facts: Trail::default(),
-            asked: 0,
+            asked: Asked::default(),
+            digest: 0,
             read,
             within: Some(held.clone()),
         });

@@ -328,6 +328,10 @@ fn other_name(store: &Store, mem: &mut Mem, place: Ref<Spot>, keys: &[Value]) ->
 
 /// The value of a JSON text of which the path was given that it is one, where the text at hand is none.
 pub fn root(mem: &mut Mem, text: Value) -> Value {
+    debug_assert!(
+        unknown::example(mem, text).is_some_and(text::is_text),
+        "a text has units at hand, be it none"
+    );
     let whole = Spot::whole(mem, text);
     held(mem, whole, Value::HOLE)
 }

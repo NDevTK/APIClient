@@ -1,5 +1,5 @@
 // The host over the pages of rows.json: each page is opened as a person opens it, without an attack, and what the solver then says it
-// proved is compared with the rows of the page that take one step. Every finding has to be a row's, and a row that is no finding
+// proved is compared with the rows of the page that take no other page. Every finding has to be a row's, and a row that is no finding
 // must not be one. With `--chrome`, each attack that was found is opened in real Chrome, where its alert has to show.
 //
 //   node testing/findings/host.mjs --host <apiclient-host> [--chrome <binary>]
@@ -15,24 +15,27 @@ import { solverResult } from '../solver_result.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = hostArguments('findings/host.mjs', ['host'], ' [--chrome <binary>]');
+const stated = JSON.parse(readFileSync(join(here, 'rows.json'), 'utf8')), rows = stated.rows;
 const server = createServer((q, r) => {
+  const path = new URL(q.url, 'http://x').pathname;
   let body = null;
-  try { body = readFileSync(join(here, 'pages', new URL(q.url, 'http://x').pathname)); } catch { /* no page of that name */ }
-  r.writeHead(body ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  try { body = readFileSync(join(here, 'pages', path)); } catch { /* no page of that name */ }
+  r.writeHead(body ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...stated.headers[path.slice(1)] });
   r.end(body ?? '');
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
 // A row's page as the person opens it: with a query and a fragment that attack nothing, or the row's own query.
-const rows = JSON.parse(readFileSync(join(here, 'rows.json'), 'utf8')).rows;
 const visits = new Map();
 for (const row of rows) {
   const last = row.steps.findLast((s) => s.open), { pathname, search, hash } = new URL(last.open);
   const page = `${pathname}${!search || search.includes('W') ? '?q=1' : search}#a`;
-  const from = [last.name && 'window.name', hash.includes('W') && 'location.hash', search.includes('W') && 'location.search'];
+  // A message to the page itself is a step more on the same page.
+  const post = row.steps.length === 2 && row.steps[1].post !== undefined && row.steps[1].frame === undefined;
+  const from = [last.name && 'window.name', hash.includes('W') && 'location.hash', search.includes('W') && 'location.search', post && 'message 1'];
   if (!visits.has(page)) visits.set(page, []);
-  visits.get(page).push({ ...row, attack: row.steps.length === 1 ? last : null, from: from.filter(Boolean).sort().join(' and ') });
+  visits.get(page).push({ ...row, attack: row.steps.length === 1 || post ? last : null, from: from.filter(Boolean).sort().join(' and ') });
 }
 
 const plain = (text) => { try { return decodeURIComponent(text); } catch { return text; } };
@@ -51,7 +54,8 @@ for (const [page, of] of visits) {
   const is = (row, f) => row.attack && row.sink === f.sink && row.from === f.source.split(' and ').sort().join(' and ');
   for (const row of of) {
     const hit = said.found.find((f) => row.verdict === 'finding' ? is(row, f)
-      : row.attack && sets(row.attack.open, row.attack.name) === sets(program(f.attack[0].address), program(f.attack[0].name)));
+      // Which message a finding takes no address says: one by a message has to be a row's that is a finding.
+      : row.attack && row.steps.length === 1 && sets(row.attack.open, row.attack.name) === sets(program(f.attack[0].address), program(f.attack[0].name)));
     if (row.verdict === 'finding' && hit) found.push({ id: row.id, finding: hit });
     verdicts.push({ ...row, hit: !!hit, why: [...said.gaps, ...said.threw, ...said.gone].join('; ') });
   }

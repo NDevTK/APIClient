@@ -11,7 +11,7 @@ use crate::fact::{Fact, Held, Learned, Said, Step, Wanted, said};
 use crate::network::{Given, Left, Marks, Network, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
-use crate::plan::Plan;
+use crate::plan::{Asked, Plan};
 use crate::queue::{BESIDE, Queue, Rank, To};
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
@@ -27,7 +27,7 @@ use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
-use renderer_page::source::source as source_of;
+use renderer_page::source::{Class, source as source_of};
 use renderer_page::{Faces, Noted, Pages, ReadsImage, Rest, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -274,6 +274,13 @@ const ACTS: [&str; 34] = [
 /// How many turns the visit has for one of all other paths until its page stands: docs/scheduler-policy.md.
 const BEFORE_IT_STANDS: u32 = 15;
 
+/// The wall between a page that is apart and who opens it.
+///
+/// Residual. Not covered: a page that has it in a frame, where the policy does not count. The next diff builds: a run of the page as a frame
+/// of the attacker's, with the cookies and the storage of a third party, where its headers let it be one. Absence shows as: this text
+/// beside a page that another site can frame.
+const APART: &str = "Cross-Origin-Opener-Policy keeps from another site that opens the page, and none was tried that has it in a frame";
+
 /// What ends a path that takes all the memory there is, with nothing left that could be let go.
 pub const NO_ROOM: &str = "more memory than there is for all paths together";
 
@@ -364,6 +371,9 @@ pub struct Explorer<'s> {
     spent: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
+    /// See `Visit::is_apart`, and whether the page reads the name of its window.
+    pub(crate) is_apart: bool,
+    reads_name: bool,
     /// Whether a message was posted to the page.
     pub(crate) has_posted: bool,
     /// Whether the person clicked.
@@ -463,6 +473,8 @@ impl<'s> Explorer<'s> {
             spent: 0,
             queue: Queue::default(),
             again: VecDeque::new(),
+            is_apart: visit.is_apart,
+            reads_name: false,
             has_posted: false,
             has_clicked: false,
             unreached: BTreeSet::new(),
@@ -525,6 +537,7 @@ impl<'s> Explorer<'s> {
             let kind = self.store.text(*kind).to_string();
             let waits = |what| format!("{what} had no turn yet, and the page hears it");
             match &kind[..] {
+                "message" if self.is_apart => Some(format!("{APART}: a message to the page")),
                 "message" => (!self.has_posted).then(|| waits("a message of another page")),
                 kind if CLICKS.contains(&kind) => {
                     (!self.has_clicked).then(|| waits("a click of the person"))
@@ -536,7 +549,9 @@ impl<'s> Explorer<'s> {
                 }),
             }
         });
-        let events: BTreeSet<String> = events.collect();
+        let name = (self.is_apart && self.reads_name)
+            .then(|| format!("{APART}: the name of the page's window"));
+        let events: BTreeSet<String> = events.chain(name).collect();
         let unreached = self.unreached.difference(&self.reached).map(|on| {
             format!("a click does something at {on}, and neither a pointer nor the keys come to it")
         });
@@ -669,7 +684,7 @@ impl<'s> Explorer<'s> {
             aim,
             ..
         } = &mut *seek;
-        let search = search.get_or_insert_with(|| self::search(plan, held, arm, aim));
+        let search = search.get_or_insert_with(|| self::search(plan, held, arm, aim, work));
         match search.step(work) {
             // The arm does not wait for its text: it goes on without an example, and once more if one is found.
             Answer::More => {
@@ -825,7 +840,8 @@ impl<'s> Explorer<'s> {
         way.reads(Source {
             held,
             facts: self.texts(source),
-            asked: 0,
+            asked: Asked::default(),
+            digest: 0,
             read,
             ..known.clone()
         });
@@ -869,6 +885,7 @@ impl<'s> Explorer<'s> {
         let mut here = self.stand(stand, u32::MAX, Trail::default(), None);
         let mut work = Work::new(1 << 16);
         let comes = loop {
+            self.rests_where_due(&here);
             match self.pages.run(&mut self.world, &mut work) {
                 Rest::Full | Rest::Script(Script::Full) => {
                     self.world.collect();
@@ -935,6 +952,11 @@ impl<'s> Explorer<'s> {
                         break false;
                     }
                 }
+                Rest::Between => {
+                    if self.acts(&mut here, false) == Next::Lost {
+                        break false;
+                    }
+                }
                 Rest::Done if self.acts(&mut here, true) == Next::Done => {}
                 _ => break false,
             }
@@ -971,6 +993,7 @@ impl<'s> Explorer<'s> {
             aim,
             rank: Rank::default(),
             brings: false,
+            looked: 0,
         }
     }
 
@@ -1007,6 +1030,7 @@ impl<'s> Explorer<'s> {
             aim,
             mut rank,
             brings,
+            ..
         } = here;
         rank.brought = brings;
         // One that is led to an arm is there for that until it came.
@@ -1074,6 +1098,7 @@ impl<'s> Explorer<'s> {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
             self.pages.frame = is_visit && self.shows_more(here.way.work);
+            self.rests_between(&here);
             let rest = self.pages.run(&mut self.world, work);
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
@@ -1205,6 +1230,14 @@ impl<'s> Explorer<'s> {
                     here.way.stood += 1;
                 }
                 Rest::Frame => self.visit_shows(here.way.work),
+                Rest::Between => match self.acts(&mut here, false) {
+                    Next::Done => {}
+                    Next::Lost => return self.loses(here),
+                    Next::Nothing => {
+                        here.looked = self.pages.begun(&self.world) + 1;
+                        self.invites(&mut here, Stands::Between);
+                    }
+                },
                 Rest::Missed(what) => here.way.missed = Some(what),
                 Rest::Acts(by) => {
                     if !self.acts_by(&mut here, by) {
@@ -1279,7 +1312,7 @@ impl<'s> Explorer<'s> {
         let stands = if is_over {
             Stands::Over
         } else {
-            Stands::Awaits
+            Stands::Between
         };
         self.invites(&mut here, stands);
         if is_over {
@@ -1343,17 +1376,29 @@ impl<'s> Explorer<'s> {
             None => text::whole(self.store, &self.world.mem, example),
         };
         let visit = text::whole(self.store, &self.world.mem, example);
-        let class = source_of(&self.store.text(source).to_string()).class;
+        let class = self.class_of(source);
         here.way.reads(Source {
             name: source,
             held,
             visit,
             class,
             facts: self.texts(source),
-            asked: 0,
+            asked: Asked::default(),
+            digest: 0,
             read,
             within: None,
         });
+    }
+
+    /// Whether the attacker sets the source, who has no hold on the window of a page that is apart.
+    fn class_of(&mut self, source: Name) -> Class {
+        let name = self.store.text(source).to_string();
+        let is_name = name == "window.name";
+        self.reads_name |= is_name;
+        match self.is_apart && is_name {
+            true => Class::Other,
+            false => source_of(&name).class,
+        }
     }
 
     /// The program of the pattern that all texts of a source match, if not every text is one.
@@ -1648,11 +1693,14 @@ fn within(way: &Way, value: &Held, literal: Option<&Text>) -> Option<Put> {
     }))
 }
 
-fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim) -> Search {
-    let search = Search::new(
-        Alphabet::any(),
-        plan.questions(held, &arm.sources, &aim.tried),
-    );
+/// How many units of a text are copied for one unit of work.
+const COPIED: usize = 64;
+
+fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim, work: &mut Work) -> Search {
+    let questions = plan.questions(held, &arm.sources, &aim.tried);
+    // Each has the text once.
+    work.charge((questions.len() * (1 + held.len() / COPIED)) as u64);
+    let search = Search::new(Alphabet::any(), questions);
     match &aim.attack {
         Some(attack) => search.with_payload(attack.payload.clone()),
         None => search,
@@ -1681,6 +1729,8 @@ pub(crate) struct Here {
     pub rank: Rank,
     /// Whether it came to code or made a request in this turn that no path had.
     pub(crate) brings: bool,
+    /// How many tasks have to have begun until it is looked at again whether somebody may do something.
+    pub(crate) looked: u32,
 }
 
 impl Here {

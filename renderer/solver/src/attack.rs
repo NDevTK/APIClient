@@ -371,7 +371,7 @@ impl Explorer<'_> {
             let within = of.within.iter().flat_map(|held| held.sources());
             within.filter_map(|name| way.source(name)).chain([*of])
         });
-        let read: Vec<(Name, u64)> = read.map(|of| (of.name, of.asked)).collect();
+        let read: Vec<(Name, u64)> = read.map(|of| (of.name, of.digest)).collect();
         // The first units that are an attacker's.
         let held = |name| way.source(name).map(|of| of.held.clone());
         let mut first = None;

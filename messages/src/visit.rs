@@ -34,6 +34,8 @@ record! {
         pub time: u64,
         /// The value of the response's header `Refresh`, or empty.
         pub refresh: Text,
+        /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
+        pub apart: bool,
         /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
         /// of the former tells.
         pub seed: u64,
@@ -348,6 +350,7 @@ impl Opens {
             },
             window: Window::COMMON,
             refresh: none(),
+            apart: false,
             seed: 0,
             secret: [0; 4],
         })
