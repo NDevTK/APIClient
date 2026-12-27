@@ -17,6 +17,7 @@ use crate::state::States;
 use crate::tree::is_connected;
 use crate::{image, platform, rendering, window};
 use renderer_base::Work;
+use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
@@ -33,19 +34,21 @@ use renderer_js::store::{Name, Store};
 use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
 use renderer_layout::fields::{self, Drawn, Look};
-use renderer_layout::flow::{Layouter, Run, Window, left_of};
+use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
 use renderer_layout::fragment::Point;
 use renderer_layout::hit::{At, Places};
 use renderer_layout::lines::{Faces, There};
 use renderer_layout::order;
 pub use renderer_layout::place::Rect;
-use renderer_layout::place::{Advances, Laid, Own};
-use renderer_layout::store::Contents;
+use renderer_layout::place::{self, Advances, Laid, Own};
+use renderer_layout::store::{BoxId, Contents};
 use renderer_layout::style::{
     BOTTOM, BoxStyle, Float, Holds, LEFT, Length, Outer, Overflow, PageFaces, Position, RIGHT, TOP,
     word,
 };
-use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Pictured, Source, Wants};
+use renderer_layout::tree::{
+    self, Asking, Boxes, Builder, InnerSize, Natural, Pictured, Source, Wants,
+};
 use renderer_layout::unit::LayoutUnit;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -64,17 +67,31 @@ pub struct Layouts {
 const GROWTH: usize = 8;
 const LEAST: usize = 1 << 14;
 
-/// How far the boxes of a document are.
+/// How far the boxes of a document are. What is in a container for size queries is styled and made while the lines are, as soon as these
+/// come to it, since only then its size is known.
 enum Stage {
     /// What the changes since the last ones reach is not known yet.
     Begins,
-    Boxes(Builder),
+    Boxes(Builder, Option<Rests>),
     /// Until the faces of all texts are there.
-    Faces(Asking, Boxes),
+    Faces(Asking, Boxes, Option<(Rests, BoxId)>),
     Lines(Run, Boxes),
+    /// Until it is known whom the size of a container reaches.
+    Sized(Boxes, Rests),
+    /// Each container is looked at, the last one first: what is in it was made last for a size that it was only tried in, or for that
+    /// which it has.
+    Fits(Run, Boxes, Vec<Ref<Node>>),
     Done(Run, Boxes),
     /// There is no root, or it has no box.
     Nothing,
+}
+
+/// The lines that wait for a container.
+struct Rests {
+    run: Run,
+    asked: Asked,
+    /// Those that `Stage::Fits` has yet to look at, where it was that which asked.
+    fits: Option<Vec<Ref<Node>>>,
 }
 
 /// How far the boxes are to be made.
@@ -103,6 +120,10 @@ const PIECE: u32 = 1 << 15;
 const NO_FONT: &str = "a font, without which nothing has a size";
 /// What a change costs behind which a place is asked for: the boxes that it reaches, their fragments and their lines.
 const CHANGE: u64 = 64;
+
+fn pixels(size: InnerSize) -> containers::Size {
+    size.map(|side| side.map(LayoutUnit::pixels))
+}
 
 fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
@@ -161,24 +182,35 @@ impl Making {
                         boxes
                     });
                     match tree::root(mem, document) {
-                        Some(root) => Stage::Boxes(Builder::new(mem, root, before.clone())),
+                        Some(root) => Stage::Boxes(Builder::new(mem, root, before.clone()), None),
                         None => Stage::Nothing,
                     }
                 }
-                Stage::Faces(asking, boxes) if until == Until::Styles => {
-                    now = Stage::Faces(asking, boxes);
+                // The styles of what is in a container are there once all is laid out.
+                Stage::Faces(asking, boxes, None)
+                    if until == Until::Styles && !boxes.has_containers() =>
+                {
+                    now = Stage::Faces(asking, boxes, None);
                     break Poll::Ready(There::Yes);
                 }
-                Stage::Faces(mut asking, boxes) => {
+                Stage::Faces(mut asking, boxes, rests) => {
                     let Some(faces) = faces.as_deref_mut() else {
-                        now = Stage::Faces(asking, boxes);
+                        now = Stage::Faces(asking, boxes, rests);
                         break Poll::Ready(There::Never);
                     };
                     let step = asking.step(&boxes, &layouts.contents, faces, work);
                     let Poll::Ready(There::Yes) = step else {
-                        now = Stage::Faces(asking, boxes);
+                        now = Stage::Faces(asking, boxes, rests);
                         break step;
                     };
+                    if let Some((Rests { run, asked, fits }, made)) = rests {
+                        layouts.layouter.grow(asked, made);
+                        now = match fits {
+                            Some(left) => Stage::Fits(run, boxes, left),
+                            None => Stage::Lines(run, boxes),
+                        };
+                        continue;
+                    }
                     let window = Window {
                         size: source.view.map(|side| LayoutUnit::whole(side as i32)),
                         overflow: boxes.window,
@@ -190,16 +222,78 @@ impl Making {
                         None => Stage::Nothing,
                     }
                 }
-                Stage::Boxes(mut builder) => {
+                Stage::Boxes(mut builder, rests) => {
                     let step = builder.step(source, &mut layouts.contents, work);
                     if step.is_pending() {
-                        now = Stage::Boxes(builder);
+                        now = Stage::Boxes(builder, rests);
                         break Poll::Pending;
                     }
                     if held(&self.before).is_none() {
-                        layouts.whole = builder.made;
+                        let others = rests.as_ref().map_or(0, |_| layouts.whole);
+                        layouts.whole = others + builder.made;
                     }
-                    Stage::Faces(Asking::default(), builder.finish())
+                    let rests = rests.map(|rests| (rests, builder.made_box()));
+                    Stage::Faces(Asking::default(), builder.finish(), rests)
+                }
+                Stage::Sized(mut boxes, rests) => {
+                    let Poll::Ready(told) = source.styled.told(source.answers, work) else {
+                        now = Stage::Sized(boxes, rests);
+                        break Poll::Pending;
+                    };
+                    let Asked { of, id, size } = rests.asked;
+                    boxes.changed_in((store, mem), of, told.as_deref());
+                    Stage::Boxes(Builder::inside(mem, boxes, of, id, size), Some(rests))
+                }
+                Stage::Fits(run, mut boxes, mut left) => {
+                    if work.is_done() {
+                        now = Stage::Fits(run, boxes, left);
+                        break Poll::Pending;
+                    }
+                    let Some(r) = left.pop() else {
+                        // Whom the sizes reach that are none by now has no box.
+                        now = match source.styled.told(source.answers, work) {
+                            Poll::Ready(_) => Stage::Done(run, boxes),
+                            Poll::Pending => {
+                                now = Stage::Fits(run, boxes, left);
+                                break Poll::Pending;
+                            }
+                        };
+                        continue;
+                    };
+                    work.charge(8);
+                    let laid = Laid {
+                        store,
+                        mem,
+                        contents: &layouts.contents,
+                        boxes: &boxes,
+                        layouter: &layouts.layouter,
+                        run: &run,
+                        style: &|_| unreachable!("no transform is asked for at rest"),
+                        style_in: &|_, _| unreachable!("nothing is drawn"),
+                        scrolled: &|_| Point::default(),
+                        is_resting: true,
+                    };
+                    let own = place::container(laid, r);
+                    let Some((id, size)) = own else {
+                        boxes.forget(r);
+                        source.styled.resize(r, None);
+                        now = Stage::Fits(run, boxes, left);
+                        continue;
+                    };
+                    if boxes.container(r) == Some((id, Some(size))) {
+                        now = Stage::Fits(run, boxes, left);
+                        continue;
+                    }
+                    source.styled.resize(r, Some(pixels(size)));
+                    let asked = Asked { of: r, id, size };
+                    Stage::Sized(
+                        boxes,
+                        Rests {
+                            run,
+                            asked,
+                            fits: Some(left),
+                        },
+                    )
                 }
                 Stage::Lines(mut run, boxes) => {
                     let Some(faces) = faces.as_deref_mut() else {
@@ -210,10 +304,18 @@ impl Making {
                         contents, layouter, ..
                     } = &mut *layouts;
                     if layouter.step(&mut run, contents, faces, work).is_pending() {
-                        now = Stage::Lines(run, boxes);
-                        break Poll::Pending;
+                        let Some(asked) = run.asked() else {
+                            now = Stage::Lines(run, boxes);
+                            break Poll::Pending;
+                        };
+                        source.styled.resize(asked.of, Some(pixels(asked.size)));
+                        let fits = None;
+                        now = Stage::Sized(boxes, Rests { run, asked, fits });
+                        continue;
                     }
-                    Stage::Done(run, boxes)
+                    let mut all = boxes.containers();
+                    all.reverse();
+                    Stage::Fits(run, boxes, all)
                 }
                 done => {
                     now = done;
@@ -231,7 +333,7 @@ impl Making {
             return None;
         }
         match &*held(&self.stage) {
-            Some(Stage::Faces(_, boxes) | Stage::Lines(_, boxes) | Stage::Done(_, boxes)) => {
+            Some(Stage::Faces(_, boxes, None) | Stage::Lines(_, boxes) | Stage::Done(_, boxes)) => {
                 Some(boxes.wants.clone())
             }
             _ => None,
@@ -250,7 +352,7 @@ impl Making {
         self.by_examples.load(Ordering::Relaxed)
     }
 
-    fn is_done(&self) -> bool {
+    pub fn is_done(&self) -> bool {
         let stage = held(&self.stage);
         matches!(&*stage, Some(Stage::Done(..) | Stage::Nothing))
     }
@@ -505,6 +607,20 @@ fn go_on(
     Ok(step)
 }
 
+/// Has the boxes made in one go. Whether they are: without a face there are none.
+pub fn whole(interpreter: &mut Interpreter<'_>, mem: &Mem, styled: &Styled) -> bool {
+    while !styled.boxes.is_done() {
+        // Where the path has no answer the example's holds, since nothing can be asked here.
+        let work = &mut Work::new(u32::MAX);
+        match go_on(interpreter, mem, styled, Until::Lines, work) {
+            Ok(Poll::Ready(There::Comes | There::Never)) => return false,
+            Ok(_) => {}
+            Err(_) => styled.boxes.take_examples(),
+        }
+    }
+    true
+}
+
 /// What the box of an element has for a computed style, if any, made in one go: none where nothing can be measured.
 pub fn used(
     interpreter: &mut Interpreter<'_>,
@@ -516,21 +632,9 @@ pub fn used(
     if mem.get(r).owner() != document || !is_connected(mem, r) {
         return None;
     }
-    let styled = css::settled(interpreter, mem);
-    while !styled.boxes.is_done() {
-        // Where the path has no answer the example's holds, since nothing can be asked here.
-        let step = go_on(
-            interpreter,
-            mem,
-            &styled,
-            Until::Lines,
-            &mut Work::new(u32::MAX),
-        );
-        match step {
-            Ok(Poll::Ready(There::Comes | There::Never)) => return None,
-            Ok(_) => {}
-            Err(_) => styled.boxes.take_examples(),
-        }
+    let styled = css::settled_for(interpreter, mem, r);
+    if !whole(interpreter, mem, &styled) {
+        return None;
     }
     let used = |view: Option<View<'_>>| {
         let own = view.and_then(|view| match is_backdrop {

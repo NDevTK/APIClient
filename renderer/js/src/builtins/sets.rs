@@ -1,7 +1,7 @@
 //! ECMAScript §24.2.4, the methods of a set that take another one.
 
 use crate::builtins::map::{place, table};
-use crate::builtins::{Native, array, steps};
+use crate::builtins::{Native, steps};
 use crate::convert::{Unary, integer};
 use crate::iterate::next_entry;
 use crate::machine::native::{A, OWN, THIS};
@@ -193,7 +193,7 @@ fn with(s: &mut Step<'_, '_>, how: How) -> Next {
             s.call(s.at(HAS), other, &[entry.value], NOW, 8)
         }
         8 => {
-            let has = need!(array::truth(s, s.frame[NOW]));
+            let has = need!(s.truth(s.frame[NOW]));
             match how {
                 How::IsSubsetOf if !has => return Next::Return(Value::FALSE),
                 How::IsDisjointFrom if has => return Next::Return(Value::FALSE),

@@ -9,7 +9,6 @@ use crate::interpret::{Interpreter, environment_of};
 use crate::machine::{A, B, C, D, Next, OWN, Step};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue};
-use crate::operate;
 use crate::property::Key;
 use crate::spot::{self, Sort};
 use crate::store::{Name, PLAIN};
@@ -29,7 +28,7 @@ pub fn has_name(s: &mut Step<'_, '_>) -> Next {
         2 if s.at(OWN).as_object().is_some() => s.get(s.at(OWN), name, OWN, 3),
         2 => Next::Return(Value::TRUE),
         _ => {
-            let is_blocked = operate::truthy(s.interpreter.store, s.mem, s.at(OWN));
+            let is_blocked = need!(s.truth(s.at(OWN)));
             s.return_boolean(!is_blocked)
         }
     }

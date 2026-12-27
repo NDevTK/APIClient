@@ -6,6 +6,7 @@ use crate::grid::Drawn;
 use crate::place::Area;
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Holds, Position, Sides, TextStyle};
+use crate::tree::InnerSize;
 use crate::unit::LayoutUnit;
 use std::sync::Arc;
 
@@ -84,6 +85,15 @@ pub struct Fragment {
     pub seen: Vec<Area>,
     /// The tracks of a grid container.
     pub drawn: Option<Arc<Drawn>>,
+    /// Of a container for size queries: what was made of it for its size.
+    pub grown: Option<Grown>,
+}
+
+/// The box of a container with what is in it, and the size that its content box has: see `Content::Later`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Grown {
+    pub id: BoxId,
+    pub size: InnerSize,
 }
 
 impl Fragment {
@@ -112,6 +122,7 @@ impl Fragment {
             slots: None,
             seen: Vec::new(),
             drawn: None,
+            grown: None,
         }
     }
 

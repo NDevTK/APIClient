@@ -108,7 +108,7 @@ pub const NATIVES: &[Native] = &[
                 return incompatible(s, "flags");
             }
             s.set(OWN, Value::name(Name::EMPTY.0));
-        } else if operate::truthy(s.interpreter.store, s.mem, s.at(OWN + 1)) {
+        } else if need!(s.truth(s.at(OWN + 1))) {
             let letter = text::of_str(s.mem, FLAGS[stage - 1].1);
             let all = s.at(OWN);
             let all = need!(s.join(all, letter));
@@ -345,7 +345,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         1 => {
             let is = match s.at(NOW) {
                 Value::UNDEFINED => is_regexp(s.mem, pattern),
-                v => operate::truthy(s.interpreter.store, s.mem, v),
+                v => need!(s.truth(v)),
             };
             s.give(NOW, Value::boolean(is), 2)
         }

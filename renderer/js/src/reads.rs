@@ -498,22 +498,23 @@ pub(crate) fn of_spot(step: &mut Step<'_, '_>) -> Next {
     if !is_it {
         return Next::Return(Value::UNDEFINED);
     }
-    if example.is_none() || nothing.is_some() {
-        if matches!(sort, Sort::List | Sort::Members) {
-            let made = spot::container(step.interpreter, step.mem, from, sort);
-            return Next::Become(Machine::GetValue, operands([made, step.at(B)]));
-        }
-        let above = spot::of(step.mem, from).expect("only asked of a value in JSON");
-        let at = Spot::member(step.mem, above, key.kept());
-        return Next::Return(spot::held(step.mem, at, Value::HOLE));
+    let example = example.filter(|_| nothing.is_none());
+    if example.is_none() && matches!(sort, Sort::List | Sort::Members) {
+        let made = spot::container(step.interpreter, step.mem, from, sort);
+        return Next::Become(Machine::GetValue, operands([made, step.at(B)]));
     }
-    let example = example.expect("not none");
-    let v = match step.interpreter.get_of(step.mem, example, key) {
+    let one = example.or(sort.least()).expect("no list and no object");
+    let v = match step.interpreter.get_of(step.mem, one, key) {
         Got::Value(v) => v,
         _ => Value::HOLE,
     };
+    if v.as_object().is_some_and(|r| step.mem.get(r).is_callable()) {
+        // A method, which every value of the sort has.
+        return Next::Return(v);
+    }
     let above = spot::of(step.mem, from).expect("only asked of a value in JSON");
     let at = Spot::member(step.mem, above, key.kept());
+    let v = if example.is_some() { v } else { Value::HOLE };
     Next::Return(spot::held(step.mem, at, v))
 }
 

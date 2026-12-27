@@ -1,8 +1,7 @@
 //! cssom-1 §6.4 "serialize a CSS rule": the text of a rule of a sheet that is read, as Chrome 159 writes it.
 //!
-//! Residual. Not covered: the values of descriptors and the condition of `@container`, which are written token by token and not as the
-//! values that they are, and `@font-feature-values`, whose blocks are left out. The next diff builds: their own values with the
-//! interfaces that give them. Absence shows as: a `cssText` that keeps `1.0` or `local(x)` as the sheet has it.
+//! Residual. Not covered: the values of descriptors, which are written token by token and not as the values that they are, and
+//! `@font-feature-values`, whose blocks are left out. The next diff builds: their own values with the interfaces that give them. Absence shows as: a `cssText` that keeps `1.0` or `local(x)` as the sheet has it.
 
 use crate::block::{Block, BlockReader, Of};
 use crate::media::Media;
@@ -225,6 +224,36 @@ impl<U: Unit> Written<'_, U> {
         })
     }
 
+    /// css-conditional-3 §7.3 The CSSConditionRule interface: its `conditionText`.
+    pub fn condition(&self, at: u32) -> Vec<u16> {
+        let mut to = Vec::new();
+        match &self.sheet.rules[at as usize].kind {
+            RuleKind::Media(media) => put(&self.sheet.media[*media as usize].text(), &mut to),
+            RuleKind::Supports(place, _) => to = self.collapsed(place),
+            RuleKind::Container(queries) => {
+                put(&self.sheet.containers[*queries as usize].text, &mut to);
+            }
+            other => unreachable!("{other:?} has no condition"),
+        }
+        to
+    }
+
+    /// css-conditional-5 §8.1 The CSSContainerRule interface: the name and the query of the one condition, or nothing where it has more.
+    pub fn container(&self, at: u32) -> [Vec<u16>; 2] {
+        let RuleKind::Container(queries) = self.sheet.rules[at as usize].kind else {
+            unreachable!("it is of such a rule");
+        };
+        let [query] = &self.sheet.containers[queries as usize].all[..] else {
+            return Default::default();
+        };
+        let mut all = [Vec::new(), Vec::new()];
+        if let Some(name) = query.name {
+            self.name(name, &mut all[0]);
+        }
+        put(query.text(), &mut all[1]);
+        all
+    }
+
     /// The text of a rule.
     pub fn rule(&self, at: u32) -> Vec<u16> {
         let mut to = Vec::new();
@@ -280,9 +309,9 @@ impl<U: Unit> Written<'_, U> {
                 to.extend(self.collapsed(place));
                 grouped(to);
             }
-            RuleKind::Container(place) => {
+            RuleKind::Container(queries) => {
                 put("@container ", to);
-                to.extend(self.collapsed(place));
+                put(&self.sheet.containers[*queries as usize].text, to);
                 grouped(to);
             }
             RuleKind::Layer(name) => {

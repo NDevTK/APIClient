@@ -512,8 +512,13 @@ impl Drawing {
                 Some(at as u32)
             });
         }
+        let settled = |group: list::Node| group.and_then(|group| settled[group as usize]);
         for item in &mut list.items {
-            item.group = item.group.and_then(|group| settled[group as usize]);
+            item.group = settled(item.group);
+        }
+        for hole in &mut self.painted.holes {
+            let (space, _) = &mut hole.place;
+            space.group = settled(space.group);
         }
     }
 

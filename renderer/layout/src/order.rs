@@ -187,7 +187,7 @@ impl Unit {
     }
 
     pub fn inline(self, laid: Laid<'_>) -> &Inline {
-        match &laid.contents.get(self.of).content {
+        match laid.content(self.of, self.fragment(laid)) {
             Content::Lines(inline) => inline,
             _ => unreachable!("a box with lines has a text"),
         }
@@ -292,7 +292,7 @@ impl Walk {
                     within: placed.within,
                 }
             };
-        match (&laid.contents.get(unit.of).content, &fragment.parts) {
+        match (laid.content(unit.of, fragment), &fragment.parts) {
             (
                 content @ (Content::Blocks(_) | Content::Table(_) | Content::Part(_)),
                 Parts::Blocks(parts),

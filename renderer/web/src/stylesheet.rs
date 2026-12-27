@@ -711,6 +711,25 @@ pub const GROUP: &[Built] = &[
     does("deleteRule", delete_nested),
 ];
 
+pub const CONDITION: &[Built] = &[does("conditionText", |call| {
+    Ok(this_text(call, |written, own| written.condition(own.at)))
+})];
+
+pub const CONTAINER: &[Built] = &[
+    does("containerName", |call| {
+        Ok(this_text(call, |written, own| {
+            let [name, _] = written.container(own.at);
+            name
+        }))
+    }),
+    does("containerQuery", |call| {
+        Ok(this_text(call, |written, own| {
+            let [_, query] = written.container(own.at);
+            query
+        }))
+    }),
+];
+
 pub const STYLE_RULE: &[Built] = &[
     attribute(
         "selectorText",

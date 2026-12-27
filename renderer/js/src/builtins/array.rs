@@ -537,7 +537,7 @@ fn concat(s: &mut Step<'_, '_>) -> Next {
             s.get_name(object, Name::IS_CONCAT_SPREADABLE, NOW, 2)
         }
         2 if s.at(NOW) != Value::UNDEFINED => {
-            let yes = operate::truthy(s.interpreter.store, s.mem, s.frame[NOW]);
+            let yes = need!(s.truth(s.frame[NOW]));
             s.to(if yes { 4 } else { 8 })
         }
         2 => s.run(Machine::IsArray, [s.at(ITEM)], NOW, 3),
@@ -704,7 +704,7 @@ pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
         _ => {
             let (at, v, answer) = (s.number(AT), s.at(NOW), s.at(ANSWER));
             let asks = !matches!(how, Visit::Each | Visit::Map);
-            let yes = asks && need!(truth(s, answer));
+            let yes = asks && need!(s.truth(answer));
             s.set_number(AT, if back { at - 1.0 } else { at + 1.0 });
             match how {
                 Visit::Each => return s.to(3),
@@ -728,16 +728,6 @@ pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
             }
         }
     }
-}
-
-/// Whether an answer of the page is truthy. The path is asked of an unknown one, and the step that asks runs again then: it
-/// has changed nothing yet.
-pub fn truth(s: &Step<'_, '_>, v: Value) -> Result<bool, Next> {
-    if as_unknown(v).is_none() {
-        return Ok(operate::truthy(s.interpreter.store, s.mem, v));
-    }
-    let question = Question::Truth(v);
-    unknown::fixed(s.interpreter.store, s.mem, question).ok_or(Next::Ask(question))
 }
 
 /// ECMAScript §7.2.13 IsStrictlyEqual ( x, y ) or, with `zero`, §7.2.10 SameValueZero ( x, y ), which the path is asked where one

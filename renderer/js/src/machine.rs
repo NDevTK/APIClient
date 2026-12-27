@@ -952,6 +952,15 @@ impl Step<'_, '_> {
         answer.ok_or(Next::Ask(question))
     }
 
+    /// ECMAScript §7.1.2 ToBoolean ( argument ). The path is asked of an unknown, and the step that asks runs again then: it has changed
+    /// nothing yet.
+    pub fn truth(&mut self, v: Value) -> Early<bool> {
+        match operate::truthy(self.interpreter.store, self.mem, v) {
+            Some(is) => Ok(is),
+            None => self.ask_whether(Question::Truth(v)),
+        }
+    }
+
     /// Puts a value of the same sort in the place of an unknown, for what does the same with every primitive value of the sort, or where
     /// `but_texts` with every one but a text. Of a value in a JSON text the path is asked for the sort.
     pub fn take_sort(&mut self, cell: usize, but_texts: bool, what: Assumed) -> Early<()> {

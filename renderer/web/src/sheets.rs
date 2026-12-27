@@ -20,6 +20,7 @@ use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
 use renderer_css::compute::Environment;
+use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
 use renderer_css::keyframes;
 use renderer_css::matching::Matching;
@@ -882,6 +883,17 @@ impl Styled {
         let of = self.matching(answers);
         let step = resolver.follow(&mut maker, &self.scopes, of, work);
         step.map(|()| resolver.take_told())
+    }
+
+    /// See `Resolver::resize`, in pixels.
+    pub fn resize(&self, element: Ref<Node>, size: Option<containers::Size>) {
+        held(&self.resolver).resize(element, size);
+    }
+
+    /// See `Resolver::goes_by_size`.
+    pub fn goes_by_size(&self, answers: &Answers<'_>, element: Ref<Node>) -> bool {
+        self.whole_style(answers, element, None);
+        held(&self.resolver).goes_by_size(self.matching(answers), element)
     }
 
     /// Has what the changes reach made again.

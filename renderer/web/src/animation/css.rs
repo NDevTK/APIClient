@@ -14,6 +14,7 @@ use super::{
     State, all_of, cell, effect, effects, item, items, keyframes, members, of, playback, row, set,
     word,
 };
+use crate::boxes;
 use crate::member::Built;
 use crate::member::does;
 use crate::select::Answers;
@@ -114,6 +115,26 @@ pub fn settled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> 
     }
 }
 
+/// The same where the style of this element is to be known: that may go by the size of a container, for which all is laid out first.
+pub fn settled_for(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+) -> Arc<Styled> {
+    loop {
+        super::tick(interpreter, mem);
+        let styled = sheets::styled(interpreter, mem);
+        let answers = Answers::new(interpreter.store, mem);
+        let is_known = styled.boxes.is_done() || !styled.goes_by_size(&answers, element);
+        // It is one style change event, so nothing begins by the styles of before.
+        let is_whole = is_known || boxes::whole(interpreter, mem, &styled);
+        let now = settled(interpreter, mem);
+        if is_known && Arc::ptr_eq(&styled, &now) || !is_whole {
+            return now;
+        }
+    }
+}
+
 /// The own name under which a document keeps a row of what left it since the last style change event, once something may move there.
 const LEFT: &str = "left behind";
 
@@ -200,6 +221,10 @@ fn stays(store: &Store, moved: &Moved) -> bool {
 
 /// Whether an element is in one that left, be it through shadow trees.
 fn stands_in(mem: &Mem, r: Ref<Node>, around: Ref<Node>) -> bool {
+    around_it(mem, r).any(|r| r == around)
+}
+
+fn around_it(mem: &Mem, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> {
     let above = |r: &Ref<Node>| {
         let node = mem.get(*r);
         match node.parent().some() {
@@ -207,7 +232,7 @@ fn stands_in(mem: &Mem, r: Ref<Node>, around: Ref<Node>) -> bool {
             parent => parent,
         }
     };
-    std::iter::successors(Some(r), above).any(|r| r == around)
+    std::iter::successors(Some(r), above)
 }
 
 /// Of what left and came back it is as if there had been no style.
@@ -229,7 +254,7 @@ fn came_back(mem: &Mem, styled: &Styled, left: &[Ref<Node>], mut moved: Vec<Move
 /// Those that changed, and what is in one that is shown from now on, in the order of the tree.
 fn ordered(mem: &Mem, styled: &Styled, document: Ref<Node>, mut moved: Vec<Moved>) -> Vec<Moved> {
     let mut has: HashSet<Ref<Node>> = moved.iter().map(|moved| moved.element).collect();
-    let mut others = Vec::new();
+    let (mut others, mut shown) = (Vec::new(), HashSet::new());
     for one in &mut moved {
         let was_none = |moved: &Moved| {
             let before = moved.before.as_ref();
@@ -238,8 +263,15 @@ fn ordered(mem: &Mem, styled: &Styled, document: Ref<Node>, mut moved: Vec<Moved
         if was_none(one) {
             one.before = None;
             if !motion::is_none(&one.after) {
+                shown.insert(one.element);
                 others.extend(styled.animated_in(mem, one.element));
             }
+        }
+    }
+    for one in moved.iter_mut().filter(|_| !shown.is_empty()) {
+        // css-transitions-1 §3: in one that was not rendered there was no style to begin from.
+        if around_it(mem, one.element).any(|r| shown.contains(&r)) {
+            one.before = None;
         }
     }
     others.retain(|other: &Moved| has.insert(other.element));

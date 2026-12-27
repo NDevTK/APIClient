@@ -2,7 +2,6 @@
 //! page's code, and at once where nothing does.
 
 use crate::assumed::Assumed;
-use crate::builtins::array::truth;
 use crate::bytes::Window;
 use crate::call::{Args, Invoke, is_constructor};
 use crate::interpret::Interpreter;
@@ -723,7 +722,7 @@ pub fn instance_of(s: &mut Step<'_, '_>) -> Next {
             None => s.run(Machine::HasInstance, [target, v], OWN, 2),
         },
         _ => {
-            let yes = operate::truthy(s.interpreter.store, s.mem, s.frame[OWN]);
+            let yes = need!(s.truth(s.frame[OWN]));
             s.return_boolean(yes)
         }
     }
@@ -985,7 +984,7 @@ pub fn to_descriptor(s: &mut Step<'_, '_>) -> Next {
                     return s.type_error(&format!("{what} must be a function: {v}"));
                 }
             } else if cell > 2 {
-                v = Value::boolean(need!(truth(s, v)));
+                v = Value::boolean(need!(s.truth(v)));
             }
             let row = s.row(ROW);
             let cells = s.mem.get(row).cells;

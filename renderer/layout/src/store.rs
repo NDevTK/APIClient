@@ -84,6 +84,8 @@ pub struct Contents {
     nodes: Vec<Arc<BoxNode>>,
     numbers: HashMap<Arc<BoxNode>, BoxId, Seeded>,
     pub styles: Styles,
+    /// How many stamps were given: see `By::Page`.
+    stamps: u64,
 }
 
 impl Contents {
@@ -93,6 +95,12 @@ impl Contents {
 
     pub fn len(&self) -> usize {
         self.nodes.len()
+    }
+
+    /// A number that no other has.
+    pub fn stamp(&mut self) -> u64 {
+        self.stamps += 1;
+        self.stamps
     }
 
     pub fn get(&self, id: BoxId) -> &Arc<BoxNode> {

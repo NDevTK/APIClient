@@ -136,11 +136,14 @@ fn handle<T: ?Sized>(r: Ref<T>) -> Value {
     Value::handle::<{ tag::TEXT }, T>(r)
 }
 
+#[track_caller]
 fn form(mem: &Mem, v: Value) -> Form {
     if let Some(name) = v.as_name() {
         return Form::Name(Name(name));
     }
-    let r: Ref<Leaf> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+    let Some(r) = v.as_handle::<{ tag::TEXT }, Leaf>() else {
+        panic!("a text is wanted, and no unknown and nothing that is still to be converted");
+    };
     match mem.kind_of(r) {
         8 => Form::Leaf(r),
         9 => Form::Flat(r.cast()),
@@ -166,6 +169,7 @@ fn form(mem: &Mem, v: Value) -> Form {
 }
 
 /// Its length in units, and its marks.
+#[track_caller]
 fn head(store: &Store, mem: &Mem, v: Value) -> (u32, u16) {
     let wide = |wide| if wide { WIDE } else { 0 };
     match form(mem, v) {
@@ -188,6 +192,7 @@ fn head(store: &Store, mem: &Mem, v: Value) -> (u32, u16) {
     }
 }
 
+#[track_caller]
 pub fn len(store: &Store, mem: &Mem, v: Value) -> u32 {
     head(store, mem, v).0
 }
@@ -328,6 +333,7 @@ fn long(mem: &mut Mem, units: &[u16]) -> Value {
 }
 
 /// The name `v` is, or is a cut of, and which units of it: a text whose units the store keeps in a row.
+#[track_caller]
 pub fn content(store: &Store, mem: &Mem, v: Value) -> Option<(Name, u32, u32)> {
     let length = len(store, mem, v);
     match form(mem, v) {
@@ -338,6 +344,7 @@ pub fn content(store: &Store, mem: &Mem, v: Value) -> Option<(Name, u32, u32)> {
 }
 
 /// Whether some of its units came from an unknown.
+#[track_caller]
 pub fn has_parts(store: &Store, mem: &Mem, v: Value) -> bool {
     head(store, mem, v).1 & PARTS != 0
 }
@@ -647,6 +654,7 @@ pub fn same_rows(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<bool> {
 
 /// Reads the units from `start` on into `into`, at most `PIECE` of them. A short text is built of few pieces, since a
 /// join of short ones is a row, and one of a long text's pieces is found from its flat form: `lay_flat` comes first.
+#[track_caller]
 pub fn read(store: &Store, mem: &Mem, v: Value, start: u32, into: &mut [u16]) {
     if into.is_empty() {
         return;
@@ -675,6 +683,7 @@ pub enum View<'s> {
     Flat(Ref<Flat>, u32),
 }
 
+#[track_caller]
 pub fn view<'s>(store: &'s Store, mem: &Mem, v: Value) -> View<'s> {
     let len = len(store, mem, v);
     if len as usize <= PIECE {
@@ -780,6 +789,7 @@ fn with_runs(
 ///
 /// Residual: the walk is one step, however many pieces the text has. The solver's own work on a path rests like any
 /// other once it has a driver; until then a text of a million joins with a part in it is walked in one go.
+#[track_caller]
 pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run> {
     let mut left = vec![(Piece { of: v, start, len }, 0)];
     let mut runs = Vec::new();
@@ -876,6 +886,7 @@ pub enum Made {
     Decoded(Value, bool),
 }
 
+#[track_caller]
 pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
     let mut v = v;
     while let Some(units) = parted(store, mem, v) {
@@ -923,6 +934,7 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
 }
 
 /// All units of a text, in the thread's own memory.
+#[track_caller]
 pub fn units(store: &Store, mem: &Mem, v: Value) -> Vec<u16> {
     let mut units = vec![0; len(store, mem, v) as usize];
     read(store, mem, v, 0, &mut units);
@@ -935,6 +947,7 @@ pub fn unit_text(store: &Store, mem: &mut Mem, v: Value, index: u32) -> Value {
 }
 
 /// The whole text, for the store and for output.
+#[track_caller]
 pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
     Text::from_units(&units(store, mem, v))
 }
@@ -952,6 +965,7 @@ record! {
 
 /// The join that has to be laid flat before a unit of `v` is found by its index: `v` or what it is cut from, if that is
 /// long and in pieces.
+#[track_caller]
 pub fn in_pieces(store: &Store, mem: &Mem, v: Value) -> Option<Value> {
     let mut v = v;
     loop {
