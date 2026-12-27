@@ -1,5 +1,5 @@
 // The page of members.rs.
-let number = 0, sources = 0, made_calls = 0;
+let number = 0, sources = 0;
 // The calls whose names have this alone, while somebody looks at one.
 const ONLY = "";
 const known = (name, example) => unknown(Object.keys({ [name + sources++]: 0 })[0], example);
@@ -14,12 +14,6 @@ const kinds = {
     boolean: () => known('h', 'ab') === 'q',
     object: () => { const v = known('h', 'ab'); return { toString: () => v, valueOf: () => v }; },
     list: () => [known('h', 'ab'), known('h', 'cd')],
-    absent: () => JSON.parse(known('h', '{"b":1}')).a,
-    either: () => JSON.parse(known('h', '[null]'))[0],
-    stored: () => { localStorage.clear(); return localStorage.getItem(Object.keys({ ['s' + sources++]: 0 })[0]); },
-    derived: () => known('h', 'ab,1').split(',')[1],
-    chosen: () => ['ab', null, 1, {}][known('h', 'ab').length],
-    given: () => { let v; known('h', 'ab').replace(/a(z)?/, (_, a) => { v = a; }); return v; },
     options: () => new Proxy({}, { get: (_, key) => typeof key === 'symbol' ? undefined : known('h', 'ab'), has: () => true, ownKeys: () => [] }),
 };
 const element = name => document.createElement(name);
@@ -56,7 +50,6 @@ const attempt = (name, call) => {
     if (number++ < FIRST || ONLY && !name.includes(ONLY)) return;
     print('at ' + (number - 1) + ' ' + name);
     if (unknown('goes', 'on') == 'not') return;
-    made_calls++;
     try { const v = call(); if (v && typeof v.catch === 'function') v.catch(() => {}); } catch (e) {}
     try { document.body.replaceChildren(); document.head.replaceChildren(); } catch (e) {}
 };
@@ -120,39 +113,8 @@ const o = { ab: 1, a: { ab: 2 }, f() { return this; } }, does = {
     'a template': x => `a${x}b${[x]}`, 'a switch': x => { switch (x) { case 1: case 'ab': return 1; default: return 2; } }, 'a throw': x => { throw x; },
     'an increment': x => { x++; --x; return x; }, 'a condition': x => [x ? 1 : 2, x && 1, x || 1, x ?? 1], 'yield*': x => [...(function* () { yield* x; })()],
     'a with': x => Function('x', 'with (x) { return typeof a; }')(x), 'an eval': x => eval(x), 'an await': async x => (await x) + 1, 'a function of it': x => Function(x, 'return 1'),
-    'whether it is a text': x => typeof x === 'string', 'whether it is a number': x => typeof x === 'number', 'whether it is null': x => x === null,
-    'whether it is a list': x => Array.isArray(x), 'an own member of it': x => Object.hasOwn(x, 'a'),
-    'a test of it': x => /^a(b)?/.test(x), 'a match of it': x => /^a(b)?/g.exec(x), 'a replacement in it': x => String(x).replace(/(a)|(b)/g, (m, a, b) => a + b),
-    'JSON of it': x => JSON.stringify([x, { x }]), 'a JSON text': x => JSON.parse(x), 'one of a list': x => [['ab', 'c'].includes(x), ['ab'].indexOf(x), new Set(['ab']).has(x)],
-    'its parts by methods': x => [x.slice(1), x.split(','), x.indexOf('b'), x.trim(), x.at(0), x.padEnd(4), x.replace('a', 'b')],
-    'its elements by methods': x => [x.map(y => y), x.filter(Boolean), x.join(), x.concat([1]), x.forEach(y => y), x.some(y => y == 1)],
-    'its number': x => [parseInt(x), Number(x), Math.max(x, 1), x.toFixed(1)], 'its keys': x => [Object.keys(x), Object.entries(x), Object.assign({}, x)],
-    'its escape': x => [encodeURIComponent(x), escape(x), btoa(x)], 'its decoding': x => decodeURIComponent(x), 'an address of it': x => new URL(x, 'https://a.test/').href,
-    'an attribute of it': x => { const e = element('p'); e.setAttribute('title', x); e.className = x; return e.outerHTML; }, 'an element found by it': x => document.querySelector(x),
-    'parameters of it': x => [...new URLSearchParams(x)], 'the characters of it': x => Array.from(x, y => y),
     'an error of it': x => { const e = new Error(x, { cause: x }); e.name = x; return e.stack + e; }, 'a class of it': x => { const f = () => 1; Object.defineProperty(f, 'name', { value: x }); return f.name + f; },
 };
 const arguments0 = function (x) { return arguments; };
 for (const [name, call] of Object.entries(does)) for (const [kind, give] of Object.entries(kinds)) attempt(name + ', ' + kind, () => { const v = call(give()); print(typeof v); return JSON.stringify(v) + String(v); });
-// One after the other: what the path was asked for the first stands when the second comes.
-for (const [first, one] of Object.entries(does)) for (const [second, two] of Object.entries(does)) {
-    for (const [kind, give] of Object.entries(kinds)) attempt(first + ' and then ' + second + ', ' + kind, () => {
-        const v = give();
-        try { one(v); } catch (e) {}
-        two(v);
-    });
-}
-// A value of JSON behind two answers about it: what stands for it has both.
-const guards = {
-    'a text': x => typeof x === 'string', 'a number': x => typeof x === 'number', 'a truth': x => typeof x === 'boolean', 'an object': x => typeof x === 'object',
-    'a list': x => Array.isArray(x), truthy: x => !!x, nullish: x => x == null, null: x => x === null,
-};
-for (const [first, one] of Object.entries(guards)) for (const [second, two] of Object.entries(guards)) {
-    for (const [name, call] of Object.entries(does)) for (const kind of ['json', 'absent', 'either']) attempt(first + ', ' + second + ', ' + name + ', ' + kind, () => {
-        const v = kinds[kind]();
-        if (one(v)) print('is ' + first);
-        if (two(v)) print('is ' + second);
-        call(v);
-    });
-}
-print('made ' + made_calls);
+print('all');

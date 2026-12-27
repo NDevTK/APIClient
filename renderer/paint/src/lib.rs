@@ -5,6 +5,7 @@
 mod background;
 mod bars;
 mod border;
+mod broken;
 mod control;
 mod corners;
 mod decoration;

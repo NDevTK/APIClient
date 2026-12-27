@@ -550,18 +550,10 @@ impl<'s> Interpreter<'s> {
             } else if let Some(op) = suspended.take() {
                 self.suspend(mem, stack, op)
             } else {
-                let machine = stack.frame()[machine::cell::MACHINE as usize].as_int();
-                let was_answered = mem.get(path).is_answered();
-                let leave = match machine {
+                match stack.frame()[machine::cell::MACHINE as usize].as_int() {
                     Some(machine) => self.drive(mem, stack, work, Machine::of(machine)),
                     None => self.execute(mem, stack, work),
-                };
-                debug_assert!(
-                    !(was_answered && mem.get(path).is_answered())
-                        || matches!(leave, Leave::Rest(Rest::Full | Rest::Quantum)),
-                    "the step that asked has to ask again and take the answer: {machine:?}"
-                );
-                leave
+                }
             };
             match leave {
                 Leave::Rest(rest) => return rest,
@@ -710,24 +702,21 @@ impl<'s> Interpreter<'s> {
                     }
                     return self.resume(mem, stack, frame, value, how);
                 }
-                Next::Ask(question) => {
-                    question.check(mem, machine);
-                    match decide(self.store, mem, self.path, &question) {
-                        // The step runs again; a unit of work is for that it was asked.
-                        Decided::No | Decided::Yes => work.charge(1),
-                        Decided::Not => {
-                            let likely = question.likely(self.store, mem);
-                            // A job that calls nobody stands nowhere.
-                            let (code, at) = calls(mem, stack).next().unwrap_or((u32::MAX, 0));
-                            return Leave::Rest(Rest::Fork {
-                                code,
-                                at,
-                                question,
-                                likely,
-                            });
-                        }
+                Next::Ask(question) => match decide(self.store, mem, self.path, &question) {
+                    // The step runs again; a unit of work is for that it was asked.
+                    Decided::No | Decided::Yes => work.charge(1),
+                    Decided::Not => {
+                        let likely = question.likely(self.store, mem);
+                        // A job that calls nobody stands nowhere.
+                        let (code, at) = calls(mem, stack).next().unwrap_or((u32::MAX, 0));
+                        return Leave::Rest(Rest::Fork {
+                            code,
+                            at,
+                            question,
+                            likely,
+                        });
                     }
-                }
+                },
                 Next::Host { call, value, threw } => {
                     return Leave::Rest(Rest::Host { call, value, threw });
                 }

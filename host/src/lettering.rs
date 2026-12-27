@@ -1,9 +1,11 @@
 //! What the host's own UI is drawn with: shapes and text laid on a list that `raster/` draws, in two faces that the product ships, since the
 //! host reads no font of the machine (docs/spec/host.md).
 //!
-//! Residual. Not covered: a character that both faces lack, which is a hollow box, and a text that goes from the right. The next diffs build:
-//! its pixels, checked, from the sandboxed process that reads fonts; and the order of `unicode`'s bidi. Absence shows as: a title in Chinese
-//! that is a row of boxes, and one in Arabic whose letters stand apart and in the wrong order.
+//! A character that both faces lack is a hollow box, and none is joined with the next or put in an order. What a page wrote is asked about
+//! first (`draws`), and is a document of its own where it needs more (title_page.rs).
+//!
+//! Residual. Not covered: such a text while the person types it as an address. The next diff builds: the address as such a document too,
+//! with its caret and selection. Absence shows as: a search in Chinese that is a row of boxes in the toolbar.
 
 use std::sync::{Arc, OnceLock};
 
@@ -37,6 +39,15 @@ fn faces() -> &'static [Face; 2] {
             include_bytes!("lettering/dejavu_sans_mono.ttf"),
         ];
         own.map(|own| Face::read(Arc::from(own), 0).expect("the product's own font"))
+    })
+}
+
+/// Whether a text is drawn here as it should be: both faces together have its characters, each stands by itself, and it goes from the left.
+pub fn draws(text: &str) -> bool {
+    let own = plain(1.0);
+    text.chars().all(|c| {
+        let is_joined = unicode::normal::class(c.into()) != 0;
+        !is_joined && unicode::bidi::strong(c.into()) != Some(true) && own.find(c).is_some()
     })
 }
 
@@ -315,6 +326,23 @@ mod tests {
         let inked = |column: usize| (0..19).any(|y| target[y * 60 + column] != 0x00ff_ffff);
         assert!(!inked(7) && inked(8) && inked(17));
         assert!((24..60).all(|column| !inked(column)));
+    }
+
+    #[test]
+    fn what_needs_more_than_its_faces_is_known() {
+        for own in ["", "a \u{2013} caf\u{e9}", "\u{416}", "\u{3a9} 1"] {
+            assert!(draws(own), "{own}");
+        }
+        for other in [
+            "\u{4e2d}",
+            "e\u{301}",
+            "a \u{645}",
+            "\u{5d0}",
+            "\u{915}",
+            "\u{1f600}",
+        ] {
+            assert!(!draws(other), "{other}");
+        }
     }
 
     #[test]
