@@ -36,6 +36,8 @@ pub enum Told {
 
 /// The layer of a tile, and its column and its row on the page.
 type At = [u32; 3];
+static NOTES: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+macro_rules! note { ($($a:tt)*) => { NOTES.lock().unwrap().push_str(&format!($($a)*)) } }
 
 #[derive(Default)]
 struct Drawing {
@@ -289,7 +291,10 @@ impl Drawing {
         art: &mut Art,
     ) -> Option<Frame> {
         if self.now.is_none() || !self.waiting.is_empty() && !self.is_new {
+            let t0 = std::time::Instant::now();
+            let waited = self.waiting.len();
             let mut new = Now::of(self.waiting.pop_front()?, art);
+            note!("now {:?} waiting {waited}", t0.elapsed());
             match self.now.take().filter(|old| new.is_drawn_as(old)) {
                 // With what was made for the tiles that are still to come.
                 Some(old) => new.picture = old.picture.clone(),
@@ -334,7 +339,9 @@ impl Drawing {
         // What is not seen is drawn for a frame of its own, or for none where the page has another picture by then.
         let [seen, others] = missing;
         let missing = if seen.is_empty() { others } else { seen };
+        let t0 = std::time::Instant::now();
         let is_drawn = self.draws(&now, &missing, places, memory, hands);
+        note!("draws {} in {:?} layers {}", missing.len(), t0.elapsed(), now.layers.all.len());
         let is_more = is_new || is_drawn;
         if !is_more {
             return None;
@@ -486,6 +493,7 @@ pub fn run(
         for (document, of) in documents.iter_mut().filter(|(_, of)| of.has_turn()) {
             if let Some(frame) = of.draw(&mut places, memory, hands, &mut art) {
                 let document = *document;
+                say(&ToHost::Gap { document, what: apiclient_messages::Str::cut(&std::mem::take(&mut *NOTES.lock().unwrap())), on: apiclient_messages::On::Page });
                 say(&ToHost::Drawn { document, frame });
                 has_more = true;
             }

@@ -1303,6 +1303,7 @@ fn pictures_a_second() {
                         times.push(Instant::now());
                         heard.renderer.say(&shown(frame.number));
                     }
+                    Event::Said(ToHost::Gap { what, .. }) => println!("{:?} {}", Instant::now(), &what[..]),
                     event => {
                         let _ = heard.gives_time(&event) || heard.gives_font(&event);
                     }
