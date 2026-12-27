@@ -20,5 +20,6 @@ pub mod place;
 pub mod stacking;
 pub mod store;
 pub mod style;
+pub mod table;
 pub mod tree;
 pub mod unit;

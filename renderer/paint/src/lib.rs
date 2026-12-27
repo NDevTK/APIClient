@@ -17,5 +17,6 @@ mod server;
 mod shadow;
 mod style;
 pub mod svg;
+mod table;
 
 pub use paint::{Canvases, Caret, Hole, Page, Painted, Painter};

@@ -65,10 +65,8 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
             point: [0, 1].map(|axis: usize| at.point[axis] - by[axis].pixels()),
         };
         match (&laid.contents.get(at.of).content, &fragment.parts) {
-            (
-                Content::Blocks(boxes) | Content::Flex(boxes) | Content::Grid(boxes),
-                Parts::Blocks(parts),
-            ) => {
+            (content, Parts::Blocks(parts)) if content.kids().is_some() => {
+                let boxes = content.kids().expect("it was asked");
                 let kids = boxes.iter().zip(parts).enumerate();
                 let kids = kids.filter_map(|(kid, (of, (by, fragment)))| {
                     let (fragment, style) = ((*fragment)?, &laid.contents.get(*of).style);
@@ -98,13 +96,7 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
                 let kid = shown.kids[piece.item as usize].expect("what is seen says how");
                 if let (Shows::Box(fragment), Item::Atomic(id)) = (piece.shows, item) {
                     let inner = within(id, piece.item as usize, piece.at, fragment);
-                    let is_plain = matches!(
-                        laid.contents.get(*id).content,
-                        Content::Blocks(_)
-                            | Content::Flex(_)
-                            | Content::Grid(_)
-                            | Content::Lines(_)
-                    );
+                    let is_plain = !matches!(laid.contents.get(*id).content, Content::Replaced(_));
                     if is_plain && side == Side::Near {
                         at = inner;
                         continue;

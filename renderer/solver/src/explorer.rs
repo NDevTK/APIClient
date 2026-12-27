@@ -346,6 +346,8 @@ pub struct Explorer<'s> {
     pub(crate) heap: Arc<Heap>,
     /// What everything beside the worlds may take, in bytes: see [`Explorer::is_full`].
     beside: usize,
+    /// Whether the worlds take more than they may with all gone that can be made again.
+    is_short: bool,
     /// The page before its first step.
     first: Option<Root>,
     /// The path that a visit of the page takes, where it can go on, and whether it had the last turn. It has every second one, and more
@@ -443,6 +445,7 @@ impl<'s> Explorer<'s> {
             empty: None,
             heap,
             beside: most / 8 * 3,
+            is_short: false,
             first: Some(kept),
             visit: Some(first.into()),
             had_visit: false,
@@ -550,6 +553,14 @@ impl<'s> Explorer<'s> {
         self.spent + BESIDE
     }
 
+    /// It has so many bytes from now on, shared out as [`Explorer::within`] does it. Where that is less than it takes, worlds go until it is
+    /// enough, those first that would wait longest.
+    pub fn limit(&mut self, most: usize) {
+        self.heap.limit(most / 2);
+        self.beside = most / 8 * 3;
+        self.is_short = !self.heap.has_room() && !self.make_room();
+    }
+
     /// Whether the paths that wait take all that they may beside their worlds. The worlds go where memory is short, and are made again; but
     /// what makes them again stays, and there is more of it with each path. A program that counts what it takes, as [`Counting`] does,
     /// comes to its end here and not where the system refuses it the next byte.
@@ -561,7 +572,8 @@ impl<'s> Explorer<'s> {
     fn is_full(&self) -> bool {
         // The person's visit is one path, which nobody ends.
         self.person.is_none()
-            && renderer_heap::taken().saturating_sub(self.heap.taken()) > self.beside
+            && (self.is_short
+                || renderer_heap::taken().saturating_sub(self.heap.taken()) > self.beside)
     }
 
     /// Takes the next in turn on by as much work. What still waits.

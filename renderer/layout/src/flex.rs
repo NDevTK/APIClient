@@ -65,7 +65,7 @@ impl Item<'_> {
                 size,
                 axis,
                 space,
-                &edges(self.style, space.width),
+                &edges(self.style, space.whole()),
             )
         };
         let size = size.min(of(&self.style.most[axis]).unwrap_or(LayoutUnit::MAX));
@@ -601,7 +601,7 @@ impl Layouter {
             // §9.9.3: one that does not grow is no larger than its base size, and one that does not shrink no smaller.
             let base = match &style.item.basis {
                 Basis::Of(Size::Of(length)) if !flex.is_column && !length.asks() => {
-                    let sides = edges(style, zero);
+                    let sides = edges(style, [zero; 2]);
                     let own = bordered(style, length.get(zero), sides[LEFT] + sides[RIGHT]);
                     let margin = |side: usize| {
                         let margin = style.margin[side].as_ref();
@@ -643,7 +643,7 @@ impl Layouter {
         });
         // §9.9.2: columns stand beside each other, as many as a layout in the widest item's width makes.
         if flex.is_column && flex.wraps {
-            let sides = edges(&node.style, zero);
+            let sides = edges(&node.style, [zero; 2]);
             let width = found[1] + sides[LEFT] + sides[RIGHT];
             let space = Space {
                 width,
@@ -653,6 +653,8 @@ impl Layouter {
                 is_quirky: false,
                 beside: BesideId::NONE,
                 taken: LayoutUnit::ZERO,
+                above: LayoutUnit::ZERO,
+                more: LayoutUnit::ZERO,
                 is_item: true,
                 sets: [Set::To(width), Set::Own],
             };
@@ -718,7 +720,7 @@ impl Layouter {
         } = axes;
         let node = contents.get(id);
         let style: &BoxStyle = &node.style;
-        let sides = edges(style, space.width);
+        let sides = edges(style, space.whole());
         let own = [0, 1].map(|axis: usize| sides[STARTS[axis]] + sides[ENDS[axis]]);
         let margin = [TOP, RIGHT, BOTTOM, LEFT].map(|side| {
             let margin = style.margin[side].as_ref();

@@ -807,6 +807,11 @@ fn grids_are_laid_out_as_in_chrome() {
 }
 
 #[test]
+fn tables_are_laid_out_as_in_chrome() {
+    check("table_layout");
+}
+
+#[test]
 fn floats_stand_where_they_do_in_chrome() {
     check("floats");
 }

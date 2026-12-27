@@ -17,6 +17,7 @@ use crate::server;
 use crate::shadow;
 use crate::style::{color, has, unpainted};
 use crate::svg::{self, Canvas};
+use crate::table;
 use raster::image::{Pixels, Source};
 use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
@@ -29,13 +30,13 @@ use renderer_dom::Node;
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
 use renderer_layout::fields::Look;
-use renderer_layout::fragment::{Line, Point, Shows};
+use renderer_layout::fragment::{Fragment, Line, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
 use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
 use renderer_layout::place::Laid;
 use renderer_layout::stacking::{is, is_visible, opacity};
-use renderer_layout::style::{BOTTOM, LEFT, RIGHT, TOP};
+use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP};
 use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::{BTreeSet, HashMap};
@@ -396,6 +397,13 @@ impl Eye for Hand<'_> {
         self.drawing.paint_block(self.page, found, unit);
     }
 
+    fn rules(&mut self, laid: Laid<'_>, unit: Unit) {
+        let place_in = (unit.space, unit.clip);
+        for (shape, color) in table::rules(laid, unit, &mut self.drawing.painted.gaps) {
+            self.drawing.put(place_in, shape, color);
+        }
+    }
+
     fn leave(&mut self, _: Laid<'_>, unit: Unit) {
         self.drawing.mask(self.page, unit);
     }
@@ -591,8 +599,21 @@ impl Drawing {
             return;
         }
         let is_canvas = self.canvas == Some(Some(shown.of));
-        let area = [unit.at, fragment.size];
         let place_in = (unit.space, unit.clip);
+        let own = unit.style(laid);
+        if own.part().is_some_and(table::is_track) {
+            return self.paint_track((style, page.image), unit, fragment);
+        }
+        let is_collapsed = own.table.as_ref().is_some_and(|table| table.is_collapsed);
+        let has_rules = is_collapsed && own.part() != Some(Part::Caption);
+        if !has_rules && table::is_hidden(style, own, fragment) {
+            return;
+        }
+        // css-tables-3 §5.3.1: the box of a table is painted without its captions.
+        let area = match fragment.frame {
+            Some([at, size]) => [[unit.at[0] + at[0], unit.at[1] + at[1]], size],
+            None => [unit.at, fragment.size],
+        };
         let look = match is(style.named("appearance"), "none") {
             true => None,
             false => (page.look)(shown.of),
@@ -601,8 +622,10 @@ impl Drawing {
         let (is_whole, shapes) = drawn.unwrap_or_default();
         if !is_whole {
             let padding = fragment.padding.map(LayoutUnit::float);
+            let border = has_rules.then(|| own.border.map(LayoutUnit::float));
+            let sizes = (area, padding, border);
             let of = (style, page.image);
-            self.paint_box(of, (area, padding), place_in, [true; 2], is_canvas);
+            self.paint_box(of, sizes, place_in, [true; 2], is_canvas);
         }
         for (shape, color) in shapes {
             self.put(place_in, shape, color);
@@ -652,6 +675,41 @@ impl Drawing {
         self.walk = svg::Walk::new(tree, element, (unit.space, clip), boxes.0, boxes.1, self);
     }
 
+    /// css-tables-3 §5.3.2 Drawing cell backgrounds: that of a row, a column or a group of them is seen in the cells that begin there.
+    ///
+    /// Residual. Not covered: a picture, which is laid on the spaces between the cells too. The next diff builds: a clip by the cells.
+    /// Absence shows as: a striped row whose stripes go on between its cells.
+    fn paint_track(
+        &mut self,
+        (style, image): (&Style, Images<'_>),
+        unit: Unit,
+        fragment: &Fragment,
+    ) {
+        let place_in = (unit.space, unit.clip);
+        if let Some(color) = background(style) {
+            for [at, size] in &fragment.seen {
+                let at = [unit.at[0] + at[0], unit.at[1] + at[1]];
+                self.put(place_in, Shape::Rect(pixels(at, *size)), color);
+            }
+        }
+        let area = pixels(unit.at, fragment.size);
+        if area.is_empty() || fragment.seen.is_empty() {
+            return;
+        }
+        let whole = Ground {
+            area: Rounded::square(area),
+            border: [0.0; 4],
+            padding: [0.0; 4],
+        };
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let gaps = &mut self.painted.gaps;
+        for (shape, paint) in
+            background::layers((style, image, Kind::Background), whole, None, current, gaps)
+        {
+            self.put_with(place_in, shape, paint);
+        }
+    }
+
     /// What a replaced element shows, in its content box.
     fn paint_image(
         &mut self,
@@ -697,7 +755,7 @@ impl Drawing {
     fn paint_box(
         &mut self,
         (style, image): (&Style, Images<'_>),
-        ([at, size], padding): ([Point; 2], [f32; 4]),
+        ([at, size], padding, border): ([Point; 2], [f32; 4], Option<[f32; 4]>),
         clip: In,
         ends: [bool; 2],
         is_canvas: bool,
@@ -706,11 +764,15 @@ impl Drawing {
         let area = pixels(at, size);
         let mut area = Rounded::of(style, area, size.map(LayoutUnit::float));
         area.cut(ends);
-        let borders = border::Borders::of(style, ends, &mut self.painted.gaps);
+        // Collapsed ones are the table's to paint.
+        let borders = match border {
+            Some(_) => border::Borders::default(),
+            None => border::Borders::of(style, ends, &mut self.painted.gaps),
+        };
         let ground = background(style).filter(|_| !is_canvas && !area.rect.is_empty());
         let whole = Ground {
             area,
-            border: border::widths(style),
+            border: border.unwrap_or_else(|| border::widths(style)),
             padding,
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
@@ -872,7 +934,7 @@ impl Drawing {
                     of.map_or(0.0, |(width, _)| width as f32)
                 });
                 let of = (style, page.image);
-                self.paint_box(of, ([at, piece.size], padding), place_in, ends, false);
+                self.paint_box(of, ([at, piece.size], padding, None), place_in, ends, false);
             }
             _ => unreachable!("a text is of an item that is one"),
         }
