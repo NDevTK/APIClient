@@ -173,22 +173,34 @@ fn is_control(states: States<'_>, r: Ref<Node>) -> bool {
     states.is_one(r, &NAMES)
 }
 
-/// Whether the element has an activation behavior for a click whose target is `target`.
+/// Whether the element has an activation behavior for an event whose target is `target`: a link alone for the button in the middle, by
+/// which Chrome 159 opens it in a tab (HTMLAnchorElement's IsLinkClick).
 pub fn is_active(
     interpreter: &Interpreter<'_>,
     mem: &Mem,
-    r: Ref<Node>,
-    target: Ref<Node>,
+    event: Ref<Object>,
+    (r, target): (Ref<Node>, Ref<Node>),
 ) -> bool {
-    does(interpreter, mem, r, target).is_some()
+    match button(interpreter.store, mem, event) {
+        Some(0) => does(interpreter, mem, r, target).is_some(),
+        Some(_) => matches!(does(interpreter, mem, r, target), Some(Does::Goes(_))),
+        None => false,
+    }
 }
 
-/// Whether the event asks for the activation behavior of its target: DOM §2.9 "dispatch", its "isActivationEvent". Chrome 159 lets
-/// the main button alone act.
-pub fn is_click(store: &Store, mem: &Mem, r: Ref<Object>) -> bool {
-    mem.get(event::of(mem, r)).kind == Value::name(store.name("click").0)
-        && crate::platform::implements(store, mem, r, Home::MouseEvent)
-        && event::member(mem, r, Home::MouseEvent, "button") == Value::int(0)
+/// The button by which the event asks for the activation behavior of its target: DOM §2.9 "dispatch", its "isActivationEvent". Chrome 159
+/// lets the main button alone act, and the one in the middle by `auxclick`.
+pub fn button(store: &Store, mem: &Mem, r: Ref<Object>) -> Option<i32> {
+    let kind = mem.get(event::of(mem, r)).kind;
+    let is = |name| kind == Value::name(store.name(name).0);
+    let wanted = match (is("click"), is("auxclick")) {
+        (true, _) => 0,
+        (_, true) => 1,
+        _ => return None,
+    };
+    let is_it = crate::platform::implements(store, mem, r, Home::MouseEvent)
+        && event::member(mem, r, Home::MouseEvent, "button") == Value::int(wanted);
+    is_it.then_some(wanted)
 }
 
 /// What `before` found: that a box was checked and that it was neither, and that it was a radio button.
@@ -363,9 +375,12 @@ fn click_on(s: &mut Step<'_, '_>, r: Ref<Node>, event: Ref<Object>, then: i32) -
 fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
     let store: &Store = s.interpreter.store;
     let member = |name| event::member(s.mem, event, Home::MouseEvent, name);
-    let is_elsewhere = ["ctrlKey", "metaKey", "shiftKey"]
-        .map(member)
-        .contains(&Value::TRUE);
+    let keys = ["ctrlKey", "metaKey", "shiftKey"].map(|key| member(key) == Value::TRUE);
+    let [control, meta, shift] = keys;
+    let is_middle = button(store, s.mem, event) == Some(1);
+    // Blink's NavigationPolicyFromEventModifiers.
+    let is_behind = (control || meta || is_middle) && !shift;
+    let is_elsewhere = is_behind || shift;
     let Some(href) = link(store, s.mem, this) else {
         return Next::Return(Value::UNDEFINED);
     };
@@ -384,6 +399,7 @@ fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
     let mut aim = aim_of(s, this, None);
     if is_elsewhere {
         (aim.window, aim.is_alone) = ("_blank".to_owned(), true);
+        aim.is_behind = is_behind;
     }
     let is_persons = event::flags(s.mem, event) & event::flag::TRUSTED != 0;
     history::follow(s, to, aim, (Value::object(this), is_persons))
@@ -421,6 +437,7 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
     Aim {
         replaces: false,
         is_alone: has("noopener") || has("noreferrer") || window == "_blank" && !has("opener"),
+        is_behind: false,
         window,
         policy,
         download: get(r, "download"),
