@@ -242,6 +242,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         "Sec-Fetch-Mode",
         "Sec-Fetch-User",
         "Sec-Fetch-Dest",
+        "Sec-Fetch-Storage-Access",
     ] {
         if let Some(v) = metadata(n) {
             put(n, v);

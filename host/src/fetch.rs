@@ -199,6 +199,18 @@ impl Stop {
     }
 }
 
+/// Storage Access Headers, the `Sec-Fetch-Storage-Access` header: whether the hop of `f` to `current` would carry the cookies of a third
+/// party (CookieSettingsBase::GetStorageAccessStatus). Chrome 159's default settings give it all of them: "active".
+fn is_third_party(f: &Fetch, current: &Url) -> bool {
+    let (Some(client), Some(top_level)) = (&f.r.client, &f.top_level) else {
+        return false;
+    };
+    let is_other = |site: String| site != *top_level;
+    f.r.credentials == Credentials::Include
+        && f.r.destination != Destination::Document
+        && (is_other(site_of_url(current)) || is_other(site_of_origin(&client.origin)))
+}
+
 /// Isomorphic decode (Infra §4.6 Strings), the text form a header's bytes cross as.
 pub fn isomorphic(b: &[u8]) -> String {
     b.iter().map(|&c| char::from(c)).collect()
@@ -2015,8 +2027,11 @@ impl ZoneFetch {
                 .and_then(|from| request_referrer(from, f.policy, current.as_str())),
             None => None,
         };
-        let fetch_metadata =
+        let mut fetch_metadata =
             fetch_metadata::metadata_fields(&md_request, &site_fn).unwrap_or_default();
+        if !fetch_metadata.is_empty() && is_third_party(f, &current) {
+            fetch_metadata.push(("Sec-Fetch-Storage-Access", "active".to_owned()));
+        }
         // RFC 6265bis-22 §5.2 "Same-site" and "cross-site" Requests: a typed navigation has no initiator; a
         // page's request is same-site when every URL of its chain is same-site with the site it compares against.
         let top_level_navigation = r.destination == Destination::Document;
