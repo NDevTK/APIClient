@@ -29,7 +29,12 @@ struct File {
 struct Kept {
     names: HashMap<File, u32>,
     all: Vec<File>,
+    /// The pictures of glyphs, by their own names: their numbers and sizes, or none for those that are none.
+    glyphs: HashMap<(usize, usize), Glyph>,
 }
+
+/// With the picture, whose name is another's once it is gone.
+type Glyph = (fonts::Picture, Option<(u32, [u32; 2])>);
 
 impl Kept {
     fn name(&mut self, file: File) -> u32 {
@@ -155,6 +160,25 @@ impl Files {
         Some(ImageFile { name, ..image })
     }
 
+    /// The number and the size of a glyph's picture.
+    pub fn glyph(&self, of: &fonts::Picture) -> Option<(u32, [u32; 2])> {
+        if let Some((_, known)) = self.kept().glyphs.get(&of.name()) {
+            return *known;
+        }
+        let file: Arc<[u8]> = of.png().into();
+        let size = size(&file).filter(|_| self.is_drawn);
+        let mut kept = self.kept();
+        let own = size.map(|size| {
+            let name = kept.name(File {
+                bytes: file,
+                drawn: None,
+            });
+            (name, size)
+        });
+        kept.glyphs.insert(of.name(), (of.clone(), own));
+        own
+    }
+
     /// What another fragment names in the SVG that an image is of.
     pub fn part(&self, name: u32, fragment: &str) -> Option<ImageFile> {
         let file = self.get(name)?;
@@ -202,6 +226,10 @@ impl Images for Asked {
 
     fn part(&self, image: u32, fragment: &str) -> Option<ImageFile> {
         self.0.part(image, fragment)
+    }
+
+    fn glyph(&self, of: &fonts::Picture) -> Option<(u32, [u32; 2])> {
+        self.0.glyph(of)
     }
 
     fn pixels(&self, image: u32) -> Option<Pixels> {

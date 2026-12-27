@@ -1,9 +1,8 @@
 //! One font's bytes: how high its lines are, which glyphs a text has and how wide they are. It knows no machine's families and no CSS,
 //! and it runs in a sandbox alone, since the bytes are a stranger's.
 //!
-//! Residual. Not covered: GSUB, and of GPOS all but pairs; and glyphs of several colours. The next diffs build: the shaping of
-//! OpenType Layout; and the layers and pictures of `drawing`. Absence shows as: Arabic letters that do not join, and an emoji
-//! that is painted in the text's own colour or not at all.
+//! Residual. Not covered: GSUB, and of GPOS all but pairs. The next diff builds: the shaping of OpenType Layout. Absence shows as: Arabic
+//! letters that do not join, and a family of three that is three emoji.
 #![forbid(unsafe_code)]
 
 mod cff;
@@ -13,6 +12,7 @@ mod drawing;
 mod fixed;
 mod glyf;
 mod kerning;
+mod strikes;
 pub mod table;
 #[cfg(test)]
 mod tests;
@@ -22,6 +22,7 @@ mod variations;
 pub use drawing::{Drawing, Piece};
 use std::ops::Range;
 use std::sync::Arc;
+pub use strikes::Picture;
 use table::{Bytes, Tables};
 
 /// One font of a file.
@@ -34,6 +35,7 @@ pub struct Face {
     /// How many glyphs have a width of their own.
     widths: u16,
     kerning: kerning::Kerning,
+    has_pictures: bool,
     /// Where on its axes it is taken, empty at the default place.
     place: Vec<i16>,
 }
@@ -110,6 +112,7 @@ impl Face {
         let widths = tables.get(b"hhea").u16(34).unwrap_or(0);
         let kerning = kerning::Kerning::read(&tables);
         Some(Face {
+            has_pictures: strikes::has(&tables),
             tables,
             units_per_em,
             characters,
@@ -194,6 +197,11 @@ impl Face {
     /// What is painted for a glyph at a size in pixels. Chrome paints one of more than 256 pixels from its outline at 64, made larger.
     pub fn drawing(&self, glyph: u16, size: f32) -> Drawing {
         let (units, place) = (self.units_per_em, &self.place);
+        if self.has_pictures
+            && let Some(picture) = strikes::picture(&self.tables, units, glyph, size)
+        {
+            return Drawing::Picture(picture);
+        }
         if !self.tables.get(b"glyf").is_empty() {
             return glyf::draw(&self.tables, place, units, glyph, size);
         }
@@ -222,7 +230,11 @@ impl Face {
                 Err(_) => (char::REPLACEMENT_CHARACTER, 1),
             };
             let glyph = self.glyph(c).unwrap_or(0);
-            let advance = scaled(fixed, self.advance(glyph));
+            let own = match self.has_pictures {
+                true => strikes::advance(&self.tables, self.units_per_em, glyph, run.size),
+                false => None,
+            };
+            let advance = own.unwrap_or_else(|| scaled(fixed, self.advance(glyph)));
             shaped.glyphs.push(Placed {
                 glyph,
                 cluster: at,

@@ -370,6 +370,55 @@ fn a_program_draws_a_glyph() {
     assert_eq!(drawing(&[table], &[], 1), Drawing::Nothing);
 }
 
+/// Squares of four colours: CBLC and CBDT with a strike of 10 and one of 20 pixels, whose glyphs 2 and 3 are as wide.
+const PICTURES: &[u8] = include_bytes!("tests/pictures.ttf");
+
+/// Where Chrome 159 has a picture, and how far the next glyph is from it.
+#[test]
+fn a_picture_is_that_of_the_nearest_larger_size() {
+    let face = Face::read(PICTURES.into(), 0).expect("a font");
+    for (size, own, advance, sides) in [
+        (20.0, 20, 22.0, [1.0, -16.0, 21.0, 4.0]),
+        (10.0, 10, 12.0, [1.0, -8.0, 11.0, 2.0]),
+        (15.0, 20, 16.5, [0.75, -12.0, 15.75, 3.0]),
+        (40.0, 20, 44.0, [2.0, -32.0, 42.0, 8.0]),
+    ] {
+        let Drawing::Picture(picture) = face.drawing(3, size) else {
+            panic!("it has one of {size}");
+        };
+        assert_eq!(picture.sides([own; 2]), sides);
+        assert!(picture.png().starts_with(b"\x89PNG"));
+        let found = crate::strikes::advance(&face.tables, face.units_per_em, 3, size);
+        assert_eq!(found, Some(advance));
+    }
+    assert_eq!(face.drawing(1, 20.0), Drawing::Nothing);
+}
+
+#[test]
+fn a_damaged_picture_harms_nobody() {
+    let read = |bytes: &[u8]| {
+        let Some(face) = Face::read(bytes.into(), 0) else {
+            return;
+        };
+        for glyph in 0..5 {
+            if let Drawing::Picture(picture) = face.drawing(glyph, 13.0) {
+                picture.png();
+            }
+        }
+    };
+    for end in 0..PICTURES.len() {
+        read(&PICTURES[..end]);
+    }
+    let mut font = PICTURES.to_vec();
+    for at in 0..font.len() {
+        for byte in [0, 1, 0x7F, 0x80, 0xFF] {
+            let was = std::mem::replace(&mut font[at], byte);
+            read(&font);
+            font[at] = was;
+        }
+    }
+}
+
 /// Whatever a font's bytes are, it is read or refused, and a text of it has its glyphs.
 #[test]
 fn a_damaged_font_harms_nobody() {
