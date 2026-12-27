@@ -52,6 +52,11 @@ fn at(mem: &Mem, r: Ref<Object>) -> Ref<Blob> {
     state.expect("a Blob has its state")
 }
 
+/// That of a File.
+pub fn name(mem: &Mem, file: Ref<Object>) -> Value {
+    mem.get(at(mem, file)).name
+}
+
 fn this(call: &Call<'_, '_>) -> Ref<Blob> {
     at(call.mem, call.this_node())
 }
@@ -236,6 +241,14 @@ pub const LIST: &[Built] = &[
 
 pub fn count(mem: &Mem, list: Ref<Object>) -> u32 {
     mem.get(Row::at(platform::state(mem, list))).cells.len()
+}
+
+/// §4.10.5.4 "value", mode filename: has the list of a control, if it has one, be of no files.
+pub fn empty(mem: &mut Mem, list: Option<Value>) {
+    if let Some(list) = list.and_then(|list| list.as_object()) {
+        let row = Row::at(platform::state(mem, list));
+        mem.edit(row).cells = List::default();
+    }
 }
 
 pub fn file(mem: &Mem, list: Ref<Object>, index: u32) -> Option<Value> {

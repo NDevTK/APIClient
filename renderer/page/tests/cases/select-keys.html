@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 900x700; down Tab; up Tab; down ArrowDown; up ArrowDown; down ArrowDown; up ArrowDown; down ArrowUp; up ArrowUp; down ArrowUp; up ArrowUp; down End; up End; down ArrowRight; up ArrowRight; down ArrowLeft; up ArrowLeft; down Home; up Home; down PageDown; up PageDown; down PageDown; up PageDown; down PageUp; up PageUp; down Shift; down ArrowDown; up ArrowDown; up Shift; down Control; down ArrowDown; up ArrowDown; up Control; down t; up t; down h; up h; down t; up t; down t; up t; down x; up x; down Tab; up Tab; down ArrowUp; up ArrowUp; down Tab; up Tab; down ArrowDown; up ArrowDown; down ArrowDown; up ArrowDown; down ArrowRight; up ArrowRight; down Shift; down ArrowDown; up ArrowDown; up Shift; down PageDown; up PageDown; down PageDown; up PageDown; down PageUp; up PageUp; down Home; up Home; down End; up End; down s; up s; down Enter; up Enter; down Tab; up Tab; down ArrowDown; up ArrowDown; down Shift; down ArrowDown; up ArrowDown; up Shift; down Shift; down ArrowDown; up ArrowDown; up Shift; down Shift; down ArrowUp; up ArrowUp; up Shift; down ArrowDown; up ArrowDown; down Control; down ArrowDown; up ArrowDown; up Control; down Control; down ArrowDown; up ArrowDown; up Control; down Control; down Space; up Space; up Control; down Space; up Space; down Shift; down PageDown; up PageDown; up Shift; down Home; up Home; down Shift; down End; up End; up Shift; down f; up f; down Tab; up Tab; down ArrowDown; up ArrowDown; down Tab; up Tab; down ArrowDown; up ArrowDown; down ArrowDown; up ArrowDown -->
+<style>select { font: 10px Ahem; }</style>
+<form onsubmit="print('submits'); return false">
+<select id=menu><option>one<option>Two<option disabled>second<optgroup label=g><option>three<option>Élan</optgroup><hr><option hidden>xirst<option style="display: none">nix<option>  tea   for<option>ten<option>five<option>four</select>
+<select id=few><option disabled>a<option>b</select>
+<select id=list size=3><option>one<option>Two<option disabled>second<optgroup label=g><option>three<option>Élan</optgroup><hr><option hidden>xirst<option style="display: none">nix<option>  tea   for<option>ten<option>five<option>four</select>
+<select id=many size=4 multiple><option>one<option>Two<option disabled>second<optgroup label=g><option>three<option>Élan</optgroup><hr><option hidden>xirst<option style="display: none">nix<option>  tea   for<option>ten<option>five<option>four</select>
+<select id=none size=3></select>
+<select id=held onkeydown="event.preventDefault()"><option>a<option>b</select>
+<input type=submit id=go>
+</form>
+<script>
+/*print*/
+  const say = select => [...select.options].map(option => +option.selected).join('') + ' ' + select.selectedIndex + ' at ' + Math.round(select.scrollTop);
+  for (const type of ['keydown', 'keypress', 'keyup', 'input', 'change', 'mousedown', 'mouseup', 'click', 'focus', 'blur'])
+    addEventListener(type, event => {
+      const select = event.target.closest?.('select');
+      if (select) print(type, select.id, event.key ?? '', say(select), event.constructor.name, event.isTrusted, event.bubbles, event.cancelable, event.composed, event.target.localName);
+    }, true);
+</script>

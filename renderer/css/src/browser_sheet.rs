@@ -29,6 +29,7 @@ pub fn read(store: &Store) -> Arc<Sheet> {
                 ("-webkit-alt-text", Element::AltText),
                 ("-webkit-broken-image", Element::BrokenImage),
                 ("-webkit-default-summary", Element::DefaultSummary),
+                ("-webkit-optgroup-label", Element::OptgroupLabel),
             ];
             let named = named.map(|(name, element)| (store.name(name).0, element));
             for part in &mut sheet.selectors.parts {

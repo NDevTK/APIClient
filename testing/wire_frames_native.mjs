@@ -28,12 +28,9 @@ says("sets a cookie", () => { document.cookie = "own_" + own + "=1"; document.co
 says("storage", () => { localStorage.setItem(own, 1); sessionStorage.setItem("s", 1); return [localStorage.getItem(own), sessionStorage.length]; });
 says("secure", () => isSecureContext);
 says("other windows", () => [parent.length, top.length, top[0] === top.plain, top.frames.length, 1 in top, "plain" in top, "nothing" in parent, Object.keys(top).length]);
-// One of the page's own origin has it at hand in Chrome, however deep it is, and no such window here yet: docs/renderer-design.md section 12, piece 4.
-if (own !== "within") {
-  says("no such window", () => top.nothing);
-  says("no such place", () => top[99]);
-  says("keys", () => Reflect.ownKeys(top).slice(-19).map(String));
-}
+says("no such window", () => top.nothing);
+says("no such place", () => top[99]);
+if (own !== "within") says("keys", () => Reflect.ownKeys(top).slice(-19).map(String));
 says("a wrong target", () => parent.postMessage(1, "nothing"));
 const heard = [];
 addEventListener("message", (e) => heard.push([JSON.stringify(e.data), e.origin.replaceAll(port, "P"), e.source === parent, e.source === top, e.ports.length].join()));

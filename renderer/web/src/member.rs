@@ -201,6 +201,7 @@ pub struct Web {
     pub loaded: Machine,
     pub frame_shows: Machine,
     pub frame_loads: Machine,
+    pub retires: Machine,
     pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
@@ -226,6 +227,8 @@ pub struct Web {
     /// Those of `focus`, and what of `view` and `tree` goes with them.
     pub area: Machine,
     pub refocus: Machine,
+    pub choice_tells: Machine,
+    pub choice_shows: Machine,
     pub attends: Machine,
     pub loses_focus: Machine,
     pub gets_focus: Machine,
@@ -417,6 +420,8 @@ pub struct Thread {
     pub player: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
+    /// The key under which a select keeps what the person's acts on it left.
+    pub choice: Name,
     /// What texts are measured with: none where who runs the page gave none.
     pub faces: Option<Box<dyn Faces + Send>>,
     /// What reads the images that the page itself has the bytes of: none without them, and then none of those comes.
@@ -1131,6 +1136,13 @@ pub fn tables(is_asked: bool) -> Tables {
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let area = machine(&mut tables, "area", 1, crate::focus::area);
     let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
+    let choice_tells = machine(&mut tables, "choice_tells", 2, crate::select_type::tells);
+    let choice_shows = machine(
+        &mut tables,
+        "choice_shows",
+        1,
+        crate::select_type::shows_end,
+    );
     let attends = machine(&mut tables, "attends", 1, crate::page_focus::attends);
     let loses_focus = machine(&mut tables, "loses_focus", 1, crate::page_focus::loses);
     let gets_focus = machine(&mut tables, "gets_focus", 1, crate::page_focus::gains);
@@ -1140,6 +1152,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
+    let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
@@ -1349,6 +1362,7 @@ pub fn tables(is_asked: bool) -> Tables {
         loaded,
         frame_shows,
         frame_loads,
+        retires,
         frame_told,
         parse_address,
         encode,
@@ -1368,6 +1382,8 @@ pub fn tables(is_asked: bool) -> Tables {
         slots_change,
         area,
         refocus,
+        choice_tells,
+        choice_shows,
         attends,
         loses_focus,
         gets_focus,
@@ -1507,6 +1523,7 @@ pub fn tables(is_asked: bool) -> Tables {
             drawing: platform::own_name(store, "drawing"),
             player: platform::own_name(store, "player"),
             scrolled: platform::own_name(store, "scrolled"),
+            choice: platform::own_name(store, "choice"),
             canvas: platform::own_name(store, "canvas"),
             canvases: canvas::Canvases::default(),
             policies: RefCell::default(),

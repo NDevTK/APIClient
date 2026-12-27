@@ -10,6 +10,7 @@
 use crate::event;
 use crate::focus;
 use crate::member::web;
+use crate::select_type::{self, Fires};
 use crate::state::{States, is_disabled_control};
 use crate::target::{self, OUTSIDE};
 use crate::view;
@@ -219,6 +220,17 @@ impl Plan<'_> {
     }
 }
 
+/// Whether no mouse event is fired at the element: at an option as at a control that is disabled.
+fn is_off(states: States<'_>, r: Ref<Node>) -> bool {
+    let is_in_one = || {
+        let mut around = states.ancestors(r);
+        let select = around.find(|r| states.is_one(*r, &["select"]));
+        states.is_disabled(r) || select.is_some_and(|select| states.is_disabled(select))
+    };
+    is_disabled_control(states.store, states.mem, r)
+        || states.is_one(r, &["option", "optgroup"]) && is_in_one()
+}
+
 /// The nearest that both are in, each itself too: Pointer Events 4 §11.3's target of a click whose press and release were at different ones.
 fn common(store: &Store, mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> Option<Ref<Node>> {
     let around = pointed::around(store, mem, Some(b));
@@ -242,6 +254,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     const LEFT: i32 = 6;
     const ENTERS: i32 = 7;
     const BARE: i32 = 8;
+    const PRESSES: i32 = 9;
+    const DRAGS: i32 = 10;
+    const RELEASES: i32 = 11;
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
@@ -277,7 +292,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if old != found {
                 pointed::set_over(store, s.mem, document, found);
             }
-            let is_off = |s: &Step<'_, '_>, r| is_disabled_control(store, s.mem, r);
+            let is_off = |s: &Step<'_, '_>, r| is_off(States { store, mem: s.mem }, r);
             match (act.act, found) {
                 (Act::Leave, _) | (_, None) => {}
                 // All else is what the document in there hears.
@@ -353,12 +368,17 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let r = node::of_value(at);
             let is_quiet = pointed::of(s.mem, document).is_some_and(|of| of.is_quiet != 0);
             let is_mute = match &name[..] {
-                "mousedown" | "mouseup" => is_quiet || is_disabled_control(store, s.mem, r),
+                "mousedown" | "mouseup" => is_quiet || is_off(States { store, mem: s.mem }, r),
                 "mousemove" => is_quiet,
                 kind_of if is_edge(kind_of) => !hears(s, r, kind),
                 _ => false,
             };
             if is_mute {
+                // The focus goes where it would all the same.
+                if name == "mousedown" && !is_quiet {
+                    s.set(LOOKS, at);
+                    return s.to(TAKES);
+                }
                 return Next::More;
             }
             if name == "pointerdown" {
@@ -395,6 +415,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     return s.to(TAKES);
                 }
                 "wheel" if !is_canceled => return s.to(SCROLLS),
+                "mousemove" if !is_canceled && act.buttons & 1 != 0 => return s.to(DRAGS),
+                "mouseup" if !is_canceled && matches!(act.act, Act::Release(0, _)) => {
+                    return s.to(RELEASES);
+                }
                 _ => {}
             }
             s.to(TELLS)
@@ -432,7 +456,31 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let is_seen = focus::takes_text(states, node::of_value(found));
             let flags = if is_seen { 0 } else { focus::UNSEEN };
             kept::set_pointed(s.mem, document, true);
-            s.run(web(store).refocus, [found, Value::int(flags)], GOT, TELLS)
+            let then = match act.act {
+                Act::Press(0, _) => PRESSES,
+                _ => TELLS,
+            };
+            s.run(web(store).refocus, [found, Value::int(flags)], GOT, then)
+        }
+        // What the event of the last one of the plan does to a select.
+        stage @ (PRESSES | DRAGS | RELEASES) => {
+            let last = s.number(DONE) as u32 - 1;
+            let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, last * 3 + 1);
+            let at = node::of_value(at.expect("a target"));
+            if stage == RELEASES {
+                return match need!(select_type::releases(s, at)) {
+                    None | Some((_, Fires::Nothing)) => s.to(TELLS),
+                    Some((select, fires)) => {
+                        let given = [Value::object(select), Value::boolean(fires == Fires::Both)];
+                        s.run(web(store).choice_tells, given, GOT, TELLS)
+                    }
+                };
+            }
+            match stage {
+                PRESSES => need!(select_type::presses(s, at, act.keys)),
+                _ => need!(select_type::drags(s, at)),
+            }
+            s.to(TELLS)
         }
         _ => {
             let Act::Wheel(delta) = act.act else {

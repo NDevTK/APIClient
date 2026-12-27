@@ -1,0 +1,10 @@
+# Google Chrome for Testing 159.0.8154.112
+sets 0 first,a,,1,/storage-frames.html,true,true,true,true,false,false | second,a,,1,/storage-frames.html,true,true,true,true,false,false
+sets the same 0 
+a frame sets another 0 page,a,1,2,blank,true,true,true,true,false,false | second,a,1,2,blank,true,true,true,true,false,false
+of the session 0 first,b,,3,blank,true,false,true,true,false,false | page,b,,3,blank,true,false,true,true,false,false
+removes 0 first,a,2,,/storage-frames.html,true,true,true,true,false,false | second,a,2,,/storage-frames.html,true,true,true,true,false,false
+removes none 0 
+clears 0 first,,,,/storage-frames.html,true,false,true,true,false,false | second,,,,/storage-frames.html,true,false,true,true,false,false
+clears none 0 
+without the first 0 second,d,,x,/storage-frames.html,true,true,true,true,false,false

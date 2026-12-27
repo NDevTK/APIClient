@@ -89,7 +89,6 @@ pub mod node;
 pub mod notification;
 pub mod observer;
 pub mod others;
-pub mod outside;
 pub mod own_page;
 mod page_focus;
 pub mod parent;
@@ -111,6 +110,7 @@ pub mod rendering;
 pub mod reopen;
 pub mod request;
 pub mod resize;
+pub mod root;
 pub mod scan;
 pub mod scheduler;
 pub mod scheme;
@@ -118,6 +118,7 @@ pub mod script;
 pub mod search_params;
 pub mod security_policy;
 pub mod select;
+mod select_type;
 pub mod selection;
 mod sensors;
 pub mod shadow;
@@ -214,7 +215,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<event_source::Source>(),
     Kind::of::<coming::Coming>(),
     Kind::of::<worker::Worker>(),
-    Kind::of::<outside::Outside>(),
+    Kind::of::<root::Root>(),
+    Kind::of::<root::Partition>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),

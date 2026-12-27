@@ -14,7 +14,7 @@ use crate::cookie_store;
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Act, Built};
-use crate::outside;
+use crate::root;
 use crate::visit::{self, Happened};
 use crate::window;
 use cookies::{Host, SameSite, Source, Uri, path_match};
@@ -162,13 +162,13 @@ pub const DOCUMENT: &[Built] = &[Built {
 }];
 
 fn cookies(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Cookies> {
-    let site = window::site(interpreter, mem);
-    if let Some(kept) = mem.get(site).cookies.some() {
+    let of = root::partition(interpreter, mem);
+    if let Some(kept) = mem.get(of).cookies.some() {
         return kept;
     }
     let (r, new) = mem.make::<Cookies>(0);
     new.outside = Value::HOLE;
-    mem.edit(site).cookies = r;
+    mem.edit(of).cookies = r;
     r
 }
 
@@ -225,15 +225,31 @@ pub fn is_local(host: &str) -> bool {
 }
 
 /// Gives the document what the visit finds: each a set-cookie-string that sets the cookie from its address, the first created
-/// first. Before any script runs.
+/// first. It takes the place of what the documents that share it had of the same cookie. Before any script of it runs.
 pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
+    let r = cookies(interpreter, mem);
     for cookie in found {
         let cookie = text::of_str(mem, cookie);
         if let Some(row) = received(interpreter, mem, cookie, true) {
-            let r = cookies(interpreter, mem);
-            let list = mem.get(r).found.extend(mem, row.cells());
-            mem.edit(r).found = list;
+            let Cookies { found, written, .. } = *mem.get(r);
+            let [found, written] = [found, written].map(|list| without(mem, list, &row));
+            let found = found.extend(mem, row.cells());
+            let of = mem.edit(r);
+            (of.found, of.written) = (found, written);
         }
+    }
+    let of = mem.edit(r);
+    (of.is_asked, of.outside) = (0, Value::HOLE);
+}
+
+/// The rows of the list but for those of this cookie.
+fn without(mem: &mut Mem, list: List, row: &Row) -> List {
+    let mut all = Row::all(mem, list);
+    let count = all.len();
+    all.retain(|old| !old.is_same(row));
+    match all.len() == count {
+        true => list,
+        false => List::default().extend(mem, all.into_iter().flat_map(Row::cells)),
     }
 }
 
@@ -241,7 +257,6 @@ pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
 pub fn renew(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
     let r = cookies(interpreter, mem);
     let of = mem.edit(r);
-    (of.is_asked, of.outside) = (0, Value::HOLE);
     (of.found, of.written) = (List::default(), List::default());
     fill(interpreter, mem, found);
 }
@@ -328,7 +343,7 @@ fn write(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     if !is_ours {
         return Ok(Value::UNDEFINED);
     }
-    if let Some(why) = outside::refuses(call.interpreter, call.mem, "Cookies are") {
+    if let Some(why) = root::refuses(call.interpreter, call.mem, "Cookies are") {
         return Err(exception::throw(call, "SecurityError", &why));
     }
     sets(call.interpreter, call.mem, given);
@@ -339,7 +354,7 @@ fn write(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 pub fn sets(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: Value) -> bool {
     let said = text::whole(interpreter.store, mem, given);
     visit::happened(interpreter, mem, || Happened::Cookie(said.to_string()));
-    let same_site = !outside::is_cross_site(interpreter, mem);
+    let same_site = !root::is_cross_site(interpreter, mem);
     let Some(mut row) = received(interpreter, mem, given, same_site) else {
         return false;
     };
@@ -405,7 +420,7 @@ pub fn listed(
 
 pub fn read(s: &mut Step<'_, '_>) -> Next {
     let is_ours = s.this_node() == window::document(s.interpreter, s.mem);
-    let refused = outside::refuses(s.interpreter, s.mem, "Cookies are");
+    let refused = root::refuses(s.interpreter, s.mem, "Cookies are");
     if let Some(why) = refused.filter(|_| is_ours) {
         return exception::next(s, "SecurityError", &why);
     }

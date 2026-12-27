@@ -227,12 +227,15 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
             "size" => {
                 let (width, height) = words[1].split_once('x').expect("two sides");
                 let view = [width, height].map(|side| number(side) as u32);
-                return Changed::Window(Window {
-                    view,
-                    ..Window::default()
-                });
+                return Changed::Window(
+                    0,
+                    Window {
+                        view,
+                        ..Window::default()
+                    },
+                );
             }
-            "move" => {
+            "move" | "drag" => {
                 let at = [number(words[1]), number(words[2])];
                 let from: [f64; 2] = was.replace(at).unwrap_or(at);
                 (pointer.at, pointer.moved) = (at, [at[0] - from[0], at[1] - from[1]]);
@@ -348,7 +351,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let part = parts.next().map(String::from_iter);
                 is_closed = part.is_none();
                 let part = part.map(|part| Value::name(store.name(&part).0));
-                pages.feed(&mut world, part);
+                pages.feed(&mut world, 0, part);
             }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             Rest::Script(interpret::Rest::Missing(code)) => {
@@ -989,6 +992,23 @@ fn the_sheet_of_a_link_holds_until_the_next_one_came() {
 }
 
 #[test]
+fn a_field_of_files_has_the_parts_that_it_has_in_chrome() {
+    check("file-fields");
+}
+
+#[test]
+fn a_list_box_has_the_rows_that_it_has_in_chrome() {
+    check("list-boxes");
+}
+
+#[test]
+fn a_select_is_chosen_in_as_in_chrome() {
+    check("select-keys");
+    check("list-acts");
+    check("disabled-press");
+}
+
+#[test]
 fn a_button_stands_on_its_last_line_as_in_chrome() {
     check("button-lines");
 }
@@ -1006,6 +1026,7 @@ fn lines_have_hyphens_as_in_chrome() {
 #[test]
 fn lines_have_tabs_as_in_chrome() {
     check("tabs");
+    check("tabs-more");
 }
 
 #[test]
@@ -1628,6 +1649,7 @@ fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
     check("frame-replaced");
+    check("storage-frames");
 }
 
 #[test]

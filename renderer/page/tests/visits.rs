@@ -69,8 +69,8 @@ fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
                 came.left
                     .push(Ok((format!("{} {}", sent.method, sent.address), aim)));
             }
-            Rest::Leaves(Leaves::Reload) => came.left.push(Err(0)),
-            Rest::Leaves(Leaves::Go(delta)) => came.left.push(Err(delta)),
+            Rest::Leaves(Leaves::Reload(_)) => came.left.push(Err(0)),
+            Rest::Leaves(Leaves::Go(_, delta)) => came.left.push(Err(delta)),
             Rest::Done => match goes.next() {
                 Some(delta) => pages.go(&mut world, *delta),
                 None => break,
@@ -781,4 +781,94 @@ fn a_port_goes_to_another_renderer() {
         Err(Does::Closes(3)),
     ];
     assert_eq!(Vec::from_iter(said), expected);
+}
+
+/// HTML §8.1.2 "agent clusters": the documents of one origin are in one world, wherever their frames stand, and each goes and comes by itself.
+/// As Chrome 159 has it by testing/wire_clusters_native.mjs.
+#[test]
+fn documents_beside_each_other_are_in_one_world() {
+    enum Does {
+        Joins(u32, u32, &'static str),
+        Retires(u32),
+    }
+    let around = Around {
+        origins: &["https://b.test"],
+        windows: &[OTHERS],
+        others: &[Became::Enters {
+            window: OTHERS + 1,
+            around: OTHERS,
+            place: 1,
+            name: "two".to_owned(),
+        }],
+        sandbox: None,
+        base: "",
+        own: "",
+        is_cross_site: true,
+        site: "https://b.test",
+    };
+    let sources = [("location.href", ADDRESS)];
+    let visit = Visit {
+        within: Some(around),
+        local: &[("k", "v")],
+        ..plain(&sources)
+    };
+    let first = "<script>mark = 'one'; const two = parent.two; localStorage.k = 'w'; seen = (w) => { try { return w.mark } catch (e) { return e.name } };
+        addEventListener('pagehide', () => print('one hides')); setInterval(() => seen(two), 10);</script>";
+    let second = "<script>mark = 'two'; count = 0; print(parent[0].mark, parent[0].parent === parent, parent[1] === self, localStorage.k, frameElement, parent[0].seen(parent));
+        print(document.referrer, top === parent, parent[0].eval('1') === 1); parent[0].postMessage('hello'); parent[0].onmessage = (e) => print(e.data, e.source === self, e.origin);
+        onload = () => print('two is loaded'); addEventListener('pagehide', () => print('two hides'));</script><iframe name=in></iframe>";
+    let third = "<script>mark = 'three'; print(parent[1].mark, parent[1].two === undefined, parent[0] === self, name); onload = () => print('three is loaded');</script>";
+    let does = [
+        Does::Joins(OTHERS + 1, 7, second),
+        Does::Retires(0),
+        Does::Joins(0, 8, third),
+        Does::Retires(OTHERS + 1),
+        Does::Retires(0),
+    ];
+    let store = renderer_page::asked_store();
+    let mut pages = Pages::new(&store);
+    pages.notes = true;
+    let mut world = World::new(&renderer_page::heap(1 << 30));
+    pages.open(&mut world, &visit);
+    feed(&mut world, &store, first);
+    let mut does = does.into_iter();
+    let mut loaded = Vec::new();
+    let mut turns = 0;
+    loop {
+        let rest = pages.run(&mut world, &mut Work::new(1 << 20));
+        for of in pages.happened(&mut world) {
+            loaded.extend((of.what == Happened::Loaded).then_some(of.document));
+        }
+        turns += 1;
+        match rest {
+            // A timer of the page has no end, so what comes next comes behind a while.
+            Rest::Waits { time: Some(_), .. } if turns % 32 != 0 => {}
+            Rest::Waits { .. } | Rest::Done => match does.next() {
+                Some(Does::Joins(window, number, markup)) => {
+                    pages.joins(&mut world, [window, number], &visit);
+                    for text in [Some(Value::name(store.name(markup).0)), None] {
+                        pages.feed(&mut world, number, text);
+                    }
+                }
+                Some(Does::Retires(window)) => {
+                    pages.changed(&mut world, &Changed::Retires(window));
+                }
+                None => break,
+            },
+            rest => goes_on(&store, &mut world, rest),
+        }
+    }
+    assert_eq!(pages.threw(), [""; 0]);
+    let expected = [
+        "one true true w null SecurityError",
+        " true true",
+        "hello true https://a.test",
+        "two is loaded",
+        "one hides",
+        "two true true ",
+        "three is loaded",
+        "two hides",
+    ];
+    assert_eq!(pages.interpreter.printed, expected);
+    assert_eq!(loaded, [0, 7, 8]);
 }

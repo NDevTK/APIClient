@@ -3,7 +3,7 @@
 use crate::images::{Asked, Files};
 use crate::records::Texts;
 use crate::visit::{Found, Told, did, done, filled, posted};
-use apiclient_messages::visit::{Content, Input, Opens};
+use apiclient_messages::visit::{Content, Input as Given, Opens};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use encoding::{Decoder, Encoding};
@@ -11,21 +11,108 @@ use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Question, Record, Sighting};
-use renderer_solver::{Ask, Came, Explorer, Shown};
-use renderer_solver::{Comes, Finding};
+use renderer_solver::{Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-enum State<'s> {
+/// A document on its way.
+enum Coming {
     /// What it finds comes, as so many bytes of an `Opens` so far.
-    Opening(Vec<u8>),
-    /// So many of its bytes came, and not enough yet to know their encoding, or a picture whole. What the person did waits, each with its moment.
-    Loading {
-        opens: Box<Opens>,
-        body: Vec<u8>,
-        done: Vec<(f64, renderer_solver::Input)>,
-    },
-    Solving(Box<Explorer<'s>>),
+    Opens(Vec<u8>),
+    /// So many of its bytes came, and not enough yet to know their encoding, or a picture whole.
+    Bytes { opens: Box<Opens>, body: Vec<u8> },
+    /// What makes the text of the bytes that are still to come.
+    Text(Box<Decoder>),
+    /// All is there.
+    Whole,
+}
+
+/// What comes of its next bytes.
+enum Next {
+    /// It begins, with the first of its text, or its file where that is a picture.
+    Begins(Box<Begun>, String),
+    Text(String),
+}
+
+/// What a document finds.
+struct Begun {
+    opens: Box<Opens>,
+    file: Vec<u8>,
+    encoding: Encoding,
+}
+
+impl Finds for Begun {
+    fn visit(&self, run: &mut dyn FnMut(&Visit<'_>)) {
+        let found = Found::new(&self.opens, &self.file);
+        run(&found.visit(true, self.encoding));
+    }
+}
+
+impl Coming {
+    fn opens(&mut self, bytes: &[u8], last: bool) {
+        let Coming::Opens(all) = self else {
+            panic!("what a document finds came behind its last part");
+        };
+        all.extend_from_slice(bytes);
+        if last {
+            let opens = Opens::of(all).expect("the zone says what a document finds");
+            *self = Coming::Bytes {
+                opens: Box::new(opens),
+                body: Vec::new(),
+            };
+        }
+    }
+
+    /// None where too few came by now.
+    fn body(&mut self, bytes: &[u8], last: bool) -> Option<Next> {
+        let (opens, body) = match self {
+            Coming::Text(decoder) => {
+                let text = decoded(decoder, bytes, last);
+                if last {
+                    *self = Coming::Whole;
+                }
+                return Some(Next::Text(text));
+            }
+            Coming::Bytes { opens, body } => (opens, body),
+            _ => panic!("bytes of a document came before what it finds, or behind its last"),
+        };
+        body.extend_from_slice(bytes);
+        let of = mime_sniff::Comes::of(&opens.kind).expect("the zone gives what is shown");
+        let is_picture = of == mime_sniff::Comes::Picture;
+        let header = Encoding::of_label(&opens.charset);
+        if !last && (is_picture || !sniffed::is_settled(body, of.into(), header)) {
+            return None;
+        }
+        let (encoding, mark) = match is_picture {
+            true => (Encoding::UTF_8, 0),
+            false => sniffed::of(body, of.into(), header, None),
+        };
+        let mut decoder = Decoder::new(encoding);
+        let (text, file) = match is_picture {
+            true => (String::new(), std::mem::take(body)),
+            false => (decoded(&mut decoder, &body[mark..], last), Vec::new()),
+        };
+        let rest = match last {
+            true => Coming::Whole,
+            false => Coming::Text(Box::new(decoder)),
+        };
+        let Coming::Bytes { opens, .. } = std::mem::replace(self, rest) else {
+            unreachable!("it was just looked at");
+        };
+        let begun = Begun {
+            opens,
+            file,
+            encoding,
+        };
+        Some(Next::Begins(Box::new(begun), text))
+    }
+}
+
+/// A document that stands beside the first: its window, and what the solver of the page calls it.
+struct Beside {
+    window: u32,
+    number: u32,
+    coming: Coming,
 }
 
 pub struct Document<'s> {
@@ -35,9 +122,12 @@ pub struct Document<'s> {
     memory: usize,
     /// It rests once this is done.
     pub work: u32,
-    state: State<'s>,
-    /// What makes the text of the bytes that are still to come.
-    decoder: Option<Decoder>,
+    coming: Coming,
+    /// None before enough of it came.
+    explorer: Option<Box<Explorer<'s>>>,
+    /// What the person did before that, each with its moment.
+    done_early: Vec<(f64, renderer_solver::Input)>,
+    beside: HashMap<Number, Beside>,
     gaps: Known,
     /// The texts that its records name.
     pub texts: Texts,
@@ -103,8 +193,10 @@ impl<'s> Document<'s> {
             paths,
             memory,
             work,
-            state: State::Opening(Vec::new()),
-            decoder: None,
+            coming: Coming::Opens(Vec::new()),
+            explorer: None,
+            done_early: Vec::new(),
+            beside: HashMap::new(),
             gaps: Known::default(),
             texts: Texts::default(),
             threw: Known::default(),
@@ -116,20 +208,22 @@ impl<'s> Document<'s> {
         }
     }
 
-    /// Takes the next bytes of what it finds.
-    pub fn opens(&mut self, bytes: &[u8], last: bool) {
-        let State::Opening(all) = &mut self.state else {
-            panic!("what a document finds came behind its last part");
+    /// Another document of its origin stands beside it: see `ToRenderer::Joins`.
+    pub fn joins(&mut self, document: Number, window: u32, number: u32) {
+        let beside = Beside {
+            window,
+            number,
+            coming: Coming::Opens(Vec::new()),
         };
-        all.extend_from_slice(bytes);
-        if last {
-            let opens = Opens::of(all).expect("the zone says what a document finds");
-            self.state = State::Loading {
-                opens: Box::new(opens),
-                body: Vec::new(),
-                done: Vec::new(),
-            };
-        }
+        let was = self.beside.insert(document, beside);
+        assert!(was.is_none(), "{document:?} stands here already");
+    }
+
+    /// Takes the next bytes of what it finds, or what one beside it does.
+    pub fn opens(&mut self, document: Number, bytes: &[u8], last: bool) {
+        let beside = self.beside.get_mut(&document);
+        let coming = beside.map_or(&mut self.coming, |beside| &mut beside.coming);
+        coming.opens(bytes, last);
     }
 
     /// Takes the next bytes, which came at that moment, and begins once enough are there to say what they are.
@@ -140,48 +234,31 @@ impl<'s> Document<'s> {
         (bytes, at): (&[u8], u32),
         last: bool,
     ) {
-        if let Some(mut decoder) = self.decoder.take() {
-            let text = decoded(&mut decoder, bytes, last);
-            let explorer = self.solver();
-            if !text.is_empty() {
-                explorer.reads(Some(&text), at.into());
-            }
-            if last {
-                explorer.reads(None, at.into());
-            } else {
-                self.decoder = Some(decoder);
-            }
-            self.runs = self.work > 0;
+        let Some(next) = self.coming.body(bytes, last) else {
             return;
-        }
-        let State::Loading { opens, body, done } = &mut self.state else {
-            panic!("bytes of a document came before what it finds, or behind its last");
         };
-        body.extend_from_slice(bytes);
-        let of = mime_sniff::Comes::of(&opens.kind).expect("the zone gives what is shown");
-        let is_picture = of == mime_sniff::Comes::Picture;
-        let header = Encoding::of_label(&opens.charset);
-        if !last && (is_picture || !sniffed::is_settled(body, of.into(), header)) {
-            return;
-        }
+        let (begun, markup) = match next {
+            Next::Begins(begun, markup) => (begun, markup),
+            Next::Text(text) => {
+                let explorer = self.solver();
+                if !text.is_empty() {
+                    explorer.reads(Some(&text), at.into());
+                }
+                if last {
+                    explorer.reads(None, at.into());
+                }
+                self.runs = self.work > 0;
+                return;
+            }
+        };
         let is_visit = self.paths == Paths::Visit;
-        let (encoding, mark) = match is_picture {
-            true => (Encoding::UTF_8, 0),
-            false => sniffed::of(body, of.into(), header, None),
-        };
-        let mut decoder = Decoder::new(encoding);
-        let (markup, file) = match is_picture {
-            true => (String::new(), &body[..]),
-            false => (decoded(&mut decoder, &body[mark..], last), &[][..]),
-        };
-        let found = Found::new(opens, file);
-        let visit = found.visit(is_visit, encoding);
+        let found = Found::new(&begun.opens, &begun.file);
+        let visit = found.visit(is_visit, begun.encoding);
         let mut explorer = match last {
             true => Explorer::within(self.memory, store, &markup, &visit),
             false => {
                 let mut explorer = Explorer::in_pieces(self.memory, store, &visit);
                 explorer.reads(Some(&markup), at.into());
-                self.decoder = Some(decoder);
                 explorer
             }
         };
@@ -191,18 +268,53 @@ impl<'s> Document<'s> {
         if is_visit {
             explorer.paints_with(faces.clone());
         }
-        for (at, input) in done.drain(..) {
+        for (at, input) in self.done_early.drain(..) {
             explorer.does(at, input);
         }
-        self.state = State::Solving(Box::new(explorer));
+        self.explorer = Some(Box::new(explorer));
         self.runs = true;
     }
 
-    fn solver(&mut self) -> &mut Explorer<'s> {
-        let State::Solving(explorer) = &mut self.state else {
-            panic!("a document runs before all of its bytes came");
+    /// The same of a document beside it, which begins at a moment of the page.
+    pub fn body_beside(&mut self, document: Number, (bytes, at): (&[u8], u32), last: bool) {
+        let beside = self.beside.get_mut(&document);
+        let Beside {
+            window,
+            number,
+            coming,
+        } = beside.expect("it was said to stand here");
+        let (window, number) = (*window, *number);
+        let Some(next) = coming.body(bytes, last) else {
+            return;
         };
-        explorer
+        let text = match next {
+            Next::Begins(finds, text) => {
+                let kind = mime_sniff::Comes::of(&finds.opens.kind);
+                let is_picture = kind == Some(mime_sniff::Comes::Picture);
+                let joins = Input::Joins {
+                    window,
+                    number,
+                    finds,
+                };
+                self.tells(at, joins);
+                // Its file is in what it finds.
+                if is_picture {
+                    return;
+                }
+                text
+            }
+            Next::Text(text) => text,
+        };
+        let text = Some(text).filter(|text| !text.is_empty());
+        let last = last.then_some(None);
+        for text in text.map(Some).into_iter().chain(last) {
+            self.tells(at, Input::Reads { number, text });
+        }
+    }
+
+    fn solver(&mut self) -> &mut Explorer<'s> {
+        let explorer = self.explorer.as_mut();
+        explorer.expect("a document runs once enough of it came")
     }
 
     pub fn is_visits(&self) -> bool {
@@ -210,14 +322,12 @@ impl<'s> Document<'s> {
     }
 
     pub fn is_painting(&self) -> bool {
-        matches!(&self.state, State::Solving(explorer) if explorer.is_painting())
+        self.explorer.as_ref().is_some_and(|of| of.is_painting())
     }
 
     /// Goes on with the picture of the visit. The next one once it is whole, with what was left out of it said, and when the page was so.
     pub fn paint(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Option<(u32, Shown)> {
-        let State::Solving(explorer) = &mut self.state else {
-            return None;
-        };
+        let explorer = self.explorer.as_mut()?;
         let (at, shown) = explorer.paint(quantum)?;
         if let Shown::Page(picture) = &shown {
             for what in &picture.painted.gaps {
@@ -261,17 +371,25 @@ impl<'s> Document<'s> {
         }
     }
 
-    /// The person does this now. The document goes on with it once it has work.
-    pub fn person(&mut self, at: u32, input: &Input) {
-        self.does(at, done(input));
+    /// The person does this now to the document, this one or one beside it. It goes on with it once it has work.
+    pub fn person(&mut self, document: Number, at: u32, input: &Given) {
+        let window = self.beside.get(&document).map_or(0, |of| of.window);
+        if *input == Given::Retires {
+            self.beside.remove(&document);
+        }
+        self.does(at, done(window, input));
     }
 
-    fn does(&mut self, at: u32, input: renderer_solver::Input) {
+    fn does(&mut self, at: u32, input: Input) {
         self.inputs += 1;
-        if let State::Loading { done, .. } = &mut self.state {
-            return done.push((at.into(), input));
-        }
-        self.solver().does(at.into(), input);
+        self.tells(at, input);
+    }
+
+    fn tells(&mut self, at: u32, input: Input) {
+        let Some(explorer) = &mut self.explorer else {
+            return self.done_early.push((at.into(), input));
+        };
+        explorer.does(at.into(), input);
         self.runs = self.work > 0;
     }
 
@@ -314,7 +432,7 @@ impl<'s> Document<'s> {
 
     /// A font came, or the answer that names one. Whether its next turn is due now and was not before.
     pub fn goes_on(&mut self) -> bool {
-        let State::Solving(explorer) = &mut self.state else {
+        let Some(explorer) = &mut self.explorer else {
             return false;
         };
         let was = self.runs;
@@ -337,9 +455,8 @@ impl<'s> Document<'s> {
 
     /// Goes on for as much work and says what came of it. What waits behind that.
     pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Waits {
-        let State::Solving(explorer) = &mut self.state else {
-            panic!("a document runs before all of its bytes came");
-        };
+        let explorer = self.explorer.as_mut();
+        let explorer = explorer.expect("a document runs once enough of it came");
         let waits = explorer.turn(quantum);
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let ended = explorer.ended.drain(..);
@@ -415,16 +532,14 @@ impl<'s> Document<'s> {
 
     /// The window takes another picture of the visit from now on, or no more until it says so.
     pub fn looks(&mut self, is_on: bool) {
-        if let State::Solving(explorer) = &mut self.state {
+        if let Some(explorer) = &mut self.explorer {
             explorer.looks(is_on);
         }
     }
 
     /// When something that the person sees of the visit at rest moves, once for each such moment.
     pub fn moves(&mut self) -> Option<u32> {
-        let State::Solving(explorer) = &self.state else {
-            return None;
-        };
+        let explorer = self.explorer.as_ref()?;
         let rests = !self.runs && self.work == 0;
         let at = explorer.moves_at().filter(|_| rests)?.ceil() as u32;
         (self.moves.replace(at) != Some(at)).then_some(at)

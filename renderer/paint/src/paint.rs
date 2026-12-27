@@ -79,7 +79,7 @@ pub struct Page<'a> {
     pub image: Images<'a>,
     pub pictures: Pictures<'a>,
     /// What this element is, if it is a control.
-    pub look: &'a dyn Fn(Ref<Node>) -> Option<Look>,
+    pub look: &'a dyn Fn(&Shown) -> Option<Look>,
     pub canvases: &'a Canvases,
     /// Of a document in a frame whether the element that shows it is of the dark scheme.
     pub around: Option<bool>,
@@ -1027,7 +1027,7 @@ impl Drawing {
         let style = style.expect("what has an outline has a style");
         let look = match is(style.named("appearance"), "none") {
             true => None,
-            false => (page.look)(shown.of),
+            false => (page.look)(shown),
         };
         match outline.step(laid, (style, look), work) {
             Some(drawn) => {
@@ -1458,7 +1458,7 @@ impl Drawing {
         };
         let look = match is(style.named("appearance"), "none") {
             true => None,
-            false => (page.look)(shown.of),
+            false => (page.look)(shown),
         };
         let drawn = look.map(|look| {
             let inset = |side: usize| own.border[side] + fragment.padding[side];
@@ -1641,7 +1641,7 @@ impl Drawing {
             (None, Pictured::Broken) => Source::Own(crate::broken::sign()),
             (None, Pictured::Nothing) => {
                 // Its box is all that a check box shows.
-                let look = (page.look)(unit.shown(laid).of);
+                let look = (page.look)(unit.shown(laid));
                 if !look.is_some_and(|look| control::is_own(look.kind, style)) {
                     self.painted.gaps.insert("what a replaced element shows");
                 }
@@ -1828,7 +1828,16 @@ impl Drawing {
                 false,
             ));
             all.extend(over.iter().cloned().map(black));
-            self.has_text |= self.through.takes(&grounds, own.unit.space.transform, &all);
+            // As in Chrome 159 it is there as if nothing between it and the box were scrolled.
+            let mut within = own.unit.space.transform;
+            while let Some(scrolled) = found
+                .scrolled
+                .iter()
+                .find(|of| Some(of.transform) == within)
+            {
+                within = scrolled.of.space.transform;
+            }
+            self.has_text |= self.through.takes(&grounds, within, &all);
         }
         for (shape, paint) in shadow::of_text(style, &glyphs.outlines, current) {
             self.put_with(place_in, shape, paint);

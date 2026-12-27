@@ -16,7 +16,7 @@ pub mod transaction;
 use crate::event::{self, flag as event_flag};
 use crate::given::Given;
 use crate::member::web;
-use crate::{exception, platform, target, window};
+use crate::{exception, platform, root, target, window};
 use records::Records;
 use renderer_heap::{List, Mem, Record, Ref, Value, record};
 use renderer_idl::Home;
@@ -364,22 +364,27 @@ pub fn names_of_indexes(store: &Store, mem: &mut Mem, of: Ref<ObjectStore>) -> V
 
 /// The factory of the window, which `indexedDB` makes.
 fn factory(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Factory> {
-    let site = window::site(interpreter, mem);
-    if let Some(known) = mem.get(site).databases.some() {
+    let of = root::partition(interpreter, mem);
+    if let Some(known) = mem.get(of).databases.some() {
         return known;
     }
     let (new, _) = mem.make::<Factory>(0);
-    mem.edit(site).databases = new;
+    mem.edit(of).databases = new;
     new
 }
 
 /// HTML §8.1.7.3 "perform a microtask checkpoint", its step "cleanup Indexed Database transactions": those that a script made rest
 /// until one of their requests tells of its result.
 pub fn cleanup(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let site = window::site(interpreter, mem);
-    let Some(factory) = mem.get(site).databases.some() else {
-        return;
-    };
+    let all = mem.get(window::site(interpreter, mem)).partitions;
+    let all = all.into_iter().filter_map(Ref::some);
+    let all = all.filter_map(|of| mem.get(of).databases.some());
+    for of in Vec::from_iter(all) {
+        cleans(interpreter, mem, of);
+    }
+}
+
+fn cleans(interpreter: &mut Interpreter<'_>, mem: &mut Mem, factory: Ref<Factory>) {
     let fresh = std::mem::take(&mut mem.edit(factory).fresh);
     for one in fresh.iter(mem).collect::<Vec<_>>() {
         let one = of_value::<Transaction>(one);

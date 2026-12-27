@@ -89,6 +89,9 @@ impl Breaker<'_> {
             }
         };
         let (_, width) = sign(faces, self.style, &text, line.is_rtl);
+        if self.cuts_middle {
+            return self.in_middle(faces, line, room, (&text, width));
+        }
         // From where to where the margin box of each goes that is in the flow of the line.
         let area = |piece: &Piece| match (piece.shows, &self.inline.items[piece.item as usize]) {
             (Shows::Text(..) | Shows::Hyphen(_), _) => {
@@ -149,6 +152,71 @@ impl Breaker<'_> {
             });
         }
         None
+    }
+
+    /// TruncateLineInTheMiddle, for a line whose last piece alone is a text: as much of its end stands behind the sign as of its beginning
+    /// before it. The sign and what is behind are painted as one text.
+    fn in_middle(
+        &self,
+        faces: &mut dyn Faces,
+        line: &Line,
+        room: &Room,
+        (text, width): (&[u16], LayoutUnit),
+    ) -> Option<Ellipsis> {
+        let is_text = |piece: &&Piece| matches!(piece.shows, Shows::Text(..));
+        let (at, piece) = match line.is_rtl {
+            true => (0, line.pieces.first().filter(is_text)?),
+            false => (line.pieces.len() - 1, line.pieces.last().filter(is_text)?),
+        };
+        let gone = match line.is_rtl {
+            true => room.start - piece.at[0] - piece.size[0],
+            false => piece.at[0] - room.start,
+        };
+        let rest = room.width - gone;
+        if rest <= width {
+            return None;
+        }
+        let half = (rest - width).half();
+        let cut = self.cut_text(line, piece, half, true)?;
+        let rest = half + half - cut.width.or_zero();
+        let Shows::Text(start, end) = piece.shows else {
+            unreachable!("it is a text");
+        };
+        let widths = Widths {
+            measured: self.measured,
+            spread: line.spread.as_deref(),
+        };
+        let units = |from: u32, to: u32| &self.inline.units[from as usize..to as usize];
+        let mut ends = self.letters(start, end);
+        ends.insert(0, 0);
+        let is_along = piece.is_rtl() == line.is_rtl;
+        let behind = match is_along {
+            true => {
+                let mut ends = ends.iter().map(|at| start + at);
+                let from = ends.find(|at| widths.width(*at..end) < rest)?;
+                units(from.max(cut.units.1), end)
+            }
+            false => {
+                let mut ends = ends.iter().rev().map(|at| start + at);
+                let to = ends.find(|at| widths.width(start..*at) < rest)?;
+                units(start, to.min(cut.units.0))
+            }
+        };
+        let text: Arc<[u16]> = [text, behind].concat().into();
+        let (_, width) = sign(faces, self.style, &text, line.is_rtl);
+        let left = piece.at[0] + cut.shift;
+        Some(Ellipsis {
+            text,
+            left: if line.is_rtl {
+                left - width
+            } else {
+                left + cut.width
+            },
+            width,
+            behind: at as u32,
+            cut: Some(cut),
+            hides: Vec::new(),
+        })
     }
 
     /// What of a text goes into so much room, or none where that is nothing of it or all: of one that is the first of its line it is a
