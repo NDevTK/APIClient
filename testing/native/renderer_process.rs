@@ -7,7 +7,7 @@
 //!   cargo test -p apiclient-renderer-process
 
 use apiclient_messages::fonts::{File, Font, Question};
-use apiclient_messages::picture::{Area as Part, Frame, MEMORY, TILE, TILES, Tile};
+use apiclient_messages::picture::{Area as Part, Frame, MEMORY, TILE, TILES, Tile, Wanted};
 use apiclient_messages::records::{Content, Finding, Long, Record, Runs, Sighting, Step};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Size, Target, Window};
@@ -1032,14 +1032,18 @@ fn a_page_is_drawn_where_it_is_wanted() {
     const BLUE: Option<[u8; 3]> = Some([0, 136, 255]);
     const GREEN: Option<[u8; 3]> = Some([0, 170, 0]);
     let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
+    let part = |top, bottom| Part {
+        left: 0,
+        top,
+        right: 1280,
+        bottom,
+    };
     let shown = |frame, top, bottom| ToRenderer::Shown {
         document: Document(1),
         frame,
-        wants: Part {
-            left: 0,
-            top,
-            right: 1280,
-            bottom,
+        wants: Wanted {
+            seen: part(top, bottom),
+            all: part(top, bottom),
         },
     };
     heard.commit(1, "http://a.test/", "", PAGE);
@@ -1057,6 +1061,26 @@ fn a_page_is_drawn_where_it_is_wanted() {
     let (frame, pixels) = drawn(&mut heard, &places);
     // And no more than that is kept.
     assert_eq!((frame.number, pixels), (3, vec![None, None, GREEN]));
+    // What is seen and the tiles beside it come first, and then what lies further off.
+    heard.renderer.say(&ToRenderer::Shown {
+        document: Document(1),
+        frame: 3,
+        wants: Wanted {
+            seen: part(1024, 1280),
+            all: part(0, 3200),
+        },
+    });
+    let places = [[10, 767], [10, 768], [10, 1535], [10, 1536], [10, 3100]];
+    let (frame, pixels) = drawn(&mut heard, &places);
+    assert_eq!(
+        (frame.number, pixels),
+        (4, vec![None, BLUE, BLUE, None, GREEN])
+    );
+    let (frame, pixels) = drawn(&mut heard, &places);
+    assert_eq!(
+        (frame.number, pixels),
+        (5, vec![BLUE, BLUE, BLUE, BLUE, GREEN])
+    );
     heard.end();
 }
 
@@ -1233,6 +1257,67 @@ fn a_crash_is_stated() {
     assert_eq!(exit, abort_exit());
 }
 
+fn pictures_a_second() {
+    for (width, height) in [(1920, 1080), (3840, 2160)] {
+        for (name, page) in [
+            ("none", include_str!("m/d_none.html")),
+            ("blur8", include_str!("m/d_blur8.html")),
+            ("blur4+saturate", include_str!("m/d_blur4sat.html")),
+        ] {
+            let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
+            let page = format!(
+                "{page}<script>let n = 0; const c = document.querySelector('.card'); function f() {{ c.style.marginLeft = n++ % 50 + 'px'; requestAnimationFrame(f); }} f();</script>"
+            );
+            let mut of = opens("http://a.test/");
+            of.window.page = Size { width, height };
+            heard
+                .renderer
+                .open(Document(1), (WORK, u64::MAX), &of, page.as_bytes());
+            let shown = |frame| {
+                let part = Part {
+                    left: 0,
+                    top: 0,
+                    right: width.div_ceil(TILE) * TILE,
+                    bottom: height.div_ceil(TILE) * TILE,
+                };
+                let all = Part {
+                    bottom: part.bottom
+                        + if width < 3000 {
+                            height.div_ceil(TILE) * TILE
+                        } else {
+                            0
+                        },
+                    ..part.clone()
+                };
+                ToRenderer::Shown {
+                    document: Document(1),
+                    frame,
+                    wants: Wanted { seen: part, all },
+                }
+            };
+            heard.renderer.say(&shown(0));
+            let mut times = Vec::new();
+            while times.len() < 100 {
+                match heard.next() {
+                    Event::Said(ToHost::Drawn { frame, .. }) => {
+                        times.push(Instant::now());
+                        heard.renderer.say(&shown(frame.number));
+                    }
+                    event => {
+                        let _ = heard.gives_time(&event) || heard.gives_font(&event);
+                    }
+                }
+            }
+            let took = (times[99] - times[20]).as_secs_f64() / 79.0;
+            println!(
+                "{width}x{height} {name}: {:.1} pictures a second",
+                1.0 / took
+            );
+            heard.end();
+        }
+    }
+}
+
 fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     let args: Vec<String> = std::env::args().collect();
@@ -1242,6 +1327,7 @@ fn main() {
     if let Err(refused) = available() {
         panic!("this system starts no sandbox: {}", refused.0);
     }
+    pictures_a_second();
     rows_are_as_stated();
     two_documents_are_solved_beside_each_other();
     a_long_document_is_whole();

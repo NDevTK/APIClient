@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use apiclient_messages::picture::{Area, Frame};
+use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
@@ -541,7 +541,7 @@ impl Solving {
         &mut self,
         pump: &Pump,
         page: Page,
-        wants: Area,
+        wants: Wanted,
         room: u64,
     ) -> Result<PageId, Refused> {
         let solver = if self.is_disabled {
@@ -554,7 +554,7 @@ impl Solving {
     }
 
     /// Gives a page of the browser's own, which holds what `fill` says, to a renderer that has nothing else.
-    pub fn open_own(&mut self, pump: &Pump, page: Page, wants: Area) -> Result<PageId, Refused> {
+    pub fn open_own(&mut self, pump: &Pump, page: Page, wants: Wanted) -> Result<PageId, Refused> {
         let id = self.begin(pump, page, wants, None)?;
         self.pages.get_mut(&id).expect("it began").is_own = true;
         Ok(id)
@@ -564,7 +564,7 @@ impl Solving {
         &mut self,
         pump: &Pump,
         page: Page,
-        wants: Area,
+        wants: Wanted,
         solver: Option<Worker>,
     ) -> Result<PageId, Refused> {
         let mut visit = Worker::start(pump, Paths::Visit, u64::MAX, &page)?;
@@ -655,7 +655,7 @@ impl Solving {
             visit.renderer.say(&ToRenderer::Shown {
                 document: DOCUMENT,
                 frame: sees.frame,
-                wants: sees.area(),
+                wants: sees.wants(),
             });
         }
     }

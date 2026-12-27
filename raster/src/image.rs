@@ -5,7 +5,7 @@ use crate::matrix::Matrix;
 use crate::path::{Area, Rect};
 use crate::tile::{Pixel, premultiplied};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// The pixels of a picture, its rows one behind the other.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -30,8 +30,8 @@ struct Kept {
 }
 
 struct Known {
-    /// None for one that is no picture.
-    pixels: Option<Arc<Pixels>>,
+    /// None for one that is no picture. Of several threads that ask for one that is not made, one makes it and the others wait.
+    pixels: Arc<OnceLock<Option<Arc<Pixels>>>>,
     /// The turn that asked for it last.
     last: u32,
 }
@@ -69,18 +69,14 @@ impl Album {
     ) -> Option<Arc<Pixels>> {
         let mut kept = self.kept();
         let turn = kept.turn;
-        if let Some(made) = kept.all.get_mut(&key) {
-            made.last = turn;
-            return made.pixels.clone();
-        }
-        drop(kept);
-        let pixels = make().map(Arc::new);
-        let made = Known {
-            pixels: pixels.clone(),
+        let known = kept.all.entry(key).or_insert_with(|| Known {
+            pixels: Arc::default(),
             last: turn,
-        };
-        self.kept().all.insert(key, made);
-        pixels
+        });
+        known.last = turn;
+        let pixels = known.pixels.clone();
+        drop(kept);
+        pixels.get_or_init(|| make().map(Arc::new)).clone()
     }
 
     fn picture(&self, of: &Source) -> Option<Arc<Pixels>> {
