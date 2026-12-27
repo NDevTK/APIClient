@@ -197,10 +197,17 @@ pub fn status_of(s: &mut Step<'_, '_>, r: Ref<Response>, read: i32) -> Result<Va
     Err(s.run(Machine::ReadSource, [source, status], OWN, read))
 }
 
-/// Has a machine read the text of a reply into the cell where it is a source that no script has read yet: `was_read` takes it from there.
-pub fn asks(s: &mut Step<'_, '_>, r: Ref<Response>, into: usize, then: i32) -> Option<Next> {
+/// Has a machine read the text that this body of a reply spells into the cell where it is a source that no script has read yet: `was_read`
+/// takes it from there.
+pub fn asks(
+    s: &mut Step<'_, '_>,
+    r: Ref<Response>,
+    body: Value,
+    into: usize,
+    then: i32,
+) -> Option<Next> {
     let of = s.mem.get(r);
-    let (source, body) = (of.source, of.body);
+    let source = of.source;
     if !s.interpreter.asks_sources || source == Value::HOLE || of.text != Value::HOLE {
         return None;
     }
@@ -649,7 +656,9 @@ fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
     let kind = whose.kind(s.interpreter.store, s.mem);
     let promise = s.interpreter.new_promise(s.mem);
     let consumed = web(s.interpreter.store).consumed;
-    let given = [promise, text.unwrap_or(body), Value::int(how), kind];
+    // The response has a stream in place of it by then if a script asks for one.
+    let (given, kind) = text.map_or((body, kind), |response| (response, body));
+    let given = [promise, given, Value::int(how), kind];
     coming::then(s.interpreter, s.mem, body, consumed, given);
     Next::Return(promise)
 }
@@ -709,7 +718,7 @@ pub fn settles(
 }
 
 /// The task behind `reads`: the promise; the bytes or null, a body that came, or the reply whose text is asked for; what they are read as; and
-/// their type.
+/// their type, or the body of that reply.
 pub fn consumed(s: &mut Step<'_, '_>) -> Next {
     const READ: i32 = 1;
     const THREW: i32 = 2;
@@ -723,10 +732,10 @@ pub fn consumed(s: &mut Step<'_, '_>) -> Next {
         let (given, store) = (s.at(B), s.interpreter.store);
         let mut body = given;
         if let Some(r) = of_value(s.mem, given) {
-            if let Some(next) = asks(s, r, OWN, SOURCE) {
+            body = s.at(D);
+            if let Some(next) = asks(s, r, body, OWN, SOURCE) {
                 return next;
             }
-            body = s.mem.get(r).body;
             if let Some(text) = read_text(s.mem, r) {
                 let how = s.at(C).as_int().expect("how a body is read");
                 (s.frame[B], s.frame[C]) = (text, Value::int(how | IS_READ));
