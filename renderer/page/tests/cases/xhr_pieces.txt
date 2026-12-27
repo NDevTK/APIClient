@@ -1,0 +1,114 @@
+# Google Chrome for Testing 159.0.8154.112
+xhr loadstart 1 0 "" false,0,0
+xhr readystatechange 2 200 "" 
+xhr readystatechange 3 200 "aaa" 
+xhr progress 3 200 "aaa" false,3,0
+xhr readystatechange 3 200 "aaabbb" 
+xhr progress 3 200 "aaabbb" false,6,0
+xhr readystatechange 3 200 "aaabbbccc" 
+xhr progress 3 200 "aaabbbccc" false,9,0
+xhr readystatechange 4 200 "aaabbbccc" 
+xhr load 4 200 "aaabbbccc" false,9,0
+xhr loadend 4 200 "aaabbbccc" false,9,0
+xhr with a length loadstart 1 0 "" false,0,0
+xhr with a length readystatechange 2 200 "" 
+xhr with a length readystatechange 3 200 "aaa" 
+xhr with a length progress 3 200 "aaa" true,3,9
+xhr with a length readystatechange 3 200 "aaabbb" 
+xhr with a length progress 3 200 "aaabbb" true,6,9
+xhr with a length readystatechange 3 200 "aaabbbccc" 
+xhr with a length progress 3 200 "aaabbbccc" true,9,9
+xhr with a length readystatechange 4 200 "aaabbbccc" 
+xhr with a length load 4 200 "aaabbbccc" true,9,9
+xhr with a length loadend 4 200 "aaabbbccc" true,9,9
+xhr of parts of characters loadstart 1 0 "" false,0,0
+xhr of parts of characters readystatechange 2 200 "" 
+xhr of parts of characters readystatechange 3 200 "" 
+xhr of parts of characters progress 3 200 "" false,2,0
+xhr of parts of characters readystatechange 3 200 "€-" 
+xhr of parts of characters progress 3 200 "€-" false,6,0
+xhr of parts of characters readystatechange 3 200 "€-" 
+xhr of parts of characters progress 3 200 "€-" false,7,0
+xhr of parts of characters readystatechange 3 200 "€-😀�" 
+xhr of parts of characters progress 3 200 "€-😀�" false,9,0
+xhr of parts of characters readystatechange 4 200 "€-😀�" 
+xhr of parts of characters load 4 200 "€-😀�" false,9,0
+xhr of parts of characters loadend 4 200 "€-😀�" false,9,0
+xhr of json loadstart 1 0 null false,0,0
+xhr of json readystatechange 2 200 null 
+xhr of json readystatechange 3 200 null 
+xhr of json progress 3 200 null false,1,0
+xhr of json readystatechange 3 200 null 
+xhr of json progress 3 200 null false,2,0
+xhr of json readystatechange 4 200 Object 
+xhr of json load 4 200 Object false,2,0
+xhr of json loadend 4 200 Object false,2,0
+xhr of bytes loadstart 1 0 null false,0,0
+xhr of bytes readystatechange 2 200 null 
+xhr of bytes readystatechange 3 200 null 
+xhr of bytes progress 3 200 null false,3,0
+xhr of bytes readystatechange 3 200 null 
+xhr of bytes progress 3 200 null false,6,0
+xhr of bytes readystatechange 3 200 null 
+xhr of bytes progress 3 200 null false,9,0
+xhr of bytes readystatechange 4 200 ArrayBuffer 
+xhr of bytes load 4 200 ArrayBuffer false,9,0
+xhr of bytes loadend 4 200 ArrayBuffer false,9,0
+xhr of nothing loadstart 1 0 "" false,0,0
+xhr of nothing readystatechange 2 200 "" 
+xhr of nothing readystatechange 4 200 "" 
+xhr of nothing load 4 200 "" false,0,0
+xhr of nothing loadend 4 200 "" false,0,0
+xhr cut loadstart 1 0 "" false,0,0
+xhr cut readystatechange 2 200 "" 
+xhr cut readystatechange 3 200 "aaa" 
+xhr cut progress 3 200 "aaa" true,3,20
+xhr cut readystatechange 3 200 "aaabbb" 
+xhr cut progress 3 200 "aaabbb" true,6,20
+xhr cut readystatechange 3 200 "aaabbbccc" 
+xhr cut progress 3 200 "aaabbbccc" true,9,20
+xhr cut readystatechange 4 0 "" 
+xhr cut error 4 0 "" false,0,0
+xhr cut loadend 4 0 "" false,0,0
+xhr aborted loadstart 1 0 "" false,0,0
+xhr aborted readystatechange 2 200 "" 
+xhr aborted readystatechange 3 200 "aaa" 
+xhr aborted progress 3 200 "aaa" false,3,0
+xhr aborted readystatechange 3 200 "aaabbb" 
+xhr aborted progress 3 200 "aaabbb" false,6,0
+xhr aborted readystatechange 4 0 "" 
+xhr aborted abort 4 0 "" false,0,0
+xhr aborted loadend 4 0 "" false,0,0
+xhr too late loadstart 1 0 "" false,0,0
+xhr too late readystatechange 2 200 "" 
+xhr too late readystatechange 3 200 "aaa" 
+xhr too late progress 3 200 "aaa" false,3,0
+xhr too late readystatechange 3 200 "aaabbb" 
+xhr too late progress 3 200 "aaabbb" false,6,0
+xhr too late readystatechange 4 0 "" 
+xhr too late timeout 4 0 "" false,0,0
+xhr too late loadend 4 0 "" false,0,0
+xhr not found loadstart 1 0 "" false,0,0
+xhr not found readystatechange 2 404 "" 
+xhr not found readystatechange 3 404 "aaa" 
+xhr not found progress 3 404 "aaa" false,3,0
+xhr not found readystatechange 3 404 "aaabbb" 
+xhr not found progress 3 404 "aaabbb" false,6,0
+xhr not found readystatechange 3 404 "aaabbbccc" 
+xhr not found progress 3 404 "aaabbbccc" false,9,0
+xhr not found readystatechange 4 404 "aaabbbccc" 
+xhr not found load 4 404 "aaabbbccc" false,9,0
+xhr not found loadend 4 404 "aaabbbccc" false,9,0
+xhr of quick pieces loadstart 1 0 "" false,0,0
+xhr of quick pieces readystatechange 2 200 "" 
+xhr of quick pieces readystatechange 3 200 "" 
+xhr of quick pieces progress 3 200 "" false,1,0
+xhr of quick pieces readystatechange 3 200 "" 
+xhr of quick pieces progress 3 200 "" false,2,0
+xhr of quick pieces readystatechange 3 200 "abcd" 
+xhr of quick pieces progress 3 200 "abcd" false,4,0
+xhr of quick pieces progress 4 200 "abcde" false,5,0
+xhr of quick pieces readystatechange 4 200 "abcde" 
+xhr of quick pieces load 4 200 "abcde" false,5,0
+xhr of quick pieces loadend 4 200 "abcde" false,5,0
+done

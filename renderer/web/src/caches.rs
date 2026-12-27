@@ -5,6 +5,7 @@
 //! next.
 
 use crate::body::{self, Response, Whose};
+use crate::coming::{self, Whole};
 use crate::fetch;
 use crate::given::Given;
 use crate::headers::Headers;
@@ -16,7 +17,7 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::promise::Reaction;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Machine, Next, Step};
+use renderer_js::machine::{A, B, C, D, Machine, Next, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -417,8 +418,15 @@ pub const CACHE: &[Built] = &[
         let of = this_cache(s.mem, s.this_node());
         let request = copy_of(s.interpreter, s.mem, request);
         let response = body::copy(s.mem, response, bytes);
-        put_in(store, s.mem, of, request, response);
-        Next::Return(promised(s.interpreter, s.mem, Value::UNDEFINED))
+        if coming::of(s.mem, bytes).is_none() {
+            put_in(store, s.mem, of, request, response);
+            return Next::Return(promised(s.interpreter, s.mem, Value::UNDEFINED));
+        }
+        let promise = s.interpreter.new_promise(s.mem);
+        let machine = web(store).cache_put;
+        let given = [promise, value(of), request::value(request), value(response)];
+        coming::then(s.interpreter, s.mem, bytes, machine, given);
+        Next::Return(promise)
     }),
     steps("add", 0, |s| {
         let given = s.given(0);
@@ -429,6 +437,32 @@ pub const CACHE: &[Built] = &[
         add(s, given)
     }),
 ];
+
+/// The body of a response came that put() keeps: the promise, the cache, the request and the response.
+pub fn puts(s: &mut Step<'_, '_>) -> Next {
+    let (store, promise) = (s.interpreter.store, s.at(A));
+    let (of, request, response) = (kept(s.at(B)), request::request(s.at(C)), body::of(s.at(D)));
+    let body = s.mem.get(response).body;
+    let came = coming::whole(store, s.mem, body);
+    if let Some(r) = coming::of(s.mem, body) {
+        coming::lets_go(s.mem, r);
+    }
+    let error = match came {
+        Whole::Is(bytes) => {
+            s.mem.edit(response).body = bytes;
+            put_in(store, s.mem, of, request, response);
+            let given = [promise, Value::UNDEFINED, Value::FALSE, Value::TRUE];
+            return s.run_last(Machine::Settle, given);
+        }
+        Whole::Failed => {
+            let why = "Failed to execute 'put' on 'Cache': Cache.put() encountered a network error";
+            let error = exception::object(s.interpreter, s.mem, "NetworkError", why);
+            Value::object(error)
+        }
+        Whole::Aborted(reason) => reason,
+    };
+    s.run_last(Machine::Settle, [promise, error, Value::TRUE, Value::TRUE])
+}
 
 /// What the arguments of matchAll() and keys() choose.
 #[allow(clippy::type_complexity)]
@@ -523,7 +557,24 @@ pub fn came(s: &mut Step<'_, '_>) -> Next {
     let object = s.at(B).as_object().filter(|_| s.at(C) != Value::TRUE);
     let response = object.map(|r| body::response(s.mem, r));
     let is_good = |mem: &mut Mem, r| body::is_ok(mem, r) && unkept(store, mem, r).is_none();
-    let Some(response) = response.filter(|r| is_good(s.mem, *r)) else {
+    let mut response = response.filter(|r| is_good(s.mem, *r));
+    if let Some(r) = response {
+        let body = s.mem.get(r).body;
+        if let Some(coming) = coming::of(s.mem, body) {
+            if !coming::is_over(s.mem, coming) {
+                let machine = web(store).cache_came;
+                let given = [s.at(A), s.at(B), s.at(C), Value::HOLE];
+                coming::then(s.interpreter, s.mem, body, machine, given);
+                return Next::Return(Value::UNDEFINED);
+            }
+            coming::lets_go(s.mem, coming);
+            match coming::whole(store, s.mem, body) {
+                Whole::Is(bytes) => s.mem.edit(r).body = bytes,
+                Whole::Failed | Whole::Aborted(_) => response = None,
+            }
+        }
+    }
+    let Some(response) = response else {
         cells.set(s.mem, PROMISE, Value::HOLE);
         let context = cell(s.mem, 2).as_int().expect("the member's context");
         let why = web(store).refusal(context, "Request failed");

@@ -9,6 +9,7 @@
 use apiclient_messages::fonts::{File, Font, Question};
 use apiclient_messages::picture::{Area as Part, Frame, MEMORY, TILE, TILES, Tile};
 use apiclient_messages::records::{Content, Finding, Long, Record, Runs, Sighting, Step};
+use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Size, Target, Window};
 use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, Filter, List, Mode, On, Paths, Reader,
@@ -869,6 +870,7 @@ fn stand_in(mode: &str) -> ! {
             integrity: Str::new("").expect("short"),
             headers,
             bytes,
+            wants: Wants::Whole,
         })
     };
     let ask = |request, headers, bytes| asks(false, request, headers, bytes);

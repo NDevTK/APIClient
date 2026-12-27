@@ -225,6 +225,7 @@ pub struct Web {
     pub turn_audio: Machine,
     /// `caches::came`.
     pub cache_came: Machine,
+    pub cache_put: Machine,
     /// `cookie::read`.
     pub cookies_read: Machine,
     /// `sensors::tells`.
@@ -1025,6 +1026,7 @@ pub fn tables() -> Tables {
     );
     let turn_audio = machine(&mut tables, "turn_audio", 0, crate::audio::context::turns);
     let cache_came = machine(&mut tables, "cache_came", 0, crate::caches::came);
+    let cache_put = machine(&mut tables, "cache_put", 0, crate::caches::puts);
     let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
     let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
     let to_key = machine(&mut tables, "to_key", 2, crate::indexed_db::key::convert);
@@ -1226,6 +1228,7 @@ pub fn tables() -> Tables {
         render_audio,
         turn_audio,
         cache_came,
+        cache_put,
         cookies_read,
         senses,
         calls_back,

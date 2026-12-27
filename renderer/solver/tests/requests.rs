@@ -4,7 +4,7 @@
 use renderer_solver::record::{Body, Record};
 use renderer_solver::{
     Answer, Ask, Came, Comes, Destination, Did, Ends, Explorer, Happened, Heard, Left, Reply,
-    Visit, Waits,
+    Visit, Waits, Wants,
 };
 
 const ADDRESS: &str = "https://a.test/p/";
@@ -209,7 +209,7 @@ fn the_visit_alone_says_what_it_does() {
                 left.push(sent.address.trim_start_matches(ADDRESS));
             }
             Did::Left(left) => panic!("{left:?}"),
-            Did::Says { .. } => panic!("it has no socket"),
+            Did::Says { .. } | Did::Took { .. } => panic!("it asks for nothing"),
         }
     }
     let others = happened.iter().copied().filter(|of| !stored(of));
@@ -410,5 +410,70 @@ fn an_event_stream_of_the_visit_is_every_path_s() {
             "open https://a.test false timer left ended",
             "open https://a.test true closed timer left"
         ]
+    );
+}
+
+/// A reply that comes holds the clock of the paths that have its head as one that has no answer does, no longer than it takes, and what
+/// they read of it whole is a source.
+#[test]
+fn a_reply_in_pieces_holds_the_clock_until_it_came() {
+    let store = renderer_page::store();
+    let markup = "<!doctype html><script>
+        setTimeout(print, 25, 'timer');
+        setTimeout(print, 300, 'late');
+        fetch('/a').then(async r => { print('head'); print(await r.text() === 'go' ? 'go' : 'other'); });
+        const x = new XMLHttpRequest();
+        x.onprogress = () => print(x.responseText);
+        x.open('GET', '/b');
+        x.send();</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::within(1 << 30, &store, markup, &Visit::of(&visit));
+    let rests = |explorer: &mut Explorer<'_>| {
+        for _ in 0..10_000 {
+            match explorer.turn(5000) {
+                Waits::New => {}
+                waits => return waits,
+            }
+        }
+        panic!("it rests");
+    };
+    rests(&mut explorer);
+    let asks = explorer.asks();
+    assert_eq!(asks.len(), 2);
+    let head = |ask: &Ask| Reply {
+        url: ask.sent.address.clone(),
+        status: 200,
+        ..Reply::default()
+    };
+    for (ask, wants) in asks.iter().zip([Wants::Pieces, Wants::Sniffed]) {
+        assert_eq!(ask.sent.wants, wants);
+        explorer.heard(ask.number, Comes::Head(head(ask)), 10.0);
+    }
+    explorer.clock(12.0);
+    let Waits::Time(at) = rests(&mut explorer) else {
+        panic!("the next piece may come before the timer");
+    };
+    assert_eq!(at.round(), 25.0);
+    explorer.heard(asks[1].number, Comes::Bytes(b"abc".to_vec()), 15.0);
+    explorer.heard(asks[1].number, Comes::Ends(Ends::Whole), 15.0);
+    explorer.heard(asks[0].number, Comes::Bytes(b"h".to_vec()), 20.0);
+    explorer.clock(100.0);
+    let Waits::Time(at) = rests(&mut explorer) else {
+        panic!("the rest of the body may come before the last timer");
+    };
+    assert_eq!(at.round(), 300.0);
+    explorer.heard(asks[0].number, Comes::Bytes(b"i".to_vec()), 110.0);
+    explorer.heard(asks[0].number, Comes::Ends(Ends::Whole), 120.0);
+    while !matches!(rests(&mut explorer), Waits::Nothing | Waits::Again(_)) {}
+    let mut printed: Vec<_> = explorer
+        .ended
+        .iter()
+        .map(|end| end.printed.join(" ").replace("unknown() ", ""))
+        .collect();
+    printed.sort();
+    printed.dedup();
+    assert_eq!(
+        printed,
+        ["head abc timer go late", "head abc timer other late"]
     );
 }
