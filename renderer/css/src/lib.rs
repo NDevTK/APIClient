@@ -13,6 +13,7 @@ pub mod compute;
 pub mod condition;
 pub mod containers;
 pub mod counter_style;
+mod custom;
 pub mod declaration;
 pub mod easing;
 pub mod effects;

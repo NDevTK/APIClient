@@ -72,5 +72,12 @@
   id('z').append(id('q'));
   lines.push(said(() => { id('q').x.baseVal.value = 5; return id('q').getAttribute('x'); }));
   lines.push(said(() => { id('q').x.baseVal.convertToSpecifiedUnits(1); id('q').x.baseVal.convertToSpecifiedUnits(2); return id('q').getAttribute('x'); }));
+  // The unit of a font that no style has asked the measures of.
+  id('k').setAttribute('style', 'font: 20px Ahem');
+  id('k').x.baseVal.valueAsString = '20px';
+  id('k').x.baseVal.convertToSpecifiedUnits(4);
+  lines.push([id('k').getAttribute('x'), id('k').x.baseVal.value]);
+  id('k').style.fontSize = '10px';
+  lines.push([id('k').getAttribute('x'), id('k').x.baseVal.value]);
   lines.forEach((line) => print(line));
 </script>

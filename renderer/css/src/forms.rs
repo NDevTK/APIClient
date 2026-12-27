@@ -2,7 +2,7 @@
 //! shadow, a path in its own coordinates. What Chrome 159 makes of each, as `getComputedStyle` shows it.
 
 use crate::grammar::Grammar;
-use crate::keywords::{Keyword, kw};
+use crate::keywords::{self, Keyword, kw};
 use crate::numeric::Unit;
 use crate::value::{Item, Values};
 use crate::value_text::behind;
@@ -493,7 +493,7 @@ fn families(items: Vec<Item>, values: &mut Values) -> Vec<Item> {
         let is = begins
             && units.iter().all(|unit| crate::unit::is_ident(*unit))
             && !GENERIC.contains(&lower.as_str())
-            && !["inherit", "initial", "unset", "revert", "revert-layer"].contains(&lower.as_str());
+            && keywords::wide(&lower).is_none();
         is.then(|| text.clone())
     };
     let plain: Vec<_> = items.iter().map(plain).collect();
