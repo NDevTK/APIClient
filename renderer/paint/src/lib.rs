@@ -14,4 +14,4 @@ mod paint;
 mod shadow;
 mod style;
 
-pub use paint::{Caret, Page, Painted, Painter};
+pub use paint::{Caret, Hole, Page, Painted, Painter};

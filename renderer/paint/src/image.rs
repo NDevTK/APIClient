@@ -11,7 +11,7 @@ use raster::image::Stretched;
 use raster::path::Rect;
 use renderer_css::style::{Computed, Style};
 use renderer_layout::fragment::Point;
-use renderer_layout::tree::Natural;
+use renderer_layout::tree::{Natural, Pictured};
 use renderer_layout::unit::LayoutUnit;
 
 /// §5.5 `object-fit` and §5.6 `object-position`: the place of what has this size in the content box.
@@ -51,7 +51,9 @@ fn fitted(style: &Style, natural: Point, [at, size]: [Point; 2]) -> [Point; 2] {
 
 /// The picture, and the whole pixels that it is drawn over. None where nothing of it shows.
 pub fn placed(style: &Style, natural: &Natural, content: [Point; 2]) -> Option<(Rect, Stretched)> {
-    let image = natural.image?;
+    let Pictured::Image(image) = natural.shows else {
+        return None;
+    };
     let size = natural.size.map(|side| side.unwrap_or(LayoutUnit::ZERO));
     let [at, own] = fitted(style, size, content);
     let whole = pixels(at, own);

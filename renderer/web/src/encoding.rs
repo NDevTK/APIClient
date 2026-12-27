@@ -11,7 +11,7 @@ use crate::platform;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::buffer::buffer_of;
-use renderer_js::builtins::{Call, Stop};
+use renderer_js::builtins::{Call, Stop, typed_array};
 use renderer_js::bytes::{Bytes, Element, Window};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Class, Object, ObjectValue, Row};
@@ -263,6 +263,12 @@ pub fn decoded(store: &Store, mem: &mut Mem, state: List<Value>, given: Value) -
         .iter()
         .all(|unit| *unit < 0x80);
     is_ascii.then_some(said)
+}
+
+/// Whether it is a Uint8Array.
+pub fn is_array(mem: &Mem, v: Value) -> bool {
+    let r = typed_array::typed(mem, v);
+    r.is_some_and(|r| Window::of(mem, r).element == Element::Uint8)
 }
 
 /// A new Uint8Array of the bytes.

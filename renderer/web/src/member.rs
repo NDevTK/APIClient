@@ -205,11 +205,14 @@ pub struct Web {
     pub range_contents: Machine,
     pub range_insert: Machine,
     pub clone_node: Machine,
-    /// `subtle_params::normalize`, and those of `subtle_work`.
+    /// Those of `subtle`.
     pub normalize: Machine,
     pub hashes: Machine,
     pub ciphers: Machine,
     pub derives: Machine,
+    pub powers: Machine,
+    pub primes: Machine,
+    pub seals: Machine,
     /// `caches::came`.
     pub cache_came: Machine,
     /// `cookie::read`.
@@ -911,10 +914,13 @@ pub fn tables() -> Tables {
     let lock_granted = machine(&mut tables, "lock_granted", 2, crate::locks::granted);
     let lock_released = machine(&mut tables, "lock_released", 0, crate::locks::released);
     let lock_settles = machine(&mut tables, "lock_settles", 0, crate::locks::settles);
-    let normalize = machine(&mut tables, "normalize", 4, crate::subtle_params::normalize);
-    let hashes = machine(&mut tables, "hashes", 3, crate::subtle_work::hashes);
-    let ciphers = machine(&mut tables, "ciphers", 2, crate::subtle_work::ciphers);
-    let derives = machine(&mut tables, "derives", 6, crate::subtle_work::derives);
+    let normalize = machine(&mut tables, "normalize", 4, crate::subtle::normalize);
+    let hashes = machine(&mut tables, "hashes", 3, crate::subtle::hashes);
+    let ciphers = machine(&mut tables, "ciphers", 2, crate::subtle::ciphers);
+    let derives = machine(&mut tables, "derives", 6, crate::subtle::stretches);
+    let powers = machine(&mut tables, "powers", 1, crate::subtle::powers);
+    let primes = machine(&mut tables, "primes", 1, crate::subtle::primes);
+    let seals = machine(&mut tables, "seals", 2, crate::subtle::seals);
     let cache_came = machine(&mut tables, "cache_came", 0, crate::caches::came);
     let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
     let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
@@ -1103,6 +1109,9 @@ pub fn tables() -> Tables {
         hashes,
         ciphers,
         derives,
+        powers,
+        primes,
+        seals,
         cache_came,
         cookies_read,
         calls_back,

@@ -33,6 +33,13 @@ jobs:
     defaults:
       run:
         shell: bash
+    # A checkout's files all have the time of the checkout, so cargo judges them by their content: a crate that is as it was in the
+    # kept build, over crates that are, is not compiled again. The setting is one of cargo's unstable ones, so no program that a
+    # person gets is built with it (programs.yml, host-matrix.yml).
+    env:
+      RUSTC_BOOTSTRAP: 1
+      CARGO_UNSTABLE_CHECKSUM_FRESHNESS: true
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +47,17 @@ jobs:
       # The version and its components are rust-toolchain.toml's.
       - name: Toolchain
         run: rustup toolchain install && cargo --version
+      # The last build of the same Rust, whichever revision it was of.
+      - name: Kept build
+        uses: actions/cache/restore@v4
+        with:
+          path: &kept |
+            ~/.cargo/registry
+            target
+          key: &key tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       # The Web IDL files that renderer/idl's table is made from, at the version of package-lock.json.
       - name: Web IDL
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -60,3 +78,10 @@ jobs:
       - name: No recursion a page can grow
         if: runner.os == 'Linux' && !cancelled()
         run: node tools/recgate.mjs --renderer
+      # After a red test too: what was compiled is as good.
+      - name: Keep the build
+        if: "!cancelled()"
+        uses: actions/cache/save@v4
+        with:
+          path: *kept
+          key: *key
