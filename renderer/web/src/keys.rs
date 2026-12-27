@@ -190,6 +190,9 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             // Who has the focus is to be seen from the first key on.
             let page = window::document(s.interpreter, s.mem);
             let is_plain = !matches!(&of.key[..], "Shift" | "Control" | "Alt" | "Meta");
+            if of.is_down && is_plain {
+                kept::set_pointed(s.mem, page, false);
+            }
             if let Some(focused) = kept::focused(s.mem, page).filter(|_| of.is_down && is_plain)
                 && !kept::is_visible(s.mem, page)
             {
