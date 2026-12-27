@@ -3,17 +3,20 @@
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
-    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Owner, Place, Size,
-    Target, Window as Sizes,
+    self as told, Area, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item, Opens,
+    Owner, Place, Size, Target, Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Flags, Framing, Happened,
-    Hints, How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed, Visit,
-    Window, others,
+    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Did as Done, Entry, Flags, Framing,
+    Happened, Hints, How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed,
+    Visit, Window, others,
 };
+
+/// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
+const SHOWN: usize = 2000;
 
 /// What the page finds, with what of it the solver borrows.
 pub struct Found<'a> {
@@ -187,6 +190,15 @@ pub fn done(own: u32, input: &Given) -> Input {
             delta: [by.0, by.1],
         },
         Given::Touches => Input::Touched,
+        Given::Answers {
+            number,
+            is_ok,
+            text,
+        } => Input::Answers {
+            number: *number,
+            is_ok: *is_ok,
+            text: text.to_string(),
+        },
         Given::Key { key } => Input::Key(Typed {
             is_down: key.is_down,
             key: key.key.to_string(),
@@ -377,6 +389,19 @@ pub fn did((at, did): (f64, Done)) -> Told {
     Told::Did(document, did.map(|did| Box::new(Long::Did { at, did })))
 }
 
+/// As much of a text as a dialog shows.
+fn shown(mut of: String) -> Str<DIALOG> {
+    let units = of.char_indices().scan(0, |units, (at, c)| {
+        *units += c.len_utf16();
+        Some((at, *units))
+    });
+    let end = units.into_iter().find(|(_, units)| *units > SHOWN);
+    if let Some((at, _)) = end {
+        of.truncate(at);
+    }
+    Str::new(of).expect("no unit of UTF-16 takes more than 3 bytes")
+}
+
 fn happened(of: Happened) -> Option<Did> {
     Some(match of {
         Happened::Title(title) => Did::Title {
@@ -384,6 +409,21 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::Cursor(name) => Did::Cursor {
             name: Str::new(name)?,
+        },
+        Happened::Asks {
+            number,
+            kind,
+            said,
+            first,
+        } => Did::Asks {
+            number,
+            kind: match kind {
+                Asks::Alert => Dialog::Alert,
+                Asks::Confirm => Dialog::Confirm,
+                Asks::Prompt => Dialog::Prompt,
+            },
+            said: shown(said),
+            first: shown(first),
         },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,
