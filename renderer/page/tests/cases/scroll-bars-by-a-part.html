@@ -1,0 +1,7 @@
+<!DOCTYPE html><style>body{margin:0}#o{overflow:auto;height:50px;position:absolute;top:0}#i{height:10px}</style><div id=o><div id=i></div></div><div id=out></div>
+<script>/*print*/
+// By how much what is in a box goes over it before a scroll bar comes.
+for(const [x,w,b] of [[0,100,0],[0.5,100,0],[0,100.4,0],[0.3,100.4,0],[0,100,1.5],[0.75,99.5,0]]){let s='';for(const c of [0,.02,.1,.25,.4,.5,.6,.75,.9,.98,1,1.1]){o.style.cssText=`left:${x}px;width:${w}px;border:${b}px solid`;i.style.width=w+c+'px';s+=o.clientHeight<50?'|':'.'}print([x,w,b]+' '+s+' '+o.scrollWidth+' '+o.clientWidth)}
+const h=[];o.style.cssText='left:0;width:100px;height:50px';for(const c of [0,.02,.25,.4,.5,.6,.9,1]){i.style.width='10px';i.style.height=50+c+'px';h.push(o.clientWidth<100?'|':'.')}print(h.join(''));
+document.body.style.cssText='height:0';const d=document.documentElement;const v=[];o.style.cssText='display:none';out.style.cssText='position:absolute;margin:0;top:0;height:10px;overflow:hidden';for(const c of [0,.02,.25,.4,.5,.6,.9,1]){document.body.style.height=innerHeight+c+'px';v.push(d.clientWidth<innerWidth?'|':'.')}print('window '+v.join(''));document.body.style.height='100px';out.style.cssText='';
+</script>

@@ -561,7 +561,7 @@ impl Layouter {
                 let (area, room) = (run.area(contents, self.get(id)), run.room());
                 let bars = run.bars();
                 run.is_over = [0, 1].map(|axis: usize| {
-                    run.is_over[axis] || area.to[axis] - area.from[axis] > room[axis]
+                    run.is_over[axis] || is_more(area.to[axis] - area.from[axis], room[axis])
                 });
                 if bars == run.bars() {
                     return Poll::Ready(id);
@@ -1204,8 +1204,8 @@ impl Layouter {
         if style.scrolls() {
             let ([start, size], area) = (fragment.port(&style), fragment.area(&style));
             let is_over = [0, 1].map(|axis: usize| {
-                let is_new =
-                    area.from[axis] < start[axis] || area.to[axis] > start[axis] + size[axis];
+                debug_assert!(area.from[axis] <= start[axis], "the port is in it");
+                let is_new = is_more(area.to[axis] - area.from[axis], size[axis]);
                 layout.is_over[axis] || style.overflow[axis] == Overflow::Auto && is_new
             });
             if is_over != layout.is_over {
@@ -1737,6 +1737,11 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         cut: None,
         broke: Broke::default(),
     }
+}
+
+/// Whether what is in a box asks for a scroll bar, by whole pixels, as Chrome 159 has it.
+fn is_more(whole: LayoutUnit, size: LayoutUnit) -> bool {
+    whole.round() > size.round()
 }
 
 /// The widths and heights of scroll bars by what of the box is over its edge, across and down: that at its right scrolls down.
