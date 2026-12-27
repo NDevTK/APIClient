@@ -180,17 +180,20 @@ pub fn asked_store() -> Store {
 /// The records of this crate.
 pub const KINDS: &[Kind] = &[Kind::of::<Page>()];
 
+/// Those of all that a page is made of.
+const ALL_KINDS: [&[Kind]; 6] = [
+    renderer_js::KINDS,
+    renderer_dom::KINDS,
+    renderer_html::KINDS,
+    renderer_xml::KINDS,
+    renderer_web::KINDS,
+    KINDS,
+];
+const _: () = Kind::are_apart(&ALL_KINDS);
+
 /// A heap for pages, of so many bytes at most.
 pub fn heap(ceiling: usize) -> Arc<Heap> {
-    let kinds = [
-        renderer_js::KINDS,
-        renderer_dom::KINDS,
-        renderer_html::KINDS,
-        renderer_xml::KINDS,
-        renderer_web::KINDS,
-        KINDS,
-    ];
-    Heap::new(&kinds.concat(), ceiling)
+    Heap::new(&ALL_KINDS.concat(), ceiling)
 }
 
 /// Why a page rests.
