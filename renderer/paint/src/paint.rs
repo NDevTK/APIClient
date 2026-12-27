@@ -18,16 +18,17 @@ use crate::marks;
 use crate::outline::Tracing;
 use crate::reach::Reach;
 use crate::shadow;
-use crate::style::{Color, color, has, unpainted, word};
+use crate::style::{Color, color, has, inks, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
 use crate::swatches::Swatches;
 use crate::table;
+use crate::through::Through;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
 use raster::list::{self, Item, List, Moves, Paint, Shape};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
-use raster::path::{Rect, Rule};
+use raster::path::Rect;
 use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_css::transform::{self, Flat};
@@ -40,7 +41,7 @@ use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
 use renderer_layout::order::{
-    Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Unit,
+    Along, Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Unit,
 };
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
@@ -55,7 +56,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 /// The space and the clip that an item is painted in.
-type In = (Space, Option<u32>);
+pub(crate) type In = (Space, Option<u32>);
 
 /// What says the number and the size of an image by its address.
 pub type Images<'a> = &'a dyn Fn(&str, bool) -> Option<Natural>;
@@ -244,6 +245,8 @@ pub(crate) struct Drawing {
     swatches: Swatches,
     /// The outline that is being painted.
     outline: Option<Tracing>,
+    /// The backgrounds that are seen through texts.
+    through: Through,
     /// The transforms and the clips that no box has, by which an SVG has more.
     transforms: Vec<list::Transform>,
     clips: Vec<list::Clip>,
@@ -488,7 +491,7 @@ fn widths_beside(lines: &[Line], own: &Piece) -> [LayoutUnit; 2] {
     let mut wide = [LayoutUnit::ZERO; 2];
     let mut is_behind = false;
     for piece in parts {
-        match std::ptr::eq(piece, own) {
+        match piece.at == own.at {
             true => is_behind = true,
             false => wide[usize::from(is_behind)] += piece.size[0],
         }
@@ -560,7 +563,10 @@ fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Opt
 /// What the background of a box goes by where it is attached to something else.
 fn attached(laid: Laid<'_>, found: &Found, unit: Unit, style: &Style) -> Attached {
     if is(style.named("background-attachment"), "scroll") {
-        return Attached::default();
+        return Attached {
+            texts: Some(unit.shown),
+            ..Attached::default()
+        };
     }
     let parent = |of: &u32| found.transforms[*of as usize].parent;
     let mut around = std::iter::successors(unit.space.transform, parent);
@@ -588,6 +594,7 @@ fn attached(laid: Laid<'_>, found: &Found, unit: Unit, style: &Style) -> Attache
         canvas: None,
         window: (!is_mapped).then(|| pixels(corner, window)),
         scrolled,
+        texts: Some(unit.shown),
     }
 }
 
@@ -685,6 +692,9 @@ impl Painter {
         };
         drawing.end_reaches(page);
         drawing.fold();
+        let (list, holes) = (&mut drawing.painted.list, &mut drawing.painted.holes);
+        let befores = holes.iter_mut().map(|hole| &mut hole.before);
+        std::mem::take(&mut drawing.through).fill(&mut list.items, befores);
         let painted = &mut drawing.painted;
         let cuts = order.found.clips.iter();
         let cuts = cuts.filter(|clip| clip.to == ClipTo::Port);
@@ -1070,7 +1080,7 @@ impl Drawing {
         let gaps = &mut self.painted.gaps;
         let of = (style, page.image, Kind::Mask);
         let layers = background::layers(of, ground, Attached::default(), current, gaps);
-        self.lay((space, None), layers);
+        self.lay((space, None), layers, None);
         if let Some(of) = background::element(style, ground) {
             debug_assert!(self.walk.is_none(), "one drawing is painted at a time");
             let tree = &Tree { laid };
@@ -1114,10 +1124,24 @@ impl Drawing {
         }
     }
 
-    fn lay(&mut self, (space, clip): In, layers: Vec<Layer>) {
-        for layer in layers {
+    /// `texts`: whose those are that some of the layers are seen through.
+    fn lay(&mut self, (space, clip): In, layers: Vec<Layer>, texts: Option<ShownId>) {
+        let mut layers = layers.into_iter().peekable();
+        // The group of a layer that is seen through texts, with the colour below it, and what of it there is.
+        let mut open: Option<(Space, Rect)> = None;
+        while let Some(layer) = layers.next() {
+            let on_text = layer.on_text;
             let space = match layer.is_light {
                 true => self.grouped(space, layer.mode, true),
+                false if on_text.is_some() => {
+                    let area = layer.shape.bounds().unwrap_or_default();
+                    let (own, seen) = open.take().unwrap_or_else(|| {
+                        let own = self.grouped(space, Mode::SrcOver, false);
+                        (own, area)
+                    });
+                    open = Some((own, seen.with(area)));
+                    own
+                }
                 false => space,
             };
             self.put_with((space, clip), layer.shape, layer.paint);
@@ -1125,7 +1149,21 @@ impl Drawing {
                 let last = self.painted.list.items.last_mut();
                 last.expect("just put").mode = layer.mode;
             }
+            let goes_on = layers.peek().is_some_and(|next| next.on_text == on_text);
+            if let (Some((own, area)), Some(texts)) = (open.filter(|_| !goes_on), texts) {
+                open = None;
+                self.see_through(texts, (own, clip), area);
+            }
         }
+    }
+
+    /// Leaves of the group what the texts in that box cover, which are painted later.
+    fn see_through(&mut self, texts: ShownId, (space, clip): In, area: Rect) {
+        let within = self.grouped(space, Mode::DstIn, false);
+        // Where there is no text it leaves nothing.
+        self.put((within, clip), Shape::Rect(area), [0; 4]);
+        let before = self.painted.list.items.len();
+        self.through.begins(texts, (within, clip), area, before);
     }
 
     /// The space of a group that is laid so on what is below it, whatever is in it.
@@ -1324,13 +1362,14 @@ impl Drawing {
             canvas: Some(page.canvas),
             window: Some(pixels(Point::default(), window)),
             scrolled: None,
+            texts: None,
         };
         let layers = background::layers(said, ground, attached, current, gaps);
         let is_still = layers.iter().any(|layer| layer.is_fixed);
         let still = is_still.then(still);
         for layer in layers {
             let transform = still.filter(|_| layer.is_fixed);
-            self.lay((Space { transform, ..space }, None), vec![layer]);
+            self.lay((Space { transform, ..space }, None), vec![layer], None);
         }
         Some(of)
     }
@@ -1538,7 +1577,7 @@ impl Drawing {
         let gaps = &mut self.painted.gaps;
         let of = (style, image, Kind::Background);
         let layers = background::layers(of, whole, attached, current, gaps);
-        self.lay(place_in, layers);
+        self.lay(place_in, layers, attached.texts);
     }
 
     /// What a replaced element shows, in its content box.
@@ -1617,6 +1656,8 @@ impl Drawing {
             padding,
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let on_text = ground.and_then(|color| background::color_on_text(style, whole, color));
+        let ground = ground.filter(|_| on_text.is_none());
         let covers = ground.is_some_and(|color| color[3] == 255);
         for (shape, paint) in shadow::shadows(style, area, [false, covers], current) {
             self.put_with(clip, shape, paint);
@@ -1650,7 +1691,8 @@ impl Drawing {
             let (whole, clip) = (Ground { area: all, ..whole }, (clip.0, within));
             let gaps = &mut self.painted.gaps;
             let layers = background::layers(of, whole, attached, current, gaps);
-            self.lay(clip, layers);
+            let layers = on_text.into_iter().chain(layers).collect();
+            self.lay(clip, layers, attached.texts);
         }
         for (shape, paint) in
             shadow::shadows(style, area.inside(whole.border), [true, covers], current)
@@ -1703,56 +1745,81 @@ impl Drawing {
     ) {
         let place_in = (own.unit.space, own.unit.clip);
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
-        let Glyphs {
-            outlines,
-            is_masked,
-            pictures,
-        } = glyphs;
+        let (fill, line, around) = inks(style);
         let (mut under, mut over) = (Vec::new(), Vec::new());
+        let (mut grounds, mut has_lines) = (Vec::new(), true);
         while let Some(of) = decoration {
             let of = found.decorations[of as usize];
+            decoration = of.parent.filter(|_| has_lines || of.has_ground);
+            match of.kind {
+                Along::Lines if has_lines => {}
+                Along::Lines => continue,
+                Along::Ground => {
+                    grounds.push(of.shown);
+                    continue;
+                }
+                Along::Ends => {
+                    has_lines = false;
+                    continue;
+                }
+            }
             let own = laid.boxes.shown(of.shown).style.as_deref();
             let own = own.expect("a box with a decoration has a style");
             let along = decoration::Along {
                 at: [at[0].float(), at[1].float()],
                 width: width.float(),
                 ascent: ascent.float(),
-                glyphs: &outlines,
+                glyphs: &glyphs.outlines,
             };
             let [below, above] = along.lines(own, &mut self.painted.gaps);
             // Those of the boxes around come first.
             under.splice(0..0, below);
             over.splice(0..0, above);
-            decoration = of.parent;
         }
-        for (shape, paint) in shadow::of_text(style, &outlines, current) {
+        let is_line_first = word(style, "paint-order") == "stroke";
+        if !grounds.is_empty() {
+            // As in Chrome 159 all of it is black there, without its shadows, and one that is turned beside the box is not.
+            const BLACK: Color = [0, 0, 0, 255];
+            let mut all: Vec<(Shape, Paint)> = Vec::new();
+            let black = |(shape, _)| (shape, Paint::Color(BLACK));
+            all.extend(under.iter().cloned().map(black));
+            all.extend(glyphs.clone().shapes(
+                Some(BLACK),
+                around.map(|width| (BLACK, width)),
+                false,
+            ));
+            all.extend(over.iter().cloned().map(black));
+            self.has_text |= self.through.takes(&grounds, own.unit.space.transform, &all);
+        }
+        for (shape, paint) in shadow::of_text(style, &glyphs.outlines, current) {
             self.put_with(place_in, shape, paint);
         }
-        if !pictures.is_empty() && !is(style.named("text-shadow"), "none") {
-            self.painted.gaps.insert("the shadow of a glyph in colours");
+        if !is(style.named("text-shadow"), "none") {
+            if !glyphs.pictures.is_empty() {
+                self.painted.gaps.insert("the shadow of a glyph in colours");
+            }
+            if line.is_some() {
+                self.painted
+                    .gaps
+                    .insert("the shadow of a line around a text");
+            }
         }
-        under
-            .into_iter()
-            .for_each(|(line, color)| self.put(place_in, line, color));
-        if let Some(color) = color(style, "color").filter(|color| color[3] > 0) {
+        let seen = |(_, color): &(Shape, Color)| color[3] > 0;
+        for (line, color) in under.into_iter().filter(seen) {
+            self.put(place_in, line, color);
+        }
+        let is_empty = glyphs.outlines.is_empty() && glyphs.pictures.is_empty();
+        if fill.is_some() || line.is_some() {
             // A text with an alpha for itself would have it where glyphs overlap as well.
             self.holds(own.unit.space.group, Has::More);
-            self.has_text |= !(outlines.is_empty() && pictures.is_empty());
-            for glyph in outlines {
-                let paint = match is_masked {
-                    true => Paint::Text(color),
-                    false => Paint::Color(color),
-                };
-                let shape = Shape::Path(glyph, Rule::NonZero);
+            self.has_text |= !is_empty;
+            for (shape, paint) in glyphs.shapes(fill, line, is_line_first) {
                 self.put_with(place_in, shape, paint);
             }
-            for (to, picture) in pictures {
-                let picture = Paint::Image(Box::new(picture));
-                self.put_with(place_in, Shape::Whole(to), picture);
-            }
         }
-        over.into_iter()
-            .for_each(|(line, color)| self.put(place_in, line, color));
+        for (line, color) in over.into_iter().filter(seen) {
+            self.put(place_in, line, color);
+        }
     }
 
     /// The sign at the end of a line that is cut has the style of the box whose line it is.
@@ -1904,8 +1971,10 @@ impl Drawing {
                     beside,
                     gap: None,
                 };
+                self.through.goes_on(shown);
                 let attached = Attached {
                     scrolled: None,
+                    texts: Some(shown),
                     ..attached(laid, found, unit, style)
                 };
                 self.paint_box(
