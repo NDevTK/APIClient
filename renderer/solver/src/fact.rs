@@ -44,6 +44,11 @@ pub(crate) struct Held {
 }
 
 impl Held {
+    /// Whether its JSON is what this source holds.
+    pub fn is_of(&self, is: impl Fn(Name) -> bool) -> bool {
+        matches!(&self.steps[..], [Step::Of(source)] if is(*source))
+    }
+
     pub fn sources(&self) -> impl Iterator<Item = Name> {
         sources(&self.steps)
     }
@@ -103,6 +108,33 @@ impl Wanted {
         let what = format!("{:?}", self.what);
         (self.yes, self.held.name, what).hash(&mut hasher);
         hasher.finish()
+    }
+
+    /// The status that has the answer, of those that servers give most and then of all, the first before the next. None where none has it.
+    pub fn status(&self) -> Option<Option<Text>> {
+        const USUAL: [u16; 6] = [200, 401, 403, 404, 500, 302];
+        let has = |status: &u16| {
+            let status = &f64::from(*status);
+            let (compare, with) = match &self.what {
+                Asks::Truth | Asks::Is(Sort::Number) => return self.yes,
+                Asks::Nullish | Asks::Is(_) => return !self.yes,
+                Asks::Compare(compare, with) => (compare, with),
+            };
+            let with = with.as_ref().map(ToString::to_string);
+            let k = with.and_then(|with| with.parse::<f64>().ok());
+            let k = k.unwrap_or(f64::NAN);
+            let is = match compare {
+                Compare::Less => *status < k,
+                Compare::LessEqual => *status <= k,
+                Compare::Greater => *status > k,
+                Compare::GreaterEqual => *status >= k,
+                Compare::Equal | Compare::StrictEqual => *status == k,
+                Compare::NotEqual | Compare::StrictNotEqual => *status != k,
+            };
+            is == self.yes
+        };
+        let status = USUAL.into_iter().chain(200..600).find(has)?;
+        Some(Some(Text::from(&status.to_string()[..])))
     }
 
     /// A value that has the answer, as JSON, `Some(None)` for none at all; or `None` where nothing of JSON has it.

@@ -409,11 +409,12 @@ fn a_path_holds_to_its_answers() {
         if (u < 5) l += 1; if (u < 9) l += 2; if (5 > u) l += 4; if (u >= 5) l += 8; print(l);",
         &[&["7"], &["10"], &["0"], &["8"]],
     );
+    // A text is not null, whatever it is.
     worlds(
         "var u = unknown('s', 'a'), l = 0;
         if (u === 'b') l += 1; if (u !== 'b') l += 2; if ('b' === u) l += 4; if (u == null) l += 8; if (u != null) l += 16;
         print(l, u);",
-        &[&["18 unknown(s) a"], &["10 unknown(s) a"], &["21 b"]],
+        &[&["18 unknown(s) a"], &["21 b"]],
     );
 }
 
