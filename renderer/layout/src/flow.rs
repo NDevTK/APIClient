@@ -6,7 +6,7 @@
 
 use crate::away::{Placed, Placing, Waits, ends};
 use crate::columns::page::{Broke, Broken, Page, Turn};
-use crate::fields::Field;
+use crate::fields::{Field, Rows, Wide};
 use crate::floats::{Beside, BesideId, Floats};
 use crate::form;
 use crate::fragment::{
@@ -1002,10 +1002,24 @@ impl Layouter {
                     return;
                 }
                 if let Some(field) = &node.field {
-                    let rows = field.rows.map(|rows| {
-                        let line = line_height(faces.metrics(&node.text), &node.text);
-                        line.times(rows as f32)
-                    });
+                    let rows = match field.rows {
+                        // Its face may be one that nobody asked for: there may be no text in it.
+                        Rows::Own => None,
+                        Rows::Lines(count) => {
+                            let metrics = faces.metrics(&node.text);
+                            Some(line_height(metrics, &node.text).times(count as f32))
+                        }
+                        Rows::Items(count) => {
+                            let kids = kids.iter().copied().zip(state.kids.iter().map(|kid| kid.1));
+                            let highest = self.highest_row(contents, kids.collect(), work);
+                            // ListBoxDefaultItemHeight, where there is none.
+                            let row = highest.unwrap_or_else(|| {
+                                let metrics = faces.metrics(&node.text);
+                                metrics.ascent + metrics.descent + LayoutUnit::whole(1)
+                            });
+                            Some(row.times(count as f32))
+                        }
+                    };
                     state.settle(field, layout.space, rows);
                 }
                 let content = state.down;
@@ -1064,6 +1078,7 @@ impl Layouter {
                         corner,
                         boxes: &state.boxes,
                         ellipsis: node.style.ellipsis.as_ref(),
+                        cuts_middle: node.style.cuts_middle,
                     };
                     let (floats, lines) = (&mut state.floats, &mut state.lines);
                     let item = match breaker.step(faces, floats, lines, work) {
@@ -1499,6 +1514,29 @@ impl Layouter {
         Some(state)
     }
 
+    /// ListBoxItemBlockSize: how high the highest item in these boxes is.
+    fn highest_row(
+        &self,
+        contents: &Contents,
+        mut left: Vec<(BoxId, Option<FragmentId>)>,
+        work: &mut Work,
+    ) -> Option<LayoutUnit> {
+        let mut highest = None;
+        while let Some((id, of)) = left.pop() {
+            work.charge(1);
+            let (node, Some(fragment)) = (contents.get(id), of.map(|of| self.get(of))) else {
+                continue;
+            };
+            if node.style.is_row {
+                highest = highest.max(Some(fragment.size[1]));
+            }
+            if let (Content::Blocks(kids), Parts::Blocks(all)) = (&node.content, &fragment.parts) {
+                left.extend(kids.iter().copied().zip(all.iter().map(|kid| kid.1)));
+            }
+        }
+        highest
+    }
+
     /// One step of finding the widths of what is in a box.
     fn measure(
         &mut self,
@@ -1513,7 +1551,7 @@ impl Layouter {
             return;
         }
         if let Some(Field {
-            columns: Some(columns),
+            wide: Wide::Columns(columns),
             ..
         }) = node.field
         {
@@ -1534,7 +1572,40 @@ impl Layouter {
             self.widths.insert(measure.id, [width + bar; 2]);
             return;
         }
-        let widest = node.field.as_ref().and_then(|field| field.widest);
+        if let Some(Field {
+            wide:
+                Wide::File {
+                    least,
+                    label,
+                    button,
+                },
+            ..
+        }) = node.field
+        {
+            let mut waits = Vec::new();
+            let texts = [least, label].map(|id| self.wanted_widths(&mut waits, id));
+            let button = button.map(|id| {
+                // As in Chrome 159 by what is in it, whatever width and margins the page gives it.
+                let style = &contents.get(id).style;
+                let edges = edges(style, [LayoutUnit::ZERO; 2]);
+                let own = self.wanted_widths(&mut waits, id);
+                own.map(|own| own[1] + edges[LEFT] + edges[RIGHT] + LayoutUnit::whole(4))
+            });
+            if !waits.is_empty() {
+                run.stack.push(Frame::Measure(measure));
+                run.stack.extend(waits);
+                return;
+            }
+            let [least, label] = texts.map(|own| own.expect("nothing waits")[1]);
+            let button = button.flatten().unwrap_or(LayoutUnit::ZERO);
+            let width = LayoutUnit::of(least.max(label + button).float().ceil());
+            self.widths.insert(measure.id, [width; 2]);
+            return;
+        }
+        let widest = node.field.as_ref().and_then(|field| match field.wide {
+            Wide::As(id) => Some(id),
+            _ => None,
+        });
         match &node.content {
             Content::Replaced(natural, _) => {
                 let width = natural.size[0].unwrap_or(LayoutUnit::whole(300));
@@ -1635,6 +1706,12 @@ impl Layouter {
                 let boxes = &measure.boxes;
                 measure.found = intrinsic(inline, &measured, &node.text, boxes, &clear);
             }
+        }
+        // MenuListIntrinsicInlineSize: whole pixels for the text of a select.
+        if widest.is_some() {
+            measure.found = measure
+                .found
+                .map(|width| LayoutUnit::of(width.float().ceil()));
         }
         self.widths.insert(measure.id, measure.found);
     }

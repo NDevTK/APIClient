@@ -38,7 +38,7 @@ use renderer_dom::Node;
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
 use renderer_layout::ellipsis;
-use renderer_layout::fields::Look;
+use renderer_layout::fields::{Drawn, Look};
 use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
@@ -83,8 +83,8 @@ pub struct Page<'a> {
     /// How many of these came: another number, other answers.
     pub pictured: u32,
     pub pictures: Pictures<'a>,
-    /// What this element is, if it is a control.
-    pub look: &'a dyn Fn(Ref<Node>) -> Option<Look>,
+    /// What an element is drawn as, or this part of it, if it is a control.
+    pub look: &'a dyn Fn(Ref<Node>, Option<Drawn>) -> Option<Look>,
     pub canvases: &'a Canvases,
     /// Of a document in a frame whether the element that shows it is of the dark scheme.
     pub around: Option<bool>,
@@ -1144,8 +1144,8 @@ impl Drawing {
         let look = match is(style.named("appearance"), "none") {
             true => None,
             false => {
-                let look = (page.look)(shown.of);
-                self.part_goes_by(|beside| beside.looks.push((shown.of, look)));
+                let look = (page.look)(shown.of, shown.drawn);
+                self.part_goes_by(|beside| beside.looks.push((shown.of, shown.drawn, look)));
                 look
             }
         };
@@ -1590,8 +1590,8 @@ impl Drawing {
         let look = match is(style.named("appearance"), "none") {
             true => None,
             false => {
-                let look = (page.look)(shown.of);
-                self.part_goes_by(|beside| beside.looks.push((shown.of, look)));
+                let look = (page.look)(shown.of, shown.drawn);
+                self.part_goes_by(|beside| beside.looks.push((shown.of, shown.drawn, look)));
                 look
             }
         };
@@ -1795,7 +1795,8 @@ impl Drawing {
             (None, Pictured::Broken) => Source::Own(crate::broken::sign()),
             (None, Pictured::Nothing) => {
                 // Its box is all that a check box shows.
-                let look = (page.look)(unit.shown(laid).of);
+                let shown = unit.shown(laid);
+                let look = (page.look)(shown.of, shown.drawn);
                 if !look.is_some_and(|look| control::is_own(look.kind, style)) {
                     self.painted.gaps.insert("what a replaced element shows");
                 }

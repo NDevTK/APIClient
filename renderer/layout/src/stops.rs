@@ -103,7 +103,8 @@ impl Measured {
                 true => base,
                 false => spacing,
             };
-            if base > 0.0 && width < space / 2.0 {
+            // ShapeResult::CreateForTabulationCharacters: those behind the first are as wide as `tab-size` says, however little that is.
+            if base > 0.0 && unit == first && width < space / 2.0 {
                 width += base;
             }
             to.put(unit, width - self.advance(unit));

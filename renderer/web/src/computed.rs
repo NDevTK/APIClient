@@ -60,7 +60,11 @@ fn pseudo(name: &str) -> Option<Option<Pseudo>> {
     let old = ["before", "after", "first-line", "first-letter"];
     let name = name.to_ascii_lowercase();
     match name.strip_prefix("::") {
-        Some(name) => Some(Pseudo::named(name, false)),
+        Some(name) => match Pseudo::named(name, false) {
+            // As in Chrome 159 a part of a control has no style that is said, but by its name in a standard: the element is meant.
+            Some(part) if part.name() != name => None,
+            other => Some(other),
+        },
         None => {
             let word = name.strip_prefix(':').unwrap_or(&name);
             match old.contains(&word) {

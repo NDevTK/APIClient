@@ -1,14 +1,15 @@
 //! HTML §15.5 Widgets: what stands in the box of a field, and how large that is where the style does not say.
 //!
-//! Residual. Not covered: a field of a date, a file or a colour, a select that is a list, `field-sizing`, and a text that is longer than its
-//! field, which shows its beginning wherever the caret is. The next diffs build: the parts of a date; the button and the name of a file;
-//! the options as boxes; and the text as what its field scrolls. Absence shows as: a file chooser without a button, and a caret that is out
-//! of sight.
+//! Residual. Not covered: a field of a date or a colour, a meter, the options of a list box beyond their text, `field-sizing`, and a text that
+//! is longer than its field, which shows its beginning wherever the caret is. The next diffs build: the parts of a date, of a colour and of a
+//! meter; and the text as what its field scrolls. Absence shows as: a field of a date that is not there, and a caret that is out of sight.
 
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Collapse, Length, Overflow, TextStyle, word};
 use crate::tree::Natural;
 use crate::unit::LayoutUnit;
+use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::resolver::{above_zero, rows};
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
@@ -20,14 +21,40 @@ use renderer_js::text;
 /// has what is in the element.
 #[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
 pub struct Field {
-    /// So many characters wide.
-    pub columns: Option<u32>,
-    /// So many lines high, and not as its text.
-    pub rows: Option<u32>,
-    /// As wide as this box, and not as its text.
-    pub widest: Option<BoxId>,
+    pub wide: Wide,
+    pub rows: Rows,
     /// The text stands in the middle of its height.
     pub is_middle: bool,
+}
+
+/// How wide the inside of a field is by itself.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub enum Wide {
+    /// As its text.
+    #[default]
+    Own,
+    /// So many characters.
+    Columns(u32),
+    /// As this box.
+    As(BoxId),
+    /// As the first at least, and as the label behind the button.
+    File {
+        least: BoxId,
+        label: BoxId,
+        button: Option<BoxId>,
+    },
+}
+
+/// How high it is by itself.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub enum Rows {
+    /// As its text.
+    #[default]
+    Own,
+    /// So many lines.
+    Lines(u32),
+    /// So many of the items of a list box: see `BoxStyle::is_row`.
+    Items(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,12 +81,30 @@ pub struct Look {
     pub share: Option<f32>,
 }
 
+/// A pseudo-element, and what it is called where that is not one of a standard.
+pub type PartName = (Pseudo, &'static str);
+
+/// A box that the browser has in a control.
+pub struct Part {
+    /// That of the pseudo-element whose style it has.
+    pub name: PartName,
+    pub drawn: Option<Drawn>,
+    pub holds: Vec<Held>,
+}
+
+pub enum Held {
+    Part(Part),
+    Text(Vec<u16>),
+}
+
 /// What a control has in its box.
 pub enum Control {
     /// This text, or its placeholder where there is none.
     Text { units: Vec<u16>, field: Field },
     /// One of these is the text, and it is as wide as the widest.
     Choice(Vec<Vec<u16>>),
+    /// A button and what stands behind it.
+    File { button: Part, names: Vec<u16> },
     /// Something that no box is made of yet.
     Other(Natural),
 }
@@ -69,13 +114,8 @@ pub(crate) fn attribute(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> O
     Some(text::whole(store, mem, value).to_string())
 }
 
-/// HTML §2.3.4.2 Non-negative integers, of an attribute that is limited to more than zero.
 fn count(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<u32> {
-    let value = attribute(store, mem, r, name)?;
-    let value = value.trim_ascii_start().trim_start_matches('+');
-    let end = value.find(|c: char| !c.is_ascii_digit());
-    let count = value[..end.unwrap_or(value.len())].parse().ok();
-    count.filter(|count| *count > 0)
+    above_zero(&attribute(store, mem, r, name)?)
 }
 
 /// What the element is by its attributes, if it is a control that is made of no element of the page. `value`: what stands in it.
@@ -89,10 +129,10 @@ pub fn control(
     if !name.is_html() {
         return None;
     }
-    let line = |columns: Option<u32>, units: Vec<u16>| Control::Text {
+    let line = |wide: Wide, units: Vec<u16>| Control::Text {
         units,
         field: Field {
-            columns,
+            wide,
             is_middle: true,
             ..Field::default()
         },
@@ -112,7 +152,23 @@ pub fn control(
             "checkbox" | "radio" => Control::Other(standing([13; 2], 0)),
             "range" => Control::Other(standing([129, 16], 0)),
             "color" => Control::Other(standing([0; 2], 6)),
-            "file" | "date" | "datetime-local" | "month" | "time" | "week" => {
+            "file" => {
+                let is_several = attribute(store, mem, r, "multiple").is_some();
+                let label = if is_several {
+                    "Choose Files"
+                } else {
+                    "Choose File"
+                };
+                Control::File {
+                    button: Part {
+                        name: (Pseudo::FileSelectorButton, ""),
+                        drawn: Some(Drawn::Button),
+                        holds: vec![Held::Text(label.encode_utf16().collect())],
+                    },
+                    names: value(),
+                }
+            }
+            "date" | "datetime-local" | "month" | "time" | "week" => {
                 Control::Other(Natural::of([Some(LayoutUnit::ZERO); 2]))
             }
             "submit" | "reset" | "button" => {
@@ -125,29 +181,30 @@ pub fn control(
                     };
                     label.to_owned()
                 });
-                line(None, label.encode_utf16().collect())
+                line(Wide::Own, label.encode_utf16().collect())
             }
             _ => {
                 let mut units = value();
                 if kind == "password" {
                     units.fill(0x2022);
                 }
-                line(Some(count(store, mem, r, "size").unwrap_or(20)), units)
+                line(
+                    Wide::Columns(count(store, mem, r, "size").unwrap_or(20)),
+                    units,
+                )
             }
         },
         "textarea" => Control::Text {
             units: value(),
             field: Field {
-                columns: Some(count(store, mem, r, "cols").unwrap_or(20)),
-                rows: Some(count(store, mem, r, "rows").unwrap_or(2)),
+                wide: Wide::Columns(count(store, mem, r, "cols").unwrap_or(20)),
+                rows: Rows::Lines(count(store, mem, r, "rows").unwrap_or(2)),
                 ..Field::default()
             },
         },
         "select" => {
-            let is_list = attribute(store, mem, r, "multiple").is_some()
-                || count(store, mem, r, "size").is_some_and(|size| size > 1);
-            if is_list {
-                return Some(Control::Other(whole([0; 2])));
+            if rows(store, mem, r).is_some() {
+                return None;
             }
             let mut all = vec![value()];
             let mut at = r;
@@ -157,6 +214,10 @@ pub fn control(
                 if own.is_a(Kind::Element) && own.name() == QName::html(store.name("option")) {
                     all.push(label(store, mem, at));
                 }
+            }
+            if attribute(store, mem, r, "multiple").is_some() {
+                let said = format!("{} selected", all.len() - 1);
+                all.push(said.encode_utf16().collect());
             }
             Control::Choice(all)
         }

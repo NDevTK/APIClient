@@ -90,7 +90,8 @@ fn answered(what: &What, yes: bool) -> String {
             format!("{} /{shown}{more}/{flags}", does("matches", "match"))
         }
         What::Json => format!("{is} JSON"),
-        What::Other(said) => format!("{}: {}", cut(said, IN_LINE), if yes { "yes" } else { "no" }),
+        What::Other(said) if yes => cut(said, IN_LINE).to_owned(),
+        What::Other(said) => format!("{}: no", cut(said, IN_LINE)),
     }
 }
 

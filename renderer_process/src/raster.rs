@@ -607,7 +607,9 @@ impl Now {
                 sigma: number(*sigma),
                 color: u32::from_be_bytes(*color),
             },
-            Filter::Element(_) => unreachable!("such a backdrop is drawn here: see `layers`"),
+            Filter::Element(_) | Filter::Plane(_) => {
+                unreachable!("such a backdrop is drawn here: see `layers`")
+            }
         };
         let steps = filters.steps.iter().map(step).collect();
         Some(Backdrop {

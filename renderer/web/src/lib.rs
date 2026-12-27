@@ -118,6 +118,7 @@ pub mod script;
 pub mod search_params;
 pub mod security_policy;
 pub mod select;
+mod select_type;
 pub mod selection;
 mod sensors;
 pub mod shadow;

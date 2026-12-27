@@ -208,7 +208,7 @@ impl One {
                 },
                 pictured: frames.pictured,
                 pictures: &|of| reads.as_ref()?.glyph(of),
-                look: &|r| boxes::look(store, mem, r),
+                look: &|r, part| boxes::look(store, mem, r, part),
                 laid: Laid {
                     base,
                     ..view.laid()

@@ -14,7 +14,7 @@ use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
 use renderer_dom::Node;
 use renderer_heap::Ref;
-use renderer_layout::fields::Look;
+use renderer_layout::fields::{Drawn, Look};
 use renderer_layout::fragment::{Fragment, Point};
 use renderer_layout::order::{Found, Lines, Span, Spans, Unit};
 use renderer_layout::place::Laid;
@@ -199,8 +199,8 @@ pub(crate) fn caret_in(page: Page<'_>, field: Ref<Node>) -> Option<u32> {
 /// What a part has beside its key that it was painted from.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Beside {
-    /// What the elements are drawn as where that was asked.
-    pub looks: Vec<(Ref<Node>, Option<Look>)>,
+    /// What the elements, or parts of them, are drawn as where that was asked.
+    pub looks: Vec<(Ref<Node>, Option<Drawn>, Option<Look>)>,
     /// Where the caret is in this field, if it was painted.
     pub caret: Option<(Ref<Node>, u32)>,
     /// Where styles name images: see `Page::pictured`.
@@ -212,10 +212,12 @@ pub(crate) struct Beside {
 impl Beside {
     /// Whether all of it is so still.
     fn stands(&self, page: Page<'_>) -> bool {
-        let is_look = |(of, was): &(Ref<Node>, Option<Look>)| (page.look)(*of) == *was;
         let is_caret = |(of, at)| caret_in(page, of) == Some(at);
         self.pictured.is_none_or(|was| was == page.pictured)
-            && self.looks.iter().all(is_look)
+            && self
+                .looks
+                .iter()
+                .all(|(of, part, was)| (page.look)(*of, *part) == *was)
             && self.caret.is_none_or(is_caret)
             && self.uses.stand(page.laid)
     }
