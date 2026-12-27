@@ -272,6 +272,18 @@ pub struct Stand {
     pub ends: [Edge; 2],
 }
 
+impl Stand {
+    /// Where nothing is to align in: at the start of a line that goes so.
+    pub(crate) fn point(at: Point, is_rtl: bool) -> Stand {
+        let across = if is_rtl { Edge::End } else { Edge::Start };
+        Stand {
+            at,
+            size: [LayoutUnit::ZERO; 2],
+            ends: [across, Edge::Start],
+        }
+    }
+}
+
 /// The way from a box down to one in it: the number among the children or the items of each that is on it. A longer one shares its end.
 #[derive(Clone, Default, Debug)]
 pub struct Way(Option<Arc<(u32, Way)>>);
@@ -315,19 +327,14 @@ pub struct Loose {
 }
 
 impl Loose {
-    /// For a child of a number that would begin at a place, its left or its right edge there.
-    pub(crate) fn new(step: u32, id: BoxId, style: &BoxStyle, is_rtl: bool, at: Point) -> Loose {
-        let across = if is_rtl { Edge::End } else { Edge::Start };
+    /// For a child of a number that would stand there, aligned in the rectangle that this is.
+    pub(crate) fn new(step: u32, id: BoxId, style: &BoxStyle, stand: Stand) -> Loose {
         Loose {
             way: Way::default().behind(step),
             id,
             is_fixed: style.position == Position::Fixed,
             is_top: style.is_top,
-            stand: Stand {
-                at,
-                size: [LayoutUnit::ZERO; 2],
-                ends: [across, Edge::Start],
-            },
+            stand,
         }
     }
 

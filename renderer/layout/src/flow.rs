@@ -4,13 +4,14 @@
 //! Residual. Not covered: tables, whose children are blocks; vertical writing; form controls; and a root that is out of the flow. The next
 //! diffs build: each of them. Absence shows as: a page whose rows and cells stand one below the other.
 
-use crate::away::{Placed, Placing, Waits};
+use crate::away::{Placed, Placing, Waits, ends};
 use crate::columns::page::{Broke, Broken, Page, Turn};
 use crate::fields::Field;
 use crate::floats::{Beside, BesideId, Floats};
 use crate::form;
 use crate::fragment::{
-    Away, Extent, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Strut,
+    Away, Extent, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Stand,
+    Strut,
 };
 use crate::grid::{self, Drawn};
 use crate::lines::{
@@ -610,6 +611,7 @@ impl Layouter {
         let around = run.port();
         let is_rtl = contents.get(run.root).text.is_rtl;
         let waits = root.loose.iter().map(|loose| Waits {
+            scrolls: !loose.is_fixed,
             loose: loose.moved(corner).in_window(around[1], is_rtl),
             around,
             is_rtl,
@@ -1213,6 +1215,7 @@ impl Layouter {
                         [loose.stand.at, loose.stand.size] = own;
                     }
                     waits.push(Waits {
+                        scrolls: style.scrolls() && !loose.is_fixed,
                         loose,
                         around: own,
                         is_rtl,
@@ -2294,8 +2297,16 @@ impl State {
         };
         let at = [left, top];
         let step = self.kids.len() as u32;
-        self.loose
-            .push(Loose::new(step, id, style, text.is_rtl, at));
+        // One that was inline is not aligned among blocks, as in Chrome 159.
+        let stand = match style.was_inline {
+            true => Stand::point(at, text.is_rtl),
+            false => Stand {
+                at: [self.edges[LEFT], top],
+                size: [self.inner.width, LayoutUnit::ZERO],
+                ends: ends(&style.item, self.justify, text.is_rtl, false),
+            },
+        };
+        self.loose.push(Loose::new(step, id, style, stand));
         self.kids.push((at, None));
     }
 
@@ -2322,33 +2333,42 @@ impl State {
         // The first and the last part of each inline box that holds something.
         let mut parts: HashMap<u32, [&Piece; 2], Seeded> = HashMap::default();
         for line in lines {
-            let mut is_filled = false;
+            // The first in the order of the text that is something, which is not the first from the left.
+            let is_there = |piece: &&Piece| match piece.shows {
+                Shows::Box(_) => true,
+                Shows::Text(..) => !piece.size[0].is_zero(),
+                _ => false,
+            };
+            let first = line.pieces.iter().filter(is_there).map(|piece| piece.item);
+            let first = first.min();
             for piece in &line.pieces {
                 match (&inline.items[piece.item as usize], piece.shows) {
                     (Item::Aside(id), Shows::Away) => {
                         let style = &contents.get(*id).style;
-                        let below = if is_filled {
-                            line.height
-                        } else {
-                            LayoutUnit::ZERO
+                        let below = match first.is_some_and(|first| first < piece.item) {
+                            true => line.height,
+                            false => LayoutUnit::ZERO,
                         };
                         let (at, is_rtl) = match style.was_inline {
                             true => ([piece.at[0], line.top], piece.is_rtl()),
                             false => ([self.start(style, text), line.top + below], text.is_rtl),
                         };
-                        found.push(Loose::new(piece.item, *id, style, is_rtl, at));
+                        let stand = Stand {
+                            size: [LayoutUnit::ZERO, line.height],
+                            ends: ends(&style.item, self.justify, is_rtl, true),
+                            ..Stand::point(at, is_rtl)
+                        };
+                        found.push(Loose::new(piece.item, *id, style, stand));
                     }
                     (_, Shows::Box(_)) => {
                         let kid = self.boxes[piece.item as usize].as_ref();
                         let loose = &kid.expect("it is laid out").fragment.loose;
                         found.extend(loose.iter().map(|of| of.within(piece.item, piece.at)));
-                        is_filled = true;
                     }
                     (Item::Open(style, _), _) if style.holds != Holds::None => {
                         let parts = parts.entry(piece.item).or_insert([piece; 2]);
                         parts[1] = piece;
                     }
-                    (_, Shows::Text(..)) => is_filled |= !piece.size[0].is_zero(),
                     _ => {}
                 }
             }
@@ -2380,6 +2400,7 @@ impl State {
                         loose,
                         around: *around,
                         is_rtl: *is_rtl,
+                        scrolls: false,
                     }),
                     None => self.loose.push(loose),
                 }
@@ -2397,6 +2418,7 @@ impl State {
             loose,
             around,
             is_rtl,
+            scrolls: false,
         });
     }
 

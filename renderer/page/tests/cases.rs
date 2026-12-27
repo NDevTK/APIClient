@@ -935,6 +935,11 @@ fn what_is_in_a_block_goes_down_in_it_as_in_chrome() {
 }
 
 #[test]
+fn a_box_out_of_the_flow_is_aligned_as_in_chrome() {
+    check("align-away");
+}
+
+#[test]
 fn cycles_and_cut_shorthands_are_those_of_chrome() {
     check("cut-shorthands");
 }
