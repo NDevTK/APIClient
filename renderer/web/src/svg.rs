@@ -3,24 +3,26 @@
 //! once for each text. Chrome 159's answers are followed where SVG 2 differs: the matrices are SVG 1.1's, and consolidate() leaves
 //! the attribute as it is.
 //!
-//! Residual: what the layout says: a percentage or an `em` in user units, `textLength`, getBBox(), getCTM(), the geometry of paths and
-//! texts, and the animations, whose `animVal` is the base value. The diffs of the layout of SVG build them; until then such a member
-//! is absent, and a path that asks for a relative length ends by that name.
+//! Residual: what the layout says: `textLength` of an element without the attribute, getBBox(), getCTM(), the geometry of paths and texts,
+//! and the animations, whose `animVal` is the base value. The diffs of the layout of SVG build them; until then such a member is absent.
 
 use crate::convert;
 use crate::exception;
 use crate::given::{Given, GivenText};
-use crate::member::{Built, attribute, does};
+use crate::member::{Built, attribute, attribute_of_steps, does, steps};
 use crate::platform;
+use crate::svg_length;
 use crate::tree::or_null;
 use renderer_content::store::Name;
+use renderer_css::numeric::Unit as Relative;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Space, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{C, Next, Step};
+use renderer_js::machine::{C, Early, Next, Step};
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -38,11 +40,12 @@ const ITEMS: u32 = 4;
 /// Of any other, where it is not of an attribute: its numbers, and the unit of the first.
 const NUMBERS: u32 = 3;
 const UNIT: u32 = NUMBERS + COUNT as u32;
+/// Of a length or an angle of an attribute that a script wrote by it: the text, which has six digits, and the whole number.
+const WRITTEN: u32 = 3;
+const WHOLE: u32 = 4;
 
 /// Numbers that an object has at most, a transform's: its type and angle, the centre of a rotation, and the matrix.
 const COUNT: usize = 10;
-
-const LAYOUT: &str = "an SVG length that the layout makes a number";
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 struct Values {
@@ -105,6 +108,15 @@ impl Unit {
         all.filter(|unit| number != 0.0 && unit.is_angle() <= (home == Home::SVGAngle))
             .find(is)
             .copied()
+    }
+
+    /// What the styles and the boxes make of it.
+    fn relative(self) -> Option<Relative> {
+        match self {
+            Unit::Percentage => Some(Relative::Percent),
+            _ if self.factor().is_some() => None,
+            _ => Relative::of(self.text()),
+        }
     }
 
     /// Units of the user that one is, or degrees. None for one that is relative. Chrome 159 has those of angles in 32 bits.
@@ -494,9 +506,26 @@ fn string(store: &Store, mem: &Mem, v: Value) -> String {
 }
 
 fn write(call: &mut Call<'_, '_>, element: Ref<Node>, name: Name, value: &str) {
-    let store = call.interpreter.store;
-    let value = Value::name(store.name(value).0);
-    crate::element::change(call, element, QName::plain(name), Some(value));
+    write_of(call.interpreter, call.mem, element, name, value);
+}
+
+fn write_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+    name: Name,
+    value: &str,
+) {
+    let value = Value::name(interpreter.store.name(value).0);
+    crate::element::change_of(interpreter, mem, element, QName::plain(name), Some(value));
+}
+
+/// SVG 2 §8.6: the size that the `viewBox` of an element gives to what is in it, or none where it gives none.
+pub fn view_box(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<[f64; 2]> {
+    let text = text_of(store, mem, element, store.name("viewBox"))?;
+    let text = string(store, mem, text);
+    let [_, _, width, height, ..] = read_whole(Home::SVGRect, text.trim_matches(is_space))?.numbers;
+    (width > 0.0 && height > 0.0).then_some([width, height])
 }
 
 /// Of an `SVGAnimated…`: its element, the attribute and what that is.
@@ -915,29 +944,41 @@ fn matrix_of(values: &Values) -> Matrix {
 // The objects.
 
 /// What an object has now.
-fn load(call: &mut Call<'_, '_>, r: Ref<Object>) -> Values {
-    let store = call.interpreter.store;
-    let home = home_of(call.mem, r);
-    let owner = cell(call.mem, r, OWNER).as_object();
-    if home == Home::SVGMatrix
-        && let Some(of) = owner
-    {
-        let values = load(call, of);
-        return of_numbers(&matrix_of(&values));
+fn load(call: &Call<'_, '_>, r: Ref<Object>) -> Values {
+    load_of(call.interpreter.store, call.mem, r)
+}
+
+fn load_of(store: &Store, mem: &Mem, r: Ref<Object>) -> Values {
+    match transform_of(mem, r) {
+        Some(of) => of_numbers(&matrix_of(&load_own(store, mem, of))),
+        None => load_own(store, mem, r),
     }
-    if let Some(element) = owner.filter(|r| call.mem.get(*r).is_node()) {
-        let name = Name(
-            cell(call.mem, r, ATTRIBUTE)
-                .as_name()
-                .expect("its attribute"),
-        );
-        let given = text_of(store, call.mem, element, name);
-        let given = given.map(|given| string(store, call.mem, given));
+}
+
+/// The transform whose matrix this is.
+fn transform_of(mem: &Mem, r: Ref<Object>) -> Option<Ref<Object>> {
+    let owner = cell(mem, r, OWNER).as_object();
+    owner.filter(|_| home_of(mem, r) == Home::SVGMatrix)
+}
+
+fn load_own(store: &Store, mem: &Mem, r: Ref<Object>) -> Values {
+    let home = home_of(mem, r);
+    let owner = cell(mem, r, OWNER).as_object();
+    if let Some(element) = owner.filter(|r| mem.get(*r).is_node()) {
+        let name = Name(cell(mem, r, ATTRIBUTE).as_name().expect("its attribute"));
+        let given = text_of(store, mem, element, name);
+        let given = given.map(|given| string(store, mem, given));
         let read = |text: &str| read_whole(home, text.trim_matches(is_space));
-        let found = given.as_deref().and_then(read);
+        let mut found = given.as_deref().and_then(read);
+        if let (Some(values), Some(text)) = (&mut found, cell(mem, r, WRITTEN).as_name())
+            && given.as_deref() == Some(&*store.text(Name(text)).to_string())
+            && let Some(whole) = cell(mem, r, WHOLE).as_number()
+        {
+            values.numbers[0] = whole;
+        }
         return found.unwrap_or_else(|| {
             // What stands for a missing one stands for a wrong one only where the attribute has a size of its own.
-            let of = platform::interface_of(store, call.mem, element).expect("an element");
+            let of = platform::interface_of(store, mem, element).expect("an element");
             let content = store.text(name).to_string();
             let what = Home::all().find_map(|animated| match what(of, &content, animated) {
                 Some((_, What::Object(missing))) if base(animated) == home => Some(missing),
@@ -952,48 +993,60 @@ fn load(call: &mut Call<'_, '_>, r: Ref<Object>) -> Values {
             read_whole(home, missing).expect("a default is one")
         });
     }
-    let cells = state(call.mem, r);
+    let cells = state(mem, r);
     let mut values = Values::default();
     for (i, number) in values.numbers.iter_mut().enumerate() {
-        let v = cells.get(call.mem, NUMBERS + i as u32);
+        let v = cells.get(mem, NUMBERS + i as u32);
         *number = v.and_then(Value::as_number).unwrap_or(0.0);
     }
-    let unit = cells.get(call.mem, UNIT).and_then(Value::as_int);
+    let unit = cells.get(mem, UNIT).and_then(Value::as_int);
     values.unit = Unit::ALL[unit.unwrap_or(0) as usize];
     values
 }
 
 /// Gives it new values, and with it the attribute that it is of.
 fn save(call: &mut Call<'_, '_>, r: Ref<Object>, values: &Values) {
-    let home = home_of(call.mem, r);
-    let owner = cell(call.mem, r, OWNER).as_object();
-    if home == Home::SVGMatrix
-        && let Some(of) = owner
-    {
-        let matrix = values.numbers[..6].try_into().expect("six numbers");
-        return save(call, of, &transform(1, 0.0, [0.0; 2], matrix));
-    }
-    if let Some(element) = owner.filter(|r| call.mem.get(*r).is_node()) {
-        let name = Name(
-            cell(call.mem, r, ATTRIBUTE)
-                .as_name()
-                .expect("its attribute"),
-        );
-        return write(call, element, name, &written(home, values));
+    save_of(call.interpreter, call.mem, r, values);
+}
+
+fn save_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, values: &Values) {
+    let (r, values) = match transform_of(mem, r) {
+        Some(of) => {
+            let matrix = values.numbers[..6].try_into().expect("six numbers");
+            (of, &transform(1, 0.0, [0.0; 2], matrix))
+        }
+        None => (r, values),
+    };
+    let home = home_of(mem, r);
+    let owner = cell(mem, r, OWNER).as_object();
+    if let Some(element) = owner.filter(|r| mem.get(*r).is_node()) {
+        let name = Name(cell(mem, r, ATTRIBUTE).as_name().expect("its attribute"));
+        let text = written(home, values);
+        if matches!(home, Home::SVGLength | Home::SVGAngle) {
+            let kept = [
+                Value::name(interpreter.store.name(&text).0),
+                Value::number(values.numbers[0]),
+            ];
+            let cells = state(mem, r).cut(mem, WRITTEN).extend(mem, kept);
+            mem.edit(Row::at(platform::state(mem, r))).cells = cells;
+        }
+        return write_of(interpreter, mem, element, name, &text);
     }
     for (i, number) in values.numbers.iter().enumerate() {
-        set_cell(call.mem, r, NUMBERS + i as u32, Value::number(*number));
+        set_cell(mem, r, NUMBERS + i as u32, Value::number(*number));
     }
-    set_cell(call.mem, r, UNIT, Value::int(values.unit as i32));
+    set_cell(mem, r, UNIT, Value::int(values.unit as i32));
     if let Some(list) = owner {
-        write_list(call, list);
+        write_list_of(interpreter, mem, list);
     }
 }
 
+const IS_FIXED: [&str; 2] = ["NoModificationAllowedError", "This object is read-only."];
+
 fn is_fixed(call: &mut Call<'_, '_>) -> Result<(), Stop> {
     if cell(call.mem, call.this_node(), FIXED) == Value::TRUE {
-        let why = "This object is read-only.";
-        return Err(exception::throw(call, "NoModificationAllowedError", why));
+        let [name, why] = IS_FIXED;
+        return Err(exception::throw(call, name, why));
     }
     Ok(())
 }
@@ -1127,19 +1180,48 @@ pub const MATRIX_MAKES: &[Built] = &[
     }),
 ];
 
-/// A length in user units, or an angle in degrees.
-fn in_user_units(values: &Values) -> Result<f64, Stop> {
-    let factor = values.unit.factor().ok_or(Stop::Gap(LAYOUT))?;
-    Ok(narrowed(values.numbers[0] * factor))
+/// User units that one of the unit is for a length, or degrees for an angle.
+fn factor(s: &mut Step<'_, '_>, this: Ref<Object>, unit: Unit) -> Early<f64> {
+    let Some(relative) = unit.relative() else {
+        return Ok(unit.factor().expect("one or the other"));
+    };
+    let found = match place(s.mem, this) {
+        Some((element, name)) => svg_length::basis(s, element, name, relative)?,
+        None => None,
+    };
+    found.ok_or_else(|| {
+        let why = "Could not resolve relative length.";
+        exception::next(s, "NotSupportedError", why)
+    })
 }
 
 /// What a length or an angle says that it is. Chrome 159 has a length in the range of those of CSS.
-fn own_value(call: &mut Call<'_, '_>, this: Ref<Node>) -> Result<f64, Stop> {
-    let v = in_user_units(&load(call, this))?;
-    Ok(match home_of(call.mem, this) {
+fn own_value(s: &mut Step<'_, '_>, this: Ref<Object>) -> Early<f64> {
+    let values = load_of(s.interpreter.store, s.mem, this);
+    let v = narrowed(values.numbers[0] * factor(s, this, values.unit)?);
+    Ok(match home_of(s.mem, this) {
         Home::SVGLength => v.clamp(-33_554_430.0, 33_554_428.0),
         _ => v,
     })
+}
+
+/// Gives `this` a unit, and the number of it that is so much.
+fn set_quantity(s: &mut Step<'_, '_>, now: f64, unit: Unit) -> Next {
+    // Chrome 159 writes none of the units of a container.
+    let unit = match unit {
+        Unit::Cqw | Unit::Cqh | Unit::Cqi | Unit::Cqb => Unit::Number,
+        unit => unit,
+    };
+    let this = s.this_node();
+    let factor = need!(factor(s, this, unit));
+    let mut values = load_of(s.interpreter.store, s.mem, this);
+    values.numbers[0] = match factor {
+        0.0 => 0.0,
+        factor => narrowed(now / factor),
+    };
+    values.unit = unit;
+    save_of(s.interpreter, s.mem, this, &values);
+    Next::Return(Value::UNDEFINED)
 }
 
 /// A number as one of 32 bits, of which the greatest stands for those that are greater, as in Chrome 159.
@@ -1154,20 +1236,21 @@ pub const QUANTITY: &[Built] = &[
         let home = home_of(call.mem, this);
         Ok(Value::int(load(call, this).unit.number(home)))
     }),
-    attribute(
+    attribute_of_steps(
         "value",
-        |call| {
-            let this = call.this_node();
-            Ok(Value::number(own_value(call, this)?))
+        |s| {
+            let this = s.this_node();
+            Next::Return(Value::number(need!(own_value(s, this))))
         },
-        |call| {
-            is_fixed(call)?;
-            let (this, given) = (call.this_node(), number(call, 0));
-            let mut values = load(call, this);
-            let factor = values.unit.factor().ok_or(Stop::Gap(LAYOUT))?;
-            values.numbers[0] = narrowed(given / factor);
-            save(call, this, &values);
-            Ok(Value::UNDEFINED)
+        |s| {
+            let this = s.this_node();
+            if cell(s.mem, this, FIXED) == Value::TRUE {
+                let [name, why] = IS_FIXED;
+                return exception::next(s, name, why);
+            }
+            let given = s.given(0).as_number().expect("a number");
+            let unit = load_of(s.interpreter.store, s.mem, this).unit;
+            set_quantity(s, given, unit)
         },
     ),
     attribute(
@@ -1208,25 +1291,30 @@ pub const QUANTITY: &[Built] = &[
             values.unit = unit;
         })
     }),
-    does("convertToSpecifiedUnits", |call| {
-        let unit = unit_given(call)?;
-        let this = call.this_node();
-        let now = own_value(call, this)?;
-        let factor = unit.factor().ok_or(Stop::Gap(LAYOUT))?;
-        edit(call, |values| {
-            values.numbers[0] = narrowed(now / factor);
-            values.unit = unit;
-        })
+    steps("convertToSpecifiedUnits", 0, |s| {
+        let this = s.this_node();
+        if cell(s.mem, this, FIXED) == Value::TRUE {
+            let [name, why] = IS_FIXED;
+            return exception::next(s, name, why);
+        }
+        let given = s.given(0).as_number().expect("a number");
+        let Some(unit) = Unit::numbered(home_of(s.mem, this), given) else {
+            return exception::next(s, "NotSupportedError", &no_unit(given));
+        };
+        let now = need!(own_value(s, this));
+        set_quantity(s, now, unit)
     }),
 ];
 
 fn unit_given(call: &mut Call<'_, '_>) -> Result<Unit, Stop> {
     is_fixed(call)?;
     let (home, given) = (home_of(call.mem, call.this_node()), number(call, 0));
-    Unit::numbered(home, given).ok_or_else(|| {
-        let why = format!("Cannot set value with unknown or invalid units ({given}).");
-        exception::throw(call, "NotSupportedError", &why)
-    })
+    Unit::numbered(home, given)
+        .ok_or_else(|| exception::throw(call, "NotSupportedError", &no_unit(given)))
+}
+
+fn no_unit(given: f64) -> String {
+    format!("Cannot set value with unknown or invalid units ({given}).")
 }
 
 pub const RATIO: &[Built] = &[
@@ -1389,25 +1477,22 @@ fn leave(mem: &mut Mem, items: Ref<Row>) {
 }
 
 fn write_list(call: &mut Call<'_, '_>, list: Ref<Object>) {
-    let store = call.interpreter.store;
-    let element = cell(call.mem, list, OWNER)
-        .as_object()
-        .expect("a list is of an element");
-    let name = Name(
-        cell(call.mem, list, ATTRIBUTE)
-            .as_name()
-            .expect("its attribute"),
-    );
-    let cells = call.mem.get(Row::at(cell(call.mem, list, ITEMS))).cells;
+    write_list_of(call.interpreter, call.mem, list);
+}
+
+fn write_list_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, list: Ref<Object>) {
+    let store = interpreter.store;
+    let (element, name) = place(mem, list).expect("a list is of an element");
+    let cells = mem.get(Row::at(cell(mem, list, ITEMS))).cells;
     let mut all = Vec::new();
     for i in 0..cells.len() {
-        let v = cells.get(call.mem, i).expect("inside the list");
+        let v = cells.get(mem, i).expect("inside the list");
         all.push(match v.as_object() {
             Some(r) => {
-                let values = load(call, r);
-                written(home_of(call.mem, r), &values)
+                let values = load_of(store, mem, r);
+                written(home_of(mem, r), &values)
             }
-            None => string(store, call.mem, v),
+            None => string(store, mem, v),
         });
     }
     let between = if name == store.name("systemLanguage") {
@@ -1416,8 +1501,21 @@ fn write_list(call: &mut Call<'_, '_>, list: Ref<Object>) {
         " "
     };
     let whole = all.join(between);
-    set_cell(call.mem, list, SEEN, Value::name(store.name(&whole).0));
-    write(call, element, name, &whole);
+    set_cell(mem, list, SEEN, Value::name(store.name(&whole).0));
+    write_of(interpreter, mem, element, name, &whole);
+}
+
+/// The element and the attribute that an object is of, by itself or by its list.
+fn place(mem: &Mem, r: Ref<Object>) -> Option<(Ref<Node>, Name)> {
+    let mut of = r;
+    loop {
+        let owner = cell(mem, of, OWNER).as_object()?;
+        if mem.get(owner).is_node() {
+            let name = cell(mem, of, ATTRIBUTE).as_name().expect("its attribute");
+            return Some((owner, Name(name)));
+        }
+        of = owner;
+    }
 }
 
 pub fn count(interpreter: &mut Interpreter<'_>, mem: &mut Mem, list: Ref<Object>) -> u32 {
