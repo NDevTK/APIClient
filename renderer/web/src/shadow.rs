@@ -195,8 +195,8 @@ pub fn slots_change(s: &mut Step<'_, '_>) -> Next {
     const DONE: usize = OWN + 1;
     const GOT: usize = OWN + 2;
     if s.stage() == 0 {
-        let registry = node::customs(s.mem, window::document(s.interpreter, s.mem));
-        let all = shadow::take_signaled(s.mem, registry);
+        let agent = custom::agent(s.mem, window::document(s.interpreter, s.mem));
+        let all = shadow::take_signaled(s.mem, agent.expect("the window has one"));
         let all = Row::value(Row::of(s.mem, all));
         s.set(ALL, all);
         s.set_number(DONE, 0.0);

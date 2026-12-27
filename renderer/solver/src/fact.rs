@@ -110,14 +110,19 @@ impl Wanted {
         hasher.finish()
     }
 
-    /// The status that has the answer, of those that servers give most, the first before the next.
+    /// The status that has the answer, of those that servers give most and then of all, the first before the next. None where none has it.
     pub fn status(&self) -> Option<Option<Text>> {
-        const USUAL: [f64; 6] = [200.0, 401.0, 403.0, 404.0, 500.0, 302.0];
-        let Asks::Compare(compare, Some(with)) = &self.what else {
-            return None;
-        };
-        let k = with.to_string().parse::<f64>().ok()?;
-        let has = |status: &f64| {
+        const USUAL: [u16; 6] = [200, 401, 403, 404, 500, 302];
+        let has = |status: &u16| {
+            let status = &f64::from(*status);
+            let (compare, with) = match &self.what {
+                Asks::Truth | Asks::Is(Sort::Number) => return self.yes,
+                Asks::Nullish | Asks::Is(_) => return !self.yes,
+                Asks::Compare(compare, with) => (compare, with),
+            };
+            let with = with.as_ref().map(ToString::to_string);
+            let k = with.and_then(|with| with.parse::<f64>().ok());
+            let k = k.unwrap_or(f64::NAN);
             let is = match compare {
                 Compare::Less => *status < k,
                 Compare::LessEqual => *status <= k,
@@ -128,7 +133,7 @@ impl Wanted {
             };
             is == self.yes
         };
-        let status = USUAL.into_iter().find(has)?;
+        let status = USUAL.into_iter().chain(200..600).find(has)?;
         Some(Some(Text::from(&status.to_string()[..])))
     }
 

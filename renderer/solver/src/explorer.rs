@@ -1733,7 +1733,7 @@ impl<'s> Explorer<'s> {
         let last = match last {
             Some(Learned::Value(wanted)) => {
                 let literal = match wanted.held.is_of(|source| self.is_status(source)) {
-                    true => wanted.status().or_else(|| wanted.literal()),
+                    true => wanted.status(),
                     false => wanted.literal(),
                 };
                 let put = literal.and_then(|is| within(from, &wanted.held, is.as_ref()));

@@ -14,7 +14,7 @@ use crate::tree::{self, PIECE};
 use crate::window;
 use renderer_content::store::Name;
 use renderer_dom::custom::{
-    self, CALLBACKS, CONNECTED, Definition, Reaction, Registry, State, Walk, flag,
+    self, Agent, CALLBACKS, CONNECTED, Definition, Reaction, Registry, State, Walk, flag,
 };
 use renderer_dom::interface::is_custom_name;
 use renderer_dom::node::{self, Node, prototype_home};
@@ -38,7 +38,8 @@ use renderer_js::text;
 pub const WINDOW: &[Built] = &[does("customElements", |call| {
     let document = window::document(call.interpreter, call.mem);
     let registry = node::customs(call.mem, document);
-    Registry::begins(call.mem, registry);
+    let agent = call.mem.get(registry).agent;
+    Agent::begins(call.mem, agent);
     let home = Home::CustomElementRegistry;
     let made = platform::same_of(call.interpreter, call.mem, document, "customElements", home);
     let r = made.as_object().expect("an object");
@@ -62,17 +63,23 @@ pub const REGISTRY: &[Built] = &[
     does("whenDefined", when_defined),
     does("upgrade", |call| {
         let (of, root) = (this(call), call.given_node(0));
-        Registry::walk(call.mem, of, root, Walk::Upgraded, [Value::HOLE; 2]);
+        let agent = call.mem.get(of).agent;
+        Agent::walk(call.mem, agent, root, Walk::Upgraded, [Value::HOLE; 2]);
         Ok(Value::UNDEFINED)
     }),
 ];
 
-/// Gives the document of a new window its registry.
-pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) {
+/// The agent of a new page's windows.
+pub fn agent(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Agent> {
     let web = web(interpreter.store);
     let (jobs, react) = interpreter.microtask(mem, web.react);
     let (_, slots) = interpreter.microtask(mem, web.slots_change);
-    let new = Registry::new(mem, jobs, [react, slots]);
+    Agent::new(mem, jobs, [react, slots])
+}
+
+/// Gives the document of a new window its registry.
+pub fn begin(mem: &mut Mem, document: Ref<Node>, agent: Ref<Agent>) {
+    let new = Registry::new(mem, agent);
     node::set_registry(mem, document, new, true);
 }
 
@@ -85,10 +92,15 @@ fn of_object(mem: &Mem, r: Ref<Object>) -> Ref<Registry> {
     registry.expect("the registry it was made for")
 }
 
-/// The registry of the window whose script runs, once something may react.
-pub fn active(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Registry>> {
-    let registry = node::customs(mem, window::document(interpreter, mem)).some()?;
-    mem.get(registry).is_on().then_some(registry)
+/// The agent of the window whose script runs, once something may react.
+pub fn active(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Agent>> {
+    let agent = custom::agent(mem, window::document(interpreter, mem))?;
+    mem.get(agent).is_on().then_some(agent)
+}
+
+/// The registry of that window.
+fn registry(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Registry> {
+    node::customs(mem, window::document(interpreter, mem))
 }
 
 /// The document of a node takes part in what the window's agent sees to.
@@ -102,8 +114,10 @@ pub fn join(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
 
 /// What ran was ended where it stood, so no member and no constructor runs.
 pub fn abandoned(interpreter: &Interpreter<'_>, mem: &mut Mem) {
-    if let Some(registry) = active(interpreter, mem) {
-        Registry::abandon(mem, registry);
+    if let Some(agent) = active(interpreter, mem) {
+        Agent::abandon(mem, agent);
+        let of = mem.edit(registry(interpreter, mem));
+        (of.is_running, of.refuses_markup) = (0, 0);
     }
 }
 
@@ -324,7 +338,8 @@ fn define(s: &mut Step<'_, '_>) -> Next {
             Registry::add(store, s.mem, of, new);
             let document = window::document(s.interpreter, s.mem);
             let with = [custom::value(new), Value::HOLE];
-            Registry::walk(s.mem, of, document, Walk::Defined, with);
+            let agent = s.mem.get(of).agent;
+            Agent::walk(s.mem, agent, document, Walk::Defined, with);
             let promises = s.mem.get(of).promises;
             let key = Value::name(name.0);
             let Some(place) = Map::find(store, s.mem, promises, key) else {
@@ -367,7 +382,7 @@ fn names(s: &Step<'_, '_>, cell: usize) -> Vec<Name> {
 /// What a member with [CEReactions] gave, with the reactions behind it that it made: `from` is where its queue begins.
 pub fn behind(
     call: &mut Call<'_, '_>,
-    registry: Ref<Registry>,
+    agent: Ref<Agent>,
     from: u32,
     gave: Result<Value, Stop>,
 ) -> Result<Value, Stop> {
@@ -375,7 +390,7 @@ pub fn behind(
         Ok(value) => (value, Value::FALSE),
         Err(Stop::Throw(error)) => (error, Value::TRUE),
         Err(stop) => {
-            let own = Registry::pop(call.mem, registry, from);
+            let own = Agent::pop(call.mem, agent, from);
             debug_assert!(own.is_empty(), "nothing is done before it leaves");
             return Err(match stop {
                 Stop::Run(machine, given) => within(call, machine, given),
@@ -383,8 +398,8 @@ pub fn behind(
             });
         }
     };
-    if call.mem.get(registry).is_idle(from) {
-        Registry::pop(call.mem, registry, from);
+    if call.mem.get(agent).is_idle(from) {
+        Agent::pop(call.mem, agent, from);
         return gave;
     }
     let given = operands([value, threw, Value::int(from as i32)]);
@@ -407,8 +422,8 @@ pub fn reacting(s: &mut Step<'_, '_>) -> Next {
     const THREW: i32 = 2;
     match s.stage() {
         0 => {
-            let registry = active(s.interpreter, s.mem).expect("asked before it ran");
-            let from = Registry::push(s.mem, registry);
+            let agent = active(s.interpreter, s.mem).expect("asked before it ran");
+            let from = Agent::push(s.mem, agent);
             s.set(FROM, Value::int(from as i32));
             s.catch_at(THREW);
             let machine = Machine::of(s.at(A).as_int().expect("a machine's number"));
@@ -434,9 +449,9 @@ pub fn reacting(s: &mut Step<'_, '_>) -> Next {
 
 /// The walks that wait are done before the machine goes on that ran this.
 pub fn walks(s: &mut Step<'_, '_>) -> Next {
-    let registry = active(s.interpreter, s.mem).expect("only one that is there has walks");
+    let agent = active(s.interpreter, s.mem).expect("only one that is there has walks");
     s.work.charge(PIECE as u64);
-    if Registry::go_on(s.interpreter.store, s.mem, registry, PIECE) {
+    if Agent::go_on(s.interpreter.store, s.mem, agent, PIECE) {
         return Next::Return(Value::UNDEFINED);
     }
     Next::More
@@ -451,14 +466,14 @@ pub fn react(s: &mut Step<'_, '_>) -> Next {
     const NEXT: i32 = 1;
     const THREW: i32 = 2;
     let store: &Store = s.interpreter.store;
-    let registry = active(s.interpreter, s.mem).expect("a reaction is of its element's registry");
+    let agent = active(s.interpreter, s.mem).expect("a reaction is of its element's agent");
     match s.stage() {
         0 => {
             s.work.charge(1);
-            if !s.mem.get(registry).has_walks() || Registry::go_on(store, s.mem, registry, PIECE) {
+            if !s.mem.get(agent).has_walks() || Agent::go_on(store, s.mem, agent, PIECE) {
                 let queue = match s.at(C).as_int() {
-                    Some(from) => Registry::pop(s.mem, registry, from as u32),
-                    None => Registry::take_backup(s.mem, registry),
+                    Some(from) => Agent::pop(s.mem, agent, from as u32),
+                    None => Agent::take_backup(s.mem, agent),
                 };
                 let queue = Row::value(Row::of(s.mem, queue));
                 s.set(QUEUE, queue);
@@ -472,7 +487,7 @@ pub fn react(s: &mut Step<'_, '_>) -> Next {
             let place = s.number(PLACE);
             let Some(of) = s.mem.get(s.row(QUEUE)).cells.get(s.mem, place as u32) else {
                 if s.at(C) == Value::HOLE {
-                    Registry::backup_is_done(s.mem, registry);
+                    Agent::backup_is_done(s.mem, agent);
                     return Next::Return(Value::UNDEFINED);
                 }
                 return if s.at(B) == Value::TRUE {
@@ -518,11 +533,11 @@ pub fn upgrade(s: &mut Step<'_, '_>) -> Next {
         if custom::state(s.mem, element) != State::Plain {
             return Next::Return(Value::UNDEFINED);
         }
-        let registry = active(s.interpreter, s.mem).expect("the definition's");
+        let agent = active(s.interpreter, s.mem).expect("the definition's");
         custom::set_state(s.mem, element, State::Failed, definition);
-        custom::attributes_stand(store, s.mem, registry, element);
+        custom::attributes_stand(store, s.mem, agent, element);
         if tree::is_connected(s.mem, element) {
-            custom::calls(s.mem, registry, element, CONNECTED, &[]);
+            custom::calls(s.mem, agent, element, CONNECTED, &[]);
         }
         let building = s.mem.get(definition).building;
         let building = building.push(s.mem, Value::object(element));
@@ -569,7 +584,10 @@ pub fn construct(call: &mut Call<'_, '_>, home: Home) -> Result<Value, Stop> {
     let target = call.new_target;
     let found = active(call.interpreter, call.mem)
         .filter(|_| target != Value::object(call.callee))
-        .and_then(|registry| Registry::by_constructor(call.mem, registry, target));
+        .and_then(|_| {
+            let registry = registry(call.interpreter, call.mem);
+            Registry::by_constructor(call.mem, registry, target)
+        });
     let Some(definition) = found else {
         return Err(illegal(call, ""));
     };
@@ -776,9 +794,10 @@ pub fn parsed(s: &mut Step<'_, '_>) -> Next {
     let parser = parser.expect("a parser");
     let held = Parser::held(s.mem, parser);
     let is_written = s.at(B) == Value::TRUE;
-    let registry = active(s.interpreter, s.mem).expect("the parser asked it");
+    let agent = active(s.interpreter, s.mem).expect("the parser asked it");
+    let registry = |s: &Step<'_, '_>| node::customs(s.mem, s.mem.get(held).owner());
     let begins = |s: &mut Step<'_, '_>| {
-        let from = Registry::push(s.mem, registry);
+        let from = Agent::push(s.mem, agent);
         s.set(FROM, Value::int(from as i32));
     };
     let ends = |s: &mut Step<'_, '_>, then| {
@@ -787,6 +806,7 @@ pub fn parsed(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 => {
+            let registry = registry(s);
             s.mem.edit(registry).refuses_markup += 1;
             if is_written {
                 return s.to(CHECKED);
@@ -821,12 +841,13 @@ pub fn parsed(s: &mut Step<'_, '_>) -> Next {
             ends(s, CHANGED)
         }
         CHANGED => {
+            let registry = registry(s);
             s.mem.edit(registry).refuses_markup -= 1;
             begins(s);
             let new = s.object(NEW);
             markup::html(s.interpreter).insert_held(store, s.mem, parser, new);
             if custom::state(s.mem, new) == State::Custom && tree::is_connected(s.mem, new) {
-                custom::calls(s.mem, registry, new, CONNECTED, &[]);
+                custom::calls(s.mem, agent, new, CONNECTED, &[]);
             }
             ends(s, INSERTED)
         }

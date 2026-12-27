@@ -4,7 +4,7 @@
 
 use crate::attributes::Attributes;
 use crate::control::Control;
-use crate::custom::{Custom, Registry};
+use crate::custom::{self, Agent, Custom, Registry};
 use crate::focus::Focus;
 use crate::interface::element_interface;
 use crate::iterators;
@@ -546,8 +546,8 @@ pub fn shadow_root(mem: &mut Mem, host: Ref<Node>, flags: u16) -> Ref<Node> {
     new.set_own_cell(cell::HOST, Value::object(host));
     new.set_own_cell(cell::ROOT, Value::handle::<{ tag::STATE }, _>(state));
     note_shadows(mem, document, false, true);
-    if let Some(registry) = customs(mem, document).some() {
-        Registry::begins(mem, registry);
+    if let Some(agent) = custom::agent(mem, document) {
+        Agent::begins(mem, agent);
     }
     set_shadow(mem, host, r);
     r

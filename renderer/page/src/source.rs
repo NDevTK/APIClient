@@ -98,6 +98,8 @@ pub fn source(name: &str) -> Source {
             true => (Class::Attacker, Some(ORIGIN)),
             false => (Class::Attacker, None),
         },
+        // RFC 9110 §15 Status Codes, and none below 200, which end no exchange.
+        name if name.starts_with(STATUS) => (Class::Other, Some("^[2-5][0-9][0-9]$")),
         // What a server answers is the attacker's where the server is.
         name => match replied(name) {
             Some((_, address)) if is_attackers(address) => (Class::Attacker, None),

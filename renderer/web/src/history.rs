@@ -203,7 +203,8 @@ fn save(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 /// "Restore scroll position data": how far the window was scrolled at the active entry, unless the page sees to that.
 pub fn place(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[f64; 2]> {
     let of = mem.get(current(interpreter, mem));
-    if of.is_manual != 0 {
+    // One that nobody has left yet has no place, as where the document goes from one to another before the first was seen.
+    if of.is_manual != 0 || of.place == Value::NULL {
         return None;
     }
     let cells = mem.get(Row::at(of.place)).cells;
