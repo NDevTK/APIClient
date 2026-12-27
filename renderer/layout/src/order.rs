@@ -15,7 +15,8 @@ use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_css::transform::{self, Flat};
-use renderer_dom::raised;
+use renderer_dom::{Node, raised};
+use renderer_heap::Ref;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -157,6 +158,8 @@ pub struct Group {
 #[derive(Debug)]
 pub enum Contents {
     Lines(Lines),
+    /// What a replaced element shows, in front of all backgrounds: Appendix E.2 7.1.
+    Whole(Unit),
     /// The group of an item of a flex container, which is painted as one in a line is: css-flexbox-1 §4.3 Flex Item Z-Ordering.
     Item(u32),
 }
@@ -390,7 +393,11 @@ impl Walk {
                     }
                 }
             }
-            // One without anything in it, or a picture.
+            (Content::Replaced(..), _) => {
+                let contents = &mut self.context.groups[group as usize].contents;
+                contents.push(Contents::Whole(unit));
+            }
+            // One without anything in it.
             _ => {}
         }
         None
@@ -693,8 +700,14 @@ pub trait Eye {
     /// All that is in it was shown. The unit as `enter` gave it.
     fn leave(&mut self, _: Laid<'_>, _: Unit) {}
 
-    /// A box, before the lines in it. What it shows itself may have a clip of its own, which joins those that were found.
-    fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
+    /// All that `Order::begin_drawn` began was shown.
+    fn back(&mut self) {}
+
+    /// A box, before the lines in it.
+    fn block(&mut self, laid: Laid<'_>, unit: Unit);
+
+    /// What a replaced element shows in its box. It may have a clip of its own, which joins those that were found.
+    fn whole(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
 
     /// The collapsed borders of a table, behind its cells.
     fn rules(&mut self, _laid: Laid<'_>, _unit: Unit) {}
@@ -726,8 +739,10 @@ enum Task {
     /// Of a group the box with lines, the line and the piece.
     Lines(Rc<Context>, u32, [usize; 3]),
     Positioned(Rc<Context>, Range<usize>),
-    /// The root, or one of the top layer.
+    /// The root, one of the top layer, or one that a drawing has.
     Context(Unit),
+    /// All that is in one that a drawing has was gone through.
+    Back,
 }
 
 /// Goes through a page's boxes in the order in which they are painted, and rests between any two.
@@ -754,7 +769,45 @@ pub fn root(laid: Laid<'_>) -> Option<Unit> {
     })
 }
 
+/// The box of a `foreignObject` of the drawing whose box is `around`, with its corner at a place in a space of its own. None for one that has
+/// none.
+pub fn drawn(
+    laid: Laid<'_>,
+    around: Unit,
+    r: Ref<Node>,
+    (at, space, clip): (Point, Space, Option<u32>),
+) -> Option<Unit> {
+    let Content::Replaced(_, kids) = laid.content(around.of, around.fragment(laid)) else {
+        return None;
+    };
+    let is_it = |of: &Option<ShownId>| of.is_some_and(|of| of.of == r);
+    let shown = &around.shown(laid).kids;
+    let kid = shown.iter().position(is_it)?;
+    let (_, fragment) = around.fragment(laid).kid_of(kid as u32)?;
+    let fragment = fragment.expect("it is no part of any flow");
+    let port = [at, laid.layouter.get(fragment).size];
+    Some(Unit {
+        of: kids[kid],
+        fragment,
+        shown: shown[kid].expect("it was found"),
+        at,
+        clip,
+        decoration: None,
+        space,
+        within: Within { port, block: port },
+        part: None,
+    })
+}
+
 impl Order {
+    /// Of one box that `drawn` gave.
+    pub fn of(unit: Unit) -> Order {
+        Order {
+            found: Found::default(),
+            tasks: vec![Task::Context(unit)],
+        }
+    }
+
     pub fn new(laid: Laid<'_>) -> Order {
         let mut found = Found::default();
         let mut tasks = Vec::new();
@@ -804,6 +857,11 @@ impl Order {
         Order { found, tasks }
     }
 
+    /// Has the box of a `foreignObject` gone through next, as its drawing meets it.
+    pub fn begin_drawn(&mut self, unit: Unit) {
+        self.tasks.extend([Task::Back, Task::Context(unit)]);
+    }
+
     /// Goes on by one step. Whether there is another.
     pub fn step(&mut self, laid: Laid<'_>, eye: &mut impl Eye, work: &mut Work) -> bool {
         if let Some(task) = self.tasks.pop() {
@@ -820,6 +878,7 @@ impl Order {
                 Some(context) => self.begin(context.into()),
             },
             Task::Leave(unit) => eye.leave(laid, *unit),
+            Task::Back => eye.back(),
             Task::Blocks(context, group, mut range) => {
                 let Some(block) = range.next() else {
                     return;
@@ -827,7 +886,7 @@ impl Order {
                 let unit = context.groups[group as usize].blocks[block];
                 self.tasks.push(Task::Blocks(context, group, range));
                 match unit {
-                    Block::Own(unit) => eye.block(laid, &mut self.found, unit),
+                    Block::Own(unit) => eye.block(laid, unit),
                     Block::Rules(unit) => eye.rules(laid, unit),
                 }
             }
@@ -866,6 +925,11 @@ impl Order {
                 let own = match context.groups[group as usize].contents.get(lines) {
                     None => return,
                     Some(Contents::Lines(own)) => own,
+                    Some(Contents::Whole(unit)) => {
+                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
+                        self.tasks.push(next);
+                        return eye.whole(laid, &mut self.found, *unit);
+                    }
                     Some(Contents::Item(item)) => {
                         let item = *item;
                         let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
@@ -971,7 +1035,9 @@ impl Order {
         let shown = unit.shown(laid).style.as_deref();
         let style = shown.expect("a box that makes a context has a style");
         let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
-        let own = transform::of(style, size);
+        // Where a box of a drawing stands is said by that.
+        let is_drawn = unit.style(laid).is_drawn;
+        let own = transform::of(style, size).filter(|_| !is_drawn);
         let mut space = unit.space;
         if let Some(own) = own {
             let own = own.flat();

@@ -28,6 +28,7 @@ use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::Name;
 use renderer_js::text;
+use renderer_layout::hit::On;
 use renderer_layout::lines::{Faces, Units};
 use renderer_layout::place::Advances;
 use renderer_layout::stacking::stacks;
@@ -51,22 +52,32 @@ pub fn asked<R>(
     Ok(boxes::view(s.interpreter, s.mem, &styled, view))
 }
 
-/// cssom-view-1 §6 getClientRects() of an element, which in a drawing has one.
-fn rects(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<Vec<Rect>>> {
-    let name = s.mem.get(r).name();
-    let is_outer = name == QName::svg(Name::SVG) && dom::is_outer_svg(s.mem, r);
-    match name.space() == Space::Svg && !is_outer {
-        true => asked_with(s, r, |view, faces| {
-            let rect = svg_geometry::client_rect(view, r, faces);
-            rect.into_iter().collect()
-        }),
-        false => asked(s, r, |view| view.rects(r)),
+/// Whether an element is one in a drawing, which has no box but a `foreignObject`.
+fn is_drawn(mem: &Mem, r: Ref<Node>) -> bool {
+    let name = mem.get(r).name();
+    let is_outer = name == QName::svg(Name::SVG) && dom::is_outer_svg(mem, r);
+    name.space() == Space::Svg && !is_outer
+}
+
+/// cssom-view-1 §6 getClientRects() of an element, which in a drawing has one. None for one that is not shown.
+pub fn rects_of(view: &View<'_>, r: Ref<Node>, faces: &mut dyn Faces) -> Option<Vec<Rect>> {
+    match is_drawn(view.mem(), r) {
+        true => svg_geometry::client_rect(view, r, faces).map(|rect| vec![rect]),
+        false => view.is_shown(r).then(|| view.rects(r)),
     }
+}
+
+fn rects(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<Vec<Rect>>> {
+    if !is_drawn(s.mem, r) {
+        return asked(s, r, |view| view.rects(r));
+    }
+    let found = asked_with(s, r, |view, faces| rects_of(view, r, faces))?;
+    Ok(found.map(Option::unwrap_or_default))
 }
 
 /// The rectangle around the boxes of an element, or none for one that has none.
 pub fn rect_of(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<Rect>> {
-    asked(s, r, |view| view.rect(r))
+    Ok(rects(s, r)?.map(|all| boxes::around(&all)))
 }
 
 /// Whether a point of the window lies in the rectangle around the boxes of an element.
@@ -479,19 +490,29 @@ pub enum Struck {
 /// Looks for a place of an element that a pointer hits: in the middle of what is seen of each box, and then at eight more places of it.
 pub fn struck(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Struck> {
     const PARTS: [f64; 3] = [1.0 / 2.0, 1.0 / 6.0, 5.0 / 6.0];
+    /// The same of an element in a drawing, which fills less of the rectangle around it.
+    const FINE: [f64; 6] = [
+        5.0 / 12.0,
+        7.0 / 12.0,
+        3.0 / 12.0,
+        9.0 / 12.0,
+        1.0 / 12.0,
+        11.0 / 12.0,
+    ];
     let store = s.interpreter.store;
     let mut looked = Work::new(u32::MAX);
-    let found = asked(s, r, |view| {
+    let found = asked_with(s, r, |view, faces| {
         let mem = view.mem();
         let states = States { store, mem };
         let mut found = Struck::Nowhere;
-        let mut places = None;
+        let mut hits = None;
         for at in states.tree(r) {
             looked.charge(1);
-            if !mem.get(at).is_a(Kind::Element) || !view.is_shown(at) {
+            if !mem.get(at).is_a(Kind::Element) {
                 continue;
             }
-            for place in view.rects(at) {
+            let is_drawn = is_drawn(mem, at);
+            for place in rects_of(view, at, faces).unwrap_or_default() {
                 if matches!(found, Struck::Nowhere) && place[2] > 0.0 && place[3] > 0.0 {
                     found = Struck::Off(at);
                 }
@@ -499,10 +520,23 @@ pub fn struck(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Struck> {
                     continue;
                 };
                 let points = PARTS.iter().flat_map(|y| PARTS.map(|x| [x, *y]));
-                for [x, y] in points {
-                    let point = [left + (right - left) * x, top + (bottom - top) * y];
-                    let places = places.get_or_insert_with(|| view.places(&mut looked));
-                    let first = view.at_point(places, point, &mut looked).next();
+                let further = FINE.iter().flat_map(|y| FINE.map(|x| [x, *y]));
+                let points = points.chain(further.filter(|_| is_drawn));
+                let points = points
+                    .map(|[x, y]| [left + (right - left) * x, top + (bottom - top) * y])
+                    .collect::<Vec<_>>();
+                let on_line = match is_drawn {
+                    true => svg_geometry::along(view, at),
+                    false => Vec::new(),
+                };
+                let is_seen =
+                    |[x, y]: &[f64; 2]| (left..=right).contains(x) && (top..=bottom).contains(y);
+                for point in points
+                    .into_iter()
+                    .chain(on_line.into_iter().filter(is_seen))
+                {
+                    let hits = hits.get_or_insert_with(|| view.hits(&mut looked));
+                    let first = view.at_point(hits, point, faces, &mut looked).next();
                     let first = first.map(|at| at.element);
                     let is_of = |first: &Ref<Node>| {
                         let around = states.ancestors(*first);
@@ -563,13 +597,13 @@ pub fn window_at(s: &mut Step<'_, '_>) -> Early<[f64; 2]> {
 pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<(Ref<Node>, &'static str)>> {
     let document = window::document(s.interpreter, s.mem);
     let mut looked = Work::new(u32::MAX);
-    let found = asked(s, document, |view| {
+    let found = asked_with(s, document, |view, faces| {
         if !view.window().sees(point) {
             return None;
         }
-        let places = view.places(&mut looked);
-        let first = view.at_point(&places, point, &mut looked).next();
-        let is_text = first.as_ref().is_some_and(|at| at.is_text);
+        let hits = view.hits(&mut looked);
+        let first = view.at_point(&hits, point, faces, &mut looked).next();
+        let is_text = first.is_some_and(|at| matches!(at.on, On::Text));
         let first = first.map(|at| at.element);
         let r = first.or_else(|| node::document_element(view.mem(), document).some())?;
         // Its images, each before a comma, are not looked at.
@@ -640,14 +674,14 @@ fn at_point(s: &mut Step<'_, '_>) -> Early<Vec<Ref<Node>>> {
     let document = s.mem.get(this).owner();
     let document = if document.is_none() { this } else { document };
     let mut looked = Work::new(u32::MAX);
-    let found = asked(s, document, |view| {
+    let found = asked_with(s, document, |view, faces| {
         if !view.window().sees(point) {
             return Vec::new();
         }
         let mem = view.mem();
         let root = node::document_element(mem, document).some();
-        let places = view.places(&mut looked);
-        let all = view.at_point(&places, point, &mut looked);
+        let hits = view.hits(&mut looked);
+        let all = view.at_point(&hits, point, faces, &mut looked);
         let all = all.map(|at| at.element);
         let mut found: Vec<Ref<Node>> = Vec::new();
         for r in all.chain(root) {
@@ -775,8 +809,8 @@ pub fn bring(
     const NEXT: usize = OWN;
     const PROMISE: usize = NEXT + 1;
     if s.stage() == 0 {
-        let next = need!(asked(s, r, |view| {
-            view.is_shown(r).then(|| around(view, r))
+        let next = need!(asked_with(s, r, |view, faces| {
+            rects_of(view, r, faces).map(|_| around(view, r))
         }));
         let Some(next) = next.flatten() else {
             return promised(s, None);
@@ -790,8 +824,8 @@ pub fn bring(
         return promised(s, (promise != Value::HOLE).then_some(promise));
     };
     let document = window::document(s.interpreter, s.mem);
-    let found = need!(asked(s, r, |view| {
-        let own = view.rect(r);
+    let found = need!(asked_with(s, r, |view, faces| {
+        let own = boxes::around(&rects_of(view, r, faces).unwrap_or_default());
         let margin = edges(view, r, "scroll-margin", [LayoutUnit::ZERO; 2]);
         let own = [0, 1].map(|axis: usize| {
             let from = own[axis] - margin[axis];
@@ -846,7 +880,7 @@ fn check_visibility(s: &mut Step<'_, '_>) -> Next {
     let asks_opacity = is(s, 0) || is(s, 3);
     let asks_visibility = is(s, 1) || is(s, 4);
     let asks_auto = is(s, 2);
-    let seen = need!(asked(s, r, |view| {
+    let seen = need!(asked_with(s, r, |view, faces| {
         let mut around = std::iter::once(r).chain(view.around(r));
         let is_hidden = |of: Ref<Node>| {
             let style = view.style(of);
@@ -859,7 +893,7 @@ fn check_visibility(s: &mut Step<'_, '_>) -> Next {
                 || asks_opacity && is_none
         };
         let is_seen = !asks_visibility || word(&view.style(r), "visibility") == "visible";
-        view.is_shown(r) && is_seen && !around.any(is_hidden)
+        rects_of(view, r, faces).is_some() && is_seen && !around.any(is_hidden)
     }));
     Next::Return(Value::boolean(seen.unwrap_or(false)))
 }

@@ -595,10 +595,11 @@ impl Laid {
     /// The same of these units.
     pub fn bounds_in(&self, units: Range<usize>) -> Option<Rect> {
         let is_in = |run: &&Run| units.contains(&run.units.range.start);
-        let all = self.runs.iter().filter(is_in).map(|run| {
-            let cell = Rect::new(0.0, -run.ascent, run.width / run.wider, run.descent);
-            run.map().map_rect(cell)
-        });
+        let all = self
+            .runs
+            .iter()
+            .filter(is_in)
+            .map(|run| run.map().map_rect(run.cell()));
         all.reduce(|a, b| {
             Rect::new(
                 a.left.min(b.left),
@@ -611,6 +612,11 @@ impl Laid {
 }
 
 impl Run {
+    /// The rectangle around its letters, in the coordinates that `map` goes from.
+    pub fn cell(&self) -> Rect {
+        Rect::new(0.0, -self.ascent, self.width / self.wider, self.descent)
+    }
+
     /// From the left end of the baseline of its letters as if that were the origin.
     pub fn map(&self) -> Matrix {
         let angle = f64::from(self.angle).to_radians();

@@ -3,6 +3,7 @@
 
 use crate::columns::style::{Breaks, ColumnStyle};
 use crate::counters::{self, Says};
+use crate::drawing::Port;
 use crate::features;
 use crate::fragment::{Extent, Point};
 use crate::grid::style::{Grid, GridLine, Lines};
@@ -310,6 +311,8 @@ pub struct BoxStyle {
     pub skips: bool,
     /// css-position-4 §3: it is in the top layer, so the window holds it.
     pub is_top: bool,
+    /// SVG 2 §12.4: it stands in a drawing, which says where: see `Laid::drawn`.
+    pub is_drawn: bool,
     /// Its transform, by which it reaches further or less far for the boxes around it.
     pub moves: Option<Moves>,
     /// How it lays out its items, of a flex container, and what it says as an item itself.
@@ -682,6 +685,28 @@ impl Styles {
         of.own = self.boxes.put(own);
     }
 
+    /// For a `foreignObject` in a viewport of this size, as LayoutSVGForeignObject has it: a block whose borders are as far from each other
+    /// as it says, and that holds all that is in it. Along an axis where that is a share of nothing known it is one still.
+    pub fn drawn(&mut self, of: &mut Styled, port: Port) {
+        let mut own = BoxStyle::clone(&of.own);
+        (own.outer, own.inner, own.position) = (Outer::Block, Inner::FlowRoot, Position::Static);
+        (own.holds, own.is_drawn, own.by_border, own.moves) = (Holds::All, true, true, None);
+        (own.float, own.clear, own.is_list_item) = (Side::None, [false; 2], false);
+        (own.flex, own.grid, own.table, own.columns) = (None, None, None, None);
+        own.margin = [const { Some(Length::ZERO) }; 4];
+        own.least = [Size::Auto, Size::Auto];
+        own.most = [Size::Auto, Size::Auto];
+        for (size, whole) in own.size.iter_mut().zip(port) {
+            let length = match (&*size, whole) {
+                (Size::Of(length), Some(whole)) => Length::Of(length.get(whole)),
+                (Size::Of(length), None) => length.clone(),
+                _ => Length::ZERO,
+            };
+            *size = Size::Of(length);
+        }
+        of.own = self.boxes.put(own);
+    }
+
     /// Quirks Mode §3.6 and §3.7, for the root and its body.
     pub fn filling(&mut self, of: &mut Styled) {
         let own = &of.own;
@@ -867,6 +892,7 @@ impl BoxStyle {
             container: containers::axes(style),
             is_alone: is_alone(style),
             is_top: false,
+            is_drawn: false,
             moves: Moves::of(style),
             skips: skips(style),
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
@@ -990,6 +1016,7 @@ impl BoxStyle {
             container: [false; 2],
             is_alone: false,
             is_top: false,
+            is_drawn: false,
             skips: false,
             moves: None,
             flex: None,

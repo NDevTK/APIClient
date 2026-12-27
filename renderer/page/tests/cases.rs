@@ -1239,6 +1239,16 @@ fn drawings_say_where_their_elements_are_as_in_chrome() {
 }
 
 #[test]
+fn a_pointer_finds_the_elements_of_a_drawing_as_in_chrome() {
+    check("svg-pointer");
+}
+
+#[test]
+fn a_document_that_is_a_drawing_has_boxes_in_it() {
+    check("svg-root");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }
