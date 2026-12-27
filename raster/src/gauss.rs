@@ -130,6 +130,7 @@ pub(crate) fn turn<T: Copy>(pixels: &[T], width: usize, to: &mut [T]) {
     }
 }
 
+/// The same in new memory.
 pub(crate) fn turned<T: Copy + Default>(pixels: &[T], width: usize) -> Vec<T> {
     let mut to = vec![T::default(); pixels.len()];
     turn(pixels, width, &mut to);
