@@ -67,7 +67,8 @@ fn check(markup: &str, expected: &str, most: u8) {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
-            Rest::Done => break,
+            // What comes later is no part of the picture.
+            Rest::Done | Rest::Waits { requests: 0, .. } => break,
             rest => panic!("{rest:?}"),
         }
     }
@@ -122,4 +123,10 @@ fn canvases_show_what_was_drawn_on_them() {
     let markup = include_str!("pictures/canvas.html");
     // Chrome lays the picture of a canvas on a page by SkRasterPipeline, which rounds the products of what can be seen through otherwise.
     check(markup, include_str!("pictures/canvas.txt"), 1);
+}
+
+#[test]
+fn the_top_layer_is_painted_over_all_else() {
+    let markup = include_str!("pictures/layers.html");
+    check(markup, include_str!("pictures/layers.txt"), 0);
 }

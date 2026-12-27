@@ -53,11 +53,11 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
     }
     loop {
         let (shown, style) = (laid.boxes.shown(at.shown), &laid.contents.get(at.of).style);
+        let fragment = laid.layouter.get(at.fragment);
         if style.scrolls() {
-            let by = (laid.scrolled)(shown.of);
+            let by = laid.gone(shown.of, style, fragment);
             at.point = [0, 1].map(|axis: usize| at.point[axis] + by[axis].pixels());
         }
-        let fragment = laid.layouter.get(at.fragment);
         let within = |of: &BoxId, kid: usize, by: Point, fragment: FragmentId| At {
             of: *of,
             fragment,

@@ -21,7 +21,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{QName, Tree, flag};
+use renderer_dom::{QName, Tree, flag, raised};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
@@ -488,6 +488,7 @@ pub fn used(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Node>,
+    is_backdrop: bool,
 ) -> Option<Option<Used>> {
     let document = window::document(interpreter, mem);
     if mem.get(r).owner() != document || !is_connected(mem, r) {
@@ -509,7 +510,13 @@ pub fn used(
             Err(_) => styled.boxes.take_examples(),
         }
     }
-    let used = |view: Option<View<'_>>| view.and_then(|view| view.own(r)).map(|own| used_of(&own));
+    let used = |view: Option<View<'_>>| {
+        let own = view.and_then(|view| match is_backdrop {
+            true => view.laid.backdrop(r),
+            false => view.own(r),
+        });
+        own.map(|own| used_of(&own))
+    };
     Some(view(interpreter, mem, &styled, used))
 }
 
@@ -818,6 +825,9 @@ impl<'a> View<'a> {
 
     /// The element whose box is the containing block of another's, or none for the window.
     pub fn container(&self, r: Ref<Node>) -> Option<Ref<Node>> {
+        if raised::is_on_top(self.laid.mem, r) {
+            return None;
+        }
         let mut around = self.around(r);
         match word(&self.style(r), "position") {
             "fixed" => around.find(|r| self.holds(*r) == Holds::All),

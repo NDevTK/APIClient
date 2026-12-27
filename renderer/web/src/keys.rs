@@ -183,6 +183,18 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     let by = person::key_of(states, at);
     match s.stage() {
         0 => {
+            // §6.4.2 "activation triggering input event".
+            if of.is_down && of.key != "Escape" {
+                window::touches(s.interpreter, s.mem);
+            }
+            // Who has the focus is to be seen from the first key on.
+            let page = window::document(s.interpreter, s.mem);
+            let is_plain = !matches!(&of.key[..], "Shift" | "Control" | "Alt" | "Meta");
+            if let Some(focused) = kept::focused(s.mem, page).filter(|_| of.is_down && is_plain)
+                && !kept::is_visible(s.mem, page)
+            {
+                kept::set(s.mem, page, focused, true);
+            }
             let (kind, then) = if of.is_down {
                 ("keydown", DOWN)
             } else {
@@ -197,6 +209,11 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             )
         }
         DOWN | PRESSED if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
+        // §6.10.1 "close request".
+        DOWN if of.key == "Escape" => {
+            let machine = web(store).raised.escapes;
+            s.run(machine, [], GOT, DONE)
+        }
         DOWN if by == Some(person::Presses::Link) && of.key == "Enter" => clicks(s, at, GOT, DONE),
         DOWN if of.types() => {
             let event = of.event(s, "keypress");

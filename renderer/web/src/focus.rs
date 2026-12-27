@@ -25,6 +25,7 @@ use renderer_css::style::Style;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
+use renderer_dom::raised;
 use renderer_dom::shadow::{self, Fold};
 use renderer_dom::{Kind, QName, Space, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -170,7 +171,7 @@ impl States<'_> {
         }
         let is_able = self.tab_index(r).is_some()
             || self.is_link(r)
-            || is(&["iframe"])
+            || is(&["iframe", "dialog"])
             || is(&["object"]) && self.mem.get(r).first().is_none()
             || is(&["embed"]) && (has("src") || has("type"))
             || is(&["audio", "video"]) && has("controls")
@@ -181,7 +182,9 @@ impl States<'_> {
 
     /// Whether Tab stops at the element where it can have the focus: §6.6.3 "sequential focus navigation".
     pub fn is_a_stop(self, r: Ref<Node>) -> bool {
-        self.tab_index(r).is_none_or(|index| index >= 0)
+        let index = self.tab_index(r);
+        // Chrome 159 lets a dialog have the focus, and Tab goes past it.
+        index.map_or(!self.is_one(r, &["dialog"]), |index| index >= 0)
     }
 
     /// The first image that uses the map that the area is in.
@@ -251,11 +254,20 @@ impl States<'_> {
         }
     }
 
-    /// §6.3 "inert", as far as attributes say it.
+    /// §6.3 "inert": by an attribute, or §6.3.1 since a modal dialog blocks the document. What is in that one is not inert by what is around
+    /// it.
     pub fn is_inert(self, r: Ref<Node>) -> bool {
         let above = |r: &Ref<Node>| shadow::flat_parent(self.store, self.mem, *r);
-        let mut path = std::iter::successors(Some(r), above);
-        path.any(|r| self.mem.get(r).is_a(Kind::Element) && self.has(r, "inert"))
+        let modal = raised::modal(self.mem, self.mem.get(r).owner());
+        for r in std::iter::successors(Some(r), above) {
+            if self.mem.get(r).is_a(Kind::Element) && self.has(r, "inert") {
+                return true;
+            }
+            if Some(r) == modal {
+                return false;
+            }
+        }
+        modal.is_some()
     }
 }
 
@@ -319,12 +331,23 @@ impl Search {
     }
 }
 
+/// What `area` is asked in `B`: for the first in the element, one with an `autofocus` before the others; or for the first with one.
+pub const BELOW: i32 = 1;
+pub const BELOW_BY_ATTRIBUTE: i32 = 2;
+
 /// §6.6.4 "get the focusable area" for the element in `A`, itself if it is one: the element or null. A shadow host that delegates its focus
 /// gives the first in its shadow tree, one with an `autofocus` before the others ("focus delegate"), and Chrome 159 has a label
 /// give its control.
 pub fn area(s: &mut Step<'_, '_>) -> Next {
     const LOOKED: usize = OWN;
     let r = s.object(A);
+    let below = s.at(B).as_int();
+    if s.stage() == 0 && below.is_some() {
+        let looked = Row::value(Row::of(s.mem, List::default()));
+        s.set(LOOKED, looked);
+        Search::push(s, LOOKED, r, true);
+        return s.to(1);
+    }
     if s.stage() == 0 {
         if need!(is_focusable(s, r)) {
             return Next::Return(Value::object(r));
@@ -368,7 +391,10 @@ pub fn area(s: &mut Step<'_, '_>) -> Next {
         let is_one = mem.get(r).is_a(Kind::Element);
         is_one && (!by_attribute || attributes::get(mem, r, name).is_some())
     };
-    let root = shadow::root_of(s.mem, at);
+    let root = match below {
+        Some(_) if place == 0 => r,
+        _ => shadow::root_of(s.mem, at),
+    };
     let mut next = Some(at);
     while let Some(from) = next {
         next = node::after(s.mem, root, from).map(|found| found.0);
@@ -379,7 +405,7 @@ pub fn area(s: &mut Step<'_, '_>) -> Next {
     }
     let cells = s.mem.get(looked.0).cells;
     let Some(next) = next else {
-        if by_attribute {
+        if by_attribute && !(place == 0 && below == Some(BELOW_BY_ATTRIBUTE)) {
             cells.set(s.mem, place, Value::object(root));
             cells.set(s.mem, place + 1, Value::FALSE);
         } else {
@@ -452,6 +478,8 @@ pub fn next_stop(s: &mut Step<'_, '_>, is_on: bool) -> Early<Option<Ref<Node>>> 
 /// What `refocus` is asked beside the element, a bit each: that the focus is not to be shown, and that the element is scrolled into view.
 pub const UNSEEN: i32 = 1;
 pub const SCROLLS: i32 = 2;
+/// A script moves the focus, which a person is to see where they saw who had it.
+pub const SCRIPTED: i32 = 4;
 
 /// §6.6.6 focus ( options ), whose members lie in the order of their names.
 fn focus(s: &mut Step<'_, '_>) -> Next {
@@ -472,6 +500,11 @@ fn focus(s: &mut Step<'_, '_>) -> Next {
             } else {
                 0
             };
+            flags |= if s.given_field(0, 0) == Value::TRUE {
+                0
+            } else {
+                SCRIPTED
+            };
             flags |= if s.given_field(0, 1) == Value::TRUE {
                 0
             } else {
@@ -489,6 +522,8 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
     /// The element that had the focus.
     const OLD: usize = OWN;
     const GOT: usize = OWN + 1;
+    /// Whether a person was to see that it had it.
+    const SEEN: usize = OWN + 2;
     const LOST: i32 = 1;
     const LOST_OLD: i32 = 2;
     const TAKES: i32 = 3;
@@ -522,6 +557,7 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
                 return s.to(TAKES);
             };
             s.set(OLD, Value::object(old));
+            s.set(SEEN, Value::boolean(kept::is_visible(s.mem, page)));
             kept::set(s.mem, page, Ref::NONE, false);
             // §6.6.4 "focus update steps", step 2: what the person typed is committed.
             let store: &Store = s.interpreter.store;
@@ -545,7 +581,13 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             if !need!(is_focusable(s, new)) {
                 return end(s);
             }
-            kept::set(s.mem, page, new, flags & UNSEEN == 0);
+            let states = States {
+                store: s.interpreter.store,
+                mem: s.mem,
+            };
+            let is_seen = flags & UNSEEN == 0
+                && (flags & SCRIPTED == 0 || s.at(SEEN) != Value::FALSE || takes_text(states, new));
+            kept::set(s.mem, page, new, is_seen);
             kept::see(s.mem, page);
             if flags & SCROLLS == 0 {
                 return s.to(SHOWS);

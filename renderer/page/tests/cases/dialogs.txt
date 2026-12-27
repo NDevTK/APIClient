@@ -1,0 +1,136 @@
+# Google Chrome for Testing 159.0.8154.112
+begins false false false "" out none
+show beforetoggle@d:closed>open![false]
+true false true "" b absolute
+later toggle@d:closed>open[true]
+undefined InvalidStateError: Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a non-modal dialog, and therefore cannot be opened as a modal dialog.
+close beforetoggle@d:open>closed[true]
+false false false "" out
+later toggle@d:open>closed[false] close@d[false]
+showModal beforetoggle@d:closed>open![false]
+true true true "" b fixed fixed rgba(0, 0, 0, 0.1)
+later toggle@d:closed>open[true]
+undefined InvalidStateError: Failed to execute 'show' on 'HTMLDialogElement': The dialog is already open as a modal dialog, and therefore cannot be opened as a non-modal dialog.
+inert b
+i
+close beforetoggle@d:open>closed[true]
+false false false "one" out
+later toggle@d:open>closed[false] close@d[false]
+5
+null
+thrice beforetoggle@d:closed>open![false] beforetoggle@d:open>closed[true] beforetoggle@d:closed>open![false] toggle@d:closed>open[true] close@d[true]
+true true true "null" b
+null
+closedBy none null
+any any
+none NONE
+closerequest closerequest
+none x
+none 
+closerequest
+closerequest
+closerequest
+none
+requestClose beforetoggle@d:closed>open![false] cancel@d![true] beforetoggle@d:open>closed[true]
+false false false "asked" out
+later toggle@d:closed>closed[false] close@d[false]
+prevented beforetoggle@d:closed>open![false] cancel@d![true]
+true true true "asked" b
+again cancel@d![true]
+true true true "asked" b
+undefined
+closed -
+no beforetoggle@d:closed>open![false]
+false false false "asked" out
+undefined false false false "asked" out false
+undefined true false true "asked" out
+later beforetoggle@d:closed>open![false] beforetoggle@d:closed>open![false]
+removed false true false "asked" b
+false true false "asked" b
+b
+later beforetoggle@d:closed>open![false] toggle@d:closed>open[false]
+attribute -
+true true true "asked" body undefined
+false false false "y" out
+later cancel@d![true] beforetoggle@d:open>closed[true] toggle@d:open>closed[false] close@d[false]
+out true false true "y" body
+later beforetoggle@d:closed>open![false] toggle@d:closed>open[true]
+true false true "y" body
+InvalidStateError: Failed to execute 'showModal' on 'HTMLDialogElement': The element is not in a Document. undefined true false true "" body
+undefined true false true "" body
+false false false "r" body
+alone beforetoggle@dialog:closed>open![false] beforetoggle@dialog:open>closed[true] toggle@dialog:closed>closed[false] close@dialog[false]
+focus
+ d out d
+out
+<p>a</p> d out d
+out
+<p tabindex=0 id=x>a</p> x out x
+out
+<p tabindex=-1 id=x>a</p> x out x
+out
+<button disabled>a</button><a id=x href=#>a</a> x out x
+out
+<input id=x><input id=y autofocus> y out y
+out
+<div autofocus id=x>a</div><input id=y> y out y
+out
+<div style='display:none'><input id=x></div><input id=y> y out y
+out
+<div inert><input id=x></div> d out d
+out
+<dialog open id=in><input id=x></dialog><input id=y> in out in
+out
+<div id=host></div><input id=y> host out host
+out
+itself x
+by index d
+two
+c
+c
+both beforetoggle@d:closed>open![false] beforetoggle@e:closed>open![false]
+e
+c
+c
+closed beforetoggle@d:open>closed[true] beforetoggle@e:open>closed[true] toggle@d:closed>closed[false] toggle@e:closed>closed[false] close@d[false] close@e[false]
+false d
+form
+s false false false "v" body
+t false false false "old" body
+u false false false "w" body
+submit false false false "" body
+requestSubmit false false false "" body
+true false true "" s
+form beforetoggle@d:closed>open![false] beforetoggle@d:open>closed[true] beforetoggle@d:closed>open![false] beforetoggle@d:open>closed[true] beforetoggle@d:closed>open![false] beforetoggle@d:open>closed[true] beforetoggle@d:closed>open![false] beforetoggle@d:open>closed[true] beforetoggle@d:closed>open![false] beforetoggle@d:open>closed[true] beforetoggle@d:closed>open![false] beforetoggle@d:open>closed[true] beforetoggle@d:closed>open![false] submit<s beforetoggle@d:open>closed[true] toggle@d:closed>closed[false] toggle@d:closed>closed[false] close@d[false] close@d[false] close@d[false] close@d[false] close@d[false] close@d[false] close@d[false]
+undefined
+commands
+show-modal d button
+"show-modal" show-modal true true true "" d
+then command@d!<k[false] show-modal<k beforetoggle@d:closed>open!<k[false] focus@d[true] toggle@d:closed>open<k[true]
+"show-modal" show-modal true true true "" d
+then command@d!<k[true] show-modal<k
+"close" close false false false "v" body
+then command@d!<k[true] close<k beforetoggle@d:open>closed<k[true] blur@d[false] toggle@d:open>closed<k[false] close@d[false]
+"show-modal" SHOW-MODAL true true true "v" d
+then command@d!<k[false] show-modal<k beforetoggle@d:closed>open!<k[false] focus@d[true] toggle@d:closed>open<k[true]
+"request-close" request-close false false false "v" body
+then command@d!<k[true] request-close<k cancel@d![true] beforetoggle@d:open>closed<k[true] blur@d[false] toggle@d:open>closed<k[false] close@d[false]
+"show-popover" show-popover false false false "v" body
+then command@d!<k[false] show-popover<k
+"toggle-popover" toggle-popover false false false "v" body
+then command@d!<k[false] toggle-popover<k
+"--mine" --mine false false false "v" body
+then command@d!<k[false] --mine<k
+"" other false false false "v" body
+then -
+""  false false false "v" body
+then -
+false false false "v" body
+null null
+ d
+true true true "v" d
+ x
+true true true "v" d
+--b,k,a p,q,k
+close,closedBy,constructor,open,requestClose,returnValue,show,showModal 0 0
+done

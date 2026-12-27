@@ -21,6 +21,7 @@ use crate::url_record::{self, Address, Written};
 use crate::visit::{Browser, Window as Sizes};
 use renderer_dom::node::{self, Changes, Node, prototype_home};
 use renderer_dom::observe::Watch;
+use renderer_dom::raised;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -89,7 +90,7 @@ record! {
     /// What the windows of one origin in one agent have together. What lies in it is made when it is first asked for.
     pub struct Site = 125 {
         gap: u16,
-        /// HTML §6.4.1 "sticky activation": 1 once the person did something with it.
+        /// HTML §6.4.1 "sticky activation": how often the person did something with it.
         pub touched: u32,
         /// When that was last.
         pub touched_at: f64,
@@ -115,6 +116,9 @@ record! {
         /// How many of them were told to who runs the page, and how many have no answer.
         pub told: u32,
         pub open: u32,
+        /// What `touched` was when the page last kept a close request from doing what it does.
+        held: u32,
+        gap2: u32,
         /// How many tasks were queued.
         pub order: f64,
         /// How often something was drawn on a canvas.
@@ -143,7 +147,21 @@ record! {
 pub fn touches(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     let (now, site) = (tasks::now(interpreter, mem), site(interpreter, mem));
     let of = mem.edit(site);
-    (of.touched, of.touched_at) = (1, now);
+    (of.touched, of.touched_at) = (of.touched.wrapping_add(1).max(1), now);
+    raised::touched(mem, document(interpreter, mem));
+}
+
+/// §6.4.1 "history-action activation": the person did something since `holds` was called last.
+pub fn may_hold(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let of = mem.get(site(interpreter, mem));
+    of.touched != of.held
+}
+
+/// §6.4.2 "consume history-action user activation".
+pub fn holds(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    let of = mem.edit(site);
+    of.held = of.touched;
 }
 
 pub fn is_touched(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {

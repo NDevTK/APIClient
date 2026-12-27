@@ -20,6 +20,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::raised;
 use renderer_dom::{Tree, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -41,6 +42,10 @@ pub struct Subject {
 }
 
 impl Subject {
+    fn is_backdrop(self) -> bool {
+        self.pseudo == Some(Some(Pseudo::Backdrop))
+    }
+
     pub fn of(element: Ref<Node>) -> Subject {
         Subject {
             element,
@@ -215,8 +220,13 @@ impl Asked<'_> {
             && style.makes_box()
             && self.around().all(|style| !style.hides());
         let of = self.subject;
+        has_box &= !of.is_backdrop() || raised::is_on_top(self.answers.states.mem, of.element);
         let (mut used, mut in_lines) = (None, false);
-        if let Some(found) = self.laid.take().filter(|_| has_box && of.pseudo.is_none()) {
+        if let Some(found) = self
+            .laid
+            .take()
+            .filter(|_| has_box && (of.pseudo.is_none() || of.is_backdrop()))
+        {
             (has_box, in_lines) = (found.is_some(), found.is_none());
             used = found;
         }
@@ -248,7 +258,7 @@ pub fn text(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject, 
     let document = mem.get(subject.element).owner();
     let units = frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
         let laid = match resolved::asks_for_box(&name) {
-            true => boxes::used(interpreter, mem, subject.element),
+            true => boxes::used(interpreter, mem, subject.element, subject.is_backdrop()),
             false => None,
         };
         with(interpreter, mem, subject, laid, |asked| asked.text(&name))

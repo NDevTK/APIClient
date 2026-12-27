@@ -464,17 +464,19 @@ impl Layouter {
         let around = [Point::default(), run.room()];
         let is_rtl = contents.get(run.root).text.is_rtl;
         let waits = root.loose.iter().map(|loose| Waits {
-            loose: loose.moved(corner),
+            loose: loose.moved(corner).in_window(around[1], is_rtl),
             around,
             is_rtl,
         });
-        let placing = Placing::new(waits.collect(), Some((around, is_rtl)));
+        let placing = Placing::new(waits.collect(), Some((around, is_rtl)), true);
         run.stack.push(Frame::Place(Box::new(placing)));
     }
 
     fn placed_in_window(&self, run: &mut Run, placed: Placed) {
         debug_assert!(placed.loose.is_empty(), "the window holds all");
-        let flowing = placed.away.iter().filter(|away| !away.is_fixed);
+        // Chrome 159 does not let the window scroll to what is in the top layer.
+        let flowing = placed.away.iter();
+        let flowing = flowing.filter(|away| !away.is_fixed && !away.is_top);
         run.reach = flowing.fold(Point::default(), |was, away| {
             let fragment = self.get(away.fragment);
             reach(was, away.at, fragment.size, fragment.reach)
@@ -827,7 +829,7 @@ impl Layouter {
         layout.fragment = Some(fragment);
         run.stack.push(Frame::Layout(layout));
         run.stack
-            .push(Frame::Place(Box::new(Placing::new(waits, fixed))));
+            .push(Frame::Place(Box::new(Placing::new(waits, fixed, false))));
     }
 
     /// A box is done, unless what is in it goes over an edge that has a scroll bar then.

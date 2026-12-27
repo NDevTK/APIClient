@@ -38,8 +38,13 @@ dialog {
 dialog:modal {
   position: fixed; overflow: auto; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em);
 }
-dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
+:-internal-dialog-in-top-layer, :-internal-popover-in-top-layer { overlay: auto !important; }
+:-internal-dialog-in-top-layer::backdrop, :-internal-popover-in-top-layer::backdrop { position: fixed; inset: 0; }
+::backdrop { display: block; }
+:-internal-dialog-in-top-layer::backdrop { background: rgba(0, 0, 0, 0.1); }
+:-internal-popover-in-top-layer::backdrop { background: transparent; pointer-events: none !important; }
 [popover]:not(:popover-open):not(dialog[open]) { display: none; }
+dialog:popover-open { display: block; }
 [popover] {
   position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto;
   color: CanvasText; background-color: Canvas;
