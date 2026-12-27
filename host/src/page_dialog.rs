@@ -9,7 +9,6 @@
 
 use std::time::{Duration, Instant};
 
-use apiclient_messages::Document;
 use apiclient_messages::visit::Dialog;
 use fetch_metadata::Origin;
 use raster::path::{Area, Rect};
@@ -19,7 +18,7 @@ use crate::fetch::serialized_origin;
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
 use crate::screen::{BLUE, FAINT, INK, PAPER};
-use crate::solving::PageId;
+use crate::solving::Root;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
 
@@ -28,18 +27,25 @@ use crate::toolbar;
 pub struct Shown {
     pub title: String,
     pub said: String,
-    pub is_alert: bool,
+    /// What stands on the button that the page or the person waits for, and whether there is another that cancels.
+    pub ok: &'static str,
+    pub may_cancel: bool,
     /// What the person writes into a prompt.
     pub field: Option<TextEdit>,
 }
 
-/// One of a tab's page.
+/// A script that waits for the answer to one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Asker {
+    pub root: Root,
+    pub number: u32,
+}
+
+/// One that stands over a tab's page.
 pub struct PageDialog {
     pub shown: Shown,
-    /// Who asked, and by which number.
-    pub page: PageId,
-    pub of: Document,
-    pub number: u32,
+    /// None where the zone asks for itself whether the page may be left: see `page_leave`.
+    pub asker: Option<Asker>,
     /// The script behind it goes on already.
     pub is_answered: bool,
     /// Since when it stands before the person.
@@ -48,21 +54,24 @@ pub struct PageDialog {
 
 impl PageDialog {
     pub fn new(
-        (page, of): (PageId, Document),
-        number: u32,
+        asker: Asker,
         title: String,
         (kind, said, first): (&Dialog, String, &str),
     ) -> PageDialog {
+        let shown = Shown {
+            title,
+            said,
+            ok: "OK",
+            may_cancel: *kind != Dialog::Alert,
+            field: (*kind == Dialog::Prompt).then(|| TextEdit::of_all(first)),
+        };
+        PageDialog::of(shown, Some(asker))
+    }
+
+    pub fn of(shown: Shown, asker: Option<Asker>) -> PageDialog {
         PageDialog {
-            shown: Shown {
-                title,
-                said,
-                is_alert: *kind == Dialog::Alert,
-                field: (*kind == Dialog::Prompt).then(|| TextEdit::of_all(first)),
-            },
-            page,
-            of,
-            number,
+            shown,
+            asker,
             is_answered: false,
             since: None,
         }
@@ -193,11 +202,8 @@ impl Layout {
         }
         let mut buttons = Vec::new();
         let mut right = frame.right - PAD * by;
-        let labels: &[(&str, bool)] = match shown.is_alert {
-            true => &[("OK", true)],
-            false => &[("OK", true), ("Cancel", false)],
-        };
-        for (label, is_ok) in labels {
+        let cancel = shown.may_cancel.then_some(("Cancel", false));
+        for (label, is_ok) in [(shown.ok, true)].into_iter().chain(cancel) {
             let wide = (own.width(label) + 48.0 * by).round();
             let area = Rect {
                 left: right - wide,
@@ -206,12 +212,12 @@ impl Layout {
                 bottom: frame.bottom - PAD * by,
             };
             let radius = (area.bottom - area.top) / 2.0;
-            let (ground, ink) = if *is_ok { (BLUE, PAPER) } else { (PAPER, BLUE) };
+            let (ground, ink) = if is_ok { (BLUE, PAPER) } else { (PAPER, BLUE) };
             sheet.fill_round(area, [radius; 2], ground);
             sheet.frame_round(area, radius, by, BLUE);
             let begins = [area.left + 24.0 * by, own.baseline(area.top, area.bottom)];
             sheet.text(own, begins, label, ink);
-            buttons.push((area, *is_ok));
+            buttons.push((area, is_ok));
             right = area.left - 10.0 * by;
         }
         Layout {
@@ -260,7 +266,8 @@ mod tests {
         Shown {
             title: "a.test says".to_owned(),
             said: said.to_owned(),
-            is_alert: field.is_none(),
+            ok: "OK",
+            may_cancel: field.is_some(),
             field,
         }
     }
@@ -304,9 +311,7 @@ mod tests {
 
     #[test]
     fn an_act_right_as_it_comes_up_is_not_meant_for_it() {
-        let own = (PageId::for_test(1), Document(1));
-        let asked = (&Dialog::Alert, "a".to_owned(), "");
-        let mut of = PageDialog::new(own, 1, String::new(), asked);
+        let mut of = PageDialog::of(shown("a", None), None);
         let now = Instant::now();
         assert!(!of.is_meant(now));
         of.is_shown(now);
