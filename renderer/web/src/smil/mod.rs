@@ -30,7 +30,9 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use std::collections::HashMap;
 use time::{Base, Condition, Time};
-use timing::{By, Clock, Element, Event, Interval, Link, Origin, Restart, State, Timeline, Times};
+use timing::{
+    By, Clock, Element, Event, Interval, Link, Origin, Progress, Restart, State, Timeline, Times,
+};
 use values::{Change, Does};
 
 record! {
@@ -687,17 +689,8 @@ impl Page {
             let element = &self.timeline.elements[at];
             let progress = element.progress(self.timeline.clocks[element.of].at);
             let own = self.rows[at];
-            let r = node::of_value(item(mem, own, of::ELEMENT));
             let target = node::of_value(item(mem, own, of::TARGET));
-            let path = item(mem, own, of::PATH).as_object();
-            let said = values::Said {
-                tag: &tag(store, mem, r).expect("an element of a drawing"),
-                attribute: &|name| attribute(store, mem, r, name),
-                path: path.map(|path| attribute(store, mem, path, "d").unwrap_or_default()),
-                share: progress.share,
-                repeat: progress.repeat,
-            };
-            let Some(does) = values::does(&said) else {
+            let Some(does) = saying(store, mem, own, progress, values::does) else {
                 continue;
             };
             let place = targets.iter().position(|(r, _)| *r == target);
@@ -731,7 +724,9 @@ impl Page {
         for (r, shown) in no_more.chain(shown) {
             if shown != Shown::of(store, mem, r) {
                 shown.keep(interpreter, mem, r);
+                let before = Changes::count(mem, window::document(interpreter, mem));
                 Changes::note(mem, r);
+                rendering::has_moved(interpreter, mem, before);
             }
         }
         if before != targets {
@@ -875,6 +870,63 @@ fn elapsed(mem: &Mem, own: Value, now: f64) -> Time {
         Some(_) if item(mem, own, on::IS_PAUSED) == Value::TRUE => from,
         Some(since) => from.plus(Time::seconds(((now - since) / 1000.0).max(0.0))),
     }
+}
+
+/// What the attributes of the element of a row say its values are, so far in them.
+fn saying<T>(
+    store: &Store,
+    mem: &Mem,
+    own: Value,
+    at: Progress,
+    of: impl Fn(&values::Said<'_>) -> T,
+) -> T {
+    let r = node::of_value(item(mem, own, of::ELEMENT));
+    let path = item(mem, own, of::PATH).as_object();
+    of(&values::Said {
+        tag: &tag(store, mem, r).expect("an element of a drawing"),
+        attribute: &|name| attribute(store, mem, r, name),
+        path: path.map(|path| attribute(store, mem, path, "d").unwrap_or_default()),
+        share: at.share,
+        repeat: at.repeat,
+    })
+}
+
+/// The rows of the elements.
+pub fn rows(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Value> {
+    let timed = moving(interpreter, mem).map_or(List::default(), |all| mem.get(all).timed);
+    (0..timed.len()).filter_map(|i| timed.get(mem, i)).collect()
+}
+
+/// What the element of a row animates, and the `svg` whose clock it goes by.
+pub fn animated(mem: &Mem, own: Value) -> Option<[Ref<Node>; 2]> {
+    let [target, svg] = [of::TARGET, of::SVG].map(|at| item(mem, own, at));
+    let is_there = target != Value::NULL && svg != Value::NULL;
+    is_there.then(|| [target, svg].map(node::of_value))
+}
+
+/// How many milliseconds from now on the element of a row makes something else of its target, within its interval: the page has a frame at
+/// its ends. None where it does not.
+pub fn changes(interpreter: &Interpreter<'_>, mem: &Mem, own: Value) -> Option<f64> {
+    let store = interpreter.store;
+    let [_, svg] = animated(mem, own)?;
+    let of_clock = kept(store, mem, svg, CLOCK)?;
+    let is_running = item(mem, of_clock, on::SINCE) != Value::NULL
+        && item(mem, of_clock, on::IS_PAUSED) != Value::TRUE;
+    let element = Page::read(store, mem, own, 0);
+    let now = elapsed(mem, of_clock, clock(interpreter, mem));
+    let simple = element.simple();
+    let is_moving = is_running
+        && element.state == State::Active
+        && element.interval.has(now)
+        && simple.is_finite()
+        && simple > Time::ZERO
+        && now <= element.interval.begin.plus(element.repeating());
+    if !is_moving {
+        return None;
+    }
+    let progress = element.progress(now);
+    let stands = saying(store, mem, own, progress, values::stands)?;
+    Some(stands * simple.as_seconds() * 1000.0)
 }
 
 /// Before a style is asked, and in a frame: all of it is brought to the page's time.

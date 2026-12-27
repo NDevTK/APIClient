@@ -226,12 +226,17 @@ pub fn of(style: &Style, size: [f64; 2]) -> Option<Matrix> {
     ];
     let whole = all.into_iter().flatten();
     let whole = whole.reduce(|whole, own| whole.after(&own));
+    let origin = origin(style, size);
+    let back = Matrix::shift(origin.map(|side| -side));
+    whole.map(|whole| Matrix::shift(origin).after(&whole).after(&back))
+}
+
+/// css-transforms-1 §5 The transform-origin property: the place, from the corner of the box.
+pub fn origin(style: &Style, size: [f64; 2]) -> [f64; 3] {
     let origin = style.named("transform-origin");
     let origin = arguments(origin.values(), origin.items());
     let place = |axis: usize, whole: f64| origin.get(axis).map_or(0.0, |of| of.length(whole));
-    let origin = [place(0, size[0]), place(1, size[1]), place(2, 0.0)];
-    let back = Matrix::shift(origin.map(|side| -side));
-    whole.map(|whole| Matrix::shift(origin).after(&whole).after(&back))
+    [place(0, size[0]), place(1, size[1]), place(2, 0.0)]
 }
 
 /// css-transforms-2 §5, `rotate`: an angle, behind an axis by its name or its numbers.

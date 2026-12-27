@@ -5,6 +5,7 @@ use crate::image::{Album, Pixels};
 use crate::list::{Item, List, Paint, Picture, Swatch};
 use crate::matrix::Matrix;
 use crate::path::Area;
+use crate::shared::Shared;
 use crate::tile::Tile;
 use crate::tiled::Tiled;
 use std::collections::HashMap;
@@ -124,7 +125,7 @@ impl Swatch {
             clips: self.clips.clone(),
             groups: self.groups.clone(),
             items: self.items.clone(),
-            swatches: Vec::new(),
+            swatches: Shared::default(),
         };
         let root = own.transforms.first_mut().expect("one that all is in");
         root.matrix = by.after(&root.matrix);

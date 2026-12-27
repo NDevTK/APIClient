@@ -28,4 +28,4 @@ mod swatches;
 mod table;
 
 pub use bars::{Seen, colors as bar_colors};
-pub use paint::{Canvases, Caret, Hole, Page, Painted, Painter};
+pub use paint::{Canvases, Caret, Changing, Hole, Moving, Page, Painted, Painter};

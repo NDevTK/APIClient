@@ -13,6 +13,7 @@ pub mod css;
 pub mod effects;
 pub mod keyframes;
 pub mod members;
+pub mod moving;
 pub mod playback;
 pub mod timing;
 
@@ -26,7 +27,7 @@ use playback::{bring, plan, tell_playback};
 use renderer_base::Work;
 use renderer_css::effects::Layer;
 use renderer_dom::node::{Changes, Node};
-use renderer_dom::shadow;
+use renderer_dom::{Tree, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{ObjectValue, Row};
@@ -491,11 +492,18 @@ fn note(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
         progress(interpreter, mem, effect, &at)
     });
     let progress = resolved(progress.flatten());
-    if cell(mem, animation, of::SHOWN) != progress {
-        set(mem, animation, of::SHOWN, progress);
-        if let Some(r) = target(mem, animation) {
-            moves(mem, r);
-        }
+    if cell(mem, animation, of::SHOWN) == progress {
+        return;
+    }
+    set(mem, animation, of::SHOWN, progress);
+    let Some(target) = target(mem, animation) else {
+        return;
+    };
+    let document = window::document(interpreter, mem);
+    let before = Changes::count(mem, document);
+    moves(mem, target);
+    if mem.get(target).owner() == document {
+        rendering::has_moved(interpreter, mem, before);
     }
 }
 
