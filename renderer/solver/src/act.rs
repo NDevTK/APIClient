@@ -23,14 +23,15 @@ pub(crate) enum Does {
     Post(u32),
     /// The person clicks an element, with the pointer until it is known where that stands. `None`: nobody can.
     Click(Rc<Target>, Option<By>),
-    /// One of the acts of these numbers among those that the page takes there: the one that the path's rank has come for.
-    Any(Rc<[u32]>),
+    /// One of these, which the page takes there, each with its arm: the one that the path's rank has come for.
+    Any(Rc<[(Does, Arm)]>),
 }
 
 /// How many milliseconds behind the load of the page, or behind what was done to it last, somebody does something; then after twice as
 /// many, and so on.
 ///
-/// A placeholder: what a page does in its first moment, as taking up its markup, is done by then, and no site has spoken for the number.
+/// A placeholder: what a page does in its first moment, as taking up its markup, is done by then. What settles it is when the last listener of
+/// a load stands on the live pages, by their own clocks.
 const LOOKS: f64 = 1000.0;
 
 /// An element.
@@ -106,16 +107,11 @@ impl Explorer<'_> {
             return Next::Nothing;
         }
         let mut does = here.way.due.remove(0).does;
-        if let Does::Any(left) = does {
-            let chosen = here.rank.chosen();
-            let left: Vec<u32> = left.iter().copied().collect();
-            let Some((found, _)) = self.taken(here).into_iter().nth(left[chosen] as usize) else {
-                return Next::Lost;
-            };
-            let others = left.iter().filter(|number| **number != left[chosen]);
-            self.waits_for(here, Some(others.copied().collect()));
+        if let Does::Any(all) = does {
+            let mut left = all.to_vec();
+            (does, _) = left.remove(here.rank.chosen());
+            self.waits_for(here, left);
             here.rank.takes();
-            does = found;
         }
         let is_done = match &does {
             Does::Post(number) => {
@@ -203,22 +199,21 @@ impl Explorer<'_> {
                 return;
             }
         }
-        self.waits_for(here, None);
+        let all = self.taken(here);
+        self.waits_for(here, all);
     }
 
-    /// Has a path wait that does one of the acts of these numbers here, or of all.
-    fn waits_for(&mut self, here: &Here, left: Option<Rc<[u32]>>) {
-        let all = self.taken(here);
-        let left = left.unwrap_or_else(|| (0..all.len() as u32).collect());
-        let arms: Rc<[Arm]> = left.iter().map(|number| all[*number as usize].1).collect();
-        if arms.is_empty() {
+    /// Has a path wait that does one of these acts here.
+    fn waits_for(&mut self, here: &Here, all: Vec<(Does, Arm)>) {
+        if all.is_empty() {
             return;
         }
+        let arms: Rc<[Arm]> = all.iter().map(|(_, arm)| *arm).collect();
         let mut way = here.way.clone();
         way.printed = self.pages.interpreter.printed.clone();
         way.due = vec![Act {
             at: way.stood,
-            does: Does::Any(left),
+            does: Does::Any(all.into()),
         }];
         let other = self.world.fork();
         let mine = self.world.switch(other);

@@ -103,8 +103,7 @@ fn pressed(states: States<'_>, r: Ref<Node>) -> Option<&'static [Option<Pressed>
     if states.is_input(r, &BUTTONS) || states.is_one(r, &["button", "summary"]) {
         return Some(BUTTON);
     }
-    let is_link = states.is_one(r, &["a", "area"]) && states.has(r, "href");
-    is_link.then_some(LINK)
+    states.is_link(r).then_some(LINK)
 }
 
 /// How the keys click an element, where they do.

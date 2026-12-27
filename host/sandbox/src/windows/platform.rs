@@ -38,8 +38,18 @@ pub(crate) fn time_zone() -> Option<String> {
     String::from_utf16(name.get(..count)?).ok()
 }
 
-/// GlobalMemoryStatusEx: the least of the physical memory and the commit limit's room still available.
+/// The machine's memory in bytes.
+pub(crate) fn machine_memory() -> u64 {
+    memory_status().ullTotalPhys
+}
+
+/// The least of the physical memory and the commit limit's room still available.
 pub(crate) fn commit_room() -> u64 {
+    let m = memory_status();
+    m.ullAvailPhys.min(m.ullAvailPageFile)
+}
+
+fn memory_status() -> windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut m = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
@@ -52,7 +62,7 @@ pub(crate) fn commit_room() -> u64 {
         "GlobalMemoryStatusEx failed: {}",
         std::io::Error::last_os_error()
     );
-    m.ullAvailPhys.min(m.ullAvailPageFile)
+    m
 }
 
 /// The completion ports of the process's pumps (pump.rs), as handle values, which the stop request wakes.

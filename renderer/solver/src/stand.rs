@@ -3,7 +3,7 @@
 
 use crate::explorer::{Explorer, Item};
 use crate::network::Given;
-use crate::way::Way;
+use crate::way::{Later, Way};
 use renderer_base::Text;
 use renderer_heap::Root;
 use renderer_js::store::Name;
@@ -86,11 +86,7 @@ impl Stand {
 
     /// The path `of` as it was when it read the source first, `way`, where it finds this text, and in others what it held.
     pub fn behind(way: &Way, of: &Way, source: Name, held: Text) -> Stand {
-        let read = of.read();
-        let others = read.map(|of| (of.name, of.held.clone()));
-        let others = others.filter(|other| other.0 != source);
-        let later = others.chain([(source, held)]).collect();
-        let mut start = way.start(later);
+        let mut start = way.start(Later::behind(&Way::default(), of, source, held));
         start.due = of.all_acts(0);
         Stand {
             root: None,
@@ -101,6 +97,9 @@ impl Stand {
     }
 
     /// Lets the world go.
+    ///
+    /// Residual: it is made again from the page's start and not from the nearest world that still stands on its way there. The diff that
+    /// keeps some of those for the paths that parted behind them shortens the way back; it shows as turns in which nothing new is asked.
     pub fn let_go(&mut self) {
         self.way.let_go();
         if self.root.take().is_none() {
@@ -109,9 +108,7 @@ impl Stand {
         let replay = self.replay.take();
         self.owed = 0;
         self.replay = Some(replay.unwrap_or_else(|| Replay::of(&self.way)));
-        let later = self.way.sources.iter().map(|of| (of.name, of.held.clone()));
-        let later = later.chain(self.way.later.iter().cloned()).collect();
-        self.way = self.way.start(later);
+        self.way = self.way.start(self.way.all_texts());
     }
 }
 

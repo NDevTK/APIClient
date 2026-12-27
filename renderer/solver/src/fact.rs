@@ -205,10 +205,6 @@ impl Fact {
             .hash(&mut hasher);
         hasher.finish()
     }
-
-    pub fn is_about(&self, source: Name) -> bool {
-        self.sources().any(|of| of == source)
-    }
 }
 
 /// What a question with that answer says of a text from outside.

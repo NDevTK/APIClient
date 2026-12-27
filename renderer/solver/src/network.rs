@@ -9,9 +9,9 @@
 //! timers are due.
 
 use crate::breakout::NOTHING;
-use crate::counts::Counts;
 use crate::explorer::{Did, Explorer, Here, Waiting};
 use crate::step::Step;
+use crate::table::Table;
 use crate::trail::Trail;
 use crate::way::Way;
 use renderer_page::source::is_attackers;
@@ -32,7 +32,7 @@ impl Marks {
     pub(crate) fn of(way: &Way) -> Marks {
         Marks {
             forced: way.given() > 0,
-            pinned: way.has_acts() || way.read().any(|of| of.held != of.visit),
+            pinned: way.has_acts() || way.sources.count_changed() > 0,
         }
     }
 
@@ -122,7 +122,7 @@ pub(crate) struct Given {
 #[derive(Clone, Default)]
 pub(crate) struct Requests {
     /// How many it asked of each equal one, by `Equal::number`.
-    counts: Counts,
+    counts: Table<u32>,
     open: Vec<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
@@ -155,7 +155,8 @@ impl Network {
             number: next,
             asked: Vec::new(),
         });
-        let before = way.requests.counts.get(equal.number);
+        let before = way.requests.counts.get(equal.number).copied();
+        let before = before.unwrap_or(0);
         way.requests.counts.set(equal.number, before + 1);
         while equal.asked.len() <= before as usize {
             equal.asked.push(Vec::new());

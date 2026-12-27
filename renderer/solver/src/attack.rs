@@ -10,10 +10,11 @@ use crate::explorer::{Aim, Explorer, Here};
 use crate::fact::{Fact, Learned, Step, steps};
 use crate::program;
 use crate::queue::{Rank, To};
+use crate::sources::Source;
 use crate::step::{self, ATTACKER};
 use crate::trail::Trail;
 use crate::units;
-use crate::way::{Source, Unforced, Way};
+use crate::way::{Unforced, Way};
 use renderer_base::{Text, decode};
 use renderer_content::source::Entry;
 use renderer_heap::{Ref, Value};
@@ -70,7 +71,7 @@ struct Use {
     sink: Sink,
     site: Rc<Site>,
     /// The path that came there, and what makes the text.
-    way: Way,
+    way: Rc<Way>,
     steps: Vec<Step>,
     /// The unit where the first of the attacker's stands.
     at: u32,
@@ -86,6 +87,7 @@ pub enum Sink {
     InsertAdjacentHtml,
     SetHtmlUnsafe,
     ContextualFragment,
+    Srcdoc,
     /// What `location` and its methods are given: HTML §7.4.2.3.2 The javascript: URL special case.
     Location,
     /// The address of a link that is followed.
@@ -120,6 +122,7 @@ impl Sink {
             Sink::InsertAdjacentHtml => "insertAdjacentHTML",
             Sink::SetHtmlUnsafe => "setHTMLUnsafe",
             Sink::ContextualFragment => "createContextualFragment",
+            Sink::Srcdoc => "iframe.srcdoc",
             Sink::Location => "location",
             Sink::Link => "a.href",
             Sink::Form => "form.action",
@@ -290,6 +293,7 @@ impl Explorer<'_> {
             Gives::Adjacent => Sink::InsertAdjacentHtml,
             Gives::Unsafe => Sink::SetHtmlUnsafe,
             Gives::Contextual => Sink::ContextualFragment,
+            Gives::Srcdoc => Sink::Srcdoc,
         };
         self.reach(here, sink, text, &Takes::Markup(parser));
     }
@@ -426,6 +430,7 @@ impl Explorer<'_> {
         if self.sites.fired.contains(&site) || !self.sites.is_new(tried, asked) {
             return;
         }
+        let way = Rc::new(way);
         if let (Sink::Request, Stands::Address(before)) = (sink, &site.place) {
             for address in addresses(sink, before, "") {
                 self.leads(&way, steps.clone(), &address, at);
@@ -456,9 +461,9 @@ impl Explorer<'_> {
 
     /// Another path goes on with this text there. Where what the attacker sets is empty, no unit of it says what the page does with it from
     /// here on, such as the code of a listener or the address of a link.
-    fn leads(&mut self, way: &Way, steps: Vec<Step>, text: &str, at: u32) {
+    fn leads(&mut self, way: &Rc<Way>, steps: Vec<Step>, text: &str, at: u32) {
         let fact = Fact::holding(Text::from(text), Place::At(at), steps);
-        let sought = way.seeking(fact.clone());
+        let sought = Rc::new(way.seeking(fact.clone()));
         let aim = Aim::fill(way.questions());
         self.seek(way, &sought, Some(&Learned::Text(fact)), aim);
     }
@@ -523,7 +528,7 @@ impl Explorer<'_> {
                 texts.map(exact).chain([(line, behind(of.at))]).collect()
             }
             Stands::Markup(place) => {
-                let runs = of.sink == Sink::DocumentWrite;
+                let runs = matches!(of.sink, Sink::DocumentWrite | Sink::Srcdoc);
                 let texts = breakouts(self.store, *place, &program, runs).into_iter();
                 texts.map(|text| (text, behind(0))).collect()
             }
@@ -537,7 +542,7 @@ impl Explorer<'_> {
         let fact = Fact::holding(payload.clone(), place, of.steps.clone());
         let payload = spelled(&payload, &of.steps);
         let aim = Aim::attack(Attack { payload, ..attack });
-        let sought = of.way.seeking(fact.clone());
+        let sought = Rc::new(of.way.seeking(fact.clone()));
         self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
     }
 

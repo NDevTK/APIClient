@@ -127,6 +127,11 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     }))
 }
 
+/// How much private memory this process may commit. No limit is set (profiles/common.sb).
+pub(crate) fn own_limit() -> Option<u64> {
+    None
+}
+
 pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
     lockdown::lockdown(role, kept(role), read);
     // SAFETY: lockdown checked descriptor 3 is open and placed by the spawner; this is its one owner.

@@ -144,8 +144,9 @@ impl Eye for Looks<'_> {
     fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) {
         let (shown, size) = (unit.shown(laid), unit.fragment(laid).size);
         let is_one = |style: &Style| (self.takes)(shown.of, style);
-        if shown.style.as_deref().is_some_and(is_one)
-            && self.at.is_in(found, unit, Default::default(), size)
+        // What an element says takes a look at all that is around it, and few boxes are at the point.
+        if self.at.is_in(found, unit, Default::default(), size)
+            && shown.style.as_deref().is_some_and(is_one)
             && self.at.is_seen(laid, found, unit)
         {
             self.at.found.push(shown.of);
@@ -167,8 +168,8 @@ impl Eye for Looks<'_> {
             false => shown.of,
         };
         let is_one = |style: &Style| (self.takes)(element, style);
-        if shown.style.as_deref().is_some_and(is_one)
-            && self.at.is_in(found, unit, piece.at, piece.size)
+        if self.at.is_in(found, unit, piece.at, piece.size)
+            && shown.style.as_deref().is_some_and(is_one)
             && self.at.is_seen(laid, found, unit)
         {
             self.at.found.push(element);

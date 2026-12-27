@@ -274,6 +274,17 @@ fn a_member_that_is_not_there_is_sought() {
     );
 }
 
+/// The words that a page spells for a value that is none are no example of one.
+#[test]
+fn a_member_that_is_none_is_no_text() {
+    for id in ["me.id", "String(me.id)", "`${me.id}`"] {
+        let script = format!("var me = JSON.parse(name); fetch('item/' + {id} + '/serve');");
+        let all = of_json(&script, "{}");
+        let is_told = |of: &String| of.starts_with("item/{?: window.name /id");
+        assert!(all.iter().all(is_told), "{all:?}");
+    }
+}
+
 /// A date of a text from outside stays one of that text, in what is asked of it and in what is written of it.
 #[test]
 fn a_date_of_json_is_followed() {

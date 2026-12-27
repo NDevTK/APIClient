@@ -38,8 +38,9 @@ const WORK: u32 = 1_000_000;
 const WITNESS: &str = "alert(1)";
 
 /// The rows that the renderer finds today. One that is found and not here is to be added; one that is here and not found is lost.
-const FOUND: [&str; 7] = [
+const FOUND: [&str; 8] = [
     "hash-decoded",
+    "hash-srcdoc",
     "helper-hash",
     "helper-name",
     "helper-unchecked",

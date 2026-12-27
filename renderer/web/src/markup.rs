@@ -96,17 +96,25 @@ pub enum Gives {
     Unsafe,
     /// createContextualFragment(), whose scripts run once they are in a document.
     Contextual,
+    /// The attribute of an `iframe`, whose text is a document of this origin with its scripts.
+    Srcdoc,
 }
 
 impl Gives {
-    const ALL: [Gives; 6] = [
+    const ALL: [Gives; 7] = [
         Gives::Write,
         Gives::Inner,
         Gives::Outer,
         Gives::Adjacent,
         Gives::Unsafe,
         Gives::Contextual,
+        Gives::Srcdoc,
     ];
+
+    /// The one that a cell names by its number.
+    fn of(value: Value) -> Gives {
+        Gives::ALL[value.as_int().expect("one of them") as usize]
+    }
 }
 
 /// The member, the parser that markup from script goes to, and the text, where the host is asked before one reads: `Rest::Host` has this
@@ -119,8 +127,24 @@ pub fn asked(mem: &Mem, value: Value) -> Option<(Gives, Ref<Parser>, Value)> {
     }
     let of = |at| cells.get(mem, at).expect("three values");
     let parser = of(0).as_handle::<{ tag::STATE }, Parser>();
-    let by = Gives::ALL[of(2).as_int().expect("one of them") as usize];
-    Some((by, parser.expect("a parser"), of(1)))
+    Some((Gives::of(of(2)), parser.expect("a parser"), of(1)))
+}
+
+/// The host sees the parser before it reads the text that the member gives it, and the step goes on at the stage `then`, with nothing in the
+/// cell `into`.
+pub fn tell_host(
+    s: &mut Step<'_, '_>,
+    by: Gives,
+    parser: Ref<Parser>,
+    text: Value,
+    into: usize,
+    then: i32,
+) -> Next {
+    let parser = Value::handle::<{ tag::STATE }, _>(parser);
+    let given = List::default().extend(s.mem, [parser, text, Value::int(by as i32)]);
+    let given = Value::handle::<{ tag::STATE }, _>(Row::of(s.mem, given));
+    let member = Value::name(s.interpreter.store.name("markup").0);
+    s.run(Machine::Host, [member, given], into, then)
 }
 
 /// HTML §13.4 Parsing HTML fragments: the fragment that the text in `C` makes in the context `A`, whose nodes have the document
@@ -139,12 +163,9 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
             shadow_roots: s.at(E) == Value::TRUE,
         };
         let parser = html(s.interpreter).fragment(store, s.mem, context, start);
-        let parser = Value::handle::<{ tag::STATE }, _>(parser);
-        s.set(PARSER, parser);
-        let given = List::default().extend(s.mem, [parser, s.at(C), s.at(D)]);
-        let given = Value::handle::<{ tag::STATE }, _>(Row::of(s.mem, given));
-        let member = Value::name(store.name("markup").0);
-        return s.run(Machine::Host, [member, given], D, 1);
+        s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
+        let (by, text) = (Gives::of(s.at(D)), s.at(C));
+        return tell_host(s, by, parser, text, D, 1);
     }
     let parser = s.at(PARSER).as_handle::<{ tag::STATE }, Parser>();
     let parser = parser.expect("made in the first stage");

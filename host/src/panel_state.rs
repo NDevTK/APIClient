@@ -202,6 +202,8 @@ pub enum Solver {
     Stopped,
     /// The solver gave its memory back before it had run what it could.
     Paused,
+    /// The solver had more to run than there is memory for.
+    Full,
 }
 
 impl PanelState {

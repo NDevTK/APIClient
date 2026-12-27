@@ -15,7 +15,7 @@ use document::{Document, gap};
 use images::Files;
 use raster::Told as Draws;
 use renderer_faces::Shared;
-use renderer_solver::Came;
+use renderer_solver::{Came, Counting};
 use requests::{Asks, Requests};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -23,6 +23,10 @@ use std::process::exit;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use visit::Told;
+
+/// The solver ends where its paths take all the memory that there is for them, and does not wait for the system to refuse some.
+#[global_allocator]
+static MEMORY: Counting = Counting;
 
 /// Work of one turn, behind which the messages that came are taken. It is as small as the solver's own tests use, since a turn
 /// costs little and a message waits for no more than one.
@@ -89,7 +93,13 @@ fn say_did(requests: &mut Requests, page: Number, told: Told) {
     }
 }
 
-fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Draws>>, files: &Arc<Files>) -> ! {
+/// Runs the documents within `most` bytes of memory.
+fn run(
+    from: &Receiver<ToRenderer>,
+    draw: Option<&Sender<Draws>>,
+    files: &Arc<Files>,
+    most: usize,
+) -> ! {
     let store = renderer_page::store();
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
     // Those that do not rest, the next first.
@@ -110,7 +120,7 @@ fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Draws>>, files: &Arc<Fi
                 paths,
                 work,
             }) => {
-                let was = documents.insert(document, Document::new(paths, work));
+                let was = documents.insert(document, Document::new(paths, work, most));
                 assert!(was.is_none(), "{document:?} was committed twice");
             }
             Some(ToRenderer::Opens {
@@ -267,6 +277,7 @@ fn main() {
         });
         is_up.recv().expect("the thread starts");
     }
+    let most = usize::try_from(locked.memory()).expect("a machine of 64 bits");
     locked.seal();
-    run(&from, draw.as_ref(), &files)
+    run(&from, draw.as_ref(), &files, most)
 }

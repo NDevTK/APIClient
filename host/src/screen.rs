@@ -403,6 +403,7 @@ impl Screen {
             Solver::Done => "the solver is done",
             Solver::Stopped => "the solver stopped",
             Solver::Paused => "the solver is paused",
+            Solver::Full => "solver out of memory",
         };
         self.put(0, at + 2, run, MUTED, None);
     }
@@ -658,6 +659,12 @@ fn empty(panel: &PanelState) -> String {
         }
         (Tab::Findings | Tab::Api, Solver::Paused) => {
             "The solver gave its memory back before it was done, so this says nothing about the page. Reload to go on."
+        }
+        (Tab::Findings, Solver::Full) => {
+            "The solver ran out of memory before it had run everything it could reach, and had proved nothing. That does not make the page safe."
+        }
+        (Tab::Api, Solver::Full) => {
+            "The solver ran out of memory before it had run everything it could reach, and had found no request."
         }
         (Tab::Findings, Solver::Done) => {
             "The solver has run everything it could reach and proved nothing. That does not make the page safe."

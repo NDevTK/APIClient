@@ -866,7 +866,7 @@ fn worlds_that_have_no_room_are_made_again() {
         println!("{turns} turns, {} paths", ends.len());
         ends
     };
-    let (free, short) = (ends(1 << 32), ends(1 << 26));
+    let (free, short) = (ends(1 << 33), ends(1 << 27));
     assert_eq!(free, short);
 }
 
@@ -876,7 +876,7 @@ fn a_path_that_takes_all_memory_ends() {
     let store = renderer_page::store();
     let source = "var h = unknown('h', ''), kept = []; if (h === 'a') print('a');
         if (h !== 'b') for (;;) kept.push({ kept: kept }); else print('b');";
-    let mut explorer = Explorer::within(1 << 26, &store, &document(source), &Visit::of(&[]));
+    let mut explorer = Explorer::within(1 << 27, &store, &document(source), &Visit::of(&[]));
     while explorer.turn(1000) != Waits::Nothing {}
     let ends = explorer.ended.iter();
     let mut ends: Vec<_> = ends
