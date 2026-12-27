@@ -29,6 +29,7 @@ use std::num::NonZero;
 use std::process::exit;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use apiclient_messages::visit::Input as Given;
 use visit::Told;
 
 /// The solver ends where its paths take all the memory that there is for them, and does not wait for the system to refuse some.
@@ -167,9 +168,11 @@ fn solves(
         let next = match next {
             Some(Hears::Zone(message)) => Some(message),
             Some(Hears::Looks(document, is_on)) => {
-                let of = documents.get_mut(&document).expect("it was committed");
-                of.looks(is_on);
-                say_moves(document, of);
+                let around = beside.get(&document).copied();
+                let page = around.unwrap_or(document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                of.looks(around.map(|_| document), is_on);
+                say_moves(page, of);
                 continue;
             }
             None => None,
@@ -241,6 +244,11 @@ fn solves(
                 let page = *beside.get(&document).unwrap_or(&document);
                 let of = documents.get_mut(&page).expect("it was committed");
                 let was = of.runs;
+                if input == Given::Retires {
+                    let draw = draw.expect("a visit is given memory to draw in");
+                    draw.send(Draws::Gone(document))
+                        .expect("the drawing thread never ends first");
+                }
                 of.person(document, at, &input);
                 if of.runs && !was {
                     running.push_back(page);
@@ -296,8 +304,9 @@ fn solves(
             None => {
                 for (number, of) in &mut documents {
                     let picture = of.paint(QUANTUM, &mut |said| say(&said.of(*number)));
-                    if let Some((at, picture)) = picture {
-                        let told = Draws::Looks(*number, at, picture);
+                    if let Some((of_its, at, picture)) = picture {
+                        let document = requests.document(*number, of_its);
+                        let told = Draws::Looks(document, at, picture);
                         let draw = draw.expect("a visit is given memory to draw in");
                         draw.send(told)
                             .expect("the drawing thread never ends first");

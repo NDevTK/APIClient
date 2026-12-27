@@ -136,6 +136,8 @@ pub struct Window {
     pub screen: [u32; 2],
     /// mediaqueries-5 §11.5: the person asks for the dark scheme.
     pub prefers_dark: bool,
+    /// The element that shows the document in another one is of the dark scheme.
+    pub is_on_dark: bool,
 }
 
 impl Default for Window {
@@ -145,6 +147,7 @@ impl Default for Window {
             outer: [1280, 807],
             screen: [1920, 1080],
             prefers_dark: false,
+            is_on_dark: false,
         }
     }
 }
@@ -262,7 +265,7 @@ pub enum Happened {
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
     /// The frame that shows it has a content box of this size from now on: first as it begins to.
-    FrameSized(u32, [u32; 2]),
+    FrameSized(u32, [u32; 2], [bool; 2]),
     /// A window of a frame is there, or gone, or a window of the page has another name.
     Windows(Became),
     /// A message goes to a window of another renderer.

@@ -136,6 +136,18 @@ record! {
         /// `outerWidth` and `outerHeight`.
         pub whole: Size,
         pub screen: Size,
+        pub scheme: Scheme,
+    }
+}
+
+record! {
+    /// css-color-adjust-1 §2.3 "Effects of the used color scheme": what a frame's document has of its container.
+    #[derive(Copy)]
+    pub struct Scheme {
+        /// Whether that is of the dark scheme, so that a document which is not has a ground of its own.
+        pub is_dark: bool,
+        /// Whether the document is asked for the dark one.
+        pub asks_dark: bool,
     }
 }
 
@@ -144,6 +156,14 @@ record! {
         pub width: u32,
         pub height: u32,
     }
+}
+
+impl Scheme {
+    /// Of a page, whose window is light until there is a setting.
+    pub const LIGHT: Scheme = Scheme {
+        is_dark: false,
+        asks_dark: false,
+    };
 }
 
 impl Window {
@@ -161,6 +181,7 @@ impl Window {
             width: 1920,
             height: 1080,
         },
+        scheme: Scheme::LIGHT,
     };
 }
 

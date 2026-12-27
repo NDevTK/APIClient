@@ -3,7 +3,7 @@
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
-    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Size, Target,
+    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Scheme, Size, Target,
     Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
@@ -140,8 +140,8 @@ fn sizes(of: &Sizes) -> Window {
         view: size(&of.page),
         outer: size(&of.whole),
         screen: size(&of.screen),
-        // The window is light until there is a setting.
-        prefers_dark: false,
+        prefers_dark: of.scheme.asks_dark,
+        is_on_dark: of.scheme.is_dark,
     }
 }
 
@@ -307,8 +307,8 @@ pub enum Told {
     Did(u32, Option<Box<Long>>),
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
-    /// The content box of that frame is so large.
-    Sized(u32, Size),
+    /// The content box of that frame is so large and of this scheme.
+    Sized(u32, (Size, Scheme)),
     /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
@@ -328,9 +328,12 @@ pub fn did((at, did): (f64, Done)) -> Told {
             ..
         }) => return Told::Gone(number),
         Done::Here(Noted {
-            what: Happened::FrameSized(number, [width, height]),
+            what: Happened::FrameSized(number, [width, height], [is_dark, asks_dark]),
             ..
-        }) => return Told::Sized(number, Size { width, height }),
+        }) => {
+            let scheme = Scheme { is_dark, asks_dark };
+            return Told::Sized(number, (Size { width, height }, scheme));
+        }
         Done::Here(of) => (of.document, happened(of.what)),
         Done::Left(of) => {
             let document = match &of {

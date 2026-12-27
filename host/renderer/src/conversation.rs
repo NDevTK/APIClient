@@ -574,9 +574,9 @@ impl Conversation {
         all_stand.then_some(()).ok_or(Broken::Order(document))
     }
 
-    /// A frame comes at any time from the document's last bytes on, at rest as well: a person who scrolls sees more of it.
+    /// A frame comes at any time from the last bytes of the page's first document on, at rest as well: a person who scrolls sees more of it.
     fn judge_frame(&mut self, document: Document, frame: &Frame) -> Result<(), Broken> {
-        match self.documents.get(&document) {
+        match self.documents.get(&self.page(document)) {
             None => return Err(Broken::Unknown(document)),
             Some(State::Opening) => return Err(Broken::Order(document)),
             Some(State::Solving | State::Resting) => {}
@@ -595,7 +595,8 @@ impl Conversation {
         };
         let scrollers = frame.scrollers.iter().enumerate();
         let is_moved = scrollers.into_iter().all(|(at, of)| stands(&of.on, at))
-            && (frame.layers.iter()).all(|of| stands(&of.on, frame.scrollers.len()));
+            && (frame.layers.iter()).all(|of| stands(&of.on, frame.scrollers.len()))
+            && (frame.embeds.iter()).all(|of| (of.layer as usize) < layers);
         if !is_next || !is_in_time || !is_moved || !frame.tiles.iter().all(is_there) {
             return Err(Broken::Frame(frame.number));
         }
@@ -655,7 +656,7 @@ mod tests {
     use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
-    use apiclient_messages::visit::{Input, Size};
+    use apiclient_messages::visit::{Input, Scheme, Size};
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
@@ -1336,6 +1337,7 @@ mod tests {
                 width: 300,
                 height: 150,
             },
+            scheme: Scheme::LIGHT,
         };
         let wrong = |request| Err(Broken::Request(Request(request)));
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));

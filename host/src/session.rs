@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
-    LONGEST, Opens, Policy, Size, Target, Window, Within,
+    LONGEST, Opens, Policy, Scheme, Size, Target, Window, Within,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -167,6 +167,7 @@ impl View {
             page: Size { width, height },
             whole: size(display.outer),
             screen: size(display.monitor),
+            scheme: Scheme::LIGHT,
         })
     }
 }
@@ -549,7 +550,7 @@ impl Session {
             let of = (
                 &framed.top_level_site[..],
                 within,
-                framed.size.clone(),
+                framed.sized.clone(),
                 Str::new(&framed.around.name[..])?,
             );
             self.opens(&framed.document, (kind, &[]), Some(of))
@@ -582,7 +583,7 @@ impl Session {
         &mut self,
         document: &visit::Document,
         (kind, state): (Str<256>, &[u8]),
-        of: Option<(&str, Within, Size, Str<LONGEST>)>,
+        of: Option<(&str, Within, (Size, Scheme), Str<LONGEST>)>,
     ) -> Option<Opens> {
         let own = site_of_origin(&document.record.origin);
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
@@ -596,7 +597,9 @@ impl Session {
             None => (None, Str::new("").expect("it is short")),
         };
         match (&within, &mut self.view) {
-            (Some((_, size)), _) => window.page = size.clone(),
+            (Some((_, (size, scheme))), _) => {
+                (window.page, window.scheme) = (size.clone(), *scheme);
+            }
             (None, Some(view)) => view.told = window.clone(),
             (None, None) => {}
         }

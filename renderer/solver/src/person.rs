@@ -263,14 +263,24 @@ impl Explorer<'_> {
                         window,
                         number,
                         finds,
-                    } => finds.visit(&mut |visit| {
-                        self.pages.joins(world, [window, number], visit);
-                    }),
+                    } => {
+                        finds.visit(&mut |visit| {
+                            self.pages.joins(world, [window, number], visit);
+                        });
+                        self.drops_gone();
+                        self.pictures.iter_mut().for_each(|of| of.begins(number));
+                    }
                     Input::Reads { number, text } => {
                         let text = text.map(|text| Value::name(self.store.name(&text).0));
                         self.pages.feed(world, number, text);
                     }
-                    input => self.pages.changed(world, &input.changes()),
+                    input => {
+                        let retires = matches!(input, Input::Retires(_));
+                        self.pages.changed(world, &input.changes());
+                        if retires {
+                            self.drops_gone();
+                        }
+                    }
                 }
             }
         }
