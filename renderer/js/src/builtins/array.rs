@@ -7,12 +7,12 @@ use crate::builtins::{Constant, ConstantOf, Native, iterator, now, quick, steps,
 use crate::call::{Args, is_constructor};
 use crate::convert::Unary;
 use crate::machine::native::{A, ARGUMENTS, B, C, CALLEE, NEW_TARGET, OWN, THIS};
-use crate::machine::{self, Machine, Next, Step};
+use crate::machine::{self, Early, Machine, Next, Step};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row, flag};
 use crate::operate;
-use crate::pattern;
 use crate::property::{self, Got, Key, array_elements};
+use crate::reads;
 use crate::realm::Intrinsic::{
     ArrayConstructor as OF, ArrayFrom, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
 };
@@ -891,26 +891,29 @@ pub enum Search {
     Includes,
 }
 
-/// Whether an unknown is one of the texts that an array holds and nothing else: a path that is no such text is asked once, and
+/// Whether an unknown is one of the texts that an array holds and nothing else: a path that is no such text is asked that, and
 /// not of each. `None` where that is no question about a text.
-fn is_one_of(s: &mut Step<'_, '_>, v: Value) -> Option<Question> {
-    let store = s.interpreter.store;
+fn is_one_of(s: &mut Step<'_, '_>, v: Value) -> Early<Option<bool>> {
     let example = unknown::example(s.mem, v).filter(|_| unknown::known(s.mem, v).is_none());
-    example.filter(|v| text::is_text(*v))?;
-    let elements = s.mem.get(property::elements(s.mem, s.at(O).as_object()?)?);
-    if !elements.sparse.is_none() {
-        return None;
+    if !example.is_some_and(text::is_text) {
+        return Ok(None);
     }
+    let elements = s
+        .at(O)
+        .as_object()
+        .and_then(|r| property::elements(s.mem, r));
+    let Some(elements) = elements
+        .map(|r| s.mem.get(r))
+        .filter(|of| of.sparse.is_none())
+    else {
+        return Ok(None);
+    };
     let list = elements.list;
-    let mut pattern = "^(?:".to_owned();
-    for index in 0..list.len() {
-        let of = list.get(s.mem, index).filter(|v| text::is_text(*v))?;
-        pattern.push_str(if index == 0 { "" } else { "|" });
-        pattern.push_str(&pattern::literal(&text::whole(store, s.mem, of)));
+    let texts = (0..list.len()).map(|i| list.get(s.mem, i).filter(|v| text::is_text(*v)));
+    match texts.collect::<Option<Vec<Value>>>() {
+        Some(texts) => reads::is_one_of(s, v, &texts).map(Some),
+        None => Ok(None),
     }
-    s.work.charge(pattern.len() as u64);
-    pattern.push_str(")$");
-    Some(Question::Match(pattern::ready(store, &pattern, ""), v, 0))
 }
 
 /// §23.1.3.16 Array.prototype.includes ( searchElement [ , fromIndex ] ), §23.1.3.17 indexOf and §23.1.3.20 lastIndexOf.
@@ -923,13 +926,10 @@ pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
                 return s.to(6);
             }
             if s.count() < 2 {
-                if let Some(any) = is_one_of(s, v) {
-                    match unknown::fixed(s.interpreter.store, s.mem, any) {
-                        None => return Next::Ask(any),
-                        Some(false) => return s.to(6),
-                        Some(true) if how == Search::Includes => return Next::Return(Value::TRUE),
-                        Some(true) => {}
-                    }
+                match need!(is_one_of(s, v)) {
+                    Some(false) => return s.to(6),
+                    Some(true) if how == Search::Includes => return Next::Return(Value::TRUE),
+                    Some(true) | None => {}
                 }
                 let otherwise = if how == Search::Last {
                     s.number(LENGTH) - 1.0
