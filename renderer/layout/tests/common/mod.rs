@@ -150,6 +150,7 @@ pub fn laid_out<R>(
         style(r);
         source.borrow_mut().style_in(r, around)
     };
+    let ids = RefCell::new(renderer_dom::Ids::default());
     let laid = Laid {
         store: &page.store,
         mem,
@@ -161,6 +162,7 @@ pub fn laid_out<R>(
         style_in: &style_in,
         drawn: |_, _, _| None,
         file: &|_| None,
+        named: &|near, id| ids.borrow_mut().find(&page.store, mem, near, id),
         natural: &|r| Some(source.borrow_mut().natural(r)),
         scrolled: &|_| Default::default(),
         base: Default::default(),
