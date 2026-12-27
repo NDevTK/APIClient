@@ -236,23 +236,27 @@ impl Band {
     }
 }
 
-/// CalculateInsetOutsetColor: that of a side of an inset or an outset line.
-fn shaded(side: usize, line: Line, color: Color) -> Color {
-    let is_first = side == 0 || side == 3;
-    let is_dark = is_first == (line == Line::Inset);
-    let [red, green, blue, alpha] = color;
+/// color_utils::GetRelativeLuminance4f.
+pub(crate) fn luminance([red, green, blue, _]: Color) -> f32 {
     let parts = [red, green, blue].map(|part| f32::from(part) / 255.0);
     let linear = parts.map(|part| match part <= 0.04045 {
         true => part / 12.92,
         false => math::pow(((part + 0.055) / 1.055).into(), 2.4) as f32,
     });
-    let light = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+    0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+}
+
+/// CalculateInsetOutsetColor: that of a side of an inset or an outset line.
+fn shaded(side: usize, line: Line, color: Color) -> Color {
+    let is_first = side == 0 || side == 3;
+    let is_dark = is_first == (line == Line::Inset);
+    let light = luminance(color);
     // Those of rgb(32 32 32) and of rgb(235 235 235).
     match (light <= 0.014_443_844, is_dark) {
         (true, true) => lighter(color),
         (true, false) => lighter(lighter(color)),
         (false, true) => darker(color),
-        (false, false) if light > 0.83077 => [red, green, blue, alpha],
+        (false, false) if light > 0.83077 => color,
         (false, false) => lighter(color),
     }
 }

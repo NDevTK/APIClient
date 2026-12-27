@@ -1509,6 +1509,11 @@ fn an_outline_changes_no_layout() {
 }
 
 #[test]
+fn colours_are_those_of_the_scheme_as_in_chrome() {
+    check("color-schemes");
+}
+
+#[test]
 fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
     check("scroll-bars-by-a-part");
 }
