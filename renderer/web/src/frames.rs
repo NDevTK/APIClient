@@ -203,7 +203,8 @@ pub fn stays(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 
 /// Whether the element is one that shows a document.
 pub fn is_container(mem: &Mem, r: Ref<Node>) -> bool {
-    mem.get(r).name() == QName::html(Name::IFRAME)
+    let name = mem.get(r).name();
+    name == QName::html(Name::IFRAME) || name == QName::html(Name::FRAME)
 }
 
 /// Its attribute's text.
@@ -468,6 +469,11 @@ enum Goal {
 /// §4.8.5 "shared attribute processing steps for iframe and frame elements", or none for an `about:blank`.
 fn goal(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Goal> {
     if let Some(text) = attribute_of(interpreter, mem, r, "srcdoc") {
+        // Chrome 159 lets a frame element have the attribute too, whose document then has no text.
+        let text = match mem.get(r).name() == QName::html(Name::FRAME) {
+            true => Value::name(Name::EMPTY.0),
+            false => text,
+        };
         return Some(Goal::Text(text));
     }
     let src = attribute_of(interpreter, mem, r, "src")?;
@@ -1097,6 +1103,11 @@ pub const CONTAINER: &[Built] = &[
             Ok(Value::UNDEFINED)
         },
     ),
+    does("getSVGDocument", document),
+];
+
+/// What an iframe and a frame element have both.
+pub const CONTENT: &[Built] = &[
     does("contentWindow", |call| {
         let r = call.this_node();
         let Some(frame) = of_element(call.interpreter, call.mem, r) else {
@@ -1105,7 +1116,6 @@ pub const CONTAINER: &[Built] = &[
         Ok(global(call.interpreter, call.mem, frame))
     }),
     does("contentDocument", document),
-    does("getSVGDocument", document),
 ];
 
 fn document(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
