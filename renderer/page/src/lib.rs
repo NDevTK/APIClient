@@ -340,6 +340,20 @@ impl<'s> Pages<'s> {
         });
     }
 
+    /// The same of what the visit opened: its text, or its file where it is a picture.
+    pub fn feed_visit(&mut self, world: &mut World, visit: &Visit<'_>, markup: &str) {
+        if loading::Comes::of(visit.kind) != Some(loading::Comes::Picture) {
+            let markup = Value::name(self.store.name(markup).0);
+            return self.feed(world, markup);
+        }
+        let reply = Reply {
+            body: visit.file.to_vec(),
+            ..Reply::default()
+        };
+        let reply = body::reply(&self.interpreter, &mut world.mem, &reply);
+        self.feed(world, reply);
+    }
+
     /// The world is that of the page with this document.
     fn stands(&mut self, world: &mut World, path: Ref<Path>, document: Ref<Node>) {
         let top = frames::top(&self.interpreter, &world.mem);

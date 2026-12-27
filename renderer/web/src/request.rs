@@ -16,6 +16,7 @@ use crate::imports;
 use crate::links;
 use crate::member::{Played, Thread, web};
 use crate::module;
+use crate::picture_document;
 use crate::player;
 use crate::script;
 use crate::sheets;
@@ -738,11 +739,15 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     // The document of a `data:` address has an origin of its own, and so is none for a frame here.
     let is_away =
         matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_data;
-    if !(is_blob || is_data) || is_away {
+    let is_image = matches!(purpose, Use::Image | Use::LazyImage);
+    let own = is_image.then(|| picture_document::reply(interpreter, mem, r));
+    let own = own.flatten();
+    if own.is_none() && !(is_blob || is_data) || is_away {
         return None;
     }
     let is_get = text::whole(interpreter.store, mem, method).to_string() == "GET";
     let reply = match is_blob {
+        _ if own.is_some() => own,
         true => blob::reply(interpreter, mem, &address).filter(|_| is_get),
         false => of_data(&address),
     };

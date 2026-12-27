@@ -1,6 +1,8 @@
-//! A page of the browser's own holds what the browser says, and a link in it says what the person did.
+//! A page of the browser's own holds what the browser says, and a link in it says what the person did; and the document that the browser
+//! writes for a picture does what the person does to it.
 
 use renderer_faces::Shared;
+use renderer_page::ImageFile;
 use renderer_solver::{
     Act, Did, Explorer, Happened, Input, Keys, Noted, Picture, Pointer, Visit, Waits, Window,
 };
@@ -90,4 +92,51 @@ fn it_holds_what_it_is_given() {
         .collect();
     assert_eq!(entries, ["https://panel.invalid/#1"]);
     assert!(page.threw.is_empty());
+}
+
+/// As in Chrome 159, whose window of this size shows the same place.
+#[test]
+fn a_picture_fits_the_window_until_it_is_clicked() {
+    let store = renderer_page::store();
+    let sources = [
+        ("location.href", "https://a.test/of%20it.png"),
+        ("window.name", ""),
+    ];
+    let visit = Visit {
+        is_plain: true,
+        kind: "image/png",
+        file: b"its bytes",
+        window: Window {
+            view: [800, 600],
+            ..Window::default()
+        },
+        ..Visit::of(&sources)
+    };
+    let mut page = Explorer::new(&store, "", &visit);
+    let faces = Shared::default();
+    page.measures_with(Box::new(faces.clone()));
+    page.paints_with(faces);
+    let read = |file: Vec<u8>, _: Option<&str>| {
+        (file == b"its bytes").then(|| ImageFile::of([2000, 1500], 1))
+    };
+    page.reads_images_with(Box::new(read));
+    let mut at = 0.0;
+    let picture = runs(&mut page, &mut at).expect("it was opened");
+    assert_eq!((picture.size, picture.scrolled), ([800, 600], [0, 0]));
+    for (size, scrolled) in [([2000, 1500], [100, 75]), ([800, 600], [0, 0])] {
+        for act in click([200.0, 150.0]) {
+            page.does(at, act);
+        }
+        let picture = runs(&mut page, &mut at).expect("it was clicked");
+        assert_eq!((picture.size, picture.scrolled), (size, scrolled));
+    }
+    let titles = page.did.drain(..).filter_map(|(_, did)| match did {
+        Did::Here(Noted {
+            what: Happened::Title(title),
+            ..
+        }) => Some(title),
+        _ => None,
+    });
+    assert!(titles.eq(["of it.png (2000\u{d7}1500)"]));
+    assert_eq!(page.asks().len(), 0, "nobody is asked for it again");
 }
