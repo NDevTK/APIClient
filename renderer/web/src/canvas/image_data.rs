@@ -30,7 +30,8 @@ fn cell(mem: &Mem, of: Ref<Object>, at: u32) -> Value {
     cells.get(mem, at).expect("it has each of its cells")
 }
 
-fn make(
+/// Of this size with the pixels in the array.
+pub fn make(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     [width, height]: [u32; 2],
@@ -49,6 +50,10 @@ fn make(
     let cells = List::default().extend(mem, cells);
     let state = Row::value(Row::of(mem, cells));
     platform::make(interpreter, mem, Home::ImageData, state)
+}
+
+pub fn image_sides(mem: &Mem, of: Ref<Object>) -> [Value; 2] {
+    [WIDTH, HEIGHT].map(|at| cell(mem, of, at))
 }
 
 pub fn data_of(mem: &Mem, of: Ref<Object>) -> Ref<Object> {
