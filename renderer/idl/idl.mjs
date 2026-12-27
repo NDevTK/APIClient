@@ -299,6 +299,7 @@ const INTERFACES = `
   ValidityState
   VisualViewport
   WaveShaperNode
+  WebSocket
   WheelEvent
   Window
   WritableStream

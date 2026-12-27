@@ -1,7 +1,10 @@
 //! What the paths of a page ask for, and when the answers come: a page is driven with a server that is a function, whose answers
 //! take a time that it says, and what each path printed is compared.
 
-use renderer_solver::{Answer, Ask, Came, Did, Explorer, Happened, Left, Reply, Visit, Waits};
+use renderer_solver::record::{Body, Record};
+use renderer_solver::{
+    Answer, Ask, Came, Destination, Did, Explorer, Happened, Heard, Left, Reply, Visit, Waits,
+};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -205,6 +208,7 @@ fn the_visit_alone_says_what_it_does() {
                 left.push(sent.address.trim_start_matches(ADDRESS));
             }
             Did::Left(left) => panic!("{left:?}"),
+            Did::Says { .. } => panic!("it has no socket"),
         }
     }
     let others = happened.iter().copied().filter(|of| !stored(of));
@@ -273,4 +277,79 @@ fn a_request_without_an_answer_holds_nothing() {
     let printed = explorer.ended.iter().filter(|end| end.is_visits);
     let printed: Vec<_> = printed.map(|end| end.printed.join(" ")).collect();
     assert_eq!(printed, ["20 400 answer 900"]);
+}
+
+/// What came over the visit's socket comes on every path that opens the same, and one that is open holds no path up. A path that
+/// opens another has none, and what it would have sent is not known.
+#[test]
+fn a_socket_of_the_visit_is_every_path_s() {
+    let store = renderer_page::store();
+    let markup = "<!doctype html><script>
+        const s = new WebSocket('/live');
+        s.onopen = () => { print('open'); s.send(JSON.stringify({ join: name })); };
+        s.onmessage = e => { print(e.origin, e.data === 'go'); if (e.data === 'go') s.close(3000, 'over'); };
+        s.onclose = e => print('close', e.code);
+        setTimeout(print, 15, 'timer');
+        if (name === 'a') new WebSocket('/other').onopen = () => print('never');</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::within(1 << 30, &store, markup, &Visit::of(&visit));
+    let mut asked = Vec::new();
+    let mut turns = 0;
+    loop {
+        turns += 1;
+        assert!(turns < 10_000, "it ends");
+        let waits = explorer.turn(5000);
+        for ask in explorer.asks() {
+            assert_eq!(ask.sent.destination, Destination::Socket);
+            asked.push(ask.sent.address.clone());
+            if ask.marks.forced || ask.marks.pinned {
+                explorer.came(ask.number, Came::Unsent);
+                continue;
+            }
+            let open = Heard::Open {
+                protocol: String::new(),
+                extensions: String::new(),
+            };
+            explorer.heard(ask.number, open, 10.0);
+            explorer.heard(ask.number, Heard::Text("hi".to_owned()), 20.0);
+        }
+        // More may come over the visit's socket.
+        if waits == Waits::Answers {
+            break;
+        }
+    }
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked, ["wss://a.test/live", "wss://a.test/other"]);
+    let ended = explorer.ended.iter();
+    let mut printed: Vec<_> = ended
+        .map(|end| end.printed.join(" ").replace("unknown() ", ""))
+        .collect();
+    printed.sort();
+    printed.dedup();
+    let whole = "open timer wss://a.test";
+    let (silent, closed) = (format!("{whole} false"), format!("{whole} true close 3000"));
+    assert_eq!(printed, [silent, closed]);
+    // Its message is a record, whose body says which units are the source's.
+    let is_send = |record: &&Record| record.method[0].text.as_deref() == Some("SEND");
+    let sends: Vec<&Record> = explorer.records.iter().filter(is_send).collect();
+    let [send] = sends[..] else {
+        panic!("{sends:?}");
+    };
+    let live = explorer
+        .records
+        .iter()
+        .find(|record| record.asked == send.asked);
+    assert_eq!(live.expect("the opening").address, send.address);
+    let Some(Body::Text { runs, .. }) = &send.body else {
+        panic!("{send:?}");
+    };
+    let runs: Vec<_> = runs
+        .iter()
+        .map(|run| (run.text.as_deref(), run.from.len()))
+        .collect();
+    assert_eq!(
+        runs,
+        [(Some("{\"join\":\""), 0), (Some(""), 1), (Some("\"}"), 0)]
+    );
 }
