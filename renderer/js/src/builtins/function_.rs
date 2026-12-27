@@ -158,7 +158,7 @@ impl Step<'_, '_> {
         host: Value,
         shown: Value,
     ) -> Result<Ref<Object>, Value> {
-        let (code, form) = (self.code_read(from)?, Form::Plain);
+        let (code, form) = (self.code_read(from, shown)?, Form::Plain);
         let root = self.interpreter.root(self.mem, host, Value::HOLE, shown);
         Ok(self.interpreter.closure(self.mem, code, root, form))
     }
@@ -168,20 +168,23 @@ impl Step<'_, '_> {
         read(self, text, Entry::Module, into, then)
     }
 
-    /// The code of the module, or the SyntaxError of a text that is none.
-    pub fn module_read(&mut self, from: usize) -> Result<u32, Value> {
-        self.code_read(from)
-    }
-
-    pub fn code_read(&mut self, from: usize) -> Result<u32, Value> {
-        match self.at(from).as_int() {
-            Some(code) => Ok(code as u32),
-            None => {
-                let why = self.show(self.at(from));
-                let prototype = Intrinsic::SyntaxErrorPrototype;
-                Err(self.interpreter.error(self.mem, prototype, &why))
-            }
+    /// The number of the code that was read, or the SyntaxError of a text that is none, which stands in what `shown` says, as
+    /// `Interpreter::root` has it.
+    pub fn code_read(&mut self, from: usize, shown: Value) -> Result<u32, Value> {
+        let read = self.at(from);
+        if let Some(code) = read.as_int() {
+            return Ok(code as u32);
         }
+        let cells = self.mem.get(Row::at(read)).cells;
+        let [why, line, column] =
+            [0, 1, 2].map(|i| cells.get(self.mem, i).expect("what `read` had"));
+        let why = self.show(why);
+        let prototype = Intrinsic::SyntaxErrorPrototype;
+        let error = self.interpreter.error(self.mem, prototype, &why);
+        let place = [line, column].map(|of| of.as_int().expect("a place") as u32);
+        self.interpreter
+            .stands_at(self.mem, error, shown, (place[0], place[1]));
+        Err(error)
     }
 
     /// The function that was read, in the scopes of these objects, the outermost first, or the SyntaxError of a text that is none.
@@ -193,7 +196,7 @@ impl Step<'_, '_> {
         shown: Value,
     ) -> Result<Ref<Object>, Value> {
         // The function is the only one of the text's top level.
-        let (code, form) = (self.code_read(from)? + 1, Form::Normal);
+        let (code, form) = (self.code_read(from, shown)? + 1, Form::Normal);
         let mut around = self
             .interpreter
             .root(self.mem, Value::UNDEFINED, Value::HOLE, shown);
@@ -221,12 +224,12 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
             Next::Caller { into: BY }
         }
         _ => {
-            let Some(code) = s.at(OWN).as_int() else {
-                let why = s.show(s.at(OWN));
-                return s.error(Intrinsic::SyntaxErrorPrototype, &why);
+            let code = match s.code_read(OWN, Value::UNDEFINED) {
+                Ok(code) => code,
+                Err(error) => return Next::Throw(error),
             };
             let root = root_by(s, BY);
-            let function = s.interpreter.closure(s.mem, code as u32, root, Form::Plain);
+            let function = s.interpreter.closure(s.mem, code, root, Form::Plain);
             let global = Value::object(s.mem.get(s.interpreter.realm).global);
             tail(Value::object(function), global, Args::NONE)
         }
@@ -317,9 +320,8 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
             )
         }
         -4 => {
-            if s.at(END).as_int().is_none() {
-                let why = s.show(s.at(END));
-                return s.error(Intrinsic::SyntaxErrorPrototype, &why);
+            if let Err(error) = s.code_read(END, Value::UNDEFINED) {
+                return Next::Throw(error);
             }
             match s.at(NEW_TARGET) {
                 Value::UNDEFINED => s.give(NOW, Value::UNDEFINED, -5),

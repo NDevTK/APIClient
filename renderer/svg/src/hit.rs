@@ -327,19 +327,28 @@ impl Drawing {
                     self.put(of, &map, What::Cell(figure.bounds(), false), clip);
                     return;
                 }
-                let path = figure.path();
+                // §13.10 Vector effects: the line is one of the space around the outermost `svg`.
+                let is_apart = style.has("vector-effect", "non-scaling-stroke");
+                let (path, onto) = match is_apart {
+                    true => (figure.path().mapped(&map), Matrix::IDENTITY),
+                    false => (figure.path(), map),
+                };
                 let pen = pen(style, port).filter(|_| takes.line);
                 let line = pen.map(|pen| {
                     Box::new(Line {
                         pen,
                         dashes: dashes(tree, at.r, style, (&path, port)),
-                        scale: scale(&map),
+                        scale: scale(&onto),
                         made: OnceLock::new(),
                     })
                 });
                 let area = takes.area.then(|| rule(style, "fill-rule"));
+                if is_apart && area.is_some() {
+                    self.put(of, &map, What::Figure(figure.path(), area, None), clip);
+                }
+                let area = area.filter(|_| !is_apart);
                 if area.is_some() || line.is_some() {
-                    self.put(of, &map, What::Figure(path, area, line), clip);
+                    self.put(of, &onto, What::Figure(path, area, line), clip);
                 }
             }
         }

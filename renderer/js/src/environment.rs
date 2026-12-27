@@ -81,7 +81,7 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
         let around = Around::of(store, source, number(s, D));
         return read(s, text, Entry::Eval(around), OWN, 2);
     }
-    let code = match s.code_read(OWN) {
+    let code = match s.code_read(OWN, Value::UNDEFINED) {
         Ok(code) => code,
         Err(error) => return Next::Throw(error),
     };

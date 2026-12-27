@@ -348,8 +348,8 @@ fn a_length_is_solved() {
         ("abcda", "abcd"),
     ];
     assert_eq!(free, expected);
-    // That the length of a long text is nothing is proven.
-    assert_eq!((counts.solved, counts.proven, given), (3, 1, 0));
+    // Whether a text of more than three units has any is not asked.
+    assert_eq!((counts.solved, counts.proven, given), (3, 0, 0));
 }
 
 /// The parameters of an address, read as pages do without a library.
@@ -754,6 +754,46 @@ fn no_path_through_a_split_is_missing() {
         given += only_given(&source, &texts).0;
     }
     println!("{given} of {} pages", 20 * texts.len());
+    assert!(given == 0, "{given}");
+}
+
+/// The codes of units, what a page computes of them, and the texts it makes of them again.
+#[test]
+fn no_path_over_the_codes_of_units_is_missing() {
+    let mut chance = Chance(0x2545_F491_4F6C_DD1D);
+    let texts = texts(3)
+        .into_iter()
+        .map(|text| vec![("h".to_string(), text)]);
+    let texts: Vec<_> = texts.collect();
+    let mut given = 0;
+    for _ in 0..60 {
+        let example = chance.pick(&["", "a", "ab", "abc", "ca"]);
+        let source = chance.script(
+            &format!("h = unknown('h', '{example}')"),
+            &[
+                "h",
+                "h.charAt(1)",
+                "String.fromCharCode(h.charCodeAt(0))",
+                "String.fromCharCode(97, h.charCodeAt(1))",
+            ],
+            &[
+                "(h.charCodeAt(0) - 96)",
+                "(h.charCodeAt(1) - 96)",
+                "(99 - h.codePointAt(0))",
+                "(h.charCodeAt(0) & 3)",
+                "(-h.charCodeAt(2) + 99)",
+                "(~h.charCodeAt(0) + 99)",
+                "((h.charCodeAt(h.length - 1) | 32) % 97)",
+                "(h.charCodeAt(0) >> 1)",
+                "+(h.charCodeAt(0) === 98)",
+                "(String(h.charCodeAt(0)) === '97' ? 1 : 2)",
+                "h.charCodeAt(-1)",
+                "h.length",
+            ],
+        );
+        given += only_given(&source, &texts).0;
+    }
+    println!("{given} of {} pages", 60 * texts.len());
     assert!(given == 0, "{given}");
 }
 
@@ -1577,6 +1617,8 @@ const DONE: &[&str] = &[
     "t[1]",
     "t.charCodeAt(1)",
     "t.codePointAt(0)",
+    "String.fromCharCode(t.charCodeAt(0), 98, t.charCodeAt(1) ^ 1)",
+    "[...t].map(c => String.fromCodePoint(c.codePointAt(0))).join('')",
     "t.concat(t, 'x')",
     "'01234 6789'.repeat(12) + t + t",
     "t.slice(1)",

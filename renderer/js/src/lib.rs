@@ -8,6 +8,7 @@ pub mod builtins;
 pub mod bytes;
 pub mod call;
 pub mod closures;
+pub mod codes;
 pub mod convert;
 pub mod date;
 pub mod environment;
@@ -38,10 +39,11 @@ pub mod trace;
 pub mod unknown;
 pub mod wasm;
 
+use object::Row;
 use renderer_base::{Text, Work};
 use renderer_compile::compiler::{Compiler, Step};
-use renderer_content::source::Entry;
-use renderer_heap::{Heap, Kind, Value, World};
+use renderer_content::source::{Entry, Source};
+use renderer_heap::{Heap, Kind, List, Value, World};
 use std::sync::Arc;
 
 /// The records of this crate.
@@ -65,6 +67,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<origin::Window>(),
     Kind::of::<matching::Matching>(),
     Kind::of::<measure::Measure>(),
+    Kind::of::<codes::Code>(),
     Kind::of::<spot::Spot>(),
     Kind::of::<trace::Trace>(),
     Kind::of::<object::Row>(),
@@ -144,13 +147,19 @@ pub fn read(
     entry: Entry,
     quantum: u32,
 ) -> Result<(), &'static str> {
-    let mut compiler = Compiler::text(text, entry);
+    let mut compiler = Compiler::text(text.clone(), entry);
     let made = loop {
         match compiler.step(store, &mut Work::new(quantum)) {
             Step::More => {}
             Step::Done(code) => break Value::int(code as i32),
             Step::Gap(gap) => return Err(gap.what),
-            Step::Wrong(error) => break text::of_str(&mut world.mem, &error.reason),
+            Step::Wrong(error) => {
+                let reason = text::of_str(&mut world.mem, &error.reason);
+                let (line, column) = Source::position_in(&text, error.at as u32);
+                let place = [line, column].map(|of| Value::int(of as i32));
+                let cells = List::default().extend(&mut world.mem, [reason, place[0], place[1]]);
+                break Row::value(Row::of(&mut world.mem, cells));
+            }
         }
     };
     machine::give_code(&mut world.stack, made);

@@ -17,6 +17,7 @@ use crate::tasks;
 use crate::url_record;
 use crate::window;
 use crate::worker;
+use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::builtins::promise::Reaction;
@@ -326,6 +327,11 @@ pub fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wante
     let kind = kind.map_or(String::new(), |kind| {
         text::whole(store, mem, kind).to_string()
     });
+    // MIME Sniffing §4.6 MIME type groups, "JSON MIME type".
+    let is_json = MimeType::parse(&kind).is_some_and(|kind| {
+        kind.subtype.ends_with("+json")
+            || matches!(&kind.essence()[..], "application/json" | "text/json")
+    });
     let kind = kind.to_ascii_lowercase();
     let kind = kind
         .split(';')
@@ -335,7 +341,7 @@ pub fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wante
         .to_owned();
     let fits = match wanted {
         Kind::Script => mime_sniff::javascript_essence(&kind),
-        Kind::Json => kind == "application/json" || kind == "text/json" || kind.ends_with("+json"),
+        Kind::Json => is_json,
         Kind::Text => true,
     };
     if fits && body::is_taken(mem, reply) {
@@ -581,14 +587,16 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
         }
         0 => s.read_module(s.at(B), GOT, READ),
         READ => {
-            match s.module_read(GOT) {
+            let address = s.mem.get(me).address;
+            let shown = match s.at(D) {
+                Value::HOLE => address,
+                shown => shown,
+            };
+            match s.code_read(GOT, shown) {
                 Err(error) => s.mem.edit(me).error = error,
                 Ok(code) => {
-                    let address = s.mem.get(me).address;
                     let module = s.interpreter.new_module(s.mem, code, address, value(me));
-                    if s.at(D) != Value::HOLE {
-                        s.interpreter.show_module(s.mem, module, s.at(D));
-                    }
+                    s.interpreter.show_module(s.mem, module, shown);
                     s.mem.edit(me).module = module;
                     if let Err(why) = imports(s.interpreter, s.mem, me) {
                         let error = s.interpreter.type_error(s.mem, &why);

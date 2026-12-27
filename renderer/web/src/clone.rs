@@ -13,7 +13,7 @@ use renderer_js::map::Map;
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
-use renderer_js::store::{Name, PLAIN};
+use renderer_js::store::{ACCESSOR, HIDDEN, Name, PLAIN};
 use renderer_js::trace::Trace;
 
 /// What is still to be copied into an object that was made, its first cell.
@@ -25,7 +25,7 @@ enum Filling {
     /// The entries of a Map or a Set, as they were at first.
     Entries,
     Values,
-    /// The `name` of an error is read; its message is there.
+    /// The `name` of an error is read, and then its `cause` is copied; its message is there.
     Error,
 }
 
@@ -82,7 +82,16 @@ pub fn clone(s: &mut Step<'_, '_>) -> Next {
                 cells.set(s.mem, PLACE, Value::int(1));
                 return s.get_name(old, Name::NAME, NOW, NAMED);
             }
-            close(s, OPEN)
+            let from = old.as_object().expect("what is copied is an object");
+            let cause = s.interpreter.own_name(s.mem, from, Name::CAUSE);
+            let cause = cause.filter(|own| own.attributes & ACCESSOR == 0);
+            match cause.filter(|_| place == 1) {
+                Some(cause) => {
+                    cells.set(s.mem, PLACE, Value::int(2));
+                    s.give(NOW, cause.value, GOT)
+                }
+                None => close(s, OPEN),
+            }
         }
         FILL if items == Value::HOLE => {
             let wanted = Value::int((keys::TEXTS | keys::VISIBLE).into());
@@ -117,7 +126,10 @@ pub fn clone(s: &mut Step<'_, '_>) -> Next {
                 Err(next) => return next,
             };
             let item = |mem: &Mem, i| item_of(mem, items, i);
-            if kind == Value::int(Filling::Properties as i32) {
+            if kind == Value::int(Filling::Error as i32) {
+                let key = Key::Name(Name::CAUSE);
+                s.interpreter.define_own(s.mem, r, key, made, HIDDEN);
+            } else if kind == Value::int(Filling::Properties as i32) {
                 let key = item(s.mem, place - 1);
                 let key = s.interpreter.key(s.mem, key);
                 s.interpreter.define_own(s.mem, r, key, made, PLAIN);
@@ -250,13 +262,12 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
                 s.interpreter.set_field(s.mem, new, Name::TRACE, trace);
             }
             if let Some(message) = message
-                && message.attributes & renderer_js::store::ACCESSOR == 0
+                && message.attributes & ACCESSOR == 0
             {
                 let text = s.show(message.value);
                 let text = Value::name(store.name(&text).0);
                 let key = Key::Name(Name::MESSAGE);
-                s.interpreter
-                    .define_own(s.mem, new, key, text, renderer_js::store::HIDDEN);
+                s.interpreter.define_own(s.mem, new, key, text, HIDDEN);
             }
             (new, Some(Filling::Error), Value::HOLE)
         }
