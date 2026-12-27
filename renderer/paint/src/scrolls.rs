@@ -12,43 +12,27 @@ use raster::matrix::Matrix;
 use renderer_dom::node::Node as Dom;
 use renderer_heap::Ref;
 use renderer_layout::fragment::Point;
-use renderer_layout::order::{Found, Stuck};
-use renderer_layout::place::{Laid, scrolls_to};
+use renderer_layout::order::Found;
+use renderer_layout::place::Laid;
+use renderer_layout::scrolls;
 use renderer_layout::unit::LayoutUnit;
 
 /// See the head of this file. The numbers are those of transforms in the list.
 #[derive(Default, Debug)]
 pub struct Scrolls {
-    boxes: Vec<Moved>,
+    of: scrolls::Scrolls,
     thumbs: Vec<Thumb>,
-    stuck: Vec<Stuck>,
-    /// How far the window was scrolled.
-    window: Point,
     /// Something is painted by how far it is scrolled that no transform moves.
     pub is_fixed: bool,
 }
 
 #[derive(Debug)]
-struct Moved {
-    of: Ref<Dom>,
-    transform: Option<u32>,
-    was: Point,
-    /// How far it can be scrolled at the least and at the most.
-    ends: [Point; 2],
-}
-
-#[derive(Debug)]
 struct Thumb {
     of: Ref<Dom>,
-    transform: Option<u32>,
+    transform: Node,
     axis: usize,
     /// What the bar says of its box where that is not scrolled.
     seen: Seen,
-}
-
-fn matrix(by: Point) -> Matrix {
-    let [x, y] = by.map(LayoutUnit::float);
-    Matrix::shift(x, y)
 }
 
 /// Where a thumb is along its bar, from the place that it has at the beginning.
@@ -71,76 +55,41 @@ impl Scrolls {
 
     /// All was painted.
     pub(crate) fn ends(&mut self, laid: Laid<'_>, found: &mut Found) {
-        self.window = (laid.scrolled)(laid.document());
-        self.boxes = (found.scrolled.iter())
-            .map(|own| {
-                let (style, fragment) = (own.of.style(laid), own.of.fragment(laid));
-                let [start, size] = fragment.port(style);
-                let of = own.of.shown(laid).of;
-                Moved {
-                    of,
-                    transform: Some(own.transform),
-                    was: laid.gone(of, style, fragment),
-                    ends: scrolls_to(fragment.area(style), start, size),
-                }
-            })
-            .collect();
-        self.stuck = std::mem::take(&mut found.stuck);
-        self.is_fixed |= self.stuck.iter().any(|of| of.is_in_other);
+        self.of = scrolls::Scrolls::of(laid, found);
+        self.is_fixed |= self.of.is_nested();
     }
 
     /// The transforms of the list have other numbers.
     pub(crate) fn numbered(&mut self, number: impl Fn(Node) -> Node) {
-        for of in &mut self.boxes {
-            of.transform = number(of.transform);
-        }
         for of in &mut self.thumbs {
             of.transform = number(of.transform);
         }
-        for of in &mut self.stuck {
-            of.transform = number(Some(of.transform)).expect("it has another");
-        }
+        self.of
+            .numbered(|of| number(Some(of)).expect("it has another"));
     }
 
-    /// Has the list be of the page as its boxes are scrolled now, none of them the window. Whether that is all that a scroll makes of it.
-    pub fn follows(&self, now: impl Fn(Option<Ref<Dom>>) -> Point, to: &mut Moves) -> bool {
-        let zero = LayoutUnit::ZERO;
-        let less = |a: Point, b: Point| [0, 1].map(|axis: usize| a[axis] - b[axis]);
-        let at = |of: &Moved| {
-            let ([first, last], now) = (of.ends, now(Some(of.of)));
-            [0, 1].map(|axis: usize| now[axis].max(first[axis]).min(last[axis]))
-        };
-        let window = now(None);
-        let is_same = window == self.window && self.boxes.iter().all(|of| at(of) == of.was);
+    /// Has the list be of the page as its boxes and the window are scrolled now. Whether that is all that a scroll makes of it.
+    pub fn follows(&self, now: impl Fn(Ref<Dom>) -> Point, window: Point, to: &mut Moves) -> bool {
+        let at = self.of.at(now);
         if self.is_fixed {
-            return is_same;
+            return self.of.is_at(&at, window);
         }
-        let mut put = |transform: Option<u32>, matrix| {
-            let transform = transform.expect("it is in the list");
-            to.matrices.push((transform, matrix));
-        };
-        for of in &self.boxes {
-            put(of.transform, matrix(less([zero; 2], at(of))));
+        for (transform, by) in self.of.shifts(&at, window) {
+            let [x, y] = by.map(LayoutUnit::float);
+            to.matrices.push((transform, Matrix::shift(x, y)));
         }
         for of in &self.thumbs {
-            let own = self.boxes.iter().find(|own| own.of == of.of);
-            let own = own.expect("a box with a thumb can be scrolled");
+            let mut boxes = self.of.boxes.iter().zip(&at);
+            let own = boxes.find(|(own, _)| own.of == of.of);
+            let (own, at) = own.expect("a box with a thumb can be scrolled");
+            let [first, _] = own.ends;
             let seen = Seen {
-                at: less(at(own), own.ends[0]),
+                at: [at[0] - first[0], at[1] - first[1]],
                 ..of.seen
             };
             let [x, y] = along(&seen, of.axis);
-            put(of.transform, Matrix::shift(x, y));
-        }
-        for of in &self.stuck {
-            let further = match of.by {
-                Some(by) => {
-                    let own = &self.boxes[by as usize];
-                    less(at(own), own.was)
-                }
-                None => less(window, self.window),
-            };
-            put(Some(of.transform), matrix(of.moved(further)));
+            let transform = of.transform.expect("it is in the list");
+            to.matrices.push((transform, Matrix::shift(x, y)));
         }
         true
     }
