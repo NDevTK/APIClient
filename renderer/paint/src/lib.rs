@@ -22,4 +22,5 @@ mod style;
 pub mod svg;
 mod table;
 
+pub use bars::Seen;
 pub use paint::{Canvases, Caret, Hole, Page, Painted, Painter};

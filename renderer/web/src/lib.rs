@@ -127,6 +127,7 @@ pub mod stylesheet;
 pub mod submission;
 mod subtle;
 pub mod svg;
+pub mod svg_length;
 pub mod svg_load;
 pub mod tables;
 pub mod target;

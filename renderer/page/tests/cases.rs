@@ -1229,6 +1229,21 @@ fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
 }
 
 #[test]
+fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
+    check("svg-length-units");
+}
+
+#[test]
+fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
+    check("prefixed");
+}
+
+#[test]
+fn boxes_whose_text_goes_from_the_right_scroll_as_in_chrome() {
+    check("rtl-scroll");
+}
+
+#[test]
 fn documents_that_are_no_html_are_as_in_chrome() {
     check("documents");
 }

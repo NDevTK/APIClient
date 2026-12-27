@@ -7,7 +7,7 @@ use crate::grid::Drawn;
 use crate::lines::Units;
 use crate::place::Area;
 use crate::store::BoxId;
-use crate::style::{BoxStyle, Holds, Position, Sides};
+use crate::style::{BOTTOM, BoxStyle, Holds, LEFT, Position, RIGHT, Sides, TOP};
 use crate::tree::InnerSize;
 use crate::unit::LayoutUnit;
 use std::sync::Arc;
@@ -62,6 +62,12 @@ impl Extent {
         }
     }
 
+    /// That of nothing: what is put in it alone says where it begins.
+    pub const NONE: Extent = Extent {
+        from: [LayoutUnit::MAX; 2],
+        to: [LayoutUnit::ZERO; 2],
+    };
+
     /// With another in it, that begins at a place.
     pub fn with(self, at: Point, other: Option<Extent>) -> Extent {
         let Some(other) = other else {
@@ -79,14 +85,16 @@ pub struct Fragment {
     /// Width and height of the border box.
     pub size: Point,
     pub parts: Parts,
-    /// The width of the scroll bar at its right, and the height of that at its lower edge.
+    /// The width of the scroll bar at its right, or at its left where its text goes from the right, and the height of that at its lower edge.
     pub bars: Point,
+    pub is_bar_left: bool,
     /// How far what is in it goes.
     pub reach: Extent,
     /// How far it goes with all that for the boxes around it, where it has a transform.
     pub moved: Option<Extent>,
-    /// How far that goes right and down for itself, where it is a box that scrolls or cuts off what is in it: nothing of that reaches out of it.
-    pub inside: Point,
+    /// From where to where that goes for itself, as far as css-overflow-3 §2.2 "scrollable overflow area" has a way there: nothing of a box
+    /// that scrolls or cuts off reaches out of it.
+    pub inside: Option<Extent>,
     pub padding: Sides<LayoutUnit>,
     /// Where the margins of what is in its flow end.
     pub ends: Point,
@@ -146,9 +154,10 @@ impl Fragment {
             size,
             parts: Parts::Blocks(kids),
             bars: zero,
+            is_bar_left: false,
             reach: Extent::default(),
             moved: None,
-            inside: zero,
+            inside: None,
             padding: [LayoutUnit::ZERO; 4],
             ends: size,
             asks_height: false,
@@ -169,6 +178,29 @@ impl Fragment {
             cut: None,
             broke: Broke::default(),
         }
+    }
+
+    /// The padding box of a box with this style, without its scroll bars.
+    pub fn port(&self, style: &BoxStyle) -> Area {
+        let mut start = [LEFT, TOP].map(|side| style.border[side]);
+        let end = [RIGHT, BOTTOM].map(|side| style.border[side]);
+        let size = [0, 1].map(|axis: usize| {
+            (self.size[axis] - start[axis] - end[axis] - self.bars[axis]).or_zero()
+        });
+        if self.is_bar_left {
+            start[0] += self.bars[0];
+        }
+        [start, size]
+    }
+
+    /// cssom-view-1 §2 "scrolling area", which has the padding box in it.
+    pub fn area(&self, style: &BoxStyle) -> Extent {
+        let [start, size] = self.port(style);
+        let own = Extent {
+            from: start,
+            to: [0, 1].map(|axis: usize| start[axis] + size[axis]),
+        };
+        own.with([LayoutUnit::ZERO; 2], self.inside)
     }
 
     /// Its border box and what is in it.

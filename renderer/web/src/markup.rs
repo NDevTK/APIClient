@@ -683,7 +683,7 @@ pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
                     Kind::Element => {
                         say(&mut out, "<");
                         // The standard writes the local name of an HTML, SVG or MathML element; Chrome 159 the qualified one.
-                        name(&mut out, node.name().qualified(store));
+                        name(&mut out, node::written(store, s.mem, at).qualified(store));
                         s.set_number(INDEX, 0.0);
                         stage = ATTRIBUTES;
                         if let Some(is) = is_value(store, s.mem, at) {
@@ -790,7 +790,7 @@ pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
             }
             LEAVE => {
                 say(&mut out, "</");
-                name(&mut out, node.name().qualified(store));
+                name(&mut out, node::written(store, s.mem, at).qualified(store));
                 say(&mut out, ">");
                 stage = BEHIND;
             }
