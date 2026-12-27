@@ -16,7 +16,6 @@ use crate::sheets;
 use crate::source_set;
 use crate::tasks;
 use crate::window;
-use encoding::Encoding;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{Mem, Ref, Value};
@@ -63,8 +62,7 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             // The first one counts.
             if let Some(href) =
                 href.filter(|_| given == window::visited_value(interpreter, mem, "location.href"))
-                && let Resolved::Is(to) =
-                    address::resolve_with(interpreter, mem, (given, Encoding::UTF_8), href)
+                && let Resolved::Is(to) = address::resolve_with(interpreter, mem, given, href)
             {
                 mem.edit(all).scouted_base = to;
             }
@@ -77,8 +75,7 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
         let Some((purpose, src, how)) = wanted(interpreter, mem, r) else {
             continue;
         };
-        let encoding = node::encoding(mem, window::document(interpreter, mem));
-        if let Resolved::Is(to) = address::resolve_with(interpreter, mem, (given, encoding), src) {
+        if let Resolved::Is(to) = address::resolve_with(interpreter, mem, given, src) {
             let integrity = QName::plain(interpreter.store.name("integrity"));
             let integrity = attributes::get(mem, r, integrity).filter(|_| purpose != Use::Image);
             let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
@@ -89,7 +86,7 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
 
 /// The sheets that a style element imports. One that has media or a layer Chrome 159 asks for behind the element, and not ahead.
 fn imported(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, given: Value) {
-    let Some([own, ..]) = sheets::own(interpreter, mem, r) else {
+    let Some([own, _]) = sheets::own(interpreter, mem, r) else {
         return;
     };
     let own = text::whole(interpreter.store, mem, own);
@@ -100,8 +97,7 @@ fn imported(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, give
             continue;
         }
         let address = text::of_units(mem, &import.address.units().collect::<Vec<u16>>());
-        let base = (given, Encoding::UTF_8);
-        if let Resolved::Is(to) = address::resolve_with(interpreter, mem, base, address) {
+        if let Resolved::Is(to) = address::resolve_with(interpreter, mem, given, address) {
             let how = How::of_element(None);
             request::ask_ahead(interpreter, mem, Use::Import, to, how, empty);
         }

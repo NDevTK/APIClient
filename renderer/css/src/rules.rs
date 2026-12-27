@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 use std::task::Poll;
-use url::{Base, Url};
+use url::Url;
 
 /// What the subject of a selector must have: the one of its simple selectors that the fewest elements of a page have. Tag names
 /// and attribute names are in lower case.
@@ -130,7 +130,7 @@ struct Entry {
 pub struct Used {
     pub origin: Origin,
     pub sheet: Arc<Sheet>,
-    pub base: Option<Arc<Base>>,
+    pub base: Option<Arc<Url>>,
     /// Those of its rules that stand here, by their numbers: what names layers ahead of its imports stands before their sheets.
     pub rules: Range<u32>,
     /// The layers that the imports which led to it put it in, the outer one first.
@@ -141,7 +141,7 @@ pub struct Used {
 
 impl Used {
     /// A sheet by itself.
-    pub fn whole(origin: Origin, sheet: Arc<Sheet>, base: Option<Arc<Base>>) -> Used {
+    pub fn whole(origin: Origin, sheet: Arc<Sheet>, base: Option<Arc<Url>>) -> Used {
         Used {
             origin,
             rules: 0..sheet.rules.len() as u32,
@@ -649,12 +649,9 @@ impl Rules {
                 for item in &values.items {
                     let Item::Url(at) = item else { continue };
                     let own = values.texts[*at as usize].to_string();
-                    let base = used.base.as_deref();
-                    let parse =
-                        |own| base.map_or_else(|| Url::parse(own, None), |of| of.parse(own));
                     // Such a one is nobody's to be told.
                     if !own.starts_with("data:")
-                        && let Some(to) = parse(&own)
+                        && let Some(to) = Url::parse(&own, used.base.as_deref())
                     {
                         all.entry(to.as_str().to_owned()).or_insert(used.from);
                     }

@@ -11,7 +11,7 @@ use crate::value::{Item, Value, Values};
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use std::collections::HashMap;
-use url::Base;
+use url::Url;
 
 /// §3.1 and §3.2: whose sheet it is. What HTML's attributes say of the looks of an element is the author's, before all else of theirs.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug)]
@@ -41,7 +41,7 @@ pub struct Declared<'a> {
     pub declarations: &'a [Declaration],
     pub important: bool,
     /// What the addresses in it are relative to.
-    pub base: Option<&'a Base>,
+    pub base: Option<&'a Url>,
 }
 
 impl<'a> Declared<'a> {
@@ -76,7 +76,7 @@ impl<'a> Declared<'a> {
         }
     }
 
-    pub fn of_block(block: &'a Block, origin: Origin, base: Option<&'a Base>) -> Declared<'a> {
+    pub fn of_block(block: &'a Block, origin: Origin, base: Option<&'a Url>) -> Declared<'a> {
         Declared {
             origin,
             context: context::OWN,

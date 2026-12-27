@@ -10,14 +10,13 @@ use crate::member::{Built, NEW, does, steps, web};
 use crate::platform;
 use crate::state::States;
 use crate::url_record::text_of;
-use encoding::Encoding;
 use renderer_dom::control::flag;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Next, OWN, Step};
+use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::operate::Fault;
 use renderer_js::store::{Name, Store};
@@ -169,7 +168,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// "Construct the entry list" of the form in `A` with the submitter in `B` or null: a FormData that no script has, or null while the
-/// form does so already. `C`: the number of the encoding, or a hole for UTF-8.
+/// form does so already.
 pub fn collect(s: &mut Step<'_, '_>) -> Next {
     const LIST: usize = OWN;
     const GOT: usize = OWN + 1;
@@ -194,12 +193,9 @@ pub fn collect(s: &mut Step<'_, '_>) -> Next {
         states.controls(form, States::is_submittable)
     });
     s.work.charge(all.len() as u64);
-    let number = s.at(C).as_int().unwrap_or(0) as u8;
-    let encoding = Encoding::of_number(number).name();
     let mut list = Vec::new();
     for r in all {
-        let of = (submitter == Some(r), encoding);
-        fields(s.interpreter, s.mem, r, of, &mut list);
+        fields(s.interpreter, s.mem, r, submitter == Some(r), &mut list);
     }
     let data = Value::object(make(s.interpreter, s.mem, &list));
     s.set(LIST, data);
@@ -217,7 +213,7 @@ fn fields(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Node>,
-    (is_submitter, encoding): (bool, &str),
+    is_submitter: bool,
     list: &mut Vec<[Value; 2]>,
 ) {
     let store: &Store = interpreter.store;
@@ -286,7 +282,7 @@ fn fields(
             .to_string()
             .eq_ignore_ascii_case("_charset_")
     {
-        named(encoding)
+        named("UTF-8")
     } else {
         control::value(store, mem, r)
     };
@@ -338,12 +334,7 @@ pub fn fields_of(store: &Store, mem: &mut Mem, r: Ref<Object>) -> Value {
 }
 
 /// HTML §4.10.22.8 Plain text form data.
-pub fn plain(
-    store: &Store,
-    mem: &mut Mem,
-    r: Ref<Object>,
-    encoding: Encoding,
-) -> Result<Value, Fault> {
+pub fn plain(store: &Store, mem: &mut Mem, r: Ref<Object>) -> Result<Value, Fault> {
     let mut whole = Value::name(Name::EMPTY.0);
     for [name, value] in pairs(mem, r) {
         let value = as_text(store, mem, value);
@@ -353,7 +344,7 @@ pub fn plain(
             whole = text::join(store, mem, whole, part)?;
         }
     }
-    Ok(body::encoded_in(store, mem, whole, encoding))
+    Ok(body::encoded(store, mem, whole))
 }
 
 /// The "multipart/form-data boundary string" as Chrome writes it: 16 digits and letters behind its own words.
@@ -373,7 +364,6 @@ pub fn multipart(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Object>,
-    encoding: Encoding,
 ) -> Result<(Value, String), Fault> {
     let (store, mark) = (interpreter.store, boundary(interpreter, mem));
     let mut whole = Value::name(Name::EMPTY.0);
@@ -390,12 +380,12 @@ pub fn multipart(
             )),
         )?;
         let name = lines(store, mem, name);
-        let name = quoted(store, mem, name, encoding);
+        let name = quoted(store, mem, name);
         put(mem, name)?;
         let Some(file) = blob::of(store, mem, value) else {
             put(mem, named("\"\r\n\r\n"))?;
             let value = lines(store, mem, value);
-            let value = body::encoded_in(store, mem, value, encoding);
+            let value = body::encoded(store, mem, value);
             put(mem, value)?;
             put(mem, named("\r\n"))?;
             continue;
@@ -404,7 +394,7 @@ pub fn multipart(
             bytes, kind, name, ..
         } = *mem.get(file);
         put(mem, named("\"; filename=\""))?;
-        let name = quoted(store, mem, name, encoding);
+        let name = quoted(store, mem, name);
         put(mem, name)?;
         put(mem, named("\"\r\nContent-Type: "))?;
         let kind = match text::len(store, mem, kind) {
@@ -420,11 +410,11 @@ pub fn multipart(
     Ok((whole, mark))
 }
 
-/// A name between quotes.
-fn quoted(store: &Store, mem: &mut Mem, v: Value, encoding: Encoding) -> Value {
+/// A name between quotes, in UTF-8.
+fn quoted(store: &Store, mem: &mut Mem, v: Value) -> Value {
     let whole = text::whole(store, mem, v);
     if !whole.units().any(|unit| matches!(unit, 0x0A | 0x0D | 0x22)) {
-        return body::encoded_in(store, mem, v, encoding);
+        return body::encoded(store, mem, v);
     }
     let whole = whole.to_string();
     let whole = whole
@@ -432,7 +422,7 @@ fn quoted(store: &Store, mem: &mut Mem, v: Value, encoding: Encoding) -> Value {
         .replace('\r', "%0D")
         .replace('"', "%22");
     let whole = text::of_str(mem, &whole);
-    body::encoded_in(store, mem, whole, encoding)
+    body::encoded(store, mem, whole)
 }
 
 /// Fetch §5.3 "formData()": what the bytes of a body say that has this type, or none where they say no form.

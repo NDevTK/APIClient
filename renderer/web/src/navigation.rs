@@ -1131,7 +1131,7 @@ fn navigate(s: &mut Step<'_, '_>) -> Next {
     let store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let given = s.given(0);
-    let found = address::resolve_in_utf_8(s.interpreter, s.mem, document, given);
+    let found = address::resolve(s.interpreter, s.mem, document, given);
     let refuses = |s: &mut Step<'_, '_>, name: &str, why: &str| {
         let reason = error(s.interpreter, s.mem, name, why);
         Next::Return(refused(s.interpreter, s.mem, reason))
@@ -1435,7 +1435,7 @@ fn redirect(s: &mut Step<'_, '_>) -> Next {
     }
     let r = trip(platform::state(s.mem, s.this_node()));
     let (document, given) = (window::document(s.interpreter, s.mem), s.given(0));
-    let Resolved::Is(to) = address::resolve_in_utf_8(s.interpreter, s.mem, document, given) else {
+    let Resolved::Is(to) = address::resolve(s.interpreter, s.mem, document, given) else {
         let given = text::whole(store, s.mem, given);
         return exception::next(s, "SyntaxError", &format!("Invalid URL '{given}'."));
     };

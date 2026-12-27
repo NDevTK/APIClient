@@ -15,7 +15,6 @@ use renderer_base::{Text, Work};
 use renderer_faces::Shared;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
-use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
@@ -50,7 +49,6 @@ fn echo(sent: Sent) -> Reply {
     let text = |text: &str| {
         let text = text.replace('\\', "\\\\").replace('"', "\\\"");
         let text = text.replace('\r', "\\r").replace('\n', "\\n");
-        let text = text.replace('\x1B', "\\u001b");
         format!("\"{text}\"")
     };
     let headers = sent.headers.into_iter();
@@ -268,9 +266,7 @@ impl Images for Files {
 /// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
 fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
-    let bytes = std::fs::read(file(&format!("{name}.html"))).expect("a page");
-    let (units, encoding) = encoding::text(&bytes, Kind::Html, None, None);
-    let markup = String::from_utf16(&units).expect("whole characters");
+    let markup = std::fs::read_to_string(file(&format!("{name}.html"))).expect("a page");
     let mut acts = acts(&markup).into_iter();
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
@@ -280,11 +276,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
-    let visit = Visit {
-        encoding,
-        ..Visit::of(&sources)
-    };
-    pages.open(&mut world, &visit);
+    pages.open(&mut world, &Visit::of(&sources));
     let next = world.fork();
     let mut opened = world.switch(next);
     let parser = Pages::parser(&world);
@@ -411,9 +403,6 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         _ if sent.loads != 0 => Answer::Elsewhere,
                         _ if sent.frame.is_some() && sent.is_far(origin) => Answer::Elsewhere,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
-                        _ if address.starts_with("pieces?") => {
-                            Answer::Reply(at_once(&sent.address, &address["pieces?".len()..]))
-                        }
                         Err(_)
                             if asked.purpose == Use::Fetch
                                 || is_own
@@ -505,19 +494,6 @@ fn in_pieces(address: &str, query: &str) -> Vec<(f64, Comes)> {
         Some(_) => {}
     }
     all
-}
-
-/// The same for a request that wants all of it.
-fn at_once(address: &str, query: &str) -> Reply {
-    let (mut whole, mut body) = (Reply::default(), Vec::new());
-    for (_, comes) in in_pieces(address, query) {
-        match comes {
-            Comes::Head(head) => whole = head,
-            Comes::Bytes(bytes) => body.extend(bytes),
-            Comes::Ends(_) | Comes::Socket(_) => {}
-        }
-    }
-    Reply { body, ..whole }
 }
 
 /// The server of `speak` and `streams` in chrome.mjs, as the one that says what comes of the page's sockets and event streams.
@@ -670,11 +646,6 @@ fn the_keys_do_to_a_page_what_they_do_in_chrome() {
 fn replies_are_read_as_they_come_as_in_chrome() {
     check("pieces");
     check("xhr_pieces");
-}
-
-#[test]
-fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
-    check("encodings");
 }
 
 #[test]

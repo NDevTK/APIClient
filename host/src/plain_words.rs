@@ -61,6 +61,9 @@ pub fn refusal(signal: &str, value: &str) -> String {
     }
 }
 
+/// What the name of the status of a reply has before that of the reply.
+const STATUS: &str = "status of ";
+
 /// The method and the address of the request that a source of this name is the reply to.
 fn replied(name: &str) -> Option<(&str, &str)> {
     let (_, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
@@ -69,6 +72,9 @@ fn replied(name: &str) -> Option<(&str, &str)> {
 
 /// What the renderer's name of a source is, a reply's address shown without `origin` where it is the record's own.
 pub fn source(name: &str, origin: &str) -> String {
+    if let Some(reply) = name.strip_prefix(STATUS) {
+        return format!("the status of {}", source(reply, origin));
+    }
     if let Some((method, address)) = replied(name) {
         let own = address.strip_prefix(origin).filter(|r| r.starts_with('/'));
         let address = own.unwrap_or(address);
@@ -103,6 +109,9 @@ pub fn source(name: &str, origin: &str) -> String {
 
 /// The same in a word or two, for a list that is read at a glance.
 pub fn short_source(name: &str, origin: &str) -> String {
+    if let Some(reply) = name.strip_prefix(STATUS) {
+        return format!("status of {}", short_source(reply, origin));
+    }
     if let Some((_, address)) = replied(name) {
         let own = address.strip_prefix(origin).filter(|r| r.starts_with('/'));
         let path = own.unwrap_or(address).split('?').next();
@@ -186,6 +195,10 @@ mod tests {
             (
                 "reply 2 to POST https://b.test/x",
                 "the reply of POST https://b.test/x",
+            ),
+            (
+                "status of reply 7 to GET http://a.test/api/me",
+                "the status of the reply of /api/me",
             ),
             ("message 1", "a message another site posts"),
             ("message 1 origin", "the site that posts a message"),

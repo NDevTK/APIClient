@@ -1253,7 +1253,7 @@ pub const KEYFRAMES: &[Built] = &[does("cssRules", css_rules)];
 
 /// The object of the sheet that an element has now, or null.
 pub fn of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Value {
-    let Some([text, address, _]) = sheets::own(interpreter, mem, r) else {
+    let Some([text, address]) = sheets::own(interpreter, mem, r) else {
         return Value::NULL;
     };
     if let Some(kept) = kept(interpreter.store, mem, r, text) {

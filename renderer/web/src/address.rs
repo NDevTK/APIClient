@@ -3,7 +3,6 @@
 use crate::given::Given;
 use crate::member::{Built, does, thread};
 use crate::window;
-use encoding::Encoding;
 use renderer_base::Text;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
@@ -62,8 +61,7 @@ fn base_in(
             let href = attributes::get(mem, at, QName::plain(store.name("href")));
             let Some(href) = href else { continue };
             // "Set the frozen base URL". Of a base that is no address Chrome 159 makes about:blank, the standard the document's own.
-            let Resolved::Is(found) = resolve_with(interpreter, mem, (own, Encoding::UTF_8), href)
-            else {
+            let Resolved::Is(found) = resolve_with(interpreter, mem, own, href) else {
                 return (Value::name(store.name("about:blank").0), true);
             };
             let is_none = ["data:", "javascript:"].iter().any(|scheme| {
@@ -145,7 +143,10 @@ pub enum Resolved {
     Bad,
 }
 
-/// HTML §2.4.2 "encoding-parse-and-serialize a URL": what the document's markup and the functions of old interfaces name.
+/// HTML §2.4.2 "encoding-parse-and-serialize a URL".
+///
+/// Residual: the query is written as in a document in UTF-8; the encoding that a document was decoded from has to come with it before one
+/// in another asks as Chrome does.
 pub fn resolve(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -153,42 +154,26 @@ pub fn resolve(
     given: Value,
 ) -> Resolved {
     let base = base(interpreter, mem, document).0;
-    let encoding = node::encoding(mem, document);
-    resolve_with(interpreter, mem, (base, encoding), given)
+    resolve_with(interpreter, mem, base, given)
 }
 
-/// URL §4.4 "URL parsing" against the document's base with a query in UTF-8, whatever the document is in: what fetch() and other newer
-/// interfaces are given.
-pub fn resolve_in_utf_8(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    document: Ref<Node>,
-    given: Value,
-) -> Resolved {
-    let base = base(interpreter, mem, document).0;
-    resolve_with(interpreter, mem, (base, Encoding::UTF_8), given)
-}
-
-/// Against this address, or none, with a query in this encoding.
+/// Against this address, or none.
 pub fn resolve_with(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    (base, encoding): (Value, Encoding),
+    base: Value,
     given: Value,
 ) -> Resolved {
     let store: &Store = interpreter.store;
     let text = text::whole(store, mem, given).to_string();
     let from = text::is_text(base).then(|| text::whole(store, mem, base).to_string());
     let from = from.and_then(|from| Url::parse(&from, None));
-    let Some(url) = Url::parse_in(&text, from.as_ref(), encoding) else {
+    let Some(url) = Url::parse(&text, from.as_ref()) else {
         return Resolved::Bad;
     };
-    let whole = parsed(store, mem, (&url, encoding), &text, given);
+    let whole = parsed(store, mem, &url, &text, given);
     // An address that is whole by itself takes nothing of the base.
-    let is_taken = || {
-        let alone = Url::parse_in(&text, None, encoding);
-        alone.as_ref().map(Url::as_str) != Some(url.as_str())
-    };
+    let is_taken = || Url::parse(&text, None).as_ref().map(Url::as_str) != Some(url.as_str());
     let Some(from) = from.filter(|_| text::has_parts(store, mem, base) && is_taken()) else {
         return Resolved::Is(whole);
     };
@@ -219,13 +204,7 @@ fn taken(base: &str, url: &str) -> usize {
 }
 
 /// An address that was parsed from the text of `given`, with units that say what they came from as those of `given` do.
-fn parsed(
-    store: &Store,
-    mem: &mut Mem,
-    (url, encoding): (&Url, Encoding),
-    text: &str,
-    given: Value,
-) -> Value {
+fn parsed(store: &Store, mem: &mut Mem, url: &Url, text: &str, given: Value) -> Value {
     if url.as_str() == text {
         return given;
     }
@@ -242,7 +221,7 @@ fn parsed(
         return joined(mem, known(before), given);
     }
     let (mut whole, mut at) = (known(""), 0);
-    for of in url::places(text, url, encoding) {
+    for of in url::places(text, url) {
         let (from, to) = (of.at.start as usize, of.at.end as usize);
         whole = joined(mem, whole, known(&url.as_str()[at..from]));
         let piece = text::cut(
@@ -323,7 +302,7 @@ fn of_base(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let given = attributes::get(call.mem, this, name).unwrap_or(Value::name(Name::EMPTY.0));
     let own = of_document(call.interpreter.store, call.mem, call.mem.get(this).owner());
     let own = Value::name(call.interpreter.store.intern(own).0);
-    let found = resolve_with(call.interpreter, call.mem, (own, Encoding::UTF_8), given);
+    let found = resolve_with(call.interpreter, call.mem, own, given);
     Ok(match found {
         Resolved::Is(url) => url,
         Resolved::Bad => given,

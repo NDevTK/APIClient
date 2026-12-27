@@ -15,7 +15,7 @@ use crate::style::Computed;
 use crate::value::{Item, Values};
 use renderer_base::Text;
 use std::sync::{Arc, OnceLock};
-use url::Base;
+use url::Url;
 
 /// What values ask outside of the style around.
 #[derive(Clone, PartialEq, Debug)]
@@ -26,7 +26,7 @@ pub struct Environment {
     /// The sizes of `medium`, and of that for `monospace` alone.
     pub sizes: [f64; 2],
     /// What an address is relative to.
-    pub base: Option<Arc<Base>>,
+    pub base: Option<Arc<Url>>,
 }
 
 impl Default for Environment {
@@ -346,7 +346,7 @@ pub struct Computing<'a> {
     /// css-anchor-position-1 §3.3: the value asks an anchor that there is not, and has nothing else.
     pub is_invalid: bool,
     /// What addresses are relative to; none where they stay as they are.
-    pub base: Option<&'a Base>,
+    pub base: Option<&'a Url>,
 }
 
 impl Computed {
@@ -574,7 +574,7 @@ impl Computing<'_> {
         if address.starts_with('#') || address.is_empty() {
             return None;
         }
-        let url = base.parse(&address)?;
+        let url = Url::parse(&address, Some(base))?;
         Some(Text::from(url.as_str()))
     }
 

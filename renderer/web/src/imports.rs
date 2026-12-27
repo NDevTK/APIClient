@@ -24,12 +24,12 @@ use renderer_js::map::Map;
 use renderer_js::object::{Row, tag};
 use renderer_js::text;
 use std::sync::Arc;
-use url::{Base, Url};
+use url::Url;
 
 /// A sheet whose imports are followed.
 struct Open {
     sheet: Arc<Sheet>,
-    base: Option<Arc<Base>>,
+    base: Option<Arc<Url>>,
     /// The address that it was asked for by: a sheet that would import itself imports nothing.
     address: Option<String>,
     /// The request that it is the answer of, none for one that stands in the document.
@@ -56,7 +56,7 @@ pub struct Whole {
 pub struct From<'a> {
     pub texts: &'a [Text],
     pub quirks: bool,
-    pub base: Option<Arc<Base>>,
+    pub base: Option<Arc<Url>>,
     pub address: Option<String>,
     pub by: Ref<Request>,
 }
@@ -160,9 +160,7 @@ pub fn follow(
         let is_own = open.len() == roots;
         let top = open.last().expect("just seen");
         let import = &top.sheet.imports[top.next - 1];
-        // Chrome 159 writes the query of such an address in UTF-8 whatever the sheet is in.
-        let base = top.base.as_deref().map(|base| &base.url);
-        let to = Url::parse(&import.address.to_string(), base);
+        let to = Url::parse(&import.address.to_string(), top.base.as_deref());
         let Some(address) = to.map(|to| to.as_str().to_owned()) else {
             whole.has_failed |= is_own;
             continue;
@@ -206,7 +204,7 @@ pub fn follow(
         let holds = top.holds && import.media.matches(machine);
         open.push(Open {
             sheet: sheets::parsed(interpreter, &text, from.quirks),
-            base: Base::of(&base.to_string(), sheets::encoding(mem, answer)).map(Arc::new),
+            base: Url::parse(&base.to_string(), None).map(Arc::new),
             address: Some(address),
             by: found,
             holds,
@@ -225,14 +223,14 @@ pub fn of_element(
     asks: bool,
 ) -> Option<Whole> {
     let store = interpreter.store;
-    let [text, address, encoding] = sheets::own(interpreter, mem, r)?;
+    let [text, address] = sheets::own(interpreter, mem, r)?;
     let object = stylesheet::kept(store, mem, r, text);
     let pieces = object.and_then(|object| stylesheet::pieces(store, mem, object));
     let texts = pieces.unwrap_or_else(|| vec![text::whole(store, mem, text)]);
     let from = From {
         texts: &texts,
         quirks: mem.get(mem.get(r).owner()).has(flag::QUIRKS),
-        ..sheets::from(interpreter, mem, r, [address, encoding])
+        ..sheets::from(interpreter, mem, r, address)
     };
     let machine = media::machine(window::sizes(interpreter, mem));
     let asks = asks.then_some(r);

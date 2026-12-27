@@ -9,7 +9,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-encoding.workspace = true
 renderer-base.workspace = true
 renderer-content.workspace = true
 renderer-dom.workspace = true

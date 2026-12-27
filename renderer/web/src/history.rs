@@ -506,7 +506,7 @@ fn update(s: &mut Step<'_, '_>, replaces: bool) -> Next {
             if !is_same {
                 let document = window::document(s.interpreter, s.mem);
                 let from = now(s);
-                to = match address::resolve_in_utf_8(s.interpreter, s.mem, document, url) {
+                to = match address::resolve(s.interpreter, s.mem, document, url) {
                     Resolved::Is(to) => to,
                     Resolved::Bad => Value::HOLE,
                 };

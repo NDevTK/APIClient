@@ -4,7 +4,6 @@ use crate::host::{Host, Kind};
 use crate::percent::{self, C0_CONTROL, EncodeSet, FRAGMENT, PATH, SPECIAL_QUERY, USERINFO};
 use crate::record::{Path, Record};
 use crate::{default_port, is_special};
-use encoding::{Encoder, Encoding};
 
 /// The states, each named as in the standard.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,6 +40,10 @@ enum Turn {
 }
 
 /// The parsing of one address.
+///
+/// Residual: the query is UTF-8 percent-encoded whatever the encoding of the document that asks. The diff that gives the
+/// renderer the encodings of the Encoding Standard hands one over here; until then a link of a page in another encoding asks
+/// for another query than Chrome does.
 #[derive(Clone, Debug)]
 pub(crate) struct Parser<'a> {
     input: String,
@@ -60,8 +63,6 @@ pub(crate) struct Parser<'a> {
     has_backslashes: bool,
     /// Whether the scheme stands in the text, which was no value of a setter.
     has_scheme: bool,
-    /// What writes the query where that is not UTF-8.
-    encoder: Option<Encoder>,
 }
 
 /// What removing what the parser does not look at leaves of a text, each character with its place there in UTF-16 units.
@@ -154,16 +155,7 @@ impl<'a> Parser<'a> {
             closes: 0,
             has_backslashes: false,
             has_scheme: false,
-            encoder: None,
         }
-    }
-
-    /// Has the query written in this encoding, as the document that asks for the address was read. Chrome 159 does so with each address that
-    /// has a host or a path to go through, where the standard leaves out those that are not special and those of sockets.
-    pub fn asks_in(&mut self, encoding: Encoding) {
-        self.encoder = Some(encoding.output())
-            .filter(|encoding| *encoding != Encoding::UTF_8)
-            .map(Encoder::new);
     }
 
     /// Goes on for so many turns or until the address is parsed: then whether it is one. A turn reads a bounded piece of the text.
@@ -649,16 +641,6 @@ impl<'a> Parser<'a> {
         path.push(segment);
     }
 
-    /// The query, percent-encoded after encoding: a character that the encoding lacks is HTML's reference to it.
-    fn encodes_query(&mut self, mut encoder: Encoder, set: EncodeSet) -> Turn {
-        let rest = &self.input[self.at..];
-        let query = &rest[..rest.find('#').unwrap_or(rest.len())];
-        let out = self.url.query.as_mut().expect("begun before");
-        self.at += query.len();
-        percent::encode_in(&mut encoder, query, set, out);
-        Turn::On
-    }
-
     /// Percent-encodes the code points up to the next one that the state looks at.
     fn encode(&mut self, set: EncodeSet) -> Turn {
         /// So many that a turn is short.
@@ -667,12 +649,7 @@ impl<'a> Parser<'a> {
         let out = match self.state {
             State::Path => &mut self.segment,
             State::OpaquePath => self.url.opaque_path(),
-            State::Query => {
-                if let Some(encoder) = self.encoder.filter(|_| !self.url.has_opaque_path()) {
-                    return self.encodes_query(encoder, set);
-                }
-                self.url.query.as_mut().expect("begun before")
-            }
+            State::Query => self.url.query.as_mut().expect("begun before"),
             _ => self.url.fragment.as_mut().expect("begun before"),
         };
         let stops = |c: char| match self.state {

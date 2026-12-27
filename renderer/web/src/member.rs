@@ -937,7 +937,7 @@ pub fn tables() -> Tables {
     let collect = machine(&mut tables, "collect", 2, crate::form_data::collect);
     let reads_file = machine(&mut tables, "reads_file", 1, crate::file_reader::reads);
     let answers = machine(&mut tables, "answers", 0, crate::request::answers);
-    let submit = machine(&mut tables, "submit", 4, crate::submission::submit);
+    let submit = machine(&mut tables, "submit", 3, crate::submission::submit);
     let depart = machine(&mut tables, "depart", 2, crate::history::depart);
     let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);

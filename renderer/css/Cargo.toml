@@ -18,5 +18,4 @@ renderer-js.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-encoding.workspace = true
 renderer-html.workspace = true

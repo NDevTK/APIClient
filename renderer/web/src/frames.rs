@@ -31,15 +31,14 @@ use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
 use crate::visit::{self, Happened};
 use crate::window::{self, Window};
-use encoding::Encoding;
 use renderer_base::{Text, Work};
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
-use renderer_html::{Parser, Start, encoding as sniffed};
+use renderer_html::{Parser, Start};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::{Name, Store};
@@ -541,13 +540,7 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
                 return asks(interpreter, mem, frame, r);
             }
             let number = number(interpreter, mem);
-            show(
-                interpreter,
-                mem,
-                frame,
-                (address, text, Encoding::UTF_8),
-                number,
-            );
+            show(interpreter, mem, frame, (address, text), number);
         }
         Goal::Address(to) => {
             let aim = aim_of(interpreter, mem, element);
@@ -617,9 +610,9 @@ pub fn told(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`, whose bytes were in the
-/// encoding of the number in `D`, or one that is not in this renderer: the one that is there hears of it first. The host is told of a
-/// text that a script made for `srcdoc`.
+/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`, of which the host is told where
+/// a script made it for `srcdoc`, or one that is not in this
+/// renderer: the one that is there hears of it first.
 pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let (frame, address, text) = (at(s.at(A)), s.at(B), s.at(C));
     let of = s.mem.get(frame);
@@ -636,9 +629,7 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     if address != Value::HOLE {
         const PARSER: usize = OWN;
         if s.stage() < 2 {
-            let number = s.at(D).as_int().expect("its number");
-            let encoding = Encoding::of_number(number as u8);
-            let parser = comes_in(s.interpreter, s.mem, frame, (address, encoding));
+            let parser = comes_in(s.interpreter, s.mem, frame, address);
             let is_markups = text::has_parts(s.interpreter.store, s.mem, text);
             if !is_markups || address != about_srcdoc(s.interpreter) {
                 feed(s.interpreter, s.mem, parser, text);
@@ -678,19 +669,13 @@ fn show(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
-    (address, text, encoding): (Value, Value, Encoding),
+    (address, text): (Value, Value),
     number: u32,
 ) {
     let of = mem.edit(frame);
     (of.comes, of.is_far) = (number, of.is_far & !COMES);
     let machine = web(interpreter.store).frame_shows;
-    let encoding = Value::int(encoding.number().into());
-    tasks::queue(
-        interpreter,
-        mem,
-        machine,
-        [value(frame), address, text, encoding],
-    );
+    tasks::queue(interpreter, mem, machine, [value(frame), address, text]);
 }
 
 /// The document that another renderer has is loaded, as the container is to say.
@@ -736,13 +721,7 @@ pub fn navigate(
         let whole = text::whole(store, mem, to).to_string();
         if whole.starts_with("about:") {
             let (empty, number) = (Value::name(Name::EMPTY.0), number(interpreter, mem));
-            return show(
-                interpreter,
-                mem,
-                frame,
-                (to, empty, Encoding::UTF_8),
-                number,
-            );
+            return show(interpreter, mem, frame, (to, empty), number);
         }
         if whole.starts_with("javascript:") {
             // It runs in the window that it goes to, which this makes.
@@ -845,19 +824,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     }
     let kind = body::kind(store, mem, reply).and_then(|kind| Mime::parse(&kind));
     let kind = kind.map_or("text/html".to_owned(), |kind| kind.essence);
-    // A document of the same origin goes by the encoding of the one around it: Chrome 159.
-    let around = window::document(interpreter, mem);
-    let url = body::address(store, mem, reply);
-    let url = text::whole(store, mem, url).to_string();
-    let origin = text::whole(store, mem, window::origin(interpreter, mem)).to_string();
-    let around = address::is_of_origin(&url, &origin).then(|| node::encoding(mem, around));
-    let is = match &kind[..] {
-        "text/html" => sniffed::Kind::Html,
-        "application/xhtml+xml" => sniffed::Kind::Xml,
-        kind if kind.ends_with("json") => sniffed::Kind::Json,
-        _ => sniffed::Kind::Text,
-    };
-    let (text, encoding) = body::text_of(store, mem, reply, is, around);
+    let text = body::whole_text(store, mem, reply);
     let text = match &kind[..] {
         "text/html" | "application/xhtml+xml" => text,
         // HTML §7.5.3 Loading text documents.
@@ -874,7 +841,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     };
     // Where a redirect led is where the document is; what the page asked for is told as it wrote it.
     let to = body::shown_address(store, mem, reply, mem.get(r).address);
-    show(interpreter, mem, frame, (to, text, encoding), number);
+    show(interpreter, mem, frame, (to, text), number);
 }
 
 /// Another document takes the place of the one that the frame shows, with this text for its parser.
@@ -885,7 +852,7 @@ pub fn commit(
     address: Value,
     text: Value,
 ) {
-    let parser = comes_in(interpreter, mem, frame, (address, Encoding::UTF_8));
+    let parser = comes_in(interpreter, mem, frame, address);
     feed(interpreter, mem, parser, text);
 }
 
@@ -894,7 +861,7 @@ fn comes_in(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
-    (address, encoding): (Value, Encoding),
+    address: Value,
 ) -> Ref<Parser> {
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);
@@ -911,9 +878,7 @@ fn comes_in(
     }
     let realm = mem.get(frame).realm;
     within(interpreter, mem, realm, |interpreter, mem| {
-        let document = window::document(interpreter, mem);
-        node::set_encoding(mem, document, encoding);
-        let start = start(document);
+        let start = start(window::document(interpreter, mem));
         let parser = Parser::new(mem, start);
         scan::begin(interpreter, mem, parser, start);
         let of = mem.edit(frame);

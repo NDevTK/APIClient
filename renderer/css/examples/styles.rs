@@ -4,7 +4,6 @@
 #[path = "../tests/common/page.rs"]
 mod page;
 
-use encoding::Encoding;
 use page::Page;
 use renderer_base::Work;
 use renderer_css::cascade::Origin;
@@ -22,7 +21,7 @@ use renderer_heap::Ref;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::task::Poll;
-use url::Base;
+use url::Url;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -45,7 +44,7 @@ fn main() {
     let Poll::Ready(sheet) = sheet else {
         panic!("it rests with work left");
     };
-    let base = Base::of("http://a.test/", Encoding::UTF_8).map(Arc::new);
+    let base = Url::parse("http://a.test/", None).map(Arc::new);
     let sheets = vec![
         Used::whole(
             Origin::Browser,

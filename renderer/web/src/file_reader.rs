@@ -8,9 +8,9 @@ use crate::event;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, NEW, does, steps, web};
+use crate::mime::Mime;
 use crate::platform;
 use crate::tasks;
-use ::encoding::Encoding;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -156,9 +156,27 @@ fn made(s: &mut Step<'_, '_>, blob: Ref<blob::Blob>) -> Value {
             let label = s.at(D);
             let label =
                 (label != Value::NULL).then(|| text::whole(store, s.mem, label).to_string());
-            // Chrome 159 does not ask the type, which File API §6.4 "package data" does where no label names one.
-            let named = label.and_then(|label| Encoding::of_label(&label));
-            body::decoded_as(store, s.mem, whole, named.unwrap_or(Encoding::UTF_8))
+            let named = label.and_then(|label| encoding::named(&label));
+            let of_type = || {
+                let kind = Mime::parse(&kind)?;
+                encoding::named(kind.parameter("charset")?)
+            };
+            // Chrome 159 asks the type only where no label was given at all.
+            let named = if s.at(D) == Value::NULL {
+                of_type()
+            } else {
+                named
+            };
+            match named {
+                None | Some("utf-8") => body::decoded(store, s.mem, whole),
+                Some(name) => {
+                    let bytes = body::bytes(store, s.mem, whole);
+                    match encoding::units(name, &bytes) {
+                        Some(units) => text::of_units(s.mem, &units),
+                        None => body::decoded(store, s.mem, whole),
+                    }
+                }
+            }
         }
     }
 }

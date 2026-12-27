@@ -6,12 +6,11 @@
 //! The machine runs other programs too, so what counts is the time a thread ran or waited for another of ours, and not the
 //! time it waited for a processor: the kernel tells the two apart.
 
-use renderer_base::{Text, Work};
+use renderer_base::Work;
 use renderer_compile::compiler;
 use renderer_dom::node;
 use renderer_heap::{Heap, Ref, Root, Value, World};
-use renderer_html::encoding::{self, Kind};
-use renderer_html::{Html, Parser, Rest as Parsed, Start};
+use renderer_html::{Decoder, Html, Parser, Rest as Parsed, Start};
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
 use std::collections::VecDeque;
@@ -98,9 +97,10 @@ fn first(store: &Store, heap: &Arc<Heap>, file: &str, is_page: bool) -> World {
         };
         let parser = Parser::new(&mut world.mem, start);
         world.set_anchor(parser);
-        let (units, _) = encoding::text(&bytes, Kind::Html, None, None);
-        let text = Value::name(store.intern(Text::from_units(&units)).0);
-        Parser::feed(&mut world.mem, parser, text);
+        for text in Decoder::default().decode(&bytes, true) {
+            let text = Value::name(store.intern(text).0);
+            Parser::feed(&mut world.mem, parser, text);
+        }
         Parser::close(&mut world.mem, parser);
     } else {
         let source = String::from_utf8(bytes).expect("a script in UTF-8");

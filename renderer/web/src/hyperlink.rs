@@ -7,7 +7,6 @@ use crate::member::{Act, Built, web};
 use crate::url::{self, holder};
 use crate::{address, element, node, platform, url_record};
 use ::url::{Front, Url};
-use renderer_dom::node as tree_node;
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{Ref, Value};
 use renderer_idl::Home;
@@ -142,12 +141,10 @@ fn read(s: &mut Step<'_, '_>, run: Run, otherwise: Run) -> Next {
         let Some(href) = attributes::get(s.mem, this, name) else {
             return otherwise(s);
         };
-        let document = s.mem.get(this).owner();
-        let base = address::base_of(s.interpreter, s.mem, document);
-        let encoding = tree_node::encoding(s.mem, document).number();
+        let base = address::base_of(s.interpreter, s.mem, s.mem.get(this).owner());
         return s.run(
             web(s.interpreter.store).parse_address,
-            [href, base, Value::int(encoding.into())],
+            [href, base],
             OWN,
             READY,
         );

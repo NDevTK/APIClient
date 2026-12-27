@@ -321,7 +321,8 @@ impl Step<'_> {
 
     /// The start tags that several modes give to the rules of "in head".
     ///
-    /// A meta element that names an encoding changes nothing here: `encoding` looked at it before, as Chrome 159 does.
+    /// Residual: a meta element that names an encoding does not change the parser's. Its text comes decoded, and the decoder
+    /// that would begin again is not built: a page without a charset in its header and with one in its markup shows it.
     pub fn head_element(&mut self, tag: Name) -> Next {
         match tag {
             Name::TITLE => self.insert_text_element(tag, State::RcData),

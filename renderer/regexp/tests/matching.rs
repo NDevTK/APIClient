@@ -233,6 +233,25 @@ fn a_long_text_takes_no_stack_and_work_by_its_length() {
     }
 }
 
+/// A class of many ranges is asked of units by a table and of others by its ranges, and characters that only a set is asked of
+/// cost little beside others.
+#[test]
+fn a_class_of_properties_is_asked_of_every_character() {
+    let class = compile(r"[^\p{L}\p{M}\p{N}]", "u");
+    let plain = [r"\p{L}", r"\p{M}", r"\p{N}"].map(|of| compile(of, "u"));
+    let has = |program: &Program, text: &Text| search(program, text, 0, 1 << 30).0.is_some();
+    for c in (0..0x11_0000).step_by(7).filter_map(char::from_u32) {
+        let text = Text::from(&*c.to_string());
+        let is_one = plain.iter().any(|program| has(program, &text));
+        assert_eq!(has(&class, &text), !is_one, "U+{:04X}", u32::from(c));
+    }
+    let text = Text::from("plain words. ".repeat(1000).as_str());
+    for pattern in [r"q(label|title)$", r"\d+"] {
+        let (groups, charged) = search(&compile(pattern, ""), &text, 0, 1 << 30);
+        assert!(groups.is_none() && charged < text.len() as u64 / 4);
+    }
+}
+
 /// ECMAScript §22.2.2.1 Notation: a group that took no part is undefined. Which may be left out, and which texts have a match with
 /// such a group.
 #[test]

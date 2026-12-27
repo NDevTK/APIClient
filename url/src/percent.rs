@@ -56,25 +56,6 @@ pub fn encode(character: char, set: EncodeSet, out: &mut String) {
     }
 }
 
-/// Percent-encode after encoding, of all that the encoder writes. What it lacks is `&#`, the code point and `;`, with each sign escaped.
-pub(crate) fn encode_in(
-    encoder: &mut encoding::Encoder,
-    text: &str,
-    set: EncodeSet,
-    out: &mut String,
-) {
-    let mut bytes = Vec::new();
-    for c in text.chars() {
-        let encoded = encoder.encode(c, &mut bytes);
-        bytes.drain(..).for_each(|byte| put(byte, set, out));
-        if let Err(c) = encoded {
-            out.push_str(&format!("%26%23{}%3B", u32::from(c)));
-        }
-    }
-    encoder.end(&mut bytes);
-    bytes.into_iter().for_each(|byte| put(byte, set, out));
-}
-
 /// UTF-8 percent-encode of a string.
 pub fn encode_all(text: &str, set: EncodeSet, out: &mut String) {
     text.bytes().for_each(|byte| put(byte, set, out));

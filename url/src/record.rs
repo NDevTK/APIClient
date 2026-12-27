@@ -39,7 +39,7 @@ impl Record {
         matches!(self.host, None | Some(Host::Empty)) || self.scheme == "file"
     }
 
-    pub(crate) fn has_opaque_path(&self) -> bool {
+    fn has_opaque_path(&self) -> bool {
         matches!(self.path, Path::Opaque(_))
     }
 

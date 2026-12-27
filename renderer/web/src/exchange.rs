@@ -24,7 +24,6 @@ use crate::request::{self, How, Request, Use};
 use crate::target;
 use crate::tasks;
 use crate::window;
-use ::encoding::Encoding;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -228,11 +227,12 @@ pub const MEMBERS: &[Built] = &[
         };
         Ok(body::address(call.interpreter.store, call.mem, reply))
     }),
-    does("status", |call| {
-        let reply = call.mem.get(this(call)).reply();
-        Ok(Value::int(
-            reply.map_or(0, |reply| call.mem.get(reply).status as i32),
-        ))
+    steps("status", 1, |s| {
+        let r = of(s.mem, s.this_node());
+        Next::Return(match s.mem.get(r).reply() {
+            Some(reply) => need!(body::status_of(s, reply, 1)),
+            None => Value::int(0),
+        })
     }),
     does("statusText", |call| {
         let reply = call.mem.get(this(call)).reply();
@@ -984,8 +984,8 @@ fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value
     let mimes = mimes(store, mem, r);
     let said = |mime: &Option<Mime>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
     let label = mimes.iter().find_map(said);
-    let given = label.and_then(|label| Encoding::of_label(&label));
-    let is_utf_8 = given.is_none_or(|of| of == Encoding::UTF_8);
+    let name = label.and_then(|label| encoding::named(&label));
+    let is_utf_8 = matches!(name, None | Some("utf-8"));
     let of = mem.get(r);
     let body = if of.state == DONE {
         body::bytes_of(store, mem, reply)
@@ -996,11 +996,16 @@ fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value
         let coming = coming::of(mem, body);
         coming.map_or(body, |coming| coming::cut(store, mem, coming, 0, loaded))
     };
-    if body == Value::NULL {
-        return Ok(empty());
+    match name {
+        _ if body == Value::NULL => Ok(empty()),
+        None | Some("utf-8") => Ok(body::decoded(store, mem, body)),
+        Some(name) => {
+            let bytes = body::bytes(store, mem, body);
+            let units =
+                encoding::units(name, &bytes).ok_or("a reply in an encoding that is not built")?;
+            Ok(text::of_units(mem, &units))
+        }
     }
-    let given = given.unwrap_or(Encoding::UTF_8);
-    Ok(body::decoded_as(store, mem, body, given))
 }
 
 /// The text of the bytes that came, of which those are read that were not before, up to a character that is not there whole. None for more

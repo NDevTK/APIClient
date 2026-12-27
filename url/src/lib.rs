@@ -17,7 +17,6 @@ mod record;
 pub use host::Host;
 pub use places::{Placed, places};
 
-use encoding::Encoding;
 use parser::Parser;
 use record::{Path, Record};
 use std::fmt;
@@ -147,14 +146,8 @@ impl<'a> Front<'a> {
 impl Url {
     /// §4.4 URL parsing: the basic URL parser, against a base if there is one.
     pub fn parse(text: &str, base: Option<&Url>) -> Option<Url> {
-        Url::parse_in(text, base, Encoding::UTF_8)
-    }
-
-    /// The same of a document that was read in this encoding.
-    pub fn parse_in(text: &str, base: Option<&Url>, encoding: Encoding) -> Option<Url> {
         let base = base.map(Url::record);
         let mut parser = Parser::new(text, base.as_ref());
-        parser.asks_in(encoding);
         parser.ends().then(|| Url::of(&parser.url()))
     }
 
@@ -470,26 +463,6 @@ impl fmt::Display for Url {
 impl fmt::Debug for Url {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Url({:?})", self.href)
-    }
-}
-
-/// What the addresses of a document or of a sheet are relative to, and the encoding in which they write a query.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct Base {
-    pub url: Url,
-    pub encoding: Encoding,
-}
-
-impl Base {
-    /// An address in UTF-8 as the base, with an encoding for what is relative to it.
-    pub fn of(address: &str, encoding: Encoding) -> Option<Base> {
-        let url = Url::parse(address, None)?;
-        Some(Base { url, encoding })
-    }
-
-    /// HTML §2.4.2 "encoding-parse a URL".
-    pub fn parse(&self, text: &str) -> Option<Url> {
-        Url::parse_in(text, Some(&self.url), self.encoding)
     }
 }
 
