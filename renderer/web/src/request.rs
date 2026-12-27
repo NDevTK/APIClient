@@ -1005,7 +1005,7 @@ pub const LENGTH: u32 = 2;
 /// An image that came.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ImageFile {
-    /// css-images-3 §5.3.1 "concrete object size", where nothing says one.
+    /// css-images-3 §4.1 "concrete object size", where nothing says one.
     pub size: [f64; 2],
     /// By which who draws the page knows it.
     pub name: u32,
@@ -1013,7 +1013,7 @@ pub struct ImageFile {
     pub sides: Option<Sides>,
 }
 
-/// css-images-3 §5.1 "natural dimensions" of a drawing: the sides that it says, and its width over its height.
+/// css-images-3 §4.1 "natural dimensions" of a drawing: the sides that it says, and its width over its height.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Sides {
     pub size: [Option<f32>; 2],

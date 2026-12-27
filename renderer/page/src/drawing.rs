@@ -27,7 +27,7 @@ use std::task::Poll;
 /// How large a heap a file may have made of it.
 const CEILING: usize = 1 << 30;
 
-/// css-images-3 §5.3.1 "default sizing algorithm" of what nothing says a size of, for which an object is 300 pixels wide and 150 high.
+/// css-images-3 §4.3.1 "default sizing algorithm" of what nothing says a size of, for which an object is 300 pixels wide and 150 high.
 fn concrete(sides: Sides) -> [f32; 2] {
     match (sides.size, sides.ratio) {
         ([Some(width), Some(height)], _) => [width, height],

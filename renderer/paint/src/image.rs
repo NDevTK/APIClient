@@ -50,7 +50,7 @@ fn fitted(style: &Style, natural: Point, [at, size]: [Point; 2]) -> [Point; 2] {
     [place, own]
 }
 
-/// css-images-3 §5.3.1 "default sizing algorithm" of an image that no style says a size of. None for one that is as large as there is room,
+/// css-images-3 §4.3.1 "default sizing algorithm" of an image that no style says a size of. None for one that is as large as there is room,
 /// whatever form that has.
 pub fn own_size(natural: &Natural, room: [f32; 2]) -> Option<[f32; 2]> {
     let ratio = natural.ratio.map(Float::get);
