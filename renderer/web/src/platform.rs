@@ -67,8 +67,6 @@ pub fn make(
 }
 
 /// Web IDL §3.7.6 Attributes: gives an object of the interface the members that are [LegacyUnforgeable].
-///
-/// Residual: of the documents the page's own has them. One that a script makes finds no `location`, where it is to be null.
 pub fn unforgeable(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, home: Home) {
     let store: &Store = interpreter.store;
     for (of, object, names) in &web(store).unforgeable {

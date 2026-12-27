@@ -1234,6 +1234,11 @@ fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
 }
 
 #[test]
+fn documents_without_a_window_are_as_in_chrome() {
+    check("unshown-documents");
+}
+
+#[test]
 fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
     check("prefixed");
 }

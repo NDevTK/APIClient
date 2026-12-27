@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<body><script>
+const out=[]; const t=(n,f)=>{let v;try{v=f()}catch(e){v=e.name+': '+e.message} out.push(n+'='+v)};
+const T=['text/html','text/xml'];
+for(const ty of T){const d=new DOMParser().parseFromString(ty=='text/html'?'<p>x':'<foo/>',ty);
+t('loc',()=>d.location);t('loc2',()=>'location' in d);t('own',()=>d.hasOwnProperty('location'));t('URL',()=>d.URL===document.URL);t('uri',()=>d.documentURI===document.URL);t('mode',()=>d.compatMode);t('cs',()=>d.characterSet+d.inputEncoding+d.charset);t('ct',()=>d.contentType);t('dv',()=>d.defaultView);t('cook',()=>JSON.stringify(d.cookie));t('ref',()=>JSON.stringify(d.referrer));t('dom',()=>JSON.stringify(d.domain));t('rs',()=>d.readyState);t('title',()=>JSON.stringify(d.title));t('set',()=>{d.domain='x'});t('cl',()=>Object.hasOwn(d.cloneNode(),'location'));t('lm',()=>typeof d.lastModified);t('cur',()=>d.currentScript);t('proto',()=>Object.getPrototypeOf(d)===(ty=='text/html'?HTMLDocument:XMLDocument).prototype);t('desc',()=>JSON.stringify(Object.getOwnPropertyDescriptor(d,'location')));}
+const c=document.implementation.createDocument(null,'a'); t('loc',()=>c.location); t('h',()=>document.implementation.createHTMLDocument('x').location);t('n',()=>new Document().location);
+const f=document.createElement('iframe');document.body.append(f);const w=f.contentWindow;
+t('p1',()=>w.DOMParser.prototype.parseFromString.call(new DOMParser,'<a/>','text/xml').URL===document.URL);
+t('p2',()=>DOMParser.prototype.parseFromString.call(new w.DOMParser,'<a/>','text/xml').URL);
+const r=document.createRange();r.selectNodeContents(document.documentElement);const fr=r.createContextualFragment('<body><p>x</p>');t('cf',()=>fr.firstChild.nodeName+fr.childNodes.length);
+out.forEach((line)=>print(line));
+</script>
