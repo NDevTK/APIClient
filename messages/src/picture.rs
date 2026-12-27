@@ -15,6 +15,27 @@ pub const TILE_BYTES: usize = (TILE * TILE * 4) as usize;
 pub const HOLDS: usize = 64;
 /// How many layers a frame has at most.
 pub const LAYERS: u32 = 32;
+/// How many boxes that scroll a frame has layers for at most. A placeholder, measured on no real site: what a page has beyond them is drawn
+/// with what is around it, so that a scroll of it takes longer and nothing of it is missing.
+pub const SCROLLERS: usize = 16;
+/// How much the window puts together for a picture at most, so many times the pixels that it shows of the page: the thread that does it has
+/// the close button too. Both sides count by `covers`: a renderer has fewer layers before a page would go beyond it, by which that page is
+/// slower and shows the same, and the zone leaves out what one that lies has above it. A placeholder as `SCROLLERS` is.
+pub const COVERED: u64 = 8;
+
+/// How many pixels a layer of so many tiles covers at most, wherever it is scrolled to: no more than the window has, nor than the box that
+/// scrolls it leaves of it.
+pub fn covers(tiles: usize, cut: Option<&Area>, window: [u32; 2]) -> u64 {
+    let product = |[a, b]: [u32; 2]| u64::from(a) * u64::from(b);
+    let left = cut.map(|of| {
+        product([
+            of.right.saturating_sub(of.left),
+            of.bottom.saturating_sub(of.top),
+        ])
+    });
+    let own = (tiles as u64).saturating_mul(product([TILE; 2]));
+    own.min(product(window)).min(left.unwrap_or(u64::MAX))
+}
 /// How much of a picture the window filters for a frame, in pixels that go through a step as `raster::filter::Made::cost` counts them: a head
 /// or a menu, and not a whole window. It is about 13 ms of the thread that has the toolbar and the close button too, so the zone counts for
 /// itself. What is beyond it the renderer draws into its own picture.
@@ -49,11 +70,58 @@ record! {
         pub holds: List<Area, HOLDS>,
         /// Red, green and blue, the last in the least byte.
         pub ground: u32,
-        /// The layers that stand still in the window as the page goes by, a bit for each, the least for the first.
-        pub stills: u32,
+        /// The boxes that have layers of their own, each behind the one that it is in.
+        pub scrollers: List<Scroller, SCROLLERS>,
+        /// From below. The window puts them together, each from its own tiles.
+        pub layers: List<Layer, { LAYERS as usize }>,
         pub tiles: List<Tile, TILES>,
         /// The layers that are no picture, but a filter of what is below them.
         pub backdrops: List<Backdrop, { LAYERS as usize }>,
+    }
+}
+
+choice! {
+    /// What moves a layer or a box that scrolls.
+    pub enum Ground {
+        /// It stands still as the page goes by.
+        Window = 0,
+        Page = 1,
+        /// By its place among the frame's.
+        Scroller { at: u32, } = 2,
+    }
+}
+
+record! {
+    pub struct Layer {
+        pub on: Ground,
+        /// How much of it is seen: what is below shows through it by the rest.
+        pub opacity: Number,
+    }
+}
+
+record! {
+    /// A box of the page in which some layers move as the person turns the wheel over it: the window moves them at once, and the page hears
+    /// of it. What of a layer is outside of `cut` is not seen.
+    pub struct Scroller {
+        /// The same in each frame.
+        pub number: u32,
+        pub on: Ground,
+        /// Where it shows what is in it, on its ground.
+        pub port: Area,
+        pub cut: Cut,
+        /// How large all of that is, and how far it is scrolled.
+        pub width: u32,
+        pub height: u32,
+        pub left: u32,
+        pub top: u32,
+    }
+}
+
+record! {
+    /// A part of a ground whose corners are round by these radii, clockwise from the upper left one.
+    pub struct Cut {
+        pub area: Area,
+        pub corners: [Number; 4],
     }
 }
 
@@ -121,8 +189,8 @@ impl<const N: usize> Field for [Number; N] {
 }
 
 record! {
-    /// It shows what of that layer begins so many tiles from the left and the upper edge of the page, or of the window where the layer stands
-    /// still.
+    /// It shows what of that layer begins so many tiles from the left and the upper edge of what moves it: the page, the window where it stands
+    /// still, or all that is in a box that scrolls.
     pub struct Tile {
         /// Its number in the shared memory. The renderer draws there again once a later frame without it was shown.
         pub place: u32,
@@ -138,6 +206,17 @@ record! {
         /// What the window shows, which is drawn first.
         pub seen: Area,
         /// That with what lies around it.
+        pub all: Area,
+        /// Of the last frame's boxes that scroll, those that are seen or near to it.
+        pub scrollers: List<Within, SCROLLERS>,
+    }
+}
+
+record! {
+    /// The same of all that is in a box that scrolls, by the number that a `Scroller` has.
+    pub struct Within {
+        pub scroller: u32,
+        pub seen: Area,
         pub all: Area,
     }
 }

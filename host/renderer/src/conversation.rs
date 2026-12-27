@@ -3,7 +3,7 @@
 use crate::requests::{Asked, Asking, is_first_of_worker};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
-use apiclient_messages::picture::{Frame, LAYERS, TILES, Tile, UNSHOWN};
+use apiclient_messages::picture::{Frame, Ground, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::{Finding, Long, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::{
@@ -548,8 +548,18 @@ impl Conversation {
         let [last, shown] = self.frames.entry(document).or_default();
         let is_next = last.checked_add(1) == Some(frame.number);
         let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
-        let is_there = |tile: &Tile| (tile.place as usize) < TILES && tile.layer < LAYERS;
-        if !is_next || !is_in_time || !frame.tiles.iter().all(is_there) {
+        let layers = frame.layers.len();
+        let is_there =
+            |tile: &Tile| (tile.place as usize) < TILES && (tile.layer as usize) < layers;
+        // Each is moved by one that is before it, so that no two move each other.
+        let stands = |on: &Ground, before: usize| match on {
+            Ground::Window | Ground::Page => true,
+            Ground::Scroller { at } => (*at as usize) < before,
+        };
+        let scrollers = frame.scrollers.iter().enumerate();
+        let is_moved = scrollers.into_iter().all(|(at, of)| stands(&of.on, at))
+            && (frame.layers.iter()).all(|of| stands(&of.on, frame.scrollers.len()));
+        if !is_next || !is_in_time || !is_moved || !frame.tiles.iter().all(is_there) {
             return Err(Broken::Frame(frame.number));
         }
         *last = frame.number;
@@ -602,7 +612,7 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::picture::{Area, Wanted};
+    use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
     use apiclient_messages::{
@@ -761,6 +771,10 @@ mod tests {
             row: 0,
             layer: 0,
         };
+        let layer = Layer {
+            on: Ground::Page,
+            opacity: Number(1.0),
+        };
         let frame = Frame {
             number,
             at: 0,
@@ -775,7 +789,8 @@ mod tests {
             ground: 0,
             thumb: 0,
             track: 0,
-            stills: 0,
+            scrollers: List::new(Vec::new()).expect("none"),
+            layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
         };
@@ -890,6 +905,7 @@ mod tests {
             wants: Wanted {
                 seen: all.clone(),
                 all,
+                scrollers: List::new(Vec::new()).expect("none"),
             },
         });
         assert_eq!(conversation.hear(&said(3)).1, Ok(()));

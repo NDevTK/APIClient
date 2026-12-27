@@ -266,7 +266,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
-| Frames | `Shown`: which frame the window shows, and which part of the page is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, how many turns of the wheel it has, and where another may be for something in the page; `Moves`: when something that the person sees is another by an animation alone |
+| Frames | `Shown`: which frame the window shows, and which part of the page and of each box that scrolls is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, its layers and the boxes in it that scroll, how many turns of the wheel it has, and where another may be for something else in the page; `Moves`: when something that the person sees is another by an animation alone |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
 | Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone; `Retire` | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
@@ -285,9 +285,14 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **The renderer rasters.** Threads, one less than there are processors and four at most, read a finished display list and draw it into
   tiles of shared memory: first the tiles that are seen, with a row of them above and below, and the others for a frame of their own if the
   page has no other picture by then. They begin before the process seals itself, and the solver's renderer has none. `Drawn` names the
-  tiles, by layers: what goes by as the page is scrolled and what stands still in the window, from below. With one for each scroll area come its
-  transform, clip and opacity. The host composes them, with
-  a filter of what is below a layer where the frame names one (filter-effects-2 §2.1) and within a limit that it counts itself, and nothing more, so no list crosses the edge, and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
+  tiles, by layers from below, each with what moves it: the page, the window, or a box of the page that scrolls, which has a place, a part of it
+  that is seen, with round corners, and an offset. A layer of its own has what is fixed, what is in such a box, and an element whose transform or
+  opacity is animated; what else is painted goes with what is below it, unless something between them may lie over it. The host moves a layer by
+  whole pixels, cuts it, lets it be seen by its opacity, and filters what is below it where the frame says so (filter-effects-2 §2.1), and
+  nothing more: what turns, is scaled or stands in 3D the renderer draws into its tiles. So no list crosses the edge, no renderer's matrix is
+  used in the zone, and pictures and glyphs stay where they are used. Both limits of what it does are counted by the host itself, by a function
+  that the renderer has too, which draws a page beyond them with fewer layers. A hostile renderer draws what it likes in its own area, as it
+  could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
   drawing uses too. Were a graphics processor to raster, this is decided again.
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
@@ -562,7 +567,6 @@ this list in the commit that brings it back.
 
 | What the person had | Its file there | Comes back with |
 |---|---|---|
-| Scrolling an area inside of a page ahead of the page's own frame | `scrolled.rs` | layers |
 | The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | a renderer for the zone's own documents |
 | Drags in a page, the text of an input method, and a page's own image as the pointer | `page_cursor.rs` | input and `Took` |
 | The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
@@ -648,7 +652,7 @@ inside the trusted zone.
   charged.
 
 **Residual: a process that composes.** Not covered: the window's own thread lays a page's layers on each other and filters what is below
-them, so it does what a page asks of it, within `TILES` and `FILTERED` (`messages/src/picture.rs`). The next diff builds: a sandboxed
+them, so it does what a page asks of it, within `TILES`, `COVERED` and `FILTERED` (`messages/src/picture.rs`). The next diff builds: a sandboxed
 process that has the tiles and the frames of the renderers and takes over from the host where each layer is as the person scrolls, the
 filters and the laying, and hands the window one finished picture, beside which the host draws its own controls. Absence shows as: a
 toolbar that answers late while a page has many layers, and a blurred backdrop over a whole window that the renderer draws anew as

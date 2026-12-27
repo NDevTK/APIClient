@@ -7,7 +7,9 @@
 //!   cargo test -p apiclient-renderer-process
 
 use apiclient_messages::fonts::{File, Font, Question};
-use apiclient_messages::picture::{Area as Part, Frame, MEMORY, TILE, TILES, Tile, Wanted};
+use apiclient_messages::picture::{
+    Area as Part, Frame, Ground, Layer, MEMORY, Number, TILE, TILES, Tile, Wanted,
+};
 use apiclient_messages::records::{
     self, Behind, Content, Finding, Held, Long, Record, Runs, Sighting, Step, Text, Words,
 };
@@ -942,6 +944,10 @@ fn stand_in(mode: &str) -> ! {
             layer: 0,
         };
         let document = Document(1);
+        let layer = Layer {
+            on: Ground::Page,
+            opacity: Number(1.0),
+        };
         let frame_of = Frame {
             number,
             at: 0,
@@ -956,7 +962,8 @@ fn stand_in(mode: &str) -> ! {
             ground: 0,
             thumb: 0,
             track: 0,
-            stills: 0,
+            scrollers: List::new(Vec::new()).expect("none"),
+            layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).expect("short"),
             backdrops: List::new(Vec::new()).expect("none"),
         };
@@ -1115,6 +1122,7 @@ fn a_page_is_drawn_where_it_is_wanted() {
         wants: Wanted {
             seen: part(top, bottom),
             all: part(top, bottom),
+            scrollers: List::new(Vec::new()).expect("none"),
         },
     };
     heard.commit(1, "http://a.test/", "", PAGE);
@@ -1139,6 +1147,7 @@ fn a_page_is_drawn_where_it_is_wanted() {
         wants: Wanted {
             seen: part(1024, 1280),
             all: part(0, 3200),
+            scrollers: List::new(Vec::new()).expect("none"),
         },
     });
     let places = [[10, 767], [10, 768], [10, 1535], [10, 1536], [10, 3100]];
@@ -1180,6 +1189,7 @@ fn what_stands_still_is_drawn_once() {
         wants: Wanted {
             seen: part(),
             all: part(),
+            scrollers: List::new(Vec::new()).expect("none"),
         },
     });
     let places = [[50, 50], [300, 50], [1050, 50], [1050, 600]];
