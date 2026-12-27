@@ -9,11 +9,10 @@ use crate::machine::{A, B, C, Machine, Next, OWN, Step};
 use crate::map::Map;
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row};
-use crate::property::{Got, Key, elements, names_of, shared, shared_end};
+use crate::property::{Got, Key, elements, names_of, reaches, shared, shared_end};
 use crate::spot::{self, Sort};
 use crate::store::{DICTIONARY, ENUMERABLE, Name, PLAIN};
-use crate::text;
-use crate::unknown::as_unknown;
+use crate::unknown::{as_unknown, known};
 use renderer_heap::{List, Mem, Ref, Value};
 
 /// Which keys are asked for.
@@ -53,11 +52,8 @@ fn computed(s: &mut Step<'_, '_>, r: Ref<Object>) -> u32 {
             indices(s.interpreter, s.mem, r)
         }
         Class::Text => {
-            let text = object.own_cell(0);
-            if text::has_parts(s.interpreter.store, s.mem, text) {
-                Assumed::Object.mark(s.mem, s.interpreter.path);
-            }
-            text::len(s.interpreter.store, s.mem, text)
+            let length = known(s.mem, object.own_cell(1)).and_then(Value::as_number);
+            length.expect("of an unknown text the units were asked for") as u32
         }
         Class::TypedArray => crate::builtins::typed_array::length(s.mem, r).unwrap_or(0) as u32,
         _ => 0,
@@ -107,6 +103,16 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             let keys: Vec<_> = keys.into_iter().map(Key::kept).collect();
             push(s, &keys);
             s.to(5)
+        }
+        // The units of an unknown text, of which the path is asked one by one whether it goes on.
+        1 if s.mem.get(r).is(Class::Text) && known(s.mem, s.mem.get(r).own_cell(1)).is_none() => {
+            if need!(s.ask_whether(reaches(s.mem.get(r).own_cell(1), at))) {
+                push(s, &[Key::Index(at).kept()]);
+                s.set(AT, Value::number(f64::from(at + 1)));
+                return Next::More;
+            }
+            s.set(AT, Value::int(0));
+            s.to(6)
         }
         // What the class computes.
         1 => {

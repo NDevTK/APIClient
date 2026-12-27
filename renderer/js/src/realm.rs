@@ -443,7 +443,7 @@ impl Interpreter<'_> {
                         new.raise(flag::INNER);
                     }
                 }
-                TEXT => new.set_own_cell(0, Value::name(Name::EMPTY.0)),
+                TEXT => new.fill(&[Value::name(Name::EMPTY.0), Value::int(0)]),
                 NUMBER => new.set_own_cell(0, Value::int(0)),
                 BOOLEAN => new.set_own_cell(0, Value::FALSE),
                 ARRAY => {

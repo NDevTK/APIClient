@@ -372,23 +372,16 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
                 let v = s.show(s.at(A));
                 return Next::Return(text::of_str(s.mem, &v));
             }
-            if called {
-                return s.text_of(A, 1);
-            }
-            s.convert(Unary::Text, A, 1)
+            s.text_of(A, 1)
         }
         1 if s.at(NEW_TARGET) == Value::UNDEFINED => Next::Return(s.at(A)),
         1 => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, OWN, 2),
         _ => {
             debug_assert!(s.at(CALLEE).as_object().is_some(), "a constructor runs");
             let above = s.class_above(OWN);
-            let own = [s.at(A)];
-            Next::Return(Value::object(s.interpreter.object_of(
-                s.mem,
-                Class::Text,
-                above,
-                &own,
-            )))
+            let text = need!(s.to_object(s.frame[A], "String"));
+            s.mem.edit(text).prototype = above;
+            Next::Return(Value::object(text))
         }
     }
 }
