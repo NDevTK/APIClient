@@ -201,7 +201,7 @@ pub const CONTEXT: &[Built] = &[
         if window::is_touched(call.interpreter, call.mem) {
             runs(call.interpreter, call.mem, call.this, promise);
         } else {
-            let waits = call.mem.get(of).waits.push(call.mem, promise);
+            let waits = std::mem::take(&mut call.mem.edit(of).waits).push(call.mem, promise);
             call.mem.edit(of).waits = waits;
         }
         Ok(promise)

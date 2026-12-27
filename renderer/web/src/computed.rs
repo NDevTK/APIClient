@@ -144,7 +144,7 @@ fn get(s: &mut Step<'_, '_>) -> Next {
 
 /// Whose style the object is, or none for that of a style attribute.
 pub fn subject(store: &Store, mem: &Mem, r: Ref<Object>) -> Option<Subject> {
-    let cells = mem.get(Row::at(platform::state(mem, r))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, r))).cells;
     let given = cells.get(mem, 2).filter(|given| *given != Value::HOLE)?;
     let element = cells.get(mem, 0).and_then(ObjectValue::as_object);
     Some(Subject {

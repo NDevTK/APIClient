@@ -722,7 +722,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 )
             }
             2 => {
-                let keys = s.mem.get(s.row(ITERATOR)).cells;
+                let keys = *s.mem.get(s.row(ITERATOR)).cells;
                 let Some(key) = keys.get(s.mem, s.number(AT) as u32) else {
                     return Next::Return(s.at(OUT));
                 };
@@ -756,7 +756,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 let (out, key, v) = (s.row(OUT), s.frame[NEXT], s.frame[NOW]);
                 // Residual: once a key was remade each looks at all before it. The diff that finds names by a map ends that; until
                 // then a record of thousands of texts, one with a lone surrogate, is converted in steps that grow.
-                let cells = s.mem.get(out).cells;
+                let cells = *s.mem.get(out).cells;
                 let store = s.interpreter.store;
                 let is_same = |i: &u32| {
                     let of = cells.get(s.mem, *i).expect("inside of the list");
@@ -851,7 +851,7 @@ pub fn arguments(s: &mut Step<'_, '_>) -> Next {
     const NOW: usize = OWN + 1;
     let callee = s.object(A);
     let number = web(s.interpreter.store).number_of(s.interpreter.store, s.mem, callee);
-    let given = s.mem.get(s.row(C)).cells;
+    let given = *s.mem.get(s.row(C)).cells;
     if s.stage() == 0 {
         let out = Row::value(Row::of(s.mem, List::default()));
         s.set(OUT, out);
@@ -873,7 +873,7 @@ pub fn arguments(s: &mut Step<'_, '_>) -> Next {
         return s.type_error(&why);
     };
     let Some((to, how)) = member::taken(takes, at, given.len()) else {
-        let all = s.mem.get(out).cells;
+        let all = *s.mem.get(out).cells;
         let all: Vec<Value> = (0..at).filter_map(|i| all.get(s.mem, i)).collect();
         let (this, new_target) = (s.at(B), s.at(D));
         return member::perform(s, number, callee, this, &all, new_target);

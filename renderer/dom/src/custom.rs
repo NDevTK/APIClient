@@ -298,7 +298,7 @@ impl Agent {
     }
 
     pub(crate) fn signal(mem: &mut Mem, r: Ref<Agent>, slot: Ref<Node>) {
-        let signals = mem.get(r).signals.push(mem, Value::object(slot));
+        let signals = std::mem::take(&mut mem.edit(r).signals).push(mem, Value::object(slot));
         mem.edit(r).signals = signals;
     }
 
@@ -360,7 +360,7 @@ impl Agent {
 
     /// "Pop the element queue from the reactions stack".
     pub fn pop(mem: &mut Mem, r: Ref<Agent>, from: u32) -> List<Value> {
-        let all = mem.get(r).queues;
+        let all = *mem.get(r).queues;
         debug_assert!(
             mem.get(r).depth > 0 && from <= all.len(),
             "a queue of the stack begins at {from} of {}",
@@ -368,7 +368,7 @@ impl Agent {
         );
         let own = (from..all.len()).filter_map(|i| all.get(mem, i));
         let own: Vec<Value> = own.collect();
-        let left = all.cut(mem, from);
+        let left = std::mem::take(&mut mem.edit(r).queues).cut(mem, from);
         let of = mem.edit(r);
         of.depth -= 1;
         of.queues = left;
@@ -404,11 +404,11 @@ impl Agent {
     fn enqueue(mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>) {
         let of = Value::object(element);
         if mem.get(r).depth == 0 {
-            let backup = mem.get(r).backup.push(mem, of);
+            let backup = std::mem::take(&mut mem.edit(r).backup).push(mem, of);
             mem.edit(r).backup = backup;
             Agent::queue(mem, r);
         } else {
-            let queues = mem.get(r).queues.push(mem, of);
+            let queues = std::mem::take(&mut mem.edit(r).queues).push(mem, of);
             mem.edit(r).queues = queues;
         }
     }
@@ -419,7 +419,7 @@ impl Agent {
         let cells = [root, Value::int(walk as i32), with[0], with[1], root];
         let cells = List::default().extend(mem, cells);
         let row = Row::value(Row::of(mem, cells));
-        let walks = mem.get(r).walks.push(mem, row);
+        let walks = std::mem::take(&mut mem.edit(r).walks).push(mem, row);
         mem.edit(r).walks = walks;
         if mem.get(r).depth == 0 {
             Agent::queue(mem, r);
@@ -429,12 +429,12 @@ impl Agent {
     /// A piece of the walks that are to be done, over so many nodes. Whether all are.
     pub fn go_on(store: &Store, mem: &mut Mem, r: Ref<Agent>, nodes: usize) -> bool {
         const AT: u32 = 4;
-        let (walks, mut place) = (mem.get(r).walks, mem.get(r).walked);
+        let (walks, mut place) = (*mem.get(r).walks, mem.get(r).walked);
         let Some(mut now) = walks.get(mem, place) else {
             return true;
         };
         for _ in 0..nodes {
-            let cells = mem.get(Row::at(now)).cells;
+            let cells = *mem.get(Row::at(now)).cells;
             let [root, walk, one, two, at] =
                 [0, 1, 2, 3, AT].map(|i| cells.get(mem, i).expect("five values"));
             let (root, at) = (node::of_value(root), node::of_value(at));
@@ -539,7 +539,7 @@ pub fn calls(mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>, which: usize, giv
 }
 
 fn push(mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>, reaction: Value) {
-    let reactions = node::custom(mem, element).map_or(List::default(), |of| of.reactions);
+    let reactions = std::mem::take(&mut node::custom_mut(mem, element).reactions);
     let reactions = reactions.push(mem, reaction);
     node::custom_mut(mem, element).reactions = reactions;
     Agent::enqueue(mem, r, element);
@@ -548,7 +548,7 @@ fn push(mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>, reaction: Value) {
 /// The first reaction of an element's queue, which it leaves.
 pub fn take_reaction(mem: &mut Mem, element: Ref<Node>) -> Option<Reaction> {
     let of = node::custom(mem, element)?;
-    let (reactions, done) = (of.reactions, of.done);
+    let (reactions, done) = (*of.reactions, of.done);
     let next = reactions.get(mem, done)?;
     reactions.set(mem, done, Value::HOLE);
     let is_last = done + 1 == reactions.len();

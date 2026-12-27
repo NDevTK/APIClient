@@ -246,7 +246,7 @@ pub fn moves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 /// Has the next frame fire `close` at a dialog.
 pub fn closes(interpreter: &Interpreter<'_>, mem: &mut Mem, dialog: Ref<Node>) {
     let r = of(interpreter, mem);
-    let all = mem.get(r).closes.push(mem, Value::object(dialog));
+    let all = std::mem::take(&mut mem.edit(r).closes).push(mem, Value::object(dialog));
     mem.edit(r).closes = all;
     ask(interpreter, mem);
 }
@@ -254,7 +254,7 @@ pub fn closes(interpreter: &Interpreter<'_>, mem: &mut Mem, dialog: Ref<Node>) {
 /// The request is sent once its element is near what the window shows: HTML §2.5.7 "start intersection-observing a lazy loading element".
 pub fn waits_near(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let all = of(interpreter, mem);
-    let lazy = mem.get(all).lazy.push(mem, request::value(r));
+    let lazy = std::mem::take(&mut mem.edit(all).lazy).push(mem, request::value(r));
     mem.edit(all).lazy = lazy;
     ask(interpreter, mem);
 }
@@ -271,7 +271,7 @@ pub fn scrolled(
     let new = List::default().extend(mem, [Value::object(target), left, top, promise]);
     let new = Row::value(Row::of(mem, new));
     let r = of(interpreter, mem);
-    let scrolls = mem.get(r).scrolls.push(mem, new);
+    let scrolls = std::mem::take(&mut mem.edit(r).scrolls).push(mem, new);
     mem.edit(r).scrolls = scrolls;
     ask(interpreter, mem);
 }
@@ -313,7 +313,7 @@ pub fn scroll_result(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value 
 }
 
 fn cell(mem: &Mem, row: Value, i: u32) -> Value {
-    let cells = mem.get(Row::at(row)).cells;
+    let cells = *mem.get(Row::at(row)).cells;
     cells.get(mem, i).expect("a scroll has each of its parts")
 }
 
@@ -412,7 +412,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             s.to(CLOSES)
         }
         CLOSES => {
-            let closes = s.mem.get(all).closes;
+            let closes = *s.mem.get(all).closes;
             let Some(first) = closes.get(s.mem, 0) else {
                 return s.to(BEGINS);
             };
@@ -495,7 +495,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
         }
         MOVED => {
             let done = s.number(DONE) as u32;
-            let events = s.mem.get(s.row(TOLD)).cells;
+            let events = *s.mem.get(s.row(TOLD)).cells;
             let Some(event) = events.get(s.mem, done) else {
                 s.set_number(DONE, 0.0);
                 return s.to(CALLS);

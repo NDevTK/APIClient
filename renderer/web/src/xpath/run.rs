@@ -16,7 +16,7 @@ use renderer_content::code::Compare;
 use renderer_dom::name::Space;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, Kind, QName, Tree, attributes};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::operate::Fault;
@@ -114,8 +114,12 @@ fn row(mem: &mut Mem, cells: List) -> Value {
     Row::value(Row::of(mem, cells))
 }
 
-fn cells(mem: &Mem, v: Value) -> List {
-    mem.get(Row::at(v)).cells
+fn taken(mem: &mut Mem, v: Value) -> List {
+    std::mem::take(&mut mem.edit(Row::at(v)).cells)
+}
+
+fn cells(mem: &Mem, v: Value) -> Cells {
+    *mem.get(Row::at(v)).cells
 }
 
 fn is_set(v: Value) -> bool {
@@ -359,11 +363,10 @@ impl<'a> Run<'a> {
 
     /// Goes on where `keep` left it.
     pub fn goes_on(&mut self, kept: [Value; CELLS]) {
-        let mem = &*self.mem;
+        let mem = &mut *self.mem;
         let [place, stack, loops, making] = kept;
         self.place = place.as_int().expect("a number") as u32;
         self.stack = cells(mem, stack).iter(mem).collect();
-        let list = |v: Value| cells(mem, v);
         let number = |v: Value| v.as_int().expect("a number") as u32;
         let loops: Vec<Value> = cells(mem, loops).iter(mem).collect();
         let loops = loops.as_chunks::<LOOP>().0.iter().map(|of| Loop {
@@ -372,12 +375,12 @@ impl<'a> Run<'a> {
             from: of[2],
             at: number(of[3]),
             step: of[4],
-            listed: list(of[5]),
+            listed: taken(mem, of[5]),
             part: number(of[6]),
             place: number(of[7]),
             runs: of[8] == Value::TRUE,
-            kept: list(of[9]),
-            out: list(of[10]),
+            kept: taken(mem, of[9]),
+            out: taken(mem, of[10]),
             seen: of[11],
         });
         self.loops = loops.collect();
@@ -401,7 +404,7 @@ impl<'a> Run<'a> {
         let number = |v: u32| Value::int(v as i32);
         let stack = List::default().extend(mem, self.stack.iter().copied());
         let mut all = Vec::new();
-        for of in &self.loops {
+        for of in std::mem::take(&mut self.loops) {
             let [listed, kept, out] = [of.listed, of.kept, of.out].map(|list| row(mem, list));
             all.extend([
                 number(u32::from(of.walk)),
@@ -519,7 +522,7 @@ impl<'a> Run<'a> {
             Some(_) => {
                 let before = match entry.beside {
                     Value::HOLE => List::default(),
-                    all => cells(mem, all),
+                    all => taken(mem, all),
                 };
                 let all = before.push(mem, v);
                 let all = row(mem, all);
@@ -568,7 +571,7 @@ impl<'a> Run<'a> {
             });
             met.extend(own);
         }
-        let list = cells(mem, making.text).extend(mem, met);
+        let list = taken(mem, making.text).extend(mem, met);
         making.text = row(mem, list);
         making.at += 1;
         Map::set(mem, map, position, Value::UNDEFINED, Value::HOLE);
@@ -605,7 +608,7 @@ impl<'a> Run<'a> {
             },
         };
         if let Some(text) = done {
-            let list = cells(mem, making.out).push(mem, text);
+            let list = taken(mem, making.out).push(mem, text);
             making.out = row(mem, list);
             making.at += 1;
             (making.node, making.text) = (Value::HOLE, Value::name(Name::EMPTY.0));
@@ -716,7 +719,7 @@ impl<'a> Run<'a> {
                 of.out.set(mem, 0, Value::boolean(is_sorted));
                 let set = match of.out.len() {
                     2 => of.out.get(mem, 1).expect("it has two"),
-                    _ => row(mem, of.out),
+                    _ => row(mem, std::mem::take(&mut of.out)),
                 };
                 self.place = of.behind;
                 self.stack.push(set);
@@ -763,7 +766,7 @@ impl<'a> Run<'a> {
                     *left -= 1;
                 },
             }
-            of.listed = of.listed.extend(mem, met);
+            of.listed = std::mem::take(&mut of.listed).extend(mem, met);
             if !is_done {
                 return;
             }
@@ -783,7 +786,7 @@ impl<'a> Run<'a> {
                 }
                 Map::add(store, mem, seen, v, Value::TRUE, Value::HOLE);
             }
-            of.out = of.out.push(mem, v);
+            of.out = std::mem::take(&mut of.out).push(mem, v);
         }
         (of.part, of.at) = (0, of.at + 1);
     }
@@ -859,7 +862,7 @@ impl<'a> Run<'a> {
                 let node = self.now().0;
                 let of = self.loops.last_mut().expect("a predicate is a walk's");
                 if keeps {
-                    of.kept = of.kept.push(self.mem, node);
+                    of.kept = std::mem::take(&mut of.kept).push(self.mem, node);
                 }
                 of.place += 1;
                 of.runs = false;

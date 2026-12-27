@@ -7,7 +7,7 @@ use crate::member::{Built, attribute, does, steps};
 use crate::platform;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Tree, iterators};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::convert::Unary;
@@ -24,8 +24,8 @@ const IS_ACTIVE: u32 = 3;
 const AT: u32 = iterators::REFERENCE;
 const IS_BEFORE: u32 = iterators::IS_BEFORE;
 
-fn cells(mem: &Mem, r: Ref<Object>) -> List<Value> {
-    mem.get(Row::at(platform::state(mem, r))).cells
+fn cells(mem: &Mem, r: Ref<Object>) -> Cells<Value> {
+    *mem.get(Row::at(platform::state(mem, r))).cells
 }
 
 fn cell(mem: &Mem, r: Ref<Object>, i: u32) -> Value {

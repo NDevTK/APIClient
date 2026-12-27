@@ -300,7 +300,7 @@ impl Reader<'_> {
     fn declare(&mut self, value: Value) {
         let name = std::mem::take(&mut self.target);
         let name = self.intern(&name);
-        self.entities = self.entities.extend(self.mem, [name, value]);
+        self.entities = std::mem::take(&mut self.entities).extend(self.mem, [name, value]);
     }
 
     /// XML §3.3 Attribute-List Declarations, of which the defaults count alone.
@@ -398,12 +398,13 @@ impl Reader<'_> {
     fn default(&mut self, value: Value) {
         let name = std::mem::take(&mut self.attribute);
         let row = [&self.target, &name.prefix, &name.local].map(|of| self.intern(of));
-        let all = self.defaults;
+        let all = *self.defaults;
         self.walked += u64::from(all.len() / PER_DEFAULT);
         let mut each = (0..all.len()).step_by(PER_DEFAULT as usize);
         if !each.any(|at| (0..3).all(|i| all.get(self.mem, at + i) == Some(row[i as usize]))) {
             let [element, prefix, local] = row;
-            self.defaults = all.extend(self.mem, [element, prefix, local, value]);
+            self.defaults = std::mem::take(&mut self.defaults)
+                .extend(self.mem, [element, prefix, local, value]);
         }
     }
 }

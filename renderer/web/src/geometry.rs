@@ -4,7 +4,7 @@ use crate::boxes::Rect;
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, to_json};
 use crate::platform;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -35,15 +35,15 @@ pub fn list(interpreter: &mut Interpreter<'_>, mem: &mut Mem, all: &[Rect]) -> V
 
 /// What a dictionary DOMRectInit says, whose members lie in the order of their names.
 pub fn of_init(call: &Call<'_, '_>, init: Value) -> Rect {
-    let fields = call.mem.get(Row::at(init)).cells;
+    let fields = *call.mem.get(Row::at(init)).cells;
     [2, 3, 1, 0].map(|i| {
         let side = fields.get(call.mem, i).and_then(Value::as_number);
         side.expect("each has a default")
     })
 }
 
-fn cells(mem: &Mem, r: Ref<Object>) -> List {
-    mem.get(Row::at(platform::state(mem, r))).cells
+fn cells(mem: &Mem, r: Ref<Object>) -> Cells {
+    *mem.get(Row::at(platform::state(mem, r))).cells
 }
 
 fn sides(call: &Call<'_, '_>) -> Rect {

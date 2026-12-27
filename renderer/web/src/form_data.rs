@@ -31,7 +31,7 @@ fn entries(mem: &Mem, r: Ref<Object>) -> Ref<Row> {
 
 /// The pairs of the list from its place `i` on.
 pub fn pair_at(mem: &Mem, r: Ref<Object>, i: u32) -> Option<[Value; 2]> {
-    let cells = mem.get(entries(mem, r)).cells;
+    let cells = *mem.get(entries(mem, r)).cells;
     Some([cells.get(mem, 2 * i)?, cells.get(mem, 2 * i + 1)?])
 }
 

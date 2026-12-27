@@ -126,7 +126,7 @@ pub fn make(
 
 /// The samples of each channel as its array holds them, and none of one whose bytes were transferred away.
 pub fn samples(mem: &Mem, r: Ref<Object>) -> Vec<Vec<[u8; 4]>> {
-    let channels = mem.get(of::<Sound>(mem, r)).channels;
+    let channels = *mem.get(of::<Sound>(mem, r)).channels;
     channels.iter(mem).map(|v| floats(mem, v)).collect()
 }
 

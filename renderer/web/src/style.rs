@@ -226,7 +226,7 @@ impl Owner {
 }
 
 fn owner(store: &Store, mem: &Mem, r: Ref<Object>) -> Owner {
-    let state = mem.get(Row::at(platform::state(mem, r))).cells;
+    let state = *mem.get(Row::at(platform::state(mem, r))).cells;
     let owner = state.get(mem, 0).and_then(|v| v.as_object());
     let owner = owner.expect("a style is an element's or a rule's");
     match platform::implements(store, mem, owner, Home::CSSRule) {
@@ -252,7 +252,7 @@ const EXACT: u32 = 4;
 /// The declarations that a script gave an element with all their digits, where they are still those of its attribute.
 pub fn exactly(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<Text> {
     let style = animation::kept(store, mem, element, "style")?.as_object()?;
-    let cells = mem.get(Row::at(platform::state(mem, style))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, style))).cells;
     let written = cells.get(mem, WRITTEN)?;
     let is_now = attributes::get(mem, element, name(store)) == Some(written);
     is_now.then(|| text::whole(store, mem, cells.get(mem, EXACT).expect("beside it")))
@@ -329,8 +329,7 @@ fn write(
     let store = interpreter.store;
     let text = text::of_units(mem, &block.css_text(store));
     let state = Row::at(platform::state(mem, r));
-    let cells = mem.get(state).cells;
-    let mut cells = cells.cut(mem, WRITTEN - 1);
+    let mut cells = std::mem::take(&mut mem.edit(state).cells).cut(mem, WRITTEN - 1);
     if block.says_more(store) {
         let exact = text::of_units(mem, &block.exact_text(store));
         cells = cells.extend(mem, [Value::HOLE, text, exact]);
@@ -482,7 +481,7 @@ pub fn names_of_realm(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value
 }
 
 pub fn names(mem: &Mem, r: Ref<Object>) -> Names {
-    let state = mem.get(Row::at(platform::state(mem, r))).cells;
+    let state = *mem.get(Row::at(platform::state(mem, r))).cells;
     let names = state.get(mem, 1).expect("a style has its names");
     let names = names.as_handle::<{ renderer_js::object::tag::STATE }, _>();
     Names::Of(names.expect("a map of them"))

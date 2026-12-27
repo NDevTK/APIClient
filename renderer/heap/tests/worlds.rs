@@ -96,7 +96,7 @@ fn begin(world: &mut World) -> Model {
 fn read(world: &World, v: Value) -> Plain {
     if let Some(r) = node(v) {
         let n = world.mem.get(r);
-        let list = n.list;
+        let list = *n.list;
         return Plain {
             count: n.count,
             cells: vec![n.left, n.right],
@@ -266,7 +266,7 @@ fn step(world: &mut World, model: &mut Model, random: &mut Random) {
                     i if i < named.len() => named[i],
                     _ => Value::int(random.next() as i32),
                 };
-                let list = mem.get(r).list;
+                let list = std::mem::take(&mut mem.edit(r).list);
                 let len = plain.list.len();
                 // So many that the run lets go of a block at some, and of none at others.
                 let some = |random: &mut Random| match random.below(4) {
@@ -544,7 +544,7 @@ fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
     let mut other: Option<(Root, Vec<T>)> = None;
     for turn in 0..sized(4000, 80) {
         let mem = &mut world.mem;
-        let mut list = *T::field(mem.edit(owner));
+        let mut list = std::mem::take(T::field(mem.edit(owner)));
         match random.below(41) {
             0..=24 => {
                 let item = T::of(random.next());
@@ -561,7 +561,6 @@ fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
                 list = list.cut(mem, len as u32);
                 plain.truncate(len);
             }
-            35 => world.collect_all(),
             40 => {
                 list = shift(mem, list, &mut random, &mut plain);
             }
@@ -572,15 +571,20 @@ fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
                 list = list.extend(mem, more.iter().copied());
                 plain.extend(more);
             }
-            37 => other = Some((world.fork(), plain.clone())),
-            _ => {
-                if let Some((root, theirs)) = other.take() {
-                    other = Some((world.switch(root), std::mem::replace(&mut plain, theirs)));
-                    continue;
-                }
-            }
+            _ => {}
         }
         *T::field(world.mem.edit(owner)) = list;
+        match random.below(40) {
+            0 => world.collect_all(),
+            1 => other = Some((world.fork(), plain.clone())),
+            2..=4 => {
+                if let Some((root, theirs)) = other.take() {
+                    other = Some((world.switch(root), std::mem::replace(&mut plain, theirs)));
+                }
+            }
+            _ => {}
+        }
+        let list = **T::field(world.mem.edit(owner));
         if turn % sized(50, 20) == 0 {
             assert_eq!(list.len() as usize, plain.len());
             assert_eq!(list.get(&world.mem, list.len()), None);
@@ -673,7 +677,7 @@ fn a_queue_keeps_the_room_that_it_needs() {
     let length = sized(100, 40);
     for i in 0..sized(200_000, 180) as i32 {
         let mem = &mut world.mem;
-        let mut list = mem.get(owner).values;
+        let mut list = std::mem::take(&mut mem.edit(owner).values);
         let (r, _) = mem.make::<Lists>(0);
         mem.edit(r).words = List::default().push(mem, i as u32);
         list = list.push(mem, Value::handle::<LISTS, _>(r));
@@ -902,6 +906,7 @@ fn bytes_are_the_same_whoever_goes_over_them() {
     let list = List::<u64>::with_room(&mut world.mem, words).lengthened(words);
     let (row, new) = world.mem.make::<Lists>(0);
     new.longs = list;
+    let list = *new.longs;
     world.set_anchor(row);
     let mut bytes = vec![0_u8; words as usize * 8];
     let mut kept: Vec<(Root, Vec<u8>)> = Vec::new();

@@ -5,7 +5,7 @@ use crate::interpret::Interpreter;
 use crate::object::{Class, ObjectValue};
 use crate::realm::Intrinsic;
 use crate::store::{Name, Store};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_wasm::{Catch, Caught, Function, Signature, Type};
 
 record! {
@@ -124,7 +124,7 @@ impl Interpreter<'_> {
 pub fn catch<'c>(
     mem: &Mem,
     (code, by): (&'c Function, u32),
-    tags: List<Value>,
+    tags: Cells<Value>,
     exception: Ref<Exception>,
 ) -> (Option<&'c Catch>, u32) {
     let tag = mem.get(exception).tag;

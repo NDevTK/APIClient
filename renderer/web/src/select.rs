@@ -449,7 +449,7 @@ fn query(s: &mut Step<'_, '_>, all: bool) -> Next {
     if !all && (done || !found.is_empty()) {
         return Next::Return(found.first().copied().unwrap_or(Value::NULL));
     }
-    let list = s.mem.get(s.row(OWN + 1)).cells.extend(s.mem, found);
+    let list = std::mem::take(&mut s.mem.edit(s.row(OWN + 1)).cells).extend(s.mem, found);
     if done {
         return Next::Return(collection::of_nodes(s.interpreter, s.mem, this, list));
     }

@@ -886,7 +886,7 @@ fn kept(store: &Store, mem: &Mem, key: Name, r: Ref<Node>) -> Point {
     let Some(kept) = property::kept(store, mem, r, key) else {
         return Point::default();
     };
-    let cells = mem.get(Row::at(kept)).cells;
+    let cells = *mem.get(Row::at(kept)).cells;
     [0, 1].map(|axis| {
         let side = cells.get(mem, axis).and_then(Value::as_number);
         LayoutUnit::of(side.expect("a number") as f32)
@@ -982,7 +982,7 @@ pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: 
     frames.scrolled = frames.scrolled.wrapping_add(1);
     let key = thread(interpreter).scrolled;
     if let Some(kept) = property::kept(interpreter.store, mem, r, key) {
-        let cells = mem.get(Row::at(kept)).cells;
+        let cells = *mem.get(Row::at(kept)).cells;
         for (axis, side) in to.into_iter().enumerate() {
             cells.set(mem, axis as u32, side);
         }

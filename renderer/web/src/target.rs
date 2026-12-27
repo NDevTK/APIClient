@@ -21,7 +21,7 @@ use crate::worker;
 use renderer_dom::node::{self, Node};
 use renderer_dom::shadow;
 use renderer_dom::{Kind, Tree};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, promise};
 use renderer_js::convert::Unary;
@@ -235,7 +235,7 @@ fn at(v: Value) -> Ref<Listener> {
 }
 
 pub fn all(mem: &Mem, list: Ref<Listeners>) -> impl Iterator<Item = Ref<Listener>> + '_ {
-    let all = mem.get(list).all;
+    let all = *mem.get(list).all;
     (0..all.len()).filter_map(move |i| all.get(mem, i).map(at))
 }
 
@@ -294,8 +294,8 @@ pub fn add(
 ) -> Ref<Listener> {
     let (r, new) = mem.make::<Listener>(0);
     (new.flags, new.kind, new.callback) = (flags, Value::name(kind.0), callback);
-    let all = mem.get(list).all;
-    let all = all.push(mem, Value::handle::<{ tag::STATE }, _>(r));
+    let all =
+        std::mem::take(&mut mem.edit(list).all).push(mem, Value::handle::<{ tag::STATE }, _>(r));
     mem.edit(list).all = all;
     r
 }
@@ -482,7 +482,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
         }
         WALK => {
             let mut at = s.object(AT);
-            let mut path = s.mem.get(event).path;
+            let mut path = std::mem::take(&mut s.mem.edit(event).path);
             for _ in 0..PIECE {
                 let next = parent(s.interpreter, s.mem, event, at).some();
                 let related = event::related(s.mem, object).map(|(_, _, related)| related);
@@ -496,8 +496,8 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                     });
                 let next = next.filter(|next| !is_root || related != Some(*next));
                 let Some(next) = next else {
+                    let clears = clears(s.mem, *path);
                     s.mem.edit(event).path = path;
-                    let clears = clears(s.mem, path);
                     s.set(CLEARS, Value::boolean(clears));
                     if let Some(active) = s.at(ACTIVE).as_object() {
                         let found = activation::before(s.interpreter, s.mem, active);
@@ -535,7 +535,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
         }
         // "Invoke" with the items whose turn it is, until one has listeners.
         ITEMS => {
-            let path = s.mem.get(event).path;
+            let path = *s.mem.get(event).path;
             let count = path.len() / ITEM;
             let mut turn = s.number(TURN) as u32;
             for _ in 0..PIECE {
@@ -583,7 +583,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                 if related != Value::HOLE
                     && let Some((row, place, _)) = event::related(s.mem, object)
                 {
-                    let cells = s.mem.get(row).cells;
+                    let cells = *s.mem.get(row).cells;
                     cells.set(s.mem, place, related);
                 }
                 let of = s.mem.edit(event);
@@ -614,7 +614,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
         }
         // "Inner invoke", up to the next listener that hears the event.
         CALLBACKS => {
-            let listeners = s.mem.get(s.row(LISTENERS)).cells;
+            let listeners = *s.mem.get(s.row(LISTENERS)).cells;
             let turn = s.number(TURN) as u32;
             let is_down = turn <= s.mem.get(event).path.len() / ITEM;
             let kind = s.mem.get(event).kind;
@@ -646,7 +646,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             Next::More
         }
         COMPILED => {
-            let listeners = s.mem.get(s.row(LISTENERS)).cells;
+            let listeners = *s.mem.get(s.row(LISTENERS)).cells;
             let last = listeners.get(s.mem, s.number(NEXT) as u32 - 1);
             let r = at(last.expect("the listener whose turn it is"));
             if s.mem.get(r).callback.as_object().is_none() {
@@ -668,7 +668,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                     RESTED
                 });
             }
-            let listeners = s.mem.get(s.row(LISTENERS)).cells;
+            let listeners = *s.mem.get(s.row(LISTENERS)).cells;
             let last = listeners.get(s.mem, s.number(NEXT) as u32 - 1);
             let this = s
                 .mem
@@ -678,7 +678,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
         }
         RETURNED => {
             s.catch_no_more();
-            let listeners = s.mem.get(s.row(LISTENERS)).cells;
+            let listeners = *s.mem.get(s.row(LISTENERS)).cells;
             let last = listeners.get(s.mem, s.number(NEXT) as u32 - 1);
             let r = at(last.expect("the listener whose turn it is"));
             if s.mem.get(r).flags & flag::HANDLER != 0 {
@@ -777,7 +777,7 @@ fn bits_of(mem: &Mem, r: Ref<Object>, is_shown: bool) -> Value {
 }
 
 /// "clearTargets": the last target that is seen, or the related one beside it, lies in a shadow tree.
-fn clears(mem: &Mem, path: List<Value>) -> bool {
+fn clears(mem: &Mem, path: Cells<Value>) -> bool {
     let get = |i| path.get(mem, i).expect("an item of the path");
     let mut at = path.len() - ITEM;
     while get(at + 1) == Value::NULL {
@@ -791,7 +791,7 @@ fn clears(mem: &Mem, path: List<Value>) -> bool {
 fn finish(mem: &mut Mem, object: Ref<Object>, clears: bool) {
     let event = event::of(mem, object);
     if clears && let Some((row, place, _)) = event::related(mem, object) {
-        let cells = mem.get(row).cells;
+        let cells = *mem.get(row).cells;
         cells.set(mem, place, Value::NULL);
     }
     let of = mem.edit(event);
@@ -918,7 +918,7 @@ pub fn reported(s: &mut Step<'_, '_>) -> Next {
 
 /// The ErrorEvent with the members that the `Row` in `A` has.
 pub fn error_event(s: &mut Step<'_, '_>) -> Value {
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let part = |i| cells.get(s.mem, i).expect("each member");
     let given = [
         ("message", part(0)),
@@ -983,7 +983,7 @@ pub fn rejections(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const AT: usize = OWN + 1;
     const TOLD: i32 = 1;
-    let (list, is_late) = (s.mem.get(s.row(A)).cells, s.at(B) == Value::TRUE);
+    let (list, is_late) = (*s.mem.get(s.row(A)).cells, s.at(B) == Value::TRUE);
     let at = s.at(AT).as_int().unwrap_or(0) as u32;
     let Some(promise) = list.get(s.mem, at) else {
         return Next::Return(Value::UNDEFINED);

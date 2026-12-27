@@ -9,7 +9,7 @@ use crate::property::{Key, Place};
 use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId, WRITABLE};
 use crate::wasm::Tag;
 use renderer_content::store::{Symbol, SymbolSort};
-use renderer_heap::{Frame, List, Mem, Ref, Stack, Value, record};
+use renderer_heap::{Cells, Frame, List, Mem, Ref, Stack, Value, record};
 
 record! {
     pub struct Realm = 4 {
@@ -342,7 +342,7 @@ impl Interpreter<'_> {
                 continue;
             };
             mem.edit(realm).global = global;
-            let list = mem.get(realm).intrinsics;
+            let list = *mem.get(realm).intrinsics;
             list.set(mem, Intrinsic::Global as u32, Value::object(global));
             let own = self.own(mem, global, Key::Name(self.store.name("globalThis")));
             if let Some(own) = own.filter(|own| own.value == Value::object(before)) {
@@ -504,8 +504,9 @@ impl Interpreter<'_> {
             }
             list.set(mem, this.into(), Value::object(r));
         }
+        let all = *list;
         let made = |mem: &Mem, of: Home| {
-            let v = list.get(mem, of.into()).and_then(ObjectValue::as_object);
+            let v = all.get(mem, of.into()).and_then(ObjectValue::as_object);
             v.expect("made just now")
         };
         let object_prototype = made(mem, Intrinsic::ObjectPrototype as Home);
@@ -531,18 +532,18 @@ impl Interpreter<'_> {
             if native.kinds & kind == 0 {
                 continue;
             }
-            self.install(mem, list, number as u32, native);
+            self.install(mem, all, number as u32, native);
         }
         for i in 0..INTRINSICS.len() as u32 {
-            if list.get(mem, i).is_none_or(|v| v == Value::HOLE) {
+            if all.get(mem, i).is_none_or(|v| v == Value::HOLE) {
                 let absent = self.loose(mem, "absent", Value::int(i as i32));
-                list.set(mem, i, absent);
+                all.set(mem, i, absent);
             }
         }
         for constant in &tables.constants {
             let (home, name, constant, attributes) = *constant;
             // Of a constructor that a realm of this kind has not.
-            if list.get(mem, home.into()).is_none_or(|v| v == Value::HOLE) {
+            if all.get(mem, home.into()).is_none_or(|v| v == Value::HOLE) {
                 continue;
             }
             let value = match constant {
@@ -581,7 +582,7 @@ impl Interpreter<'_> {
         realm
     }
 
-    fn install(&mut self, mem: &mut Mem, list: List, number: u32, native: &Native) {
+    fn install(&mut self, mem: &mut Mem, list: Cells, number: u32, native: &Native) {
         let home = list
             .get(mem, native.home.into())
             .and_then(ObjectValue::as_object);
@@ -685,7 +686,7 @@ mod tests {
         interpreter.path(&mut world.mem);
         let absent = Value::int(crate::builtins::Tables::new().number_of("absent") as i32);
         let mem = &world.mem;
-        let list = mem.get(interpreter.realm).intrinsics;
+        let list = &mem.get(interpreter.realm).intrinsics;
         let is_absent = |i: &u32| {
             let r = list.get(mem, *i).and_then(ObjectValue::as_object);
             let r = r.expect("every intrinsic is an object");

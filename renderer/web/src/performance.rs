@@ -74,7 +74,7 @@ const DURATION: usize = 3;
 const DETAIL: usize = 4;
 
 fn entry(mem: &Mem, r: Ref<Object>) -> [Value; 5] {
-    let cells = mem.get(Row::at(platform::state(mem, r))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, r))).cells;
     std::array::from_fn(|i| cells.get(mem, i as u32).expect("each part of an entry"))
 }
 
@@ -111,7 +111,7 @@ fn buffer(mem: &mut Mem, performance: Ref<Object>) -> Ref<Row> {
 
 fn all(mem: &mut Mem, performance: Ref<Object>) -> Vec<Value> {
     let buffer = buffer(mem, performance);
-    let cells = mem.get(buffer).cells;
+    let cells = *mem.get(buffer).cells;
     (0..cells.len()).filter_map(|i| cells.get(mem, i)).collect()
 }
 

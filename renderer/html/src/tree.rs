@@ -11,7 +11,7 @@ use renderer_dom::{
     Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, focus, node,
     observe, shadow,
 };
-use renderer_heap::{List, Ref, Value};
+use renderer_heap::{Cells, Ref, Value};
 use renderer_js::object::ObjectValue;
 use renderer_js::text::{self, PIECE};
 
@@ -446,7 +446,7 @@ impl Step<'_> {
     }
 
     pub fn push(&mut self, node: Ref<Node>, name: QName) {
-        self.open = self.open.push(self.mem, node::value(node));
+        self.open = std::mem::take(&mut self.open).push(self.mem, node::value(node));
         (self.current, self.current_name) = (node, name);
         self.entered(name);
     }
@@ -469,7 +469,7 @@ impl Step<'_> {
         }
         let is_svg = name == QName::svg(Name::SVG) && !self.has(flag::AHEAD);
         if is_svg && !node::is_outer_svg(self.mem, node) {
-            self.ended = self.ended.push(self.mem, Value::object(node));
+            self.ended = std::mem::take(&mut self.ended).push(self.mem, Value::object(node));
             self.stopped = self.stopped.or(Some(Rest::Quantum));
         }
     }
@@ -477,7 +477,7 @@ impl Step<'_> {
     pub fn pop(&mut self) {
         let last = self.open.len().checked_sub(1).expect("a node to pop");
         self.left(self.current, self.current_name);
-        self.open = self.open.cut(self.mem, last);
+        self.open = std::mem::take(&mut self.open).cut(self.mem, last);
         self.find_current();
         self.walked += 1;
     }
@@ -491,7 +491,8 @@ impl Step<'_> {
             self.open.set(self.mem, i - 1, below);
         }
         self.walked += u64::from(self.open.len() - at);
-        self.open = self.open.cut(self.mem, self.open.len() - 1);
+        let length = self.open.len() - 1;
+        self.open = std::mem::take(&mut self.open).cut(self.mem, length);
         self.find_current();
     }
 
@@ -671,11 +672,11 @@ impl Step<'_> {
                     _ => value,
                 })
                 .collect();
-            return Attributes::of(self.mem, &adjusted, List::default(), false);
+            return Attributes::of(self.mem, &adjusted, Cells::default(), false);
         }
         // The list of active formatting elements holds the token's attributes beside the element.
         let shared = kinds::has(QName::html(self.tag), FORMATTING);
-        Attributes::of(self.mem, &self.attributes, self.more_attributes, shared)
+        Attributes::of(self.mem, &self.attributes, *self.more_attributes, shared)
     }
 
     /// HTML §13.2.6.1 "create an element for a token", for a node that goes into `parent`.
@@ -758,7 +759,7 @@ impl Step<'_> {
         };
         let is_container = matches!(name, IFRAME | FRAME);
         if is_told && count > 0 || is_container || name == BODY {
-            self.made = self.made.push(self.mem, Value::object(node));
+            self.made = std::mem::take(&mut self.made).push(self.mem, Value::object(node));
         }
         let rests = is_container || name == LINK && count > 0;
         if rests && !self.has(flag::AHEAD) {
@@ -770,7 +771,7 @@ impl Step<'_> {
     pub fn tell_style(&mut self, node: Ref<Node>) {
         let name = self.mem.get(node).name();
         if matches!(name, STYLE | SVG_STYLE) {
-            self.made = self.made.push(self.mem, Value::object(node));
+            self.made = std::mem::take(&mut self.made).push(self.mem, Value::object(node));
             if !self.has(flag::AHEAD) {
                 self.stopped = self.stopped.or(Some(Rest::Quantum));
             }
@@ -785,7 +786,7 @@ impl Step<'_> {
             before: Ref::NONE,
         };
         let name = self.mem.get(held).name();
-        for list in [self.open, self.formatting] {
+        for list in [*self.open, *self.formatting] {
             for i in (0..list.len()).rev() {
                 if list.get(self.mem, i) == Some(Value::object(held)) {
                     list.set(self.mem, i, Value::object(new));

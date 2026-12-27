@@ -83,7 +83,7 @@ fn row(mem: &mut Mem, cells: impl IntoIterator<Item = Value>) -> Value {
 }
 
 fn cell(mem: &Mem, r: Ref<Object>, at: u32) -> Value {
-    let cells = mem.get(Row::at(platform::state(mem, r))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, r))).cells;
     cells.get(mem, at).expect("a state has each of its cells")
 }
 
@@ -94,7 +94,7 @@ fn set(mem: &mut Mem, r: Ref<Object>, at: u32, v: Value) {
 }
 
 fn items(mem: &Mem, row: Value) -> Vec<Value> {
-    let list = mem.get(Row::at(row)).cells;
+    let list = *mem.get(Row::at(row)).cells;
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
 }
 
@@ -258,7 +258,7 @@ fn spot(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Spot {
                 )
             }
         };
-        let rules = mem.get(Row::at(cell(mem, of, rules))).cells;
+        let rules = *mem.get(Row::at(cell(mem, of, rules))).cells;
         let own = Value::object(now);
         let at = (0..rules.len()).find(|at| rules.get(mem, *at) == Some(own));
         let at = at.expect("a rule is among those of what it is in");
@@ -501,9 +501,9 @@ fn starts(piece: &Text, word: &str) -> bool {
 
 /// The `Row` with one more item before the index, or without the one at it.
 fn insert(mem: &mut Mem, r: Value, at: u32, v: Value) {
-    let list = mem.get(Row::at(r)).cells;
+    let list = *mem.get(Row::at(r)).cells;
     let list = if at == list.len() {
-        list.push(mem, v)
+        std::mem::take(&mut mem.edit(Row::at(r)).cells).push(mem, v)
     } else {
         let mut all = items(mem, r);
         all.insert(at as usize, v);

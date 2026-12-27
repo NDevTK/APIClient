@@ -379,7 +379,7 @@ pub fn coerce(s: &mut Step<'_, '_>) -> Next {
         if at == 1 {
             s.set(B, v);
         } else {
-            let mut cells = s.mem.get(row).cells;
+            let mut cells = std::mem::take(&mut s.mem.edit(row).cells);
             while cells.len() < (at / 2) as u32 {
                 cells = cells.push(s.mem, Value::UNDEFINED);
             }
@@ -864,7 +864,7 @@ pub fn descriptor_row(mem: &mut Mem, of: &Descriptor) -> Value {
 }
 
 pub fn descriptor_of(mem: &Mem, row: Value) -> Descriptor {
-    let list = mem.get(Row::at(row)).cells;
+    let list = *mem.get(Row::at(row)).cells;
     let at = |i| list.get(mem, i).filter(|v| *v != Value::HOLE);
     let flag = |i| at(i).map(|v| v == Value::TRUE);
     Descriptor {
@@ -1038,7 +1038,7 @@ pub fn to_descriptor(s: &mut Step<'_, '_>) -> Next {
                 v = Value::boolean(need!(s.truth(v)));
             }
             let row = s.row(ROW);
-            let cells = s.mem.get(row).cells;
+            let cells = *s.mem.get(row).cells;
             cells.set(s.mem, cell, v);
             s.to(at + 1)
         }
@@ -1304,7 +1304,7 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::Keys, [s.at(A), all], KEYS, 2)
         }
         2 => {
-            let (keys, at) = (s.mem.get(s.row(KEYS)).cells, s.number(AT) as u32);
+            let (keys, at) = (*s.mem.get(s.row(KEYS)).cells, s.number(AT) as u32);
             let Some(key) = keys.get(s.mem, at) else {
                 return Next::Return(Value::TRUE);
             };

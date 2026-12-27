@@ -11,7 +11,7 @@ use parse::Program;
 use renderer_base::Text;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, Tree};
-use renderer_heap::{List, Ref, Value};
+use renderer_heap::{Cells, List, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::convert::Unary;
@@ -69,7 +69,7 @@ pub const EXPRESSION: &[Built] = &[steps("evaluate", ALL, |s| {
             return next;
         }
         let state = platform::state(s.mem, s.object(B));
-        let state = s.mem.get(Row::at(state)).cells;
+        let state = *s.mem.get(Row::at(state)).cells;
         for (cell, i) in [(TEXT, 0), (SPACES, 1)] {
             let v = state.get(s.mem, i).expect("each of its cells");
             s.set(cell, v);
@@ -239,7 +239,7 @@ fn evaluates(s: &mut Step<'_, '_>, context: Ref<Node>, wants: Value) -> Next {
     let wants = if wants > FIRST_NODE { ANY } else { wants };
     let program = program(s).expect("it was read");
     let store = s.interpreter.store;
-    let spaces = s.mem.get(s.row(SPACES)).cells;
+    let spaces = *s.mem.get(s.row(SPACES)).cells;
     let spaces: Vec<Text> = spaces
         .iter(s.mem)
         .map(|v| text::whole(store, s.mem, v))
@@ -307,8 +307,9 @@ const NEXT: u32 = 2;
 const DOCUMENT: u32 = 3;
 const SEEN: u32 = 4;
 
-fn cells(call: &Call<'_, '_>) -> List {
-    call.mem
+fn cells(call: &Call<'_, '_>) -> Cells {
+    *call
+        .mem
         .get(Row::at(platform::state(call.mem, call.this_node())))
         .cells
 }

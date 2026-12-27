@@ -144,7 +144,7 @@ pub fn held(store: &Store, mem: &mut Mem, r: Ref<Context>) -> (Ref<Row>, Value) 
             None if v == Value::FALSE || v == Value::HOLE => print.word(2),
             // The first cell of a clip is its print, and dashes are numbers.
             None => {
-                let cells = mem.get(Row::at(v)).cells;
+                let cells = *mem.get(Row::at(v)).cells;
                 let count = if at as u32 == cell::CLIP {
                     1
                 } else {
@@ -252,7 +252,7 @@ fn set_spacing<const AT: u32>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 }
 
 fn set_dash(s: &mut Step<'_, '_>) -> Result<Value, Next> {
-    let given = s.mem.get(Row::at(s.given(0))).cells;
+    let given = *s.mem.get(Row::at(s.given(0))).cells;
     let given: Vec<Value> = given.iter(s.mem).collect();
     let mut lengths = Vec::with_capacity(given.len());
     for v in given {

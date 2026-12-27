@@ -14,7 +14,7 @@ use crate::text;
 use renderer_content::code::{Op, cell};
 use renderer_content::source::{Entry, Site, Source};
 use renderer_content::tree::{At, FunctionKind, Node, Tree};
-use renderer_heap::{Frame, List, Mem, Ref, Stack, Value, record};
+use renderer_heap::{Cells, Frame, List, Mem, Ref, Stack, Value, record};
 
 record! {
     /// What `Name::TRACE` of an object is.
@@ -46,7 +46,7 @@ pub struct Call {
 }
 
 impl Call {
-    pub fn at(mem: &Mem, calls: List, i: u32) -> Option<Call> {
+    pub fn at(mem: &Mem, calls: Cells, i: u32) -> Option<Call> {
         let cell = |k| calls.get(mem, i * CELLS + k);
         Some(Call {
             callee: cell(0)?,
@@ -174,7 +174,7 @@ impl Interpreter<'_> {
         let trace = thrown.as_object().and_then(|r| Trace::of(self, mem, r));
         let place = trace.map_or(Value::HOLE, |trace| mem.get(trace).place);
         if place != Value::HOLE {
-            let cells = mem.get(Row::at(place)).cells;
+            let cells = *mem.get(Row::at(place)).cells;
             let [host, shown, line, column] =
                 [0, 1, 2, 3].map(|i| cells.get(mem, i).expect("each part of a place"));
             let number = |of: Value| of.as_int().expect("a line or a column") as u32;
@@ -204,7 +204,7 @@ impl Interpreter<'_> {
     /// The [[HostDefined]] of the text that made an error.
     pub fn made_by(&mut self, mem: &mut Mem, error: Value) -> Option<Value> {
         let trace = Trace::of(self, mem, error.as_object()?)?;
-        let calls = mem.get(trace).calls;
+        let calls = *mem.get(trace).calls;
         let functions = (0..mem.get(trace).count()).filter_map(|i| calls.get(mem, i * CELLS));
         let by = functions
             .filter_map(Value::as_object)
@@ -224,7 +224,7 @@ impl Interpreter<'_> {
             return;
         };
         let most = limit.max(0.0) as u32;
-        let mut calls = mem.get(trace).calls;
+        let mut calls = std::mem::take(&mut mem.edit(trace).calls);
         let mut is_below = below.as_object().is_none();
         let mut at = (stack.size() > 0).then(|| stack.running());
         while let Some(frame) = at {
@@ -240,7 +240,8 @@ impl Interpreter<'_> {
             }
             is_below |= call.callee == below;
         }
-        let calls = calls.cut(mem, calls.len().min(most.saturating_mul(CELLS)));
+        let count = calls.len().min(most.saturating_mul(CELLS));
+        let calls = calls.cut(mem, count);
         mem.edit(trace).calls = calls;
     }
 
@@ -717,7 +718,7 @@ impl Shown {
         if v.tag() != tag::STATE {
             return Shown::At(v, (1, 1));
         }
-        let cells = mem.get(Row::at(v)).cells;
+        let cells = *mem.get(Row::at(v)).cells;
         if let Some(call) = Call::at(mem, cells, 0) {
             return Shown::By(call);
         }

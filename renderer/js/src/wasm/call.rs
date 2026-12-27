@@ -410,7 +410,7 @@ impl Runs {
 
 /// The values of these types that stand in the registers from there on.
 fn values(s: &mut Step<'_, '_>, of: &[Type], r: Ref<Activation>, at: [u32; 2]) -> Vec<Value> {
-    let (numbers, references) = (s.mem.get(r).numbers, s.mem.get(r).references);
+    let (numbers, references) = (*s.mem.get(r).numbers, *s.mem.get(r).references);
     let all = places(of, at).map(|(of, at)| {
         let number = numbers.get(s.mem, at).filter(|_| !of.is_reference());
         let reference = references.get(s.mem, at).filter(|_| of.is_reference());
@@ -434,12 +434,12 @@ fn copy(mem: &mut Mem, of: &[Type], (from, at): Registers, (into, to): Registers
     for ((of, at), (_, to)) in places(of, at).zip(places(of, to)) {
         if of.is_reference() {
             let v = mem.get(from).references.get(mem, at);
-            let row = mem.get(into).references;
+            let row = *mem.get(into).references;
             row.set(mem, to, v.expect("a register of the frame"));
         } else {
             for i in 0..of.width() {
                 let v = mem.get(from).numbers.get(mem, at + i);
-                let row = mem.get(into).numbers;
+                let row = *mem.get(into).numbers;
                 row.set(mem, to + i, v.expect("a register of the frame"));
             }
         }

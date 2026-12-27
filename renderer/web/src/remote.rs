@@ -130,7 +130,7 @@ pub fn functions(tables: &mut Tables) {
         add(name, *run);
     }
     add("cross-origin getter", |call| {
-        let cells = call.mem.get(Row::at(call.with)).cells;
+        let cells = *call.mem.get(Row::at(call.with)).cells;
         let [state, key] = [0, 1].map(|i| cells.get(call.mem, i).expect("made with both"));
         call.with = state;
         read(call, key)
@@ -190,7 +190,7 @@ fn proxy(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
 }
 
 fn part(call: &Call<'_, '_>, part: u32) -> Value {
-    let cells = call.mem.get(Row::at(call.with)).cells;
+    let cells = *call.mem.get(Row::at(call.with)).cells;
     cells.get(call.mem, part).expect("each part of the state")
 }
 
@@ -215,7 +215,7 @@ pub fn frame_of(
     if mem.get(found).own_cell(function::CODE).as_int() != Some(trap as i32) {
         return None;
     }
-    let cells = mem
+    let cells = *mem
         .get(Row::at(mem.get(found).own_cell(function::ENVIRONMENT)))
         .cells;
     let is_window = cells.get(mem, IS_LOCATION) == Some(Value::FALSE);
@@ -340,7 +340,7 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
             let made = call
                 .interpreter
                 .loose(call.mem, "cross-origin method", state);
-            let cells = call.mem.get(Row::at(call.with)).cells;
+            let cells = *call.mem.get(Row::at(call.with)).cells;
             cells.set(call.mem, at, made);
             made
         }
@@ -351,7 +351,7 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
 
 /// The methods: `replace` of a location and `postMessage` of a window. That is the function of the window that asks, called on what this is.
 fn method(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let cells = call.mem.get(Row::at(call.with)).cells;
+    let cells = *call.mem.get(Row::at(call.with)).cells;
     let [state, key] = [0, 1].map(|i| cells.get(call.mem, i).expect("made with both"));
     call.with = state;
     match name_of(call, key) {

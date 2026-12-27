@@ -179,7 +179,7 @@ impl Step<'_, '_> {
         if let Some(code) = self.at(from).as_int() {
             return Ok(code as u32);
         }
-        let cells = self.mem.get(self.row(from)).cells;
+        let cells = *self.mem.get(self.row(from)).cells;
         let [why, line, column] = [0, 1, 2].map(|i| {
             cells
                 .get(self.mem, i)
@@ -258,7 +258,7 @@ fn host_by(s: &Step<'_, '_>, by: usize) -> Value {
     if s.at(by) == Value::UNDEFINED {
         return Value::NULL;
     }
-    let calls = s.mem.get(Row::at(s.at(by))).cells;
+    let calls = *s.mem.get(Row::at(s.at(by))).cells;
     let caller = trace::Call::at(s.mem, calls, 0).expect("a call");
     s.interpreter.host_of(s.mem, caller.callee)
 }
@@ -389,7 +389,7 @@ pub fn list_of(s: &mut Step<'_, '_>) -> Next {
             need!(s.ask_end(r));
             if s.mem.get(r).is(Class::Array) {
                 let of = s.mem.get(crate::property::array_elements(s.mem.get(r)));
-                let list = of.list;
+                let list = *of.list;
                 let whole = of.length == list.len() && list.len() <= 64;
                 if whole && (0..list.len()).all(|i| list.get(s.mem, i) != Some(Value::HOLE)) {
                     let copy: Vec<_> = (0..list.len()).filter_map(|i| list.get(s.mem, i)).collect();

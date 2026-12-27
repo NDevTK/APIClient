@@ -63,7 +63,7 @@ fn word(store: &Store, mem: &Mem, v: Value, words: &[&str]) -> u8 {
 /// §5.4 "new Request ( input , init )", steps 5 to 41, of what the two were converted to.
 fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Request>, Stop> {
     let store: &Store = call.interpreter.store;
-    let fields = call.mem.get(Row::at(init)).cells;
+    let fields = *call.mem.get(Row::at(init)).cells;
     let of = |mem: &Mem, field: Init| {
         let v = fields.get(mem, field as u32).unwrap_or(Value::HOLE);
         (v != Value::HOLE).then_some(v)
@@ -359,7 +359,7 @@ pub const REQUEST: &[Built] = &[
 
 pub const WINDOW: &[Built] = &[steps("fetch", 1, |s| {
     let given = [s.given(0), s.given(1)];
-    let fields = s.mem.get(Row::at(given[1])).cells;
+    let fields = *s.mem.get(Row::at(given[1])).cells;
     if s.stage() == 0 {
         let given = fields.get(s.mem, Init::Body as u32).unwrap_or(Value::HOLE);
         return body::prepare(s, given, OWN, 1);

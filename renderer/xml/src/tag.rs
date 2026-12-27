@@ -118,7 +118,7 @@ impl Reader<'_> {
                 Value::number(self.attribute_at.row.into()),
                 Value::number(self.attribute_at.column.into()),
             ];
-            self.attributes = self.attributes.extend(self.mem, row);
+            self.attributes = std::mem::take(&mut self.attributes).extend(self.mem, row);
             return Ok(());
         }
         let uri = self.string(Some(value));
@@ -157,17 +157,17 @@ impl Reader<'_> {
 
     /// The tag declares a namespace. The first that it gives a prefix counts.
     fn declares(&mut self, prefix: Value, uri: Value) {
-        let (from, all) = (self.spaces_around(), self.spaces);
+        let (from, all) = (self.spaces_around(), *self.spaces);
         self.walked += u64::from((all.len() - from) / PER_SPACE);
         let mut own = (from..all.len()).step_by(PER_SPACE as usize);
         if !own.any(|at| all.get(self.mem, at) == Some(prefix)) {
-            self.spaces = all.extend(self.mem, [prefix, uri]);
+            self.spaces = std::mem::take(&mut self.spaces).extend(self.mem, [prefix, uri]);
         }
     }
 
     /// What a prefix stands for here, the empty name for no namespace. None for one that nothing declares.
     fn space(&mut self, prefix: Value) -> Option<Value> {
-        let all = self.spaces;
+        let all = *self.spaces;
         let count = all.len() / PER_SPACE;
         for back in 1..=count {
             self.walked += 1;
@@ -186,12 +186,12 @@ impl Reader<'_> {
 
     /// The attributes that the document type gives each element of this name, where the tag has none by the name: XML §3.3.2.
     fn defaults(&mut self) {
-        let all = self.defaults;
+        let all = *self.defaults;
         if all.is_empty() {
             return;
         }
         let name = self.intern(&self.element.to_string());
-        let own = self.attributes;
+        let own = *self.attributes;
         self.walked +=
             u64::from(all.len() / PER_DEFAULT) * (1 + u64::from(own.len() / PER_ATTRIBUTE));
         for at in (0..all.len()).step_by(PER_DEFAULT as usize) {
@@ -214,7 +214,7 @@ impl Reader<'_> {
             let at = self.lexer.at;
             let [row, column] = [at.row, at.column].map(|at| Value::number(at.into()));
             let row = [prefix, local, value, row, column];
-            self.attributes = self.attributes.extend(self.mem, row);
+            self.attributes = std::mem::take(&mut self.attributes).extend(self.mem, row);
         }
     }
 
@@ -283,7 +283,7 @@ impl Reader<'_> {
                 row[3],
                 Value::number(self.spaces.len().into()),
             ];
-            self.open = self.open.extend(self.mem, row);
+            self.open = std::mem::take(&mut self.open).extend(self.mem, row);
         }
         Ok(())
     }
@@ -320,7 +320,7 @@ impl Reader<'_> {
         let of = |i| self.open.get(self.mem, last + i).expect("inside the list");
         let [around, prefix, local, uri] = [0, 1, 2, 3].map(of);
         let open = [prefix, local, uri];
-        self.open = self.open.cut(self.mem, last);
+        self.open = std::mem::take(&mut self.open).cut(self.mem, last);
         if own != open {
             let [own, open] = [own, open].map(|of| self.shown(of));
             return Err(self.wrong(format!("Unexpected closing tag: {own} != {open}")));
@@ -334,7 +334,7 @@ impl Reader<'_> {
     pub fn forget_spaces(&mut self, from: u32) {
         self.spaces = match from {
             0 => List::default(),
-            _ => self.spaces.cut(self.mem, from),
+            _ => std::mem::take(&mut self.spaces).cut(self.mem, from),
         };
     }
 }

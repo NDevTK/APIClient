@@ -62,7 +62,7 @@ pub fn which(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 pub const INPUT: &[Built] = &[does("getTargetRanges", |call| {
     let place = field(Home::InputEvent, "targetRanges").expect("a member of its dictionary");
-    let list = event::list(call, place);
+    let list = event::list(call, place).copied(call.mem);
     Ok(call.interpreter.array(call.mem, list))
 })];
 
