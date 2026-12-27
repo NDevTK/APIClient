@@ -132,7 +132,7 @@ impl Changes {
             self.tiles.extend(others);
         }
         // Where a page goes on unseen.
-        if self.tiles.len() > 4 * TILES as usize {
+        if self.tiles.len() > 4 * TILES {
             self.is_all = true;
             self.tiles.clear();
         }
@@ -783,6 +783,11 @@ mod tests {
         }
         // A tile that says it is as it was is taken for that, below what filters it.
         let last = seen(&mut view);
+        let made = |view: &PageView| {
+            let own = view.backdrops.made(1).expect("it filters");
+            own.pixels.to_vec()
+        };
+        let before = made(&view);
         let shown = view.picture.take().expect("it is there");
         let frame = Arc::new(Frame::clone(&shown.frame));
         view.picture = Some(shown);
@@ -792,11 +797,7 @@ mod tests {
             memory,
             frame,
         }));
-        let now = seen(&mut view);
-        let at = |x: usize, y: usize| y * 520 + x;
-        assert_ne!(now[at(10, 100)], last[at(10, 100)]);
-        let kept = view.backdrops.made(1).expect("it filters");
-        assert!(kept.pixels.iter().any(|pixel| *pixel != [9, 9, 9, 255]));
+        assert!(seen(&mut view) != last && made(&view) == before);
     }
 
     /// A frame that asks for more than the window does: each of its layers makes what is below it a little lighter.

@@ -86,6 +86,7 @@ renderer-locale = { path = "renderer/locale" }
 renderer-page = { path = "renderer/page" }
 renderer-canvas = { path = "renderer/canvas" }
 renderer-paint = { path = "renderer/paint" }
+renderer-svg = { path = "renderer/svg" }
 renderer-regexp = { path = "renderer/regexp" }
 renderer-solver = { path = "renderer/solver" }
 renderer-string-domain = { path = "renderer/string_domain" }

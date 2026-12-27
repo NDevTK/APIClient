@@ -3,7 +3,7 @@
 use raster::image::Pixels;
 use std::sync::{Arc, OnceLock};
 
-const SIZE: [i32; 2] = [14, 16];
+pub const SIZE: [i32; 2] = [14, 16];
 const ROWS: &[u8] = include_bytes!("broken_image.rgba");
 
 pub fn sign() -> Arc<Pixels> {

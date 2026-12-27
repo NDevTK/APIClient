@@ -1,0 +1,9 @@
+# Google Chrome for Testing 159.0.8154.112
+root 0 0 120 60
+foreign 12 5 60 20
+p 12 5 60 10
+r 0 40 20 10
+p,foreign,root
+r,root
+root
+root

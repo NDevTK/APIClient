@@ -81,9 +81,7 @@ pub fn line(style: &Style, name: &str) -> Line {
 
 /// Whether a longhand has this keyword among its values.
 pub fn has(style: &Style, name: &str, word: &str) -> bool {
-    let names = &Grammar::get().keywords;
-    let mut items = style.named(name).items().iter();
-    items.any(|item| matches!(item, Item::Keyword(own) if names.name(*own) == word))
+    style.has(name, word)
 }
 
 /// The first keyword of a longhand, or nothing.

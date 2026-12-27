@@ -62,7 +62,7 @@ fn pen(width: f32, has_squares: bool) -> Pen {
 
 /// The line along a path, `width` wide, whose dashes are those of a line as wide as `thick`.
 pub fn along(path: &Path, line: Line, [width, thick]: [f32; 2], is_closed: bool) -> Shape {
-    let dashes = dashes(line, thick, path.length().trunc(), is_closed);
+    let dashes = dashes(line, thick, path.length(1.0).trunc(), is_closed);
     let dashed = dashes.map_or(path.clone(), |dashes| path.dashed(&dashes, 0.0, 1.0));
     Shape::Line(dashed, pen(width, has_squares(line, thick)))
 }

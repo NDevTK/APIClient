@@ -196,3 +196,7 @@ enum MediaSessionAction {
 enum OffscreenRenderingContextType { "2d", "bitmaprenderer", "webgl", "webgl2", "webgpu" };
 
 enum ImageOrientation { "from-image", "flipY", "none" };
+
+partial interface SVGImageElement {
+  Promise<undefined> decode();
+};

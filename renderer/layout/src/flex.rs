@@ -431,7 +431,7 @@ impl Layouter {
                 // One that is as wide as its content is so in its line, and not in the container, where there are several lines.
                 let is_auto = matches!(item.style.size[cross], Size::Auto | Size::FitContent);
                 let is_shrunk = flex.wraps && cross == 0 && is_auto && item.style.ratio.is_none();
-                let is_box = !matches!(contents.get(item.id).content, Content::Replaced(_));
+                let is_box = !matches!(contents.get(item.id).content, Content::Replaced(..));
                 let size = if item.cross != Set::Own {
                     continue;
                 } else if item.stretches {
@@ -780,7 +780,7 @@ impl Layouter {
             fits: item.cross == Set::Own && main == 1,
             ..space
         };
-        let is_replaced = matches!(node.content, Content::Replaced(_));
+        let is_replaced = matches!(node.content, Content::Replaced(..));
         // The least and the greatest size that its content gives it.
         let content = match main == 0 && !is_replaced {
             true => {

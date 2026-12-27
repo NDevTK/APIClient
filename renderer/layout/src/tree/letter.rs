@@ -10,7 +10,7 @@
 //! Residual. Not covered: the place in the text that a point on a letter which floats is at. The next diff builds: the node beside the lines
 //! of such a box. Absence shows as: a selection from a drop cap that begins before the paragraph.
 
-use super::{BoxNode, Builder, Content, Item, Owned, Run, ShownId, Source, transformed};
+use super::{BoxNode, Builder, Content, Item, Owned, Run, SPACE, ShownId, Source, transformed};
 use crate::store::{Contents, One};
 use crate::style::{BoxStyle, Collapse, Inner, Outer, Part, TextStyle};
 use renderer_css::style::Style;
@@ -133,7 +133,7 @@ impl Builder {
         let outer = self.seeks.take();
         let is_aside = own.is_floating() || own.is_out_of_flow();
         // In an inline box a block is in no line of the element around.
-        let is_first = !self.stack.is_empty() && self.run().depth == 0;
+        let is_first = outer.is_some() && self.run().depth == 0;
         let is_flow = matches!(own.inner, Inner::Flow | Inner::FlowRoot);
         let is_container = is_flow || matches!(own.inner, Inner::Part(Part::Cell | Part::Caption));
         if is_container && !r.is_none() && source.has_letter(r) {
@@ -154,7 +154,8 @@ impl Builder {
         (around, style, shown): Around<'_>,
         of: Ref<Node>,
     ) {
-        let all = transformed(units, style);
+        let behind = run.lines.units.last().copied().unwrap_or(SPACE);
+        let all = transformed(units, style.case(), behind);
         self.boxes.wants.text(style, &all);
         let begins = match &self.seeks {
             Some(_) => begins(units, style.collapse != Collapse::Collapse),
@@ -178,7 +179,7 @@ impl Builder {
         let first = run.lines.items.len() as u32;
         let mut before = 0;
         if let Some((element, count)) = letter {
-            before = transformed(&units[..count], style).len();
+            before = transformed(&units[..count], style.case(), behind).len();
             let made = self.letter((source, contents), (element, around), &units[..count]);
             run.append(made);
         }
@@ -212,7 +213,7 @@ impl Builder {
     ) -> Run {
         let style = source.letter(element, around);
         let styled = contents.styles.of(source.store(), &style);
-        let units = transformed(units, &styled.text);
+        let units = transformed(units, styled.text.case(), SPACE);
         self.boxes.wants.text(&styled.text, &units);
         let shown = self.show(Some(&style), element);
         let mut run = Run::default();
