@@ -27,7 +27,10 @@ pub fn machine(window: Window) -> Machine {
         screen: window.screen.map(f64::from),
         scale: 1.0,
         color: 8.0,
-        words: Vec::new(),
+        words: match window.prefers_dark {
+            true => vec![("prefers-color-scheme", "dark")],
+            false => Vec::new(),
+        },
     }
 }
 

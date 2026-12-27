@@ -9,6 +9,7 @@ use crate::animation::{self, css};
 use crate::focus;
 use crate::fonts;
 use crate::frames;
+use crate::gauges;
 use crate::hits::Hits;
 use crate::member::thread;
 use crate::select::Answers;
@@ -921,15 +922,17 @@ pub fn caret(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<(Ref<Node>
 
 /// What the element is drawn as, if it is a control that the browser has a look for.
 pub fn look(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Look> {
-    const OTHERS: [&str; 5] = ["color", "file", "hidden", "image", "range"];
+    const OTHERS: [&str; 4] = ["color", "file", "hidden", "image"];
     let states = States { store, mem };
     let kind = match () {
         () if states.is_one(r, &["button"]) => Drawn::Button,
         () if states.is_one(r, &["select"]) => Drawn::Select,
         () if states.is_one(r, &["textarea"]) => Drawn::Field,
+        () if states.is_one(r, &["progress"]) => Drawn::Progress,
         () if !states.is_one(r, &["input"]) || states.is_input(r, &OTHERS) => return None,
         () if states.is_input(r, &["checkbox"]) => Drawn::Checkbox,
         () if states.is_input(r, &["radio"]) => Drawn::Radio,
+        () if states.is_input(r, &["range"]) => Drawn::Range,
         () if states.is_input(r, &["button", "reset", "submit"]) => Drawn::Button,
         () => Drawn::Field,
     };
@@ -939,6 +942,11 @@ pub fn look(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Look> {
         is_on: is_marked && states.is_checked(r),
         is_mixed: kind == Drawn::Checkbox && states.is_indeterminate(r),
         is_disabled: states.is_disabled(r),
+        share: match kind {
+            Drawn::Range => Some(states.share(r) as f32),
+            Drawn::Progress => gauges::position(states, r).map(|share| share as f32),
+            _ => None,
+        },
     })
 }
 

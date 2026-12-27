@@ -8,6 +8,7 @@
 
 use crate::{Pages, tasks};
 use raster::path::Rect;
+use raster::scroll_bar::Colors;
 use renderer_base::Work;
 use renderer_dom::{Changes, Node};
 use renderer_faces::Shared;
@@ -17,9 +18,9 @@ use renderer_layout::lines::There;
 use renderer_layout::place::Laid;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
-use renderer_paint::{Caret, Hole, Page, Painted, Painter, Seen};
+use renderer_paint::{Caret, Hole, Page, Painted, Painter, Seen, bar_colors};
 use renderer_web::boxes::{self, View};
-use renderer_web::{canvas, document, frames, member, sheets, window};
+use renderer_web::{canvas, document, frames, member, node, scheme, sheets, window};
 use std::task::Poll;
 
 /// What a page shows.
@@ -32,12 +33,15 @@ pub struct Picture {
     pub scrolled: [u32; 2],
     /// How wide the window's scroll bar at its right is, and how high the one below.
     pub bars: [u32; 2],
+    pub bar_colors: Colors,
     /// The same for a window that is a frame in another.
     seen: Seen,
     /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
     /// window: left, top, right and bottom of each part.
     pub wheels: u32,
     pub holds: Vec<[u32; 4]>,
+    /// Of each hole the scheme that what it shows has around it.
+    schemes: Vec<u16>,
 }
 
 /// What a picture is of: another one is needed where one of these is another. How often the documents of the page and its frames changed,
@@ -103,6 +107,10 @@ impl One {
         let store = interpreter.store;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
         let images = boxes::images(interpreter, mem);
+        // Not the empty one that a frame begins with.
+        let is_around =
+            || !frames::is_initial(interpreter, mem) && scheme::is_around(interpreter, mem);
+        let around = self.within.is_some().then(is_around);
         let step = boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
                 return Poll::Ready(There::Yes);
@@ -112,16 +120,19 @@ impl One {
             let [first, _] = window.ends();
             let base = first.map(|side| LayoutUnit::ZERO - side);
             let size = window.whole().map(whole);
+            let root = node::document_element(mem, self.document).some();
             let seen = Seen {
                 port: [window.start, window.size],
                 whole: window.whole(),
                 at: [0, 1].map(|axis: usize| window.at[axis] - first[axis]),
                 bars: view.laid().run.bars(),
                 is_left: window.start[0] != LayoutUnit::ZERO,
+                colors: root.map_or(Colors::LIGHT, |root| bar_colors(&view.style(root))),
             };
             let corner = window.start.map(|side| whole(side) as f32);
             let caret = boxes::caret(store, mem, self.document);
             let page = Page {
+                around,
                 caret: caret.map(|(of, at)| Caret { of, at }),
                 image: &|address: &str, by_cors| {
                     boxes::image(store, mem, images, (address, by_cors))
@@ -147,7 +158,10 @@ impl One {
                     0 => holding(&view, &painted, size),
                     _ => vec![[0, 0, size[0], size[1]]],
                 };
+                let around = |hole: &Hole| scheme::within(&view.style(hole.of), styled.schemes);
+                let schemes = painted.holes.iter().map(around).collect();
                 self.shows = Some(Picture {
+                    schemes,
                     wheels: frames.wheels,
                     holds,
                     painted,
@@ -155,6 +169,7 @@ impl One {
                     window: window.size.map(whole),
                     scrolled: seen.at.map(whole),
                     bars: seen.bars.map(whole),
+                    bar_colors: seen.colors,
                     seen,
                 });
                 There::Yes
@@ -258,8 +273,12 @@ impl Pages<'_> {
                 Poll::Ready(There::Comes | There::Never) => return Poll::Ready(None),
             }
             let shows = one.shows.as_mut();
-            for hole in shows.map_or(Vec::new(), |of| std::mem::take(&mut of.painted.holes)) {
-                let shown = frames::pictured(interpreter, mem, hole.of, hole.size());
+            let holes = shows.map(|of| {
+                let holes = std::mem::take(&mut of.painted.holes);
+                holes.into_iter().zip(std::mem::take(&mut of.schemes))
+            });
+            for (hole, scheme) in holes.into_iter().flatten() {
+                let shown = frames::pictured(interpreter, mem, hole.of, hole.size(), scheme);
                 let inner = shown.map(|document| One::new(document, Some((own, hole))));
                 painting.all.extend(inner);
             }

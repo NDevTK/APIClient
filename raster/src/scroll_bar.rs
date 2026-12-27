@@ -1,16 +1,32 @@
 //! What Chrome 159 draws for a scroll bar on Linux and Windows, NativeThemeFluent, for who draws a page and for who draws the window.
 //!
-//! Residual. Not covered: `scrollbar-color`, a narrow bar, a dark scheme, the look under the pointer, and a bar shorter than 53
-//! pixels, whose arrows and thumb are smaller in Chrome. The next diff builds: the colours and the state as arguments, and the sizes of a short
-//! bar. Absence shows as: a grey bar where the page asks for another, and a tiny one without a thumb.
+//! Residual. Not covered: a narrow bar, the look under the pointer, and a bar shorter than 53 pixels, whose arrows and thumb are smaller in
+//! Chrome. The next diff builds: the state as an argument, and the sizes of a short bar. Absence shows as: a tiny bar without a thumb.
 //!
 //! The round ends of a thumb that goes across are off by up to 5 of 255.
 
 use crate::list::Shape;
 use crate::path::{Path, Point, Rect, Rule};
 
-pub const TRACK: [u8; 4] = [0xfc, 0xfc, 0xfc, 255];
-const INK: [u8; 4] = [0x8b, 0x8b, 0x8b, 255];
+/// That of the thumb and the arrows, and that of what is below them and of the corner between two bars.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Colors {
+    pub thumb: [u8; 4],
+    pub track: [u8; 4],
+}
+
+impl Colors {
+    /// Those of a page that asks for none, in the light scheme and in the dark one.
+    pub const LIGHT: Colors = Colors {
+        thumb: [0x8b, 0x8b, 0x8b, 255],
+        track: [0xfc, 0xfc, 0xfc, 255],
+    };
+    pub const DARK: Colors = Colors {
+        thumb: [0x9f, 0x9f, 0x9f, 255],
+        track: [0x2c, 0x2c, 0x2c, 255],
+    };
+}
+
 /// How wide a bar is for the numbers below.
 pub const WIDTH: f32 = 15.0;
 /// What the arrow at each end has of the length, and the least that is left for the thumb.
@@ -39,7 +55,12 @@ pub fn thumb(length: f32, range: Range) -> Option<[f32; 2]> {
 }
 
 /// A bar at this place, down where `is_down`.
-pub fn shapes(area: Rect, is_down: bool, range: Range) -> Vec<(Shape, [u8; 4])> {
+pub fn shapes(
+    area: Rect,
+    is_down: bool,
+    range: Range,
+    Colors { thumb: ink, track }: Colors,
+) -> Vec<(Shape, [u8; 4])> {
     // As if it went across; one that goes down has the two sides the other way round.
     let (length, corner) = match is_down {
         true => (area.bottom - area.top, [area.top, area.left]),
@@ -52,7 +73,7 @@ pub fn shapes(area: Rect, is_down: bool, range: Range) -> Vec<(Shape, [u8; 4])> 
             false => Point::new(along, over),
         }
     };
-    let mut all = vec![(Shape::Rect(area), TRACK)];
+    let mut all = vec![(Shape::Rect(area), track)];
     // The part at each end that has an arrow, and where that begins in it.
     let end = END.min(length / 2.0);
     let begin = (end - 5.0) / 2.0;
@@ -66,14 +87,14 @@ pub fn shapes(area: Rect, is_down: bool, range: Range) -> Vec<(Shape, [u8; 4])> 
         for along in [starts[0] + row, starts[1] + 4.0 - row] {
             let (start, end) = (place(along, 7.0 - row), place(along + 1.0, 8.0 + row));
             let row = Rect::new(start.x, start.y, end.x, end.y);
-            all.push((Shape::Rect(row), INK));
+            all.push((Shape::Rect(row), ink));
         }
     }
     if let Some([from, to]) = thumb(length, range) {
         let (start, end) = (place(from, 3.0), place(to, 12.0));
         let mut path = Path::new();
         path.add_rounded(Rect::new(start.x, start.y, end.x, end.y), [[4.5; 2]; 4]);
-        all.push((Shape::Path(path, Rule::NonZero), INK));
+        all.push((Shape::Path(path, Rule::NonZero), ink));
     }
     all
 }

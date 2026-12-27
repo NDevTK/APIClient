@@ -27,6 +27,7 @@ use crate::member::{Built, attribute, does, web};
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
+use crate::scheme;
 use crate::security_policy;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
@@ -1101,19 +1102,28 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
         let element = s.mem.get(frame).element;
         let found = boxes::ready_as_is(s).map(|styled| {
             let size = |view: Option<View<'_>>| {
+                let shows = view.as_ref().map_or(0, |view| {
+                    scheme::within(&view.style(element), styled.schemes)
+                });
                 let own = view.and_then(|view| view.own(element).map(|own| content_size(&own)));
-                own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32))
+                let size = own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32));
+                (size, shows)
             };
             boxes::view(s.interpreter, s.mem, &styled, size)
         });
         s.interpreter.enter_realm(s.mem, home);
-        let size = found?;
-        if s.mem.edit(extent).measure(size, count) {
+        let (size, shows) = found?;
+        if s.mem.edit(extent).measure(size, shows, count) {
             let realm = s.mem.get(frame).realm;
             within(s.interpreter, s.mem, realm, window::is_resized);
         }
     }
     Ok(())
+}
+
+/// HTML §7.3.1.1: the document of the frame whose realm runs is the "initial about:blank" that it began with.
+pub fn is_initial(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(current(interpreter, mem)).is_initial != 0
 }
 
 /// The documents of the page's frames that this renderer has, each with how often something in it was scrolled, how often something was
@@ -1136,13 +1146,14 @@ pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u
         .collect()
 }
 
-/// The document that a container shows in its box of this size, for a picture of it in a world of its own. None for one of another
+/// The document that a container shows in its box of this size, with these bits of `scheme`, for a picture of it in a world of its own. None for one of another
 /// renderer.
 pub fn pictured(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     element: Ref<Node>,
     size: [u32; 2],
+    shows: u16,
 ) -> Option<Ref<Node>> {
     let frame = of_element(interpreter, mem, element)?;
     let Frame { realm, is_far, .. } = *mem.get(frame);
@@ -1152,7 +1163,7 @@ pub fn pictured(
     let window = window::of_realm(mem, realm);
     let extent = mem.get(window).extent;
     let count = mem.get(extent).measured;
-    mem.edit(extent).measure(Some(size), count);
+    mem.edit(extent).measure(Some(size), shows, count);
     Some(mem.get(window).document)
 }
 

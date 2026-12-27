@@ -110,6 +110,7 @@ pub mod request;
 pub mod resize;
 pub mod scan;
 pub mod scheduler;
+pub mod scheme;
 pub mod script;
 pub mod search_params;
 pub mod security_policy;

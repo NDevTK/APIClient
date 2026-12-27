@@ -16,6 +16,7 @@ use raster::image::Album;
 use raster::list::{Below, List as Items, Picture};
 use raster::matrix::Matrix;
 use raster::path::Area as Part;
+use raster::scroll_bar::Colors;
 use raster::{Pixel, Tile};
 use renderer_solver::Picture as Page;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -59,6 +60,9 @@ struct Now {
     window: [u32; 2],
     scrolled: [u32; 2],
     bars: [u32; 2],
+    bar_colors: Colors,
+    /// What is below all of it.
+    ground: u32,
     wheels: u32,
     holds: Vec<Area>,
     layers: Layers,
@@ -127,6 +131,15 @@ fn number(v: f32) -> Number {
     })
 }
 
+/// Red, green and blue as a message has them, over white.
+fn packed([red, green, blue, alpha]: [u8; 4]) -> u32 {
+    let of = |part: u8| {
+        let sum = u32::from(part) * u32::from(alpha) + 255 * (255 - u32::from(alpha));
+        ((sum + 127) / 255) as u8
+    };
+    u32::from_be_bytes([0, of(red), of(green), of(blue)])
+}
+
 impl Now {
     fn of((at, page): (u32, Box<Page>), art: &mut Art) -> Now {
         let Page {
@@ -135,10 +148,12 @@ impl Now {
             window,
             scrolled,
             bars,
+            bar_colors,
             wheels,
             holds,
             ..
         } = *page;
+        let ground = painted.ground.map_or(0x00FF_FFFF, packed);
         let area = |[left, top, right, bottom]: [u32; 4]| Area {
             left,
             top,
@@ -178,6 +193,8 @@ impl Now {
             window,
             scrolled,
             bars,
+            bar_colors,
+            ground,
             wheels,
             holds,
             layers,
@@ -505,8 +522,10 @@ impl Drawing {
             wheels: now.wheels,
             across: now.bars[0],
             down: now.bars[1],
+            thumb: packed(now.bar_colors.thumb),
+            track: packed(now.bar_colors.track),
             holds: List::new(now.holds.clone()).expect("no more than that"),
-            ground: 0x00FF_FFFF,
+            ground: now.ground,
             stills: (0..).zip(&now.layers.all).map(still).sum(),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
             backdrops: List::new(backdrops).expect("no more than there are layers"),
