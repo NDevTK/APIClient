@@ -13,7 +13,7 @@ use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::typing;
 use crate::visit::{Key, Keys};
-use crate::{control, document, event, focus, tasks, view, window};
+use crate::{control, document, event, frames, page_focus, pointer, tasks, view, window};
 use renderer_dom::Node;
 use renderer_dom::focus as kept;
 use renderer_heap::{List, Mem, Ref, Value};
@@ -27,7 +27,7 @@ use renderer_js::store::Store;
 use renderer_js::text;
 
 /// Has the page do what a key of the person's leads to, in a task of its own.
-pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
+pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let Keys {
         alt,
         control,
@@ -41,7 +41,13 @@ pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let cells: Vec<Value> = texts.into_iter().chain(numbers).chain(is).collect();
     let cells = List::default().extend(mem, cells);
     let given = Row::value(Row::of(mem, cells));
-    tasks::queue(interpreter, mem, web(interpreter.store).types, [given]);
+    // They go to the document that has the focus. Who runs the page knows which of its renderers has that.
+    let focused = page_focus::focused(interpreter, mem);
+    let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
+    let realm = realm.unwrap_or(interpreter.realm);
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        tasks::queue(interpreter, mem, web(interpreter.store).types, [given]);
+    });
 }
 
 /// The key that a task has.
@@ -244,9 +250,8 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             let is_free = !(of.keys.control || of.keys.meta || of.keys.alt);
             match (&of.key[..], by) {
                 ("Tab", _) if is_free => {
-                    let next = need!(focus::next_stop(s, !of.keys.shift));
-                    let next = next.map_or(Value::HOLE, Value::object);
-                    s.run_last(web(store).refocus, [next, Value::int(focus::SCROLLS)])
+                    let is_on = Value::boolean(!of.keys.shift);
+                    s.run_last(web(store).tabs, [is_on, Value::HOLE])
                 }
                 ("Enter", Some(person::Presses::Button)) => clicks(s, at, GOT, DONE),
                 // It clicks as the key goes up.
@@ -255,8 +260,10 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 }
                 _ if is_free || of.key == "Home" || of.key == "End" => {
                     let height = window::sizes(s.interpreter, s.mem).view[1];
-                    if let Some(by) = of.scrolls(height.into()) {
-                        need!(view::turn(s, at, by));
+                    if let Some(by) = of.scrolls(height.into())
+                        && !need!(view::turn(s, at, by))
+                    {
+                        pointer::turns_around(s, by);
                     }
                     Next::Return(Value::UNDEFINED)
                 }

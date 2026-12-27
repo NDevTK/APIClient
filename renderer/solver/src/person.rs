@@ -5,8 +5,16 @@
 use crate::explorer::{Explorer, Here, Waiting, Waits};
 use crate::network::Given;
 use crate::stand::Stand;
-use renderer_page::{Act, Changed, Key, Keys, Pages, Pointer, Window};
+use renderer_page::others::From;
+use renderer_page::{Act, Became, Changed, Key, Keys, Pages, Pointer, Window};
 use std::collections::VecDeque;
+
+/// Where a message comes from: `others::From` with its text.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Sender {
+    Window([u32; 2], String),
+    Port(u32),
+}
 
 /// What the person does.
 #[derive(Clone, PartialEq, Debug)]
@@ -17,6 +25,36 @@ pub enum Input {
     Key(Typed),
     /// So many entries on in the session history.
     Goes(i32),
+    /// What `Changed` has of the same names, with their texts and bytes.
+    Windows(Became),
+    PostsTaken(u32),
+    Moves {
+        address: String,
+        replaces: bool,
+    },
+    FrameGoes {
+        window: u32,
+        number: u32,
+    },
+    Posted {
+        from: Sender,
+        value: Vec<u8>,
+        ports: Vec<u32>,
+    },
+    PortCloses(u32),
+    Focuses {
+        window: u32,
+        is_left: bool,
+    },
+    Tabs {
+        window: u32,
+        is_on: bool,
+    },
+    Turns {
+        window: u32,
+        delta: [f64; 2],
+    },
+    Touched,
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
         markup: String,
@@ -69,6 +107,38 @@ impl Input {
                 keys: of.keys,
             }),
             Input::Content { markup, seen } => Changed::Content { markup, seen },
+            Input::Windows(what) => Changed::Windows(what),
+            Input::FrameGoes { window, number } => Changed::FrameGoes {
+                window: *window,
+                number: *number,
+            },
+            Input::Moves { address, replaces } => Changed::Moves {
+                address,
+                replaces: *replaces,
+            },
+            Input::PostsTaken(bytes) => Changed::PostsTaken(*bytes),
+            Input::Posted { from, value, ports } => Changed::Posted {
+                from: match from {
+                    Sender::Window(windows, origin) => From::Window(*windows, origin),
+                    Sender::Port(number) => From::Port(*number),
+                },
+                value,
+                ports,
+            },
+            Input::PortCloses(number) => Changed::PortCloses(*number),
+            Input::Focuses { window, is_left } => Changed::Focuses {
+                window: *window,
+                is_left: *is_left,
+            },
+            Input::Tabs { window, is_on } => Changed::Tabs {
+                window: *window,
+                is_on: *is_on,
+            },
+            Input::Turns { window, delta } => Changed::Turns {
+                window: *window,
+                delta: *delta,
+            },
+            Input::Touched => Changed::Touched,
             Input::Goes(delta) => return Err(*delta),
         })
     }

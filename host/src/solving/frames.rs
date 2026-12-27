@@ -10,12 +10,14 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{Size, Within};
-use apiclient_messages::{FrameOf, List, Request, Str};
+use apiclient_messages::visit::{Size, Target, Within};
+use apiclient_messages::windows::Navigable;
+use apiclient_messages::{Cache, FrameOf, List, Policy, Request, Str};
 use apiclient_net::Header;
 use apiclient_renderer::Asked;
 use apiclient_zone::egress_policy::DocRecord;
-use apiclient_zone::request_referrer::request_referrer;
+use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
+use csp::sandbox::Flags;
 use fetch_metadata::Origin;
 use mime_sniff::Comes;
 use url::Url;
@@ -33,6 +35,8 @@ pub struct Around {
     /// The page whose renderer has the container, and the request there that led to the document.
     pub page: PageId,
     pub request: Request,
+    /// The number of its window there.
+    pub window: Navigable,
     /// The origins of the documents around it, the innermost first.
     pub origins: Arc<[Origin]>,
     /// The words that all sandboxes around it allow, or none where it is in none.
@@ -60,6 +64,9 @@ pub enum Far {
     Comes(Box<Framed>),
     /// This page shows it, and when its container was told that it is elsewhere, until that one was told that it is loaded as well.
     Is(PageId, Option<Instant>),
+    /// The same after it went to a fragment of itself, for which its container says `load` once it said how large it is: as Chrome 159
+    /// (testing/wire_frame_goes_native.mjs).
+    Moves(PageId),
     /// No renderer has it.
     Nothing,
 }
@@ -81,6 +88,14 @@ fn words(of: &str) -> BTreeSet<String> {
     all.map(str::to_ascii_lowercase).collect()
 }
 
+/// HTML §7.1.1 "serialization of an origin", as a page sees it.
+pub fn shown(origin: &Origin) -> String {
+    match origin {
+        Origin::Opaque(_) => "null".to_owned(),
+        origin => serialized_origin(origin),
+    }
+}
+
 /// The words that both sandboxes allow.
 fn both(around: Option<&str>, own: Option<&str>) -> Option<String> {
     let allowed = match (around, own) {
@@ -89,11 +104,6 @@ fn both(around: Option<&str>, own: Option<&str>) -> Option<String> {
         (Some(a), Some(b)) => words(a).intersection(&words(b)).cloned().collect(),
     };
     Some(Vec::from_iter(allowed).join(" "))
-}
-
-/// Whether its words leave a document without the origin that its address has.
-fn is_alone(sandbox: Option<&str>) -> bool {
-    sandbox.is_some_and(|words| !words.split(' ').any(|word| word == "allow-same-origin"))
 }
 
 /// Whether the response of a document at this address refuses frames in documents of these origins. One that the renderer of its container
@@ -124,6 +134,47 @@ pub struct Container<'a> {
     /// What is around that document, where a frame shows it too.
     pub around: Option<&'a Around>,
     pub top_level_site: &'a str,
+    /// The document of another renderer that has the frame go there, where one has.
+    pub by: Option<&'a DocumentRecord>,
+}
+
+/// Where a document of another renderer has a window go, until the renderer that has the container asks for it.
+pub struct Going {
+    /// The number by which that one was told of it.
+    pub number: u32,
+    pub to: Target,
+    pub by: DocumentRecord,
+    pub is_reload: bool,
+}
+
+impl Going {
+    /// The request of the container's renderer, as it is.
+    pub fn asks(self, asked: &mut Asked) -> DocumentRecord {
+        let Target {
+            method,
+            address,
+            headers,
+            body,
+            policy,
+            ..
+        } = self.to;
+        asked.method = method.to_string();
+        asked.address = address.to_string();
+        let headers = headers.iter();
+        let headers = headers.map(|of| (of.name.to_string(), of.value.as_bytes().to_vec()));
+        asked.headers = headers.collect();
+        asked.body = body.map(|body| body.to_vec());
+        // What that one states for its own requests is not for this.
+        asked.policy = Policy::Unstated;
+        if self.is_reload {
+            asked.cache = Cache::NoCache;
+        }
+        let stated = ReferrerPolicy::named(&policy);
+        DocumentRecord {
+            referrer_policy: stated.unwrap_or(self.by.referrer_policy),
+            ..self.by
+        }
+    }
 }
 
 impl Container<'_> {
@@ -135,6 +186,7 @@ impl Container<'_> {
         Around {
             page: self.page,
             request,
+            window: frame.window,
             origins: origins.cloned().collect(),
             sandbox: both(sandbox, frame.sandbox.as_deref()),
             name: frame.name.to_string(),
@@ -166,7 +218,7 @@ impl Container<'_> {
         {
             around.sandbox = both(around.sandbox.as_deref(), Some(&own));
         }
-        let is_alone = is_alone(around.sandbox.as_deref());
+        let is_alone = Flags::of(around.sandbox.as_deref()).is_alone();
         let own = origin_of_url(&url);
         if !is_alone && own == self.record.origin {
             return Came::Near(Outcome::Response(response));
@@ -188,11 +240,14 @@ impl Container<'_> {
         let mut around = self.holds(asked.request, frame);
         around.own = self.own();
         let is_srcdoc = asked.address == "about:srcdoc";
+        let by = self.by.unwrap_or(self.record);
+        let is_blank = asked.address.split(['?', '#']).next() == Some("about:blank");
         let found = match is_srcdoc {
             true => {
                 let body = asked.body.clone().unwrap_or_default();
                 Some(("text/html;charset=utf-8".to_owned(), body))
             }
+            false if is_blank => Some(("text/html;charset=utf-8".to_owned(), Vec::new())),
             false => data_url::read(&asked.address),
         };
         let Some((kind, body)) = found else {
@@ -213,19 +268,24 @@ impl Container<'_> {
             body,
             stream: None,
             tainting: "basic",
-            referrer: request_referrer(&self.record.url, policy, &asked.address)
-                .filter(|_| !matches!(self.record.origin, Origin::Opaque(_))),
+            referrer: request_referrer(&by.url, policy, &asked.address)
+                .filter(|_| !matches!(by.origin, Origin::Opaque(_))),
             violates: Box::default(),
         };
-        let base = if is_srcdoc {
-            self.record.url.clone()
+        let base = if is_srcdoc || is_blank {
+            by.url.clone()
         } else {
             String::new()
+        };
+        // §7.3.2.1 "determine the origin": that of who sent the frame there.
+        let origin = match is_blank && !Flags::of(around.sandbox.as_deref()).is_alone() {
+            true => by.origin.clone(),
+            false => Origin::Opaque(opaque),
         };
         let policies = asked.guards.iter();
         let policies = policies.map(|(is_enforced, _, policy)| (*is_enforced, policy.clone()));
         let around = (around, policies.collect());
-        self.framed(around, Origin::Opaque(opaque), response, base)
+        self.framed(around, origin, response, base)
     }
 
     /// What 'self' is in the policies of the document with the container.
@@ -300,19 +360,20 @@ impl TryFrom<&Framed> for Within {
     /// None for what no message holds.
     fn try_from(of: &Framed) -> Result<Within, ()> {
         let origins = of.around.origins.iter();
-        let origins = origins.map(|origin| match origin {
-            Origin::Opaque(_) => Str::new("null"),
-            origin => Str::new(serialized_origin(origin)),
-        });
+        let origins = origins.map(|origin| Str::new(shown(origin)));
         let around: Option<Vec<_>> = origins.collect();
         let sandbox = of.around.sandbox.as_deref().map(Str::new);
         Ok(Within {
             around: List::new(around.ok_or(())?).ok_or(())?,
+            // Whoever begins the document has them.
+            windows: List::new(Vec::new()).ok_or(())?,
+            others: List::new(Vec::new()).ok_or(())?,
             sandbox: match sandbox {
                 Some(words) => Some(words.ok_or(())?),
                 None => None,
             },
             is_cross_site: of.document.record.is_cross_site,
+            site: Str::new(&of.top_level_site[..]).ok_or(())?,
             base: Str::new(&of.base[..]).ok_or(())?,
             own: Str::new(&of.around.own[..]).ok_or(())?,
         })
@@ -331,7 +392,6 @@ mod tests {
         let words = "allow-scripts ALLOW-SAME-ORIGIN";
         let both = of(Some(words), None).expect("it is in one");
         assert_eq!(both, "allow-same-origin allow-scripts");
-        assert!(!is_alone(Some(&both)) && is_alone(Some("allow-scripts")) && !is_alone(None));
         assert_eq!(
             of(Some(words), Some("allow-scripts allow-forms")).as_deref(),
             Some("allow-scripts")

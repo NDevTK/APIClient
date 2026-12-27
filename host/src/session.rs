@@ -682,6 +682,15 @@ impl Session {
             }
             return;
         }
+        let did = match did {
+            Did::Posts { post } => return self.solving.posts(page, post),
+            Did::Ports { does } => return self.solving.port_does(page, &does),
+            Did::Focuses { window, is_left } => return self.solving.focuses(page, window, is_left),
+            Did::Tabs { window, is_on } => return self.solving.tabs(page, window, is_on),
+            Did::Turns { by } => return self.solving.turns(page, by),
+            Did::Leaves { to } => return self.leaves(page, to, document, false),
+            did => did,
+        };
         if let Some(around) = self.solving.around(page) {
             let (container, request) = (around.page, around.request);
             return self.frame_did(page, (container, request), did, &document);
@@ -731,10 +740,6 @@ impl Session {
                     view.changed = true;
                 }
             }
-            Did::Leaves { to } => {
-                self.solving.asks_to_go(page);
-                self.page_navigates(&to, document);
-            }
             Did::Reloads => {
                 self.solving.asks_to_go(page);
                 if let Some((navigation, entry)) = self.history.reload(false) {
@@ -745,6 +750,13 @@ impl Session {
                     self.load(entry, CacheMode::NoCache, navigation, false, None);
                 }
             }
+            Did::Windows { .. }
+            | Did::Posts { .. }
+            | Did::Ports { .. }
+            | Did::Leaves { .. }
+            | Did::Focuses { .. }
+            | Did::Tabs { .. }
+            | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 if let Some((navigation, entry)) = self.history.traverse_by_delta(delta.0, false) {
                     self.load(entry, CacheMode::Default, navigation, true, None);
@@ -755,8 +767,9 @@ impl Session {
 
     /// The document that a frame shows did something. Its title, its icon and the pointer over it are nothing of the page's.
     ///
-    /// Residual. Not covered: that it navigates, and that its entries are those of the page's session history. The next diff builds: both,
-    /// with `Goes` for a frame from outside of it. Absence shows as: a link in an embedded page that does nothing.
+    /// Residual. Not covered: its entries are none of the page's session history, `history.back()` in it does nothing, and one that a form brought is
+    /// loaded again without what the form sent. The next diff builds: the one history of all the documents of a page. Absence shows as: a person
+    /// who goes back and leaves the page, where Chrome has the frame go back.
     fn frame_did(
         &mut self,
         page: solving::PageId,
@@ -777,11 +790,48 @@ impl Session {
                 let (key, value) = (key.as_deref(), value.as_deref());
                 self.storage.stored(&area, &origin, key, value);
             }
-            Did::Leaves { to } => eprintln!(
-                "[host] @STAYS {}",
-                json_object!("url": &document.url, "address": &to.address[..], "why": "a frame that navigates")
-            ),
+            Did::Reloads => {
+                let to = Target {
+                    method: Str::new("GET").expect("it is short"),
+                    address: Str::new(&document.url[..]).expect("a renderer said it"),
+                    headers: List::new(Vec::new()).expect("none"),
+                    body: None,
+                    replaces: true,
+                    window: Str::new("").expect("it is short"),
+                    policy: Str::new("").expect("it is short"),
+                    is_download: false,
+                    other: None,
+                };
+                self.leaves(page, to, document.clone(), true);
+            }
             _ => {}
+        }
+    }
+
+    /// A document goes somewhere, or has another window go there.
+    fn leaves(
+        &mut self,
+        page: solving::PageId,
+        to: Target,
+        document: DocumentRecord,
+        is_reload: bool,
+    ) {
+        // A new window is none of the page's, and no more is a file.
+        let is_new = !to.window.is_empty() || to.is_download;
+        let leads = match is_new {
+            true => solving::Leads::Page(page, to),
+            false => self.solving.leads(page, (to, &document), is_reload),
+        };
+        match leads {
+            solving::Leads::Page(top, to) => {
+                self.solving.asks_to_go(top);
+                self.page_navigates(&to, document);
+            }
+            solving::Leads::Nowhere => eprintln!(
+                "[host] @STAYS {}",
+                json_object!("url": &document.url, "why": "a window that it may not have go")
+            ),
+            solving::Leads::Done => {}
         }
     }
 
@@ -1061,6 +1111,7 @@ impl Session {
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
             self.zone.start_due(&mut self.net, Instant::now());
+            let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
             self.solving.run_visits(Instant::now());
             self.settle();
@@ -1087,7 +1138,7 @@ impl Session {
             self.give_work();
             // What each of these left to another is due at once.
             let (next_send, next_run) = (self.zone.next_due(), self.solving.next_run());
-            let due = [next_act, next_picture, next_send, next_run];
+            let due = [next_act, next_news, next_picture, next_send, next_run];
             let due = due.into_iter().flatten().min();
             let waits = !self.waiting.is_empty() || !self.heads.is_empty();
             if self.view.is_none() && !waits && !self.solving.is_busy() {

@@ -153,7 +153,9 @@ impl Conversation {
                 assert!(self.open.contains_key(request), "it has its answer");
                 return;
             }
-            ToRenderer::FrameIs { request, document } => {
+            ToRenderer::FrameIs {
+                request, document, ..
+            } => {
                 let is_known = self.documents.contains_key(document);
                 assert!(
                     !is_known && !self.pages.contains_key(document),
@@ -239,6 +241,11 @@ impl Conversation {
                 document,
                 last: true,
                 ..
+            }
+            | ToRenderer::Posted {
+                document,
+                last: true,
+                ..
             } => {
                 let state = self.documents.get(document);
                 let stands = matches!(state, Some(State::Solving | State::Resting));
@@ -247,7 +254,7 @@ impl Conversation {
                 *self.inputs.entry(*document).or_default() += 1;
                 return;
             }
-            ToRenderer::Content { .. } => return,
+            ToRenderer::Content { .. } | ToRenderer::Posted { .. } => return,
             ToRenderer::Commit {
                 document, paths, ..
             } => {
@@ -652,7 +659,6 @@ mod tests {
         else {
             unreachable!("it is one");
         };
-        let empty = Str::new("").unwrap();
         ToHost::Ask {
             document,
             client,
@@ -670,11 +676,12 @@ mod tests {
             policy: Policy::Unstated,
             is_prefetch,
             frame: Some(FrameOf {
+                window: apiclient_messages::windows::Navigable(1),
                 name: Str::new("").unwrap(),
                 sandbox: None,
                 allow: Str::new("").unwrap(),
-                policy: empty,
                 replaces: true,
+                goes: 0,
             }),
             integrity,
             guards,
@@ -1112,6 +1119,7 @@ mod tests {
         let is = |request| ToRenderer::FrameIs {
             request: Request(request),
             document: Document(3),
+            referrer: Str::new("").expect("it is short"),
         };
         let asks = |request, is| {
             let mut message = ask(1, request, 0, None);
@@ -1142,6 +1150,7 @@ mod tests {
         let is = ToRenderer::FrameIs {
             request: Request(1),
             document: Document(3),
+            referrer: Str::new("").expect("it is short"),
         };
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
         conversation.say(&is);
@@ -1229,6 +1238,7 @@ mod tests {
                 headers: vec![("x-a".to_owned(), vec![b'a'; header])],
                 body: vec![b'b'; body],
                 violates: vec![2],
+                referrer: String::new(),
             })
         };
         let end = |messages: &[ToRenderer]| match messages.last() {

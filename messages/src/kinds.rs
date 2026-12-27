@@ -122,7 +122,8 @@ choice! {
         } = 12,
         /// The document that this request of a frame asks for is of this renderer, and has this number once all of its answer came. It runs
         /// in the page of the document that asked, with the paths of that, and is no page of its own: it rests and ends with that one.
-        FrameIs { request: Request, document: Document, } = 13,
+        /// `referrer`: its `document.referrer`, as far as the redirects behind the request left that.
+        FrameIs { request: Request, document: Document, referrer: Str<8192>, } = 13,
         /// The document that this request led to in another renderer is loaded, so many milliseconds behind the request's end.
         FrameLoaded { request: Request, took: u32, } = 14,
         /// The next bytes of the `visit::Content` of a document, which is a page of the browser's own, and whether they are the last. It has
@@ -138,6 +139,13 @@ choice! {
         Socket { request: Request, took: u32, hears: Hears, } = 16,
         /// This came of the answer to a request that is wanted as it comes, so many milliseconds behind the asking.
         Stream { request: Request, took: u32, comes: Comes, } = 17,
+        /// The next bytes of a `windows::Posted` for the document, and whether they are the last, as `Content` has them.
+        Posted {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 19,
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,

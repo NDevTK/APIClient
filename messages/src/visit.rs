@@ -2,7 +2,9 @@
 //! a message may be, and go in parts of it.
 
 use crate::field::{choice, record};
-use crate::{Bytes, Field, List, Piece, Str, Wrong};
+use crate::ports::{self, Port};
+use crate::windows::{Change, Navigable, Post};
+use crate::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
 
 /// The most bytes of one thing that a page did, and so of a text in it: an item that fills Chrome's quota of 5 Mi units
 /// (renderer/web/src/storage.rs), three bytes each.
@@ -60,10 +62,16 @@ record! {
     pub struct Within {
         /// HTML §7.2.4 `location.ancestorOrigins`: each document's origin as its serialization, the innermost first.
         pub around: List<Str<1024>, DEEPEST>,
+        /// Their windows, in the same order.
+        pub windows: List<Navigable, DEEPEST>,
+        /// The other windows of the page, each as it is there.
+        pub others: List<Change, DEEPEST>,
         /// HTML §7.1.5 Sandboxing: the words that all sandboxes around it allow, or none where it is in none.
         pub sandbox: Option<Str<1024>>,
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
         pub is_cross_site: bool,
+        /// The site of the page, as a scheme and a host.
+        pub site: Str<1024>,
         /// "Fallback base URL", for a document whose address is none that others are resolved by, or empty.
         pub base: Text,
         /// The origin that 'self' is in the policies that the document has from the one around it, or empty where it has its own.
@@ -183,6 +191,24 @@ choice! {
         Key { key: Key, } = 3,
         /// They go to another entry of the session history that is of this document.
         Goes { delta: Delta, } = 4,
+        /// A window of the page that another renderer shows, or whose container it has, is another one now.
+        Windows { change: Change, } = 5,
+        /// So many bytes of the messages that the page posted to other renderers went on, so it may say as many more.
+        PostsTaken { bytes: u32, } = 6,
+        /// A document of another renderer has a window go somewhere whose container is in this one, which asks for it as a frame's document, with
+        /// this number.
+        FrameGoes { window: Navigable, number: u32, } = 7,
+        /// A document of another renderer has the page go to this address, which is its own but for the fragment.
+        Moves { address: Str<{ ToRenderer::ADDRESS }>, replaces: bool, } = 8,
+        /// The other end of this port, or its owner, is gone, and all that it posted came.
+        PortCloses { port: Port, } = 9,
+        /// What `Did` has of these names, in another renderer. The window is the page's own where Tab comes into it.
+        Focuses { window: Navigable, is_left: bool, } = 10,
+        Tabs { window: Navigable, is_on: bool, } = 11,
+        /// The wheel was turned so far over this window.
+        Turns { window: Navigable, by: Place, } = 12,
+        /// They did something in a document in one of its frames that another renderer has: HTML §6.4.2 "activation notification".
+        Touches = 13,
     }
 }
 
@@ -289,6 +315,19 @@ choice! {
         Icon { address: Text, } = 10,
         /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`.
         Cursor { name: Str<16>, } = 11,
+        /// A window whose container it has is there, or gone, or has another name, or its own has.
+        Windows { change: Change, } = 12,
+        /// It posts a message to a window or a port of another renderer.
+        Posts { post: Post, } = 13,
+        Ports { does: ports::Does, } = 14,
+        /// HTML §6.6.2: this window has the focus of the page from now on. `is_left`: whether what had it in the document that loses it is to have it
+        /// no more.
+        Focuses { window: Navigable, is_left: bool, } = 15,
+        /// Tab goes on into this window of another renderer, or from the page's own to what is behind its container; or back, with `is_on` not
+        /// true.
+        Tabs { window: Navigable, is_on: bool, } = 16,
+        /// The wheel was turned so far, for which the page has no use: it is for the document around it.
+        Turns { by: Place, } = 17,
     }
 }
 
@@ -340,6 +379,8 @@ record! {
         pub policy: Str<64>,
         /// HTML §4.6.6 Downloading resources: the document is to be kept as a file.
         pub is_download: bool,
+        /// The window that gets the document, where that is not the page's own and its container is in another renderer.
+        pub other: Option<Navigable>,
     }
 }
 
