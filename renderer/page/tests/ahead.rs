@@ -3,7 +3,6 @@
 
 use renderer_base::Work;
 use renderer_heap::{Value, World};
-use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_page::{Answer, ImageFile, Pages, Reply, Rest, Use, Visit};
 
@@ -29,15 +28,9 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
-            Rest::Input => {
-                let parser = Pages::parser(&world);
-                match parts.next() {
-                    Some(part) => {
-                        let part = Value::name(store.name(part).0);
-                        Parser::feed(&mut world.mem, parser, part);
-                    }
-                    None => Parser::close(&mut world.mem, parser),
-                }
+            Rest::Waits { requests, .. } if requests > open.len() as u32 => {
+                let part = parts.next().map(|part| Value::name(store.name(part).0));
+                pages.feed(&mut world, part);
             }
             Rest::Ask(of) => {
                 let sent = pages.sent(&world, of);
@@ -49,9 +42,8 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                 open.push((of, name));
             }
             Rest::Waits { .. } if parts.len() > 0 => {
-                let (parser, part) = (Pages::parser(&world), parts.next().expect("another"));
-                let part = Value::name(store.name(part).0);
-                Parser::feed(&mut world.mem, parser, part);
+                let part = parts.next().expect("another");
+                pages.feed(&mut world, Some(Value::name(store.name(part).0)));
             }
             // A frame, in which a lazy image is near, comes before the server's next answer.
             Rest::Waits {
