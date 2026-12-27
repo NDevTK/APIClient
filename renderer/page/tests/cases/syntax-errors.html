@@ -1,0 +1,27 @@
+<!doctype html>
+<body>
+<script>/*print*/</script>
+<script>
+  // Where a text that is no script is said to be wrong: the file, the line and the column.
+  const first = +/:(\d+):\d+/.exec(new Error().stack)[1], lines = [];
+  onerror = (message, address, line, column) => {
+    lines.push([message.replace(/Failed to execute '\w+' on '\w+': /, ""), address.split("/").pop(), line < first ? line : `${line - first} of the page`, column].join(" "));
+    return true;
+  };
+  onload = () => setTimeout(() => lines.sort().forEach(line => print(line)), 200);
+  const make = text => { const s = document.createElement("script"); s.text = text; document.body.append(s); };
+</script>
+<script>let a = 1;
+  let a = 2;</script>
+<p><script>print("no text</script>
+<script>make("\n  1 +")</script>
+<script>eval("(")</script>
+<script>(0, eval)("\n (")</script>
+<script>new Function("a", "}")</script>
+<script>setTimeout("\n  )")</script>
+<script src="wrong.js"></script>
+<script type=module>
+ import { from "x";</script>
+<script type=module src="wrong.js?module"></script>
+<script>location.href = "javascript:1 +"</script>
+<script>import("./wrong.js?import").catch(e => lines.push(["import", e.name, e.message].join(" ")));</script>
