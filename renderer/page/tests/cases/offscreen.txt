@@ -1,0 +1,112 @@
+# Google Chrome for Testing 159.0.8154.112
+made [object OffscreenCanvas] true 0 0 2 0
+sides  TypeError: Failed to construct 'OffscreenCanvas': 2 arguments required, but only 0 present.
+sides 1 TypeError: Failed to construct 'OffscreenCanvas': 2 arguments required, but only 1 present.
+sides -1,1 TypeError: Failed to construct 'OffscreenCanvas': Value is outside the 'unsigned long' value range.
+sides 1.7,2 [1,2]
+sides NaN,1 TypeError: Failed to construct 'OffscreenCanvas': Value is not of type 'unsigned long'.
+sides 1099511627776,1 TypeError: Failed to construct 'OffscreenCanvas': Value is outside the 'unsigned long' value range.
+sides 9007199254740992,1 TypeError: Failed to construct 'OffscreenCanvas': Value is outside the 'unsigned long' value range.
+sides 4294967296,2 TypeError: Failed to construct 'OffscreenCanvas': Value is outside the 'unsigned long' value range.
+sides 70000,1 [70000,1]
+sides null,undefined TypeError: Failed to construct 'OffscreenCanvas': Value is not of type 'unsigned long'.
+sides [object Object],1 TypeError: Failed to construct 'OffscreenCanvas': Value is not of type 'unsigned long'.
+called TypeError: Failed to construct 'OffscreenCanvas': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+no constructor TypeError: Failed to construct 'OffscreenCanvasRenderingContext2D': Illegal constructor
+no bitmap of it TypeError: Failed to construct 'ImageBitmap': Illegal constructor
+context [object OffscreenCanvasRenderingContext2D] true true false null
+kind experimental-webgl TypeError: Failed to execute 'getContext' on 'OffscreenCanvas': The provided value 'experimental-webgl' is not a valid enum value of type OffscreenRenderingContextType.
+kind  TypeError: Failed to execute 'getContext' on 'OffscreenCanvas': The provided value '' is not a valid enum value of type OffscreenRenderingContextType.
+kind 2D TypeError: Failed to execute 'getContext' on 'OffscreenCanvas': The provided value '2D' is not a valid enum value of type OffscreenRenderingContextType.
+kind undefined TypeError: Failed to execute 'getContext' on 'OffscreenCanvas': The provided value 'undefined' is not a valid enum value of type OffscreenRenderingContextType.
+settings {"alpha":true,"colorSpace":"srgb","colorType":"unorm8","desynchronized":false,"toneMapping":{"mode":"standard"},"willReadFrequently":false}
+settings given {"alpha":false,"colorSpace":"srgb","colorType":"unorm8","desynchronized":false,"toneMapping":{"mode":"standard"},"willReadFrequently":true}
+font 10px sans-serif
+direction inherit
+textAlign start
+textBaseline alphabetic
+fillStyle #000000
+lang inherit
+letterSpacing 0px
+2em Ahem | 20px Ahem
+20px Ahem | 20px Ahem
+inherit | 10px Ahem
+nothing | 10px Ahem
+#000000
+measured [39.99993896484375,39.99993896484375,0.0000152587890625,8,2]
+measured then [39.99993896484375,0.0000152587890625]
+measured of a new one [0,39.99995422363281]
+rtl 39.99993896484375
+drawn 00000000 ff0000ff ff0000ff 00000000 / 0000ff80 00000000 00000000 00000000
+read [0,0,0,0,255,0,0,255]
+a new side 3 0 #000000 00000000 00000000 00000000 / 00000000 00000000 00000000
+the same side 00ff00ff 00000000 00000000 / 00000000 00000000 00000000 then 00000000 00000000 00000000 / 00000000 00000000 00000000 #000000
+a wrong side TypeError: Failed to set the 'width' property on 'OffscreenCanvas': Value is outside the 'unsigned long' value range.
+to a bitmap [object ImageBitmap] 3x2 00ff00ff 00ff00ff 00000000 / 00000000 00000000 00000000 left 00000000 00000000 00000000 / 00000000 00000000 00000000 #00ff00
+without a context InvalidStateError: Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': Cannot transfer an ImageBitmap from an OffscreenCanvas with no context
+without pixels UnknownError: Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': ImageBitmap construction failed
+without alpha ["000000ff 000000ff 000000ff 000000ff 000000ff","800000ff 000000ff bfbfbfff bfbfbfff ffffffff",[0,0,0,255],"800000ff 000000ff bfbfbfff bfbfbfff ffffffff","000000ff 000000ff 000000ff 000000ff 000000ff","000000ff 000000ff 000000ff 000000ff 000000ff","000000ff"]
+drawn as a pattern 00ff00ff 00ff00ff 00000000 00ff00ff
+into a page's 00000000 00000000 00000000 00000000 / 00000000 00ff00ff 00ff003f 00000000 / 00000000 00000000 00000000 00000000 / 00000000 00000000 00000000 00000000
+drawn empty InvalidStateError: Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The image argument is an OffscreenCanvas element with a width or height of 0.
+closed 0 0
+drawn closed InvalidStateError: Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The image source is detached
+handlers contextlost null
+a file [object Blob] image/png true 137,80,78,71,13,10,26,10
+a file of another kind image/png
+a file of nothing IndexSizeError: Failed to execute 'convertToBlob' on 'OffscreenCanvas': The size of the OffscreenCanvas is zero.
+a file of none InvalidStateError: Failed to execute 'convertToBlob' on 'OffscreenCanvas': The OffscreenCanvas has no rendering context.
+a file, wrong TypeError: Failed to execute 'convertToBlob' on 'OffscreenCanvas': The provided value is not of type 'ImageEncodeOptions'.
+no source TypeError: Failed to execute 'createImageBitmap' on 'Window': 1 argument required, but only 0 present.
+a whole [object ImageBitmap] 0000c8ff 3c00c8ff 7800c8ff b400c8ff / 003cc8ff 3c3cc8ff 783cc8ff b43cc8ff / 0078c8ff 3c78c8ff 7878c8ff b478c8ff
+of a bitmap 0000c8ff 3c00c8ff 7800c8ff b400c8ff / 003cc8ff 3c3cc8ff 783cc8ff b43cc8ff / 0078c8ff 3c78c8ff 7878c8ff b478c8ff
+a part 3c3cc8ff 783cc8ff / 3c78c8ff 7878c8ff
+a part beyond 00000000 0078c8ff 3c78c8ff / 00000000 00000000 00000000
+a part back 3c3cc8ff 783cc8ff
+a part of nothing RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.
+turned 0078c8ff 3c78c8ff 7878c8ff b478c8ff / 003cc8ff 3c3cc8ff 783cc8ff b43cc8ff / 0000c8ff 3c00c8ff 7800c8ff b400c8ff
+a part turned 003cc8ff 3c3cc8ff / 0000c8ff 3c00c8ff
+resized 0000c8ff 0000c8ff 3c00c8ff 3c00c8ff 7800c8ff 7800c8ff b400c8ff b400c8ff / 0000c8ff 0000c8ff 3c00c8ff 3c00c8ff 7800c8ff 7800c8ff b400c8ff b400c8ff / 003cc8ff 003cc8ff 3c3cc8ff 3c3cc8ff 783cc8ff 783cc8ff b43cc8ff b43cc8ff / 003cc8ff 003cc8ff 3c3cc8ff 3c3cc8ff 783cc8ff 783cc8ff b43cc8ff b43cc8ff / 0078c8ff 0078c8ff 3c78c8ff 3c78c8ff 7878c8ff 7878c8ff b478c8ff b478c8ff / 0078c8ff 0078c8ff 3c78c8ff 3c78c8ff 7878c8ff 7878c8ff b478c8ff b478c8ff
+resized by one [8,6]
+resized by the other [4,5]
+resized to nothing InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The options's resizeWidth or resizeHeight is 0.
+a wrong option {}
+of pixels ff0000ff 00ff0080
+of a canvas [40,30]
+of an empty canvas InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source's width is 0.
+of a file [4,3]
+of a part of a file [2,1]
+of a new image InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+of an image that comes InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+of an image [40,30]
+of a closed one InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+a renderer [object ImageBitmapRenderingContext] true null true 00000000 00000000 / 00000000 00000000
+given undefined 0 2x2 0000c8ff 3c00c8ff 00000000 00000000 / 003cc8ff 3c3cc8ff 00000000 00000000 / 00000000 00000000 00000000 00000000
+given again InvalidStateError: Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': The input ImageBitmap has been detached
+given nothing 2x2 00000000 00000000 / 00000000 00000000
+a page's renderer [object ImageBitmapRenderingContext] true null
+a page's, given 300x150 0000c8ff 3c00c8ff 7800c8ff b400c8ff / 003cc8ff 3c3cc8ff 783cc8ff b43cc8ff / 0078c8ff 3c78c8ff 7878c8ff b478c8ff true
+a clone of a canvas DataCloneError: Failed to execute 'structuredClone' on 'Window': An OffscreenCanvas could not be cloned because it was not transferred.
+a transfer with a context InvalidStateError: Failed to execute 'structuredClone' on 'Window': An OffscreenCanvas could not be transferred because it had a rendering context.
+a transfer [object OffscreenCanvas] 5x6 was 0x0
+of one that went: a context InvalidStateError: Failed to execute 'getContext' on 'OffscreenCanvas': OffscreenCanvas object is detached
+of one that went: a bitmap InvalidStateError: Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': Cannot transfer an ImageBitmap from a detached OffscreenCanvas
+of one that went: a side 3
+of one that went: again DataCloneError: Failed to execute 'structuredClone' on 'Window': An OffscreenCanvas could not be transferred because it was detached.
+of one that went: drawn InvalidStateError: Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The image source is detached
+of one that went: a file InvalidStateError: Failed to execute 'convertToBlob' on 'OffscreenCanvas': OffscreenCanvas object is detached.
+a clone of a bitmap [object ImageBitmap] true 4 true
+a transfer of a bitmap 4 was 0 0000c8ff 3c00c8ff 7800c8ff b400c8ff / 003cc8ff 3c3cc8ff 783cc8ff b43cc8ff / 0078c8ff 3c78c8ff 7878c8ff b478c8ff
+a transfer of a closed one DataCloneError: Failed to execute 'structuredClone' on 'Window': An ImageBitmap is detached and could not be cloned.
+a clone of a closed one DataCloneError: Failed to execute 'structuredClone' on 'Window': An ImageBitmap is detached and could not be cloned.
+twice DataCloneError: Failed to execute 'structuredClone' on 'Window': OffscreenCanvas at index 1 is a duplicate of an earlier OffscreenCanvas.
+a clone of a context DataCloneError: Failed to execute 'structuredClone' on 'Window': OffscreenCanvasRenderingContext2D object could not be cloned.
+sent 0 0
+worker: there undefined,function,undefined,function,function,function,function,function
+worker: canvas 3
+worker: pixels 255,0,0,255,60,0,200,255
+worker: text 20px sans-serif true inherit
+worker: file image/png
+worker's bitmap ff0000ff 3c00c8ff 7800c8ff
+worker: sent 0
+done

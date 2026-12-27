@@ -162,8 +162,11 @@ pub fn set_font(s: &mut Step<'_, '_>) -> Result<Value, Next> {
     let Some(font) = fonts::property(store, "font", &given) else {
         return Ok(Value::UNDEFINED);
     };
-    let element = super::element(s).expect("a font is a context's");
-    let style = style_of(s, element, &format!("font:{font}"))?;
+    let font = format!("font:{font}");
+    let style = match super::element(s) {
+        Some(element) => style_of(s, element, &font)?,
+        None => alone(s.interpreter, s.mem, None, &font),
+    };
     let stretch = style
         .named("font-stretch")
         .number()

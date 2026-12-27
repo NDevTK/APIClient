@@ -5,7 +5,7 @@
 
 use super::acts;
 use super::picture;
-use super::{early, element, known, number_of, numbers, range_error, size, this};
+use super::{early, known, number_of, numbers, range_error, size, this};
 use crate::given::Given;
 use crate::member::{Built, NEW, does};
 use crate::{boxes, exception, platform};
@@ -155,8 +155,8 @@ fn read(s: &mut Step<'_, '_>) -> Result<Value, Next> {
             return Err(exception::next(s, "IndexSizeError", &why));
         }
     }
-    let element = element(s).expect("it is read by a context");
-    let of = super::shown(s, element, "")?;
+    let canvas = s.mem.get(this(s)).canvas;
+    let of = super::shown(s, canvas, "")?;
     let pixels = match picture::size(s.mem, of).contains(&0) {
         true => None,
         false => Some(picture::ready(s, of)?),
@@ -193,11 +193,7 @@ fn put(s: &mut Step<'_, '_>) -> Result<Value, Next> {
         Value::HOLE => [0.0, 0.0, own[0], own[1]],
         _ => numbers(s, 3)?,
     };
-    let data = cell(s.mem, of, DATA).as_object().expect("its array");
-    let window = Window::of(s.mem, data);
-    let count = own[0] as usize * own[1] as usize;
-    let now = window.now(s.mem);
-    if now.is_none_or(|now| now as usize != count * 4) {
+    if is_detached(s.mem, of) {
         let why = "The source data has been detached.";
         return Err(exception::next(s, "InvalidStateError", why));
     }
@@ -211,22 +207,44 @@ fn put(s: &mut Step<'_, '_>) -> Result<Value, Next> {
     if left >= right || top >= bottom || size(s.mem, r).contains(&0) {
         return Ok(Value::UNDEFINED);
     }
-    let bytes = Bytes::at(s.mem, window.buffer);
     let sides = [left, right, top, bottom].map(|v| v as u32);
+    let part = [(sides[1] - sides[0]) as i32, (sides[3] - sides[2]) as i32];
+    let picture = picture_of(s, of, sides);
+    let all = [0.0, 0.0, f64::from(part[0]), f64::from(part[1])];
+    acts::put(s, r, picture, all, [at[0] + left, at[1] + top])?;
+    Ok(Value::UNDEFINED)
+}
+
+/// How large an ImageData is.
+pub fn sides(mem: &Mem, of: Ref<Object>) -> [u32; 2] {
+    [WIDTH, HEIGHT].map(|at| number_of(cell(mem, of, at)) as u32)
+}
+
+/// Whether the bytes of an ImageData went somewhere else.
+pub fn is_detached(mem: &Mem, of: Ref<Object>) -> bool {
+    let [width, height] = sides(mem, of).map(|side| side as usize);
+    let data = cell(mem, of, DATA).as_object().expect("its array");
+    let now = Window::of(mem, data).now(mem);
+    now.is_none_or(|now| now as usize != width * height * 4)
+}
+
+/// The pixels of an ImageData from the left to before the right and from the top to before the bottom, as a picture.
+pub fn picture_of(s: &mut Step<'_, '_>, of: Ref<Object>, sides: [u32; 4]) -> Value {
+    let width = number_of(cell(s.mem, of, WIDTH)) as u32;
+    let data = cell(s.mem, of, DATA).as_object().expect("its array");
+    let window = Window::of(s.mem, data);
+    let bytes = Bytes::at(s.mem, window.buffer);
     let part = [(sides[1] - sides[0]) as i32, (sides[3] - sides[2]) as i32];
     let mut pixels = Vec::with_capacity(part[0] as usize * part[1] as usize);
     for y in sides[2]..sides[3] {
         for x in sides[0]..sides[1] {
-            let from = window.offset + (y * own[0] as u32 + x) * 4;
+            let from = window.offset + (y * width + x) * 4;
             let pixel = Bytes::read(s.mem, bytes, from, 4) as u32;
             pixels.push(pixel.to_le_bytes());
         }
     }
     s.work.charge(pixels.len() as u64 / 2);
-    let picture = picture::of_pixels(s, &Pixels::of(part, pixels));
-    let all = [0.0, 0.0, f64::from(part[0]), f64::from(part[1])];
-    acts::put(s, r, picture, all, [at[0] + left, at[1] + top])?;
-    Ok(Value::UNDEFINED)
+    picture::of_pixels(s, &Pixels::of(part, pixels))
 }
 
 pub const CONTEXT: &[Built] = &[
