@@ -91,14 +91,15 @@ impl Protocol {
     }
 }
 
-/// One reply: the final response's status and header fields in arrival order (Set-Cookie among them, for the
-/// zone's jar), the trailer fields that followed its body, and the body bytes as sent.
+/// One reply: the final response's status with its text, its header fields in arrival order (Set-Cookie among them, for the zone's jar), and
+/// the body decoded through its content codings. Chrome reads no trailer field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
     pub status: u16,
+    /// Empty over HTTP/2, which has none.
+    pub status_text: Vec<u8>,
     pub protocol: Protocol,
     pub headers: Vec<Header>,
-    pub trailers: Vec<Header>,
     pub body: Vec<u8>,
 }
 

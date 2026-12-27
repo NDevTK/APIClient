@@ -217,7 +217,7 @@ fn stand_in(mode: &str) -> ! {
                         name: b"x-chunks".to_vec(),
                         value: chunks.to_string().into_bytes(),
                     }],
-                    trailers: vec![],
+                    status_text: vec![],
                     body,
                 };
                 chunks = 0;

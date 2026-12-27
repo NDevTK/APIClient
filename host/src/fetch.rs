@@ -138,6 +138,7 @@ pub struct FetchRequest {
 #[derive(Clone)]
 pub struct Response {
     pub status: u16,
+    pub status_text: Vec<u8>,
     pub headers: Vec<Header>,
     pub url_list: Vec<String>,
     pub body: Vec<u8>,
@@ -330,6 +331,7 @@ fn jar_uri(u: &Url) -> Uri<'_> {
 #[derive(Clone, Debug)]
 pub struct Answer {
     status: u16,
+    status_text: Vec<u8>,
     headers: Vec<Header>,
     body: Vec<u8>,
 }
@@ -338,6 +340,7 @@ impl Answer {
     fn of(r: http_cache::Response) -> Answer {
         Answer {
             status: r.status,
+            status_text: r.status_text,
             headers: r
                 .headers
                 .into_iter()
@@ -350,6 +353,7 @@ impl Answer {
     fn of_reply(r: &Reply) -> Answer {
         Answer {
             status: r.status,
+            status_text: r.status_text.clone(),
             headers: r.headers.clone(),
             body: r.body.clone(),
         }
@@ -1376,6 +1380,7 @@ impl ZoneFetch {
                             now_micros(),
                             http_cache::Response {
                                 status: reply.status,
+                                status_text: reply.status_text.clone(),
                                 http_1_1_or_later: matches!(
                                     reply.protocol,
                                     Protocol::Http11 | Protocol::H2
@@ -2260,6 +2265,7 @@ impl ZoneFetch {
                 let resumable = matches!(next.scheme(), "http" | "https");
                 let paused = (f.r.asks_redirects && f.url_list.len() <= 20).then(|| Response {
                     status: reply.status,
+                    status_text: reply.status_text.clone(),
                     headers: reply
                         .headers
                         .iter()
@@ -2391,6 +2397,7 @@ impl ZoneFetch {
         let computed_type = computed_type(&headers, &reply.body);
         Next::Done(Outcome::Response(Response {
             status: reply.status,
+            status_text: reply.status_text,
             headers,
             url_list: f.url_list.iter().map(Url::to_string).collect(),
             body: reply.body,
@@ -2539,6 +2546,7 @@ pub(crate) mod tests {
             resumable: true,
             response: Response {
                 status: 302,
+                status_text: Vec::new(),
                 headers: Vec::new(),
                 url_list: vec!["https://a.test/".to_owned()],
                 body: Vec::new(),
@@ -2875,6 +2883,7 @@ pub(crate) mod tests {
     fn answer(status: u16) -> Answer {
         Answer {
             status,
+            status_text: Vec::new(),
             headers: Vec::new(),
             body: Vec::new(),
         }

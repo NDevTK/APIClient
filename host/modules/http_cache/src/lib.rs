@@ -65,11 +65,12 @@ impl Key {
     }
 }
 
-/// A response the cache stores or answers with: its status, whether it arrived over HTTP/1.1 or later, its
+/// A response the cache stores or answers with: its status and the text of that, whether it arrived over HTTP/1.1 or later, its
 /// header fields in order, and its body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
+    pub status_text: Vec<u8>,
     pub http_1_1_or_later: bool,
     pub headers: Vec<Field>,
     pub body: Vec<u8>,
@@ -503,6 +504,7 @@ impl HttpCache {
             Mode::ReadWrite | Mode::Write => {
                 let stored = Response {
                     status: reply.status,
+                    status_text: reply.status_text.clone(),
                     http_1_1_or_later: reply.http_1_1_or_later,
                     headers: persisted(&reply.headers),
                     body: reply.body.clone(),

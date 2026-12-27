@@ -149,7 +149,7 @@ impl UrlLoader {
     }
 }
 
-/// The protocol's Reply of a response with this head and body. Chrome reads no trailer field.
+/// The protocol's Reply of a response with this head and body.
 fn reply(head: Head, body: Vec<u8>) -> Reply {
     Reply {
         status: head.status,
@@ -167,7 +167,7 @@ fn reply(head: Head, body: Vec<u8>) -> Reply {
             .into_iter()
             .map(|(name, value)| Header { name, value })
             .collect(),
-        trailers: Vec::new(),
+        status_text: head.status_text,
         body,
     }
 }
@@ -238,6 +238,7 @@ mod tests {
     fn reply_maps_the_protocol_and_keeps_field_order() {
         let head = Head {
             status: 200,
+            status_text: Vec::new(),
             connection_info: HttpConnectionInfo::Http2,
             headers: vec![
                 (b"b".to_vec(), b"1".to_vec()),
