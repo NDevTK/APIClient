@@ -8,7 +8,7 @@
 //! at the point beside its corner.
 
 use crate::fragment::{Line, Point, Shows};
-use crate::order::{Eye, Found, Order, PieceOf, Unit};
+use crate::order::{ClipTo, Eye, Found, Order, PieceOf, Unit};
 use crate::place::Laid;
 use crate::shape::{self, Cut, Edges, Shape};
 use crate::style::Position;
@@ -171,7 +171,13 @@ impl Places {
                 into: of.map.inverse(),
             }));
         places.clips.extend(found.clips.iter().map(|clip| {
-            let [corner, size] = clip.of.fragment(laid).port(clip.of.style(laid));
+            let port = || clip.of.fragment(laid).port(clip.of.style(laid));
+            let [corner, size] = match clip.to {
+                ClipTo::Sides([left, top, right, bottom]) => {
+                    [[left, top], [right - left, bottom - top]]
+                }
+                ClipTo::Port | ClipTo::Content => port(),
+            };
             let area = Area::of(clip.of, corner, size);
             (area, clip.parent)
         }));

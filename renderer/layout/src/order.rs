@@ -7,6 +7,7 @@
 use crate::apart::{self, Apart};
 use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
 use crate::place::{Laid, Within};
+use crate::shape;
 use crate::stacking::{is, is_decorated, is_out, stacks};
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Overflow, Position};
@@ -97,12 +98,23 @@ struct Placed {
     is_still: bool,
 }
 
-/// The box that leaves of what is in it only what is inside of its borders, or of its paddings too, in the clip around it.
+/// The box that leaves a part of what is in it only, in the clip around it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Clip {
     pub parent: Option<u32>,
     pub of: Unit,
-    pub is_of_content: bool,
+    pub to: ClipTo,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ClipTo {
+    /// What is inside of its borders.
+    Port,
+    /// What is inside of its paddings.
+    Content,
+    /// The sides that its `clip` gives, from its corner: see `shape::clipped`. The box itself is cut too, and all that is in it, whoever holds
+    /// that.
+    Sides([LayoutUnit; 4]),
 }
 
 /// What a line's box, by its item, is painted as.
@@ -269,6 +281,7 @@ impl Walk {
             return None;
         }
         let group = self.group(laid, unit, of)?;
+        let unit = found.clipped(laid, unit);
         let blocks = &mut self.context.groups[group as usize].blocks;
         blocks.push(Block::Own(unit));
         let (style, fragment) = (unit.style(laid), unit.fragment(laid));
@@ -282,7 +295,7 @@ impl Walk {
                 found.clips.push(Clip {
                     parent,
                     of: unit,
-                    is_of_content: false,
+                    to: ClipTo::Port,
                 });
                 Some(found.clips.len() as u32 - 1)
             }
@@ -595,7 +608,11 @@ impl Found {
                 is_still: false,
             },
             // It is met in each column that has a part of what is around it.
-            None => self.away.remove(&shown)?,
+            None => {
+                let placed = self.away.remove(&shown)?;
+                let clip = self.clip_of_away(placed.clip, around.clip);
+                Placed { clip, ..placed }
+            }
         };
         Some(Unit {
             of,
@@ -613,6 +630,44 @@ impl Found {
             },
             within: placed.within,
             part: None,
+        })
+    }
+
+    /// A box with what its `clip` leaves of it.
+    fn clipped(&mut self, laid: Laid<'_>, unit: Unit) -> Unit {
+        if !unit.style(laid).is_out_of_flow() {
+            return unit;
+        }
+        let style = unit.shown(laid).style.as_deref();
+        let sides = style.and_then(|style| shape::clipped(style, unit.fragment(laid).size));
+        let Some(sides) = sides else {
+            return unit;
+        };
+        self.clips.push(Clip {
+            parent: unit.clip,
+            of: unit,
+            to: ClipTo::Sides(sides),
+        });
+        Unit {
+            clip: Some(self.clips.len() as u32 - 1),
+            ..unit
+        }
+    }
+
+    /// The clip of what is out of the flow, from that of the box that holds it: what the `clip` of any box between the two leaves, as far as
+    /// the clips on the way are of this walk and not of its `Eye`.
+    fn clip_of_away(&mut self, holder: Option<u32>, around: Option<u32>) -> Option<u32> {
+        let own = |at: u32| self.clips.get(at as usize);
+        let chain = |from: Option<u32>| std::iter::successors(from, |at| own(*at)?.parent);
+        let is_cut = |at: &u32| own(*at).is_some_and(|of| matches!(of.to, ClipTo::Sides(_)));
+        let cuts = chain(around).filter(is_cut);
+        let between: Vec<u32> = cuts
+            .filter(|at| !chain(holder).any(|of| of == *at))
+            .collect();
+        between.into_iter().rev().fold(holder, |parent, at| {
+            let own = self.clips[at as usize];
+            self.clips.push(Clip { parent, ..own });
+            Some(self.clips.len() as u32 - 1)
         })
     }
 
