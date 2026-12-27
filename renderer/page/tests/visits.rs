@@ -47,7 +47,7 @@ fn goes_on(store: &Store, world: &mut World, rest: Rest) {
 
 /// Opens the page and gives it `goes`, one after the other, as buttons of who shows it that go so far in the history.
 fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.notes = true;
     let mut world = World::new(&renderer_page::heap(1 << 30));
@@ -386,7 +386,7 @@ fn a_page_hears_what_changed_outside() {
         stored(Some("gone"), None, other),
         stored(None, None, Some("https://a.test/last")),
     ];
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 30));
     pages.open(&mut world, &visit);
@@ -419,7 +419,7 @@ fn a_page_hears_what_changed_outside() {
 fn a_page_is_asked_before_it_goes() {
     let sources = [("location.href", ADDRESS)];
     let run = |script: &str| {
-        let store = renderer_page::store();
+        let store = renderer_page::asked_store();
         let mut pages = Pages::new(&store);
         let mut world = World::new(&renderer_page::heap(1 << 30));
         pages.open(&mut world, &plain(&sources));

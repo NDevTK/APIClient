@@ -16,6 +16,7 @@ use renderer_html::{Html, Parser, Rest, Start};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::tag;
+use renderer_js::property;
 use renderer_js::store::Store;
 use renderer_js::text;
 use renderer_xml::Parser as Xml;
@@ -39,6 +40,13 @@ pub fn document(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: &str) ->
         platform::keep(interpreter, mem, document, name, kind);
     }
     document
+}
+
+/// Whether the document has the type of a picture of its own.
+pub fn is_svg(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> bool {
+    let store = interpreter.store;
+    let kind = property::kept(store, mem, document, platform::own_name(store, "type"));
+    kind == Some(Value::name(store.name("image/svg+xml").0))
 }
 
 /// What a frame shows, or is to show next.

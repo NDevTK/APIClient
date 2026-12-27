@@ -27,7 +27,7 @@ fn run_with(
     before: impl FnOnce(&mut Interpreter<'_>, &mut World),
 ) -> Vec<String> {
     let mut answers = answers.iter();
-    let store = Store::with(renderer_web::tables());
+    let store = Store::with(renderer_web::tables(true));
     let kinds = [
         renderer_js::KINDS,
         renderer_dom::KINDS,

@@ -11,7 +11,7 @@ fn records(script: &str) -> Vec<String> {
 }
 
 fn within(ceiling: usize, script: &str) -> Vec<String> {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(&visit));
@@ -122,7 +122,7 @@ fn one_that_asks_leads_to_those_beside_it() {
         "<!doctype html><script>var kept = []; {} class Api {{ {methods} }} {}</script>",
         blocks, blocks,
     );
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::new(&store, &script, &Visit::of(&visit));
     while explorer.records.len() < 30 {

@@ -146,7 +146,7 @@ fn main() {
     let href = href.and_then(|(_, href)| url::Url::parse(href, None));
     let origin = href.map_or_else(String::new, |href| href.origin().to_string());
     let markup = std::fs::read(&file).expect("a file that is read");
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut explorer = Explorer::new(
         &store,
         &String::from_utf8_lossy(&markup),

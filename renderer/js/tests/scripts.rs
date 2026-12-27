@@ -116,6 +116,11 @@ fn of_two_shortest_texts_of_a_number_the_even_one_is_taken() {
 }
 
 #[test]
+fn a_text_is_found_in_another_wherever_it_begins() {
+    check_once(include_str!("texts/found.js"), &["400"]);
+}
+
+#[test]
 fn an_order_that_the_table_has_not_is_refused_by_name() {
     let store = Store::new();
     let source = "new Intl.Collator('ko-u-co-searchjl'); new Intl.Collator('ja-u-co-unihan')";

@@ -17,7 +17,7 @@ fn main() {
     let most = given.next().map_or(20, |of| of.parse().expect("a number"));
     let most: u64 = most * 1_000_000;
     let markup = std::fs::read(&file).expect("a file that is read");
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let visit = [("location.href", &address[..])];
     let markup = String::from_utf8_lossy(&markup);
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));

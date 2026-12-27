@@ -37,7 +37,7 @@ fn runs(page: &mut Explorer<'_>, at: &mut f64) -> Option<Picture> {
 
 #[test]
 fn it_holds_what_it_is_given() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let sources = [
         ("location.href", "https://panel.invalid/"),
         ("window.name", ""),
@@ -97,7 +97,7 @@ fn it_holds_what_it_is_given() {
 /// As in Chrome 159, whose window of this size shows the same place.
 #[test]
 fn a_picture_fits_the_window_until_it_is_clicked() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let sources = [
         ("location.href", "https://a.test/of%20it.png"),
         ("window.name", ""),
