@@ -884,6 +884,7 @@ impl<'s> Explorer<'s> {
         let mut here = self.stand(stand, u32::MAX, Trail::default(), None);
         let mut work = Work::new(1 << 16);
         let comes = loop {
+            self.rests_between(&here);
             match self.pages.run(&mut self.world, &mut work) {
                 Rest::Full | Rest::Script(Script::Full) => {
                     self.world.collect();
@@ -950,6 +951,11 @@ impl<'s> Explorer<'s> {
                         break false;
                     }
                 }
+                Rest::Between => {
+                    if self.acts(&mut here, false) == Next::Lost {
+                        break false;
+                    }
+                }
                 Rest::Done if self.acts(&mut here, true) == Next::Done => {}
                 _ => break false,
             }
@@ -986,6 +992,7 @@ impl<'s> Explorer<'s> {
             aim,
             rank: Rank::default(),
             brings: false,
+            looked: 0,
         }
     }
 
@@ -1022,6 +1029,7 @@ impl<'s> Explorer<'s> {
             aim,
             mut rank,
             brings,
+            ..
         } = here;
         rank.brought = brings;
         // One that is led to an arm is there for that until it came.
@@ -1089,6 +1097,7 @@ impl<'s> Explorer<'s> {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
             self.pages.frame = is_visit && self.shows_more(here.way.work);
+            self.rests_between(&here);
             let rest = self.pages.run(&mut self.world, work);
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
@@ -1220,6 +1229,14 @@ impl<'s> Explorer<'s> {
                     here.way.stood += 1;
                 }
                 Rest::Frame => self.visit_shows(here.way.work),
+                Rest::Between => match self.acts(&mut here, false) {
+                    Next::Done => {}
+                    Next::Lost => return self.loses(here),
+                    Next::Nothing => {
+                        here.looked = self.pages.begun(&self.world) + 1;
+                        self.invites(&mut here, Stands::Between);
+                    }
+                },
                 Rest::Missed(what) => here.way.missed = Some(what),
                 Rest::Acts(by) => {
                     if !self.acts_by(&mut here, by) {
@@ -1294,7 +1311,7 @@ impl<'s> Explorer<'s> {
         let stands = if is_over {
             Stands::Over
         } else {
-            Stands::Awaits
+            Stands::Between
         };
         self.invites(&mut here, stands);
         if is_over {
@@ -1707,6 +1724,8 @@ pub(crate) struct Here {
     pub rank: Rank,
     /// Whether it came to code or made a request in this turn that no path had.
     pub(crate) brings: bool,
+    /// How many tasks have to have begun until it is looked at again whether somebody may do something.
+    pub(crate) looked: u32,
 }
 
 impl Here {

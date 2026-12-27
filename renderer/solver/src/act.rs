@@ -10,7 +10,7 @@ use renderer_js::store::{Name, Store};
 use renderer_page::By;
 use std::rc::Rc;
 
-/// What is done to the page, and when: as it waits or has nothing left to do, after it went on from a wait this often before.
+/// What is done to the page, and when: between two tasks, as it waits or has nothing left to do, at this `Explorer::moment`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Act {
     pub at: u32,
@@ -44,8 +44,8 @@ pub(crate) enum Stands {
     Over,
     /// It waits for its own clock, so many milliseconds.
     Passes(f64),
-    /// It waits for an answer.
-    Awaits,
+    /// It waits for an answer, or none of its tasks runs.
+    Between,
 }
 
 /// An element.
@@ -112,12 +112,34 @@ pub(crate) enum Next {
 }
 
 impl Explorer<'_> {
+    /// How much happened on the path that something can be done behind: tasks that began, and waits and acts that it went on from.
+    pub(crate) fn moment(&self, here: &Here) -> u32 {
+        self.pages.begun(&self.world) + here.way.stood
+    }
+
+    /// Has the page rest between two tasks where the next act is due, or where somebody may do something.
+    pub(crate) fn rests_between(&mut self, here: &Here) {
+        self.pages.between = match here.way.due.first() {
+            Some(next) => Some(next.at.saturating_sub(here.way.stood)),
+            None => (self.takes_acts(here) && Self::is_time(here)).then_some(here.looked),
+        };
+    }
+
+    fn takes_acts(&self, here: &Here) -> bool {
+        self.person.is_none() && here.aim.is_none() && !here.is_made_again()
+    }
+
+    /// Whether the path did twice the work since somebody might have done something last.
+    fn is_time(here: &Here) -> bool {
+        here.way.work >= 2 * here.way.offered
+    }
+
     /// Does the next act that the path is to have, if this is when it had it. `is_over`: nothing comes any more that would be waited for.
     pub(crate) fn acts(&mut self, here: &mut Here, is_over: bool) -> Next {
         let Some(next) = here.way.due.first() else {
             return Next::Nothing;
         };
-        if !is_over && next.at > here.way.stood {
+        if !is_over && next.at > self.moment(here) {
             return Next::Nothing;
         }
         let mut does = here.way.due.remove(0).does;
@@ -143,7 +165,7 @@ impl Explorer<'_> {
         if !is_done {
             return Next::Lost;
         }
-        let at = here.way.stood;
+        let at = self.moment(here);
         here.way.acts.push(Act { at, does });
         here.way.stood += 1;
         here.way.invites = None;
@@ -190,7 +212,7 @@ impl Explorer<'_> {
     /// The page stands on this path. Another goes on from here for each thing that may be done to it, if this is when somebody would do
     /// something: docs/scheduler-policy.md.
     pub(crate) fn invites(&mut self, here: &mut Here, stands: Stands) {
-        if self.person.is_some() || here.aim.is_some() || here.is_made_again() {
+        if !self.takes_acts(here) {
             return;
         }
         let is_loaded = self.pages.is_loaded(&self.world);
@@ -211,13 +233,12 @@ impl Explorer<'_> {
             }
             // The more its scripts did since the last time, the more of what is there hears by now.
             _ => {
-                let is_now = here.way.work >= 2 * here.way.offered;
-                if !is_now || !self.pages.is_shown(&mut self.world) {
+                if !Self::is_time(here) || !self.pages.is_shown(&mut self.world) {
                     return;
                 }
+                here.way.offered = here.way.work;
                 let all = self.taken(here);
                 if !all.is_empty() {
-                    here.way.offered = here.way.work;
                     here.way.rounds += u32::from(here.way.rounds < LOADED - 1);
                     self.waits_for(here, all);
                 }
@@ -238,7 +259,7 @@ impl Explorer<'_> {
         let mut way = here.way.clone();
         way.printed = self.pages.interpreter.printed.clone();
         way.due = vec![Act {
-            at: way.stood,
+            at: self.moment(here),
             does: Does::Any(all.into()),
         }];
         let other = self.world.fork();
