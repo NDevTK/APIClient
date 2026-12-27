@@ -97,8 +97,6 @@ fn preload(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option
 
 /// HTML §4.6.7.15 Link type "modulepreload", without the modules that the script imports, for which Chrome 159 does not ask here.
 /// `None`: nothing is to be done. An error: `as` names what is none, as there also the scripts of workers are.
-///
-/// Residual: a module of CSS, which no script can import yet, is not asked for.
 fn module_preload(
     interpreter: &Interpreter<'_>,
     mem: &Mem,
@@ -113,7 +111,7 @@ fn module_preload(
     let purpose = match &word[..] {
         "" | "script" => Use::Module,
         "json" => Use::JsonModule,
-        "style" => return None,
+        "style" => Use::StyleModule,
         _ => return Some(Err(())),
     };
     let crossorigin = get(store, mem, r, "crossorigin").unwrap_or_default();

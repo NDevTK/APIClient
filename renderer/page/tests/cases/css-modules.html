@@ -1,0 +1,26 @@
+<!doctype html>
+<script>/*print*/</script>
+<p id=a>a</p><div id=host></div>
+<script type=module>
+  // HTML §8.1.4.4 "create a CSS module script": the default export is a sheet as `new CSSStyleSheet()` makes one.
+  const last = address => address && address.split("/").pop();
+  const says = async (name, make) => {
+    let said;
+    try { said = await make(); } catch (e) { said = `${e.name}: ${e.message.replaceAll(document.baseURI.replace(/[^/]*$/, ""), "")}`; }
+    print(name, said);
+  };
+  const css = { with: { type: "css" } }, style = getComputedStyle(a);
+  const taken = await import("./css-modules/takes.js");
+  await says("exports", () => `${Object.keys(taken)} ${Object.keys(taken.all)} ${taken.all.default === taken.sheet}`);
+  await says("sheet", () => `${taken.sheet instanceof CSSStyleSheet} ${taken.sheet.href} ${taken.sheet.ownerNode} ${taken.sheet.title} ${taken.sheet.disabled}`);
+  await says("rules", () => [...taken.sheet.cssRules].map(rule => rule.cssText).join(" | ").replace(/\s+/g, " "));
+  await says("again", async () => (await import("./css-modules/sheet.css", css)).default === taken.sheet);
+  await says("other address", async () => (await import("./css-modules/sheet.css?2", css)).default === taken.sheet);
+  await says("adopted", () => { document.adoptedStyleSheets = [taken.sheet]; return `${style.color} ${last(style.backgroundImage)} ${style.backgroundImage.includes("css-modules")}`; });
+  await says("in a shadow tree", () => { const root = host.attachShadow({ mode: "open" }); root.innerHTML = "<i id=a>"; root.adoptedStyleSheets = [taken.sheet]; return getComputedStyle(root.firstChild).color; });
+  await says("replaced", () => { taken.sheet.replaceSync("#a { color: blue }"); return style.color; });
+  await says("no sheet", () => import("./css-modules/as-script.js", css));
+  await says("as a script", () => import("./css-modules/sheet.css?3"));
+  await says("not there", () => import("./css-modules/none.css", css));
+  await says("no such type", () => import("./css-modules/sheet.css", { with: { type: "style" } }));
+</script>
