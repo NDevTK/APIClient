@@ -442,3 +442,68 @@ display: inline
 = <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{color:red;all:var(--no)}</style><div><p id=e>
 margin-top: 0px
 display: inline
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--x:var(--no,inherit);margin-left:var(--x,1px)}</style><div><p id=e>
+margin-left: 1px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:var(--no,inherit);margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 11px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:var(--no,initial);margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 1px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:var(--no,unset);margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 11px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:var(--no,revert);margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 11px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--e:;--a:var(--e)  InHerit /**/;margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 11px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--e:;--a:var(--e) inherit x;margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 0px
+color: rgb(0, 0, 255)
+display: block
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:4px}p{--a:var(--no,revert-rule);margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 4px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:4px;--b:var(--a)}p{--b:var(--no,revert-rule);--a:5px;margin-left:var(--b,1px)}</style><div><p id=e>
+margin-left: 5px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{margin-left:4px}p{margin-left:revert-rule;margin-top:2px}</style><div><p id=e>
+margin-left: 4px
+margin-top: 2px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{margin:4px}p{margin:1px;margin-left:revert-rule}</style><div><p id=e>
+margin-left: 4px
+margin-top: 1px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{margin:4px}p{margin-left:9px;margin:var(--no,revert-rule)}</style><div><p id=e>
+margin-left: 4px
+margin-top: 4px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{margin-left:4px !important}p{margin-left:revert-rule !important;margin-top:3px}</style><div><p id=e>
+margin-left: 4px
+margin-top: 3px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{margin-left:4px}p{margin-left:5px}p{margin-left:revert-rule}p{margin-left:revert-rule}</style><div><p id=e>
+margin-left: 5px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:var(--b,var(--a));--b:7px;margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 7px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:var(--b) var(--c);--b:var(--a);--c:var(--a,5px);margin-left:var(--c,1px)}</style><div><p id=e>
+margin-left: 1px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--c:var(--a,5px);--a:var(--b) var(--c);--b:var(--a);margin-left:var(--c,1px)}</style><div><p id=e>
+margin-left: 1px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--d:var(--a,5px);--a:var(--b);--b:var(--a);margin-left:var(--d,1px)}</style><div><p id=e>
+margin-left: 5px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:var(--b);--b:var(--c);--c:var(--d) var(--b);--d:var(--a,6px);margin-left:var(--d,1px)}</style><div><p id=e>
+margin-left: 1px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--x:var(--y,var(--a));--y:3px;--a:var(--b,var(--x));--b:4px;margin-left:var(--a,1px);margin-top:var(--x,1px)}</style><div><p id=e>
+margin-left: 4px
+margin-top: 3px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--n:1em;--m:var(--n);font-size:var(--m);margin-left:var(--n)}</style><div><p id=e>
+margin-left: 20px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:revert;margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 11px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:4px}p{--a:revert-layer;margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 11px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{--a:4px}p{--a:revert-rule;margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 4px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{}@layer x{p{--a:4px}}@layer y{p{--a:5px}}@layer y{p{--a:var(--no,revert-layer)}}p{margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 4px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{}@layer x{p{--a:4px}}@layer y{p{--a:5px}}@layer y{p{--a:var(--no,revert-rule)}}p{margin-left:var(--a,1px)}</style><div><p id=e>
+margin-left: 5px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{}@property --r{syntax:'<length>';inherits:false;initial-value:8px}p{--r:2px;--r:var(--no,inherit);margin-left:var(--r,1px)}</style><div><p id=e>
+margin-left: 8px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{}@property --r{syntax:'<length>';inherits:false;initial-value:8px}p{--r:var(--no);margin-left:var(--r,1px)}</style><div><p id=e>
+margin-left: 8px
+= <!doctype html><style>div{font-size:20px;line-height:2;color:blue;--a:11px;margin-left:13px;text-indent:1px}p{}@property --r{syntax:'<length>';inherits:false;initial-value:8px}p{--r:var(--q);--q:var(--r);margin-left:var(--r,1px)}</style><div><p id=e>
+margin-left: 8px

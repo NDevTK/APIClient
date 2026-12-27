@@ -146,6 +146,11 @@ impl<U: Unit> Text<'_, U> {
 
     /// css-variables-1 §2: whether the ident spells a custom property's name.
     pub fn is_custom(self, token: Token) -> bool {
+        self.is_dashed(token) && self.source.name(token).len() > 2
+    }
+
+    /// css-values-4 §4.3 Explicitly Author-Defined Identifiers: the `<dashed-ident>` type, which the two dashes alone are as well.
+    pub fn is_dashed(self, token: Token) -> bool {
         let dashes = |units: &[U]| units.len() >= 2 && units[..2].iter().all(|u| u.unit() == 0x2D);
         if token.has(flag::ALTERED) {
             return self.source.name(token).starts_with(&[0x2D, 0x2D]);

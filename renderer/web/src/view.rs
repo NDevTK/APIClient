@@ -49,7 +49,12 @@ pub fn asked<R>(
     }
     let styled = boxes::ready(s)?;
     let view = |view: Option<View<'_>>| view.map(|view| ask(&view));
-    Ok(boxes::view(s.interpreter, s.mem, &styled, view))
+    let found = boxes::view(s.interpreter, s.mem, &styled, view);
+    // A length in a unit of a font that no style asked for is one of a font that was not measured.
+    match styled.asks_fonts() {
+        true => Err(Next::More),
+        false => Ok(found),
+    }
 }
 
 /// Whether an element is one in a drawing, which has no box but a `foreignObject`.
