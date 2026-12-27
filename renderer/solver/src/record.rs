@@ -138,10 +138,14 @@ pub struct Record {
     pub body: Option<Body>,
     pub at: Option<CodePlace>,
     pub needs: Vec<Need>,
-    /// Answers the path was given to questions that are not among the needs: about no source, or in a way that nothing here says.
+    /// Answers the path was given to questions that are not among the needs: about no source, or in a way that nothing here says. What it
+    /// went on with that nobody has or does counts as one each.
     pub unexplained: u32,
     /// What the path did with an unknown as if it were the text at hand, unasked: other texts may never come here.
     pub assumed: Vec<&'static str>,
+    /// The requests, by method and address, that the path was given a reply to which no server sent, the last first and so many at the most
+    /// as `recorder::MADE_SAID`.
+    pub made_up: Vec<String>,
 }
 
 /// The same record with other texts, one of which a comparison of the page asked for.

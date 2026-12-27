@@ -44,6 +44,11 @@ pub(crate) struct Held {
 }
 
 impl Held {
+    /// Whether its JSON is what this source holds.
+    pub fn is_of(&self, is: impl Fn(Name) -> bool) -> bool {
+        matches!(&self.steps[..], [Step::Of(source)] if is(*source))
+    }
+
     pub fn sources(&self) -> impl Iterator<Item = Name> {
         sources(&self.steps)
     }
@@ -103,6 +108,28 @@ impl Wanted {
         let what = format!("{:?}", self.what);
         (self.yes, self.held.name, what).hash(&mut hasher);
         hasher.finish()
+    }
+
+    /// The status that has the answer, of those that servers give most, the first before the next.
+    pub fn status(&self) -> Option<Option<Text>> {
+        const USUAL: [f64; 6] = [200.0, 401.0, 403.0, 404.0, 500.0, 302.0];
+        let Asks::Compare(compare, Some(with)) = &self.what else {
+            return None;
+        };
+        let k = with.to_string().parse::<f64>().ok()?;
+        let has = |status: &f64| {
+            let is = match compare {
+                Compare::Less => *status < k,
+                Compare::LessEqual => *status <= k,
+                Compare::Greater => *status > k,
+                Compare::GreaterEqual => *status >= k,
+                Compare::Equal | Compare::StrictEqual => *status == k,
+                Compare::NotEqual | Compare::StrictNotEqual => *status != k,
+            };
+            is == self.yes
+        };
+        let status = USUAL.into_iter().find(has)?;
+        Some(Some(Text::from(&status.to_string()[..])))
     }
 
     /// A value that has the answer, as JSON, `Some(None)` for none at all; or `None` where nothing of JSON has it.

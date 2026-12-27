@@ -67,6 +67,16 @@ pub fn replied(name: &str) -> Option<(&str, &str)> {
     request.split_once(' ')
 }
 
+/// The number of that request in its page, and what it was. Also of its status, which is a source of its own.
+pub fn replied_to(name: &str) -> Option<(u32, &str)> {
+    let name = name.strip_prefix(STATUS).unwrap_or(name);
+    let (number, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
+    Some((number.parse().ok()?, request))
+}
+
+/// What the name of the status of a reply has before that of its text.
+pub const STATUS: &str = "status of ";
+
 /// The source of this name, as `Rest::Source` says it.
 pub fn source(name: &str) -> Source {
     let (class, texts) = match name {

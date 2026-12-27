@@ -776,6 +776,15 @@ fn keep(mem: &mut Mem, unknown: Ref<Unknown>, how: u32, other: Value, yes: bool)
     mem.edit(domain).asked = asked;
 }
 
+/// Says that an unknown number is none outside of these, both ends included, whatever comes from outside.
+pub fn lies(mem: &mut Mem, v: Value, low: f64, high: f64) {
+    if let Some(r) = as_unknown(v) {
+        let domain = domain(mem, r);
+        let of = mem.edit(domain);
+        (of.may_be_nan, of.low, of.high) = (0, low, high);
+    }
+}
+
 fn domain(mem: &mut Mem, unknown: Ref<Unknown>) -> Ref<Domain> {
     mem.get(unknown).domain.some().unwrap_or_else(|| {
         let (r, new) = mem.make::<Domain>(0);

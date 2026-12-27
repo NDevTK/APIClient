@@ -759,6 +759,7 @@ mod tests {
             operations_by_example: false,
             sent_here: Default::default(),
             provenance: Provenance::Observed,
+            made_up: vec![],
             door: "fetch".to_owned(),
             attacker: None,
             credentials: vec![Some("include".to_owned())],
