@@ -1776,3 +1776,17 @@ fn an_empty_list_is_found() {
     let is_empty = |(given, _, printed): &(u32, String, String)| *given == 0 && printed == "list 0";
     assert!(found.iter().any(is_empty), "{found:?}");
 }
+
+/// ECMAScript §22.2.6.11 RegExp.prototype [ %Symbol.replace% ]: a path that says where the match lies knows no more of its end.
+#[test]
+fn a_page_asks_where_an_unknown_match_lies() {
+    // No text is made for a pattern that names a group of its own.
+    let script = r"var v = unknown('h', 'n').replace(/(q+)\1z/, (all, one, at) => at === 3 ? 'three' : 'other');
+        print(typeof v)";
+    let (ends, _) = explore_for(script, 1000, 200);
+    let printed: Vec<_> = ends.iter().map(|end| end.printed.join(" ")).collect();
+    assert!(
+        printed.len() > 2 && printed.iter().all(|of| of == "string"),
+        "{printed:?}"
+    );
+}
