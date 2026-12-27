@@ -1,0 +1,26 @@
+<!doctype html>
+<script>/*print*/</script>
+<script>
+  // HTML §4.12.1.1 "execute the script element": an inline module has the events of one from outside.
+  const lines = [], said = (what, name) => lines.push(`${name} ${what}`);
+  onload = () => setTimeout(() => lines.sort().forEach(line => print(line)), 300);
+  const make = (name, async, source) => {
+    const s = document.createElement("script");
+    s.type = "module"; s.async = async;
+    s.onload = () => said("load", name); s.onerror = () => said("error", name);
+    s.text = source;
+    document.head.append(s);
+  };
+  make("made, in order", false, "said('runs', 'made, in order')");
+  make("made, async", true, "said('runs', 'made, async')");
+  make("made, in order, lacks one", false, "import './none.js'");
+  make("made, async, lacks one", true, "import './none.js'");
+  make("made, wrong", true, "import { from");
+  make("made, throws", true, "throw 1");
+  onerror = () => true;
+</script>
+<script type=module onload="said('load', 'parsed')" onerror="said('error', 'parsed')">said("runs", "parsed")</script>
+<script type=module async onload="said('load', 'parsed, async')" onerror="said('error', 'parsed, async')">said("runs", "parsed, async")</script>
+<script type=module onload="said('load', 'parsed, lacks one')" onerror="said('error', 'parsed, lacks one')">import "./none.js"</script>
+<script type=module async onload="said('load', 'parsed, async, lacks one')" onerror="said('error', 'parsed, async, lacks one')">import "./none.js"</script>
+<script type=module async onload="said('load', 'parsed, by a name')" onerror="said('error', 'parsed, by a name')">import "none"</script>

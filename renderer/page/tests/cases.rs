@@ -18,8 +18,8 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Comes, Destination, Ends, Heard, ImageFile, Images, Key, Keys,
-    Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Wants, Window,
+    Act, Answer, Asked, Changed, Comes, Destination, Ends, Filter, Heard, ImageFile, Images, Key,
+    Keys, Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Wants, Window,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -440,10 +440,14 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 }
                 if first <= until {
                     let (at, asked, sent) = open.remove(0);
-                    // No other server answers: its addresses are the names of no file.
+                    // No other server answers but far.test a classic script: the addresses of the others are the names of no file.
                     // The server asks nobody for a name and a password.
                     let asks = sent.address.replace("//user:word@", "//");
-                    let address = asks.strip_prefix(origin);
+                    let is_opaque =
+                        asked.purpose == Use::Async && asks.starts_with("http://far.test/");
+                    let address = asks
+                        .strip_prefix(origin)
+                        .or(asks.strip_prefix("http://far.test").filter(|_| is_opaque));
                     let address = address.filter(|address| address.starts_with('/'));
                     let is_own = address.is_some();
                     let address = address.unwrap_or("/of another server")[1..]
@@ -508,6 +512,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             let mut reply = good(url, &kind_of(&address), source);
                             reply.headers.extend(headers);
                             (reply.violates, reply.redirected) = (violates, led.is_some());
+                            if is_opaque {
+                                reply.kind = Filter::Opaque;
+                            }
                             Answer::Reply(reply)
                         }
                     };
@@ -1099,6 +1106,16 @@ fn the_policies_of_headers_hold_as_in_chrome() {
 #[test]
 fn an_inline_script_stands_in_its_document_as_in_chrome() {
     check("inline-places");
+}
+
+#[test]
+fn errors_of_a_script_from_elsewhere_are_muted() {
+    check("muted");
+}
+
+#[test]
+fn an_inline_module_has_its_events() {
+    check("inline-modules");
 }
 
 #[test]

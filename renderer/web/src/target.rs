@@ -993,7 +993,10 @@ pub fn rejections(s: &mut Step<'_, '_>) -> Next {
         }
         return s.give(AT, Value::int(at as i32 + 1), 0);
     }
-    if !is_late && !promise::is_unhandled(s.mem, r) {
+    // Those of a script whose "muted errors" are true are told to nobody.
+    let made_by = s.interpreter.made_by(s.mem, promise::result(s.mem, r));
+    let is_muted = made_by.is_some_and(|by| module::is_muted(s.mem, by));
+    if is_muted || !is_late && !promise::is_unhandled(s.mem, r) {
         return s.give(AT, Value::int(at as i32 + 1), 0);
     }
     let (kind, flags) = match is_late {
