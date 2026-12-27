@@ -34,7 +34,7 @@ pub const DIRECTIONS: [(&str, Direction); 4] = [
     ("alternate-reverse", Direction::AlternateReverse),
 ];
 
-/// Times in milliseconds.
+/// Times in milliseconds. The easing function is asked for where a progress is: `At::progress`.
 #[derive(Clone, Debug)]
 pub struct Timing {
     pub delay: f64,
@@ -44,7 +44,6 @@ pub struct Timing {
     pub iterations: f64,
     pub duration: f64,
     pub direction: Direction,
-    pub easing: Curve,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,11 +58,19 @@ pub enum Phase {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct At {
     pub phase: Phase,
-    /// None where it has no effect.
-    pub progress: Option<f64>,
+    /// §4.7.6 "directed progress". None where it has no effect.
+    pub directed: Option<f64>,
     pub iteration: Option<f64>,
     /// The progress was asked at the end of a delay from below: css-easing-2 §2 "before flag".
     pub is_before: bool,
+}
+
+impl At {
+    /// §4.7.7 "transformed progress".
+    pub fn progress(&self, curve: impl FnOnce() -> Curve) -> Option<f64> {
+        let directed = self.directed?;
+        Some(curve().at(directed, self.is_before))
+    }
 }
 
 impl Timing {
@@ -94,12 +101,12 @@ impl Timing {
         }
     }
 
-    /// §4.7.2 to §4.7.7: from the active time to the transformed progress.
+    /// §4.7.2 to §4.7.6: from the active time to the directed progress.
     pub fn at(&self, local: Option<f64>, is_backwards: bool) -> At {
         let phase = self.phase(local, is_backwards);
         let none = At {
             phase,
-            progress: None,
+            directed: None,
             iteration: None,
             is_before: false,
         };
@@ -150,7 +157,7 @@ impl Timing {
         };
         At {
             phase,
-            progress: Some(self.easing.at(directed, is_before)),
+            directed: Some(directed),
             iteration: Some(iteration),
             is_before,
         }

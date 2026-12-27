@@ -37,12 +37,13 @@ fn an_arm_takes_what_it_adds() {
     );
 }
 
+/// Each path is short and there are 2^60, so what waits outgrows the one that runs.
 #[test]
 fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
     let store = renderer_page::store();
-    let source = "var h = unknown('h', ''); if (h === 'first') print('found');
-        for (var i = 0; ; i++) if (h === 'a' + i) print(i);";
-    let markup = format!("<script>{source}</script>");
+    let asks = (0..60).map(|i| format!("if (unknown('h{i}', '') === 'a') n++;"));
+    let source: String = asks.collect();
+    let markup = format!("<script>var n = 0; {source} print(n);</script>");
     let mut explorer = Explorer::within(1 << 26, &store, &markup, &Visit::of(&[]));
     let mut turns = 0;
     while explorer.turn(1000) != Waits::Full {
@@ -51,6 +52,7 @@ fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
     let found = explorer.counts.solved;
     println!("{turns} turns, {found} arms that a text was found for");
     assert!(found > 0);
+    assert!(explorer.ended.iter().all(|end| end.gap.is_none()));
     assert_eq!(explorer.turn(1000), Waits::Full);
     assert_eq!((explorer.spent(), explorer.counts.solved), (0, found));
 }
