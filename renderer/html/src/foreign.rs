@@ -72,6 +72,7 @@ impl Step<'_> {
             space => QName::new(space, tag),
         };
         let node = self.insert_token(name);
+        self.set(flag::TEXT_BEGINS, name == QName::svg(Name::SCRIPT));
         if self.has(flag::SELF_CLOSING) {
             self.pop();
             self.tell_style(node);

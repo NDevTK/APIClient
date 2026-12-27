@@ -157,6 +157,7 @@ fn other(number: u32, how: u64) -> u32 {
 fn with_number(mut message: ToHost, how: u64) -> ToHost {
     match &mut message {
         ToHost::Ask { request, .. }
+        | ToHost::AskGuard { request, .. }
         | ToHost::AskHeader { request, .. }
         | ToHost::AskBytes { request, .. }
         | ToHost::FrameGone { request, .. }

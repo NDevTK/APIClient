@@ -1,0 +1,55 @@
+# Google Chrome for Testing 159.0.8154.112
+embed.src TypeError: Failed to set the 'src' property on 'HTMLEmbedElement': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for "HTMLEmbedElement src|x"
+embed src TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for "HTMLEmbedElement src|x"
+object.data TypeError: Failed to set the 'data' property on 'HTMLObjectElement': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for "HTMLObjectElement data|x"
+object data TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for "HTMLObjectElement data|x"
+object.codeBase TypeError: Failed to set the 'codeBase' property on 'HTMLObjectElement': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for "HTMLObjectElement codeBase|x"
+object codebase TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for "HTMLObjectElement codebase|x"
+a.href.baseVal undefined 
+script.href.baseVal TypeError: Failed to set the 'baseVal' property on 'SVGAnimatedString': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for "SVGScriptElement href|x"
+script.href.baseVal of a trusted one "<script href=\"x\"></script>" 
+setAttributeNodeNS TypeError: Failed to execute 'setAttributeNodeNS' on 'Element': This document requires 'TrustedScript' assignment. require-trusted-types-for "Element onclick|1"
+setNamedItem TypeError: Failed to execute 'setNamedItem' on 'NamedNodeMap': This document requires 'TrustedScript' assignment. require-trusted-types-for "Element onclick|1"
+attribute.value TypeError: Failed to set the 'value' property on 'Attr': This document requires 'TrustedScript' assignment. require-trusted-types-for "Element onclick|2"
+attribute.nodeValue TypeError: Failed to set the 'nodeValue' property on 'Node': This document requires 'TrustedScript' assignment. require-trusted-types-for "Element onclick|2"
+attribute.textContent TypeError: Failed to set the 'textContent' property on 'Node': This document requires 'TrustedScript' assignment. require-trusted-types-for "Element onclick|2"
+a handler of the window on another element TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScript' assignment. require-trusted-types-for "Element onhashchange|1"
+no handler "<p onfoo=\"1\"></p>" 
+toggleAttribute "<script src=\"\"></script>" 
+a document without a window TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for "Element innerHTML|x"
+eval of trusted HTML "said(1)" 
+Function of a trusted one EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements. require-trusted-types-for "Function|(\n) {\nreturn 1\n})"
+setTimeout of trusted HTML TypeError: Failed to execute 'setTimeout' on 'Window': This document requires 'TrustedScript' assignment. require-trusted-types-for "Window setTimeout|said(1)"
+setTimeout of a function true 
+an SVG script undefined require-trusted-types-for "SVGScriptElement text|said('svg')"
+a script with a trusted text "said(\"text\")" text
+a clone "said(\"clone\")" require-trusted-types-for "HTMLScriptElement text|said(\"clone\")"
+a clone of an untrusted one "said('clone')" require-trusted-types-for "HTMLScriptElement text|said('clone')"
+a text behind a trusted one "said(\"before\"); said('behind')" require-trusted-types-for "HTMLScriptElement text|said(\"before\"); said('behind')"
+a trusted text in parts "said(\"parts\")" parts
+the data of a text "said('other')" require-trusted-types-for "HTMLScriptElement text|said('other')"
+innerHTML of a script "said('markup')" require-trusted-types-for "HTMLScriptElement text|said('markup')"
+a fragment of markup undefined fragment
+a script that is data "{}" require-trusted-types-for "HTMLScriptElement text|{}"
+a module "said('module')" require-trusted-types-for "HTMLScriptElement text|said('module')"
+an import map "{}" require-trusted-types-for "HTMLScriptElement text|{}"
+an empty script "" 
+a script with an address beside its text "said('text')" require-trusted-types-for "HTMLScriptElement text|said('text')"; ran.js
+names [true,true,true,true] 
+classes ["[object TrustedTypePolicy]","","[object TrustedTypePolicyFactory]"] 
+a function that gives nothing "" 
+one that gives a number "5" 
+one that gives a symbol "TypeError" 
+its this "[object Window]" 
+no options TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy z's TrustedTypePolicyOptions did not specify a 'createHTML' member. 
+a function that is null TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function. 
+toString of another TypeError: Illegal invocation 
+a default policy "default" 
+a default policy again TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists. 
+eval of a text that it changes EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements. 
+Function of a text that it changes EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements. 
+setTimeout of a text that it changes true 1; more
+a script that it changes "said('script')" script; more
+innerHTML that it does not judge TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. require-trusted-types-for "Element innerHTML|x"
+an address that it throws for RangeError: mine 
+a script with an address behind it "said('text')" ran.js

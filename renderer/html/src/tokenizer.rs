@@ -12,7 +12,7 @@ use crate::unit::{
 use crate::{NOTHING, Rest, tree::Token};
 use renderer_base::Work;
 use renderer_content::store::Name;
-use renderer_dom::QName;
+use renderer_dom::{QName, node};
 use renderer_heap::Value;
 use renderer_js::text;
 
@@ -68,6 +68,7 @@ impl Step<'_> {
     pub fn read<U: Unit>(&mut self, source: Source<'_, U>, work: &mut Work) -> Option<Rest> {
         let units = source.units;
         let mut at = self.at as usize;
+        let mut counted = at;
         let rest = loop {
             if work.is_done() {
                 break Some(Rest::Quantum);
@@ -98,12 +99,37 @@ impl Step<'_> {
                 Took::Nothing => {}
             }
             work.charge((1 + (at - from) / UNITS) as u64 + std::mem::take(&mut self.walked));
+            if self.has(flag::TEXT_BEGINS) {
+                self.set(flag::TEXT_BEGINS, false);
+                self.count_lines(&units[counted..at]);
+                counted = at;
+                if self.context.is_none() && !self.has(flag::AHEAD) && self.marks.is_empty() {
+                    let place = [self.line + 1, self.column + 1];
+                    node::set_text_place(self.mem, self.current, place);
+                }
+            }
             if self.stopped.is_some() {
                 break self.stopped.take();
             }
         };
         self.at = at as u32;
+        self.count_lines(&units[counted..at]);
         rest
+    }
+
+    /// Adds the lines of what was read. As in Chrome 159 a line feed alone ends one, and what a script writes has none.
+    fn count_lines<U: Unit>(&mut self, read: &[U]) {
+        if !self.marks.is_empty() {
+            return;
+        }
+        let is_end = |of: &U| of.unit() == LF;
+        self.column = match read.iter().rposition(is_end) {
+            Some(end) => {
+                self.line += read.iter().filter(|of| is_end(of)).count() as u32;
+                (read.len() - end - 1) as u32
+            }
+            None => self.column + read.len() as u32,
+        };
     }
 
     /// Adds the units from `from` to `to` to the character tokens.
@@ -262,6 +288,7 @@ impl Step<'_> {
         self.more_attributes = Default::default();
         self.set(flag::END, end);
         self.set(flag::SELF_CLOSING, false);
+        self.set(flag::TWICE, false);
         if source.marked {
             self.raw.clear();
             let before = if end { 2 } else { 1 };
@@ -425,7 +452,9 @@ impl Step<'_> {
         self.walked += before / 8;
         let is_new = !self.has_token_name(name);
         self.set(flag::DUPLICATE, !is_new);
-        if is_new {
+        if !is_new {
+            self.set(flag::TWICE, true);
+        } else {
             self.push_attribute(name, Value::name(Name::EMPTY.0));
         }
     }

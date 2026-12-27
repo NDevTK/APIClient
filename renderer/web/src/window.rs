@@ -17,6 +17,7 @@ use crate::member::{Act, Built, does, web};
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
+use crate::security_policy::Container;
 use crate::storage::Area;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
@@ -64,8 +65,8 @@ record! {
         pub senses: u32,
         /// What a script of its document stated for it: see `referrer`.
         pub policy: u32,
-        /// Those of `security_policy`, in the order in which they came.
-        pub policies: List<Value>,
+        /// Its "policy container", or none before a policy or a response stated something of it.
+        pub container: Ref<Container>,
         /// HTML §7.4.1 "session history entries".
         pub past: Ref<Past>,
         /// The body element whose event handlers for the window it has.
@@ -397,14 +398,14 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let of = mem.get(old);
     let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
-    let policies = of.policies;
+    let container = of.container;
     let sizes = mem.get(extent).sizes();
     let tasks = tasks::new(interpreter, mem);
     let new = make(interpreter, mem, document, held, (tasks, past, site));
     let extent = Extent::new(mem, sizes);
     let new = mem.edit(new);
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
-    (new.extent, new.policies) = (extent, policies);
+    (new.extent, new.container) = (extent, container);
     mem.edit(frame).realm = interpreter.realm;
     frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
@@ -433,7 +434,7 @@ pub fn begin(
     let of = mem.get(above);
     let (browser, hints) = (of.browser, of.hints);
     let creator = creator(interpreter, mem, above, address);
-    let policies = policies_of(mem, creator);
+    let container = container_of(interpreter, mem, above, address);
     let extent = Extent::new(
         mem,
         Sizes {
@@ -443,7 +444,7 @@ pub fn begin(
     );
     let of = mem.edit(new);
     (of.browser, of.hints, of.frame) = (browser, hints, frame);
-    (of.creator, of.extent, of.policies) = (creator, extent, policies);
+    (of.creator, of.extent, of.container) = (creator, extent, container);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
     }
@@ -482,7 +483,9 @@ pub fn begin_worker(
     (new.storages, new.refresh) = ([Value::HOLE; 2], Value::HOLE);
     let of = mem.get(above);
     let (browser, hints, site, extent) = (of.browser, of.hints, of.site, of.extent);
+    let container = container_of(interpreter, mem, above, address);
     let new = mem.edit(state);
+    new.container = container;
     (new.browser, new.hints, new.site, new.extent) = (browser, hints, site, extent);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     let value = Value::handle::<{ tag::STATE }, _>(state);
@@ -517,11 +520,11 @@ pub fn begin_again(
     let agent = mem.get(mem.get(window).site).agent;
     shows(interpreter, mem, document, kept, agent);
     let creator = creator(interpreter, mem, above, address);
-    let policies = policies_of(mem, creator);
+    let container = container_of(interpreter, mem, above, address);
     let of = mem.edit(window);
     (of.document, of.held, of.past) = (document, held, past);
     (of.address, of.refresh, of.body) = (Value::HOLE, Value::HOLE, Ref::NONE);
-    (of.creator, of.fonts, of.policies) = (creator, Ref::NONE, policies);
+    (of.creator, of.fonts, of.container) = (creator, Ref::NONE, container);
     let tasks = of.tasks;
     tasks::begins_again(mem, tasks);
     if text::has_parts(interpreter.store, mem, address) {
@@ -582,10 +585,22 @@ fn creator(
     }
 }
 
-/// HTML §7.1.7 "determining navigation params policy container", as far as the document has the one of its creator.
-fn policies_of(mem: &Mem, creator: Ref<Window>) -> List<Value> {
-    let creator = creator.some();
-    creator.map_or(List::default(), |creator| mem.get(creator).policies)
+/// HTML §7.1.7 "determine navigation params policy container", and §10.2.4 "initialize a worker global scope's policy container": that of a
+/// document or a worker at an address, as far as it has it from the window around it.
+fn container_of(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    above: Ref<Window>,
+    address: Value,
+) -> Ref<Container> {
+    let address = text::whole(interpreter.store, mem, address).to_string();
+    let is_local = ["about:", "blob:", "data:"]
+        .iter()
+        .any(|scheme| address.starts_with(scheme));
+    match mem.get(above).container.some().filter(|_| is_local) {
+        Some(container) => Container::copy(mem, container),
+        None => Ref::NONE,
+    }
 }
 
 fn make(
@@ -693,10 +708,10 @@ pub fn visited(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> String {
 }
 
 /// The document's address as the stack of an error says it.
-pub fn shown(s: &mut Step<'_, '_>) -> Value {
-    let address = visited(s.interpreter, s.mem, "location.href");
+pub fn shown(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Value {
+    let address = visited(interpreter, mem, "location.href");
     let whole = address.split('#').next().expect("one part at least");
-    text::of_str(s.mem, whole)
+    text::of_str(mem, whole)
 }
 
 /// The same as the value that it is.

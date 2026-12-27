@@ -1,7 +1,9 @@
 // Loads each page of cases/ in real Chrome and writes what its scripts print until a while after the load event: what
 // `cargo test -p renderer-page` then expects of this crate. A page's scripts print by the line that stands for /*print*/, and a
 // request answers with the file of its name after as many milliseconds as its query says, and one for `echo` with what it was asked. The
-// person does to a page what it names, one act after the other: `<!-- person size 500x720; move 10 20; press; release -->`.
+// person does to a page what it names, one act after the other: `<!-- person size 500x720; move 10 20; press; release -->`. A file
+// that begins with lines as `<!-- header Name: value -->` comes with these headers, and `to?address` is a redirect. `<!-- lasts 9000 -->` has
+// a page wait longer than others.
 //
 //   node renderer/page/tests/chrome.mjs <chrome> [<name>...]
 import { execFileSync, spawn } from "node:child_process";
@@ -139,9 +141,10 @@ async function comes(response, search) {
 }
 
 async function load(name) {
-  const named = /<!-- person ([^>]*) -->/.exec(readFileSync(join(cases, `${name}.html`), "utf8"));
+  const page = readFileSync(join(cases, `${name}.html`), "utf8");
+  const named = /<!-- person ([^>]*) -->/.exec(page), lasts = /<!-- lasts (\d+) -->/.exec(page);
   const acts = named?.[1].split(/;\s*/).map(act => act.trim().split(/\s+/));
-  const print = PRINT(acts ? 5000 + 200 * acts.length + 1000 * acts.filter(([act]) => act === "size").length : 6500);
+  const print = PRINT(acts ? 5000 + 200 * acts.length + 1000 * acts.filter(([act]) => act === "size").length : +(lasts?.[1] ?? 6500));
   let answered;
   const answer = new Promise(resolve => { answered = resolve; });
   const server = createServer((request, response) => {
@@ -159,6 +162,7 @@ async function load(name) {
         response.end(JSON.stringify({ method: request.method, url: request.url, headers, body: Buffer.concat(parts).toString() }));
       }, parseInt(search.slice(1)) || 0));
     }
+    if (pathname === "/to") { response.writeHead(302, { location: decodeURIComponent(search.slice(1)), "access-control-allow-origin": "*" }); return response.end(); }
     if (pathname === "/pieces") return comes(response, search);
     if (pathname === "/events") return streams(request, response, search);
     if (pathname === "/print.js") { response.setHeader("content-type", TYPES.js); return response.end(`{${print}}`); }
@@ -173,6 +177,7 @@ async function load(name) {
         return response.end(bytes.subarray(Number(range[1])));
       }
       if (file.endsWith(".png")) return response.end(readFileSync(file));
+      for (const [, name, value] of readFileSync(file, "utf8").matchAll(/^(?:<!--|\/\/) header ([\w-]+): (.*?)(?: -->)?$/gm)) response.appendHeader(name, value);
       response.end(readFileSync(file, "utf8").replace("/*print*/", () => `{${print}}`));
     }, Number(search.slice(1)));
   });

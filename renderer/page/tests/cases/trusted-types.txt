@@ -1,0 +1,144 @@
+# Google Chrome for Testing 159.0.8154.112
+factory ["[object TrustedTypePolicyFactory]",null,"","\"\"",true,false,false,false]
+types ["TrustedScriptURL","TrustedScriptURL","TrustedScript",null,"TrustedHTML","TrustedScriptURL","TrustedScriptURL","TrustedScriptURL","TrustedScriptURL",null,"TrustedScript"]
+properties ["TrustedScriptURL","TrustedScript","TrustedScript","TrustedScript","TrustedHTML","TrustedHTML",null,"TrustedHTML","TrustedScriptURL",null]
+without a policy ["a","[object TrustedTypePolicy]","x1,2","\"<b>\"","","",true,[]]
+a missing function TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy b's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+one that throws RangeError: mine
+the same name "b"
+no function TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+construct TypeError: Failed to construct 'TrustedHTML': Illegal constructor
+another type "<u></u>"
+-- a text
+innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element innerHTML|<i>a</i>"
+innerHTML of null TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element innerHTML|"
+innerHTML of a root TypeError: Failed to set the 'innerHTML' property on 'ShadowRoot': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "ShadowRoot innerHTML|<i>a</i>"
+outerHTML TypeError: Failed to set the 'outerHTML' property on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element outerHTML|<i>a</i>"
+insertAdjacentHTML TypeError: Failed to execute 'insertAdjacentHTML' on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element insertAdjacentHTML|<i>a</i>"
+setHTMLUnsafe TypeError: Failed to execute 'setHTMLUnsafe' on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element setHTMLUnsafe|<i>a</i>"
+parseHTMLUnsafe TypeError: Failed to execute 'parseHTMLUnsafe' on 'Document': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Document parseHTMLUnsafe|<i>a</i>"
+parseFromString TypeError: Failed to execute 'parseFromString' on 'DOMParser': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "DOMParser parseFromString|<i>a</i>"
+createContextualFragment TypeError: Failed to execute 'createContextualFragment' on 'Range': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Range createContextualFragment|<i>a</i>"
+write TypeError: Failed to execute 'write' on 'Document': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Document write|<i>a</i><i>a</i>"
+writeln TypeError: Failed to execute 'writeln' on 'Document': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Document writeln|<i>a</i>"
+srcdoc TypeError: Failed to set the 'srcdoc' property on 'HTMLIFrameElement': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "HTMLIFrameElement srcdoc|<i>a</i>"
+script.text TypeError: Failed to set the 'text' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement text|said('ran')"
+script.textContent TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement textContent|said('ran')"
+script.innerText TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement innerText|said('ran')"
+script.src TypeError: Failed to set the 'src' property on 'HTMLScriptElement': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement src|ran.js?x"
+script.append "said('ran')" require-trusted-types-for trusted-types-sink "HTMLScriptElement text|said('ran')"
+setAttribute src TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement src|ran.js?x"
+setAttribute SRC TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement src|ran.js?x"
+setAttribute onclick TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "Element onclick|said('ran')"
+setAttribute srcdoc TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "HTMLIFrameElement srcdoc|<i>a</i>"
+setAttribute title "<i>a</i>" 
+setAttributeNS href TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "SVGScriptElement href|ran.js?x"
+attribute node TypeError: Failed to execute 'setAttributeNode' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement src|said('ran')"
+attribute value "said('ran')" 
+eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements. require-trusted-types-for trusted-types-sink "eval|said('ran')"
+indirect eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements. require-trusted-types-for trusted-types-sink "eval|said('ran')"
+Function EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements. require-trusted-types-for trusted-types-sink "Function|(a\n) {\nsaid('ran')\n})"
+setTimeout TypeError: Failed to execute 'setTimeout' on 'Window': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "Window setTimeout|said('ran')"
+Worker TypeError: Failed to construct 'Worker': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "Worker constructor|ran.js?x"
+a javascript address "clicked" require-trusted-types-for trusted-types-sink "Location href|said('ran')"
+-- the right type
+innerHTML "<i>a</i>" 
+innerHTML of null TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element innerHTML|"
+innerHTML of a root "<i>a</i>" 
+outerHTML "<i>a</i>" 
+insertAdjacentHTML "<i>a</i>" 
+setHTMLUnsafe "<i>a</i>" 
+parseHTMLUnsafe "<i>a</i>" 
+parseFromString "<i>a</i>" 
+createContextualFragment 1 
+write "written" 
+writeln "written" 
+srcdoc "<i>a</i>" 
+script.text "said('ran')" 
+script.textContent "said('ran')" 
+script.innerText "said('ran')" 
+script.src "ran.js?x" 
+script.append "said('ran')" require-trusted-types-for trusted-types-sink "HTMLScriptElement text|said('ran')"
+setAttribute src "ran.js?x" 
+setAttribute SRC "ran.js?x" 
+setAttribute onclick "said('ran')" 
+setAttribute srcdoc "<i>a</i>" 
+setAttribute title "<i>a</i>" 
+setAttributeNS href "ran.js?x" 
+attribute node TypeError: Failed to execute 'setAttributeNode' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement src|said('ran')"
+attribute value "said('ran')" 
+eval 1 ran
+indirect eval 1 ran
+Function EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements. require-trusted-types-for trusted-types-sink "Function|(a\n) {\nsaid('ran')\n})"
+setTimeout true ran
+Worker "[object Worker]" 
+a javascript address "clicked" require-trusted-types-for trusted-types-sink "Location href|said('ran')"
+-- another type
+innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element innerHTML|said('ran')"
+innerHTML of null TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element innerHTML|"
+innerHTML of a root TypeError: Failed to set the 'innerHTML' property on 'ShadowRoot': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "ShadowRoot innerHTML|said('ran')"
+outerHTML TypeError: Failed to set the 'outerHTML' property on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element outerHTML|said('ran')"
+insertAdjacentHTML TypeError: Failed to execute 'insertAdjacentHTML' on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element insertAdjacentHTML|said('ran')"
+setHTMLUnsafe TypeError: Failed to execute 'setHTMLUnsafe' on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Element setHTMLUnsafe|said('ran')"
+parseHTMLUnsafe TypeError: Failed to execute 'parseHTMLUnsafe' on 'Document': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Document parseHTMLUnsafe|said('ran')"
+parseFromString TypeError: Failed to execute 'parseFromString' on 'DOMParser': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "DOMParser parseFromString|said('ran')"
+createContextualFragment TypeError: Failed to execute 'createContextualFragment' on 'Range': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Range createContextualFragment|said('ran')"
+write TypeError: Failed to execute 'write' on 'Document': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Document write|said('ran')said('ran')"
+writeln TypeError: Failed to execute 'writeln' on 'Document': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "Document writeln|said('ran')"
+srcdoc TypeError: Failed to set the 'srcdoc' property on 'HTMLIFrameElement': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "HTMLIFrameElement srcdoc|said('ran')"
+script.text TypeError: Failed to set the 'text' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement text|<i>a</i>"
+script.textContent TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement textContent|<i>a</i>"
+script.innerText TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement innerText|<i>a</i>"
+script.src TypeError: Failed to set the 'src' property on 'HTMLScriptElement': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement src|<i>a</i>"
+script.append "said('ran')" require-trusted-types-for trusted-types-sink "HTMLScriptElement text|said('ran')"
+setAttribute src TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement src|<i>a</i>"
+setAttribute SRC TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement src|<i>a</i>"
+setAttribute onclick TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "Element onclick|<i>a</i>"
+setAttribute srcdoc TypeError: Failed to execute 'setAttribute' on 'Element': This document requires 'TrustedHTML' assignment. require-trusted-types-for trusted-types-sink "HTMLIFrameElement srcdoc|said('ran')"
+setAttribute title "<i>a</i>" 
+setAttributeNS href TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "SVGScriptElement href|<i>a</i>"
+attribute node TypeError: Failed to execute 'setAttributeNode' on 'Element': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "HTMLScriptElement src|<i>a</i>"
+attribute value "<i>a</i>" 
+eval "<i>a</i>" 
+indirect eval "<i>a</i>" 
+Function EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements. require-trusted-types-for trusted-types-sink "Function|(a\n) {\n<i>a</i>\n})"
+setTimeout TypeError: Failed to execute 'setTimeout' on 'Window': This document requires 'TrustedScript' assignment. require-trusted-types-for trusted-types-sink "Window setTimeout|<i>a</i>"
+Worker TypeError: Failed to construct 'Worker': This document requires 'TrustedScriptURL' assignment. require-trusted-types-for trusted-types-sink "Worker constructor|<i>a</i>"
+a javascript address "clicked" require-trusted-types-for trusted-types-sink "Location href|<i>a</i>"
+-- a default policy
+innerHTML "<s>h</s>" createHTML <i>a</i> TrustedHTML Element innerHTML
+innerHTML of null "<s>h</s>" createHTML  TrustedHTML Element innerHTML
+innerHTML of a root "<s>h</s>" createHTML <i>a</i> TrustedHTML ShadowRoot innerHTML
+outerHTML "<s>h</s>" createHTML <i>a</i> TrustedHTML Element outerHTML
+insertAdjacentHTML "<s>h</s>" createHTML <i>a</i> TrustedHTML Element insertAdjacentHTML
+setHTMLUnsafe "<s>h</s>" createHTML <i>a</i> TrustedHTML Element setHTMLUnsafe
+parseHTMLUnsafe "<s>h</s>" createHTML <i>a</i> TrustedHTML Document parseHTMLUnsafe
+parseFromString "<s>h</s>" createHTML <i>a</i> TrustedHTML DOMParser parseFromString
+createContextualFragment 1 createHTML <i>a</i> TrustedHTML Range createContextualFragment
+write "written" createHTML <i>a</i><i>a</i> TrustedHTML Document write
+writeln "written" createHTML <i>a</i> TrustedHTML Document writeln
+srcdoc "<s>h</s>" createHTML <i>a</i> TrustedHTML HTMLIFrameElement srcdoc
+script.text "said('ran')" createScript said('ran') TrustedScript HTMLScriptElement text
+script.textContent "said('ran')" createScript said('ran') TrustedScript HTMLScriptElement textContent
+script.innerText "said('ran')" createScript said('ran') TrustedScript HTMLScriptElement innerText
+script.src "ran.js" createScriptURL ran.js?x TrustedScriptURL HTMLScriptElement src
+script.append "said('ran')" createScript said('ran') TrustedScript HTMLScriptElement text; ran
+setAttribute src "ran.js" createScriptURL ran.js?x TrustedScriptURL HTMLScriptElement src
+setAttribute SRC "ran.js" createScriptURL ran.js?x TrustedScriptURL HTMLScriptElement src
+setAttribute onclick "said('ran')" createScript said('ran') TrustedScript Element onclick
+setAttribute srcdoc "<s>h</s>" createHTML <i>a</i> TrustedHTML HTMLIFrameElement srcdoc
+setAttribute title "<i>a</i>" 
+setAttributeNS href "ran.js" createScriptURL ran.js?x TrustedScriptURL SVGScriptElement href
+attribute node "ran.js" createScriptURL said('ran') TrustedScriptURL HTMLScriptElement src
+attribute value "said('ran')" 
+eval 2 createScript said('ran') TrustedScript eval; ran
+indirect eval 2 createScript said('ran') TrustedScript eval; ran
+Function undefined createScript (function anonymous(a\n) {\nsaid('ran')\n}) TrustedScript Function; ran
+setTimeout true createScript said('ran') TrustedScript Window setTimeout; ran
+Worker "[object Worker]" createScriptURL ran.js?x TrustedScriptURL Worker constructor
+a javascript address "clicked" createScript said('ran') TrustedScript Location href; ran
+the name f f 
+the name f TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "f" already exists. trusted-types trusted-types-policy "f"
+the name x TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy "x" disallowed. trusted-types trusted-types-policy "x"
+the name default TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists. trusted-types trusted-types-policy "default"
+the name g g 
