@@ -27,6 +27,7 @@ mod style;
 pub mod svg;
 mod swatches;
 mod table;
+mod through;
 
 pub use bars::{Seen, colors as bar_colors};
 pub use paint::{Canvases, Caret, Changing, Hole, Moving, Page, Painted, Painter};
