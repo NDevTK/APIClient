@@ -5,6 +5,7 @@
 //! a hyphen where a word may be broken. Absence shows as: a paragraph with a ragged edge.
 
 use crate::breaks::opportunities;
+use crate::ellipsis::Room;
 use crate::floats::{Floats, Mark};
 use crate::fragment::{Fragment, FragmentId, Line, Piece, Point, Shows};
 use crate::lists;
@@ -262,6 +263,39 @@ impl Measured {
             .map(|(_, metrics)| *metrics)
     }
 
+    /// How many of the units go into so much room, from their first one on or from their last one back.
+    pub(crate) fn fitting(&self, units: Range<u32>, room: LayoutUnit, is_first: bool) -> u32 {
+        let mut fits = 0;
+        while fits < units.end - units.start {
+            let rest = match is_first {
+                true => units.start + fits..units.end,
+                false => units.start..units.end - fits,
+            };
+            let more = fits + self.letter(rest, is_first);
+            let own = match is_first {
+                true => units.start..units.start + more,
+                false => units.end - more..units.end,
+            };
+            if self.width(own) > room {
+                break;
+            }
+            fits = more;
+        }
+        fits
+    }
+
+    /// How many units the first letter of some has, or the last one: what has no width stands on the one before it.
+    pub(crate) fn letter(&self, units: Range<u32>, is_first: bool) -> u32 {
+        let has_width = |at: &u32| self.advances[*at as usize] > 0.0;
+        match is_first {
+            true => {
+                let next = (units.start + 1..units.end).find(has_width);
+                next.unwrap_or(units.end) - units.start
+            }
+            false => units.end - units.clone().rev().find(has_width).unwrap_or(units.start),
+        }
+    }
+
     /// Each part that goes one way takes a whole number of the least units.
     pub(crate) fn width(&self, units: Range<u32>) -> LayoutUnit {
         let mut start = units.start;
@@ -370,9 +404,42 @@ pub struct Breaking {
     kept: Vec<(usize, Point)>,
     /// A block that stands next, and its place once that is known.
     block: Option<(usize, Option<Point>)>,
+    /// Set before the first line, where they are counted.
+    pub clamp: Option<Clamp>,
+}
+
+/// css-overflow-4 §5.4, as Chrome 159 has it: what is left of the lines that a box shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Clamp {
+    /// How many come yet. It is less than nothing where one came behind the last.
+    pub left: i32,
+    /// How far down the last one ends that is seen, by which the box is as high as it is.
+    pub end: Option<LayoutUnit>,
+}
+
+impl Clamp {
+    pub fn new(left: i32) -> Clamp {
+        Clamp { left, end: None }
+    }
+
+    /// Something ended there, behind which so many are left.
+    pub fn goes(&mut self, left: i32, end: LayoutUnit) {
+        self.left = left;
+        if left <= 0 && self.end.is_none() {
+            self.end = Some(end);
+        }
+    }
 }
 
 impl Breaking {
+    /// `left`: how many lines are seen, where they are counted.
+    pub fn counting(left: Option<i32>) -> Breaking {
+        Breaking {
+            clamp: left.map(Clamp::new),
+            ..Breaking::default()
+        }
+    }
+
     /// The block whose place was asked for.
     pub fn block(&self) -> Option<usize> {
         self.block.map(|(item, _)| item)
@@ -447,6 +514,8 @@ pub struct Breaker<'a> {
     pub corner: Point,
     /// Those of the boxes among the items, but for one that is out of the flow.
     pub boxes: &'a [Option<Boxed>],
+    /// As in `BoxStyle`.
+    pub ellipsis: Option<&'a Arc<[u16]>>,
 }
 
 impl Breaker<'_> {
@@ -454,8 +523,13 @@ impl Breaker<'_> {
         self.boxes[item].as_ref().expect("it is laid out first")
     }
 
+    pub(crate) fn margin_left(&self, item: usize) -> LayoutUnit {
+        let margin = self.boxed(item).style.margin[LEFT].as_ref();
+        margin.map_or(LayoutUnit::ZERO, |margin| margin.get(self.width))
+    }
+
     /// The width of a box in a line, with its margins.
-    fn wide(&self, item: usize) -> LayoutUnit {
+    pub(crate) fn wide(&self, item: usize) -> LayoutUnit {
         let Boxed {
             style, fragment, ..
         } = self.boxed(item);
@@ -600,6 +674,34 @@ impl Breaker<'_> {
             let Some(mut line) = line else {
                 continue;
             };
+            let block = raw.first().filter(|_| place.is_some());
+            let block = block.map(|raw| self.boxed(raw.item as usize));
+            let is_last = breaking.clamp.is_some_and(|clamp| clamp.left == 1);
+            let is_cut = is_last || self.ellipsis.is_some() && used > width + LayoutUnit::LEAST;
+            if is_cut && block.is_none() {
+                let shift =
+                    room[0] - self.corner[0] + aligned(self.style, line.is_rtl, width - used);
+                let start = match line.is_rtl {
+                    true => shift + used - indent,
+                    false => shift + indent,
+                };
+                let width = width - indent;
+                let room = Room {
+                    start,
+                    width,
+                    is_last,
+                };
+                let ellipsis = self.ellipsis(faces, &line, &room);
+                line.ellipsis = ellipsis.map(Box::new);
+            }
+            if let Some(clamp) = &mut breaking.clamp {
+                let left = match block {
+                    Some(own) => own.fragment.clamp.map_or(clamp.left, |[_, left]| left),
+                    None if height.is_zero() => clamp.left,
+                    None => clamp.left - 1,
+                };
+                clamp.goes(left, from + height);
+            }
             for (item, at) in placed {
                 let Boxed {
                     style, fragment, ..
@@ -1402,6 +1504,7 @@ impl<'a> Placing<'a, '_> {
             top: self.top,
             height: whole,
             baseline,
+            ellipsis: None,
             shown: (!hung.is_zero()).then_some([shift, shift + used]),
             is_rtl,
             pieces,
@@ -1438,6 +1541,7 @@ impl<'a> Placing<'a, '_> {
             top: self.top,
             height,
             baseline: self.top + height,
+            ellipsis: None,
             shown: None,
             is_rtl: false,
             pieces,

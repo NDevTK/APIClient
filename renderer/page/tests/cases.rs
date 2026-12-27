@@ -752,6 +752,7 @@ fn check_in(name: &str, modes: &[(u32, bool)]) {
 #[test]
 fn the_pointer_does_to_a_page_what_it_does_in_chrome() {
     check("pointer");
+    check("frame_acts");
 }
 
 #[test]
@@ -868,6 +869,11 @@ fn errors_and_pictures_are_cloned_as_in_chrome() {
 }
 
 #[test]
+fn no_script_runs_in_a_sandbox_that_allows_none() {
+    check("sandbox-scripts");
+}
+
+#[test]
 fn what_is_transferred_goes_once_the_value_is_copied() {
     check("transfer-order");
 }
@@ -970,6 +976,11 @@ fn a_box_out_of_the_flow_is_aligned_as_in_chrome() {
 #[test]
 fn cycles_and_cut_shorthands_are_those_of_chrome() {
     check("cut-shorthands");
+}
+
+#[test]
+fn lines_are_cut_as_in_chrome() {
+    check("cut-lines");
 }
 
 #[test]
@@ -1586,6 +1597,7 @@ fn a_channel_reaches_those_of_its_name() {
 fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
+    check("frame-replaced");
 }
 
 #[test]

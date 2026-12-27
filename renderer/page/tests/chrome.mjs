@@ -140,6 +140,11 @@ async function comes(response, search) {
   else if (given.ends !== "stays") response.end();
 }
 
+// The Chrome that runs, which ends with this program, also where that is stopped from outside.
+let running = null;
+process.on("exit", () => running?.kill());
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => process.exit(1));
+
 async function load(name) {
   const page = readFileSync(join(cases, `${name}.html`), "utf8");
   const named = /<!-- person ([^>]*) -->/.exec(page), lasts = /<!-- lasts (\d+) -->/.exec(page);
@@ -189,6 +194,7 @@ async function load(name) {
     ...acts ? ["--remote-debugging-pipe"] : [], `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/${name}.html`],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: { ...process.env, FONTCONFIG_FILE: join(profile, "fonts.conf") } });
   const ended = new Promise((_, reject) => browser.on("exit", () => reject(new Error("Chrome ended without an answer"))));
+  running = browser;
   if (acts) act(browser, acts);
   const lines = await Promise.race([answer, ended]);
   const exit = ended.catch(() => {});

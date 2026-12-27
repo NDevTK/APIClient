@@ -1,6 +1,7 @@
 //! What who shows a page gives it when it opens, and what of it that one hears: Chromium's `CommitNavigationParams` and
 //! `LocalFrameHost`, as far as they are built.
 
+use crate::channel;
 use crate::cookie;
 use crate::frames;
 use crate::history;
@@ -8,7 +9,10 @@ use crate::kept;
 use crate::keys;
 use crate::loading;
 use crate::member::thread;
+use crate::others::{self, Became, Does, From, Post};
+use crate::outside::{self, Around};
 use crate::own_page;
+use crate::page_focus;
 use crate::pointer;
 use crate::refresh;
 use crate::security_policy;
@@ -56,6 +60,8 @@ pub struct Visit<'a> {
     pub is_apart: bool,
     /// What its bytes were in.
     pub encoding: Encoding,
+    /// What is around it, where a frame of another renderer shows it.
+    pub within: Option<Around<'a>>,
 }
 
 /// What the page can ask of the browser and the machine, which is also what the browser's requests say.
@@ -254,6 +260,26 @@ pub enum Happened {
     },
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
+    /// The frame that shows it has a content box of this size from now on: first as it begins to.
+    FrameSized(u32, [u32; 2]),
+    /// A window of a frame is there, or gone, or a window of the page has another name.
+    Windows(Became),
+    /// A message goes to a window of another renderer.
+    Posts(Post),
+    /// This window has the focus now. `is_left`: whether what had it in the document of the one before is to have it no more.
+    Focuses {
+        window: u32,
+        is_left: bool,
+    },
+    /// The wheel was turned by so many pixels, for which the page has no use.
+    Turns([f64; 2]),
+    /// Tab goes on into this window of another renderer, or behind the page's own, or before them where it goes back.
+    Tabs {
+        window: u32,
+        is_on: bool,
+    },
+    /// What a script did with a port whose other end is in another renderer.
+    Port(Does),
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -281,6 +307,44 @@ pub enum Changed<'a> {
         value: Option<&'a str>,
         by: Option<&'a str>,
     },
+    /// Another renderer of the page has another window, or one of its windows is gone or has another name.
+    Windows(&'a Became),
+    /// A document of another renderer has the window of this number go somewhere: see `frames::goes`.
+    FrameGoes {
+        window: u32,
+        number: u32,
+    },
+    /// A document of another renderer has the page's own go to this address, which is its own but for the fragment.
+    Moves {
+        address: &'a str,
+        replaces: bool,
+    },
+    /// So many bytes of the messages went on that `Happened::Posts` had.
+    PostsTaken(u32),
+    /// A message from another renderer, and the numbers of the ports that came with it.
+    Posted {
+        from: From<'a>,
+        value: &'a [u8],
+        ports: &'a [u32],
+    },
+    /// What `Happened` has of these names, of another renderer. A Tab comes into the page's own window, or from one whose container it has.
+    Focuses {
+        window: u32,
+        is_left: bool,
+    },
+    Tabs {
+        window: u32,
+        is_on: bool,
+    },
+    /// The wheel was turned over this window, whose document has no use for it.
+    Turns {
+        window: u32,
+        delta: [f64; 2],
+    },
+    /// The person did something in a document that is in one of the page.
+    Touched,
+    /// Nothing is at the other end of the port of this number any more.
+    PortCloses(u32),
     /// The person did something with the pointer, or with a key.
     Pointer(Pointer),
     Key(Key<'a>),
@@ -303,6 +367,20 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             value,
             by,
         } => storage::changed(interpreter, mem, kind, [key, value, by]),
+        Changed::Windows(what) => others::changed(interpreter, mem, what),
+        Changed::FrameGoes { window, number } => frames::goes(interpreter, mem, window, number),
+        Changed::Moves { address, replaces } => refresh::moves(interpreter, mem, address, replaces),
+        Changed::PostsTaken(bytes) => others::taken(interpreter, mem, bytes),
+        Changed::Posted { from, value, ports } => {
+            others::posted(interpreter, mem, from, value, ports);
+        }
+        Changed::Focuses { window, is_left } => {
+            page_focus::is_moved(interpreter, mem, window, is_left);
+        }
+        Changed::Tabs { window, is_on } => page_focus::tabbed(interpreter, mem, window, is_on),
+        Changed::Turns { window, delta } => pointer::turned(interpreter, mem, window, delta),
+        Changed::Touched => window::touches(interpreter, mem),
+        Changed::PortCloses(number) => channel::is_closed(interpreter, mem, number),
         Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Window(sizes) => window::resize(interpreter, mem, sizes),
@@ -340,6 +418,9 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
             kind => kind,
         },
     );
+    if let Some(around) = &visit.within {
+        outside::begin(interpreter, mem, around);
+    }
     cookie::fill(interpreter, mem, visit.cookies);
     storage::fill(interpreter, mem, Kind::Local, visit.local);
     storage::fill(interpreter, mem, Kind::Session, visit.session);
@@ -347,7 +428,8 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);
     node::set_encoding(mem, document, visit.encoding);
-    security_policy::begin(interpreter, mem, visit.policies, visit.status);
+    let own = visit.within.map_or("", |of| of.own);
+    security_policy::begin(interpreter, mem, (visit.policies, own), visit.status);
     refresh::plan(interpreter, mem, visit.refresh);
     document
 }

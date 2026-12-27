@@ -142,7 +142,7 @@ pub struct Interpreter<'s> {
     pub realm: Ref<Realm>,
     /// Whether that is another than the first of the path: see `enter_realm`.
     pub is_inner: bool,
-    /// HTML §8.1.3.3 "incumbent realm", for the machine that the tables' `asks_caller` names, while it runs.
+    /// HTML §8.1.3.3 "incumbent realm", for a machine that is in the tables' `asks_caller`, while it runs.
     pub caller: Ref<Realm>,
     /// What a machine leaves here gets the place in the page's script that its step stands behind: see `trace::place_of_step`.
     pub wants_place: Cell<Ref<Row>>,
@@ -732,7 +732,7 @@ impl<'s> Interpreter<'s> {
         work: &mut Work,
         machine: Machine,
     ) -> Leave {
-        if self.store.tables.asks_caller == Some(machine) {
+        if self.store.tables.asks_caller.contains(&machine.number()) {
             self.caller = self.realm_before(mem, stack);
         }
         let value = loop {

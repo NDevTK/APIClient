@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/10px Ahem;width:400px}p,h1{margin:0;font:inherit}.k{display:-webkit-box;-webkit-box-orient:vertical;width:100px;overflow:hidden}i{font:inherit;display:inline-block;width:10px;height:10px}span{font:inherit}</style>
+<div id=r></div>
+<script>/*print*/
+// css-overflow-4 §5 and Chrome 159's -webkit-line-clamp: how high a box is whose lines are cut, and that nothing is asked for elsewhere by it.
+const n = v => +v.toFixed(2);
+const rects = () => [...r.querySelectorAll(":not(br)")].map(e => { const a = e.getBoundingClientRect(), s = getComputedStyle(e); return e.localName[0] + [n(a.x), n(a.y), n(a.width), n(a.height)].join() + (s.overflowY != "visible" ? "s" + [e.scrollWidth, e.scrollHeight] : "") + (s.display == "block" ? "" : ":" + s.display); }).join(" ");
+const lays = (name, html) => { r.innerHTML = html; const t = document.createTreeWalker(r, 4).nextNode(); let l = ""; if (t) { const g = document.createRange(); g.selectNodeContents(t); const all = [...g.getClientRects()]; l = all.filter((a, i) => !i || all[i - 1].y != a.y || all[i - 1].x != a.x).map(a => [n(a.x), n(a.y), n(a.width)].join()).join("/"); } print(name, "=>", rects(), "|", l); };
+const T = "aaaa bbbb cccc dddd eeee ffff";
+for (const c of ["none", 1, 2, 3, 4]) {
+  const K = `-webkit-line-clamp:${c}`;
+  lays(c + " lines", `<div class=k style="${K}">${T}</div><p>x</p>`);
+  lays(c + " seen", `<div class=k style="${K};overflow:visible">${T}</div><p>x</p>`);
+  lays(c + " paddings", `<div class=k style="${K};padding:3px;border:1px solid">${T}</div>`);
+  lays(c + " height", `<div class=k style="${K};height:15px">${T}</div>`);
+  lays(c + " least", `<div class=k style="${K};min-height:35px">${T}</div>`);
+  lays(c + " most", `<div class=k style="${K};max-height:15px">${T}</div>`);
+  lays(c + " blocks", `<div class=k style="${K}"><p>${T}</p><p>x</p></div>`);
+  lays(c + " blocks and margins", `<div class=k style="${K}"><p style="margin:4px 0 6px">aaaa</p><p style="margin:5px 0 7px;padding:1px">bbbb cccc dddd eeee</p><p>x</p></div>`);
+  lays(c + " blocks deep", `<div class=k style="${K}"><div style="padding:2px"><p style="margin-bottom:9px">${T}</p><p>x</p></div><p style="margin:3px">y</p></div>`);
+  lays(c + " contexts", `<div class=k style="${K}"><p style="overflow:hidden">${T}</p><p style="display:flow-root">x y</p><p>${T}</p></div>`);
+  lays(c + " floats", `<div class=k style="${K}"><b style="float:left;width:20px;height:45px"></b>${T}</div>`);
+  lays(c + " floats behind", `<div class=k style="${K}">${T}<b style="float:left;width:20px;height:45px"></b></div>`);
+  lays(c + " inline blocks", `<div class=k style="${K}"><i></i> ${T} <i style="height:20px"></i></div>`);
+  lays(c + " inline boxes", `<div class=k style="${K}">aa <span style="padding:0 3px">bbbb cccc dddd</span> eeee</div>`);
+  lays(c + " breaks", `<div class=k style="${K}">aa<br>bb<br><br>cc<br></div>`);
+  lays(c + " in inline", `<div class=k style="${K}"><span><p>${T}</p></span></div>`);
+  lays(c + " text and in inline", `<div class=k style="${K}">aaaa bbbb cccc<span><p>${T}</p>x</span></div>`);
+  lays(c + " no orient", `<div class=k style="${K};-webkit-box-orient:horizontal">${T}</div>`);
+  lays(c + " no box", `<div style="${K};width:100px;overflow:hidden">${T}</div>`);
+  lays(c + " flow-root", `<div style="${K};width:100px;-webkit-box-orient:vertical;display:flow-root">${T}</div>`);
+  lays(c + " inline box", `x<div class=k style="${K};display:-webkit-inline-box">${T}</div>x`);
+  lays(c + " spans", `<div class=k style="${K}"><span>aaaa</span><span>bbbb</span></div>`);
+  lays(c + " away", `<div class=k style="${K};position:relative">${T}<b style="position:absolute"></b><b style="position:absolute;bottom:0"></b></div>`);
+  lays(c + " in flex", `<div style="display:flex;width:200px"><div class=k style="${K};width:auto">${T}</div><p>x</p></div>`);
+  lays(c + " columns", `<div class=k style="${K};columns:2;column-gap:0">${T} ${T}</div>`);
+  lays(c + " nested", `<div class=k style="${K}"><div class=k style="-webkit-line-clamp:1">${T}</div><p>${T}</p></div>`);
+  lays(c + " table", `<div class=k style="${K}"><table style="font:inherit;border-spacing:0"><tr><td style="padding:0">${T}</table>${T}</div>`);
+  lays(c + " list", `<div class=k style="${K}"><p style="display:list-item;margin-left:20px">${T}</p></div>`);
+  lays(c + " kept lines", `<div class=k style="${K};white-space:pre-line">aa\nbb\n\ncc</div>`);
+  lays(c + " as wide as its content", `<div class=k style="${K};width:max-content">${T}</div>`);
+  lays(c + " baseline", `x<div style="display:inline-block"><div class=k style="${K}">${T}</div></div>`);
+}
+// Who asks finds the text that is not shown.
+for (const o of ["clip", "ellipsis", "'--'"]) for (const [d, s] of [["ltr", ""], ["rtl", ""], ["ltr", "padding:0 10px"]]) {
+  lays(`${o} ${d} ${s}`, `<div style="width:55px;overflow:hidden;white-space:nowrap;text-overflow:${o};direction:${d};${s}">aaa <span>bb cc</span> <i></i><span>dd</span></div>`);
+  const all = []; for (let x = 2; x < 110; x += 5) { const e = document.elementFromPoint(d == "rtl" ? 400 - x : x, 5); all.push(e ? e.localName[0] : "-"); } print(all.join(""));
+}
+r.innerHTML = `<div class=k id=k style="-webkit-line-clamp:2">${T}</div>`; const o = []; for (const v of ["1", "", "2", "none", "3", "9"]) { k.style.webkitLineClamp = v; o.push(k.offsetHeight, k.scrollHeight); } k.textContent = "aaaa bbbb cccc"; o.push(k.offsetHeight); print(o.join());
+print(...["-webkit-line-clamp:2", "text-overflow:ellipsis", "text-overflow:'x'", "line-clamp:2", "text-overflow:ellipsis clip"].map(s => CSS.supports(...s.split(/:(.*)/))));
+</script>

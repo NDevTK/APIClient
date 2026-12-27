@@ -203,6 +203,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         headers: Vec::new(),
         body,
         violates: Vec::new(),
+        referrer: String::new(),
     }
 }
 
@@ -732,6 +733,7 @@ fn a_visit_finds_what_another_left() {
         window: text(""),
         policy: Str::new("").expect("short"),
         is_download: false,
+        other: None,
     };
     let expected = [
         Did::Cookie {

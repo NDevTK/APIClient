@@ -10,9 +10,11 @@
 
 use crate::computed;
 use crate::event;
+use crate::frames;
 use crate::given::Given;
 use crate::member::{Built, does, steps, web};
 use crate::navigation;
+use crate::page_focus;
 use crate::reflect::parse_integer;
 use crate::select::Answers;
 use crate::sheets;
@@ -43,16 +45,19 @@ use std::sync::Arc;
 /// §6.6.6 The mixin HTMLOrSVGOrMathMLElement.
 pub const ELEMENT: &[Built] = &[
     steps("focus", 1, focus),
-    steps("blur", 0, |s| {
+    steps("blur", 1, |s| {
         let this = s.this_node();
         let scope = shadow::root_of(s.mem, this);
         if kept::active(s.mem, scope) != Some(this) {
             return Next::Return(Value::UNDEFINED);
         }
-        s.run_last(
-            web(s.interpreter.store).refocus,
-            [Value::HOLE, Value::int(0)],
-        )
+        let web = web(s.interpreter.store);
+        if s.stage() == 0 {
+            // One that a frame shows may have it for the page.
+            let own = frames::value(frames::current(s.interpreter, s.mem));
+            return s.run(web.attends, [own, Value::FALSE], OWN, 1);
+        }
+        s.run_last(web.refocus, [Value::HOLE, Value::int(0)])
     }),
     does("tabIndex", |call| {
         let states = States {
@@ -68,7 +73,9 @@ pub const ELEMENT: &[Built] = &[
 /// The mixin DocumentOrShadowRoot.
 pub const SCOPE: &[Built] = &[does("activeElement", |call| {
     let this = call.this_node();
-    let found = kept::active(call.mem, this).or_else(|| {
+    let found = kept::active(call.mem, this);
+    let found = found.or_else(|| page_focus::container(call.interpreter, call.mem, this));
+    let found = found.or_else(|| {
         let is_document = call.mem.get(this).is_a(Kind::Document);
         let parts = [document::body, crate::node::document_element];
         let mut parts = parts.iter().map(|part| part(call.mem, this));
@@ -77,9 +84,12 @@ pub const SCOPE: &[Built] = &[does("activeElement", |call| {
     Ok(found.map_or(Value::NULL, Value::object))
 })];
 
-/// The window of a page that a person looks at has the focus, so focus() has nothing to move; blur() does nothing by the standard.
+/// blur() does nothing by the standard.
 pub const WINDOW: &[Built] = &[
-    does("focus", |_| Ok(Value::UNDEFINED)),
+    steps("focus", 0, |s| {
+        let own = frames::value(frames::current(s.interpreter, s.mem));
+        s.run_last(web(s.interpreter.store).views_focus, [own])
+    }),
     does("blur", |_| Ok(Value::UNDEFINED)),
 ];
 
@@ -224,7 +234,7 @@ impl States<'_> {
             "filter",
         ];
         // Chrome 159 makes no box for one whatever its style says.
-        if self.is_one(r, &["noscript"]) {
+        if self.is_one(r, &["noscript"]) && node::runs_scripts(self.mem, self.mem.get(r).owner()) {
             return Rendering::None;
         }
         let mut at = r;
@@ -437,11 +447,15 @@ pub fn takes_text(states: States<'_>, r: Ref<Node>) -> bool {
 }
 
 /// §6.6.5 "sequential navigation search algorithm": where Tab goes from what has the focus or had it last, or none behind the last, which is what of the
-/// browser is around the page. Those with a `tabindex` over 0 come first, by that, and the others in the order of the tree.
-pub fn next_stop(s: &mut Step<'_, '_>, is_on: bool) -> Early<Option<Ref<Node>>> {
+/// browser is around the page. `from`: an element, null for before the first, or behind the last where it goes back, or a hole. Those with a `tabindex` over 0 come first, by that, and the others in the order of the tree.
+pub fn next_stop(s: &mut Step<'_, '_>, is_on: bool, from: Value) -> Early<Option<Ref<Node>>> {
     let page = window::document(s.interpreter, s.mem);
     let store: &Store = s.interpreter.store;
-    let now = kept::focused(s.mem, page).or_else(|| fragment::start(s.mem, page));
+    let own = || kept::focused(s.mem, page).or_else(|| fragment::start(s.mem, page));
+    let now = match from {
+        Value::HOLE => own(),
+        from => from.as_object(),
+    };
     let states = States { store, mem: s.mem };
     let mut stops: Vec<(i32, Ref<Node>)> = Vec::new();
     let mut open = vec![page];
@@ -530,6 +544,8 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
     const HAS_OLD: i32 = 6;
     const LAST: i32 = 7;
     const CHANGED: i32 = 8;
+    const BEGINS: i32 = 9;
+    const ENTERED: i32 = 10;
     let page = window::document(s.interpreter, s.mem);
     let (new, old) = (node::of_value(s.at(A)), node::of_value(s.at(OLD)));
     let flags = s.at(B).as_int().expect("what `refocus` is asked");
@@ -544,7 +560,16 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
     // A listener of `blur` that moved the focus has it stay there.
     let related = if now.is_some() { Ref::NONE } else { new };
     match s.stage() {
-        0 => {
+        0 if !new.is_none() => {
+            let own = frames::value(frames::current(s.interpreter, s.mem));
+            s.run(
+                web(s.interpreter.store).attends,
+                [own, Value::TRUE],
+                GOT,
+                BEGINS,
+            )
+        }
+        0 | BEGINS => {
             if now == new.some() || new.some().is_some_and(|new| kept::is_going(s.mem, new)) {
                 return Next::Return(Value::UNDEFINED);
             }
@@ -571,12 +596,18 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
         CHANGED => tell(s, old_of(s, OLD), "blur", new, GOT, LOST),
         LOST => tell(s, old_of(s, OLD), "focusout", related, GOT, LOST_OLD),
         LOST_OLD => tell(s, old_of(s, OLD), "DOMFocusOut", related, GOT, TAKES),
-        TAKES => {
+        // What a container shows has the focus for the page before the container has it in its document.
+        TAKES | ENTERED => {
             let Some(new) = new.some().filter(|_| now.is_none()) else {
                 return end(s);
             };
             if !need!(is_focusable(s, new)) {
                 return end(s);
+            }
+            let frame = frames::of_element(s.interpreter, s.mem, new);
+            if let Some(frame) = frame.filter(|_| s.stage() == TAKES) {
+                let given = [frames::value(frame), Value::FALSE];
+                return s.run(web(s.interpreter.store).attends, given, GOT, ENTERED);
             }
             let states = States {
                 store: s.interpreter.store,
@@ -612,7 +643,7 @@ fn old_of(s: &Step<'_, '_>, cell: usize) -> Ref<Node> {
 }
 
 /// §6.6.4 "fire a focus event" at an element.
-fn tell(
+pub fn tell(
     s: &mut Step<'_, '_>,
     at: Ref<Node>,
     kind: &str,

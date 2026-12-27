@@ -26,11 +26,6 @@ record! {
     pub struct Address = 70 {
         /// Whether its path is opaque.
         opaque: u16,
-        /// The places in the text of `front`, or in the example of one from outside: see `Front`.
-        scheme: u32,
-        username: u32,
-        host: u32,
-        host_end: u32,
         gap: u32,
         /// What stands before the path.
         front: Value,
@@ -196,21 +191,17 @@ pub fn encodes(store: &Store, v: Value, part: Part) -> (Machine, [Value; 2]) {
 fn write_front(mem: &mut Mem, r: Ref<Address>, front: Front<'_>) {
     let text = text::of_str(mem, front.text);
     let new = mem.edit(r);
-    (new.scheme, new.username) = (front.scheme, front.username);
-    (new.host, new.host_end) = (front.host, front.host_end);
     (new.front, new.its_scheme, new.its_host) = (text, Value::HOLE, Value::HOLE);
 }
 
 /// Another address with the same texts.
 fn copy(mem: &mut Mem, r: Ref<Address>) -> Ref<Address> {
     let of = mem.get(r);
-    let (opaque, scheme, username) = (of.opaque, of.scheme, of.username);
-    let (host, host_end) = (of.host, of.host_end);
+    let opaque = of.opaque;
     let texts = [of.front, of.path, of.query, of.fragment, of.href];
     let parts = [of.its_scheme, of.its_host];
     let (new, to) = mem.make::<Address>(0);
-    (to.opaque, to.scheme, to.username) = (opaque, scheme, username);
-    (to.host, to.host_end) = (host, host_end);
+    to.opaque = opaque;
     [to.front, to.path, to.query, to.fragment, to.href] = texts;
     [to.its_scheme, to.its_host] = parts;
     new
@@ -272,7 +263,6 @@ pub fn write(mem: &mut Mem, r: Ref<Address>, url: &Url, part: Written) {
 pub fn put(mem: &mut Mem, r: Ref<Address>, part: Written, v: Value) {
     let new = mem.edit(r);
     match part {
-        // The places in it are those that it had: they are written with the text that is its example.
         Written::Front => new.front = v,
         Written::Path => new.path = v,
         Written::Query => new.query = v,
@@ -281,16 +271,10 @@ pub fn put(mem: &mut Mem, r: Ref<Address>, part: Written, v: Value) {
     new.href = Value::HOLE;
 }
 
-/// Reads something of what stands before the path.
+/// Reads something of what stands before the path. Its places are those of the text that it is now, which a path may have settled to be
+/// another than the one that it was made of.
 pub fn front<T>(store: &Store, mem: &Mem, r: Ref<Address>, read: impl FnOnce(Front<'_>) -> T) -> T {
-    let of = mem.get(r);
-    read(Front {
-        text: &string(store, mem, of.front),
-        scheme: of.scheme,
-        username: of.username,
-        host: of.host,
-        host_end: of.host_end,
-    })
+    read(Front::of(&string(store, mem, mem.get(r).front)))
 }
 
 /// A part of what stands before the path.
@@ -377,8 +361,9 @@ pub fn href(s: &mut Step<'_, '_>, r: Ref<Address>) -> Result<Value, Next> {
         return Ok(of.href);
     }
     let (front, opaque) = (of.front, of.opaque != 0);
+    let has_no_host = |front: Front<'_>| front.text.len() == front.scheme as usize;
     let is_dotted = !opaque
-        && string(store, s.mem, front).len() == of.scheme as usize
+        && self::front(store, s.mem, r, has_no_host)
         && string(store, s.mem, of.path).starts_with("//");
     let parts = [of.path, of.query, of.fragment];
     let mut out = text_of(store, s.mem, front);

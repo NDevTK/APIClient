@@ -207,3 +207,53 @@ fn a_guard_judges_a_redirect() {
     );
     assert_eq!(policy("img-src a.test").guard(&script), None);
 }
+
+#[test]
+fn a_response_says_who_may_frame_it() {
+    let own = url("https://a.test/x");
+    let around = |origins: &[&str]| -> Vec<Option<Url>> {
+        let origins = origins.iter();
+        origins.map(|of| Url::parse(of, None)).collect()
+    };
+    let refuses = |enforced: &str, options: &str, around: &[Option<Url>]| {
+        let stated = Stated {
+            enforced,
+            reported: "",
+            options,
+        };
+        stated.framed(Some(&own), around).refuses
+    };
+    let same = around(&["https://a.test"]);
+    let mixed = around(&["https://a.test", "https://b.test", "https://a.test"]);
+    for (enforced, options, by_same, by_mixed) in [
+        ("", "", false, false),
+        ("", "DENY", true, true),
+        ("", "SameOrigin", false, true),
+        ("", "sameorigin, SAMEORIGIN", false, true),
+        ("", "allowall", false, false),
+        ("", "deny, nonsense", true, true),
+        ("", "nonsense, more", false, false),
+        ("frame-ancestors 'none'", "", true, true),
+        ("frame-ancestors 'self'", "", false, true),
+        ("frame-ancestors https://b.test 'self'", "", false, false),
+        ("frame-ancestors *", "DENY", false, false),
+        ("script-src 'none'", "DENY", true, true),
+        ("frame-ancestors *, frame-ancestors 'self'", "", false, true),
+    ] {
+        let found = [&same, &mixed].map(|around| refuses(enforced, options, around));
+        assert_eq!(found, [by_same, by_mixed], "{enforced:?} {options:?}");
+    }
+    assert!(refuses("frame-ancestors *", "", &[None]));
+    assert!(!refuses("", "", &[None]));
+    let reported = Stated {
+        enforced: "",
+        reported: "frame-ancestors 'none'",
+        options: "",
+    };
+    let framing = reported.framed(Some(&own), &same);
+    let violated = &framing.violated[0];
+    assert_eq!(
+        (framing.refuses, violated.0, &violated.1[..]),
+        (false, false, "frame-ancestors 'none'")
+    );
+}
