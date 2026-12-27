@@ -20,6 +20,15 @@ pub enum Input {
     /// What `Changed` has of the same names, with their texts and bytes.
     Windows(Became),
     PostsTaken(u32),
+    Moves {
+        address: String,
+        replaces: bool,
+    },
+    FrameGoes {
+        window: u32,
+        number: u32,
+        referrer: String,
+    },
     Posted {
         windows: [u32; 2],
         origin: String,
@@ -78,6 +87,19 @@ impl Input {
             }),
             Input::Content { markup, seen } => Changed::Content { markup, seen },
             Input::Windows(what) => Changed::Windows(what),
+            Input::FrameGoes {
+                window,
+                number,
+                referrer,
+            } => Changed::FrameGoes {
+                window: *window,
+                number: *number,
+                referrer,
+            },
+            Input::Moves { address, replaces } => Changed::Moves {
+                address,
+                replaces: *replaces,
+            },
             Input::PostsTaken(bytes) => Changed::PostsTaken(*bytes),
             Input::Posted {
                 windows,

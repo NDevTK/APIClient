@@ -711,7 +711,6 @@ mod tests {
         else {
             unreachable!("it is one");
         };
-        let empty = Str::new("").unwrap();
         ToHost::Ask {
             document,
             client,
@@ -733,8 +732,8 @@ mod tests {
                 name: Str::new("").unwrap(),
                 sandbox: None,
                 allow: Str::new("").unwrap(),
-                policy: empty,
                 replaces: true,
+                goes: 0,
             }),
             integrity,
             guards,

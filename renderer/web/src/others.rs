@@ -36,6 +36,11 @@ pub enum Became {
     Leaves {
         window: u32,
     },
+    /// It shows a document of this origin.
+    Shows {
+        window: u32,
+        origin: String,
+    },
 }
 
 /// A message from a window to one of another renderer.
@@ -65,7 +70,7 @@ pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: &[u32]) -> Re
     frame
 }
 
-fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
+pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
     let others = mem.get(window::site(interpreter, mem)).others;
     others.iter(mem).map(frames::at).collect()
 }
@@ -132,6 +137,11 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
         Became::Named { window, name } => {
             if let Some(frame) = find(interpreter, mem, *window) {
                 mem.edit(frame).name = Value::name(interpreter.store.name(name).0);
+            }
+        }
+        Became::Shows { window, origin } => {
+            if let Some(frame) = find(interpreter, mem, *window) {
+                mem.edit(frame).origin = Value::name(interpreter.store.name(origin).0);
             }
         }
         Became::Leaves { window } => {
