@@ -244,6 +244,13 @@ fn a_fieldset_has_its_legend_in_its_border() {
 }
 
 #[test]
+fn a_font_without_a_bold_or_slanted_face_gets_one() {
+    let markup = include_str!("pictures/made-faces.html");
+    // The ends of one that is slanted.
+    check(markup, include_str!("pictures/made-faces.txt"), 7);
+}
+
+#[test]
 fn a_dark_scheme_has_a_dark_ground() {
     let markup = include_str!("pictures/schemes.html");
     // See raster/src/scroll_bar.rs for the round ends of a thumb.

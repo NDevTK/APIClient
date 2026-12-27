@@ -27,6 +27,33 @@ pub fn place(tables: &Tables, given: &[([u8; 4], f32)]) -> Vec<i16> {
     }
 }
 
+/// Where on the axis of a tag these values are, if it has one.
+pub fn value(tables: &Tables, given: &[([u8; 4], f32)], tag: [u8; 4]) -> Option<f32> {
+    let axis = axes(tables).into_iter().find(|axis| axis.tag == tag)?;
+    let of = |v: i32| v as f32 / ONE as f32;
+    let given = given.iter().rev().find(|(own, _)| *own == tag);
+    let most = axis.most.max(axis.least);
+    Some(given.map_or(of(axis.default), |(_, v)| {
+        v.max(of(axis.least)).min(of(most))
+    }))
+}
+
+/// `fvar` "InstanceRecord": the values of the one of this number, from 1 on.
+pub fn named(tables: &Tables, number: u32) -> Option<Vec<([u8; 4], f32)>> {
+    let fvar = tables.get(b"fvar");
+    let of = |at| fvar.u16(at).map(usize::from);
+    let (from, axis, instances, size) = (of(4)?, of(10)?, of(12)?, of(14)?);
+    let axes = axes(tables);
+    let number = usize::try_from(number).ok()?.checked_sub(1)?;
+    (number < instances).then_some(())?;
+    let at = from + axes.len() * axis + number * size + 4;
+    let value = |(i, axis): (usize, &Axis)| {
+        let value = fvar.u32(at + 4 * i)?.cast_signed();
+        Some((axis.tag, value as f32 / ONE as f32))
+    };
+    axes.iter().enumerate().map(value).collect()
+}
+
 pub fn has(tables: &Tables, tag: [u8; 4]) -> bool {
     axes(tables).iter().any(|axis| axis.tag == tag)
 }
