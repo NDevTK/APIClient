@@ -473,12 +473,28 @@ impl Run {
         self.laid.expect("it ran to its end")
     }
 
-    /// Where the corner of the root's border box is: its margins keep it off the window's edge.
+    /// Where the corner of the root's border box is: its margins keep it off the window's edge, and its insets move it.
+    ///
+    /// Residual. Not covered: a root that is out of the flow and has both insets of an axis, by which its size and its margins go. The next diff
+    /// builds: `Placing` for the root too. Absence shows as: a page whose `html` has `position: absolute; inset: 0` and is as wide as its
+    /// text.
     pub fn corner(&self, contents: &Contents, root: &Fragment) -> Point {
         let style = &contents.get(self.root).style;
         let [start, room] = self.port();
         let left = left_of(style, root.size[0], room[0], self.window.is_rtl);
-        [start[0] + left, root.before.sum()]
+        let at = [start[0] + left, root.before.sum()];
+        if !style.is_out_of_flow() {
+            return shifted(style, at, self.space(contents));
+        }
+        [(LEFT, RIGHT), (TOP, BOTTOM)].map(|(first, last)| {
+            let axis = usize::from(first == TOP);
+            let inset = |side: usize| style.inset[side].as_ref().map(|of| of.get(room[axis]));
+            let end =
+                |of: LayoutUnit| room[axis] - of - root.size[axis] - margin(style, last, room[0]);
+            let from = inset(first).map(|of| of + margin(style, first, room[0]));
+            let from = from.or(inset(last).map(end));
+            from.map_or(at[axis], |of| start[axis] + of)
+        })
     }
 
     /// cssom-view-1 §2 "scrolling area" of the window, which goes to the left where the text goes from the right.
@@ -500,11 +516,11 @@ impl Run {
         area
     }
 
-    fn space(&self) -> Space {
+    fn space(&self, contents: &Contents) -> Space {
         Space {
             width: self.room()[0],
             height: Some(self.room()[1]),
-            fits: false,
+            fits: contents.get(self.root).style.is_out_of_flow(),
             is_first: true,
             is_quirky: self.window.is_quirky,
             is_rtl: self.window.is_rtl,
@@ -536,7 +552,7 @@ impl Layouter {
                     continue;
                 }
                 let Some(id) = run.laid else {
-                    self.lay(run, run.root, run.space());
+                    self.lay(run, run.root, run.space(contents));
                     continue;
                 };
                 if let Some(placed) = run.placed.take() {

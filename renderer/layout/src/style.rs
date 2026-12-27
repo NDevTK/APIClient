@@ -1273,6 +1273,11 @@ fn vertical_align(value: &Computed) -> VerticalAlign {
 }
 
 impl TextStyle {
+    /// The first word of `text-transform`: see `tree::cases`.
+    pub fn case(&self) -> Option<&'static str> {
+        self.transform.first().copied()
+    }
+
     pub fn of(store: &Store, style: &Style, faces: &PageFaces) -> TextStyle {
         let number = |name: &str| style.named(name).number();
         let spacing = |name: &str| Float::of(number(name).map_or(0.0, |(number, _)| number));
