@@ -1,0 +1,24 @@
+# Google Chrome for Testing 159.0.8154.112
+load b about:blank two body
+load a frameset-part.html one body
+loaded complete frameset 2 true true true
+is a frameset-part.html one body
+is b about:blank two body
+ two no  true 50%,*  undefined undefined object
+alone null
+load c about:blank  body
+in c about:blank  body
+3
+asked c about:blank  body
+load c frameset-part.html  body
+came c frameset-part.html  body
+2 null
+load c about:blank  body
+blank c about:blank  body
+true
+in a div e about:blank  body
+load e frameset-part.html  body
+onload e frameset-part.html  body
+load g about:srcdoc  body
+text g about:srcdoc  body
+ 4
