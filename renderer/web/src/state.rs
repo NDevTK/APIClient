@@ -371,6 +371,7 @@ impl Elements for States<'_> {
             State::DialogInTopLayer => {
                 self.is_one(r, &["dialog"]) && raised::is_on_top(self.mem, r)
             }
+            State::ListBox => self.is_one(r, &["select"]) && !self.is_menu(r),
             State::PopoverInTopLayer => {
                 raised::has(self.mem, r, raised::flag::SHOWS) && raised::is_on_top(self.mem, r)
             }
