@@ -41,6 +41,8 @@ pub struct Document<'s> {
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
     pub runs: bool,
+    /// How much work it did.
+    pub done: u64,
 }
 
 /// What is said of a document, before its number.
@@ -91,6 +93,7 @@ impl<'s> Document<'s> {
             content: Vec::new(),
             inputs: 0,
             runs: false,
+            done: 0,
         }
     }
 
@@ -306,6 +309,7 @@ impl<'s> Document<'s> {
             }
         }
         self.work = self.work.saturating_sub(spent);
+        self.done += u64::from(spent);
         let waits = match waits {
             renderer_solver::Waits::New => Waits::Paths,
             renderer_solver::Waits::Again(tried) => Waits::Searches {
