@@ -1,0 +1,126 @@
+// What a person does in the window, one act a row, for each line of docs/spec/host.md "What a person does in the window": each row opens a
+// page of its own in a window with no screen, does it as a person would, and compares what the page, the server and the window came to with
+// what Chrome does there. A row that does not hold yet says with `lacks` what is missing, and fails once it holds, so that the word goes.
+//
+//   node testing/window_acts_native.mjs --host <apiclient-host> [--only <a part of a row's name>]
+"use strict";
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hostArguments } from './host_session.mjs';
+import { RELOAD, TOP } from './window_places.mjs';
+
+const args = hostArguments('window_acts_native.mjs', ['host'], ' [--only <name>]');
+const KINDS = ['copy', 'cut', 'paste', 'contextmenu', 'auxclick', 'dblclick', 'dragstart', 'drop', 'click', 'change', 'input', 'fullscreenchange', 'keydown'];
+const PAGE = (body) => `<!doctype html><title>acts</title><style>body { margin: 0; font: 16px/20px monospace } #p, .at { position: absolute; margin: 0 }
+#p { left: 20px; top: 20px } .a { left: 20px; top: 80px } .b { left: 320px; top: 80px } #tall { height: 3000px }</style>
+<p id=p>alpha beta gamma delta</p><div id=tall></div>${body}<script>
+let said = Promise.resolve();
+const tell = (...what) => { said = said.then(() => fetch('/told', { method: 'POST', body: what.join(' ') })); };
+for (const kind of ${JSON.stringify(KINDS)}) addEventListener(kind, (e) => tell(kind, e.key ?? ''));
+const selected = () => { const of = document.activeElement; let own = ''; try { own = of.value.slice(of.selectionStart, of.selectionEnd); } catch {} return own || getSelection().toString(); };
+addEventListener('scroll', () => tell('scroll', scrollX > 0 ? 'across' : 'down'), true);
+document.addEventListener('selectionchange', () => tell('selected', selected()));
+addEventListener('resize', () => tell('resize', innerWidth, devicePixelRatio));
+tell('ready');
+</script>`;
+
+const at = (x, y) => `move ${x} ${y + TOP}`;
+const click = (x, y, button = '') => [at(x, y), `press ${button}`.trim(), `release ${button}`.trim()];
+const drag = (...places) => [at(...places[0]), 'press', ...places.slice(1).map((of) => at(...of)), 'release'];
+const key = (name, code = name, number = 0, text = '') => `key ${name} ${code} ${number} ${text}`.trim();
+const held = (name, number, ...does) => [`down ${name} ${name}Left ${number}`, ...does, `up ${name} ${name}Left ${number}`];
+const control = (letter) => held('Control', 17, key(letter, `Key${letter.toUpperCase()}`, letter.toUpperCase().charCodeAt(0)));
+const shift = (...does) => held('Shift', 16, ...does);
+const TEXT = [30, 30], END = [205, 30];
+const FIELD = '<input id=i class="at a" style="width: 200px; font: 16px monospace" value="one two">';
+const FAR = '<iframe id=far class="at b" style="width: 300px; height: 200px; border: 0"></iframe><script>far.src = `http://other.test:${location.port}/far`</script>';
+const EDITED = '<div id=e class="at a" contenteditable style="width: 200px; height: 40px">edit</div>';
+
+// The name, what is in the page, what the person does, and what has to be told or asked for, as an expression over all that was, a line each.
+const ROWS = [
+  ['a click', '<button class="at a">go</button>', click(30, 90), /told click/],
+  ['the wheel', '', [at(300, 300), 'wheel 0 100'], /told scroll down/],
+  ['the wheel with Shift', '<div style="width: 5000px; height: 1px"></div>', [at(300, 300), ...shift('wheel 0 100')], /told scroll across/, 'the way across'],
+  ['the thumb of the window', '', drag([1270, 40], [1270, 200]), /told scroll down/],
+  ['the track of the window', '', click(1270, 500), /told scroll down/],
+  ['the thumb of a box', '<div class="at b" style="width: 200px; height: 150px; overflow: auto"><div style="height: 900px"></div></div>', drag([512, 110], [512, 150]), /told scroll/],
+  ['the thumb of a frame of another site, with the pointer out of it', FAR, drag([612, 105], [612, 130], [900, 200]), /told scroll down/],
+  ['a link in a tab of its own', '<a class="at a" href="/two" target=_blank>link</a>', click(30, 90), /GET \/two/],
+  ['a link by the middle button', '<a class="at a" href="/two">link</a>', click(30, 90, 'auxiliary'), /GET \/two/],
+  ['scrolling by the middle button', '', [...click(300, 300, 'auxiliary'), at(300, 500), 'wait 600'], /told scroll/, 'autoscroll'],
+  ['a drag in the page', '<div id=d draggable=true class="at a">drag</div><div class="at b" ondragover="event.preventDefault()">drop</div>', drag([30, 90], [60, 90], [200, 90], [340, 90]), /told drop/, 'drags'],
+  ['a selection by a drag', '', drag(TEXT, [100, 30], END), /told selected \S+ beta/, 'text selection'],
+  ['a word by a double click', '', [...click(...TEXT), 'press', 'release'], /told selected alpha\s*$/m, 'text selection'],
+  ['a line by three clicks', '', [...click(...TEXT), 'press', 'release', 'press', 'release'], /told selected alpha beta gamma delta/, 'text selection'],
+  ['all by Ctrl+A', '', [...click(300, 300), ...control('a')], /told selected alpha/, 'text selection'],
+  ['a selection beyond the edge', '<p class=at style="top: 1500px">far</p>', [at(...TEXT), 'press', at(100, 30), at(100, 900), 'wait 800', 'release'], /told scroll/, 'text selection'],
+  ['a copy', '', [...drag(TEXT, [100, 30], END), ...control('c')], /told copy/, 'the clipboard'],
+  ['a selection in a field', FIELD, drag([25, 90], [60, 90], [120, 90]), /told selected one/, 'selection by the pointer in a field'],
+  ['a selection by Shift and an arrow', FIELD, [...click(180, 90), ...shift(key('ArrowLeft', 'ArrowLeft', 37))], /told selected o/, 'selection by keys'],
+  ['a cut and a paste', FIELD, [...click(180, 90), ...control('a'), ...control('x'), ...control('v')], /told paste/, 'the clipboard'],
+  ['typing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x')], /told input/],
+  ['undoing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x'), ...control('z')], /told input[^]*told input/, 'undo'],
+  ['typing in what is edited', EDITED, [...click(40, 90), key('x', 'KeyX', 88, 'x')], /told input/, 'editing'],
+  ['a select by the pointer', '<select class="at a" size=1><option>first<option>second</select>', [...click(30, 90), 'wait 300', key('ArrowDown', 'ArrowDown', 40), key('Enter', 'Enter', 13, '\\r')], /told change/],
+  ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 300', key('Enter', 'Enter', 13)], /told answer true/, 'the questions of scripts'],
+  ['full screen', '<button class="at a" onclick="document.documentElement.requestFullscreen()">full</button>', click(30, 90), /told fullscreenchange/, 'full screen'],
+  ['reloading by the button', '', RELOAD, /GET \/page[^]*GET \/page/],
+  ['reloading by F5', '', [key('F5', 'F5', 116)], /GET \/page[^]*GET \/page/, "the browser's keys"],
+  ['reloading by Ctrl+R', '', control('r'), /GET \/page[^]*GET \/page/, "the browser's keys"],
+  ['going back by a key', '<a class="at a" href="/two">link</a>', [...click(30, 90), 'wait 500', ...held('Alt', 18, key('ArrowLeft', 'ArrowLeft', 37))], /GET \/two[^]*GET \/page/, "the browser's keys"],
+  ['larger by a key', '', held('Control', 17, key('=', 'Equal', 187)), /told resize \d+ 1\.1/, 'zoom'],
+  ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...held('Control', 17, ...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/, 'closed tabs'],
+];
+
+/** Runs one row: whether it came to what it has to within a while, and all that was told. */
+async function run([, body, does, wanted]) {
+  const all = [];
+  const server = createServer((req, res) => {
+    if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
+    let told = '';
+    req.on('data', (d) => { told += d; }).on('end', () => all.push(req.url === '/told' ? `told ${told}` : `${req.method} ${req.url}`));
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+    res.end(req.url === '/page' ? PAGE(body) : req.url === '/far' ? PAGE('') : '<!doctype html><title>two</title>two');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const profile = mkdtempSync(join(tmpdir(), 'window-'));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
+  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-',
+    '--seed', `http://127.0.0.1:${server.address().port}/page`], { env, stdio: ['pipe', 'ignore', 'pipe'] });
+  let text = '';
+  host.stderr.on('data', (d) => { text += d; });
+  const ended = new Promise((r) => host.on('close', r));
+  const nap = (t) => new Promise((r) => setTimeout(r, t));
+  const until = async (done, ms) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await nap(50); return done(); };
+  const put = (line) => host.stdin.write(`${line}\n`);
+  put('resize 1920 900');
+  const is_ready = await until(() => all.includes('told ready'), 20000);
+  // The panel beside the page is closed, so that the page is as wide as the window.
+  put('move 1850 58'); put('press'); put('release'); put('resize 1280 900');
+  await until(() => all.some((of) => of.startsWith('told resize 1280')), 5000);
+  all.splice(0, all.length, 'GET /page');
+  for (const line of does) { put(line); put('wait 40'); }
+  const holds = await until(() => wanted.test(all.join('\n')), 3000);
+  put('close');
+  const stop = setTimeout(() => host.kill('SIGKILL'), 10000);
+  await ended;
+  clearTimeout(stop);
+  server.close(); server.closeAllConnections();
+  rmSync(profile, { recursive: true, force: true });
+  return { holds, is_ready, all, crash: /panicked at[^\n]*/.exec(text)?.[0] };
+}
+
+const rows = [];
+for (const row of ROWS.filter(([name]) => name.includes(args.only ?? ''))) {
+  const [name, , , , lacks] = row, { holds, is_ready, all, crash } = await run(row);
+  const is_well = is_ready && !crash && holds === !lacks;
+  const said = crash ?? (!is_ready ? 'the page did not run' : lacks ? (holds ? `it holds: take "${lacks}" away` : `lacks ${lacks}`) : all.slice(1).join('; ').slice(0, 300));
+  rows.push([name, is_well, said]);
+  console.log(`  ${is_well ? 'PASS' : 'FAIL'} ${name} (${said})`);
+}
+const count = (of) => rows.filter(of).length;
+console.log(`${count(([, , said]) => !said.startsWith('lacks'))} of ${rows.length} acts are there`);
+process.exit(rows.every(([, is_well]) => is_well) ? 0 : 1);
