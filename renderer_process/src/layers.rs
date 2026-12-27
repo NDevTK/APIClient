@@ -82,6 +82,7 @@ mod tests {
             parent,
             opacity: 0.5,
             begins_below: false,
+            is_light: false,
             mode: Mode::SrcOver,
             clip: None,
         };

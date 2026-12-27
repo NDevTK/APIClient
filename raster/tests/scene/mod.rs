@@ -260,6 +260,7 @@ pub fn read(text: &str) -> (Area, List) {
                         parent: None,
                         opacity: 1.0,
                         begins_below: false,
+                        is_light: false,
                         mode,
                         clip,
                     });
