@@ -374,6 +374,42 @@ fn a_script_of_an_xml_document_runs() {
     }
 }
 
+/// What a script writes into an XML document has to be well formed with what the page has around it.
+#[test]
+fn markup_in_an_xml_document_is_a_finding() {
+    let store = renderer_page::store();
+    for (script, sink) in [
+        ("d.innerHTML = name", Sink::InnerHtml),
+        (
+            "d.innerHTML = '&lt;a title=\"' + name + '\">b&lt;/a>'",
+            Sink::InnerHtml,
+        ),
+        ("d.innerHTML = '&lt;b>' + name + '&lt;/b>'", Sink::InnerHtml),
+        ("d.innerHTML = '&lt;!-- ' + name + ' -->'", Sink::InnerHtml),
+        ("d.firstChild.outerHTML = name", Sink::OuterHtml),
+        (
+            "d.insertAdjacentHTML('beforeend', name)",
+            Sink::InsertAdjacentHtml,
+        ),
+    ] {
+        let markup = format!(
+            "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><div id=\"d\"><i/></div><script>var d = document.getElementById('d'); {script}</script></body></html>"
+        );
+        let visit = Visit {
+            kind: "application/xhtml+xml",
+            ..Visit::of(VISIT)
+        };
+        let mut explorer = Explorer::new(&store, &markup, &visit);
+        let mut turns = 0;
+        while turns < 1000 && !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+            turns += 1;
+        }
+        let found = explorer.findings.iter();
+        let found: Vec<_> = found.map(|of| (of.sink, of.set.len())).collect();
+        assert_eq!(found, [(sink, 1)], "{script} {:?}", explorer.ended);
+    }
+}
+
 /// The attack on a page at `https://a.test/p/x` that has a program run from an address, and what the attacker does for it.
 fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
     let store = renderer_page::store();

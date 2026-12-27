@@ -20,7 +20,8 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::frames::Frame;
-use renderer_web::loading::{self, Reads};
+use renderer_web::loading;
+pub use renderer_web::loading::Reads;
 pub use renderer_web::markup::Gives;
 pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
@@ -43,6 +44,7 @@ use renderer_web::{
     body, custom_elements, document, element, exchange, frames, history, javascript, links, markup,
     person, rendering, reopen, scan, svg_load, target, visit, window, xml_markup,
 };
+use renderer_xml::Parser as Xml;
 use std::sync::Arc;
 
 record! {
@@ -99,6 +101,13 @@ enum Runs {
     Hides,
     /// The jobs behind the latter.
     Left,
+}
+
+/// Where a parser of either language stands.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Behind {
+    Html(Place),
+    Xml(renderer_xml::Place),
 }
 
 /// What a page does before another document takes its place.
@@ -180,7 +189,7 @@ pub enum Rest {
     /// gets it when the page goes on.
     Write {
         by: Gives,
-        parser: Ref<Parser>,
+        parser: Reads,
         text: Value,
     },
     /// A script or a click takes the page to another document. It goes on until who runs it ends it, and hears nothing of what came
@@ -627,7 +636,19 @@ impl<'s> Pages<'s> {
 
     /// Where the parser of a [`Rest::Write`] would stand behind this text. Only for a fork that nothing goes on with: scripts in
     /// the text do not run.
-    pub fn place_behind(&mut self, world: &mut World, parser: Ref<Parser>, text: Value) -> Place {
+    pub fn place_behind(&mut self, world: &mut World, parser: Reads, text: Value) -> Behind {
+        let parser = match parser {
+            Reads::Nothing => unreachable!("no parser reads the text"),
+            Reads::Html(parser) => parser,
+            Reads::Xml(parser) => {
+                Xml::feed(&mut world.mem, parser, text);
+                while !matches!(
+                    Xml::parse(self.store, &mut world.mem, parser, &mut Work::new(1 << 20)),
+                    renderer_xml::Rest::Input | renderer_xml::Rest::Done
+                ) {}
+                return Behind::Xml(Xml::place(self.store, &world.mem, parser));
+            }
+        };
         Self::put(world, parser, text);
         let html = markup::html(&mut self.interpreter);
         loop {
@@ -642,7 +663,7 @@ impl<'s> Pages<'s> {
                 renderer_html::Rest::Quantum | renderer_html::Rest::Full => {}
             }
         }
-        Parser::place(&world.mem, parser)
+        Behind::Html(Parser::place(&world.mem, parser))
     }
 
     /// What a script writes goes to its insertion point, which one that a script made has at the end of the input.
@@ -1305,7 +1326,7 @@ impl<'s> Pages<'s> {
                 world.mem.edit(page).written = text;
                 self.asks_writes.then_some(Rest::Write {
                     by: Gives::Write,
-                    parser,
+                    parser: Reads::Html(parser),
                     text,
                 })
             }
