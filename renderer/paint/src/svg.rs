@@ -6,7 +6,7 @@
 
 use crate::paint::pixels;
 use crate::server;
-use crate::style::{color, has};
+use crate::style::{color, color_of, has};
 use raster::arc::Arc as Ellipse;
 use raster::list::{Paint, Shape};
 use raster::path::{Path, Point as Spot, Rect, Rule, Step};
@@ -800,13 +800,13 @@ fn paint(
                     Some(server::Served::Paint(paint)) => Some(paint),
                     Some(server::Served::Nothing) => return,
                     // §13.3: what stands behind the address is for one that is not there.
-                    None | Some(server::Served::Unknown) => match behind {
-                        [Item::Color(color)] => Some(Paint::Color(shared(*color, share))),
-                        [Item::Keyword(word)] if *word == kw::CURRENTCOLOR => {
-                            color(style, "color").map(|color| Paint::Color(shared(color, share)))
+                    None | Some(server::Served::Unknown) => {
+                        let own = color(style, "color");
+                        match color_of(behind, value.values(), own) {
+                            Some(color) => Some(Paint::Color(shared(color, share))),
+                            None => return,
                         }
-                        _ => return,
-                    },
+                    }
                 }
             }
             _ => color(style, name).map(|color| Paint::Color(shared(color, share))),

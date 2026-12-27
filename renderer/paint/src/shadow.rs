@@ -5,14 +5,16 @@
 
 use crate::corners::Rounded;
 use crate::gradient::between_commas;
-use crate::style::Color;
+use crate::style::{Color, color_of};
 use raster::list::{Paint, Shape};
 use raster::matrix::Matrix;
 use raster::path::{Path, Rect, Rule};
 use raster::shadow::Shadow;
+use renderer_css::color::is_of_colors;
 use renderer_css::keywords::kw;
 use renderer_css::style::Style;
 use renderer_css::value::{Item, Values};
+use renderer_css::value_text::behind;
 
 /// §6.1.1 Layering, Layout, and Other Details: a shadow of the list.
 struct Cast {
@@ -24,23 +26,28 @@ struct Cast {
 }
 
 fn cast(items: &[Item], values: &Values, current: Color) -> Option<Cast> {
-    let lengths = items.iter().filter_map(|item| values.number(*item));
+    let is_color = |item: &Item| match item {
+        Item::Function(of, _) => is_of_colors(*of),
+        item => matches!(item, Item::Color(_)),
+    };
+    let color = items.iter().position(is_color);
+    // What stands around the colour, whose own numbers are no lengths.
+    let (before, rest) = items.split_at(color.unwrap_or(items.len()));
+    let rest = color.map_or(rest, |_| &rest[behind(rest, 0)..]);
+    let around = || before.iter().chain(rest);
+    let lengths = around().filter_map(|item| values.number(*item));
     let lengths: Vec<f32> = lengths.map(|(length, _)| length as f32).collect();
-    let color = items.iter().find_map(|item| match item {
-        Item::Color(color) => Some(Some(*color)),
-        // One that no sRGB colour of eight bits stands for.
-        Item::Function(..) => Some(None),
-        _ => None,
-    });
     let of = |at: usize| lengths.get(at).copied().unwrap_or(0.0);
-    let is_inside = items
-        .iter()
-        .any(|item| matches!(item, Item::Keyword(own) if *own != kw::CURRENTCOLOR));
+    let is_inside =
+        around().any(|item| matches!(item, Item::Keyword(own) if *own != kw::CURRENTCOLOR));
     Some(Cast {
         at: [of(0), of(1)],
         blur: of(2),
         spread: of(3),
-        color: color.unwrap_or(Some(current))?,
+        color: match color {
+            Some(at) => color_of(&items[at..], values, None)?,
+            None => current,
+        },
         is_inside,
     })
 }

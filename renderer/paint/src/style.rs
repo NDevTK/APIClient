@@ -1,23 +1,34 @@
 //! What painting reads of a style.
 
+use renderer_css::color_space;
 use renderer_css::grammar::Grammar;
 use renderer_css::keywords::kw;
 use renderer_css::style::Style;
-use renderer_css::value::Item;
+use renderer_css::value::{Item, Values};
+use renderer_css::value_text::behind;
 use renderer_layout::stacking::is;
 
 /// Red, green, blue and alpha.
 pub type Color = [u8; 4];
 
-/// css-color-4 §4.4 Resolving sRGB values: the colour that a longhand has, with `currentcolor` as the element's own. None for one
-/// that no sRGB colour of eight bits stands for yet.
+/// The colour that items are, with `currentcolor` as this one. css-color-4 §14: what sRGB has not is cut to it, each component by itself,
+/// as Chrome 159 has it on such a screen.
 ///
-/// Residual. Not covered: colours of other spaces and mixes, for which nothing is painted. The next diff builds: raster's colours in
-/// floating point, which take them as they are. Absence shows as: `the colour of ...` among the gaps, and a background that is not there.
+/// Residual. Not covered: a colour of another space keeps no more than eight bits until it is laid over another. The next diff builds:
+/// raster's colours in floating point. Absence shows as: a colour with an alpha that is off by one.
+pub fn color_of(items: &[Item], values: &Values, current: Option<Color>) -> Option<Color> {
+    match items.first()? {
+        Item::Color(color) => Some(*color),
+        Item::Keyword(kw::CURRENTCOLOR) => current,
+        _ => color_space::bytes(&items[..behind(items, 0)], values),
+    }
+}
+
+/// css-color-4 §4.4 Resolving sRGB values: the colour that a longhand has, with `currentcolor` as the element's own.
 pub fn color(style: &Style, name: &str) -> Option<Color> {
-    let of = |name: &str| match style.named(name).items() {
-        [Item::Color(color)] => Some(*color),
-        _ => None,
+    let of = |name: &str| {
+        let value = style.named(name);
+        color_of(value.items(), value.values(), None)
     };
     match style.named(name).is(kw::CURRENTCOLOR) {
         true => of("color"),
@@ -27,12 +38,11 @@ pub fn color(style: &Style, name: &str) -> Option<Color> {
 
 /// What the style asks of its box's own picture that painting does not do yet, by the longhands that ask it.
 pub fn unpainted(style: &Style, gaps: &mut std::collections::BTreeSet<&'static str>) {
-    const ELSE: [(&str, &str, &str); 7] = [
+    const ELSE: [(&str, &str, &str); 6] = [
         ("backdrop-filter", "none", "`backdrop-filter`"),
         ("border-image-source", "none", "`border-image`"),
         ("clip-path", "none", "`clip-path`"),
         ("filter", "none", "`filter`"),
-        ("mix-blend-mode", "normal", "`mix-blend-mode`"),
         ("offset-path", "none", "`offset-path`"),
         ("outline-style", "none", "`outline`"),
     ];
@@ -68,4 +78,13 @@ pub fn has(style: &Style, name: &str, word: &str) -> bool {
     let names = &Grammar::get().keywords;
     let mut items = style.named(name).items().iter();
     items.any(|item| matches!(item, Item::Keyword(own) if names.name(*own) == word))
+}
+
+/// The first keyword of a longhand, or nothing.
+pub fn word(style: &Style, name: &str) -> &'static str {
+    let names = &Grammar::get().keywords;
+    match style.named(name).items().first() {
+        Some(Item::Keyword(word)) => names.name(*word),
+        _ => "",
+    }
 }
