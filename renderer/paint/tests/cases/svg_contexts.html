@@ -1,0 +1,21 @@
+<!doctype html>
+<style>body{margin:0}svg{display:block}</style>
+<svg width="200" height="240">
+<defs>
+<linearGradient id="l"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+<pattern id="p" width=".25" height=".25" patternContentUnits="objectBoundingBox"><rect width=".125" height=".125" fill="green"/></pattern>
+<g id="two"><rect width="30" height="20" fill="context-fill" stroke="context-stroke"/><rect x="35" y="5" width="20" height="30" fill="context-stroke" fill-opacity=".5"/></g>
+<g id="in"><use href="#two" x="3" fill="context-stroke" stroke="context-fill"/></g>
+<marker id="m" markerWidth="5" markerHeight="5" refX="2.5" refY="2.5" overflow="auto"><rect x="-1" width="7" height="5" fill="context-stroke"/></marker>
+<pattern id="base" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="teal"/></pattern>
+<pattern id="bad" href="#base" patternTransform="bogus"/>
+</defs>
+<use href="#two" x="5" y="5" fill="gold" stroke="purple"/>
+<use href="#two" x="70" y="5" fill="url(#l)" stroke="gray" stroke-width="3"/>
+<use href="#two" x="135" y="5" fill="url(#p)" stroke="black"/>
+<use href="#in" x="5" y="50" fill="orange" stroke="lime"/>
+<g transform="translate(70 50) scale(1.2)"><use href="#two" fill="url(#p)" stroke="url(#l)" transform="rotate(5)"/></g>
+<path d="M10 110H60V150H110V110" fill="none" stroke="url(#l)" stroke-width="4" marker-start="url(#m)" marker-mid="url(#m)" marker-end="url(#m)"/>
+<rect x="130" y="110" width="60" height="50" fill="url(#bad)"/>
+<use href="#two" x="10" y="180" fill="context-fill" stroke="red"/>
+</svg>

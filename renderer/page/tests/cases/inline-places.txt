@@ -1,0 +1,16 @@
+# Google Chrome for Testing 159.0.8154.112
+first places.html:4:21
+the same line places.html:5:44
+its second places.html:6:24
+error Uncaught Error: thrown inline-places.html 6 59
+behind a tag of three lines places.html:9:45
+behind a carriage return places.html:10:56 places.html:9:86 places.html:10:73
+behind both places.html:12:25
+eval  places.html:13:15
+written :1:21 places.html:14:18
+its second :2:24 places.html:14:18
+behind it places.html:14:142
+made :1:18 places.html:15:110
+in a drawing places.html:16:39
+a module places.html:17:42
+violation inline-places.html 13 15 #document

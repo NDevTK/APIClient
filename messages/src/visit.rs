@@ -36,6 +36,8 @@ record! {
         pub time: u64,
         /// The value of the response's header `Refresh`, or empty.
         pub refresh: Text,
+        /// The status of its response, and 0 where none brought it.
+        pub status: u32,
         pub policies: List<Policy, 1024>,
         /// The parameter `charset` of its Content-Type, or empty.
         pub charset: Str<64>,
@@ -365,6 +367,7 @@ impl Opens {
             },
             window: Window::COMMON,
             refresh: none(),
+            status: 0,
             policies: List::new(Vec::new())?,
             charset: Str::new("")?,
             apart: false,

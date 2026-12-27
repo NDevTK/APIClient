@@ -31,11 +31,11 @@ pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Client, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, Use, Wants,
-    fragment_of,
+    Aim, Client, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, SourceGuard, Use,
+    Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
-use renderer_web::script::{self, Prepared};
+use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
@@ -271,6 +271,8 @@ pub enum Answer {
     Elsewhere,
     /// Nothing, or not what was asked for.
     Failed,
+    /// Nothing, since an address behind a redirect did not match these of [`Sent::guards`].
+    Forbidden(Vec<u32>),
 }
 
 /// What a thread needs to run pages, nothing of any one of them.
@@ -682,9 +684,12 @@ impl<'s> Pages<'s> {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
+        if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
+            request::violated(&mut self.interpreter, mem, id, violates);
+        }
         let answer = match answer {
             Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
-            Answer::Failed => Value::NULL,
+            Answer::Failed | Answer::Forbidden(_) => Value::NULL,
             Answer::Image(file) => request::image(mem, &file),
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
@@ -770,7 +775,7 @@ impl<'s> Pages<'s> {
     }
 
     /// The Content Security Policies that hold in the document whose script rests, or in the worker: the text of each that is enforced and
-    /// forbids something, in the order in which they came.
+    /// of which not all is applied, in the order in which they came.
     pub fn policies(&self, world: &World) -> Vec<String> {
         security_policy::narrowing(&self.interpreter, &world.mem)
     }
@@ -1123,6 +1128,8 @@ impl<'s> Pages<'s> {
         for new in reads.take_made(&mut world.mem) {
             shown = element::made(&mut self.interpreter, &mut world.mem, new).or(shown);
         }
+        // What markup violates a script did that writes it, or nobody.
+        self.interpreter.place_of_step(&mut world.mem, &world.stack);
         if let Some(shown) = shown {
             let (machine, given) = (web(self.store).frame_loads, [frames::value(shown)]);
             if world.stack.size() == 0 {
@@ -1271,7 +1278,14 @@ impl<'s> Pages<'s> {
             self.begin(world, Runs::Jobs, web(self.store).checkpoint, &operands([]));
             return Went::On;
         }
-        match script::prepare(&mut self.interpreter, &mut world.mem, node, true) {
+        let prepared = script::prepare(
+            &mut self.interpreter,
+            &mut world.mem,
+            node,
+            Prepares::Parser,
+        );
+        self.interpreter.place_of_step(&mut world.mem, &world.stack);
+        match prepared {
             Prepared::Nothing => reads.script_ran(&mut world.mem),
             // HTML §4.12.1.1: a script of the page's own markup waits for the style sheets before it.
             Prepared::Runs(source, of)

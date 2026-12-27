@@ -12,6 +12,7 @@ use crate::links;
 use crate::referrer;
 use crate::request::{self, How, Use};
 use crate::script::{self, Sort};
+use crate::security_policy;
 use crate::sheets;
 use crate::source_set;
 use crate::tasks;
@@ -90,9 +91,10 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             let integrity = QName::plain(interpreter.store.name("integrity"));
             let integrity = attributes::get(mem, r, integrity).filter(|_| purpose != Use::Image);
             let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
-            let meta = mem.get(all).scouted_policy;
-            let states = (integrity, referrer::ahead(interpreter, mem, r, meta));
-            request::ask_ahead(interpreter, mem, purpose, to, how, states);
+            let nonce = security_policy::nonce_of(interpreter, mem, r).unwrap_or(Value::HOLE);
+            let policy = referrer::ahead(interpreter, mem, r, mem.get(all).scouted_policy);
+            let given = ([integrity, nonce, policy], true);
+            request::ask_ahead(interpreter, mem, purpose, to, how, given);
         }
     }
 }
@@ -113,10 +115,10 @@ fn imported(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, give
         let base = (given, Encoding::UTF_8);
         if let Resolved::Is(to) = address::resolve_with(interpreter, mem, base, address) {
             let how = How::of_element(None);
-            let all = tasks::of(interpreter, mem);
-            let meta = mem.get(all).scouted_policy;
-            let states = (empty, referrer::ahead(interpreter, mem, r, meta));
-            request::ask_ahead(interpreter, mem, Use::Import, to, how, states);
+            let meta = mem.get(tasks::of(interpreter, mem)).scouted_policy;
+            let policy = referrer::ahead(interpreter, mem, r, meta);
+            let given = ([empty, Value::HOLE, policy], true);
+            request::ask_ahead(interpreter, mem, Use::Import, to, how, given);
         }
     }
 }

@@ -301,6 +301,11 @@ const INTERFACES = `
   TransformStreamDefaultController
   TransitionEvent
   TreeWalker
+  TrustedHTML
+  TrustedScript
+  TrustedScriptURL
+  TrustedTypePolicy
+  TrustedTypePolicyFactory
   UIEvent
   URL
   URLSearchParams
@@ -392,6 +397,12 @@ const TYPES = {
   "Document.caretPositionFromPoint.x": "float", // page/tests/cases/caret.txt
   "Document.caretPositionFromPoint.y": "float",
   "HTMLScriptElement.referrerPolicy": "DOMString?",
+  // page/tests/cases/trusted-types.txt
+  "HTMLEmbedElement.src": "(TrustedScriptURL or USVString)",
+  "HTMLObjectElement.codeBase": "(TrustedScriptURL or DOMString)",
+  "HTMLObjectElement.data": "(TrustedScriptURL or USVString)",
+  "HTMLScriptElement.src": "(TrustedScriptURL or USVString)",
+  "HTMLScriptElement.text": "(TrustedScript or DOMString)",
   "MediaMetadata.artwork": "FrozenArray<MediaImage>", // page/tests/cases/mediasession.txt
   // page/tests/cases/offscreen.txt
   "OffscreenCanvas.constructor.height": "[EnforceRange] unsigned long",

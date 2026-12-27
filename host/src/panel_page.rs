@@ -210,6 +210,10 @@ fn markup(state: &PanelState, number: u64) -> String {
         Some(detail) => title(&mut page, state, detail),
     }
     put!(page, "</div>");
+    if let Some(why) = ended(state.solver) {
+        let numbers = up_to_there(state);
+        put!(page, "<div class=ended><b>{why}</b> {numbers}</div>");
+    }
     match &state.detail {
         None => list(&mut page, state),
         Some(detail) => details(&mut page, detail),
@@ -245,6 +249,34 @@ fn tabs(page: &mut Page, state: &PanelState) {
         page,
         "<div class='stands {class}'><span class=dot></span>{says}</div></div>"
     );
+}
+
+/// Why the solver ended before it had run what it could reach, if it did.
+fn ended(solver: Solver) -> Option<&'static str> {
+    match solver {
+        Solver::Running | Solver::Done => None,
+        Solver::Stopped => Some("The solver\u{2019}s engine ended before it was done."),
+        Solver::Paused => Some("The solver gave its memory back before it was done."),
+        Solver::Full => Some("The solver ran out of memory before it was done."),
+    }
+}
+
+/// What all numbers of a solver that ended early are: what there was until then.
+fn up_to_there(state: &PanelState) -> String {
+    let count = |tab: Tab, one: &str, more: &str| {
+        let at = TABS.iter().position(|(own, _)| *own == tab);
+        let (held, _) = state.counts[at.expect("each tab is there")];
+        format!("{held} {}", if held == 1 { one } else { more })
+    };
+    let found = [
+        count(Tab::Findings, "finding", "findings"),
+        count(Tab::Api, "request", "requests"),
+    ];
+    let more = match state.solver {
+        Solver::Full => "There may be more.",
+        _ => "There may be more: reload to try again.",
+    };
+    format!("Up to there: {}. {more}", found.join(", "))
 }
 
 /// What a list is looked through by.
@@ -491,17 +523,11 @@ fn empty(panel: &PanelState) -> String {
     let said = match (panel.tab, panel.solver) {
         (Tab::Findings, Solver::Running) => "Nothing proven yet. The solver is still looking.",
         (Tab::Api, Solver::Running) => "No request found yet. The solver is still looking.",
-        (Tab::Findings | Tab::Api, Solver::Stopped) => {
-            "The solver's engine ended before it was done, so this says nothing about the page. Reload to try again."
+        (Tab::Findings, Solver::Stopped | Solver::Paused | Solver::Full) => {
+            "Nothing was proven up to there. That does not make the page safe."
         }
-        (Tab::Findings | Tab::Api, Solver::Paused) => {
-            "The solver gave its memory back before it was done, so this says nothing about the page. Reload to go on."
-        }
-        (Tab::Findings, Solver::Full) => {
-            "The solver ran out of memory before it had run everything it could reach, and had proved nothing. That does not make the page safe."
-        }
-        (Tab::Api, Solver::Full) => {
-            "The solver ran out of memory before it had run everything it could reach, and had found no request."
+        (Tab::Api, Solver::Stopped | Solver::Paused | Solver::Full) => {
+            "No request was found up to there."
         }
         (Tab::Findings, Solver::Done) => {
             "The solver has run everything it could reach and proved nothing. That does not make the page safe."
@@ -609,6 +635,28 @@ mod tests {
             assert_eq!(page.asked(&format!("{ADDRESS}{none}")), None, "{none}");
         }
         assert_eq!(page.asked("https://a.test/#7-send"), None);
+    }
+
+    /// Whatever ended it early stands above every list and every detail, with what was found until then.
+    #[test]
+    fn a_solver_that_ended_early_says_so_at_the_top() {
+        let mut state = PanelState::of(Tab::Gaps, vec![request("/found")]);
+        state.counts = [(1, 1), (12, 12), (0, 0), (1, 1)];
+        for (solver, why) in [
+            (Solver::Stopped, "engine ended"),
+            (Solver::Paused, "gave its memory back"),
+            (Solver::Full, "ran out of memory"),
+        ] {
+            state.solver = solver;
+            let of = markup(&state, 3);
+            let (top, _) = of.split_once("/found").expect("the row");
+            assert!(top.contains(why), "{of}");
+            assert!(top.contains("Up to there: 1 finding, 12 requests."), "{of}");
+        }
+        for solver in [Solver::Running, Solver::Done] {
+            state.solver = solver;
+            assert!(!markup(&state, 3).contains("Up to there"));
+        }
     }
 
     #[test]

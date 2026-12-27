@@ -24,6 +24,7 @@ pub mod mode;
 pub mod path;
 pub mod pattern;
 mod rect;
+pub mod region;
 pub mod repeat;
 mod root;
 mod rounded;

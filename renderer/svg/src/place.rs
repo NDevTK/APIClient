@@ -4,7 +4,7 @@ use crate::figure::{Figure, moves};
 use crate::length::length;
 use crate::text::Laid;
 use crate::tree::Tree;
-use crate::view::{aligned, fitted, flat, matrix, sized, view_box};
+use crate::view::{aligned, fitted, flat, is_open, matrix, sized, view_box};
 use raster::matrix::Matrix;
 use raster::path::Rect;
 use renderer_css::style::Style;
@@ -275,7 +275,7 @@ fn viewport(
     }
     Some(Inside {
         shift,
-        area: (!style.has("overflow-x", "visible")).then_some(area),
+        area: (!is_open(style)).then_some(area),
         map,
         around,
         first: tree.children(r).next(),

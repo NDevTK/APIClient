@@ -8,6 +8,7 @@ use crate::picture_document;
 use crate::rendering;
 use crate::request::{self, How, ImageFile, Request, Use, request};
 use crate::script::{self, attribute_of, trimmed};
+use crate::security_policy;
 use crate::source_set::{self, Selected};
 use crate::{element, exception, platform, tasks, view, window};
 use renderer_css::hints;
@@ -16,7 +17,7 @@ use renderer_dom::{Kind, QName, Space, Tree, attributes};
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Machine, Next, Step};
+use renderer_js::machine::{A, B, C, D, Machine, Next, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row, tag};
@@ -311,11 +312,19 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     if let Resolved::Is(address) = address::resolve(interpreter, mem, document, to.address) {
         let how = how(interpreter, mem, r);
         let (_, _, found) = listed(interpreter, mem, address, how);
-        if let Some((size, _)) = found.filter(|found| found.0 != Value::HOLE) {
-            let new = Request::new(interpreter, mem, address, how);
-            let of = mem.edit(new);
-            of.set_purpose(Use::Image);
-            (of.element, of.answer) = (r, size);
+        // In Chrome 159 a policy judges one that is there too, which then goes the way of the others.
+        let found = found
+            .filter(|found| found.0 != Value::HOLE)
+            .map(|(size, _)| {
+                let new = Request::new(interpreter, mem, address, how);
+                let of = mem.edit(new);
+                of.set_purpose(Use::Image);
+                (of.element, of.answer) = (r, size);
+                new
+            });
+        if let Some(new) =
+            found.filter(|new| !security_policy::would_violate(interpreter, mem, *new))
+        {
             leave(interpreter, mem, kept);
             let of = mem.edit(kept);
             (of.content, of.shown) = (new, new);
@@ -326,7 +335,9 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         }
     }
     mem.edit(kept).waits = Value::TRUE;
-    interpreter.queue_machine(mem, machine, given);
+    let place = security_policy::stands_here(interpreter, mem);
+    let [r, turn, address] = given;
+    interpreter.queue_machine(mem, machine, [r, turn, address, place]);
 }
 
 /// Has the element take its "dimension attribute source". Whether that is another one than before.
@@ -369,7 +380,7 @@ fn leave(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kept: Ref<Loader>) {
     }
 }
 
-/// The microtask of the update with the number in `B` of the element in `A`, for the address in `C`.
+/// The microtask of the update with the number in `B` of the element in `A`, for the address in `C`, and in `D` where the update began.
 pub fn updates(s: &mut Step<'_, '_>) -> Next {
     let (r, to) = (s.object(A), s.at(C));
     let kept = loader(s.interpreter, s.mem, r).expect("who queued it has one");
@@ -378,6 +389,7 @@ pub fn updates(s: &mut Step<'_, '_>) -> Next {
         return Next::Return(Value::UNDEFINED);
     }
     s.mem.edit(kept).waits = Value::FALSE;
+    security_policy::comes_from(s.interpreter, s.at(D));
     if trimmed(s.interpreter.store, s.mem, to).is_empty() {
         script::fail(s.interpreter, s.mem, r);
         return Next::Return(Value::UNDEFINED);
@@ -405,7 +417,7 @@ pub fn updates(s: &mut Step<'_, '_>) -> Next {
     let is_lazy = is_lazy(interpreter, mem, r);
     let new = match is_lazy {
         true => request::of_element(interpreter, mem, Use::LazyImage, r, to, how),
-        false => script::ask(interpreter, mem, Use::Image, r, to),
+        false => script::ask(interpreter, mem, (Use::Image, false), r, to),
     };
     match new {
         Some(new) if is_lazy => rendering::waits_near(interpreter, mem, new),

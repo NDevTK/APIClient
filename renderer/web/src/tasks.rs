@@ -18,6 +18,7 @@ use crate::platform;
 use crate::refresh;
 use crate::rendering::{self, Frames};
 use crate::request::{self, Request, Use};
+use crate::security_policy;
 use crate::shown;
 use crate::visit::{self, Happened};
 use crate::window;
@@ -71,7 +72,8 @@ record! {
         idles: List<Value>,
         /// HTML §3.1.3 "load timing info": when the steps of the load came, as `STEPS` has them, or holes.
         times: List<Value>,
-        /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one.
+        /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one, and
+        /// what `module::runs` notes of classic ones.
         pub modules: Ref<Map>,
         /// HTML §8.1.5.3 "import map", once there is one or a specifier was resolved.
         pub import_map: Ref<ImportMap>,
@@ -622,6 +624,11 @@ pub const IDLE: &[Built] = &[
 /// HTML §8.7 "timer initialization steps".
 fn start(call: &mut Call<'_, '_>, repeats: bool) -> Result<Value, Stop> {
     let handler = call.given(0);
+    if text::is_text(handler)
+        && security_policy::blocks_eval(call.interpreter, call.mem, handler).is_some()
+    {
+        return Ok(Value::int(0));
+    }
     let delay = call.given(1).as_number().expect("a number was made of it");
     let global = call.interpreter.intrinsic(call.mem, Intrinsic::Global);
     let rest: Vec<Value> = call.arguments.iter().skip(2).copied().collect();
@@ -682,7 +689,8 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
             s.catch_at(THREW);
             let (handler, window) = (s.at(B), s.at(renderer_js::machine::D));
             if text::is_text(handler) {
-                return s.run(Machine::Evaluate, [handler], GOT, RETURNED);
+                let given = [handler, Value::TRUE];
+                return s.run(Machine::Evaluate, given, GOT, RETURNED);
             }
             let given = s.mem.get(s.row(renderer_js::machine::C)).cells;
             let given: Vec<Value> = (0..given.len())

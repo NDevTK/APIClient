@@ -69,6 +69,17 @@ fn is_own(kind: Drawn, style: &Style) -> bool {
         && corner.is_none_or(|(radius, _)| radius == 0.0)
 }
 
+/// GetBorderRadiusForPart: how round the corners of a control are that Chrome draws itself, which its focus ring has as well.
+pub fn radius(look: Look, style: &Style, area: Rect) -> Option<f32> {
+    let is_drawn = is_own(look.kind, style);
+    match look.kind {
+        Drawn::Radio => Some((area.right - area.left).min(area.bottom - area.top) / 2.0),
+        Drawn::Checkbox => Some(2.0),
+        Drawn::Button | Drawn::Field => is_drawn.then_some(2.0),
+        Drawn::Select => None,
+    }
+}
+
 /// What is drawn for the control in its box, and whether that stands for the background and the borders of its style.
 pub fn shapes(look: Look, style: &Style, area: Rect) -> (bool, Vec<(Shape, Color)>) {
     let mut shapes = Vec::new();

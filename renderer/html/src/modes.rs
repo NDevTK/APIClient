@@ -267,6 +267,7 @@ impl Step<'_> {
     /// HTML §13.2.6.2: "generic raw text element parsing algorithm" and its like, by the state the tokenizer switches to.
     pub fn insert_text_element(&mut self, tag: Name, state: State) -> Next {
         self.insert_html(tag);
+        self.set(flag::TEXT_BEGINS, matches!(tag, Name::SCRIPT | Name::STYLE));
         self.state = state;
         self.original = self.mode;
         self.mode = Mode::Text;
@@ -533,8 +534,19 @@ impl Step<'_> {
     }
 
     /// The script element `node` is whole: the page's own parser stops for it.
+    ///
+    /// Residual. Not covered: the text of an SVG script that is more than one node, as one with a CDATA section. The next diff builds: the
+    /// text of them all, by what joins texts in `renderer_js`, moved below this crate. Absence shows as: a violation of
+    /// `require-trusted-types-for` by such a script of `createContextualFragment`.
     pub fn stop_for_script(&mut self, node: Ref<Node>) {
-        if self.has(flag::SCRIPTING) && self.context.is_none() {
+        if !self.context.is_none() {
+            // Trusted Types §4.1.2.3 "Setting slot values from parser". The page's own parser prepares it at once.
+            let text = self.mem.get(node).first();
+            if !text.is_none() {
+                let text = self.mem.get(text).data();
+                node::set_script_text(self.mem, node, text);
+            }
+        } else if self.has(flag::SCRIPTING) {
             self.stopped = Some(crate::Rest::Script(node));
         }
     }
@@ -1074,7 +1086,9 @@ impl Step<'_> {
         for pair in pairs.as_chunks::<2>().0 {
             let name = QName::of_value(pair[0]).expect("a name stands before its value");
             let old = node::attributes(self.mem, node);
-            if renderer_dom::Attributes::find(self.mem, old, name).is_none() {
+            // Chrome 159 leaves out a nonce, which markup that hangs open would have taken from the element behind it.
+            let is_nonce = self.store.name("nonce") == name.local();
+            if !is_nonce && renderer_dom::Attributes::find(self.mem, old, name).is_none() {
                 renderer_dom::attributes::set(self.store, self.mem, node, name, pair[1]);
             }
         }

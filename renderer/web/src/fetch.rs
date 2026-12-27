@@ -395,6 +395,10 @@ pub const WINDOW: &[Built] = &[steps("fetch", 1, |s| {
         }
     }
     request::ask(s.interpreter, s.mem, r);
+    if s.mem.get(r).answer == Value::NULL {
+        let error = s.interpreter.type_error(s.mem, "Failed to fetch");
+        s.interpreter.reject(s.mem, promise, error);
+    }
     Next::Return(promise)
 })];
 

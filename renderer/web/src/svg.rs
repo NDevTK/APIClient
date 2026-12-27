@@ -530,7 +530,16 @@ pub fn view_box(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<[f64; 2]
 
 /// Of an `SVGAnimated…`: its element, the attribute and what that is.
 fn animated(call: &Call<'_, '_>) -> (Ref<Node>, Name, What) {
-    let (mem, store, this) = (&*call.mem, call.interpreter.store, call.this_node());
+    animated_of(call.interpreter.store, call.mem, call.this_node())
+}
+
+/// The element that an animated object stands for an attribute of, and that attribute.
+pub fn attribute_of(store: &Store, mem: &Mem, animated: Ref<Object>) -> (Ref<Node>, Name) {
+    let (element, name, _) = animated_of(store, mem, animated);
+    (element, name)
+}
+
+fn animated_of(store: &Store, mem: &Mem, this: Ref<Object>) -> (Ref<Node>, Name, What) {
     let element = cell(mem, this, OWNER).as_object().expect("its element");
     let member = Name(cell(mem, this, MEMBER).as_name().expect("its member"));
     let home = platform::interface_of(store, mem, element).expect("an element");

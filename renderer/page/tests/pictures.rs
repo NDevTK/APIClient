@@ -1,13 +1,14 @@
 //! Draws each page of `pictures/` with its frames and its canvases and expects the pixels that Chrome had: renderer/paint/tests/pictures.mjs asked it.
 
 use raster::Tile;
-use raster::list::Picture;
+use raster::list::{List, Picture};
 use raster::path::Area;
 use renderer_base::Work;
 use renderer_faces::{Ask, Font, Question, Shared};
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
+use renderer_js::store::Store;
 use renderer_page::picture::Painting;
 use renderer_page::{Pages, Rest, Visit};
 use std::task::Poll;
@@ -46,48 +47,88 @@ fn answer(faces: &Shared) {
     }
 }
 
-/// Each colour is off by so much at most.
-fn check(markup: &str, expected: &str, most: u8) {
-    let store = renderer_page::asked_store();
-    let mut pages = Pages::new(&store);
-    let faces = Shared::default();
-    pages.measures_with(Box::new(faces.clone()));
-    let mut world = World::new(&renderer_page::heap(1 << 32));
-    pages.open(&mut world, &Visit::of(&[]));
-    let parser = Pages::parser(&world);
-    Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));
-    Parser::close(&mut world.mem, parser);
-    loop {
-        match pages.run(&mut world, &mut Work::new(1 << 20)) {
-            Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
-            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
-            Rest::Script(interpret::Rest::Missing(code)) => {
-                renderer_js::make(&store, code, u32::MAX).expect("built")
-            }
-            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
-                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
-            }
-            // What comes later is no part of the picture.
-            Rest::Done | Rest::Waits { requests: 0, .. } => break,
-            rest => panic!("{rest:?}"),
+/// A page that is opened, and its faces.
+struct Opened<'s> {
+    pages: Pages<'s>,
+    world: World,
+    faces: Shared,
+}
+
+impl<'s> Opened<'s> {
+    fn new(store: &'s Store, markup: &str) -> Opened<'s> {
+        let mut pages = Pages::new(store);
+        let faces = Shared::default();
+        pages.measures_with(Box::new(faces.clone()));
+        let mut world = World::new(&renderer_page::heap(1 << 32));
+        pages.open(&mut world, &Visit::of(&[]));
+        let parser = Pages::parser(&world);
+        Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));
+        Parser::close(&mut world.mem, parser);
+        Opened {
+            pages,
+            world,
+            faces,
         }
     }
-    for quantum in [1 << 20, 1] {
+
+    /// Goes on until the page has nothing to do now.
+    fn run(&mut self, store: &Store) {
+        let Opened {
+            pages,
+            world,
+            faces,
+        } = self;
+        loop {
+            match pages.run(world, &mut Work::new(1 << 20)) {
+                Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
+                Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
+                Rest::Script(interpret::Rest::Missing(code)) => {
+                    renderer_js::make(store, code, u32::MAX).expect("built")
+                }
+                Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
+                    renderer_js::read(store, world, text, entry, u32::MAX).expect("built")
+                }
+                Rest::Script(interpret::Rest::Outside) => answer(faces),
+                // What comes later is no part of the picture.
+                Rest::Done | Rest::Waits { requests: 0, .. } => break,
+                rest => panic!("{rest:?}"),
+            }
+        }
+    }
+
+    /// Its picture, painted in steps of so much work.
+    fn painted(&mut self, quantum: u32) -> List {
+        let Opened {
+            pages,
+            world,
+            faces,
+        } = self;
         let next = world.fork();
         let old = world.switch(next);
         let mut painting = Painting::default();
         let shown = loop {
             let work = &mut Work::new(quantum);
-            match pages.paint(&mut world, &mut painting, &faces, work) {
+            match pages.paint(world, &mut painting, faces, work) {
                 Poll::Pending => {}
                 Poll::Ready(None) => {
-                    answer(&faces);
+                    answer(faces);
                     painting = Painting::default();
                 }
                 Poll::Ready(Some(shown)) => break shown,
             }
         };
+        world.switch(old);
         assert!(shown.painted.gaps.is_empty(), "{:?}", shown.painted.gaps);
+        shown.painted.list.clone()
+    }
+}
+
+/// Each colour is off by so much at most.
+fn check(markup: &str, expected: &str, most: u8) {
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.run(&store);
+    for quantum in [1 << 20, 1] {
         let area = Area {
             left: 0,
             top: 0,
@@ -96,7 +137,7 @@ fn check(markup: &str, expected: &str, most: u8) {
         };
         let mut tile = Tile::new(area);
         tile.pixels.fill([255; 4]);
-        Picture::new(&shown.painted.list, area).draw(&mut tile);
+        Picture::new(&opened.painted(quantum), area).draw(&mut tile);
         let mut wrong = Vec::new();
         let rows = tile.pixels.chunks(SIZE[0] as usize);
         for (y, (ours, theirs)) in rows.zip(expected.lines().skip(1)).enumerate() {
@@ -108,8 +149,51 @@ fn check(markup: &str, expected: &str, most: u8) {
         }
         let first = wrong[..wrong.len().min(20)].join("\n");
         assert!(wrong.is_empty(), "{} pixels\n{first}", wrong.len());
-        world.switch(old);
     }
+}
+
+/// A focus that moves changes the tiles that its ring leaves and those that it comes to, and no other.
+#[test]
+fn a_focus_that_moves_draws_two_rings_again() {
+    const TILE: i32 = 20;
+    let markup = "<!doctype html><style>body { margin: 0; font: 10px/1 Ahem } button { position: absolute; width: 40px; height: 20px; border: 0 }</style>
+        <p>xxxx xxxx xxxx</p><button id=a style='left: 41px; top: 41px'>a</button><button id=b style='left: 141px; top: 161px'>b</button>
+        <script>a.focus({ focusVisible: true }); setTimeout(() => b.focus({ focusVisible: true }), 50)</script>";
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.run(&store);
+    let old = opened.painted(1 << 20);
+    opened.pages.pass(&mut opened.world, 100.0);
+    opened.run(&store);
+    let new = opened.painted(1 << 20);
+    let window = Area {
+        left: 0,
+        top: 0,
+        right: SIZE[0],
+        bottom: SIZE[1],
+    };
+    let [old, new] = [&old, &new].map(|list| (Picture::new(list, window), 0..list.items.len()));
+    let changes = new.0.changes(&new.1, (&old.0, &old.1));
+    let mut changed = Vec::new();
+    for (row, column) in (0..12).flat_map(|row| (0..10).map(move |column| (row, column))) {
+        let tile = Area {
+            left: column * TILE,
+            top: row * TILE,
+            right: (column + 1) * TILE,
+            bottom: (row + 1) * TILE,
+        };
+        if new.0.is_changed(&old.0, &changes, tile) {
+            changed.push([column, row]);
+        }
+    }
+    // Each ring goes two pixels around its button.
+    let around = |[left, top]: [i32; 2]| {
+        let rows = (top - 2) / TILE..=(top + 21) / TILE;
+        let columns = (left - 2) / TILE..=(left + 41) / TILE;
+        rows.flat_map(move |row| columns.clone().map(move |column| [column, row]))
+    };
+    let expected: Vec<[i32; 2]> = around([41, 41]).chain(around([141, 161])).collect();
+    assert_eq!(changed, expected);
 }
 
 #[test]

@@ -74,6 +74,7 @@ impl Region {
         let mut builder = Builder::new(area);
         match shape {
             Shape::Whole(of) => middle::fill(of.corners(matrix), area, &mut builder),
+            Shape::Sharp(..) => middle::fill_path(path, rule, area, &mut builder),
             _ => fill(path, rule, area, true, &mut builder),
         }
         let (area, mask) = match &self.mask {
