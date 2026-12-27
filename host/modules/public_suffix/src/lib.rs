@@ -192,15 +192,21 @@ pub fn host_is_registry_identifier(
     .is_some_and(|r| r.is_registry_identifier)
 }
 
+/// Whether no letter of a host is upper-case, but for the digits of the escapes that GURL leaves in one: `*` is `%2A`.
+fn is_canonical(domain: &str) -> bool {
+    let bytes = domain.as_bytes();
+    let is_escape = |at: usize| bytes[at.saturating_sub(2)..at].contains(&b'%');
+    let is_one =
+        |(at, byte): (usize, &u8)| byte.is_ascii() && (!byte.is_ascii_uppercase() || is_escape(at));
+    !bytes.is_empty() && bytes.iter().enumerate().all(is_one)
+}
+
 /// URL §3.2's "obtain the public suffix" for a host that is a domain: a suffix of `domain`, its trailing dot
 /// included when it has one. Every rule counts, and a domain matching no rule has its last label as its public
 /// suffix (the list's prevailing rule `*`); a domain that is itself a registry, or has one label, is its own.
 pub fn public_suffix(domain: &str) -> &str {
     debug_assert!(
-        !domain.is_empty()
-            && !domain
-                .bytes()
-                .any(|b| b.is_ascii_uppercase() || !b.is_ascii()),
+        is_canonical(domain),
         "a domain reaching the Public Suffix List is a non-empty lower-case A-label string, and this is {domain:?}"
     );
     let registry = registry_impl(
@@ -255,6 +261,7 @@ mod tests {
         let rows: &[(&str, &str, Option<&str>)] = &[
             ("com", "com", None),
             ("example.com", "com", Some("example.com")),
+            ("b.a%2Ab.test", "test", Some("a%2Ab.test")),
             ("www.example.com.", "com.", Some("example.com.")),
             ("user.github.io", "github.io", Some("user.github.io")),
             ("github.io", "github.io", None),

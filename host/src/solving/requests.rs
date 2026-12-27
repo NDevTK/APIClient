@@ -62,6 +62,11 @@ pub fn request(
             asked.address, asked.headers
         ));
     }
+    // A renderer answers what has another scheme itself. The fetch says why there is none for an address that is none.
+    let url = Url::parse(&asked.address, None).filter(|_| !is_socket);
+    if url.is_some_and(|url| !matches!(url.scheme(), "http" | "https")) {
+        return Err(format!("the address {:?}", asked.address));
+    }
     let is_events = asked.destination == Destination::Events;
     let last_event_id = match is_events {
         true => Some(opens_events(asked).ok_or_else(|| {
