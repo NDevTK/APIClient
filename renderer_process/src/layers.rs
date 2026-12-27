@@ -15,7 +15,7 @@ use apiclient_messages::picture::{
     Area, COVERED, FILTERED, Ground, LAYERS, SCROLLERS, STEPS, TILE, covers,
 };
 use raster::filter::Filter;
-use raster::list::{Item, List, Node, Shape};
+use raster::list::{List, Node, Place, Run, Shape};
 use raster::matrix::Matrix;
 use raster::path::Rect;
 use renderer_solver::ScrollArea;
@@ -24,8 +24,8 @@ use std::ops::Range;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Layer {
     pub on: Ground,
-    /// Those of the picture's items that it has.
-    pub items: Range<usize>,
+    /// Those of the picture's runs that it has.
+    pub runs: Range<usize>,
     /// The group whose backdrop is all that they are, where there is something below it that moves by itself.
     pub backdrop: Option<u32>,
     /// The group whose opacity is the layer's, which the list has at 1.
@@ -81,12 +81,12 @@ enum Extent {
     Anywhere,
 }
 
-/// What moves an item: its ground, and which of the animations.
+/// What moves a run: its ground, and which of the animations.
 type Kind = (Ground, Option<usize>);
 
 /// What is drawn as one, with nothing of another layer between.
-struct Run {
-    items: Range<usize>,
+struct Row {
+    runs: Range<usize>,
     kind: Kind,
     /// The first group around it.
     root: Node,
@@ -97,7 +97,7 @@ struct Run {
 struct Making {
     layer: Layer,
     kind: Kind,
-    runs: Vec<usize>,
+    rows: Vec<usize>,
     /// Where something of it may be, or none for anywhere.
     around: Option<Vec<Rect>>,
 }
@@ -106,9 +106,9 @@ struct Making {
 const LOOKS: usize = 64;
 
 impl Making {
-    fn has(&mut self, at: usize, run: &Run) {
-        self.runs.push(at);
-        self.around = match (self.around.take(), run.around) {
+    fn has(&mut self, at: usize, row: &Row) {
+        self.rows.push(at);
+        self.around = match (self.around.take(), row.around) {
             (Some(mut all), Some(new)) => {
                 all.push(new);
                 if all.len() > LOOKS {
@@ -137,8 +137,8 @@ impl Making {
         covers(all.unwrap_or(usize::MAX), cut.as_ref(), window)
     }
 
-    fn may_meet(&self, run: &Run) -> bool {
-        match (&self.around, run.around) {
+    fn may_meet(&self, row: &Row) -> bool {
+        match (&self.around, row.around) {
             (Some(all), Some(new)) => all.iter().any(|of| meets(*of, new)),
             _ => true,
         }
@@ -169,8 +169,8 @@ fn roots(list: &List) -> Vec<usize> {
     roots
 }
 
-fn root(roots: &[usize], item: &Item) -> Node {
-    Some(roots[item.group? as usize] as u32)
+fn root(roots: &[usize], of: Place) -> Node {
+    Some(roots[of.group? as usize] as u32)
 }
 
 /// The transforms from one to the first that it is in.
@@ -181,15 +181,16 @@ fn chain(list: &List, from: Node) -> impl Iterator<Item = u32> + '_ {
 /// The boxes that scroll whose layers the window can move and cut.
 fn scrollers(list: &List, of: Moving<'_>, roots: &[usize]) -> Vec<Scroller> {
     // Whether all of a group that something in the box is in is in the box as well.
-    let is_in = |item: &Item, transform: u32| chain(list, item.transform).any(|at| at == transform);
+    let is_in = |of: Place, transform: u32| chain(list, of.transform).any(|at| at == transform);
     let is_whole = |transform: u32| {
-        let own = list.items.iter().filter(|item| is_in(item, transform));
-        let mut groups: Vec<u32> = own.filter_map(|item| root(roots, item)).collect();
+        let own = list.runs.iter().map(|run| run.place);
+        let own = own.filter(|of| is_in(*of, transform));
+        let mut groups: Vec<u32> = own.filter_map(|of| root(roots, of)).collect();
         groups.sort_unstable();
         groups.dedup();
-        let is_of =
-            |item: &Item| root(roots, item).is_some_and(|of| groups.binary_search(&of).is_ok());
-        groups.is_empty() || (list.items.iter()).all(|item| !is_of(item) || is_in(item, transform))
+        let is_of = |of: Place| root(roots, of).is_some_and(|of| groups.binary_search(&of).is_ok());
+        let mut all = list.runs.iter().map(|run| run.place);
+        groups.is_empty() || all.all(|of| !is_of(of) || is_in(of, transform))
     };
     let mut all: Vec<Scroller> = Vec::new();
     for (number, area) in of.areas.iter().enumerate() {
@@ -291,7 +292,7 @@ fn kinds(list: &List, of: Moving<'_>, scrollers: &[Scroller]) -> Vec<(Kind, Exte
     all
 }
 
-/// `bounds`: where an item is on the page now, or none for one that may be anywhere. `cost`: what the backdrop of a group costs the window.
+/// `bounds`: where a run is on the page now, or none for one that may be anywhere. `cost`: what the backdrop of a group costs the window.
 pub fn layers(
     list: &mut List,
     of: Moving<'_>,
@@ -320,12 +321,8 @@ pub fn layers(
     let (made, order) =
         made.unwrap_or_else(|| layered(list, nothing, Vec::new(), (&roots, bounds), &cost));
     if let Some(order) = order {
-        let mut items: Vec<Option<Item>> = std::mem::take(&mut list.items)
-            .into_iter()
-            .map(Some)
-            .collect();
-        let next = |at: usize| items[at].take().expect("each comes once");
-        list.items = order.into_iter().map(next).collect();
+        let next = |at: usize| list.runs[at].clone();
+        list.runs = order.into_iter().map(next).collect();
     }
     for scroller in &made.scrollers {
         let area = &of.areas[scroller.area];
@@ -344,7 +341,7 @@ pub fn layers(
     made
 }
 
-/// The layers, and the order of the items by which each has a row of them, where that is another.
+/// The layers, and the order of the runs by which each has a row of them, where that is another.
 fn layered(
     list: &List,
     of: Moving<'_>,
@@ -353,20 +350,20 @@ fn layered(
     cost: impl Fn(&List, u32) -> u64,
 ) -> (Layers, Option<Vec<usize>>) {
     let kinds = kinds(list, of, &scrollers);
-    let kind = |item: &Item| match item.transform {
+    let kind = |of: Place| match of.transform {
         Some(at) => kinds[at as usize].clone(),
         None => ((Ground::Page, None), Extent::Own),
     };
-    let mut runs: Vec<Run> = Vec::new();
-    for (number, item) in list.items.iter().enumerate() {
-        let (mut kind, extent) = kind(item);
-        let root = root(roots, item);
+    let mut rows: Vec<Row> = Vec::new();
+    for (number, Run { place, .. }) in list.runs.iter().enumerate() {
+        let (mut kind, extent) = kind(*place);
+        let root = root(roots, *place);
         if let Some(root) = root {
             let is_it = |[_, group]: &[Node; 2]| *group == Some(root);
             kind.1 = kind.1.or(of.moving.iter().position(is_it));
         }
         // What is blurred reaches further than it is.
-        let mut groups = std::iter::successors(item.group, |at| list.groups[*at as usize].parent);
+        let mut groups = std::iter::successors(place.group, |at| list.groups[*at as usize].parent);
         let is_wider = groups.any(|at| {
             let own = &list.groups[at as usize];
             own.filters.is_some() || own.backdrop.is_some()
@@ -377,14 +374,14 @@ fn layered(
             Extent::In(port) => Some(port),
             Extent::Anywhere => None,
         };
-        match runs.last_mut() {
+        match rows.last_mut() {
             // All of a group goes with what is first in it.
             Some(last) if root.is_some() && last.root == root => {
-                last.items.end = number + 1;
+                last.runs.end = number + 1;
                 last.around = last.around.zip(around).map(|(a, b)| a.with(b));
             }
-            _ => runs.push(Run {
-                items: number..number + 1,
+            _ => rows.push(Row {
+                runs: number..number + 1,
                 kind,
                 root,
                 around,
@@ -400,10 +397,10 @@ fn layered(
         })
     };
     // Its opacity is the window's where nothing but that makes a group of it.
-    let fades = |run: &Run| {
-        let at = run.kind.1?;
+    let fades = |row: &Row| {
+        let at = row.kind.1?;
         let [_, group] = of.moving[at];
-        let own = &list.groups[group.filter(|_| group == run.root)? as usize];
+        let own = &list.groups[group.filter(|_| group == row.root)? as usize];
         let is_plain = own.filters.is_none()
             && own.backdrop.is_none()
             && !own.is_light
@@ -414,12 +411,12 @@ fn layered(
     let making = |kind: &Kind, backdrop: Option<u32>, fades: Option<u32>| Making {
         layer: Layer {
             on: kind.0.clone(),
-            items: 0..0,
+            runs: 0..0,
             backdrop,
             fades,
         },
         kind: kind.clone(),
-        runs: Vec::new(),
+        rows: Vec::new(),
         around: Some(Vec::new()),
     };
     let window = u64::from(of.window[0]) * u64::from(of.window[1]);
@@ -429,32 +426,32 @@ fn layered(
     };
     let (mut is_flat, mut spent) = (false, 0);
     let mut all = vec![making(&(Ground::Page, None), None, None)];
-    for (number, run) in runs.iter().enumerate() {
+    for (number, row) in rows.iter().enumerate() {
         // What is below it is in the same picture where there is one layer that moves with it.
-        let is_apart = all.len() > 1 || run.kind != all[0].kind;
-        let backdrop = run.root.filter(|group| is_apart && has_backdrop(group));
+        let is_apart = all.len() > 1 || row.kind != all[0].kind;
+        let backdrop = row.root.filter(|group| is_apart && has_backdrop(group));
         if backdrop.is_none() {
             // The last one that it may lie over is below it, and one of its own kind above that has it.
             let mut place = None;
             for (at, of) in all.iter().enumerate().rev() {
-                if of.kind == run.kind && of.layer.backdrop.is_none() {
+                if of.kind == row.kind && of.layer.backdrop.is_none() {
                     place = Some(at);
                     break;
                 }
-                if of.may_meet(run) {
+                if of.may_meet(row) {
                     break;
                 }
             }
             if let Some(at) = place {
-                all[at].has(number, run);
+                all[at].has(number, row);
                 if covered(&all) <= window * COVERED {
                     continue;
                 }
             }
         }
         let more = backdrop.map_or(0, |group| cost(list, group));
-        let mut new = making(&run.kind, backdrop, fades(run));
-        new.has(number, run);
+        let mut new = making(&row.kind, backdrop, fades(row));
+        new.has(number, row);
         // Those that are there may each cover the window by what comes to them, but the first, which is the page.
         let more_covered = covered(&all) + new.covers(&scrollers, of.window);
         if all.len() == LAYERS as usize
@@ -463,7 +460,7 @@ fn layered(
         {
             (is_flat, spent) = (true, 0);
             let mut one = making(&(Ground::Window, None), None, None);
-            (0..=number).for_each(|at| one.runs.push(at));
+            (0..=number).for_each(|at| one.rows.push(at));
             one.around = None;
             all = vec![one];
             continue;
@@ -471,12 +468,12 @@ fn layered(
         spent += more;
         all.push(new);
     }
-    let mut order = Vec::with_capacity(list.items.len());
+    let mut order = Vec::with_capacity(list.runs.len());
     let mut done = Vec::with_capacity(all.len());
     for mut of in all {
         let start = order.len();
-        order.extend(of.runs.iter().flat_map(|run| runs[*run].items.clone()));
-        of.layer.items = start..order.len();
+        order.extend(of.rows.iter().flat_map(|row| rows[*row].runs.clone()));
+        of.layer.runs = start..order.len();
         done.push(of.layer);
     }
     let is_sorted = order.is_sorted();
@@ -492,20 +489,28 @@ fn layered(
 mod tests {
     use super::*;
     use raster::filter::{Backdrop, Filters};
-    use raster::list::{Group, Paint, Shape, Transform};
+    use raster::list::{Group, Item, Paint, Part, Transform};
     use raster::matrix::Matrix;
     use raster::mode::Mode;
-    use raster::path::Rect;
+    use std::sync::Arc;
 
-    fn item(transform: Option<u32>, group: Option<u32>) -> Item {
-        Item {
+    fn item(transform: Option<u32>, group: Option<u32>) -> Run {
+        let place = Place {
             transform,
             clip: None,
             group,
-            shape: Shape::Rect(Rect::new(0.0, 0.0, 1.0, 1.0)),
+        };
+        run(place, Rect::new(0.0, 0.0, 1.0, 1.0))
+    }
+
+    fn run(place: Place, at: Rect) -> Run {
+        let item = Item {
+            shape: Shape::Rect(at),
             paint: Paint::Color([0; 4]),
             mode: Mode::SrcOver,
-        }
+        };
+        let part = Arc::new(Part::from_iter([item]));
+        Run { place, part }
     }
 
     /// Those of a list where each item may be anywhere and nothing moves but the page, against its first transform.
@@ -517,7 +522,7 @@ mod tests {
             moving: &[],
             stuck: &[],
         };
-        let bounds = vec![None; list.items.len()];
+        let bounds = vec![None; list.runs.len()];
         layers(&mut list.clone(), of, &bounds, |_, _| cost)
     }
 
@@ -533,10 +538,13 @@ mod tests {
             transform,
             shape: Shape::Rect(Rect::new(left, top, right, bottom)),
         };
-        let at = |transform, clip, [left, top]: [f32; 2]| Item {
-            clip,
-            shape: Shape::Rect(Rect::new(left, top, left + 10.0, top + 10.0)),
-            ..item(transform, None)
+        let at = |transform, clip, [left, top]: [f32; 2]| {
+            let place = Place {
+                transform,
+                clip,
+                group: None,
+            };
+            run(place, Rect::new(left, top, left + 10.0, top + 10.0))
         };
         let mut list = List {
             transforms: vec![
@@ -549,7 +557,7 @@ mod tests {
                 clip(Some(0), None, [10.0, 10.0, 60.0, 110.0]),
                 clip(Some(1), Some(0), [10.0, 40.0, 40.0, 60.0]),
             ],
-            items: vec![
+            runs: vec![
                 at(None, None, [0.0, 0.0]),
                 at(Some(0), Some(1), [10.0, 10.0]),
                 at(Some(1), Some(2), [10.0, 40.0]),
@@ -582,9 +590,9 @@ mod tests {
         };
         let bounds = raster::list::all_bounds(&list);
         let own = layers(&mut list, of, &bounds, |_, _| 0);
-        let layer = |on: Ground, items| Layer {
+        let layer = |on: Ground, runs| Layer {
             on,
-            items,
+            runs,
             backdrop: None,
             fades: None,
         };
@@ -644,7 +652,7 @@ mod tests {
         let list = List {
             transforms: vec![transform(None), transform(Some(0)), transform(None)],
             groups: vec![group(None), group(Some(0))],
-            items: vec![
+            runs: vec![
                 item(Some(0), None),
                 item(Some(1), None),
                 item(None, None),
@@ -661,8 +669,8 @@ mod tests {
             all.map(|of| {
                 (
                     of.on == Ground::Window,
-                    of.items.start,
-                    of.items.end,
+                    of.runs.start,
+                    of.runs.end,
                     of.backdrop,
                 )
             })
@@ -684,7 +692,7 @@ mod tests {
             },
             shape: Shape::Rect(Rect::new(0.0, 0.0, 1.0, 1.0)),
         }));
-        list.items.push(item(Some(1), None));
+        list.runs.push(item(Some(1), None));
         let all = still(&list, 1);
         let wanted = [
             (false, 0, 0, None),
@@ -694,8 +702,8 @@ mod tests {
             (true, 6, 7, None),
         ];
         assert_eq!(seen(all), wanted);
-        list.items.drain(..4);
-        list.items[0].transform = None;
+        list.runs.drain(..4);
+        list.runs[0].place.transform = None;
         let all = still(&list, 1);
         assert_eq!(seen(all), [(false, 0, 2, None), (true, 2, 3, None)]);
     }
@@ -733,14 +741,14 @@ mod tests {
         let list = List {
             transforms: vec![transform],
             groups: vec![group; 5],
-            items: items.into(),
+            runs: items.into(),
             ..List::default()
         };
         let seen = |cost: u64| {
             let of = still(&list, cost);
             let spent = of.all.iter().filter(|of| of.backdrop.is_some()).count() as u64 * cost;
             assert!(spent <= FILTERED);
-            let of_layer = |of: Layer| (of.on == Ground::Window, of.items, of.backdrop);
+            let of_layer = |of: Layer| (of.on == Ground::Window, of.runs, of.backdrop);
             (
                 of.is_flat,
                 of.all.into_iter().map(of_layer).collect::<Vec<_>>(),

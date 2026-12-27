@@ -40,7 +40,7 @@ use renderer_css::sheet::{Reader, Sheet};
 use renderer_css::stand::Stands;
 use renderer_css::style::{Computed, Style};
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Tree, attributes, flag, shadow};
+use renderer_dom::{Ids, Kind, QName, Tree, attributes, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::encoding as sniffed;
 use renderer_js::interpret::Interpreter;
@@ -114,6 +114,9 @@ pub struct Styled {
     fonts: Arc<Fonts>,
     /// The sheets that the document has adopted, whose array a script writes without a change of the document.
     adopted: Vec<Ref<Object>>,
+    /// `Changes::of_tree` of the document, and what the ids in it name by then.
+    tree: u32,
+    ids: Mutex<Ids>,
 }
 
 /// The sheets of a shadow tree: see the same of `Styled`.
@@ -803,6 +806,10 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         let [own, others] = [own, others].map(|all| all.into_iter().map(|(r, _)| r).collect());
         (changed, restyled) = (Some(others), own);
     }
+    let tree = Changes::of_tree(mem, document);
+    // The other trees may be gone, and have others in their places.
+    let ids = old.as_ref().filter(|old| old.tree == tree);
+    let ids = ids.map_or(Ids::default(), |old| held(&old.ids).of(document));
     let base = address::base_of(interpreter, mem, document);
     let base = text::whole(interpreter.store, mem, base).to_string();
     let base = Base::of(&base, node::encoding(mem, document));
@@ -923,6 +930,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         faces,
         fonts,
         adopted,
+        tree,
+        ids: Mutex::new(ids),
     });
     all.push((document, Of::Now(new.clone())));
     mem.keep_derived(Arc::new(All(all)));
@@ -1147,6 +1156,12 @@ impl Styled {
     /// It has a value by the units of a font that was not measured.
     pub fn asks_fonts(&self) -> bool {
         !self.fonts.is_old() && !self.fonts.asked().is_empty()
+    }
+
+    /// The element of an id in the tree of another: `getElementById`.
+    pub fn named(&self, answers: &Answers<'_>, near: Ref<Node>, id: &str) -> Option<Ref<Node>> {
+        let States { store, mem } = answers.states;
+        held(&self.ids).find(store, mem, near, id)
     }
 
     pub fn rules(&self) -> &Rules {

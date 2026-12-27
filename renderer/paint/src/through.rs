@@ -8,12 +8,13 @@
 //! with blocks in it, which it has. The next diff builds: the second. Absence shows as: a word of such a page that is not seen.
 
 use crate::paint::In;
-use raster::list::{Item, Paint, Shape};
+use raster::list::{Item, Paint, Place, Run, Shape};
 use raster::mode::Mode;
 use raster::path::Rect;
 use raster::shared::Shared;
 use renderer_layout::tree::ShownId;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub struct Through {
@@ -25,7 +26,7 @@ pub struct Through {
 struct Ground {
     /// The group that leaves what is in it, and the clip of the box.
     place: In,
-    /// How many items of the list come before those.
+    /// How many runs of the list come before those.
     before: usize,
     /// All that the group has is in it.
     area: Rect,
@@ -70,9 +71,6 @@ impl Through {
             }
             is_there = true;
             texts.extend(shapes.iter().map(|(shape, paint)| Item {
-                transform,
-                group: space.group,
-                clip,
                 shape: shape.clone(),
                 paint: paint.clone(),
                 mode: Mode::SrcOver,
@@ -81,23 +79,31 @@ impl Through {
         is_there
     }
 
-    /// Puts all of them into the list. `befores`: other places in it, each by how many items come before it.
-    pub fn fill<'a>(self, items: &mut Shared<Item>, befores: impl Iterator<Item = &'a mut usize>) {
+    /// Puts all of them into the list. `befores`: other places in it, each by how many runs come before it.
+    pub fn fill<'a>(mut self, runs: &mut Shared<Run>, befores: impl Iterator<Item = &'a mut usize>) {
+        self.grounds.retain(|of| !of.texts.is_empty());
         if self.grounds.is_empty() {
             return;
         }
         for before in befores {
             let count = self.grounds.partition_point(|of| of.before <= *before);
-            let more = self.grounds[..count].iter().map(|of| of.texts.len());
-            *before += more.sum::<usize>();
+            *before += count;
         }
-        let mut own = std::mem::take(items).into_iter();
+        let mut own = std::mem::take(runs).into_iter();
         let mut done = 0;
-        for Ground { before, texts, .. } in self.grounds {
-            items.extend(own.by_ref().take(before - done));
-            items.extend(texts);
-            done = before;
+        for of in self.grounds {
+            runs.extend(own.by_ref().take(of.before - done));
+            done = of.before;
+            let (space, clip) = of.place;
+            runs.push(Run {
+                place: Place {
+                    transform: space.transform,
+                    clip,
+                    group: space.group,
+                },
+                part: Arc::new(of.texts.into_iter().collect()),
+            });
         }
-        items.extend(own);
+        runs.extend(own);
     }
 }

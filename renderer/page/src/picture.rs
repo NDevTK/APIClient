@@ -20,7 +20,7 @@ use renderer_layout::lines::There;
 use renderer_layout::place::Laid;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
-pub use renderer_paint::Area as ScrollArea;
+pub use renderer_paint::{Area as ScrollArea, Parts};
 use renderer_paint::{
     Caret, Changing, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, bar_colors,
 };
@@ -111,6 +111,8 @@ pub struct Painting {
     /// See `One`: of the first of all.
     next: Option<f64>,
     motion: Option<Motion>,
+    /// What was painted of the pictures before, which it takes over what is as before from.
+    pub parts: Parts,
 }
 
 struct One {
@@ -146,7 +148,7 @@ impl One {
         &mut self,
         interpreter: &mut Interpreter<'_>,
         mem: &mut Mem,
-        (faces, work): (&Shared, &mut Work),
+        (faces, parts, work): (&Shared, &mut Parts, &mut Work),
     ) -> Poll<There> {
         if !std::mem::replace(&mut self.is_begun, true) {
             boxes::part_for_picture(interpreter, mem);
@@ -198,6 +200,7 @@ impl One {
                 image: &|address: &str, by_cors| {
                     boxes::image(store, mem, images, (address, by_cors))
                 },
+                pictured: frames.pictured,
                 pictures: &|of| reads.as_ref()?.glyph(of),
                 look: &|r| boxes::look(store, mem, r),
                 laid: Laid {
@@ -221,32 +224,34 @@ impl One {
                 },
             };
             let painter = self.painter.get_or_insert_with(|| Painter::new(page));
-            painter.step(page, &mut faces.table(), work).map(|painted| {
-                let holds = match frames.heeds_wheels {
-                    0 => Vec::new(),
-                    _ => vec![(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32), None)],
-                };
-                let around = |hole: &Hole| scheme::within(&view.style(hole.of), styled.schemes);
-                let schemes = painted.holes.iter().map(around).collect();
-                ends = window.ends();
-                let areas = painted.areas.iter().filter(|area| is_open(&view, area.of));
-                self.shows = Some(Picture {
-                    areas: areas.cloned().collect(),
-                    moving: Vec::new(),
-                    stuck: painted.scrolls.stuck(),
-                    schemes,
-                    wheels: frames.wheels,
-                    holds,
-                    painted,
-                    size,
-                    window: window.size.map(whole),
-                    scrolled: seen.at.map(whole),
-                    bars: seen.bars.map(whole),
-                    bar_colors: seen.colors,
-                    seen,
-                });
-                There::Yes
-            })
+            painter
+                .step(page, parts, &mut faces.table(), work)
+                .map(|painted| {
+                    let holds = match frames.heeds_wheels {
+                        0 => Vec::new(),
+                        _ => vec![(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32), None)],
+                    };
+                    let around = |hole: &Hole| scheme::within(&view.style(hole.of), styled.schemes);
+                    let schemes = painted.holes.iter().map(around).collect();
+                    ends = window.ends();
+                    let areas = painted.areas.iter().filter(|area| is_open(&view, area.of));
+                    self.shows = Some(Picture {
+                        areas: areas.cloned().collect(),
+                        moving: Vec::new(),
+                        stuck: painted.scrolls.stuck(),
+                        schemes,
+                        wheels: frames.wheels,
+                        holds,
+                        painted,
+                        size,
+                        window: window.size.map(whole),
+                        scrolled: seen.at.map(whole),
+                        bars: seen.bars.map(whole),
+                        bar_colors: seen.colors,
+                        seen,
+                    });
+                    There::Yes
+                })
         });
         member::thread(interpreter).images = reads;
         if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
@@ -429,14 +434,14 @@ impl Pages<'_> {
         let mem = &mut world.mem;
         while painting.done < painting.all.len() {
             let own = painting.done;
-            let one = &mut painting.all[own];
+            let (one, parts) = (&mut painting.all[own], &mut painting.parts);
             let step = frames::within_that_of(
                 interpreter,
                 mem,
                 one.document,
                 |interpreter, mem| match own != 0 && tasks::is_render_blocked(interpreter, mem) {
                     true => Poll::Ready(There::Yes),
-                    false => one.step(interpreter, mem, (faces, work)),
+                    false => one.step(interpreter, mem, (faces, &mut *parts, work)),
                 },
             );
             match step {
@@ -471,6 +476,7 @@ impl Pages<'_> {
             }
             painting.done += 1;
         }
+        painting.parts.turn();
         Poll::Ready(painting.whole())
     }
 }
