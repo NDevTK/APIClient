@@ -5,14 +5,17 @@
 //! selects as it goes, a release chooses, and the keys go to it while it is open, wherever the focus is.
 //!
 //! Residual. Not covered: the fonts that the page brings, which its own document alone has; an option that a script adds, changes or takes
-//! away while the list is open; a select of several that drops down; and the pickers of colours, files and suggestions. The next diffs
+//! away while the list is open; a select of several that drops down; and the pickers of files and suggestions. The next diffs
 //! build: the faces of the field's document for the picker's; its document made again behind a change in the select; and the documents of
-//! the others. Absence shows as: a list in another font than its field, and a click on a colour that opens nothing.
+//! the others. Absence shows as: a list in another font than its field, and a click on the button of a file that opens nothing.
 
+mod colours;
 mod dates;
+pub use self::colours::Colours;
 pub use self::dates::Dates;
 
-use self::dates::{Does as Then, Given};
+use self::colours::Has;
+use self::dates::Given;
 use crate::frames::{self, Frame};
 use crate::member::web;
 use crate::select_type::{self, Does, Fires};
@@ -29,10 +32,10 @@ use renderer_css::properties::Property;
 use renderer_dom::control::flag;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes, focus, pointed};
-use renderer_heap::{Mem, Ref, Value, record};
+use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::{Home, global};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Early, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, Early, Machine, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::realm::Intrinsic;
@@ -55,10 +58,44 @@ record! {
         /// 1 once it stands in its window as it is to be seen.
         is_ready: u32,
         gap: u32,
-        /// How that of a date stands, or none for a list. With it the value that its field had, and where the pointer was in it last.
+        /// How that of a date or of a colour stands, or neither for a list. With it the value that its field had, and where the pointer was in it
+        /// last.
         dates: Ref<Dates>,
+        colours: Ref<Colours>,
         before: Value,
         at: [f64; 2],
+    }
+}
+
+/// What came of an act in a picker that is no list.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Then {
+    Nothing,
+    /// It looks another way.
+    Draws,
+    /// The control has this value, and the picker goes on, or ends with it.
+    Sets(String),
+    Takes(String),
+    Closes,
+    /// The same picker shows something else, of another size.
+    Resizes,
+    /// It is an act in a field, which does with it what one in a page does.
+    Passes,
+}
+
+/// A picker that is no list, in its record.
+#[derive(Clone, Copy)]
+enum Panel {
+    Dates(Ref<Dates>),
+    Colours(Ref<Colours>),
+}
+
+impl Panel {
+    fn size(self, mem: &Mem) -> [u32; 2] {
+        match self {
+            Panel::Dates(r) => mem.get(r).size(),
+            Panel::Colours(r) => mem.get(r).size(),
+        }
     }
 }
 
@@ -145,9 +182,14 @@ fn drops_down(states: States<'_>, select: Ref<Node>) -> bool {
         && !states.has(select, "multiple")
 }
 
+fn is_colour(states: States<'_>, field: Ref<Node>) -> bool {
+    states.is_input(field, &["color"])
+}
+
 /// Whether the field may have a picker now.
 fn may_have(states: States<'_>, field: Ref<Node>) -> bool {
-    drops_down(states, field) || states.temporal(field).is_some() && states.is_written(field)
+    let is_one = states.temporal(field).is_some() && states.is_written(field);
+    is_one || drops_down(states, field) || is_colour(states, field) && !states.is_disabled(field)
 }
 
 /// The machine that opens the picker of the field in `A`.
@@ -162,9 +204,17 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
     };
     let is_dark = need!(view::asked(s, select, |view| view.style(select).is_dark));
     let is_dark = is_dark.unwrap_or(false);
-    let (markup, dates) = match states_of(s.interpreter, s.mem).temporal(select) {
-        None => (Written::of(s, select).whole(is_dark), Ref::NONE),
-        Some(_) => dated(s, select, is_dark),
+    let states = states_of(s.interpreter, s.mem);
+    let (is_date, is_colour) = (states.temporal(select).is_some(), is_colour(states, select));
+    let (mut dates, mut colours) = (Ref::NONE, Ref::NONE);
+    let markup = if is_date {
+        dates = dated(s, select);
+        framed(is_dark, dates::SHEET)
+    } else if is_colour {
+        colours = coloured(s, select);
+        framed(false, colours::SHEET)
+    } else {
+        Written::of(s, select).whole(is_dark)
     };
     let before = control::value(s.interpreter.store, s.mem, select);
     s.work.charge(markup.len() as u64 / 16);
@@ -179,7 +229,8 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
     let (picker, new) = s.mem.make::<Picker>(0);
     (new.frame, new.of, new.goes_to) = (frame, select, Value::HOLE);
     (new.number, new.is_focused) = (number, is_focused.into());
-    (new.dates, new.before, new.at) = (dates, before, [-1.0; 2]);
+    (new.dates, new.colours) = (dates, colours);
+    (new.before, new.at) = (before, [-1.0; 2]);
     s.mem.edit(site).picker = picker;
     node::control_mut(s.mem, select).set(flag::OPEN, true);
     Changes::note(s.mem, select);
@@ -195,10 +246,60 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// The picker of a date as it begins, and its document but for what is in the body: see `draws`.
-fn dated(s: &mut Step<'_, '_>, field: Ref<Node>, is_dark: bool) -> (String, Ref<Dates>) {
-    let now = tasks::now(s.interpreter, s.mem);
-    let now = now + s.interpreter.person.offset(now);
+/// The document of a picker that is no list but for what is in the body: see `draws`.
+fn framed(is_dark: bool, sheet: &str) -> String {
+    let scheme = if is_dark { "dark" } else { "light" };
+    format!(
+        "<!doctype html><meta name=\"color-scheme\" content=\"only {scheme}\"><style>{sheet}</style><body>"
+    )
+}
+
+/// The picker of a colour as it begins.
+fn coloured(s: &mut Step<'_, '_>, field: Ref<Node>) -> Ref<Colours> {
+    let states = states_of(s.interpreter, s.mem);
+    let number = |of: &str| i32::from_str_radix(of.strip_prefix('#')?, 16).ok();
+    let value = states.input_value(field);
+    let value = number(&value).expect("the value of a field of a colour is one");
+    let swatches = states.has(field, "list").then(|| suggested(states, field));
+    let swatches = swatches.map(|all| match all.is_empty() {
+        true => colours::PALETTE.to_vec(),
+        false => all,
+    });
+    let colours = s.mem.make::<Colours>(0).0;
+    s.mem.edit(colours).begins(value, s.work);
+    if let Some(all) = swatches {
+        let all = all.into_iter().map(Value::int);
+        let all = List::default().extend(s.mem, all);
+        s.mem.edit(colours).lists(all);
+    }
+    colours
+}
+
+/// ColorInputType::Suggestions: the options of its `datalist` that are written as its value is.
+fn suggested(states: States<'_>, field: Ref<Node>) -> Vec<i32> {
+    const MOST: usize = 1000;
+    let Some(list) = states.suggestions(field) else {
+        return Vec::new();
+    };
+    let options = states
+        .tree(list)
+        .skip(1)
+        .filter(|r| states.mem.get(*r).is_a(Kind::Element) && states.is_one(*r, &["option"]));
+    let options = options.filter(|r| !states.is_disabled(*r));
+    let colours = options.filter_map(|r| {
+        let value = states.option_value(r);
+        let digits = value.strip_prefix('#').filter(|of| of.len() == 6)?;
+        let is_one = digits.bytes().all(|b| b.is_ascii_hexdigit());
+        is_one
+            .then(|| i32::from_str_radix(digits, 16).ok())
+            .flatten()
+    });
+    colours.take(MOST).collect()
+}
+
+/// The picker of a date as it begins.
+fn dated(s: &mut Step<'_, '_>, field: Ref<Node>) -> Ref<Dates> {
+    let now = tasks::local(s.interpreter, s.mem);
     let states = states_of(s.interpreter, s.mem);
     let kind = states.temporal(field).expect("a control for a date");
     let value = states.input_value(field);
@@ -215,12 +316,7 @@ fn dated(s: &mut Step<'_, '_>, field: Ref<Node>, is_dark: bool) -> (String, Ref<
     };
     let dates = s.mem.make::<Dates>(0).0;
     s.mem.edit(dates).begins(&given);
-    let scheme = if is_dark { "dark" } else { "light" };
-    let markup = format!(
-        "<!doctype html><meta name=\"color-scheme\" content=\"only {scheme}\"><style>{}</style><body>",
-        dates::SHEET
-    );
-    (markup, dates)
+    dates
 }
 
 /// Has a window of its own show a document with this text.
@@ -434,8 +530,8 @@ fn list(s: &Step<'_, '_>) -> Option<Ref<Node>> {
 /// `fixWindowSize_`: the picker says how large it wants to be, once its document is parsed. `A`: how wide its field is.
 pub fn fits(s: &mut Step<'_, '_>) -> Next {
     let picker = open(s.interpreter, s.mem).filter(|_| is_own(s.interpreter, s.mem));
-    if let Some(dates) = dates(s) {
-        let size = s.mem.get(dates).size();
+    if let Some(panel) = panel(s) {
+        let size = panel.size(s.mem);
         need!(wants(s, picker.expect("it has dates"), size, (0, false)));
         return Next::Return(Value::UNDEFINED);
     }
@@ -578,7 +674,8 @@ pub fn sweep(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             frames::is_alive(mem, frame)
                 && frames::realm_here(mem, frame) == node::realm_of(mem, document)
         })
-        && may_have(states_of(interpreter, mem), of);
+        // As in Chrome 159 the one of a colour stays where its field is disabled by then.
+        && (may_have(states_of(interpreter, mem), of) || is_colour(states_of(interpreter, mem), of));
     let has_focus = || {
         focus::focused(mem, document) == Some(of)
             && page_focus::focused(interpreter, mem).is_some_and(|frame| {
@@ -594,7 +691,7 @@ pub fn sweep(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 pub fn shows_chosen(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const READY: i32 = 2;
-    if dates(s).is_some() {
+    if panel(s).is_some() {
         return s.run_last(web(s.interpreter.store).picker_draws, []);
     }
     let Some(list) = list(s).filter(|_| is_own(s.interpreter, s.mem)) else {
@@ -641,8 +738,8 @@ pub fn brings_chosen(s: &mut Step<'_, '_>) -> Next {
 /// An act of the pointer in the picker whose realm runs, but for a turn of the wheel: the option that it is over is selected, and a release
 /// chooses it. The page hears of neither.
 pub fn points(s: &mut Step<'_, '_>, act: &Pointer) -> Next {
-    if let Some(dates) = dates(s) {
-        return points_at_dates(s, dates, act);
+    if let Some(panel) = panel(s) {
+        return points_at(s, panel, act);
     }
     let over = match act.act {
         Act::Move | Act::Release(0, _) => need!(view::on_top(s, act.at)),
@@ -659,9 +756,14 @@ pub fn points(s: &mut Step<'_, '_>, act: &Pointer) -> Next {
 
 /// A key in the picker whose realm runs, which types this. The page hears of none.
 pub fn types(s: &mut Step<'_, '_>, (key, text): (&str, &str), keys: Keys) -> Next {
-    if let Some(dates) = dates(s) {
-        let does = s.mem.edit(dates).key(key, keys);
-        return happens(s, does);
+    if let Some(panel) = panel(s) {
+        let document = window::document(s.interpreter, s.mem);
+        focus::set_pointed(s.mem, document, false);
+        let does = match panel {
+            Panel::Dates(r) => s.mem.edit(r).key(key, keys),
+            Panel::Colours(r) => s.mem.edit(r).key(key, keys, s.work),
+        };
+        return happens(s, does, web(s.interpreter.store).types);
     }
     if let Some(list) = list(s).filter(|_| !ends_by(s, key, keys.alt)) {
         let mut does = need!(select_type::keydown(s, list, key, keys));
@@ -735,16 +837,25 @@ fn ends_by(s: &mut Step<'_, '_>, key: &str, is_alt: bool) -> bool {
 
 /// Whether an act of the pointer is the picker's whose realm runs, as all are but a turn of the wheel over a list, which scrolls that.
 pub fn takes(s: &Step<'_, '_>, act: &Act) -> bool {
-    is_own(s.interpreter, s.mem) && (!matches!(act, Act::Wheel(_)) || dates(s).is_some())
+    // A list scrolls, and so do the swatches.
+    let is_scroll = matches!(act, Act::Wheel(_)) && !matches!(panel(s), Some(Panel::Dates(_)));
+    is_own(s.interpreter, s.mem) && !is_scroll && !passes(s)
 }
 
-/// How the picker whose realm runs stands, where it is one of a date.
-fn dates(s: &Step<'_, '_>) -> Option<Ref<Dates>> {
+/// Whether the act that the machine of keys or of the pointer has in hand goes on to a field of the picker whose realm runs: `Then::Passes`.
+pub fn passes(s: &Step<'_, '_>) -> bool {
+    matches!(panel(s), Some(Panel::Colours(r)) if s.mem.get(r).passes != 0)
+}
+
+/// How the picker whose realm runs stands, where it is no list.
+fn panel(s: &Step<'_, '_>) -> Option<Panel> {
     let picker = open(s.interpreter, s.mem).filter(|_| is_own(s.interpreter, s.mem))?;
-    s.mem.get(picker).dates.some()
+    let picker = s.mem.get(picker);
+    let dates = picker.dates.some().map(Panel::Dates);
+    dates.or(picker.colours.some().map(Panel::Colours))
 }
 
-/// What of the picker of a date an element is in, by the attribute that `Dates::markup` gives it.
+/// What of a picker an element is in, by the attribute that its markup gives it.
 fn named(s: &Step<'_, '_>, at: Ref<Node>) -> String {
     let states = states_of(s.interpreter, s.mem);
     let mut around = std::iter::successors(Some(at), |r| states.parent(*r));
@@ -755,7 +866,7 @@ fn named(s: &Step<'_, '_>, at: Ref<Node>) -> String {
     found.unwrap_or_default()
 }
 
-fn points_at_dates(s: &mut Step<'_, '_>, dates: Ref<Dates>, act: &Pointer) -> Next {
+fn points_at(s: &mut Step<'_, '_>, panel: Panel, act: &Pointer) -> Next {
     let document = window::document(s.interpreter, s.mem);
     let store = s.interpreter.store;
     let over = match act.act {
@@ -766,30 +877,59 @@ fn points_at_dates(s: &mut Step<'_, '_>, dates: Ref<Dates>, act: &Pointer) -> Ne
     s.mem.edit(picker).at = act.at;
     pointed::set_over(store, s.mem, document, over);
     let name = over.map_or(String::new(), |over| named(s, over));
-    let does = match act.act {
-        Act::Press(0, _) => {
-            pointed::edit(s.mem, document).pressed = over.unwrap_or(Ref::NONE);
-            s.mem.edit(dates).goes_down(&name)
+    let at = act.at.map(|side| side.floor() as i32);
+    if let Act::Press(0, _) = act.act {
+        pointed::edit(s.mem, document).pressed = over.unwrap_or(Ref::NONE);
+        focus::set_pointed(s.mem, document, true);
+    }
+    // What was pressed may have been drawn again since: it is the one of the same name.
+    let mut clicked = None;
+    if let Act::Release(0, _) = act.act {
+        let pressed = std::mem::replace(&mut pointed::edit(s.mem, document).pressed, Ref::NONE);
+        let is_same = pressed.some().is_some_and(|r| named(s, r) == name);
+        clicked = is_same.then_some(&name[..]);
+    }
+    let does = match (panel, act.act) {
+        (Panel::Dates(r), Act::Press(0, _)) => s.mem.edit(r).goes_down(&name),
+        (Panel::Dates(r), Act::Release(0, _)) => match clicked {
+            Some(name) => s.mem.edit(r).clicks(name),
+            None => Then::Nothing,
+        },
+        (Panel::Dates(r), Act::Wheel(by)) => s.mem.edit(r).wheel(&name, by[1]),
+        (Panel::Colours(r), Act::Press(0, _)) => s.mem.edit(r).goes_down(&name, at),
+        (Panel::Colours(r), Act::Move) => s.mem.edit(r).moves(&name, at),
+        (Panel::Colours(r), Act::Release(0, _)) => {
+            let swatch = s.mem.get(r).swatch(clicked, s.mem);
+            s.mem.edit(r).goes_up(clicked, swatch)
         }
-        Act::Release(0, _) => {
-            // What was pressed may have been drawn again since: it is the one of the same name.
-            let pressed = pointed::edit(s.mem, document).pressed;
-            pointed::edit(s.mem, document).pressed = Ref::NONE;
-            match pressed.some().is_some_and(|r| named(s, r) == name) {
-                true => s.mem.edit(dates).clicks(&name),
-                false => Then::Nothing,
-            }
-        }
-        Act::Wheel(by) => s.mem.edit(dates).wheel(&name, by[1]),
         _ => Then::Nothing,
     };
-    happens(s, does)
+    happens(s, does, web(store).points)
 }
 
-/// PagePopupController.setValue and closePopup: what an act in the picker of a date leads to.
-fn happens(s: &mut Step<'_, '_>, does: Then) -> Next {
+/// PagePopupController.setValue and closePopup: what an act in a picker that is no list leads to. `machine`: what does the act in a page.
+fn happens(s: &mut Step<'_, '_>, does: Then, machine: Machine) -> Next {
+    let store = s.interpreter.store;
     let (value, is_over) = match does {
         Then::Nothing => return Next::Return(Value::UNDEFINED),
+        Then::Resizes => {
+            tasks::queue(
+                s.interpreter,
+                s.mem,
+                web(store).picker_fits,
+                [Value::int(0)],
+            );
+            return Next::Return(Value::UNDEFINED);
+        }
+        Then::Passes => {
+            let Some(Panel::Colours(r)) = panel(s) else {
+                unreachable!("it has a field");
+            };
+            s.mem.edit(r).passes = 1;
+            tasks::queue(s.interpreter, s.mem, web(store).picker_reads, []);
+            let act = s.at(A);
+            return s.run_last(machine, [act]);
+        }
         Then::Draws => (None, false),
         Then::Sets(value) => (Some(value), false),
         Then::Takes(value) => (Some(value), true),
@@ -823,12 +963,65 @@ fn happens(s: &mut Step<'_, '_>, does: Then) -> Next {
     s.run_last(web(s.interpreter.store).picker_draws, [])
 }
 
-/// Has the document of the picker of a date be what it stands as, with the focus where that says and what is under the pointer known.
+/// Behind an act in a field of the picker whose realm runs: what stands there now, and which field has the focus.
+pub fn reads(s: &mut Step<'_, '_>) -> Next {
+    let Some(Panel::Colours(colours)) = panel(s) else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    s.mem.edit(colours).passes = 0;
+    let store = s.interpreter.store;
+    let document = window::document(s.interpreter, s.mem);
+    let field = focus::focused(s.mem, document);
+    let number = field.and_then(|r| named(s, r).strip_prefix("field ")?.parse::<usize>().ok());
+    let Some((field, number)) = field.zip(number) else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    let typed = control::value(store, s.mem, field);
+    let said = text::whole(store, s.mem, typed).to_string();
+    let does = s.mem.edit(colours).reads(number, &said, typed, s.work);
+    happens(s, does, web(store).types)
+}
+
+/// The element of the picker whose document this is that has this `id`.
+fn by_id(states: States<'_>, document: Ref<Node>, name: &str) -> Option<Ref<Node>> {
+    let mut all = states.tree(document);
+    all.find(|r| {
+        states.mem.get(*r).is_a(Kind::Element) && states.text(*r, "id").as_deref() == Some(name)
+    })
+}
+
+/// Has the elements of the picker of a colour be as it stands.
+fn dresses(s: &mut Step<'_, '_>, colours: Ref<Colours>, document: Ref<Node>) {
+    let store = s.interpreter.store;
+    for (id, what) in s.mem.get(colours).changes(store, s.mem) {
+        let states = states_of(s.interpreter, s.mem);
+        let r = by_id(states, document, &id).expect("its markup has it");
+        let (name, new) = match &what {
+            Has::Style(new) => ("style", &new[..]),
+            Has::Class(new) => ("class", *new),
+            Has::Text(new) => {
+                if states.input_value(r) != *new {
+                    let new = text::of_str(s.mem, new);
+                    control::set_value(s.mem, r, new);
+                }
+                continue;
+            }
+        };
+        if states.text(r, name).as_deref() != Some(new) {
+            let new = text::of_str(s.mem, new);
+            let name = QName::plain(store.name(name));
+            crate::element::change_of(s.interpreter, s.mem, r, name, Some(new));
+        }
+    }
+}
+
+/// Has the document of a picker that is no list be what it stands as, with the focus where that says and what is under the pointer known.
+/// That of a colour is written once, and its elements are changed.
 pub fn draws(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const DRAWN: i32 = 1;
     const LOOKS: i32 = 2;
-    let Some(dates) = dates(s) else {
+    let Some(panel) = panel(s) else {
         return Next::Return(Value::UNDEFINED);
     };
     let picker = open(s.interpreter, s.mem).expect("its window is there");
@@ -838,7 +1031,17 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
         let Some(body) = document::body(s.mem, document).some() else {
             return Next::Return(Value::UNDEFINED);
         };
-        let markup = s.mem.get(dates).markup();
+        let markup = match panel {
+            Panel::Dates(r) => s.mem.get(r).markup(),
+            Panel::Colours(r) => {
+                let is_there =
+                    |name| by_id(states_of(s.interpreter, s.mem), document, name).is_some();
+                if is_there(s.mem.get(r).root()) {
+                    return s.to(DRAWN);
+                }
+                s.mem.get(r).markup(s.mem)
+            }
+        };
         s.work.charge(markup.len() as u64 / 16);
         let new = markup::of_browser(s.interpreter, s.mem, body, &markup);
         return tree::fill(s, new, body, GOT, DRAWN);
@@ -851,16 +1054,28 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
         Changes::note(s.mem, document);
         return Next::Return(Value::UNDEFINED);
     }
-    let states = states_of(s.interpreter, s.mem);
-    let name = format!("p{}", s.mem.get(dates).focus);
-    let mut all = states.tree(document);
-    let found = all.find(|r| {
-        s.mem.get(*r).is_a(Kind::Element) && states.text(*r, "id").as_ref() == Some(&name)
-    });
-    drop(all);
-    let is_seen = focus::is_visible(s.mem, document);
-    if let Some(r) = found {
-        focus::set(s.mem, document, r, is_seen);
+    let (part, is_field) = match panel {
+        Panel::Dates(r) => (s.mem.get(r).focus, false),
+        Panel::Colours(r) => {
+            dresses(s, r, document);
+            let of = s.mem.get(r);
+            (of.focus, of.field().is_some())
+        }
+    };
+    let found = by_id(
+        states_of(s.interpreter, s.mem),
+        document,
+        &format!("p{part}"),
+    );
+    // It is to be seen from the first key on, and of a field always.
+    let is_seen = is_field || !focus::is_pointed(s.mem, document);
+    let is_other = focus::focused(s.mem, document) != found;
+    if is_other || is_seen && !focus::is_visible(s.mem, document) {
+        focus::set(s.mem, document, found.unwrap_or(Ref::NONE), is_seen);
+        if let Some(r) = found.filter(|_| is_field && is_other) {
+            let length = states_of(s.interpreter, s.mem).input_value(r).len() as u32;
+            control::place(s.mem, r, Some((0, length)));
+        }
     }
     s.to(LOOKS)
 }
@@ -942,6 +1157,7 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
         goes_to,
         number,
         dates,
+        colours,
         before,
         ..
     } = *mem.get(picker);
@@ -963,7 +1179,7 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
         happened(interpreter, mem, || Happened::PickerGone(number));
         pointed::set_active(interpreter.store, mem, document, None);
         let web = web(interpreter.store);
-        if dates.is_none() {
+        if dates.is_none() && colours.is_none() {
             tasks::queue(interpreter, mem, web.picker_chose, given);
         } else {
             tasks::queue(interpreter, mem, web.picker_closed, [given[0], before]);

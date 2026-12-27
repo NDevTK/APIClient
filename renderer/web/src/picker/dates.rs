@@ -6,6 +6,7 @@
 //! the slide by the clock of the frames, a drag and a press that repeats with it, the page of suggestions, and `renderer-locale` for the
 //! names and the first day of a week. Absence shows as: a month that is there at once, and a control with a `list` that shows a calendar.
 
+use super::Then as Does;
 use crate::moment;
 use crate::visit::Keys;
 use renderer_heap::record;
@@ -121,18 +122,6 @@ record! {
         step: f64,
         base: f64,
     }
-}
-
-/// What came of an act.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Does {
-    Nothing,
-    /// It looks another way.
-    Draws,
-    /// The control has this value, and the picker goes on, or ends with it.
-    Sets(String),
-    Takes(String),
-    Closes,
 }
 
 /// What the control says of itself.
@@ -994,7 +983,7 @@ impl Dates {
 }
 
 /// What of the picker an element is by its `data-on`, and which one.
-fn parted(on: &str) -> (&str, i32) {
+pub fn parted(on: &str) -> (&str, i32) {
     let (what, number) = on.split_once(' ').unwrap_or((on, "0"));
     (what, number.parse().unwrap_or(0))
 }
