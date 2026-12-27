@@ -1,0 +1,232 @@
+# Google Chrome for Testing 159.0.8154.112
+words character forward div0 "one tw"1 "one tw"2 "one tw"3 "one tw"4 "one tw"5 "one tw"6 "one tw"7 "one tw"8 "one tw"9 "one tw"10 "one tw"11 "one tw"12 "one tw"13 "one tw"14 "one tw"15 "one tw"17 "one tw"18 "one tw"19 "one tw"20 "five-s"0 "five-s"1 "five-s"2 "five-s"3 "five-s"4 "five-s"5 "five-s"6 "five-s"7 "five-s"8 "five-s"9 "five-s"10 "five-s"11 "five-s"12 "five-s"13 "five-s"14 "five-s"15 "five-s"16 "five-s"17 "five-s"18 "five-s"19 "five-s"20 "five-s"21 "five-s"22 "five-s"23
+words character backward div2 "five-s"22 "five-s"21 "five-s"20 "five-s"19 "five-s"18 "five-s"17 "five-s"16 "five-s"15 "five-s"14 "five-s"13 "five-s"12 "five-s"11 "five-s"10 "five-s"9 "five-s"8 "five-s"7 "five-s"6 "five-s"5 "five-s"4 "five-s"3 "five-s"2 "five-s"1 "five-s"0 "one tw"20 "one tw"19 "one tw"18 "one tw"17 "one tw"15 "one tw"14 "one tw"13 "one tw"12 "one tw"11 "one tw"10 "one tw"9 "one tw"8 "one tw"7 "one tw"6 "one tw"5 "one tw"4 "one tw"3 "one tw"2 "one tw"1 "one tw"0
+words word forward div0 "one tw"3 "one tw"7 "one tw"8 "one tw"14 "one tw"20 "five-s"0 "five-s"4 "five-s"5 "five-s"8 "five-s"13 "five-s"17 "five-s"21 "five-s"23
+words word backward div2 "five-s"22 "five-s"18 "five-s"14 "five-s"9 "five-s"5 "five-s"4 "five-s"0 "one tw"20 "one tw"15 "one tw"9 "one tw"7 "one tw"4 "one tw"0
+words line forward div0 "five-s"0 "five-s"18 "five-s"23
+words line backward div2 "five-s"5 "one tw"5 "one tw"0
+words lineboundary forward div0 "one tw"20
+words lineboundary backward div2 "five-s"18
+words sentence forward div0 "one tw"20 "five-s"0 "five-s"23
+words sentence backward div2 "five-s"0 "one tw"0
+words sentenceboundary forward div0 "one tw"20
+words sentenceboundary backward div2 "five-s"0
+words paragraph forward div0 "five-s"0 "five-s"23
+words paragraph backward div2 "one tw"5 "one tw"0
+words paragraphboundary forward div0 "one tw"20
+words paragraphboundary backward div2 "five-s"0
+words documentboundary forward div0 "five-s"23
+words documentboundary backward div2 "one tw"0
+boxes character forward div0 "a"1 "b c"1 "b c"2 "b c"3 "d "1 "d "2 " e"2 p5 "f"1 p+20 "g"0 "g"1 "h"0 "h"1
+boxes character backward div4 "h"0 "g"1 "g"0 p+20 "f"1 p5 " e"2 "d "2 "d "1 "b c"3 "b c"2 "b c"1 "a"1 "a"0
+boxes word forward div0 "b c"1 "d "1 " e"2 p5 "f"1 p+20 "g"0 "g"1 "h"0 "h"1
+boxes word backward div4 "h"0 "g"1 "g"0 p+20 "f"1 p5 " e"2 "d "2 "b c"2 "a"0
+boxes line forward div0 p+20 "g"0 "h"0 "h"1
+boxes line backward div4 "g"1 p+20 "a"1 "a"0
+boxes lineboundary forward div0 "f"1
+boxes lineboundary backward div4 "h"0
+boxes sentence forward div0 "f"1 p+20 "g"0 "h"0 "h"1
+boxes sentence backward div4 "h"0 "g"0 p+20 "a"0
+boxes sentenceboundary forward div0 "f"1
+boxes sentenceboundary backward div4 "h"0 "g"0
+boxes paragraph forward div0 p+20 "g"0 "h"0 "h"1
+boxes paragraph backward div4 "g"1 p+20 "a"1 "a"0
+boxes paragraphboundary forward div0 "f"1
+boxes paragraphboundary backward div4 "h"0
+boxes documentboundary forward div0 "h"1
+boxes documentboundary backward div4 "a"0
+hidden character forward div0 "ab"1 "ab"2 "gh"1 "gh"2 "one"0 "one"1 "one"2 "one"3 "two"0 "two"1 "two"2 "two"3 " k "1 " k "2 " k "3 " l "2
+hidden character backward div4 " k "3 " k "2 " k "1 "two"3 "two"2 "two"1 "two"0 "one"3 "one"2 "one"1 "one"0 "gh"2 "gh"1 "ab"2 "ab"1 "ab"0
+hidden word forward div0 "gh"2 "one"0 "one"3 "two"0 "two"3 " k "1 " k "2 " l "2
+hidden word backward div4 " k "3 " k "1 "two"3 "two"0 "one"3 "one"0 "gh"2 "ab"0
+hidden line forward div0 "one"0 "two"0 " k "1 " l "2
+hidden line backward div4 "two"0 "one"0 "ab"2 "ab"0
+hidden lineboundary forward div0 "gh"2
+hidden lineboundary backward div4 " k "1
+hidden sentence forward div0 "gh"2 "one"0 "one"3 "two"0 "two"3 " k "1 " l "2
+hidden sentence backward div4 " k "1 "two"0 "one"0 "ab"0
+hidden sentenceboundary forward div0 "gh"2
+hidden sentenceboundary backward div4 " k "1
+hidden paragraph forward div0 "one"0 "two"0 " k "1 " l "2
+hidden paragraph backward div4 "two"0 "one"0 "ab"2 "ab"0
+hidden paragraphboundary forward div0 "gh"2
+hidden paragraphboundary backward div4 " k "1
+hidden documentboundary forward div0 " l "2
+hidden documentboundary backward div4 "ab"0
+lines character forward div0 "aaaa b"1 "aaaa b"2 "aaaa b"3 "aaaa b"4 "aaaa b"5 "aaaa b"6 "aaaa b"7 "aaaa b"8 "aaaa b"9 "aaaa b"10 "aaaa b"11 "aaaa b"12 "aaaa b"13 "aaaa b"14 "aaaa b"15 "aaaa b"16 "aaaa b"17 "aaaa b"18 "aaaa b"19 "aaaa b"20 "aaaa b"21 "aaaa b"22 "aaaa b"23 "aaaa b"24 "aaaa b"25 "aaaa b"26 "aaaa b"27 "aaaa b"28 "aaaa b"29 "aaaa b"30 "aaaa b"31 "aaaa b"32 "aaaa b"33 "aaaa b"34 "aaaa b"35 "aaaa b"36 "aaaa b"37 "aaaa b"38 "aaaa b"39 "aaaa b"40 "end"0 "end"1 "end"2 "end"3
+lines character backward div2 "end"2 "end"1 "end"0 "aaaa b"40 "aaaa b"39 "aaaa b"38 "aaaa b"37 "aaaa b"36 "aaaa b"35 "aaaa b"34 "aaaa b"33 "aaaa b"32 "aaaa b"31 "aaaa b"30 "aaaa b"29 "aaaa b"28 "aaaa b"27 "aaaa b"26 "aaaa b"25 "aaaa b"24 "aaaa b"23 "aaaa b"22 "aaaa b"21 "aaaa b"20 "aaaa b"19 "aaaa b"18 "aaaa b"17 "aaaa b"16 "aaaa b"15 "aaaa b"14 "aaaa b"13 "aaaa b"12 "aaaa b"11 "aaaa b"10 "aaaa b"9 "aaaa b"8 "aaaa b"7 "aaaa b"6 "aaaa b"5 "aaaa b"4 "aaaa b"3 "aaaa b"2 "aaaa b"1 "aaaa b"0
+lines word forward div0 "aaaa b"4 "aaaa b"8 "aaaa b"13 "aaaa b"16 "aaaa b"22 "aaaa b"37 "aaaa b"40 "end"0 "end"3
+lines word backward div2 "end"0 "aaaa b"40 "aaaa b"38 "aaaa b"23 "aaaa b"17 "aaaa b"14 "aaaa b"9 "aaaa b"5 "aaaa b"0
+lines line forward div0 "aaaa b"9 "aaaa b"17 "aaaa b"23 "aaaa b"38 "end"0 "end"3
+lines line backward div2 "aaaa b"40 "aaaa b"26 "aaaa b"20 "aaaa b"12 "aaaa b"3 "aaaa b"0
+lines lineboundary forward div0 "aaaa b"8
+lines lineboundary backward div2 "end"0
+lines sentence forward div0 "aaaa b"40 "end"0 "end"3
+lines sentence backward div2 "end"0 "aaaa b"0
+lines sentenceboundary forward div0 "aaaa b"40
+lines sentenceboundary backward div2 "end"0
+lines paragraph forward div0 "end"0 "end"3
+lines paragraph backward div2 "aaaa b"40 "aaaa b"0
+lines paragraphboundary forward div0 "aaaa b"40
+lines paragraphboundary backward div2 "end"0
+lines documentboundary forward div0 "end"3
+lines documentboundary backward div2 "aaaa b"0
+sentences character forward div0 "One tw"1 "One tw"2 "One tw"3 "One tw"4 "One tw"5 "One tw"6 "One tw"7 "One tw"8 "One tw"9 "One tw"10 "One tw"11 "One tw"12 "One tw"13 "One tw"14 "One tw"15 "One tw"16 "One tw"17 "One tw"18 "One tw"19 "One tw"20 "One tw"21 "One tw"22 "One tw"23 "One tw"24 "One tw"25 "One tw"26 "One tw"27 "One tw"28 "One tw"29 "One tw"30 "One tw"31 "One tw"32 "One tw"33 "One tw"34 "One tw"35 "One tw"36 "One tw"37 "One tw"38 "One tw"39 "One tw"40 "Eight."0 "Eight."1 "Eight."2 "Eight."3 "Eight."4 "Eight."5 "Eight."6 "Eight."7 "Eight."8 "Eight."9 "Eight."10 "Eight."11
+sentences character backward div2 "Eight."10 "Eight."9 "Eight."8 "Eight."7 "Eight."6 "Eight."5 "Eight."4 "Eight."3 "Eight."2 "Eight."1 "Eight."0 "One tw"40 "One tw"39 "One tw"38 "One tw"37 "One tw"36 "One tw"35 "One tw"34 "One tw"33 "One tw"32 "One tw"31 "One tw"30 "One tw"29 "One tw"28 "One tw"27 "One tw"26 "One tw"25 "One tw"24 "One tw"23 "One tw"22 "One tw"21 "One tw"20 "One tw"19 "One tw"18 "One tw"17 "One tw"16 "One tw"15 "One tw"14 "One tw"13 "One tw"12 "One tw"11 "One tw"10 "One tw"9 "One tw"8 "One tw"7 "One tw"6 "One tw"5 "One tw"4 "One tw"3 "One tw"2 "One tw"1 "One tw"0
+sentences word forward div0 "One tw"3 "One tw"7 "One tw"8 "One tw"14 "One tw"19 "One tw"20 "One tw"25 "One tw"26 "One tw"30 "One tw"34 "One tw"40 "Eight."0 "Eight."5 "Eight."6 "Eight."11
+sentences word backward div2 "Eight."7 "Eight."5 "Eight."0 "One tw"40 "One tw"35 "One tw"31 "One tw"27 "One tw"25 "One tw"21 "One tw"19 "One tw"15 "One tw"9 "One tw"7 "One tw"4 "One tw"0
+sentences line forward div0 "One tw"21 "Eight."0 "Eight."11
+sentences line backward div2 "One tw"32 "One tw"11 "One tw"0
+sentences lineboundary forward div0 "One tw"20
+sentences lineboundary backward div2 "Eight."0
+sentences sentence forward div0 "One tw"9 "One tw"21 "One tw"27 "One tw"40 "Eight."0 "Eight."7 "Eight."11
+sentences sentence backward div2 "Eight."7 "Eight."0 "One tw"27 "One tw"21 "One tw"9 "One tw"0
+sentences sentenceboundary forward div0 "One tw"9 "One tw"21 "One tw"27 "One tw"40
+sentences sentenceboundary backward div2 "Eight."7 "Eight."0
+sentences paragraph forward div0 "Eight."0 "Eight."11
+sentences paragraph backward div2 "One tw"32 "One tw"0
+sentences paragraphboundary forward div0 "One tw"40
+sentences paragraphboundary backward div2 "Eight."0
+sentences documentboundary forward div0 "Eight."11
+sentences documentboundary backward div2 "One tw"0
+pre character forward div0 "ab\n\ncd"1 "ab\n\ncd"2 "ab\n\ncd"3 "ab\n\ncd"4 "ab\n\ncd"5 "ab\n\ncd"6 "ab\n\ncd"7 "ab\n\ncd"8 "ab\n\ncd"9 "f"0 "f"1
+pre character backward div2 "f"0 "ab\n\ncd"9 "ab\n\ncd"8 "ab\n\ncd"7 "ab\n\ncd"6 "ab\n\ncd"5 "ab\n\ncd"4 "ab\n\ncd"3 "ab\n\ncd"2 "ab\n\ncd"1 "ab\n\ncd"0
+pre word forward div0 "ab\n\ncd"2 "ab\n\ncd"3 "ab\n\ncd"4 "ab\n\ncd"6 "ab\n\ncd"9 "f"0 "f"1
+pre word backward div2 "f"0 "ab\n\ncd"9 "ab\n\ncd"8 "ab\n\ncd"4 "ab\n\ncd"3 "ab\n\ncd"2 "ab\n\ncd"0
+pre line forward div0 "ab\n\ncd"3 "ab\n\ncd"4 "f"0 "f"1
+pre lineboundary forward div0 "ab\n\ncd"2
+pre lineboundary backward div2 "f"0
+pre sentence forward div0 "ab\n\ncd"3 "ab\n\ncd"4 "ab\n\ncd"9 "f"0 "f"1
+pre sentence backward div2 "f"0 "ab\n\ncd"4 "ab\n\ncd"3 "ab\n\ncd"0
+pre sentenceboundary forward div0 "ab\n\ncd"3 "ab\n\ncd"4 "ab\n\ncd"9
+pre sentenceboundary backward div2 "f"0
+pre paragraph forward div0 "ab\n\ncd"3 "ab\n\ncd"4 "f"0 "f"1
+pre paragraphboundary forward div0 "ab\n\ncd"2
+pre paragraphboundary backward div2 "f"0
+pre documentboundary forward div0 "f"1
+pre documentboundary backward div2 "ab\n\ncd"0
+units character forward div0 "a😀bée"1 "a😀bée"3 "a😀bée"4 "a😀bée"5 "a😀bée"7 "a😀bée"8 "a😀bée"13 "a😀bée"14
+units character backward div1 "a😀bée"13 "a😀bée"8 "a😀bée"7 "a😀bée"5 "a😀bée"4 "a😀bée"3 "a😀bée"1 "a😀bée"0
+units word forward div0 "a😀bée"1 "a😀bée"3 "a😀bée"8 "a😀bée"13 "a😀bée"14
+units word backward div1 "a😀bée"13 "a😀bée"8 "a😀bée"3 "a😀bée"1 "a😀bée"0
+units line forward div0 "a😀bée"14
+units line backward div1 "a😀bée"0
+units lineboundary forward div0 "a😀bée"14
+units lineboundary backward div1 "a😀bée"0
+units sentence forward div0 "a😀bée"14
+units sentence backward div1 "a😀bée"0
+units sentenceboundary forward div0 "a😀bée"14
+units sentenceboundary backward div1 "a😀bée"0
+units paragraph forward div0 "a😀bée"14
+units paragraph backward div1 "a😀bée"0
+units paragraphboundary forward div0 "a😀bée"14
+units paragraphboundary backward div1 "a😀bée"0
+units documentboundary forward div0 "a😀bée"14
+units documentboundary backward div1 "a😀bée"0
+controls character forward div0 "a"1 p2 "b"1 "go"1 "go"2 "c"1 p6 p7 "d"1
+controls character backward div1 p7 p6 "c"1 "go"2 "go"1 "b"1 p2 "a"1 "a"0
+controls paragraph forward div0 "d"1
+controls paragraph backward div1 "a"0
+controls paragraphboundary forward div0 "d"1
+controls paragraphboundary backward div1 "a"0
+controls documentboundary forward div0 "d"1
+controls documentboundary backward div1 "a"0
+table character forward div0 "ab"0 "ab"1 "ab"2 "cd"0 "cd"1 "cd"2 "e"0 "e"1 "f"0 "f"1 div1 "g"0 "g"1
+table character backward div2 "g"0 div1 "f"1 "f"0 "e"1 "e"0 "cd"2 "cd"1 "cd"0 "ab"2 "ab"1 "ab"0 div0
+table word forward div0 "ab"2 "cd"0 "cd"2 "e"0 "e"1 "f"0 "f"1 "g"0 "g"1
+table word backward div2 "g"0 "f"1 "f"0 "e"1 "e"0 "cd"2 "cd"0 "ab"2 "ab"0
+table line forward div0 "ab"0 "cd"0 "e"0 "f"0 "g"0 "g"1
+table line backward div2 "f"0 "e"1 "cd"0 "ab"1 div0
+table lineboundary forward div0
+table lineboundary backward div2 "g"0
+table sentence forward div0 "ab"2 "cd"0 "cd"2 "e"0 "e"1 "f"0 "f"1 "g"0 "g"1
+table sentence backward div2 "g"0 "f"0 "e"0 "cd"0 "ab"0
+table sentenceboundary forward div0 "ab"2
+table sentenceboundary backward div2 "g"0
+table paragraph forward div0 "ab"0 "cd"0 "e"0 "f"0 "g"0 "g"1
+table paragraph backward div2 "f"0 "e"1 "cd"0 "ab"1 div0
+table documentboundary forward div0 "g"1
+table documentboundary backward div2 div0
+off character forward div0 "ab"1 "ab"2 "ef"0 "ef"1 "ef"2
+off character backward div1 "ef"1 "ef"0 "ab"2 "ab"1 "ab"0
+off word forward div0 "ef"2
+off word backward div1 "ab"0
+off line forward div0 "ef"2
+off line backward div1 "ab"0
+off lineboundary forward div0 "ef"2
+off lineboundary backward div1 "ab"0
+off sentence forward div0 "ef"2
+off sentence backward div1 "ab"0
+off sentenceboundary forward div0 "ef"2
+off sentenceboundary backward div1 "ab"0
+off paragraph forward div0 "ef"2
+off paragraph backward div1 "ab"0
+off paragraphboundary forward div0 "ef"2
+off paragraphboundary backward div1 "ab"0
+off documentboundary forward div0 "ef"2
+off documentboundary backward div1 "ab"0
+floats character forward div0 "ab"1 "ab"2 "cd"0 "cd"1 "cd"2 "ef "0 "ef "1 "ef "2 "ef "3 "gh"0 "gh"1 "gh"2 "ij"0 "ij"1 "ij"2
+floats character backward div1 "ij"1 "ij"0 "gh"2 "gh"1 "gh"0 "ef "3 "ef "2 "ef "1 "ef "0 "cd"2 "cd"1 "cd"0 "ab"2 "ab"1 "ab"0
+floats documentboundary forward div0 "ij"2
+floats documentboundary backward div1 "ab"0
+rtl character forward div0 "ab אבג"1 "ab אבג"2 "ab אבג"3 "ab אבג"4 "ab אבג"5 "ab אבג"6 "ab אבג"7 "ab אבג"8 "ab אבג"9 "אב xy "0 "אב xy "1 "אב xy "2 "אב xy "3 "אב xy "4 "אב xy "5 "אב xy "6 "אב xy "7
+rtl character backward div2 "אב xy "6 "אב xy "5 "אב xy "4 "אב xy "3 "אב xy "2 "אב xy "1 "אב xy "0 "ab אבג"9 "ab אבג"8 "ab אבג"7 "ab אבג"6 "ab אבג"5 "ab אבג"4 "ab אבג"3 "ab אבג"2 "ab אבג"1 "ab אבג"0
+rtl word forward div0 "ab אבג"2 "ab אבג"6 "ab אבג"9 "אב xy "0 "אב xy "2 "אב xy "5 "אב xy "7
+rtl word backward div2 "אב xy "6 "אב xy "3 "אב xy "0 "ab אבג"9 "ab אבג"7 "ab אבג"3 "ab אבג"0
+rtl line forward div0 "אב xy "7
+rtl line backward div2 "ab אבג"9 "ab אבג"0
+rtl lineboundary forward div0 "ab אבג"9
+rtl lineboundary backward div2 "אב xy "0
+rtl sentence forward div0 "ab אבג"9 "אב xy "0 "אב xy "7
+rtl sentence backward div2 "אב xy "0 "ab אבג"0
+rtl sentenceboundary forward div0 "ab אבג"9
+rtl sentenceboundary backward div2 "אב xy "0
+rtl paragraph forward div0 "אב xy "7
+rtl paragraph backward div2 "ab אבג"9 "ab אבג"0
+rtl paragraphboundary forward div0 "ab אבג"9
+rtl paragraphboundary backward div2 "אב xy "0
+rtl documentboundary forward div0 "אב xy "7
+rtl documentboundary backward div2 "ab אבג"0
+words character right div0 "one tw"1 "one tw"2 "one tw"3 "one tw"4 "one tw"5 "one tw"6 "one tw"7 "one tw"8 "one tw"9 "one tw"10 "one tw"11 "one tw"12 "one tw"13 "one tw"14 "one tw"15 "one tw"17 "one tw"18 "one tw"19 "one tw"20 "five-s"0 "five-s"1 "five-s"2 "five-s"3 "five-s"4 "five-s"5 "five-s"6 "five-s"7 "five-s"8 "five-s"9 "five-s"10 "five-s"11 "five-s"12 "five-s"13 "five-s"14 "five-s"15 "five-s"16 "five-s"17 "five-s"18 "five-s"19 "five-s"20 "five-s"21 "five-s"22 "five-s"23
+words character left div2 "five-s"22 "five-s"21 "five-s"20 "five-s"19 "five-s"18 "five-s"17 "five-s"16 "five-s"15 "five-s"14 "five-s"13 "five-s"12 "five-s"11 "five-s"10 "five-s"9 "five-s"8 "five-s"7 "five-s"6 "five-s"5 "five-s"4 "five-s"3 "five-s"2 "five-s"1 "five-s"0 "one tw"20 "one tw"19 "one tw"18 "one tw"17 "one tw"15 "one tw"14 "one tw"13 "one tw"12 "one tw"11 "one tw"10 "one tw"9 "one tw"8 "one tw"7 "one tw"6 "one tw"5 "one tw"4 "one tw"3 "one tw"2 "one tw"1 "one tw"0
+words word right div0 "one tw"3 "one tw"7 "one tw"8 "one tw"14 "one tw"20 "five-s"0 "five-s"4 "five-s"5 "five-s"8 "five-s"13 "five-s"17 "five-s"21 "five-s"23
+words word left div2 "five-s"22 "five-s"18 "five-s"14 "five-s"9 "five-s"5 "five-s"4 "five-s"0 "one tw"20 "one tw"15 "one tw"9 "one tw"7 "one tw"4 "one tw"0
+words lineboundary right div0 "one tw"20
+words lineboundary left div2 "five-s"18
+sentences character right div0 "One tw"1 "One tw"2 "One tw"3 "One tw"4 "One tw"5 "One tw"6 "One tw"7 "One tw"8 "One tw"9 "One tw"10 "One tw"11 "One tw"12 "One tw"13 "One tw"14 "One tw"15 "One tw"16 "One tw"17 "One tw"18 "One tw"19 "One tw"20 "One tw"21 "One tw"22 "One tw"23 "One tw"24 "One tw"25 "One tw"26 "One tw"27 "One tw"28 "One tw"29 "One tw"30 "One tw"31 "One tw"32 "One tw"33 "One tw"34 "One tw"35 "One tw"36 "One tw"37 "One tw"38 "One tw"39 "One tw"40 "Eight."0 "Eight."1 "Eight."2 "Eight."3 "Eight."4 "Eight."5 "Eight."6 "Eight."7 "Eight."8 "Eight."9 "Eight."10 "Eight."11
+sentences character left div2 "Eight."10 "Eight."9 "Eight."8 "Eight."7 "Eight."6 "Eight."5 "Eight."4 "Eight."3 "Eight."2 "Eight."1 "Eight."0 "One tw"40 "One tw"39 "One tw"38 "One tw"37 "One tw"36 "One tw"35 "One tw"34 "One tw"33 "One tw"32 "One tw"31 "One tw"30 "One tw"29 "One tw"28 "One tw"27 "One tw"26 "One tw"25 "One tw"24 "One tw"23 "One tw"22 "One tw"21 "One tw"20 "One tw"19 "One tw"18 "One tw"17 "One tw"16 "One tw"15 "One tw"14 "One tw"13 "One tw"12 "One tw"11 "One tw"10 "One tw"9 "One tw"8 "One tw"7 "One tw"6 "One tw"5 "One tw"4 "One tw"3 "One tw"2 "One tw"1 "One tw"0
+sentences word right div0 "One tw"3 "One tw"7 "One tw"8 "One tw"14 "One tw"19 "One tw"20 "One tw"25 "One tw"26 "One tw"30 "One tw"34 "One tw"40 "Eight."0 "Eight."5 "Eight."6 "Eight."11
+sentences word left div2 "Eight."7 "Eight."5 "Eight."0 "One tw"40 "One tw"35 "One tw"31 "One tw"27 "One tw"25 "One tw"21 "One tw"19 "One tw"15 "One tw"9 "One tw"7 "One tw"4 "One tw"0
+sentences lineboundary right div0 "One tw"20
+sentences lineboundary left div2 "Eight."0
+extend forward word "one tw"5 "one tw"7 forward "wo"
+extend forward character "one tw"5 "one tw"8 forward "wo,"
+extend backward character "one tw"5 "one tw"7 forward "wo"
+extend backward word "one tw"5 "one tw"4 backward "t"
+extend backward word "one tw"5 "one tw"0 backward "one t"
+extend forward documentboundary "one tw"5 "five-s"23 forward "wo, three four\n\nfive-six it's 3.5 a_b x"
+extend backward sentence "one tw"5 p+10 forward "wo, three four\n\n"
+extend backward word "one tw"5 "one tw"20 forward "wo, three four"
+range character forward "one "1 "one "2, "one "2 "one "3, "one "3 "one "4, "two"0 "two"1, "two"1 "two"2, "two"2 "two"3, " three"0 " three"1, " three"1 " three"2, " three"2 " three"3, " three"3 " three"4, " three"4 " three"5, " three"5 " three"6, " three"6 p+10, "four"0 "four"1, "four"1 "four"2, "four"2 "four"3, "four"3 "four"4
+range character backward "four"2 "four"3, "four"1 "four"2, "four"0 "four"1, " three"6 p+10, " three"5 " three"6, " three"4 " three"5, " three"3 " three"4, " three"2 " three"3, " three"1 " three"2, " three"0 " three"1, "two"2 "two"3, "two"1 "two"2, "two"0 "two"1, "one "3 "one "4, "one "2 "one "3, "one "1 "one "2, "one "0 "one "1
+range word forward "one "3 "two"3, " three"0 " three"6, " three"6 p+10, "four"0 "four"4
+range word backward " three"6 p+10, " three"1 " three"6, "two"0 " three"1, "one "0 "one "4
+range character forward "one"1 "one"2, "one"2 "one"3, "one"3 p+10, " two"1 " two"2, " two"2 " two"3, " two"3 " two"4, " two"4 "three"0, "three"0 "three"1, "three"1 "three"2, "three"2 "three"3, "three"3 "three"4, "three"4 "three"5
+range character backward "three"3 "three"4, "three"2 "three"3, "three"1 "three"2, "three"0 "three"1, " two"4 "three"0, " two"3 " two"4, " two"2 " two"3, " two"1 " two"2, "one"3 p+10, "one"2 "one"3, "one"1 "one"2, "one"0 "one"1
+range word forward "one"3 p+10, " two"1 " two"4, " two"4 "three"0, "three"0 "three"5
+range word backward " two"4 "three"0, " two"1 " two"4, "one"3 p+10, "one"0 "one"3
+range character forward "one"1 "one"2, "one"2 "one"3, p1 p2, "two"0 "two"1, "two"1 "two"2, "two"2 "two"3
+range character backward "two"1 "two"2, "two"0 "two"1, p1 p2, "one"2 "one"3, "one"1 "one"2, "one"0 "one"1
+range word forward p1 p2, "two"0 "two"3
+range word backward p1 p2, "one"0 "one"3
+range character forward "one"1 "one"2, "one"2 "one"3, p1 p2, "two"0 "two"1, "two"1 "two"2, "two"2 "two"3
+range character backward "two"1 "two"2, "two"0 "two"1, p1 p2, "one"2 "one"3, "one"1 "one"2, "one"0 "one"1
+range word forward p1 p2, "two"0 "two"3
+range word backward p1 p2, "one"0 "one"3
+move "one tw"5 Caret
+move "one tw"3
+jump forward word "one tw"3
+move up word "one tw"3
+move forward page "one tw"3
+MOVE Forward WORD "one tw"7
+none 0

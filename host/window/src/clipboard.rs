@@ -6,6 +6,9 @@
 //! and GetClipboardData, NSPasteboard, and wl_data_device's selection here. Absence shows as: a detail with no Copy buttons,
 //! or one saying why the text was not copied, and a paste that enters nothing.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 /// Which of the system's holders of a person's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Selection {
@@ -18,6 +21,14 @@ pub enum Selection {
 /// The most bytes of UTF-8 a text written or read here holds.
 pub const MAX_TEXT: usize = 1 << 20;
 
+/// What a window with no screen has in the system's place, whose clipboard is a person's.
+static OWN: OnceLock<Mutex<HashMap<Selection, String>>> = OnceLock::new();
+
+/// From now on this process has a clipboard of its own.
+pub(crate) fn is_apart() {
+    OWN.get_or_init(Mutex::default);
+}
+
 /// Whether this build can put a text on the clipboard.
 pub const AVAILABLE: bool = cfg!(target_os = "linux");
 
@@ -26,12 +37,22 @@ pub fn write_text(on: Selection, text: &str) -> Result<(), String> {
     if text.len() > MAX_TEXT {
         return Err("the text is too long".to_owned());
     }
+    if let Some(own) = OWN.get() {
+        own.lock()
+            .expect("no one panicked")
+            .insert(on, text.to_owned());
+        return Ok(());
+    }
     system::write_text(on, text)
 }
 
 /// Hands `done` the text on `on`, or None where it holds no text this can read, on a thread of the clipboard's own: the
 /// program that holds it answers in its own time.
 pub fn read_text(on: Selection, done: impl FnOnce(Option<String>) + Send + 'static) {
+    if let Some(own) = OWN.get() {
+        let text = own.lock().expect("no one panicked").get(&on).cloned();
+        return done(text);
+    }
     system::read_text(on, Box::new(done));
 }
 

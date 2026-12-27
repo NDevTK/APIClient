@@ -11,14 +11,15 @@
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   close                                as the window's close button asks
-//! The window stands after the last line until the host closes it. On stderr stands each cursor that the pointer takes (`[window] @CURSOR`),
-//! and each painting that changed the pixels looked at (`[window] @CHANGED <how many> of <how many>`).
+//! The clipboard is one of its own. The window stands after the last line until the host closes it. On stderr stands each cursor that the
+//! pointer takes (`[window] @CURSOR`), and each painting that changed the pixels looked at (`[window] @CHANGED <how many> of <how many>`).
 
 use std::collections::VecDeque;
 use std::io::BufRead;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use crate::clipboard;
 use crate::{Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Rect, Shell, Wake, Waker};
 
 #[doc(hidden)]
@@ -195,6 +196,7 @@ pub fn run_scripted<S: Shell>(
     script: impl BufRead + Send + 'static,
     make: impl FnOnce(Waker) -> S,
 ) {
+    clipboard::is_apart();
     let (tx, told) = channel();
     let mut shell = make(Waker::Scripted(tx.clone()));
     std::thread::spawn(move || {
