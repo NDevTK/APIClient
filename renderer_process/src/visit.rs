@@ -152,14 +152,9 @@ pub fn done(input: &Given) -> Input {
         Given::Pointer { pointer } => Input::Pointer(points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
         Given::Windows { change } => Input::Windows(became(change)),
-        Given::FrameGoes {
-            window,
-            number,
-            referrer,
-        } => Input::FrameGoes {
+        Given::FrameGoes { window, number } => Input::FrameGoes {
             window: window.0,
             number: *number,
-            referrer: referrer.to_string(),
         },
         Given::Moves { address, replaces } => Input::Moves {
             address: address.to_string(),
@@ -167,6 +162,19 @@ pub fn done(input: &Given) -> Input {
         },
         Given::PostsTaken { bytes } => Input::PostsTaken(*bytes),
         Given::PortCloses { port } => Input::PortCloses(port.0),
+        Given::Focuses { window, is_left } => Input::Focuses {
+            window: window.0,
+            is_left: *is_left,
+        },
+        Given::Tabs { window, is_on } => Input::Tabs {
+            window: window.0,
+            is_on: *is_on,
+        },
+        Given::Turns { window, by } => Input::Turns {
+            window: window.0,
+            delta: [by.0, by.1],
+        },
+        Given::Touches => Input::Touched,
         Given::Key { key } => Input::Key(Typed {
             is_down: key.is_down,
             key: key.key.to_string(),
@@ -387,6 +395,17 @@ fn happened(of: Happened) -> Option<Did> {
                 ports: List::new(of.ports.iter().map(goes).collect())?,
                 value: Bytes::new(of.value)?,
             },
+        },
+        Happened::Focuses { window, is_left } => Did::Focuses {
+            window: Navigable(window),
+            is_left,
+        },
+        Happened::Tabs { window, is_on } => Did::Tabs {
+            window: Navigable(window),
+            is_on,
+        },
+        Happened::Turns([across, down]) => Did::Turns {
+            by: Place(across, down),
         },
         Happened::Port(does) => Did::Ports {
             does: match does {

@@ -10,6 +10,7 @@ use crate::exception;
 use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::history;
+use crate::member::web;
 use crate::others;
 use crate::request::Aim;
 use crate::window;
@@ -357,6 +358,10 @@ fn method(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         Some("replace") => {
             let to = call.given(0);
             goes(call, to, "execute 'replace' on 'Location'")?;
+        }
+        Some("focus") => {
+            let views = web(call.interpreter.store).views_focus;
+            return Err(Stop::Run(views, operands([part(call, FRAME)])));
         }
         Some("postMessage") => {
             let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);

@@ -368,6 +368,12 @@ pub(crate) fn within<R>(
     result
 }
 
+/// The realm of what the frame shows, where that is in this renderer and something asked for it.
+pub fn realm_here(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Realm>> {
+    let of = mem.get(frame);
+    of.realm.some().filter(|_| of.is_far & FAR == 0)
+}
+
 /// Runs this in the realm of the document that the frame shows.
 pub fn inside<R>(
     interpreter: &mut Interpreter<'_>,
@@ -974,9 +980,6 @@ pub fn chosen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> O
 /// §7.4.2.4 "allowed by sandboxing to navigate" and what Chrome 159 asks besides: whether the document whose realm runs may have this window go to
 /// the address. It may where the window or one around it is of its origin. The outermost window it may send to an address of that one's own
 /// site, or anywhere once the person did something in this document. In a sandbox the words decide for each window that is not in it.
-///
-/// Residual. Not covered: `location` of a window whose document is of the same origin, which goes as if that document had asked. The next diff
-/// builds: the setters that know who called them. Absence shows as: a sandboxed frame with `allow-same-origin` that has the frame beside it go.
 pub fn may_go(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>, to: Value) -> bool {
     let store: &Store = interpreter.store;
     let own = current(interpreter, mem);
@@ -1023,12 +1026,11 @@ pub fn navigate(
         aim.give(interpreter.store, mem, r);
         return request::ask(interpreter, mem, r);
     }
-    let own = window::window(interpreter, mem);
+    let source = window::of_realm(mem, mem.get(r).realm);
     let policy = Aim::of(interpreter.store, mem, r).policy;
-    mem.edit(frame).referrer = match &policy[..] {
-        "no-referrer" => Value::name(Name::EMPTY.0),
-        _ => window::referrer_by(interpreter, mem, own),
-    };
+    let to = text::whole(interpreter.store, mem, mem.get(r).address).to_string();
+    let referrer = window::referrer_by(interpreter, mem, source, (&to, &policy));
+    mem.edit(frame).referrer = referrer;
     cancel(interpreter, mem, frame);
     delays(mem, frame);
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
@@ -1065,16 +1067,7 @@ pub fn navigate(
 
 /// A document of another renderer has the window of this number go somewhere. Who runs the page has the address and tells it to nobody but the
 /// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other.
-///
-/// Residual. Not covered: a redirect of a document that stays in this renderer, behind which the referrer is less than `referrer`. The next
-/// diff builds: the referrer with the answer. Absence shows as: a `document.referrer` with a path where Chrome 159 has the origin alone.
-pub fn goes(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    window: u32,
-    number: u32,
-    referrer: &str,
-) {
+pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, number: u32) {
     let mut all = all(interpreter, mem).into_iter();
     let frame = all.find(|frame| mem.get(*frame).number == window);
     let Some(frame) = frame.filter(|frame| is_alive(mem, *frame)) else {
@@ -1084,7 +1077,6 @@ pub fn goes(
     let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
     cancel(interpreter, mem, frame);
     delays(mem, frame);
-    mem.edit(frame).referrer = Value::name(interpreter.store.name(referrer).0);
     within(interpreter, mem, realm, |interpreter, mem| {
         let nowhere = Value::name(Name::EMPTY.0);
         let aim = Aim {
@@ -1200,6 +1192,9 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     }
     mem.edit(frame).request = Ref::NONE;
     let (store, number): (&Store, _) = (interpreter.store, mem.get(r).number);
+    if mem.get(r).referrer != Value::HOLE {
+        mem.edit(frame).referrer = mem.get(r).referrer;
+    }
     if answer == Value::TRUE {
         return is_elsewhere(interpreter, mem, frame, number);
     }

@@ -26,7 +26,7 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Content, Did, Input, Opens, Size, Target, Window,
+    Act as OfPointer, Content, Did, Input, Opens, Place, Size, Target, Window,
 };
 use apiclient_messages::windows::{Change, Navigable, Post};
 use apiclient_messages::{
@@ -41,9 +41,7 @@ use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 use apiclient_window::Cursor;
-use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
 use csp::sandbox::Flags;
-use fetch_metadata::Origin;
 use url::Url;
 
 use crate::fetch::{DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin};
@@ -993,9 +991,21 @@ impl Solving {
             Input::Key { .. } => true,
             _ => false,
         };
-        let page = self.pages.get_mut(&id).filter(|_| is_press);
-        page.into_iter()
-            .for_each(|page| page.pressed = Some(Instant::now()));
+        // The keys go to the document that has the focus.
+        let id = match &input {
+            Input::Key { .. } => self.windows.focused(id).unwrap_or(id),
+            _ => id,
+        };
+        let around = |id: &PageId| Some(self.pages.get(id)?.within.as_ref()?.0.page);
+        let way = std::iter::successors(Some(id), around).filter(|_| is_press);
+        for of in Vec::from_iter(way) {
+            if let Some(page) = self.pages.get_mut(&of) {
+                page.pressed = Some(Instant::now());
+            }
+            if of != id {
+                self.has(of, Input::Touches);
+            }
+        }
         self.does(id, |renderer, at| {
             renderer.say(&ToRenderer::Input {
                 document: DOCUMENT,
@@ -1291,11 +1301,6 @@ impl Solving {
         let Some(window) = container else {
             return Leads::Page(shown, to);
         };
-        let policy = ReferrerPolicy::named(&to.policy).unwrap_or(by.referrer_policy);
-        let referrer = request_referrer(&by.url, policy, &to.address);
-        let referrer = referrer.filter(|_| !matches!(by.origin, Origin::Opaque(_)));
-        let referrer = Str::new(referrer.unwrap_or_default());
-        let referrer = referrer.expect("Referrer Policy has none that is so long");
         self.goes += 1;
         let number = self.goes;
         let going = Going {
@@ -1313,11 +1318,7 @@ impl Solving {
             renderer.say(&ToRenderer::Input {
                 document: DOCUMENT,
                 at,
-                input: Input::FrameGoes {
-                    window,
-                    number,
-                    referrer,
-                },
+                input: Input::FrameGoes { window, number },
             });
         });
         Leads::Done
@@ -1353,28 +1354,51 @@ impl Solving {
         (!is_all).then(|| Instant::now() + LOOKS)
     }
 
+    fn has(&mut self, page: PageId, input: Input) {
+        self.does(page, |renderer, at| {
+            renderer.say(&ToRenderer::Input {
+                document: DOCUMENT,
+                at,
+                input,
+            });
+        });
+    }
+
+    /// A document of the page has this window have the focus.
+    pub fn focuses(&mut self, page: PageId, window: Navigable, is_left: bool) {
+        self.windows.focuses(page, window, is_left);
+    }
+
+    /// Tab goes on from this page into a window that another shows, or into what is around its own.
+    pub fn tabs(&mut self, page: PageId, window: Navigable, is_on: bool) {
+        let to = match window {
+            Navigable::OWN => self.windows.container(page),
+            window => {
+                let shown = self.windows.shows_document(page, window);
+                shown.map(|shown| (shown, Navigable::OWN))
+            }
+        };
+        if let Some((page, window)) = to {
+            self.has(page, Input::Tabs { window, is_on });
+        }
+    }
+
+    /// The page has no use for this turn of the wheel.
+    pub fn turns(&mut self, page: PageId, by: Place) {
+        if let Some((page, window)) = self.windows.container(page) {
+            self.has(page, Input::Turns { window, by });
+        }
+    }
+
     fn goes(&mut self, page: PageId, goes: Goes) {
         match goes {
-            Goes::Window(change) => {
-                self.does(page, |renderer, at| {
-                    renderer.say(&ToRenderer::Input {
-                        document: DOCUMENT,
-                        at,
-                        input: Input::Windows { change },
-                    });
-                });
-            }
+            Goes::Window(change) => self.has(page, Input::Windows { change }),
             Goes::Message(posted) => {
                 self.does(page, |renderer, at| renderer.brings(DOCUMENT, at, &posted));
             }
-            Goes::PortCloses(port) => {
-                self.does(page, |renderer, at| {
-                    renderer.say(&ToRenderer::Input {
-                        document: DOCUMENT,
-                        at,
-                        input: Input::PortCloses { port },
-                    });
-                });
+            Goes::PortCloses(port) => self.has(page, Input::PortCloses { port }),
+            Goes::Focus(window, is_left) => {
+                self.has(page, Input::Focuses { window, is_left });
             }
         }
     }

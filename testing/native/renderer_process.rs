@@ -203,6 +203,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         headers: Vec::new(),
         body,
         violates: Vec::new(),
+        referrer: String::new(),
     }
 }
 

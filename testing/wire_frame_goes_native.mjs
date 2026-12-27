@@ -34,6 +34,7 @@ const DOES = {
   steals_name: 'open("/went?stolen_name", "_top")',
   offers: 'top.location = "http://localhost:PORT/#offered"',
   names: 'open("/went?named", "sibling")',
+  mine: 'location = "/went?mine"',
   sibling: '',
   led: '',
   outer: '',
@@ -51,12 +52,13 @@ const DOES = {
 const BOXES = { box_top: 'allow-scripts', box_offers: 'allow-scripts allow-top-navigation', box_touched: 'allow-scripts allow-top-navigation-by-user-activation', box_leads: 'allow-scripts allow-same-origin' };
 /* The script before the frames has a server of theirs set its cookies, so each frame's request has them. */
 const PAGE = `<!doctype html><title>goes</title><body><script src="http://127.0.0.1:PORT/sets.js"></script>
-${Object.keys(DOES).filter((of) => of !== 'near').map((of) => `<iframe name=${of} ${BOXES[of] ? `sandbox="${BOXES[of]}"` : ''} src="http://127.0.0.1:PORT/frame?${of}"></iframe>`).join('\n')}
-<iframe name=near src="http://127.0.0.1:PORT/frame?near"></iframe><iframe name=own src="/frame?own"></iframe>
+${Object.keys(DOES).filter((of) => of !== 'near' && of !== 'mine').map((of) => `<iframe name=${of} ${BOXES[of] ? `sandbox="${BOXES[of]}"` : ''} src="http://127.0.0.1:PORT/frame?${of}"></iframe>`).join('\n')}
+<iframe name=near src="http://127.0.0.1:PORT/frame?near"></iframe><iframe name=own src="/frame?own"></iframe><iframe name=mine src="/frame?mine"></iframe><iframe name=ours src="/frame?ours"></iframe>
 <script src="/tells.js?name=page"></script><script>
 let loads = {};
 for (const f of document.querySelectorAll("iframe")) f.onload = () => { loads[f.name] = (loads[f.name] ?? 0) + 1; };
 addEventListener("load", () => setTimeout(() => {
+  frames.ours.location = "/went?ours";
   frames.moved.location = "http://127.0.0.1:PORT/went?by_page";
   document.body.insertAdjacentHTML("beforeend", "<a rel=noreferrer target=linked href=http://127.0.0.1:PORT/went?by_link></a>");
   document.body.lastChild.click();
@@ -98,7 +100,7 @@ const server = createServer((req, res) => {
     res.writeHead(status, head);
     if (status === 204) return res.end();
     const inner = name === 'outer' ? '<iframe src="http://localhost:PORT/frame?inner"></iframe>' : '';
-    const does = name === 'own' ? '' : name === 'inner' ? 'open("/went?by_inner", "_parent")' : DOES[name] ?? '';
+    const does = name === 'own' || name === 'ours' ? '' : name === 'inner' ? 'open("/went?by_inner", "_parent")' : DOES[name] ?? '';
     const is = url.pathname === '/frame' && does !== '';
     res.end(filled(`<!doctype html><title>${name}</title><body><script src="/tells.js?name=${url.pathname.slice(1)}_${name}"></script>${inner}${is ? `<script>addEventListener("load", () => setTimeout(() => { try { ${does} } catch (e) { says([own, e.name, e.message]); } }, 700))</script>` : ''}`));
   });

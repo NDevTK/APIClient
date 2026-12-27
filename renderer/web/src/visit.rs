@@ -12,6 +12,7 @@ use crate::member::thread;
 use crate::others::{self, Became, Does, From, Post};
 use crate::outside::{self, Around};
 use crate::own_page;
+use crate::page_focus;
 use crate::pointer;
 use crate::refresh;
 use crate::security_policy;
@@ -265,6 +266,18 @@ pub enum Happened {
     Windows(Became),
     /// A message goes to a window of another renderer.
     Posts(Post),
+    /// This window has the focus now. `is_left`: whether what had it in the document of the one before is to have it no more.
+    Focuses {
+        window: u32,
+        is_left: bool,
+    },
+    /// The wheel was turned by so many pixels, for which the page has no use.
+    Turns([f64; 2]),
+    /// Tab goes on into this window of another renderer, or behind the page's own, or before them where it goes back.
+    Tabs {
+        window: u32,
+        is_on: bool,
+    },
     /// What a script did with a port whose other end is in another renderer.
     Port(Does),
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
@@ -300,7 +313,6 @@ pub enum Changed<'a> {
     FrameGoes {
         window: u32,
         number: u32,
-        referrer: &'a str,
     },
     /// A document of another renderer has the page's own go to this address, which is its own but for the fragment.
     Moves {
@@ -315,6 +327,22 @@ pub enum Changed<'a> {
         value: &'a [u8],
         ports: &'a [u32],
     },
+    /// What `Happened` has of these names, of another renderer. A Tab comes into the page's own window, or from one whose container it has.
+    Focuses {
+        window: u32,
+        is_left: bool,
+    },
+    Tabs {
+        window: u32,
+        is_on: bool,
+    },
+    /// The wheel was turned over this window, whose document has no use for it.
+    Turns {
+        window: u32,
+        delta: [f64; 2],
+    },
+    /// The person did something in a document that is in one of the page.
+    Touched,
     /// Nothing is at the other end of the port of this number any more.
     PortCloses(u32),
     /// The person did something with the pointer, or with a key.
@@ -340,16 +368,18 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             by,
         } => storage::changed(interpreter, mem, kind, [key, value, by]),
         Changed::Windows(what) => others::changed(interpreter, mem, what),
-        Changed::FrameGoes {
-            window,
-            number,
-            referrer,
-        } => frames::goes(interpreter, mem, window, number, referrer),
+        Changed::FrameGoes { window, number } => frames::goes(interpreter, mem, window, number),
         Changed::Moves { address, replaces } => refresh::moves(interpreter, mem, address, replaces),
         Changed::PostsTaken(bytes) => others::taken(interpreter, mem, bytes),
         Changed::Posted { from, value, ports } => {
             others::posted(interpreter, mem, from, value, ports);
         }
+        Changed::Focuses { window, is_left } => {
+            page_focus::is_moved(interpreter, mem, window, is_left);
+        }
+        Changed::Tabs { window, is_on } => page_focus::tabbed(interpreter, mem, window, is_on),
+        Changed::Turns { window, delta } => pointer::turned(interpreter, mem, window, delta),
+        Changed::Touched => window::touches(interpreter, mem),
         Changed::PortCloses(number) => channel::is_closed(interpreter, mem, number),
         Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),

@@ -35,7 +35,6 @@ pub enum Input {
     FrameGoes {
         window: u32,
         number: u32,
-        referrer: String,
     },
     Posted {
         from: Sender,
@@ -43,6 +42,19 @@ pub enum Input {
         ports: Vec<u32>,
     },
     PortCloses(u32),
+    Focuses {
+        window: u32,
+        is_left: bool,
+    },
+    Tabs {
+        window: u32,
+        is_on: bool,
+    },
+    Turns {
+        window: u32,
+        delta: [f64; 2],
+    },
+    Touched,
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
         markup: String,
@@ -96,14 +108,9 @@ impl Input {
             }),
             Input::Content { markup, seen } => Changed::Content { markup, seen },
             Input::Windows(what) => Changed::Windows(what),
-            Input::FrameGoes {
-                window,
-                number,
-                referrer,
-            } => Changed::FrameGoes {
+            Input::FrameGoes { window, number } => Changed::FrameGoes {
                 window: *window,
                 number: *number,
-                referrer,
             },
             Input::Moves { address, replaces } => Changed::Moves {
                 address,
@@ -119,6 +126,19 @@ impl Input {
                 ports,
             },
             Input::PortCloses(number) => Changed::PortCloses(*number),
+            Input::Focuses { window, is_left } => Changed::Focuses {
+                window: *window,
+                is_left: *is_left,
+            },
+            Input::Tabs { window, is_on } => Changed::Tabs {
+                window: *window,
+                is_on: *is_on,
+            },
+            Input::Turns { window, delta } => Changed::Turns {
+                window: *window,
+                delta: *delta,
+            },
+            Input::Touched => Changed::Touched,
             Input::Goes(delta) => return Err(*delta),
         })
     }

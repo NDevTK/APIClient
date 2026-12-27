@@ -427,6 +427,7 @@ fn nothing() -> Reply {
         headers: Vec::new(),
         body: Vec::new(),
         violates: Vec::new(),
+        referrer: String::new(),
     }
 }
 
@@ -443,6 +444,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         headers: Vec::new(),
         body: response.body,
         violates: response.violates.into(),
+        referrer: response.referrer.unwrap_or_default(),
     };
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let all = response.headers.iter();

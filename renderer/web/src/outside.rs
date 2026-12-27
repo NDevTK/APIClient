@@ -68,7 +68,9 @@ pub fn begin(interpreter: &mut Interpreter<'_>, mem: &mut Mem, around: &Around<'
     };
     new.site = Value::name(store.name(around.site).0);
     let site = window::site(interpreter, mem);
-    mem.edit(site).outside = r;
+    // Who runs the page says which window has the focus.
+    let of = mem.edit(site);
+    (of.outside, of.focus) = (r, Ref::NONE);
     for of in around.others {
         others::changed(interpreter, mem, of);
     }

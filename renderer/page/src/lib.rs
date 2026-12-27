@@ -689,6 +689,10 @@ impl<'s> Pages<'s> {
         if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
             request::violated(&mut self.interpreter, mem, id, violates);
         }
+        let referrer = match &answer {
+            Answer::Reply(reply) => reply.referrer.clone(),
+            _ => None,
+        };
         let answer = match answer {
             Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
             Answer::Failed | Answer::Forbidden(_) => Value::NULL,
@@ -696,7 +700,7 @@ impl<'s> Pages<'s> {
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
         };
-        request::numbered(&self.interpreter, mem, id, number);
+        request::numbered(&self.interpreter, mem, id, number, referrer.as_deref());
         request::answer(&mut self.interpreter, mem, id, answer);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;

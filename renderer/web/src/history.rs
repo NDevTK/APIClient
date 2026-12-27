@@ -31,7 +31,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::property::Key;
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
 use url::Url;
@@ -712,9 +712,11 @@ pub const LOCATION: &[Built] = &[
     does("reload", |call| Err(reloads(call.interpreter, call.mem))),
 ];
 
-/// The setter of `window.location`, assign(), replace() and the setter of `href`: §7.2.4 "location-object navigate" to what is given.
+/// The setter of `window.location`, assign(), replace() and the setter of `href`: §7.2.4 "location-object navigate" to what is given, by the document
+/// whose script says it.
 pub fn go(s: &mut Step<'_, '_>, replaces: bool) -> Next {
-    let (given, document) = (s.given(0), window::document(s.interpreter, s.mem));
+    let source = window::of_realm(s.mem, s.interpreter.caller);
+    let (given, document) = (s.given(0), s.mem.get(source).document);
     if s.stage() == 0 && text::has_parts(s.interpreter.store, s.mem, given) {
         return tell_host(s, "location", given, OWN, 1);
     }
@@ -728,8 +730,20 @@ pub fn go(s: &mut Step<'_, '_>, replaces: bool) -> Next {
 
 /// Follows a link to an address: §7.4.2.2 "navigate". `by`: the element whose link it is and whether a person clicked it.
 pub fn follow(s: &mut Step<'_, '_>, to: Value, aim: Aim, by: (Value, bool)) -> Next {
+    let source = s.interpreter.realm;
+    follow_by(s, to, aim, by, source)
+}
+
+/// The same for the document of this realm, which may be another than the one that goes.
+fn follow_by(
+    s: &mut Step<'_, '_>,
+    to: Value,
+    aim: Aim,
+    by: (Value, bool),
+    source: Ref<Realm>,
+) -> Next {
     if aim.window.is_empty() {
-        return leave_by(s, to, aim, by);
+        return leave_by(s, to, aim, by, source);
     }
     navigate(s, to, aim);
     Next::Return(Value::UNDEFINED)
@@ -772,12 +786,23 @@ fn change(s: &mut Step<'_, '_>, set: fn(&mut Url, &str)) -> Next {
 
 /// §7.4.2.2 "navigate" to an address: to a fragment of this document, or for another document.
 fn leave(s: &mut Step<'_, '_>, to: Value, replaces: bool) -> Next {
+    let (own, source) = (frames::current(s.interpreter, s.mem), s.interpreter.caller);
+    let may = frames::within(s.interpreter, s.mem, source, |interpreter, mem| {
+        frames::may_go(interpreter, mem, own, to)
+    });
+    if !may {
+        let to = text::whole(s.interpreter.store, s.mem, to);
+        let why = format!(
+            "The current window does not have permission to navigate the target frame to '{to}'."
+        );
+        return exception::next(s, "SecurityError", &why);
+    }
     // §7.2.4 "location-object navigate": the entry of a document that is still loading is not kept.
     let aim = Aim {
         replaces: replaces || !tasks::is_loaded(s.interpreter, s.mem),
         ..Aim::default()
     };
-    leave_by(s, to, aim, (Value::NULL, false))
+    leave_by(s, to, aim, (Value::NULL, false), source)
 }
 
 /// A request for another document, which nobody was told of yet.
@@ -857,7 +882,8 @@ pub fn depart(s: &mut Step<'_, '_>) -> Next {
         return Next::Return(Value::UNDEFINED);
     }
     if s.mem.get(r).body == Value::NULL {
-        return follow(s, to, aim, (source, false));
+        let by = s.mem.get(r).realm;
+        return follow_by(s, to, aim, (source, false), by);
     }
     let current = frames::current(s.interpreter, s.mem);
     let frame = frames::chosen(s.interpreter, s.mem, &aim.window);
@@ -875,7 +901,14 @@ pub fn depart(s: &mut Step<'_, '_>) -> Next {
     s.run_last(web(s.interpreter.store).goes, given)
 }
 
-fn leave_by(s: &mut Step<'_, '_>, to: Value, aim: Aim, by: (Value, bool)) -> Next {
+/// `source`: the realm of the document that navigates it.
+fn leave_by(
+    s: &mut Step<'_, '_>,
+    to: Value,
+    aim: Aim,
+    by: (Value, bool),
+    source: Ref<Realm>,
+) -> Next {
     let runs = aim.download.is_none() && javascript::is_one(s.interpreter, s.mem, to);
     if runs && security_policy::blocks_navigation(s.interpreter, s.mem, Ref::NONE, to) {
         return Next::Return(Value::UNDEFINED);
@@ -886,7 +919,7 @@ fn leave_by(s: &mut Step<'_, '_>, to: Value, aim: Aim, by: (Value, bool)) -> Nex
     let going = Going {
         source: by.0,
         is_persons: by.1,
-        ..Going::by(s, to, aim)
+        ..Going::by(s, to, aim, source)
     };
     let given = [going.kept(s.mem)];
     s.run_last(web(s.interpreter.store).goes, given)
@@ -894,7 +927,7 @@ fn leave_by(s: &mut Step<'_, '_>, to: Value, aim: Aim, by: (Value, bool)) -> Nex
 
 impl Going {
     /// §7.4.2.2 "navigate" to an address: to a fragment of this document, or for another document.
-    pub fn by(s: &mut Step<'_, '_>, to: Value, mut aim: Aim) -> Going {
+    pub fn by(s: &mut Step<'_, '_>, to: Value, mut aim: Aim, source: Ref<Realm>) -> Going {
         let from = now(s);
         let url = text::whole(s.interpreter.store, s.mem, to).to_string();
         let url = Url::parse(&url, None).expect("it was resolved");
@@ -913,7 +946,9 @@ impl Going {
         if is_here {
             return Going::new(kind, to, By::Fragment);
         }
-        let r = request(s.interpreter, s.mem, to, &aim);
+        let r = frames::within(s.interpreter, s.mem, source, |interpreter, mem| {
+            request(interpreter, mem, to, &aim)
+        });
         Going {
             request: request::value(r),
             ..Going::new(kind, to, By::Request)
