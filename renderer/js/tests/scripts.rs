@@ -2305,3 +2305,41 @@ fn a_stack_of_no_most_calls_is_shown_whole() {
         &["43"],
     );
 }
+
+/// Modules that WPT's `wasm-module-builder.js` made: one whose `sum` calls itself and whose `wide` does so without end, with 3000 locals; and
+/// one with a memory, two tables, and an import `f` that `all` calls.
+const DEEP: &str = "AGFzbQEAAAABCQJgAX8Bf2AAAAMDAgABBw4CA3N1bQAABHdpZGUAAQoeAhQAIAAEfyAAIABBAWsQAGoFQQALCwcBuBd+EAELABMEbmFtZQEMAgADc3VtAQR3aWRl";
+const MANY: &str = "AGFzbQEAAAABZRNgAABgAX8Bf2AEfn18bwJ/fmAAAGAAAGABfwF/YAJ/fwF/YAJ/fwF/YAF8AX9gAX8AYAF/AX9gA39/fwBgA39/fwBgA39/fwBgA39/fwBgAX8Bb2ACf28AYAR+fXxvAn9+YAAAAgcBAW0BZgACAxEQAwQFBgcICQoLDA0ODxAREgQJAnABAwVvAQMFBQQBAQEBB2ESA21lbQIAAXQBAAJ1bgABA3JlYwACAmxkAAMDZGl2AAQDcmVtAAUCdHIABgJjaQAHAmNzAAgCbWMACQJtZgAKAm1pAAsCdGMADAJ0ZwANAnRzAA4DYWxsAA8Ec3BpbgAQCQcBAEEBCwEBDAEBCpIBEAMAAAsEABACCwcAIAAoAgALBwAgACABbQsHACAAIAFvCwUAIACqCwcAIAARAAALCQAgACAAEQEACwwAIAAgASAC/AoAAAsLACAAIAEgAvwLAAsMACAAIAEgAvwIAAALDAAgACABIAL8DgAACwYAIAAlAQsIACAAIAEmAQsMACAAIAEgAiADEAALBwADQAwACwsLBQEBAgECAE4EbmFtZQFHEAECdW4CA3JlYwMCbGQEA2RpdgUDcmVtBgJ0cgcCY2kIAmNzCQJtYwoCbWYLAm1pDAJ0Yw0CdGcOAnRzDwNhbGwQBHNwaW4=";
+
+fn wasm(rest: &str) -> String {
+    format!(
+        "const deep = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.fromBase64('{DEEP}'))).exports;
+        const many = f => new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.fromBase64('{MANY}')), {{ m: {{ f }} }}).exports;
+        const t = f => {{ try {{ return f(); }} catch (error) {{ return error.name; }} }};
+        {rest}"
+    )
+}
+
+/// An activation goes on wherever it rested: in a frame, in the middle of a copy, and in a call of a script that calls the module.
+#[test]
+fn a_module_rests_at_every_instruction() {
+    check(
+        &wasm(
+            "print(deep.sum(20));
+            const e = many((a, b, c, d) => { e.mf(8, 1, 40000); e.mc(12, 8, 40000); return [e.ld(40010), BigInt(e.div(7, 2))]; });
+            print(e.all(1n, 2, 3, 'x'), e.ld(4), e.ld(5), e.ld(40009), t(() => e.div(1, 0)), t(() => e.ci(1)));
+            e.ts(0, e); print(e.tg(0) === e, e.tg(1), t(() => e.tg(3)));",
+        ),
+        &["210", "257,3 0 16777216 65793 RuntimeError RuntimeError", "true null RuntimeError"],
+    );
+}
+
+/// The frames of a call that is deeper than what lies outside of the records at once. Chrome 159 has no room for the first: how deep calls go is
+/// left to each engine.
+#[test]
+fn a_module_calls_deeply() {
+    check_once(
+        &wasm("print(deep.sum(60000), t(deep.wide));"),
+        &["1800030000 RangeError"],
+    );
+}

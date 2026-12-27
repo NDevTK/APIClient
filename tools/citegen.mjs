@@ -494,6 +494,10 @@ const SPECS = [
     base: "https://drafts.csswg.org/cssom-view/", edition: "maintained", anchors: ["cssom view", "cssom-view"] },
   { key: "cssom", label: "CSS Object Model (CSSOM)", kind: "bikeshed",
     base: "https://drafts.csswg.org/cssom/", edition: "maintained", anchors: ["cssom"] },
+  { key: "wasmjs", label: "WebAssembly JavaScript Interface", kind: "bikeshed",
+    base: "https://webassembly.github.io/spec/js-api/", edition: "maintained", anchors: ["webassembly javascript interface"] },
+  { key: "wasmweb", label: "WebAssembly Web API", kind: "bikeshed",
+    base: "https://webassembly.github.io/spec/web-api/", edition: "maintained", anchors: ["webassembly web api"] },
   { key: "csp", label: "Content Security Policy Level 3", kind: "bikeshed",
     base: "https://w3c.github.io/webappsec-csp/", edition: "maintained", anchors: ["csp"] },
   /* MIXED CONTENT, AND THE COST OF ITS ABSENCE WAS WORSE THAN THE SILENCE A MISSING ROW USUALLY BUYS. Its

@@ -189,6 +189,13 @@ classes! {
     WeakRef = 1,
     /// A `Row` of a call as `trace::Call` has it.
     CallSite = 1,
+    /// WebAssembly JavaScript Interface §5: the number of a module in the store, the `wasm::Instance` and the object of its exports, and what
+    /// a memory, a table or a global is.
+    WasmModule = 1,
+    WasmInstance = 2,
+    WasmMemory = 1,
+    WasmTable = 1,
+    WasmGlobal = 1,
     FinalizationRegistry = 2,
     /// ECMAScript §27.1.6.1 Async-from-Sync Iterator Objects: the iterator and its `next`.
     AsyncFromSync = 2,

@@ -684,6 +684,11 @@ fn replies_are_read_as_they_come_as_in_chrome() {
 }
 
 #[test]
+fn webassembly_is_as_in_chrome() {
+    check("wasm");
+}
+
+#[test]
 fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
     check("encodings");
 }

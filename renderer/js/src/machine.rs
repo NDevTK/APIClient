@@ -24,6 +24,7 @@ use crate::store::{Name, PLAIN, Store};
 use crate::text::{self, Laying, PIECE};
 use crate::trace::Trace;
 use crate::unknown::{self, Question, as_unknown};
+use crate::wasm;
 use renderer_base::{Text, Work};
 use renderer_content::code::{Compare, Reg};
 use renderer_content::source::Entry;
@@ -342,6 +343,13 @@ machines! {
     Species = convert::species, 2;
     /// ECMAScript §7.3.14 SetIntegrityLevel ( O, level ) and §7.3.15 TestIntegrityLevel of a proxy.
     Integrity = convert::integrity, 6;
+    /// Goes on with a `wasm::Activation` until it returns.
+    RunWasm = wasm::runs, 6;
+    /// WebAssembly JavaScript Interface §5.6 ToWebAssemblyValue ( v, type ) of the first cell, for the type of the number in the second: into the
+    /// `wasm::Global` in the third, or where that is an activation into its register in the fourth.
+    GiveWasm = wasm::give, 0;
+    /// `wasm::instantiate`.
+    Instantiate = wasm::instantiate, 5;
 }
 
 /// Numbers from here on are built-in functions'.
