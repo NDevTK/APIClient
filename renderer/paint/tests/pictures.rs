@@ -78,4 +78,5 @@ cases! {
     svg,
     tables,
     text,
+    triangles,
 }
