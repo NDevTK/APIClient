@@ -15,6 +15,7 @@ use crate::filter;
 use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
+use crate::outline::Tracing;
 use crate::shadow;
 use crate::style::{color, has, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
@@ -36,7 +37,7 @@ use renderer_layout::fields::Look;
 use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
-use renderer_layout::order::{Clip, ClipTo, Eye, Found, Order, PieceOf, Space, Unit};
+use renderer_layout::order::{Clip, ClipTo, Eye, Found, Order, PieceOf, Ringed, Space, Unit};
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{self, is, is_visible, opacity};
@@ -182,6 +183,8 @@ struct Drawing {
     foreign: Option<Unit>,
     waits: Vec<Option<svg::Walk>>,
     swatches: Swatches,
+    /// The outline that is being painted.
+    outline: Option<Tracing>,
     /// The transforms and the clips that no box has, by which an SVG has more.
     transforms: Vec<list::Transform>,
     clips: Vec<list::Clip>,
@@ -531,6 +534,10 @@ impl Painter {
             if work.is_done() {
                 return Poll::Pending;
             }
+            if let Some(outline) = drawing.outline.take() {
+                drawing.trace(page, outline, work);
+                continue;
+            }
             if let Some(mut walk) = drawing.walk.take() {
                 work.charge(1);
                 let letters = (&mut *faces, page.pictures);
@@ -550,7 +557,8 @@ impl Painter {
                 drawing: &mut *drawing,
                 faces: &mut *faces,
             };
-            if !order.step(page.laid, hand, work) && drawing.walk.is_none() {
+            let has_more = order.step(page.laid, hand, work);
+            if !has_more && drawing.walk.is_none() && drawing.outline.is_none() {
                 break;
             }
         }
@@ -709,6 +717,15 @@ impl Eye for Hand<'_> {
         self.drawing
             .paint_piece(self.page, found, of, self.faces, work);
     }
+
+    fn outline(&mut self, laid: Laid<'_>, of: Ringed, work: &mut Work) {
+        debug_assert!(self.drawing.outline.is_none(), "one is painted at a time");
+        let style = laid.boxes.shown(of.shown(laid)).style.as_deref();
+        let style = style.expect("what has an outline has a style");
+        if is_visible(style) {
+            self.drawing.outline = Tracing::new(laid, of, style, work);
+        }
+    }
 }
 
 impl Drawing {
@@ -837,6 +854,25 @@ impl Drawing {
         // An item by which it is met.
         self.put((space, None), area.shape(), [0; 4]);
         self.mask(page, unit, space);
+    }
+
+    /// Goes on with an outline, and paints it once all that it is around is known.
+    fn trace(&mut self, page: Page<'_>, mut outline: Tracing, work: &mut Work) {
+        let laid = page.laid;
+        let shown = laid.boxes.shown(outline.of.shown(laid));
+        let style = shown.style.as_deref();
+        let style = style.expect("what has an outline has a style");
+        let look = match is(style.named("appearance"), "none") {
+            true => None,
+            false => (page.look)(shown.of),
+        };
+        match outline.step(laid, (style, look), work) {
+            Some(drawn) => {
+                let unit = outline.of.unit;
+                self.put_drawn((unit.space, unit.clip), drawn);
+            }
+            None => self.outline = Some(outline),
+        }
     }
 
     /// What `clip-path` leaves within a clip. None where that is nothing.
@@ -1420,8 +1456,11 @@ impl Drawing {
         {
             self.put_with(clip, shape, paint);
         }
-        let drawn = borders.shapes(area);
-        let (space, within) = clip;
+        self.put_drawn(clip, borders.shapes(area));
+    }
+
+    /// The sides of a border or of an outline.
+    fn put_drawn(&mut self, (space, within): In, drawn: border::Drawn) {
         let within = self.cut_to(space, within, drawn.clips);
         // The layer of a group is around those of the groups before it.
         let mut spaces = vec![space; drawn.groups.len()];

@@ -363,33 +363,39 @@ impl Holds {
     }
 }
 
-/// The colour that a keyword names, but for `currentcolor`.
-pub fn color_of(keyword: Keyword) -> Option<[u8; 4]> {
-    static ALL: OnceLock<Vec<Option<[u8; 4]>>> = OnceLock::new();
+/// The colour that a keyword names, but for `currentcolor`, in the light scheme or in the dark one.
+pub fn color_of(keyword: Keyword, is_dark: bool) -> Option<[u8; 4]> {
+    static ALL: OnceLock<[Vec<Option<[u8; 4]>>; 2]> = OnceLock::new();
     let all = ALL.get_or_init(|| {
-        let keywords = &Grammar::get().keywords;
-        let mut all = Vec::new();
-        let mut put = |name: &str, color: [u8; 4]| {
-            if let Some(keyword) = keywords.find(name) {
-                let at = usize::from(keyword.0);
-                if all.len() <= at {
-                    all.resize(at + 1, None);
+        [0, 1].map(|scheme| {
+            let keywords = &Grammar::get().keywords;
+            let mut all = Vec::new();
+            let mut put = |name: &str, color: u32| {
+                if let Some(keyword) = keywords.find(name) {
+                    let at = usize::from(keyword.0);
+                    if all.len() <= at {
+                        all.resize(at + 1, None);
+                    }
+                    all[at] = Some(color.to_be_bytes());
                 }
-                all[at] = Some(color);
+            };
+            for (name, color) in NAMED {
+                put(name, *color);
             }
-        };
-        for (name, color) in NAMED {
-            put(name, color.to_be_bytes());
-        }
-        put("-webkit-focus-ring-color", [16, 16, 16, 255]);
-        for name in SYSTEM {
-            if let Some(color) = system(name) {
-                put(name, color.to_be_bytes());
+            put(
+                "-webkit-focus-ring-color",
+                [0x1010_10FF, 0xEEEE_EEFF][scheme],
+            );
+            for name in SYSTEM {
+                if let Some(color) = system(name) {
+                    put(name, color);
+                }
             }
-        }
-        all
+            all
+        })
     });
-    all.get(usize::from(keyword.0)).copied().flatten()
+    let own = &all[usize::from(is_dark)];
+    own.get(usize::from(keyword.0)).copied().flatten()
 }
 
 /// css-color-4 §6.2 System Colors, as Chrome 159 has them on Linux where nobody chose a dark scheme.
@@ -671,7 +677,8 @@ impl Computing<'_> {
                     out.extend(self.to.copy(current.values(), current.items()));
                 }
                 Item::Keyword(word) if holds.colors => {
-                    out.push(color_of(word).map_or(item, Item::Color));
+                    let own = color_of(word, self.context.dark);
+                    out.push(own.map_or(item, Item::Color));
                 }
                 Item::Url(text) => {
                     let text = &self.from.texts[text as usize];

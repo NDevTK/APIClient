@@ -99,6 +99,36 @@ impl Rounded {
         Rounded { rect, radii }
     }
 
+    /// FloatRoundedRect::Outset: the edge so far around this one, or inside of it, from the top on as the clock goes. A corner that is sharp
+    /// stays one, and a round one gets a radius that is larger by as much.
+    pub fn outset(self, [top, right, bottom, left]: [f32; 4]) -> Rounded {
+        let Rounded { rect, radii } = self;
+        let more = [[left, top], [right, top], [right, bottom], [left, bottom]];
+        let radii = std::array::from_fn(|corner: usize| {
+            let of = |at: usize| match radii[corner][at] {
+                0.0 => 0.0,
+                radius => (radius + more[corner][at]).max(0.0),
+            };
+            [of(0), of(1)]
+        });
+        let rect = Rect::new(
+            rect.left - left,
+            rect.top - top,
+            rect.right + right,
+            rect.bottom + bottom,
+        );
+        Rounded { rect, radii }
+    }
+
+    pub fn radii(&self) -> Radii {
+        self.radii
+    }
+
+    /// With these radii, as far as they fit beside each other.
+    pub fn with_radii(rect: Rect, radii: Radii) -> Rounded {
+        Rounded { rect, radii }.within()
+    }
+
     /// The same corners for a rectangle that is somewhere else.
     pub fn with(self, rect: Rect) -> Rounded {
         Rounded { rect, ..self }
