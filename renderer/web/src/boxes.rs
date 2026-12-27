@@ -35,7 +35,7 @@ use renderer_layout::caret::{self, Caret};
 use renderer_layout::fields::{self, Drawn, Look};
 use renderer_layout::flow::{Layouter, Run, Window, left_of};
 use renderer_layout::fragment::Point;
-use renderer_layout::hit::Hit;
+use renderer_layout::hit::{At, Places};
 use renderer_layout::lines::{Faces, There};
 use renderer_layout::order;
 pub use renderer_layout::place::Rect;
@@ -94,6 +94,8 @@ pub struct Making {
     by_examples: AtomicBool,
     /// All was asked for that they want.
     asked: AtomicBool,
+    /// Where they stand, as they were scrolled when a point of the window was asked for last.
+    places: Mutex<Option<Arc<Places>>>,
 }
 
 /// The work of one step, which the question paid for: see `Work::rest`.
@@ -128,6 +130,7 @@ impl Making {
             before: Mutex::new(boxes),
             by_examples: AtomicBool::new(false),
             asked: AtomicBool::new(false),
+            places: Mutex::default(),
         }
     }
 
@@ -639,6 +642,7 @@ pub struct View<'a> {
     store: &'a Store,
     document: Ref<Node>,
     scrolled: Name,
+    places: &'a Mutex<Option<Arc<Places>>>,
 }
 
 /// Asks the boxes of a document, once `ready` has them: `ask` gets none where it has none.
@@ -680,6 +684,7 @@ pub fn view<R>(
         store,
         document,
         scrolled,
+        places: &styled.boxes.places,
     };
     ask(Some(view))
 }
@@ -885,50 +890,50 @@ impl<'a> View<'a> {
         around(&self.rects(r))
     }
 
-    /// The elements that a point of the window lies in, the one on top first: cssom-view-1 §5 "hit test".
+    /// Where its boxes stand for a pointer, for cssom-view-1 §5 "hit test".
     ///
-    /// Residual: it is found in one go. The diff that gives a pass over the boxes a machine rests in it; until then one step looks at all the
-    /// boxes of a page.
-    pub fn at_point(&self, point: [f64; 2], work: &mut Work) -> Vec<Ref<Node>> {
-        self.hit(point, work).0
+    /// Residual: they are found in one go. The diff that gives a pass over the boxes a machine rests in it; until then one step looks at all
+    /// the boxes of a page.
+    pub fn places(&self, work: &mut Work) -> Arc<Places> {
+        let mut kept = held(self.places);
+        let last = kept.as_mut().and_then(Arc::get_mut);
+        if !last.is_some_and(|of| of.follow(self.laid)) {
+            *kept = Some(Places::new(self.laid).into());
+        }
+        let places = kept.clone().expect("they were made");
+        work.charge(places.work());
+        places
     }
 
-    /// The same, and whether the point lies in a text of the one on top.
-    pub fn hit(&self, point: [f64; 2], work: &mut Work) -> (Vec<Ref<Node>>, bool) {
-        let at = self.window().at;
-        let point = [0, 1].map(|axis: usize| point[axis] + at[axis].pixels());
+    /// What a point of the window lies in, the one on top first, of what takes a pointer. An element may come more than once.
+    pub fn at_point<'b>(
+        &'b self,
+        places: &'b Places,
+        point: [f64; 2],
+        work: &mut Work,
+    ) -> impl Iterator<Item = At<'b>> {
         let states = States {
             store: self.store,
             mem: self.laid.mem,
         };
-        let takes = |r: Ref<Node>, style: &Style| {
-            word(style, "visibility") == "visible"
-                && word(style, "pointer-events") != "none"
-                && !states.is_inert(r)
-        };
-        let mut all = Work::new(u32::MAX);
-        let mut hit = Hit::new(self.laid, point);
-        let found = hit.step(self.laid, &takes, &mut all);
-        work.charge(all.charged());
-        match found {
-            Poll::Ready(found) => (found, hit.is_text()),
-            Poll::Pending => unreachable!("a page has fewer boxes than 2^32"),
-        }
+        let takes = move |r: Ref<Node>, style: &Style| takes(style) && !states.is_inert(r);
+        places.at(self.laid, self.on_page(point), takes, work)
+    }
+
+    fn on_page(&self, point: [f64; 2]) -> [f64; 2] {
+        let at = self.window().at;
+        [0, 1].map(|axis: usize| point[axis] + at[axis].pixels())
     }
 
     /// The place in the document that is next to a point of the window: `renderer_layout::caret`.
     pub fn caret(&self, point: [f64; 2], advances: Advances<'_>, work: &mut Work) -> Option<Caret> {
-        let at = self.window().at;
-        let point = [0, 1].map(|axis: usize| point[axis] + at[axis].pixels());
-        let takes = |_: Ref<Node>, style: &Style| {
-            word(style, "visibility") == "visible" && word(style, "pointer-events") != "none"
-        };
-        let (mut hit, mut all) = (Hit::new(self.laid, point), Work::new(u32::MAX));
-        let found = hit.step(self.laid, &takes, &mut all);
-        work.charge(all.charged());
-        debug_assert!(found.is_ready(), "a page has fewer boxes than 2^32");
-        let (unit, own) = match hit.on() {
-            Some(on) => on,
+        let (places, point) = (self.places(work), self.on_page(point));
+        let takes = |_: Ref<Node>, style: &Style| takes(style);
+        let on = places
+            .at(self.laid, point, takes, work)
+            .find_map(|at| at.on);
+        let (unit, own) = match on {
+            Some((unit, own)) => (*unit, own),
             None => (order::root(self.laid)?, point),
         };
         caret::at(self.laid, unit, own, advances)
@@ -966,6 +971,11 @@ impl<'a> View<'a> {
         port.at = [0, 1].map(|axis: usize| at[axis].min(most[axis]));
         port
     }
+}
+
+/// Whether a style leaves its element to a pointer.
+fn takes(style: &Style) -> bool {
+    word(style, "visibility") == "visible" && word(style, "pointer-events") != "none"
 }
 
 /// The smallest rectangle around those that have a size, or the first where none has.

@@ -220,6 +220,12 @@ pub fn text_places(
 pub type Advances<'a> = &'a mut dyn FnMut(&TextStyle, &[u16]) -> Vec<f32>;
 
 impl<'a> Laid<'a> {
+    /// The one whose boxes these are.
+    pub fn document(self) -> Ref<Node> {
+        let first = self.boxes.shown(self.boxes.first_shown).of;
+        self.mem.get(first).owner()
+    }
+
     /// The border boxes of an element, one for each line that its inline box goes through, and none where it has no box: the rectangles
     /// around what the transforms make of them, from a corner on the page. At rest there are no transforms.
     pub fn rects(self, element: Ref<Node>, corner: Point) -> Vec<Rect> {
