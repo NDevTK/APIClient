@@ -76,6 +76,7 @@ cases! {
     columns,
     inline_groups,
     effects,
+    ellipses,
     filtered_root,
     filter_areas within 1,
     filters within 2,
