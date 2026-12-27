@@ -1685,6 +1685,13 @@ impl<'s> Explorer<'s> {
         }
         let answer = likely.unwrap_or(true);
         let (mine, other) = (fact(answer), fact(!answer));
+        if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
+            self.counts.proven += 1;
+            here.way = here.way.with(answer, likely, mine);
+            let path = Pages::path(&self.world);
+            self.world.mem.edit(path).answer(answer);
+            return Forked::Settled;
+        }
         // The first plan of the other side asks it.
         if let Some(Learned::Text(fact)) = &other
             && let Some(source) = fact.sources().next().and_then(|of| here.way.source(of))

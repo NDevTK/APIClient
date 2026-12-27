@@ -89,3 +89,11 @@ fn a_world_that_is_made_again_has_the_function() {
     assert!(all.contains(&"one: GET one/{}".to_owned()), "{all:?}");
     assert_eq!(all, within(1 << 27, script));
 }
+
+/// What the page's own units decide is asked of no path, and what a pattern replaced says nothing of the unknown beside it.
+#[test]
+fn a_replaced_start_is_the_page_s_own() {
+    let script = "const base = 'v1/'.replace(/[/]?[/]$/, '');
+        const get = id => fetch(base + '/' + `/api/${id}/r`.replace(/^[/]+/, ''));";
+    assert_eq!(records(script), ["get: GET v1/api/{}/r"]);
+}
