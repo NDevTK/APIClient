@@ -127,15 +127,25 @@ impl Builder {
         }
     }
 
-    /// Puts these into the box on top. They stand in each other as deep as the control's own list has them.
+    /// Puts these into the box on top.
     pub(super) fn hold(
         &mut self,
         (source, contents): (&mut dyn Source, &mut Contents),
         held: Vec<Held>,
     ) {
-        let open = self.stack.last().expect("the control is open");
-        let (r, around, shown) = (open.element, open.style.clone(), open.shown);
-        for held in held {
+        let r = self.stack.last().expect("the control is open").element;
+        // What is left of each part that is open, the innermost last.
+        let mut left = vec![held.into_iter()];
+        while let Some(own) = left.last_mut() {
+            let Some(held) = own.next() else {
+                left.pop();
+                if !left.is_empty() {
+                    self.close_part((source, contents), Ref::NONE, None);
+                }
+                continue;
+            };
+            let open = self.stack.last().expect("the control or a part of it");
+            let (around, shown) = (open.style.clone(), open.shown);
             match held {
                 Held::Text(units) => {
                     let text = contents.styles.of(source.store(), &around).text;
@@ -150,12 +160,10 @@ impl Builder {
                     if part.name.0 == Pseudo::OptgroupLabel {
                         contents.styles.row(&mut styled);
                     }
-                    if styled.own.outer == Outer::None {
-                        continue;
+                    if styled.own.outer != Outer::None {
+                        self.open_part(r, (&style, &styled), part.drawn, Ref::NONE);
+                        left.push(part.holds.into_iter());
                     }
-                    self.open_part(r, (&style, &styled), part.drawn, Ref::NONE);
-                    self.hold((source, contents), part.holds);
-                    self.close_part((source, contents), Ref::NONE, None);
                 }
             }
         }
