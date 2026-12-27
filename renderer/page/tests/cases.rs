@@ -227,10 +227,13 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
             "size" => {
                 let (width, height) = words[1].split_once('x').expect("two sides");
                 let view = [width, height].map(|side| number(side) as u32);
-                return Changed::Window(Window {
-                    view,
-                    ..Window::default()
-                });
+                return Changed::Window(
+                    0,
+                    Window {
+                        view,
+                        ..Window::default()
+                    },
+                );
             }
             "move" => {
                 let at = [number(words[1]), number(words[2])];
@@ -348,7 +351,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let part = parts.next().map(String::from_iter);
                 is_closed = part.is_none();
                 let part = part.map(|part| Value::name(store.name(&part).0));
-                pages.feed(&mut world, part);
+                pages.feed(&mut world, 0, part);
             }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             Rest::Script(interpret::Rest::Missing(code)) => {
@@ -1613,6 +1616,7 @@ fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
     check("frame-replaced");
+    check("storage-frames");
 }
 
 #[test]

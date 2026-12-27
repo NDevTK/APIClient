@@ -138,6 +138,14 @@ impl Requests {
         Asks::Zone(messages)
     }
 
+    /// The zone has a document of this number stand beside the first of a page. What the solver of that calls it: no document of a frame has a
+    /// number of a request that is so great.
+    pub fn joins(&mut self, page: Document, document: Document) -> u32 {
+        let number = (1 << 31) | document.0;
+        self.frames.insert((page, number), document);
+        number
+    }
+
     /// The zone's number of a document, by what the solver of its page calls it.
     pub fn document(&self, page: Document, number: u32) -> Document {
         match number {

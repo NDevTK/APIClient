@@ -5,11 +5,12 @@
 
 use crate::event;
 use crate::exception;
+use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does, steps, web};
 use crate::named;
-use crate::outside;
 use crate::platform;
+use crate::root;
 use crate::tasks;
 use crate::visit::{self, Happened};
 use crate::window;
@@ -96,9 +97,13 @@ pub const MEMBERS: &[Built] = &[
     }),
     does("clear", |call| {
         let of = area(call.mem, call.this_node());
+        let (kind, items) = (call.mem.get(of).kind(), call.mem.get(of).items);
+        let had_some = call.mem.get(items).count() > 0;
         empty(call.mem, of);
-        let kind = call.mem.get(of).kind();
         note(call.interpreter, call.mem, kind, None, None);
+        if had_some {
+            broadcast(call.interpreter, call.mem, kind, [Value::NULL; 3]);
+        }
         Ok(Value::UNDEFINED)
     }),
 ];
@@ -110,7 +115,7 @@ pub const WINDOW: &[Built] = &[
 ];
 
 fn kept(call: &mut Call<'_, '_>, kind: Kind) -> Result<Value, Stop> {
-    match outside::refuses(call.interpreter, call.mem, "Storage is") {
+    match root::refuses(call.interpreter, call.mem, "Storage is") {
         Some(why) => Err(exception::throw(call, "SecurityError", &why)),
         None => Ok(object(call.interpreter, call.mem, kind)),
     }
@@ -130,16 +135,16 @@ fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Value
     made
 }
 
-/// The area of the windows of the origin.
+/// The area that the window whose realm runs has with others.
 fn of_window(interpreter: &Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Ref<Area> {
-    let site = window::site(interpreter, mem);
-    if let Some(kept) = mem.get(site).areas[kind as usize].some() {
+    let of = root::partition(interpreter, mem);
+    if let Some(kept) = mem.get(of).areas[kind as usize].some() {
         return kept;
     }
     let (items, absent) = (Map::new(mem), Map::new(mem));
     let (r, new) = mem.make::<Area>(0);
     (new.kind, new.items, new.absent) = (kind as u16, items, absent);
-    mem.edit(site).areas[kind as usize] = r;
+    mem.edit(of).areas[kind as usize] = r;
     r
 }
 
@@ -165,10 +170,7 @@ pub fn changed(
 ) {
     let (of, store) = (of_window(interpreter, mem, kind), interpreter.store);
     let name = key.map(|key| store.name(key));
-    let old = name.and_then(|name| {
-        let entry = Map::get(store, mem, mem.get(of).items, Value::name(name.0))?;
-        renderer_js::unknown::example(mem, entry.value)
-    });
+    let old = name.and_then(|name| example_of(store, mem, of, name));
     let new = value.map(|value| text::of_str(mem, value));
     match (name, new) {
         (None, _) => empty(mem, of),
@@ -179,15 +181,51 @@ pub fn changed(
             put(store, mem, of, name, new);
         }
     }
-    let Some(by) = by else {
-        return;
+    if let Some(by) = by {
+        let name = name.map_or(Value::NULL, |name| Value::name(name.0));
+        let changed = [name, old.unwrap_or(Value::NULL), new.unwrap_or(Value::NULL)];
+        let by = text::of_str(mem, by);
+        hears(interpreter, mem, kind, changed, by);
+    }
+}
+
+/// §12.2.1 "broadcast" to the documents here that have the area too: the item of the key had the first value and has the second, or all are
+/// gone where the key is null.
+fn broadcast(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind, changed: [Value; 3]) {
+    let own = root::partition(interpreter, mem);
+    let of = |realm| {
+        mem.get(mem.get(window::of_realm(mem, realm)).root)
+            .partition
     };
+    let mut all = frames::roots(interpreter, mem);
+    all.extend(frames::all(interpreter, mem));
+    all.retain(|frame| frames::is_alive(mem, *frame));
+    let all = all.into_iter().filter_map(|of| frames::realm_here(mem, of));
+    let others = all.filter(|realm| *realm != interpreter.realm && of(*realm) == own);
+    let others = Vec::from_iter(others);
+    let by = window::visited_value(interpreter, mem, "location.href");
+    for realm in others {
+        frames::within(interpreter, mem, realm, |interpreter, mem| {
+            hears(interpreter, mem, kind, changed, by);
+        });
+    }
+}
+
+/// The document whose realm runs hears of a change by the one at this address.
+fn hears(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    kind: Kind,
+    [key, old, new]: [Value; 3],
+    by: Value,
+) {
+    let store = interpreter.store;
     let area = object(interpreter, mem, kind);
     let given = [
-        ("key", name.map_or(Value::NULL, |name| Value::name(name.0))),
-        ("oldValue", old.unwrap_or(Value::NULL)),
-        ("newValue", new.unwrap_or(Value::NULL)),
-        ("url", text::of_str(mem, by)),
+        ("key", key),
+        ("oldValue", old),
+        ("newValue", new),
+        ("url", by),
         ("storageArea", area),
     ];
     let home = Home::StorageEvent;
@@ -273,13 +311,26 @@ fn write(
     key: Name,
     value: Value,
 ) -> Result<(), String> {
+    let old = example_of(interpreter.store, mem, of, key);
     if !put(interpreter.store, mem, of, key, value) {
         let key = interpreter.store.text(key);
         return Err(format!("Setting the value of '{key}' exceeded the quota."));
     }
     let kind = mem.get(of).kind();
     note(interpreter, mem, kind, Some(key), Some(value));
+    let units = |v| text::whole(interpreter.store, mem, v);
+    let new = renderer_js::unknown::example(mem, value).filter(|v| text::is_text(*v));
+    if old.map(units) != new.map(units) {
+        let changed = [Value::name(key.0), old.unwrap_or(Value::NULL), value];
+        broadcast(interpreter, mem, kind, changed);
+    }
     Ok(())
+}
+
+/// The text of an item, or of what it is an example of.
+fn example_of(store: &Store, mem: &Mem, of: Ref<Area>, key: Name) -> Option<Value> {
+    let entry = Map::get(store, mem, mem.get(of).items, Value::name(key.0))?;
+    renderer_js::unknown::example(mem, entry.value).filter(|v| text::is_text(*v))
 }
 
 /// Gives the item a value, unless the area would be over its quota.
@@ -333,10 +384,13 @@ fn note(
 
 /// Whether there was an item. The path knows from here on that there is none.
 fn remove(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
+    let old = example_of(interpreter.store, mem, of, key);
     let was_there = take(interpreter.store, mem, of, key);
     if was_there {
         let kind = mem.get(of).kind();
         note(interpreter, mem, kind, Some(key), None);
+        let changed = [Value::name(key.0), old.unwrap_or(Value::NULL), Value::NULL];
+        broadcast(interpreter, mem, kind, changed);
     }
     was_there
 }
