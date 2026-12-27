@@ -170,6 +170,8 @@ const INTERFACES = `
   IDB*
   IdleDeadline
   IIRFilterNode
+  ImageBitmap
+  ImageBitmapRenderingContext
   ImageData
   InputEvent
   IntersectionObserver
@@ -217,6 +219,8 @@ const INTERFACES = `
   Notification
   OfflineAudioCompletionEvent
   OfflineAudioContext
+  OffscreenCanvas
+  OffscreenCanvasRenderingContext2D
   OscillatorNode
   PageTransitionEvent
   PannerNode
@@ -388,6 +392,12 @@ const TYPES = {
   "Document.caretPositionFromPoint.y": "float",
   "HTMLScriptElement.referrerPolicy": "DOMString?",
   "MediaMetadata.artwork": "FrozenArray<MediaImage>", // page/tests/cases/mediasession.txt
+  // page/tests/cases/offscreen.txt
+  "OffscreenCanvas.constructor.height": "[EnforceRange] unsigned long",
+  "OffscreenCanvas.constructor.width": "[EnforceRange] unsigned long",
+  "OffscreenCanvas.getContext.contextId": "OffscreenRenderingContextType",
+  "OffscreenCanvas.height": "[EnforceRange] unsigned long",
+  "OffscreenCanvas.width": "[EnforceRange] unsigned long",
   // Chrome 159 has no CSSStyleProperties: its members are those of the interface above it.
   "ElementCSSInlineStyle.style": "CSSStyleDeclaration",
   "CSSFontFaceRule.style": "CSSStyleDeclaration",
@@ -581,6 +591,12 @@ const argumentsOf = operation => list("Argument", operation.arguments.map(argume
   return `(${typeNumber(argument.idlType, argument.extAttrs)}, ${given})`;
 }));
 
+// The operation with the types that Chrome gives its arguments.
+function retyped(home, name, operation) {
+  for (const argument of operation.arguments) argument.idlType = given(`${home.name}.${name}.${argument.name}`) ?? argument.idlType;
+  return operation;
+}
+
 // How an attribute reflects: HTML §2.6.1 Reflecting content attributes in IDL attributes.
 function reflects(home, member) {
   const says = SAYS[`${home}.${member.name}`];
@@ -654,7 +670,7 @@ for (const home of homes) {
         case "const": constants.push(`(${quote(member.name)}, ${number(member.value.value)})`); break;
         case "constructor":
           if (CONVERTED.includes(home.name)) constructors.push(list("Argument", member.arguments.map(() => `(${typeNumber(ANY)}, Optional)`)));
-          else constructors.push(argumentsOf(member));
+          else constructors.push(argumentsOf(retyped(home, "constructor", member)));
           break;
         case "attribute": {
           member.idlType = given(`${home.name}.${member.name}`) ?? member.idlType;
@@ -672,8 +688,7 @@ for (const home of homes) {
           }
           if (member.special === "stringifier" && !member.name) { indexed.push(`stringifier: Some("")`); break; }
           if (!member.name) break;
-          for (const argument of member.arguments)
-            argument.idlType = given(`${home.name}.${member.name}.${argument.name}`) ?? argument.idlType;
+          retyped(home, member.name, member);
           const signature = `Signature { takes: ${argumentsOf(member)}, gives: ${typeNumber(member.idlType)} }`;
           // One that is static is another than one of the same name that is not, as Response's `json`.
           const key = member.special === "static" && members.has(member.name) || members.get(member.name)?.isStatic ? ` ${member.name}` : member.name;

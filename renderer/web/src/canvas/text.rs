@@ -4,7 +4,7 @@
 //! well. Absence shows as: Chinese glyphs in a Japanese text.
 
 use super::state::{self, cell};
-use super::{Context, element, known, style};
+use super::{Context, element, known, offscreen, style};
 
 use crate::given::Given;
 use crate::member::{Faces, does, thread};
@@ -166,11 +166,13 @@ impl Set {
         let is_rtl = match state::text_of(store, s.mem, state, cell::DIRECTION).as_str() {
             "ltr" => false,
             "rtl" => true,
-            _ => {
-                let element = element(s).expect("a text is drawn by a context");
-                let style = style::style_of(s, element, "")?;
-                TextStyle::of(store, &style, &PageFaces::default()).is_rtl
-            }
+            _ => match element(s) {
+                Some(element) => {
+                    let style = style::style_of(s, element, "")?;
+                    TextStyle::of(store, &style, &PageFaces::default()).is_rtl
+                }
+                None => offscreen::is_rtl(s.mem, s.mem.get(r).canvas),
+            },
         };
         let mut written = declarations(store, s.mem, state);
         if is_rtl {

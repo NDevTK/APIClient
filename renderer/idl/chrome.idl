@@ -191,3 +191,8 @@ enum MediaSessionAction {
   "play", "pause", "seekbackward", "seekforward", "previoustrack", "nexttrack", "skipad", "stop", "seekto", "togglemicrophone",
   "togglecamera", "hangup", "previousslide", "nextslide", "enterpictureinpicture"
 };
+
+// The name by which its errors call the kinds of context that an OffscreenCanvas may have.
+enum OffscreenRenderingContextType { "2d", "bitmaprenderer", "webgl", "webgl2", "webgpu" };
+
+enum ImageOrientation { "from-image", "flipY", "none" };

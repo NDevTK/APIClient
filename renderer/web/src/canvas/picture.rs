@@ -12,10 +12,10 @@ use super::acts::{self, Act, Kind, clip};
 use super::print::{Print, print_of};
 use super::state::{self, cell};
 use super::style::{gradient, pattern, print_at, printed};
-use super::{Context, matrix_of, number_of, track};
+use super::{Context, bitmap, matrix_of, number_of, offscreen, track};
 use crate::member::thread;
 use crate::state::States;
-use crate::{address, boxes, exception, image, request, window};
+use crate::{address, boxes, exception, image, platform, request, window};
 use raster::gradient::{Gradient, Line as Along, Spread};
 use raster::image::Pixels;
 use raster::list::{List as Items, Node as Place, Picture as Raster, Shape};
@@ -27,17 +27,19 @@ use renderer_base::Work;
 use renderer_canvas::text::{Glyph, Set as Drawn};
 use renderer_canvas::{Cast, Drawing, Ink, Look};
 use renderer_heap::{Mem, Ref, Value};
+use renderer_idl::Home;
 use renderer_js::bytes::Bytes;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
-use renderer_js::object::{Row, tag};
+use renderer_js::object::{Object, Row, tag};
 use renderer_js::text;
 use renderer_layout::lines::There;
 use renderer_layout::style::{PageFaces, TextStyle};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The cells of a picture's `Row`: its print, its size, what it is of, and the number of a file, `Bytes`, or the last act of a canvas.
+/// The cells of a picture's `Row`: its print, its size, what it is of, and the number of a file, `Bytes`, the last act of a canvas, or
+/// another picture.
 const WIDTH: u32 = 1;
 const HEIGHT: u32 = 2;
 const SORT: u32 = 3;
@@ -48,6 +50,8 @@ const BLANK: i32 = 0;
 const FILE: i32 = 1;
 const BYTES: i32 = 2;
 const ACTS: i32 = 3;
+/// Another picture over black, for a canvas without alpha.
+const OPAQUE: i32 = 4;
 
 type Key = (u64, [i32; 2]);
 
@@ -142,7 +146,19 @@ fn make(
 /// What a canvas shows now.
 pub fn of_context(mem: &mut Mem, r: Ref<Context>) -> Value {
     let (size, last) = (super::size(mem, r), mem.get(r).last);
-    of_acts(mem, size, last)
+    let of = of_acts(mem, size, last);
+    match super::is_opaque(mem, r) {
+        true => opaque(mem, of),
+        false => of,
+    }
+}
+
+/// Another picture over black.
+pub fn opaque(mem: &mut Mem, of: Value) -> Value {
+    let mut print = Print::default();
+    print.word(print_at(mem, of));
+    let size = size(mem, of);
+    make(mem, print, size, (OPAQUE, of))
 }
 
 fn of_acts(mem: &mut Mem, size: [i32; 2], last: Ref<Act>) -> Value {
@@ -182,57 +198,102 @@ pub enum Given {
     Nothing,
 }
 
-/// HTML §4.12.5.1.13 "check the usability of the image argument".
-pub fn given(s: &mut Step<'_, '_>, at: usize) -> Result<Given, Next> {
-    use crate::given::Given as _;
-    let element = s.given_node(at);
+/// What the image of an argument is.
+pub enum Source {
+    /// Its pixels, and whether a page may not read them.
+    Picture(Value, bool),
+    /// A canvas of no pixels, by what it is, and its size.
+    Empty(&'static str, [i32; 2]),
+    /// An image that comes, or that has no pixels.
+    Comes,
+    Broken,
+    /// It went to somewhere else, or was closed.
+    Detached,
+    Unbuilt,
+}
+
+pub fn source(s: &mut Step<'_, '_>, of: Ref<Object>) -> Source {
     let store = s.interpreter.store;
-    let states = States { store, mem: s.mem };
-    let context = super::kept(s.interpreter, s.mem, element);
-    if states.is_one(element, &["canvas"]) {
+    if platform::is_made_as(s.mem, of, Home::ImageBitmap) {
+        return match bitmap::shows(s.mem, of) {
+            Some((of, is_tainted)) => Source::Picture(of, is_tainted),
+            None => Source::Detached,
+        };
+    }
+    let is_offscreen = super::is_offscreen(s.mem, of);
+    if is_offscreen && offscreen::is_detached(s.mem, of) {
+        return Source::Detached;
+    }
+    let is_one = |s: &Step<'_, '_>, name: &str| States { store, mem: s.mem }.is_one(of, &[name]);
+    if is_offscreen || is_one(s, "canvas") {
+        let context = super::kept(s.interpreter, s.mem, of);
         let size = match context {
             Some(context) => super::size(s.mem, context),
-            None => super::sides_of(store, s.mem, element),
+            None => super::sides_of(store, s.mem, of),
         };
         if size.contains(&0) {
-            let why = "The image argument is a canvas element with a width or height of 0.";
-            return Err(exception::next(s, "InvalidStateError", why));
+            let what = if is_offscreen {
+                "an OffscreenCanvas"
+            } else {
+                "a canvas"
+            };
+            return Source::Empty(what, size);
         }
-        let last = context.map_or(Ref::NONE, |of| s.mem.get(of).last);
-        if context.is_some_and(|of| s.mem.get(of).is_tainted != 0) {
-            super::taint(s);
-        }
-        return Ok(Given::Picture(of_acts(s.mem, size, last)));
+        let is_tainted = context.is_some_and(|of| s.mem.get(of).is_tainted != 0);
+        let of = match context {
+            Some(context) => of_context(s.mem, context),
+            None => blank(s.mem, size),
+        };
+        return Source::Picture(of, is_tainted);
     }
-    if !states.is_one(element, &["img"]) {
-        boxes::missed(s.interpreter, "an image that a canvas has no pixels of");
-        return Ok(Given::Nothing);
+    if !is_one(s, "img") {
+        return Source::Unbuilt;
     }
-    match image::content(s.interpreter, s.mem, element) {
-        image::Content::Comes => Ok(Given::Nothing),
-        image::Content::Broken => {
-            let why = "The HTMLImageElement provided is in the 'broken' state.";
-            Err(exception::next(s, "InvalidStateError", why))
-        }
-        image::Content::Shows(size, 0) => {
-            boxes::missed(s.interpreter, "an image that a canvas has no pixels of");
-            let _ = size;
-            Ok(Given::Nothing)
-        }
+    match image::content(s.interpreter, s.mem, of) {
+        image::Content::Comes => Source::Comes,
+        image::Content::Broken => Source::Broken,
+        image::Content::Shows(_, 0) => Source::Unbuilt,
+        image::Content::Shows(size, _) if size.contains(&0) => Source::Comes,
         image::Content::Shows(size, file) => {
-            if size.contains(&0) {
-                return Ok(Given::Nothing);
-            }
-            if is_foreign(s, element) {
-                super::taint(s);
-            }
-            let mut print = Print::default();
-            print.word(file.into());
-            let source = (FILE, Value::number(file.into()));
-            Ok(Given::Picture(make(s.mem, print, size, source)))
+            Source::Picture(of_file(s.mem, size, file), is_foreign(s, of))
         }
     }
 }
+
+/// The image of this number, which has so many pixels.
+pub fn of_file(mem: &mut Mem, size: [i32; 2], file: u32) -> Value {
+    let mut print = Print::default();
+    print.word(file.into());
+    let source = (FILE, Value::number(file.into()));
+    make(mem, print, size, source)
+}
+
+/// HTML §4.12.5.1.13 "check the usability of the image argument".
+pub fn given(s: &mut Step<'_, '_>, at: usize) -> Result<Given, Next> {
+    use crate::given::Given as _;
+    let of = s.given_node(at);
+    let why = match source(s, of) {
+        Source::Picture(of, is_tainted) => {
+            if is_tainted {
+                super::taint(s);
+            }
+            return Ok(Given::Picture(of));
+        }
+        Source::Comes => return Ok(Given::Nothing),
+        Source::Unbuilt => {
+            boxes::missed(s.interpreter, UNBUILT);
+            return Ok(Given::Nothing);
+        }
+        Source::Empty(what, _) => {
+            format!("The image argument is {what} element with a width or height of 0.")
+        }
+        Source::Broken => "The HTMLImageElement provided is in the 'broken' state.".to_owned(),
+        Source::Detached => "The image source is detached".to_owned(),
+    };
+    Err(exception::next(s, "InvalidStateError", &why))
+}
+
+pub const UNBUILT: &str = "an image that a canvas has no pixels of";
 
 /// Whether the image may not be read back: it was asked for without CORS, and of another origin.
 fn is_foreign(s: &mut Step<'_, '_>, element: Ref<renderer_dom::Node>) -> bool {
@@ -251,7 +312,11 @@ fn is_foreign(s: &mut Step<'_, '_>, element: Ref<renderer_dom::Node>) -> bool {
 pub fn shown_size(s: &mut Step<'_, '_>, at: usize, of: Value) -> [f64; 2] {
     use crate::given::Given as _;
     let element = s.given_node(at);
-    let own = image::natural_size(s.interpreter, s.mem, element);
+    let is_bitmap = platform::is_made_as(s.mem, element, Home::ImageBitmap);
+    let is_node = !is_bitmap && !super::is_offscreen(s.mem, element);
+    let own = is_node
+        .then(|| image::natural_size(s.interpreter, s.mem, element))
+        .flatten();
     own.unwrap_or_else(|| size(s.mem, of).map(f64::from))
 }
 
@@ -350,6 +415,18 @@ fn begin(
             pixels.extend([[a, b, c, d], [e, f, g, h]]);
         }
         pixels.truncate(count);
+        work.charge(count as u64 / 8);
+        let canvases = &mut thread(interpreter).canvases;
+        canvases.keep(key, whole(size, pixels));
+        return Ok(());
+    }
+    if sort == OPAQUE {
+        let of = thread(interpreter).canvases.get(self::key(mem, source));
+        let of = of.ok_or(Lacks::Picture(source))?;
+        let mut pixels = of.pixels.clone();
+        for [.., alpha] in &mut pixels {
+            *alpha = 255;
+        }
         work.charge(count as u64 / 8);
         let canvases = &mut thread(interpreter).canvases;
         canvases.keep(key, whole(size, pixels));
