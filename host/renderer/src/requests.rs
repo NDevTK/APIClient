@@ -2,7 +2,6 @@
 //! answer is divided into messages. Nothing here decides whether a request leaves.
 
 use crate::Broken;
-use apiclient_messages::streams::{Comes as Said, Ends};
 use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
     Request, Str, ToHost, ToRenderer, Way,
@@ -70,9 +69,7 @@ impl Asking {
         };
         let count = bytes.unwrap_or(0) as usize;
         let is_frames = destination == Destination::Frame;
-        let is_one = is_frames == frame.is_some()
-            && is_frames == (mode == Mode::Navigate)
-            && (destination == Destination::Socket) == (mode == Mode::WebSocket);
+        let is_one = is_frames == frame.is_some() && is_frames == (mode == Mode::Navigate);
         if count > Request::BODY || !is_one {
             return Err(Broken::Request(request));
         }
@@ -182,50 +179,6 @@ pub(crate) fn messages(request: Request, answer: Answer, took: u32) -> Vec<ToRen
         },
     };
     vec![ended(request, end, took)]
-}
-
-/// What comes of an answer that is told as it comes.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Comes {
-    /// Without its body.
-    Head(Reply),
-    Bytes(Bytes<{ ToRenderer::BODY }>),
-    Ends(Ends),
-}
-
-impl Comes {
-    /// The head, or that it is refused, where no message holds it: see [`messages`].
-    pub fn head(reply: Reply) -> Comes {
-        debug_assert!(reply.body.is_empty(), "the body comes behind it");
-        match told(Request::default(), reply.clone()) {
-            Some(_) => Comes::Head(reply),
-            None => Comes::Ends(Ends::Refused),
-        }
-    }
-
-    /// These bytes in as many pieces as they take.
-    pub fn bytes(bytes: &[u8]) -> impl Iterator<Item = Comes> {
-        let pieces = bytes.chunks(ToRenderer::BODY).map(Bytes::new);
-        pieces.map(|piece| Comes::Bytes(piece.expect("a chunk is no longer")))
-    }
-
-    /// The messages that say it, so many milliseconds behind the asking.
-    pub(crate) fn messages(self, request: Request, took: u32) -> Vec<ToRenderer> {
-        let (mut messages, comes) = match self {
-            Comes::Head(reply) => {
-                let head = told(request, reply).expect("`Comes::head` looked");
-                (head, Said::Head)
-            }
-            Comes::Bytes(bytes) => (Vec::new(), Said::Bytes { bytes }),
-            Comes::Ends(how) => (Vec::new(), Said::Ends { how }),
-        };
-        messages.push(ToRenderer::Stream {
-            request,
-            took,
-            comes,
-        });
-        messages
-    }
 }
 
 fn ended(request: Request, end: End, took: u32) -> ToRenderer {

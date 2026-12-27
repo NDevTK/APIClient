@@ -27,9 +27,8 @@ pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, Use, fragment_of,
+    Aim, Destination, Filter, ImageFile, Parts, Reply, Sent, Sides, Use, fragment_of,
 };
-pub use renderer_web::request::{Comes, Ends};
 use renderer_web::script::{self, Prepared};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
@@ -37,7 +36,6 @@ use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{
     Act, Browser, Changed, Entry, Happened, Hints, How, Key, Keys, Noted, Pointer, Visit, Window,
 };
-pub use renderer_web::web_socket::Heard;
 use renderer_web::{
     body, custom_elements, document, element, exchange, frames, history, javascript, links, markup,
     person, rendering, reopen, scan, target, visit, window,
@@ -604,19 +602,6 @@ impl<'s> Pages<'s> {
         request::answer(&mut self.interpreter, mem, id, answer);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
-    }
-
-    /// This comes of the request `id`, which has more than one answer. One that the page let go of hears nothing.
-    pub fn hears(&mut self, world: &mut World, id: u32, comes: &Comes) {
-        self.interpreter.stand(&world.mem, Self::path(world));
-        request::hears(&mut self.interpreter, &mut world.mem, id, comes);
-        let page = world.anchor::<Page>();
-        world.mem.edit(page).waited = 0;
-    }
-
-    /// What the page said on a socket ([`Sent::says`]) was heard, and its bytes are kept no longer.
-    pub fn was_said(world: &mut World, asked: Asked) {
-        request::is_said(&mut world.mem, asked.request);
     }
 
     /// Where the parser of a [`Rest::Write`] would stand behind this text. Only for a fork that nothing goes on with: scripts in

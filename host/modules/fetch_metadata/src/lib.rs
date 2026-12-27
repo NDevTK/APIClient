@@ -6,8 +6,12 @@
 //! which answers "null" for a tainted one. Sites are the caller's: `site` answers a host's registrable domain
 //! from the zone's Public Suffix List, or None for a host that has none.
 //!
-//! The wire order of these fields is the caller's, which the followed Chromium varies by request kind. `Sec-Fetch-Storage-Access` (Storage
-//! Access Headers) is the caller's too, since the site of the top-level document decides it.
+//! The wire order of these fields is the caller's, which the followed Chromium varies by request kind.
+//!
+//! Named residual. Not covered: Sec-Fetch-Storage-Access (Storage Access Headers), which the followed Chromium
+//! sends as `active` on a credentialed cross-site request. Next diff: the field from the cookie jar's
+//! third-party cookie state. Its absence shows as a cross-site credentialed request carrying no
+//! Sec-Fetch-Storage-Access field where the followed Chromium's capture carries one.
 
 /// HTML §7.1.1 "Origins": an opaque origin (identified by the zone's own id for it) or a tuple origin.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! What HTTP cannot carry of a request the zone computed: answered SendError::Refused before anything is sent
 //! (apiclient_net's SendError), so the zone fails the fetch as Fetch §4.7 HTTP-network fetch's network error.
 
-use apiclient_net::{Header, Request};
+use apiclient_net::Request;
 
 /// RFC 9110 §5.6.2 Tokens: `tchar`.
 fn is_tchar(b: u8) -> bool {
@@ -36,12 +36,7 @@ pub fn refusal(r: &Request) -> Option<String> {
     if r.url.contains('\0') {
         return Some("the URL holds a NUL byte".to_owned());
     }
-    header_refusal(&r.headers)
-}
-
-/// Why `headers` cannot be sent: a field the network layer frames, or one that is not a Fetch header.
-pub fn header_refusal(headers: &[Header]) -> Option<String> {
-    if headers
+    if r.headers
         .iter()
         .any(|h| h.name.eq_ignore_ascii_case(b"host") || h.name.eq_ignore_ascii_case(b"connection"))
     {
@@ -49,7 +44,7 @@ pub fn header_refusal(headers: &[Header]) -> Option<String> {
             "the zone composed a field the network layer frames (Host, Connection)".to_owned(),
         );
     }
-    headers
+    r.headers
         .iter()
         .find(|h| !is_token(&h.name) || !is_header_value(&h.value))
         .map(|h| {

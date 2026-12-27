@@ -36,7 +36,6 @@ use crate::http::http_network_transaction::{
 };
 use crate::http::http_proxy_client_socket::HttpProxyClientSocket;
 use crate::http::http_request_info::HttpRequestInfo;
-use crate::http::http_response_body_drainer::HttpResponseBodyDrainer;
 use crate::http::http_response_info::HttpResponseInfo;
 use crate::http::http_stream::HttpStream;
 use crate::socket::socket_pool_additional_capacity::{
@@ -62,18 +61,13 @@ use crate::base::message_loop::MessagePumpForIo;
 use crate::socket::tcp_client_socket::TcpClientSocket;
 use crate::socket::tcp_socket::TcpSocket;
 use crate::spdy::spdy_session_pool::SpdySessionPool;
-use crate::websockets::websocket_basic_handshake_stream::WebSocketBasicHandshakeStream;
-use crate::websockets::websocket_channel::WebSocketChannel;
-use crate::websockets::websocket_http2_handshake_stream::WebSocketHttp2HandshakeStream;
 
 pub type Socket = Box<dyn StreamSocket>;
 pub type Stream = HttpBasicStream<Socket>;
 
 /// g_max_sockets_per_group for the normal pool.
 const K_MAX_SOCKETS_PER_GROUP: usize = 6;
-/// g_max_sockets_per_group for the WebSocket pool.
-const K_MAX_WEBSOCKETS_PER_GROUP: usize = 255;
-/// g_socket_soft_cap_per_pool and g_max_sockets_per_proxy_chain for either pool.
+/// g_socket_soft_cap_per_pool and g_max_sockets_per_proxy_chain for the normal pool.
 const K_SOCKET_SOFT_CAP: usize = 256;
 const K_MAX_SOCKETS_PER_PROXY_CHAIN: usize = 128;
 /// ClientSocketPool::kMaxConnectRetryIntervalMs, behind which a job without a connection has another beside it.
@@ -199,18 +193,6 @@ pub struct GroupId {
     /// The Send's partition, the network anonymization key's top-frame site.
     pub partition: String,
     pub proxy_chain: ProxyChain,
-    /// Whether its connections are WebSockets', which Chrome keeps in a pool of their own
-    /// (HttpNetworkSession::WEBSOCKET_SOCKET_POOL): each carries one handshake and speaks HTTP/1.1.
-    pub is_websocket: bool,
-}
-
-/// What Chrome has one ClientSocketPool for: a proxy chain, and whether the connections are WebSockets'.
-type PoolKey = (ProxyChain, bool);
-
-impl GroupId {
-    fn pool(&self) -> PoolKey {
-        (self.proxy_chain.clone(), self.is_websocket)
-    }
 }
 
 /// The TLS socket a stream holds, shared with the loop's entry for its connection, which forwards the
@@ -382,10 +364,6 @@ struct ConnectJob {
 struct Group {
     /// The place of the group among all that were made, by which the choice between equals is the same each time.
     sequence: u64,
-    /// How many sockets it may have.
-    most: usize,
-    /// WebSocketEndpointLockManager's lock, which a handshake of a WebSocket group holds until it is over.
-    lock: Weak<EndpointLock>,
     idle: Vec<IdleSocket>,
     /// Sockets handed out to streams.
     active: usize,
@@ -402,15 +380,10 @@ struct Group {
     throttled: Vec<(Rc<Request>, OneShotTimer)>,
 }
 
-/// WebSocketEndpointLockManager's lock on a host while a handshake to it is under way.
-pub struct EndpointLock;
-
 impl Group {
-    fn new(sequence: u64, most: usize) -> Group {
+    fn new(sequence: u64) -> Group {
         Group {
             sequence,
-            most,
-            lock: Weak::new(),
             idle: Vec::new(),
             active: 0,
             jobs: Vec::new(),
@@ -428,7 +401,7 @@ impl Group {
     }
 
     fn has_available_socket_slot(&self) -> bool {
-        self.socket_slots() < self.most
+        self.socket_slots() < K_MAX_SOCKETS_PER_GROUP
     }
 
     /// CanUseAdditionalSocketSlot: a request has no job, and there is a slot for one.
@@ -483,8 +456,8 @@ impl Group {
     }
 }
 
-/// How many sockets the groups of a pool may have together.
-struct PoolLimit {
+/// What Chrome has one ClientSocketPool for: the groups of a proxy chain, by how many sockets they may have together.
+struct ChainLimit {
     capacity: SocketPoolAdditionalCapacity,
     expandability: SocketPoolExpandability,
 }
@@ -493,8 +466,6 @@ struct PoolLimit {
 #[derive(Clone)]
 enum Owner {
     Stream(Weak<Stream>),
-    /// The WebSocket the connection became.
-    WebSocket(Weak<WebSocketChannel>),
     /// The HTTP/2 session over the connection's TLS socket.
     Session(WeakPtr<SpdySession>),
     Socks(Rc<ConnectJob>, Rc<RefCell<Socks5ClientSocket>>),
@@ -538,7 +509,7 @@ enum Outcome {
 pub struct Pool {
     this: Weak<Pool>,
     groups: RefCell<HashMap<GroupId, Group>>,
-    limits: RefCell<HashMap<PoolKey, PoolLimit>>,
+    chains: RefCell<HashMap<ProxyChain, ChainLimit>>,
     /// The number of the last job, and of the last group.
     last_job: Cell<u64>,
     last_group: Cell<u64>,
@@ -617,10 +588,6 @@ impl HttpStreamFactory for SendStreamFactory {
             negotiated_protocol,
         })
     }
-
-    fn drain(&self, stream: Rc<dyn HttpStream>) {
-        HttpResponseBodyDrainer::start(stream, &self.pool.task_runner);
-    }
 }
 
 impl Pool {
@@ -635,7 +602,7 @@ impl Pool {
         Rc::new_cyclic(|this| Self {
             this: this.clone(),
             groups: RefCell::default(),
-            limits: RefCell::default(),
+            chains: RefCell::default(),
             last_job: Cell::new(0),
             last_group: Cell::new(0),
             connect_queue: RefCell::default(),
@@ -723,11 +690,7 @@ impl Pool {
         let mut groups = self.groups.borrow_mut();
         let of = groups.entry(group.clone()).or_insert_with(|| {
             self.last_group.set(self.last_group.get() + 1);
-            let most = match group.is_websocket {
-                true => K_MAX_WEBSOCKETS_PER_GROUP,
-                false => K_MAX_SOCKETS_PER_GROUP,
-            };
-            Group::new(self.last_group.get(), most)
+            Group::new(self.last_group.get())
         });
         f(of)
     }
@@ -741,23 +704,23 @@ impl Pool {
     }
 
     /// SocketsInUse.
-    fn sockets_in_use(&self, pool: &PoolKey) -> usize {
+    fn sockets_in_use(&self, chain: &ProxyChain) -> usize {
         let groups = self.groups.borrow();
-        let its = groups.iter().filter(|(id, _)| id.pool() == *pool);
+        let its = groups.iter().filter(|(id, _)| id.proxy_chain == *chain);
         its.map(|(_, group)| group.socket_slots()).sum()
     }
 
     /// UpdateExpandabilityBeforeAllocation or UpdateExpandabilityAfterRelease, and whether the pool is capped then.
-    fn is_capped(&self, pool: &PoolKey, is_release: bool) -> bool {
-        let in_use = self.sockets_in_use(pool);
-        let mut limits = self.limits.borrow_mut();
-        let limit = limits.entry(pool.clone()).or_insert_with(|| {
-            let cap = if pool.0.is_direct() {
+    fn is_capped(&self, chain: &ProxyChain, is_release: bool) -> bool {
+        let in_use = self.sockets_in_use(chain);
+        let mut chains = self.chains.borrow_mut();
+        let limit = chains.entry(chain.clone()).or_insert_with(|| {
+            let cap = if chain.is_direct() {
                 K_SOCKET_SOFT_CAP
             } else {
                 K_MAX_SOCKETS_PER_PROXY_CHAIN
             };
-            PoolLimit {
+            ChainLimit {
                 capacity: SocketPoolAdditionalCapacity::new(cap),
                 expandability: SocketPoolExpandability::Uncapped,
             }
@@ -771,12 +734,12 @@ impl Pool {
         limit.expandability == SocketPoolExpandability::Capped
     }
 
-    /// CloseOneIdleSocketExceptInGroup, over the groups of a pool in the order in which they were made. Whether there was one.
-    fn close_one_idle_socket(&self, pool: &PoolKey, except: Option<&GroupId>) -> bool {
+    /// CloseOneIdleSocketExceptInGroup, over the groups of a proxy chain in the order in which they were made. Whether there was one.
+    fn close_one_idle_socket(&self, chain: &ProxyChain, except: Option<&GroupId>) -> bool {
         let oldest = {
             let mut groups = self.groups.borrow_mut();
             let its = groups.iter_mut().filter(|(id, group)| {
-                id.pool() == *pool && Some(*id) != except && !group.idle.is_empty()
+                id.proxy_chain == *chain && Some(*id) != except && !group.idle.is_empty()
             });
             let oldest = its.min_by_key(|(_, group)| group.sequence);
             oldest.map(|(id, group)| (id.clone(), group.idle.remove(0)))
@@ -786,17 +749,17 @@ impl Pool {
         };
         idle.socket.disconnect();
         self.remove_if_empty(&id);
-        self.is_capped(pool, true);
+        self.is_capped(chain, true);
         true
     }
 
     /// RequestSocketInternal's part from the pool's limit on: a new job for `group`, which has a slot for it, where the pool is not
     /// capped or an idle socket of another group makes room. The first job of an empty group starts the backup job's timer.
     fn create_connect_job(&self, group: &GroupId, request_info: &HttpRequestInfo) {
-        let pool = group.pool();
-        let mut is_capped = self.is_capped(&pool, false);
-        while is_capped && self.close_one_idle_socket(&pool, Some(group)) {
-            is_capped = self.is_capped(&pool, false);
+        let chain = &group.proxy_chain;
+        let mut is_capped = self.is_capped(chain, false);
+        while is_capped && self.close_one_idle_socket(chain, Some(group)) {
+            is_capped = self.is_capped(chain, false);
         }
         if is_capped {
             return;
@@ -853,8 +816,8 @@ impl Pool {
             (job.progress.get(), has_slot, first.request_info.clone())
         });
         let is_capped = {
-            let limits = self.limits.borrow();
-            let limit = limits.get(&group.pool());
+            let chains = self.chains.borrow();
+            let limit = chains.get(&group.proxy_chain);
             limit.is_some_and(|of| of.expandability == SocketPoolExpandability::Capped)
         };
         match progress {
@@ -887,12 +850,12 @@ impl Pool {
 
     /// CheckForStalledSocketGroups: a slot that came free is the group's whose first request has the highest priority of those that
     /// wait for no more than the pool's own limit.
-    fn check_for_stalled_socket_groups(&self, pool: &PoolKey) {
+    fn check_for_stalled_socket_groups(&self, chain: &ProxyChain) {
         loop {
             let top = {
                 let groups = self.groups.borrow();
                 let stalled = groups.iter().filter(|(id, group)| {
-                    id.pool() == *pool && group.can_use_additional_socket_slot()
+                    id.proxy_chain == *chain && group.can_use_additional_socket_slot()
                 });
                 let top = stalled.max_by_key(|(_, group)| {
                     let first = group.pending.front().map(|r| r.priority);
@@ -915,10 +878,9 @@ impl Pool {
 
     /// What follows on a socket or a job of the group that is gone.
     fn on_socket_released(&self, group: &GroupId) {
-        let pool = group.pool();
-        self.is_capped(&pool, true);
+        self.is_capped(&group.proxy_chain, true);
         self.on_available_socket_slot(group);
-        self.check_for_stalled_socket_groups(&pool);
+        self.check_for_stalled_socket_groups(&group.proxy_chain);
     }
 
     /// CleanupIdleSockets(false): each idle socket past its timeout, or no longer usable, is closed.
@@ -957,20 +919,9 @@ impl Pool {
 
     /// The next job whose Connect is to be asked of the zone, a send that it is for, by which the zone knows the peer, and why. One that
     /// nobody waits for any more ends here, where Chrome's goes on to an idle socket: the zone connects for a send alone.
-    ///
-    /// A WebSocket's waits while another to its host is connecting or in its handshake (WebSocketEndpointLockManager; RFC 6455 §4.1
-    /// Client Requirements, step 2).
-    ///
-    /// Residual. Not covered: that lock is of a host and port in one partition, where Chrome's is of the address they resolve to in the
-    /// whole process, and is given up 10 ms after the handshake. The next diff builds: the zone's answer to a Connect waiting while
-    /// the address it chose is in a handshake. Absence shows as: two handshakes at once to a server of two names.
     pub fn next_connect(&self) -> Option<(u64, u64, ConnectCause)> {
         loop {
-            let job = {
-                let mut queue = self.connect_queue.borrow_mut();
-                let at = queue.iter().position(|job| !self.is_locked(job))?;
-                queue.remove(at).expect("just seen")
-            };
+            let job = self.connect_queue.borrow_mut().pop_front()?;
             let send = self.with_group(&job.group, |g| {
                 let bound = g.bound.iter().find(|(of, _)| Rc::ptr_eq(of, &job));
                 if let Some((_, request)) = bound {
@@ -993,16 +944,6 @@ impl Pool {
             assert!(was.is_none(), "a job asks one connection at a time");
             return Some((job.number, send, cause));
         }
-    }
-
-    /// Whether the job of a WebSocket waits for the lock on its host, which the zone's Connects hold from the first on.
-    fn is_locked(&self, job: &Rc<ConnectJob>) -> bool {
-        let holds = |of: &Rc<ConnectJob>| of.is_known.get() && !Rc::ptr_eq(of, job);
-        job.group.is_websocket
-            && self.with_group(&job.group, |g| {
-                let mut jobs = g.jobs.iter().chain(g.bound.iter().map(|(of, _)| of));
-                g.lock.strong_count() != 0 || jobs.any(holds)
-            })
     }
 
     /// The zone found the addresses of the host that `job` connects to.
@@ -1057,7 +998,7 @@ impl Pool {
         let proxy = &job.group.proxy_chain;
         let tunnels = !proxy.is_direct()
             && proxy.is_get_to_proxy_allowed()
-            && (job.group.destination.0 == "https" || job.group.is_websocket);
+            && job.group.destination.0 == "https";
         let proxy_authorization = match &socket {
             Ok(handed) => handed.proxy_authorization.clone(),
             Err(_) => None,
@@ -1433,11 +1374,7 @@ impl Pool {
         }
         let record = record.expect("an https connection has its record in the zone");
         // Init's lookup is the zone's: the session it found offers here.
-        let mut config = if job.group.is_websocket {
-            SslConfig::http11_only()
-        } else {
-            SslConfig::https()
-        };
+        let mut config = SslConfig::https();
         config.session = record.offered.borrow_mut().take();
         // GetCertVerifyFlags of an SSLConfig whose request sets no LOAD_DISABLE_CERT_NETWORK_FETCHES.
         let tls = Rc::new(RefCell::new(SslClientSocketImpl::new(
@@ -1493,11 +1430,7 @@ impl Pool {
                 tunnel.borrow_mut().disconnect();
                 job
             }
-            Owner::Stream(_)
-            | Owner::WebSocket(_)
-            | Owner::Session(_)
-            | Owner::Socks(..)
-            | Owner::TunnelAuth(..) => {
+            Owner::Stream(_) | Owner::Session(_) | Owner::Socks(..) | Owner::TunnelAuth(..) => {
                 panic!(
                     "a connect job timer's connection is in a TLS handshake or a CONNECT exchange"
                 )
@@ -1565,10 +1498,6 @@ impl Pool {
         match (request, result) {
             (Some(request), Ok((socket, connection))) => {
                 self.hand_out_socket(request, socket, connection, SocketReuseType::Unused);
-            }
-            (None, Ok((mut socket, _))) if job.group.is_websocket => {
-                socket.disconnect();
-                self.on_socket_released(&job.group);
             }
             (None, Ok((socket, connection))) => {
                 let idle = IdleSocket {
@@ -1667,30 +1596,7 @@ impl Pool {
             connection,
             owner: Owner::Stream(Rc::downgrade(&stream)),
         });
-        let Some(helper) = &request.request_info.websocket else {
-            return Ok(stream);
-        };
-        let lock = Rc::new(EndpointLock);
-        self.with_group(&request.group, |g| g.lock = Rc::downgrade(&lock));
-        Ok(WebSocketBasicHandshakeStream::new(
-            stream,
-            lock,
-            self.this.clone(),
-            helper.clone(),
-        ))
-    }
-
-    /// WebSocketBasicHandshakeStream::Upgrade's end for the connection: `stream`'s is `channel`'s from now on, and the
-    /// host's next handshake may begin (UnlockEndpoint).
-    pub fn set_websocket_channel(&self, stream: &Rc<Stream>, channel: Weak<WebSocketChannel>) {
-        let mut live = self.live.borrow_mut();
-        let is_its = |of: &&mut Live| match &of.owner {
-            Owner::Stream(of) => std::ptr::eq(of.as_ptr(), Rc::as_ptr(stream)),
-            _ => false,
-        };
-        let entry = live.iter_mut().find(is_its);
-        let entry = entry.expect("a handshake's connection is live until its stream lets go of it");
-        entry.owner = Owner::WebSocket(channel);
+        Ok(stream)
     }
 
     /// CloseIdleSocketsInGroup: every idle socket of `group` closes.
@@ -1701,21 +1607,16 @@ impl Pool {
         }
     }
 
-    /// The HTTP/2 session that a request of `group` takes a stream on, where one stands: a WebSocket one whose server allows it.
+    /// The HTTP/2 session that a request of `group` takes a stream on, where one stands.
     fn available_session(&self, group: &GroupId) -> Option<WeakPtr<SpdySession>> {
         let is_secure = group.destination.0 == "https";
         let key = is_secure.then(|| spdy_session_key(group))?;
-        let session = self.spdy_session_pool.find_available_session(&key)?;
-        let allows = |of: Rc<SpdySession>| of.support_websocket();
-        (!group.is_websocket || session.get().is_some_and(allows)).then_some(session)
+        self.spdy_session_pool.find_available_session(&key)
     }
 
     fn serve_over(&self, request: Rc<Request>, session: &WeakPtr<SpdySession>) {
         request.negotiated_protocol.set(Some(NextProto::Http2));
-        let stream: Rc<dyn HttpStream> = match &request.request_info.websocket {
-            Some(helper) => WebSocketHttp2HandshakeStream::new(session.clone(), helper.clone()),
-            None => SpdyHttpStream::new(session),
-        };
+        let stream: Rc<dyn HttpStream> = SpdyHttpStream::new(session);
         self.outcomes
             .borrow_mut()
             .push_back(Outcome::Ready(request, stream));
@@ -1770,10 +1671,10 @@ impl Pool {
         touched.sort_by_key(|(sequence, ..)| *sequence);
         for (_, group, jobs) in touched {
             jobs.iter().for_each(|job| self.cancel_connect_job(job));
-            let limit = |of: &PoolLimit| of.expandability == SocketPoolExpandability::Capped;
-            let limits = self.limits.borrow();
-            let is_capped = limits.get(&group.pool()).is_some_and(limit);
-            drop(limits);
+            let limit = |of: &ChainLimit| of.expandability == SocketPoolExpandability::Capped;
+            let chains = self.chains.borrow();
+            let is_capped = chains.get(&group.proxy_chain).is_some_and(limit);
+            drop(chains);
             let surplus = self.with_group(&group, |g| {
                 (is_capped && g.jobs.len() > g.pending.len()).then(|| g.jobs[0].clone())
             });
@@ -1822,7 +1723,7 @@ impl Pool {
                     | Owner::Ssl(of, _)
                     | Owner::Tunnel(of, ..)
                     | Owner::TunnelAuth(of, _) => Rc::ptr_eq(of, job),
-                    Owner::Stream(_) | Owner::WebSocket(_) | Owner::Session(_) => false,
+                    Owner::Stream(_) | Owner::Session(_) => false,
                 })
                 .expect("a job is queued, out to the zone or in a handshake");
             live.remove(index)
@@ -1836,11 +1737,7 @@ impl Pool {
                 tunnel.borrow_mut().disconnect();
                 self.abandoned_challenges.borrow_mut().insert(job.number);
             }
-            Owner::Socks(..)
-            | Owner::Ssl(..)
-            | Owner::Stream(_)
-            | Owner::WebSocket(_)
-            | Owner::Session(_) => {}
+            Owner::Socks(..) | Owner::Ssl(..) | Owner::Stream(_) | Owner::Session(_) => {}
         }
     }
 
@@ -1849,7 +1746,7 @@ impl Pool {
         self.live
             .borrow_mut()
             .retain(|l| !l.connection.is(&connection.transport));
-        let is_idle = !group.is_websocket && socket.is_connected_and_idle();
+        let is_idle = socket.is_connected_and_idle();
         self.with_group(group, |g| {
             assert!(g.active > 0, "a released socket was handed out");
             g.active -= 1;
@@ -2037,16 +1934,6 @@ impl Pool {
                     stream.on_read_ready(OK);
                 }
             }
-            Owner::WebSocket(channel) => {
-                if let Some(rv) = write
-                    && let Some(channel) = channel.upgrade()
-                {
-                    channel.on_write_complete(rv);
-                }
-                if read && let Some(channel) = channel.upgrade() {
-                    channel.on_read_ready(OK);
-                }
-            }
             Owner::Session(_) => unreachable!("an HTTP/2 session runs over a TLS layer"),
             Owner::Socks(job, socks) => {
                 let mut done = None;
@@ -2115,18 +2002,6 @@ impl Pool {
                 }
                 if let Some(rv) = completions.write {
                     stream.on_io_complete(rv);
-                }
-            }
-            Owner::WebSocket(channel) => {
-                if let Some(rv) = completions.read
-                    && let Some(channel) = channel.upgrade()
-                {
-                    channel.on_read_ready(rv);
-                }
-                if let Some(rv) = completions.write
-                    && let Some(channel) = channel.upgrade()
-                {
-                    channel.on_write_complete(rv);
                 }
             }
             Owner::Session(session) => {
@@ -2205,40 +2080,6 @@ mod tests {
     use std::sync::Arc;
     use url::Url;
 
-    /// A whole reply.
-    #[derive(Debug, PartialEq)]
-    struct Answer {
-        status: u16,
-        connection_info: HttpConnectionInfo,
-        headers: Vec<(Vec<u8>, Vec<u8>)>,
-        body: Vec<u8>,
-    }
-
-    trait Answers {
-        /// The reply or the error of a job that is done, which ends with that.
-        fn take_answer(&self) -> Option<Result<Answer, NetError>>;
-    }
-
-    impl Answers for UrlRequestHttpJob {
-        fn take_answer(&self) -> Option<Result<Answer, NetError>> {
-            let done = self.done()?;
-            let head = self.head();
-            self.end();
-            Some(match done {
-                OK => {
-                    let head = head.expect("a job that ended OK read its head");
-                    Ok(Answer {
-                        status: head.status,
-                        connection_info: head.connection_info,
-                        headers: head.headers,
-                        body: self.take_body(),
-                    })
-                }
-                error => Err(error),
-            })
-        }
-    }
-
     /// A task runner on mock time, as TaskEnvironment's MOCK_TIME runs the pool's timers.
     fn mock_time_runner() -> Rc<SingleThreadTaskRunner> {
         SingleThreadTaskRunner::new(Time::UNIX_EPOCH, TimeTicks::default())
@@ -2267,7 +2108,6 @@ mod tests {
                 privacy_mode: PrivacyMode::Disabled,
                 partition: "https://example.test".into(),
                 proxy_chain: ProxyChain::direct(),
-                is_websocket: false,
             },
             request_info: Rc::new(HttpRequestInfo {
                 url: Url::parse(&format!("{scheme}://example.test/"), None).expect("an address"),
@@ -2276,7 +2116,6 @@ mod tests {
                 upload_data_stream: None,
                 priority_incremental: false,
                 privacy_mode: PrivacyMode::Disabled,
-                websocket: None,
             }),
             priority: RequestPriority::Medium,
             supports_spdy: false,
@@ -2649,7 +2488,6 @@ mod tests {
             upload_data_stream: None,
             priority_incremental: false,
             privacy_mode: PrivacyMode::Disabled,
-            websocket: None,
         }
     }
 

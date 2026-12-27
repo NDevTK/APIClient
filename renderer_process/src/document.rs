@@ -7,9 +7,9 @@ use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use renderer_faces::Shared;
 use renderer_html::Decoder;
 use renderer_js::store::Store;
+use renderer_solver::Finding;
 use renderer_solver::record::{Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer, Picture};
-use renderer_solver::{Comes, Finding};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -157,10 +157,6 @@ impl<'s> Document<'s> {
         explorer
     }
 
-    pub fn is_visits(&self) -> bool {
-        self.paths == Paths::Visit
-    }
-
     pub fn is_painting(&self) -> bool {
         matches!(&self.state, State::Solving(explorer) if explorer.is_painting())
     }
@@ -266,12 +262,6 @@ impl<'s> Document<'s> {
     pub fn came(&mut self, number: u32, came: Came) {
         self.solver().came(number, came);
         // One that did its work has the answer once it goes on.
-        self.runs = self.work > 0;
-    }
-
-    /// Says what came of one that has more than one answer, so many milliseconds behind the asking.
-    pub fn heard(&mut self, number: u32, comes: Comes, took: f64) {
-        self.solver().heard(number, comes, took);
         self.runs = self.work > 0;
     }
 

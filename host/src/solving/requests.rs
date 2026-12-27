@@ -3,10 +3,9 @@
 
 use std::time::Instant;
 
-use apiclient_messages::streams::Ends;
-use apiclient_messages::{Cache, Credentials, Destination, Filter, Mode, Redirect};
-use apiclient_renderer::{Answer, Asked, Comes, Reply};
-use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
+use apiclient_messages::{Credentials, Destination, Filter, Mode, Redirect};
+use apiclient_renderer::{Answer, Asked, Reply};
+use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::forbidden_header::forbidden_request_header;
@@ -14,7 +13,6 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 
 use url::Url;
 
-use super::streams::Begun;
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
 
 /// Fetch §2.2.1 Methods and §2.2.2 Headers: whether bytes are an HTTP token, as a method and a header's name are.
@@ -23,16 +21,16 @@ fn is_token(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.iter().all(is_one)
 }
 
-/// Fetch §2.2.2: whether bytes are a header value, which neither begins nor ends with an "HTTP tab or space".
+/// Fetch §2.2.2: whether bytes are a header value.
 fn is_value(bytes: &[u8]) -> bool {
-    let is_blank = |byte: Option<&u8>| matches!(byte, Some(b' ' | b'\t'));
-    let is_bad = |byte: &u8| b"\0\r\n".contains(byte);
-    !bytes.iter().any(is_bad) && !is_blank(bytes.first()) && !is_blank(bytes.last())
+    !bytes.iter().any(|byte| b"\0\r\n".contains(byte)) && bytes == bytes.trim_ascii()
 }
 
 /// The request that the zone judges and sends for what a page asked, `document` being the zone's record of the page. An error says
 /// which rule of Fetch the renderer broke that a page cannot break.
 ///
+/// Residual: the page's cache mode goes no further. The next diff gives it to the zone's composition of a request and to its HTTP
+/// cache. It shows as a request with `cache: "no-store"` that leaves without the header that Chrome adds.
 /// Residual: a referrer policy that a `<meta>`, the request itself or an element states is not looked at, which `Ask` has no place
 /// for. The next diff gives it one. It shows as a `Referer` where the page asks for none.
 ///
@@ -52,23 +50,7 @@ pub fn request(
     {
         return Err(format!("the method {:?}", asked.method));
     }
-    let is_socket = asked.destination == Destination::Socket;
-    if is_socket && !is_handshake(asked) {
-        return Err(format!(
-            "the socket {:?} with {:?}",
-            asked.address, asked.headers
-        ));
-    }
-    let is_events = asked.destination == Destination::Events;
-    let last_event_id = match is_events {
-        true => Some(opens_events(asked).ok_or_else(|| {
-            let (address, headers) = (&asked.address, &asked.headers);
-            format!("the event stream {address:?} with {headers:?}")
-        })?),
-        false => None,
-    };
-    let fields = asked.headers.iter().filter(|_| !is_events);
-    for (name, value) in fields.clone().filter(|_| !is_socket) {
+    for (name, value) in &asked.headers {
         if !is_token(name.as_bytes()) || !is_value(value) {
             return Err(format!("the header {name:?}"));
         }
@@ -87,9 +69,7 @@ pub fn request(
     let role = if own { Role::Person } else { Role::Solving };
     // What a path computed from a text that is not the visit's holds an example.
     let bytes = if own { Bytes::Concrete } else { Bytes::Example };
-    let page_headers = fields
-        .map(|(name, value)| (name.clone().into_bytes(), value.clone(), bytes))
-        .collect();
+    let headers = asked.headers.iter();
     Ok(FetchRequest {
         method: asked.method.clone(),
         url: asked.address.clone(),
@@ -100,7 +80,6 @@ pub fn request(
             Mode::Cors => fetch_metadata::Mode::Cors,
             // What it brings is this renderer's to read, so it goes to no other origin on its way: see `is_far`.
             Mode::Navigate => fetch_metadata::Mode::SameOrigin,
-            Mode::WebSocket => fetch_metadata::Mode::Websocket,
         },
         credentials: asked.credentials.clone(),
         referrer: Some(sheet.map_or(&document.url, |sheet| &sheet.address).clone()),
@@ -111,7 +90,9 @@ pub fn request(
                 _ => ReferrerPolicy::default(),
             }),
         },
-        page_headers,
+        page_headers: headers
+            .map(|(name, value)| (name.clone().into_bytes(), value.clone(), bytes))
+            .collect(),
         body: asked.body.clone(),
         body_class: match (&asked.body, own) {
             (None, _) => Body::None,
@@ -134,16 +115,7 @@ pub fn request(
         unsafe_request: asked.destination == Destination::None,
         use_cors_preflight: false,
         integrity: asked.integrity.clone(),
-        cache_mode: match asked.cache {
-            Cache::Default => CacheMode::Default,
-            Cache::NoStore => CacheMode::NoStore,
-            Cache::Reload => CacheMode::Reload,
-            Cache::NoCache => CacheMode::NoCache,
-            Cache::ForceCache => CacheMode::ForceCache,
-            Cache::OnlyIfCached => CacheMode::OnlyIfCached,
-        },
-        streams: is_events,
-        last_event_id,
+        cache_mode: CacheMode::Default,
         not_before,
         client: Some(document.clone()),
         user_activation: false,
@@ -152,40 +124,6 @@ pub fn request(
         is_prefetch: asked.is_prefetch,
         keepalive: false,
     })
-}
-
-/// HTML §9.2.2 The `EventSource` interface: the value of the `Last-Event-ID` header that a page opens an event stream with, empty for none,
-/// where its request is one that an EventSource makes.
-fn opens_events(asked: &Asked) -> Option<Vec<u8>> {
-    let is_one = asked.method == "GET"
-        && asked.body.is_none()
-        && asked.mode == Mode::Cors
-        && asked.cache == Cache::NoStore;
-    match &asked.headers[..] {
-        [] if is_one => Some(Vec::new()),
-        [(name, value)] if is_one && name == "Last-Event-ID" => {
-            let is_value = !value.iter().any(|byte| b"\0\r\n".contains(byte));
-            is_value.then(|| value.clone())
-        }
-        _ => None,
-    }
-}
-
-/// WebSockets Standard §3.1 "establish a WebSocket connection": whether it asks for what a page can ask for, by the address of a socket and
-/// no field but the subprotocols.
-fn is_handshake(asked: &Asked) -> bool {
-    let is_list = |value: &[u8]| {
-        let mut names = value.split(|byte| *byte == b',');
-        names.all(|name| is_token(name.trim_ascii_start()))
-    };
-    let is_its = match &asked.headers[..] {
-        [] => true,
-        [(name, value)] => name == SUBPROTOCOLS && is_list(value),
-        _ => false,
-    };
-    let url = Url::parse(&asked.address, None);
-    let is_served = url.is_some_and(|url| matches!(url.scheme(), "ws" | "wss"));
-    is_its && is_served && asked.method == "GET" && asked.body.is_none()
 }
 
 /// Whether it asks for the document of a frame that is none for the renderer of this page: it is of another origin, or of one that is no
@@ -240,7 +178,6 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Frame => To::IFrame,
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
-        Destination::Socket | Destination::Events => To::None,
     }
 }
 
@@ -249,7 +186,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
 pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
     match outcome {
         Outcome::Declined(_) => Answer::Unsent,
-        Outcome::NetworkError { .. } | Outcome::Lost { .. } => Answer::Failed,
+        Outcome::NetworkError { .. } => Answer::Failed,
         // Fetch §4.4 HTTP fetch, the redirect modes "error" and "manual".
         Outcome::Redirect(paused) => match asked.redirect {
             Redirect::Manual => Answer::Reply(Reply {
@@ -262,25 +199,6 @@ pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
         },
         Outcome::Response(response) => Answer::Reply(filtered(asked, response)),
     }
-}
-
-/// The same where the page wants the answer as it comes, or none where the request did not leave.
-pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
-    let (first, stream, body) = match outcome {
-        Outcome::Declined(_) => return None,
-        Outcome::NetworkError { .. } => (Comes::Ends(Ends::Refused), None, Vec::new()),
-        Outcome::Lost { .. } => (Comes::Ends(Ends::Failed), None, Vec::new()),
-        Outcome::Redirect(_) => unreachable!("{}", crate::fetch::UNASKED_REDIRECT),
-        Outcome::Response(mut response) => {
-            let (stream, body) = (response.stream, std::mem::take(&mut response.body));
-            (Comes::head(filtered(asked, response)), stream, body)
-        }
-    };
-    Some(Begun {
-        first,
-        stream,
-        body,
-    })
 }
 
 fn nothing() -> Reply {
@@ -304,9 +222,9 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         redirected: response.url_list.len() > 1,
         filter: Filter::Basic,
         status: response.status,
-        status_text: response.status_text,
         headers: Vec::new(),
         body: response.body,
+        ..nothing()
     };
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let all = response.headers.iter();
@@ -399,7 +317,6 @@ pub mod tests {
         };
         Response {
             status: 200,
-            status_text: b"OK".to_vec(),
             headers: vec![
                 header("Content-Type", "text/plain"),
                 header("X-Token", "t"),
@@ -410,7 +327,6 @@ pub mod tests {
                 "https://api.test/y".to_owned(),
             ],
             body: b"body".to_vec(),
-            stream: None,
             tainting,
             computed_type: String::new(),
             referrer: None,

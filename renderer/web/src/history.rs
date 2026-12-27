@@ -301,11 +301,6 @@ pub fn tells(s: &mut Step<'_, '_>) -> Next {
         if !thread(s.interpreter).notes {
             return Next::Return(Value::UNDEFINED);
         }
-        // One that no server sent is in a frame, and who runs the page has no record of its own for it: see `frames::number`.
-        let address = window::visited(s.interpreter, s.mem, "location.href");
-        if !address.starts_with("http") {
-            return Next::Return(Value::UNDEFINED);
-        }
         let of = s.mem.get(current(s.interpreter, s.mem));
         let or_null = |v: Value| if v == Value::HOLE { Value::NULL } else { v };
         let parts = [of.state, or_null(of.key), or_null(of.id), of.kept];

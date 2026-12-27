@@ -45,7 +45,6 @@ choice! {
         Cors = 3,
         /// Of a frame that goes to an address, and of no other request.
         Navigate = 4,
-        WebSocket = 5,
     }
 }
 
@@ -114,12 +113,6 @@ choice! {
         /// Of a sound and of a video, whose renderer reads what the file says of itself.
         Audio = 10,
         Video = 11,
-        /// Of a WebSocket, whose request is a GET with the header `Sec-WebSocket-Protocol` or none. Its answer is `Ended` where there is
-        /// no connection, and else what `ToRenderer::Socket` says.
-        Socket = 12,
-        /// The empty one, of an EventSource, whose request has the header `Last-Event-ID` or none. Its answer is `Ended` where it did not
-        /// leave or was cancelled, and else what `ToRenderer::Stream` says.
-        Events = 13,
     }
 }
 

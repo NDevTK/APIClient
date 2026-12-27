@@ -7,7 +7,7 @@
 //! stream again; it holds the callback where Chrome's parser holds callback_, because the parser returns its
 //! result rather than running one.
 //!
-//! Named residual. Not covered: the RequestHeadersCallback that reports the raw request,
+//! Named residual. Not covered: the RequestHeadersCallback that reports the raw request, Drain,
 //! PopulateLoadTimingInternalInfo and GetDnsAliases. Next diff: the raw request for the reply's record. Absence
 //! shows as a reply record without the request's headers as they were written.
 
@@ -128,11 +128,6 @@ impl<S: StreamSocket + 'static> HttpBasicStream<S> {
         let is_for_get_to_http_proxy = state.is_for_get_to_http_proxy();
         let (connection, clock) = state.release_connection();
         HttpBasicStream::new(connection, is_for_get_to_http_proxy, clock)
-    }
-
-    /// The connection and what was read of it past the response's head, for the WebSocket that takes it over.
-    pub fn release_connection_and_read_buffer(&self) -> (StreamSocketHandle<S>, Vec<u8>) {
-        self.state.borrow_mut().release_connection_and_read_buffer()
     }
 
     fn with_parser<R>(&self, f: impl FnOnce(&HttpStreamParser) -> R) -> R {

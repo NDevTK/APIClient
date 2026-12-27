@@ -12,7 +12,6 @@ use super::http_request_headers::HttpRequestHeaders;
 use crate::base::privacy_mode::PrivacyMode;
 use crate::base::request_priority::DEFAULT_PRIORITY_INCREMENTAL;
 use crate::base::upload_data_stream::UploadDataStream;
-use crate::websockets::websocket_handshake_stream_base::WebSocketHandshakeStreamCreateHelper;
 use url::Url;
 
 #[derive(Clone)]
@@ -32,9 +31,6 @@ pub struct HttpRequestInfo {
     /// URLRequestHttpJob::DeterminePrivacyMode's answer, which keys the connections and TLS sessions the request
     /// may share.
     pub privacy_mode: PrivacyMode,
-    /// A WebSocket's opening handshake, whose stream the helper is for (IsWebSocketRequest, which Chrome reads off the
-    /// URL's scheme and kWebSocketHandshakeUserDataKey).
-    pub websocket: Option<Rc<WebSocketHandshakeStreamCreateHelper>>,
 }
 
 impl HttpRequestInfo {
@@ -48,7 +44,6 @@ impl HttpRequestInfo {
             upload_data_stream: None,
             priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,
             privacy_mode: PrivacyMode::Disabled,
-            websocket: None,
         }
     }
 }

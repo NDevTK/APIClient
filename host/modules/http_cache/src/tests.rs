@@ -24,7 +24,6 @@ fn key(path: &str) -> Key {
 fn reply(status: u16, h: &[(&str, &str)], body: &str) -> Response {
     Response {
         status,
-        status_text: Vec::new(),
         http_1_1_or_later: true,
         headers: f(h),
         body: body.as_bytes().to_vec(),
@@ -48,28 +47,7 @@ fn hop(
             (c.complete(tx, method, req, now, now, net), Some(v))
         }
         Plan::Busy(k) => panic!("a hop with no other send out found {k:?} held"),
-        Plan::Miss => panic!("a hop that may leave does"),
     }
-}
-
-/// "force-cache" and "only-if-cached" use a stale response, but not one that another request's fields chose.
-#[test]
-fn a_stale_response_is_used_where_it_is_asked_for() {
-    let mut c = HttpCache::new();
-    let stale = [("Cache-Control", "max-age=0"), ("Vary", "X")];
-    let mut plan = |stale, req: &[Field]| c.plan_as(stale, Some(key("/a")), "GET", req, T);
-    assert!(matches!(plan(Stale::Only, &[]), Plan::Miss));
-    let Plan::Send(tx) = plan(Stale::Used, &[]) else {
-        panic!("an empty store sends")
-    };
-    c.complete(tx, "GET", &[], T, T, reply(200, &stale, "a"));
-    let mut plan = |stale, req: &[Field]| c.plan_as(stale, Some(key("/a")), "GET", req, T);
-    for of in [Stale::Used, Stale::Only] {
-        assert!(matches!(plan(of, &[]), Plan::Stored(r) if r.body == b"a"));
-    }
-    let other = f(&[("X", "1")]);
-    assert!(matches!(plan(Stale::Only, &other), Plan::Miss));
-    assert!(matches!(plan(Stale::Validated, &[]), Plan::Send(_)));
 }
 
 #[test]

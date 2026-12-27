@@ -192,14 +192,6 @@ impl SslConfig {
             renego_allowed_for_protos: vec![NextProto::Http11],
         }
     }
-
-    /// `https` for a WebSocket's connection, which speaks HTTP/1.1 (connect_job_factory.cc's AlpnMode::kHttp11Only).
-    pub fn http11_only() -> Self {
-        Self {
-            alpn_protos: vec![NextProto::Http11],
-            ..Self::https()
-        }
-    }
 }
 
 #[cfg(test)]

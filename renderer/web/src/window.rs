@@ -790,11 +790,6 @@ pub fn origin_of(mem: &Mem, window: Ref<Window>) -> Value {
     held_by(mem, principal(mem, window), "location.origin")
 }
 
-/// Whether the page's origin is one of `https:`: Mixed Content §4.3 "Does settings prohibit mixed security contexts?".
-pub fn is_of_https(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    principal_part(interpreter, mem, "location.protocol") == "https:"
-}
-
 /// HTML §8.1.3.5 "secure context": whether the page came by a way that nobody else reads or writes.
 pub fn is_secure(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     let of = |name| principal_part(interpreter, mem, name);

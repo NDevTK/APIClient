@@ -1,17 +1,14 @@
 //! What the documents of this renderer ask of the zone, and its answers as they come.
 
 use crate::images::Files;
-use crate::sockets::Socket;
-use apiclient_messages::streams::{Comes as Told, Ends as How};
 use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
     Request, Str, ToHost, ToRenderer, Way,
 };
 use renderer_solver::{
-    Answer, Ask, Came, Comes, Destination as For, Ends, Filter as Seen, Heard, Reply, Says, Sent,
-    fragment_of,
+    Answer, Ask, Came, Destination as For, Filter as Seen, Reply, Sent, fragment_of,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A request that has no answer yet.
@@ -26,7 +23,6 @@ struct Open {
     image: Option<String>,
     is_frames: bool,
     is_media: bool,
-    is_visits: bool,
     /// The answer as far as it came.
     reply: Reply,
 }
@@ -34,8 +30,6 @@ struct Open {
 pub struct Requests {
     last: u32,
     open: HashMap<Request, Open>,
-    /// Those that their page gave up, of which the zone may have said more before it heard that.
-    cancelled: HashSet<Request>,
     /// Which each request of a document's solver became, by its number there. They stay, since a later record may name one.
     numbers: HashMap<(Document, u32), Request>,
     /// The number that the zone gave the document of a frame, by the page and what the solver calls it (`Sent::document`).
@@ -43,14 +37,7 @@ pub struct Requests {
     /// Those whose documents are in other renderers, and of these the documents that asked, until no frame shows them.
     far: HashMap<Request, Far>,
     askers: HashMap<Request, Document>,
-    sockets: HashMap<Request, Socket>,
     files: Arc<Files>,
-}
-
-/// What a request comes to, or the next of what it does, so many milliseconds behind the asking.
-pub enum News {
-    Came(Came),
-    Heard(Comes, f64),
 }
 
 /// What is known of a document in another renderer.
@@ -78,18 +65,15 @@ impl Requests {
         Requests {
             last: 0,
             open: HashMap::new(),
-            cancelled: HashSet::new(),
             numbers: HashMap::new(),
             frames: HashMap::new(),
             far: HashMap::new(),
             askers: HashMap::new(),
-            sockets: HashMap::new(),
             files,
         }
     }
 
-    /// `is_visits`: whether the page's renderer runs the visit alone.
-    pub fn ask(&mut self, page: Document, is_visits: bool, ask: &Ask) -> Asks {
+    pub fn ask(&mut self, page: Document, ask: &Ask) -> Asks {
         if let Some(number) = ask.sent.loads.checked_sub(1) {
             let request = self.number(page, number);
             let request = request.expect("a document that was asked for");
@@ -121,14 +105,9 @@ impl Requests {
             image,
             is_frames: ask.sent.destination == For::Frame,
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
-            is_visits,
             reply: Reply::default(),
         };
         self.open.insert(request, open);
-        if ask.sent.destination == For::Socket {
-            let socket = Socket::new(request, page, is_visits, ask);
-            self.sockets.insert(request, socket);
-        }
         self.numbers.insert((page, ask.number), request);
         Asks::Zone(messages)
     }
@@ -157,107 +136,8 @@ impl Requests {
         self.numbers.get(&(document, number)).copied()
     }
 
-    /// The page does this at this moment with the request that its solver calls by this number: what of it the solver hears, if anything.
-    pub fn does(
-        &mut self,
-        page: Document,
-        (at, number): (f64, u32),
-        (says, bytes): (Says, Vec<u8>),
-        say: &dyn Fn(&ToHost),
-    ) -> Option<(Comes, f64)> {
-        // None for one that no message holds.
-        let request = self.number(page, number)?;
-        let Some(socket) = self.sockets.get_mut(&request) else {
-            debug_assert_eq!(says, Says::Drops, "a page speaks on a socket alone");
-            if self.open.remove(&request).is_some() {
-                self.cancelled.insert(request);
-                say(&ToHost::Cancel { request });
-            }
-            return None;
-        };
-        let (messages, heard, took) = socket.does(at, says, bytes);
-        messages.iter().for_each(say);
-        Some((Comes::Socket(heard?), took))
-    }
-
-    /// Takes a message about a request. With its last one, or with what came of a socket: whose it was, its number there, and what came of
-    /// it. `say`: tells the zone.
-    pub fn hear(
-        &mut self,
-        message: ToRenderer,
-        say: &dyn Fn(&ToHost),
-    ) -> Option<(Document, u32, News)> {
-        if let Some((request, is_last)) = names(&message)
-            && self.cancelled.contains(&request)
-        {
-            if is_last {
-                self.cancelled.remove(&request);
-            }
-            return None;
-        }
-        if let ToRenderer::Stream {
-            request,
-            took,
-            comes,
-        } = message
-        {
-            let open = self.open.get_mut(&request).expect("it was asked for");
-            let (document, number) = (open.document, open.number);
-            let comes = match comes {
-                Told::Head => Comes::Head(std::mem::take(&mut open.reply)),
-                Told::Bytes { bytes } => {
-                    if open.is_visits {
-                        let bytes = bytes.len() as u32;
-                        say(&ToHost::Taken { request, bytes });
-                    }
-                    Comes::Bytes(bytes.to_vec())
-                }
-                Told::Ends { how } => {
-                    self.open.remove(&request);
-                    Comes::Ends(match how {
-                        How::Whole => Ends::Whole,
-                        How::Failed => Ends::Failed,
-                        How::Refused => Ends::Refused,
-                    })
-                }
-            };
-            return Some((document, number, News::Heard(comes, took.into())));
-        }
-        if let ToRenderer::Socket {
-            request,
-            took,
-            hears,
-        } = message
-        {
-            self.open.remove(&request);
-            let socket = self.sockets.get_mut(&request).expect("it was asked for");
-            let (messages, heard) = socket.hears(hears);
-            messages.iter().for_each(say);
-            let news = News::Heard(Comes::Socket(heard?), took.into());
-            return Some((socket.page, socket.number, news));
-        }
-        if let ToRenderer::Ended {
-            request,
-            end: End::Failed,
-            took,
-        } = message
-            && self.sockets.contains_key(&request)
-        {
-            let open = self
-                .open
-                .remove(&request)
-                .expect("a socket that is asked for");
-            return Some((
-                open.document,
-                open.number,
-                News::Heard(Comes::Socket(Heard::Failed), took.into()),
-            ));
-        }
-        let (document, number, came) = self.answered(message)?;
-        Some((document, number, News::Came(came)))
-    }
-
-    fn answered(&mut self, message: ToRenderer) -> Option<(Document, u32, Came)> {
+    /// Takes a message about a request. With its last one: whose it was, its number there, and what came of it.
+    pub fn hear(&mut self, message: ToRenderer) -> Option<(Document, u32, Came)> {
         const OPEN: &str = "the zone answers what was asked and has no answer";
         match message {
             ToRenderer::Answered {
@@ -344,21 +224,6 @@ impl Requests {
     }
 }
 
-/// Which request a message answers, and whether it is the last that does.
-fn names(message: &ToRenderer) -> Option<(Request, bool)> {
-    match message {
-        ToRenderer::Answered { request, .. }
-        | ToRenderer::AnswerHeader { request, .. }
-        | ToRenderer::AnswerBytes { request, .. }
-        | ToRenderer::FrameIs { request, .. } => Some((*request, false)),
-        ToRenderer::Ended { request, .. } => Some((*request, true)),
-        ToRenderer::Stream { request, comes, .. } => {
-            Some((*request, matches!(comes, Told::Ends { .. })))
-        }
-        _ => None,
-    }
-}
-
 /// What a wait for a document comes to.
 fn is_loaded(took: u32) -> Came {
     Came::Answer {
@@ -404,7 +269,6 @@ fn asking(
         document: _,
         frame,
         loads: _,
-        says: _,
     } = &*ask.sent;
     let frame = match frame {
         Some(of) => Some(FrameOf {
@@ -440,7 +304,6 @@ fn asking(
             "no-cors" => Mode::NoCors,
             "cors" => Mode::Cors,
             "navigate" => Mode::Navigate,
-            "websocket" => Mode::WebSocket,
             mode => unreachable!("a page asks nothing with the mode {mode}"),
         },
         credentials: credentials_mode(credentials),
@@ -471,8 +334,6 @@ fn asking(
             For::Frame => Destination::Frame,
             For::Audio => Destination::Audio,
             For::Video => Destination::Video,
-            For::Socket => Destination::Socket,
-            For::Events => Destination::Events,
             For::Document => unreachable!("a page leaves for a document"),
         },
         sheet,

@@ -5,7 +5,6 @@
 //
 //   node renderer/page/tests/chrome.mjs <chrome> [<name>...]
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -79,51 +78,6 @@ async function act(browser, acts) {
   }
 }
 
-// Answers a WebSocket, of which `?refuse` is none. It takes the last subprotocol, says each message again and closes as it is told:
-// `bytes 3` brings three bytes, `close 3000 why` a close frame, and `drop` an end without one.
-function speak(request, socket) {
-  if (request.url.endsWith("?refuse")) { return socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"); }
-  const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
-  const protocol = request.headers["sec-websocket-protocol"]?.split(", ").pop();
-  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${
-    protocol ? `Sec-WebSocket-Protocol: ${protocol}\r\n` : ""}\r\n`);
-  const send = (first, body) => socket.write(Buffer.concat([Buffer.from([first, body.length]), body]));
-  let closes = false;
-  const close = (code, reason) => {
-    closes = true;
-    const body = Buffer.alloc(2 + Buffer.byteLength(reason));
-    body.writeUInt16BE(code);
-    body.write(reason, 2);
-    send(0x88, code ? body : Buffer.alloc(0));
-  };
-  let rest = Buffer.alloc(0);
-  socket.on("error", () => {}).on("data", part => {
-    rest = Buffer.concat([rest, part]);
-    // No page sends more than 125 bytes at a time.
-    for (let size; rest.length >= 6 && rest.length >= (size = 6 + (rest[1] & 127)); rest = rest.subarray(size)) {
-      const mask = rest.subarray(2, 6), body = Buffer.from(rest.subarray(6, size).map((byte, i) => byte ^ mask[i % 4]));
-      const [does, ...given] = body.toString().split(" ");
-      if ((rest[0] & 15) === 8) { if (!closes) send(0x88, body); socket.end(); }
-      else if (does === "bytes") send(0x82, Buffer.from([...Array(+given[0]).keys()]));
-      else if (does === "close") close(+given[0], given.slice(1).join(" "));
-      else if (does === "drop") socket.destroy();
-      else send(rest[0], body);
-    }
-  });
-}
-
-// Sends the pieces of an event stream one after another, as `/events?status=…&type=…&stays&parts=…|…` names them, and ends behind the last
-// unless it `stays`. `$last` is the last event's id that the request says.
-async function streams(request, response, search) {
-  const given = Object.fromEntries(search.slice(1).split("&").map(of => [of.split("=")[0], of.slice(of.indexOf("=") + 1)]));
-  response.writeHead(+(given.status ?? 200), { "content-type": unescape(given.type ?? "text/event-stream") });
-  for (const part of given.parts.split("|")) {
-    response.write(Buffer.from(unescape(part).replace("$last", request.headers["last-event-id"] ?? "none"), "latin1"));
-    await new Promise(done => setTimeout(done, 20));
-  }
-  if (!("stays" in given)) response.end();
-}
-
 async function load(name) {
   const named = /<!-- person ([^>]*) -->/.exec(readFileSync(join(cases, `${name}.html`), "utf8"));
   const acts = named?.[1].split(/;\s*/).map(act => act.trim().split(/\s+/));
@@ -145,7 +99,6 @@ async function load(name) {
         response.end(JSON.stringify({ method: request.method, url: request.url, headers, body: Buffer.concat(parts).toString() }));
       }, parseInt(search.slice(1)) || 0));
     }
-    if (pathname === "/events") return streams(request, response, search);
     if (pathname === "/print.js") { response.setHeader("content-type", TYPES.js); return response.end(`{${print}}`); }
     const file = join(cases, pathname.slice(1));
     setTimeout(() => {
@@ -161,7 +114,6 @@ async function load(name) {
       response.end(readFileSync(file, "utf8").replace("/*print*/", () => `{${print}}`));
     }, Number(search.slice(1)));
   });
-  server.on("upgrade", speak);
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const profile = mkdtempSync(join(tmpdir(), "renderer-page-"));
   writeFileSync(join(profile, "fonts.conf"), FONTS);

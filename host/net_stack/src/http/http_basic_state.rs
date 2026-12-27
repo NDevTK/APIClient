@@ -123,21 +123,6 @@ impl<S: StreamSocket> HttpBasicState<S> {
         (connection, clock)
     }
 
-    /// ReleaseConnection with read_buf: the handle, and the bytes that were read past the response's head, for the
-    /// WebSocket that goes on over the connection.
-    pub fn release_connection_and_read_buffer(&mut self) -> (StreamSocketHandle<S>, Vec<u8>) {
-        let parser = self
-            .parser
-            .take()
-            .expect("a stream that read a head is initialized");
-        let read = parser.into_read_buf().span_before_offset().to_vec();
-        let connection = self
-            .connection
-            .take()
-            .expect("the connection is released once");
-        (connection, read)
-    }
-
     /// GenerateRequestLine.
     pub fn generate_request_line(&self) -> Vec<u8> {
         let parser = self.parser.as_ref().expect("the stream is initialized");

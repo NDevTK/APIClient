@@ -4,7 +4,6 @@
 //! MockClientSocketFactory does. Assertions on the NetLog, histograms, load timing and byte counts are not
 //! ported: the port has none of them.
 
-use crate::http::http_stream::HttpStream;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
@@ -247,10 +246,6 @@ impl HttpStreamFactory for Session {
                 None
             })));
         Box::new(StreamRequest(cancelled))
-    }
-
-    fn drain(&self, _stream: Rc<dyn HttpStream>) {
-        unreachable!("every test here reads its bodies to the end");
     }
 }
 
@@ -947,7 +942,7 @@ fn proxy_get() {
         assert_eq!(headers.get_content_length(), Some(100));
         assert_eq!(headers.get_http_version(), HttpVersion::new(1, 1));
     }
-    // The body is read before the transaction goes, since a session here drains none; the mock connection
+    // The body is read before the transaction goes, since HttpStream::Drain is not built; the mock connection
     // ends before the 100 bytes it announced.
     assert_eq!(
         read_transaction(&session, &trans),

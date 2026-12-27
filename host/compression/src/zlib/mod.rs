@@ -1,21 +1,17 @@
-//! Chromium 159.0.8154.112's third_party/zlib (zlib 1.4, revision 99623ef7 as README.chromium records), as net uses
-//! it: inflate with the zlib and raw wrappers for GzipSourceStream and WebSocketInflater, its decoding tables and
-//! Adler-32, and deflate as WebSocketDeflater sets it up. The tree mirrors zlib's: Chrome's x86-64 and ARM builds
-//! compile contrib/optimizations/inflate.c and inffast_chunk.c in place of inflate.c and inffast.c (BUILD.gn's
+//! Chromium 159.0.8154.112's third_party/zlib (zlib 1.4, revision 99623ef7 as README.chromium records), the
+//! decompression half that net/filter's GzipSourceStream links: inflate with the zlib and raw wrappers, its
+//! decoding tables and Adler-32. The tree mirrors zlib's: Chrome's x86-64 and ARM builds compile
+//! contrib/optimizations/inflate.c and inffast_chunk.c in place of inflate.c and inffast.c (BUILD.gn's
 //! zlib_data_chunk_simd), so those are what is ported.
 //!
-//! Not ported, because no caller here reaches them: deflate's other levels, strategies and wrappers, the gzip
-//! wrapper inside inflate (windowBits above 15; GZipHeader reads gzip's header itself), inflateBack, inflateSync,
-//! inflateSetDictionary, inflatePrime, inflateCopy, inflateMark and the gz* file functions.
+//! Not ported, because no caller here reaches them: deflate, the gzip wrapper inside inflate (windowBits above
+//! 15; GZipHeader reads gzip's header itself), inflateBack, inflateSync, inflateSetDictionary, inflatePrime,
+//! inflateCopy, inflateMark and the gz* file functions.
 
 pub mod adler32;
 pub mod contrib;
-pub mod deflate;
 pub mod inftrees;
-mod trees;
 
-#[cfg(test)]
-mod deflate_test;
 #[cfg(test)]
 mod infcover_test;
 #[cfg(test)]

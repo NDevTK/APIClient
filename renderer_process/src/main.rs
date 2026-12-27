@@ -8,7 +8,6 @@ mod layers;
 mod raster;
 mod records;
 mod requests;
-mod sockets;
 mod vectors;
 mod visit;
 
@@ -19,7 +18,7 @@ use images::Files;
 use raster::Told as Draws;
 use renderer_faces::Shared;
 use renderer_solver::{Came, Counting};
-use requests::{Asks, News, Requests};
+use requests::{Asks, Requests};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::process::exit;
@@ -84,7 +83,7 @@ fn listen(to: &Sender<ToRenderer>, draw: Option<&Sender<Draws>>) {
 }
 
 /// Says what a page did on the visit.
-fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: Told) {
+fn say_did(requests: &mut Requests, page: Number, told: Told) {
     match told {
         Told::Did(document, did) => {
             let document = requests.document(page, document);
@@ -93,17 +92,6 @@ fn say_did(requests: &mut Requests, page: Number, of: &mut Document<'_>, told: T
                 .for_each(say);
         }
         Told::Gone(number) => requests.gone(page, number).iter().for_each(say),
-        Told::Says {
-            at,
-            number,
-            says,
-            bytes,
-        } => {
-            let heard = requests.does(page, (at, number), (says, bytes), &say);
-            if let Some((heard, took)) = heard {
-                of.heard(number, heard, took);
-            }
-        }
     }
 }
 
@@ -202,13 +190,10 @@ fn run(
                     }
                     continue;
                 };
-                if let Some((document, number, news)) = requests.hear(message, &say) {
+                if let Some((document, number, came)) = requests.hear(message) {
                     let of = documents.get_mut(&document).expect("it was committed");
                     let was = of.runs;
-                    match news {
-                        News::Came(came) => of.came(number, came),
-                        News::Heard(comes, took) => of.heard(number, comes, took),
-                    }
+                    of.came(number, came);
                     if of.runs && !was {
                         running.push_back(document);
                     }
@@ -236,9 +221,9 @@ fn run(
                 let mut done = 0;
                 for ask in asks {
                     let before = did.by_ref().take(ask.behind - done);
-                    before.for_each(|did| say_did(&mut requests, document, of, did));
+                    before.for_each(|did| say_did(&mut requests, document, did));
                     done = ask.behind;
-                    match requests.ask(document, of.is_visits(), &ask) {
+                    match requests.ask(document, &ask) {
                         Asks::Zone(messages) => messages.iter().for_each(say),
                         Asks::Waits => {}
                         Asks::Came(came) => of.came(ask.number, came),
@@ -248,7 +233,7 @@ fn run(
                         }
                     }
                 }
-                did.for_each(|did| say_did(&mut requests, document, of, did));
+                did.for_each(|did| say_did(&mut requests, document, did));
                 faces::asks(&mut faces.table()).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
                 let (records, sightings) = of.records();
