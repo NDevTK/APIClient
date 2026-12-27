@@ -6,6 +6,7 @@
 //! undoing, and the clipboard. The next diffs build: editing commands on ranges of the document;
 //! and the paste as an act of the person's of its own. Absence shows as: an editor whose keys are heard and write nothing.
 
+use crate::editing::frame_selection::{self, Moves};
 use crate::member::web;
 use crate::person;
 use crate::select_type::{self, Does, Fires};
@@ -281,8 +282,14 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     WRITES,
                 );
             }
-            if typing::moves(store, s.mem, at, &of.key, of.keys) {
-                return Next::Return(Value::UNDEFINED);
+            let is_far = of.keys.control || of.keys.meta;
+            if is_far && !of.keys.alt && of.key.eq_ignore_ascii_case("a") {
+                return s.run_last(web(store).selects_all, [Value::object(at)]);
+            }
+            match need!(frame_selection::key(s, at, &of.key, of.keys)) {
+                Moves::No => {}
+                Moves::Moved => return Next::Return(Value::UNDEFINED),
+                Moves::Selects => return s.run_last(web(store).selected, [Value::object(at)]),
             }
             let is_free = !(of.keys.control || of.keys.meta || of.keys.alt);
             match (&of.key[..], by) {
@@ -327,7 +334,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 // Input Events 2 §4.1.2: in a field of one line it submits, behind the event for what was written.
                 return s.to(SUBMITS);
             }
-            if !write.goes_into(store, s.mem, at) {
+            if !write.goes_into(s.interpreter, s.mem, at) {
                 return Next::Return(Value::UNDEFINED);
             }
             let event = write.event(s, "input", 0);

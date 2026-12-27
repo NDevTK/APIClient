@@ -7,6 +7,7 @@
 //! target of the pointer that a script sets; and the selection as something that is drawn. Absence shows as: a button in a frame that is
 //! turned that does nothing, a page's own image as the cursor that is an arrow, a menu that stays open under a pointer that nothing is under any more, and a slider that stops at its edge.
 
+use crate::editing::selection_controller::{self, Kind as Goes};
 use crate::event;
 use crate::focus;
 use crate::member::web;
@@ -162,7 +163,8 @@ fn event_of(s: &mut Step<'_, '_>, kind: &str, act: &Pointer, related: Value) -> 
         }
         _ if is_of_mouse(kind) => Home::MouseEvent,
         _ => {
-            let pressure = if act.buttons == 0 { 0.0 } else { 0.5 };
+            let is_down = act.buttons != 0 && kind != "contextmenu";
+            let pressure = if is_down { 0.5 } else { 0.0 };
             given.extend([
                 ("pointerId", Value::int(1)),
                 ("pointerType", mouse),
@@ -259,6 +261,28 @@ fn common(store: &Store, mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> Option<Ref<No
     let around = pointed::around(store, mem, Some(b));
     let mut all = pointed::around(store, mem, Some(a)).into_iter();
     all.find(|r| around.contains(r))
+}
+
+/// Has the selection go by an act at an element, and then the machine on.
+fn selects(
+    s: &mut Step<'_, '_>,
+    act: &Pointer,
+    (kind, at): (Goes, Ref<Node>),
+    [into, then]: [usize; 2],
+) -> Next {
+    let clicks = match act.act {
+        Act::Press(_, clicks) | Act::Release(_, clicks) => clicks,
+        _ => 0,
+    };
+    let given = selection_controller::Act {
+        kind,
+        at,
+        point: act.at,
+        clicks,
+        shift: act.keys.shift,
+    };
+    let given = selection_controller::given(s.mem, &given);
+    s.run(web(s.interpreter.store).selects, [given], into, then as i32)
 }
 
 /// The task of an act of the pointer: `A` has it, as `queue` wrote it.
@@ -424,7 +448,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 (Act::Wheel(_), Some(r)) => plan.has("wheel", r, None),
                 (Act::Press(button, _), Some(r)) => {
                     // Nothing is clicked on a scroll bar.
-                    let pressed = if is_off(s, r) || bar.is_some() {
+                    let pressed = if button == 0 && is_off(s, r) || bar.is_some() {
                         Ref::NONE
                     } else {
                         r
@@ -449,7 +473,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let pressed = std::mem::take(&mut pointed::edit(s.mem, document).pressed);
                     let pressed = pressed.some();
                     let on = pressed.and_then(|pressed| common(store, s.mem, pressed, r));
-                    if let Some(on) = on.filter(|_| !is_off(s, r)) {
+                    if let Some(on) = on.filter(|_| button != 0 || !is_off(s, r)) {
                         plan.has(if button == 0 { "click" } else { "auxclick" }, on, None);
                         if button == 0 && clicks == 2 {
                             plan.has("dblclick", on, None);
@@ -475,6 +499,16 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let Some(kind) = get(s, 0) else {
                 if matches!(act.act, Act::Release(..)) {
                     pointed::edit(s.mem, document).is_quiet = 0;
+                    // What was selected is let go of behind the click, but by the button of the menu, which is for that.
+                    if matches!(act.act, Act::Release(2, _)) {
+                        selection_controller::ends(s.interpreter, s.mem);
+                    }
+                    if act.buttons & 1 == 0
+                        && selection_controller::is_pressed(s.interpreter, s.mem)
+                    {
+                        let at = pointed::over(s.mem, document).unwrap_or(document);
+                        return selects(s, &act, (Goes::Release, at), [GOT, TELLS as usize]);
+                    }
                 }
                 let turned = node::of_value(s.at(TURNED)).some();
                 let over = turned.or_else(|| pointed::over(s.mem, document));
@@ -556,6 +590,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if name == "pointerdown" && is_canceled {
                 pointed::edit(s.mem, document).is_quiet = 1;
             }
+            if name == "mouseup" && is_canceled {
+                selection_controller::ends(s.interpreter, s.mem);
+            }
             match &name[..] {
                 "pointerdown" | "pointerup" if raised::layers(s.mem, document).is_some() => {
                     let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
@@ -612,7 +649,12 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 }
             }
         }
-        BARE => s.run(web(store).refocus, [Value::HOLE, Value::int(0)], GOT, TELLS),
+        BARE => s.run(
+            web(store).refocus,
+            [Value::HOLE, Value::int(0)],
+            GOT,
+            PRESSES,
+        ),
         TAKEN => {
             let found = s.at(GOT);
             if found == Value::NULL {
@@ -622,19 +664,16 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             }
             let states = States { store, mem: s.mem };
             let is_seen = focus::is_always_seen(states, node::of_value(found));
-            let flags = if is_seen { 0 } else { focus::UNSEEN };
+            let flags = if is_seen { 0 } else { focus::UNSEEN } | focus::PRESSED;
             kept::set_pointed(s.mem, document, true);
-            let then = match act.act {
-                Act::Press(0, _) => PRESSES,
-                _ => TELLS,
-            };
-            s.run(web(store).refocus, [found, Value::int(flags)], GOT, then)
+            s.run(web(store).refocus, [found, Value::int(flags)], GOT, PRESSES)
         }
-        // What the event of the last one of the plan does to a select.
+        // What the event of the last one of the plan does to a select, and to what is selected.
         stage @ (PRESSES | DRAGS | RELEASES) => {
             let last = s.number(DONE) as u32 - 1;
             let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, last * 3 + 1);
             let at = node::of_value(at.expect("a target"));
+            let goes_on = selection_controller::is_pressed(s.interpreter, s.mem);
             if stage == RELEASES {
                 return match need!(select_type::releases(s, at)) {
                     None | Some((_, Fires::Nothing)) => s.to(TELLS),
@@ -643,6 +682,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                         s.run(web(store).choice_tells, given, GOT, TELLS)
                     }
                 };
+            }
+            // Another button does nothing to a control, and what is selected goes by it all the same.
+            if matches!(act.act, Act::Press(button, _) if button != 0) {
+                return selects(s, &act, (Goes::Press, at), [GOT, TELLS as usize]);
             }
             if stage == PRESSES && at_date(s, at) {
                 let part = pointed::parts(s.mem, at)[0].unwrap_or(0);
@@ -659,10 +702,18 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 return s.run(web(store).picker_opens, [Value::object(at)], GOT, TELLS);
             }
             match stage {
-                PRESSES => need!(select_type::presses(s, at, act.keys)),
-                _ => need!(select_type::drags(s, at)),
+                PRESSES => {
+                    need!(select_type::presses(s, at, act.keys));
+                    selects(s, &act, (Goes::Press, at), [GOT, TELLS as usize])
+                }
+                _ => {
+                    need!(select_type::drags(s, at));
+                    match goes_on {
+                        true => selects(s, &act, (Goes::Drag, at), [GOT, TELLS as usize]),
+                        false => s.to(TELLS),
+                    }
+                }
             }
-            s.to(TELLS)
         }
         _ => {
             let Act::Wheel(delta) = act.act else {

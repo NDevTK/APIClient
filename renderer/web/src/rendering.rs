@@ -262,7 +262,8 @@ pub fn waits_near(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>)
     ask(interpreter, mem);
 }
 
-/// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it.
+/// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it, and
+/// of its end where there is a promise of that.
 pub fn scrolled(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
@@ -472,7 +473,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let document = window::document(s.interpreter, s.mem);
             let is_held = stage == ENDS
                 && pointed::held(s.mem, document).is_some_and(|of| Value::object(of.of) == target);
-            if is_told || is_held {
+            let is_endless = stage == ENDS
+                && nth(s, done).is_some_and(|now| cell(s.mem, now, PROMISE) == Value::UNDEFINED);
+            if is_told || is_held || is_endless {
                 return Next::More;
             }
             let kind = if stage == SCROLLED {
@@ -580,6 +583,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             };
             s.set_number(DONE, f64::from(done + 1));
             let promise = cell(s.mem, now, PROMISE);
+            if promise == Value::UNDEFINED {
+                return Next::More;
+            }
             let result = scroll_result(s.interpreter, s.mem);
             let given = [promise, result, Value::FALSE, Value::TRUE];
             s.run(Machine::Settle, given, GOT, SETTLES)
