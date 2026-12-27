@@ -240,6 +240,15 @@ fn is_off(states: States<'_>, r: Ref<Node>) -> bool {
         || states.is_one(r, &["option", "optgroup"]) && is_in_one()
 }
 
+/// Whether a button was down as the act came. The release of one may have gone to the picker that its press opened, of which no document hears.
+fn was_held(act: &Pointer) -> bool {
+    match act.act {
+        Act::Press(..) => act.buttons.count_ones() > 1,
+        Act::Release(..) => true,
+        Act::Move | Act::Leave | Act::Wheel(_) => act.buttons != 0,
+    }
+}
+
 /// Whether a press of the document itself is on that moves over what it shows of others: these hear of the release alone.
 fn has_drag(s: &Step<'_, '_>, document: Ref<Node>, act: &Pointer) -> bool {
     let keeps = pointed::of(s.mem, document).is_some_and(|of| of.keeps.some().is_some());
@@ -308,6 +317,11 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             picker::points(s, &act)
         }
         0 | LEFT => {
+            if !was_held(&act)
+                && pointed::of(s.mem, document).is_some_and(|of| of.keeps.some().is_some())
+            {
+                pointed::edit(s.mem, document).keeps = Ref::NONE;
+            }
             let slide = pointed::held(s.mem, document);
             if let (Some(slide), Act::Move) = (slide, act.act) {
                 need!(scroll_bar::moves(s, slide, act.at));
