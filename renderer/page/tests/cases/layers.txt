@@ -1,0 +1,32 @@
+# Google Chrome for Testing 159.0.8154.112
+d ::backdrop display=block;position=absolute;top=auto;right=auto;bottom=auto;left=auto;width=auto;height=auto;backgroundColor=rgba(0, 0, 0, 0);pointerEvents=auto;overflow=visible;zIndex=auto;float=none;overlay=none;color=rgb(0, 0, 0);fontSize=20px;borderTopWidth=0px;marginTop=0px;visibility=visible;opacity=1
+p ::backdrop display=block;position=absolute;top=auto;right=auto;bottom=auto;left=auto;width=auto;height=auto;backgroundColor=rgba(0, 0, 0, 0);pointerEvents=auto;overflow=visible;zIndex=auto;float=none;overlay=none;color=rgb(0, 0, 0);fontSize=20px;borderTopWidth=0px;marginTop=0px;visibility=visible;opacity=1
+d  display=block;position=fixed;top=10px;right=0px;bottom=0px;left=0px;width=20px;height=20px;backgroundColor=rgb(255, 255, 255);pointerEvents=auto;overflow=auto;zIndex=auto;float=none;overlay=auto;color=rgb(0, 0, 0);fontSize=20px;borderTopWidth=3px;marginTop=322px;visibility=visible;opacity=1
+d ::backdrop display=block;position=fixed;top=0px;right=0px;bottom=0px;left=0px;width=1265px;height=720px;backgroundColor=rgba(0, 0, 0, 0.1);pointerEvents=auto;overflow=visible;zIndex=auto;float=none;overlay=none;color=rgb(0, 0, 0);fontSize=20px;borderTopWidth=0px;marginTop=0px;visibility=visible;opacity=1
+599.5,332,66,66 null 600 332
+d d,html
+d  display=block;position=absolute;top=10px;right=0px;bottom=-36px;left=0px;width=20px;height=20px;backgroundColor=rgb(255, 255, 255);pointerEvents=auto;overflow=visible;zIndex=auto;float=none;overlay=none;color=rgb(0, 0, 0);fontSize=20px;borderTopWidth=3px;marginTop=0px;visibility=visible;opacity=1
+50,50,66,66
+p  display=block;position=absolute;top=5px;right=0px;bottom=0px;left=5px;width=30px;height=20px;backgroundColor=rgb(255, 255, 255);pointerEvents=auto;overflow=auto;zIndex=auto;float=none;overlay=auto;color=rgb(0, 0, 0);fontSize=20px;borderTopWidth=3px;marginTop=3px;visibility=visible;opacity=1
+p ::backdrop display=block;position=fixed;top=0px;right=0px;bottom=0px;left=0px;width=1265px;height=720px;backgroundColor=rgba(0, 0, 0, 0);pointerEvents=none;overflow=visible;zIndex=auto;float=none;overlay=none;color=rgb(0, 0, 0);fontSize=20px;borderTopWidth=0px;marginTop=0px;visibility=visible;opacity=1
+8,8,46,36 2,1,20,20 null 8 8
+q  display=block;position=absolute;top=0px;right=1229px;bottom=684px;left=0px;width=20px;height=20px;backgroundColor=rgb(255, 255, 255);pointerEvents=auto;overflow=auto;zIndex=auto;float=none;overlay=auto;color=rgb(0, 0, 0);fontSize=20px;borderTopWidth=3px;marginTop=0px;visibility=visible;opacity=1
+0,0,36,36 null 0
+8,-92,46,36 0,-100,36,36
+ s,body,html
+0,0,0,0
+hidden
+bt closed null
+false 53,-47,30,20
+none
+0,0,20,20 30,10,20,20 x
+1245,700,20,20
+3000 0,3000,36,36
+609.5,332,46,56 x x 20
+bt open auto
+d,html
+0,0,36,36 q,d,html
+bt closed auto
+0,0,0,0 true
+tg closed auto
+tg closed auto

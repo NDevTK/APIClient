@@ -246,6 +246,8 @@ pub struct BoxStyle {
     /// css-contain-3 §4.1 `content-visibility: hidden`: nothing in it is painted or hit. It is laid out all the same, for who asks for a
     /// place in it.
     pub skips: bool,
+    /// css-position-4 §3: it is in the top layer, so the window holds it.
+    pub is_top: bool,
     /// How it lays out its items, of a flex container, and what it says as an item itself.
     pub flex: Option<Flex>,
     /// The same of a grid container.
@@ -574,6 +576,14 @@ impl Styles {
         of.own = self.boxes.put(own);
     }
 
+    /// For a box of the top layer.
+    pub fn on_top(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        debug_assert!(own.is_out_of_flow(), "`Styles` takes it out of the flow");
+        own.is_top = true;
+        of.own = self.boxes.put(own);
+    }
+
     /// Quirks Mode §3.6 and §3.7, for the root and its body.
     pub fn filling(&mut self, of: &mut Styled) {
         let own = &of.own;
@@ -748,6 +758,7 @@ impl BoxStyle {
             is_anonymous: false,
             contained: contained(style),
             is_alone: is_alone(style),
+            is_top: false,
             skips: skips(style),
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
             grid: None,
@@ -857,6 +868,7 @@ impl BoxStyle {
             is_anonymous: true,
             contained: [None; 2],
             is_alone: false,
+            is_top: false,
             skips: false,
             flex: None,
             grid: None,

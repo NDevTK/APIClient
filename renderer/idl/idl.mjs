@@ -50,6 +50,7 @@ const INTERFACES = `
   CacheStorage
   CharacterData
   CloseEvent
+  CloseWatcher
   CommandEvent
   Comment
   CompositionEvent
@@ -314,6 +315,9 @@ const KNOWN = {
   "HTMLTemplateElement.shadowRootSlotAssignment": ["named manual", "named", "named"],
 };
 
+// The names that HTML §4.10.6 and §6.12.1 give attributes that the files leave unsaid.
+const CONTENT = { commandForElement: "commandfor", popoverTargetElement: "popovertarget" };
+
 // What HTML's text says of a reflecting attribute beside its IDL: "limited to only positive numbers and has a default value of 20".
 const SAYS = { "HTMLInputElement.size": "[ReflectPositive, ReflectDefault=20]" }; // §4.10.5.3.3
 
@@ -519,7 +523,7 @@ function reflects(home, member) {
   const states = KNOWN[`${home}.${member.name}`];
   if (states) known.add(`${home}.${member.name}`);
   if (!plain && !states) return "None";
-  const content = plain?.rhs?.value ?? states?.[4] ?? member.name.toLowerCase();
+  const content = plain?.rhs?.value ?? CONTENT[member.name] ?? states?.[4] ?? member.name.toLowerCase();
   const name = quote(typeof content === "string" && content.startsWith('"') ? JSON.parse(content) : content);
   const { nullable, idlType, generic } = member.idlType;
   const byDefault = has("ReflectDefault")?.rhs.value;

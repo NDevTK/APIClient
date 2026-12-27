@@ -3,6 +3,7 @@
 use crate::animation;
 use crate::control;
 use crate::details;
+use crate::dialog;
 use crate::exception;
 use crate::focus;
 use crate::frames;
@@ -21,7 +22,7 @@ use renderer_dom::custom::{self, Registry, Walk};
 use renderer_dom::focus as kept;
 pub use renderer_dom::node::is_connected;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, Tree, observe, shadow};
+use renderer_dom::{Kind, Tree, observe, raised, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step, operands};
@@ -485,6 +486,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                             continue;
                         }
                         kept::register(s.mem, next);
+                        dialog::entered(s.interpreter, s.mem, next);
                         if refresh::is_meta(s.mem, next) {
                             refresh::meta(s.interpreter, s.mem, next);
                         }
@@ -641,6 +643,7 @@ fn has_walks(mem: &Mem, r: Ref<Node>) -> bool {
 /// Notes that a node is to leave its parent, for the custom elements and the slots in it, and for the slot that shows it.
 pub fn leaves(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     animation::css::left(store, mem, r);
+    raised::leaves(mem, r);
     shadow::child_changes(store, mem, r);
     shadow::leaves(store, mem, r);
     if let Some(registry) = custom::of(mem, r)

@@ -4,6 +4,7 @@ use crate::animation;
 use crate::collection::{self, Filter};
 use crate::control;
 use crate::details;
+use crate::dialog;
 use crate::exception;
 use crate::frames::{self, Frame};
 use crate::given::{Given, GivenText};
@@ -14,6 +15,7 @@ use crate::links;
 use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
 use crate::player;
+use crate::popover;
 use crate::reflect::{is_space, lower};
 use crate::refresh;
 use crate::script;
@@ -199,7 +201,9 @@ pub fn change_of(
     value: Option<Value>,
 ) {
     let before = control::before(interpreter.store, mem, element, name);
-    let was_open = details::is_open(interpreter, mem, element);
+    let was_open =
+        details::is_open(interpreter, mem, element) || dialog::is_open(interpreter, mem, element);
+    let was_popover = popover::before(interpreter, mem, element, name);
     let is_named = matches!(name, name if name == QName::plain(Name::SLOT) || name == QName::plain(Name::NAME));
     let old = is_named.then(|| attributes::get(mem, element, name));
     let reacts = custom::of(mem, element)
@@ -225,6 +229,9 @@ pub fn change_of(
     }
     script::changed(interpreter, mem, element, name, value.is_some());
     details::changed(interpreter, mem, element, name, was_open);
+    dialog::changed(interpreter, mem, element, name, was_open);
+    popover::changed(interpreter, mem, element, name, was_popover);
+    node::set_named(mem, element, name.local(), Ref::NONE);
     if refresh::is_meta(mem, element) {
         refresh::meta(interpreter, mem, element);
     }
@@ -258,6 +265,7 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> O
             }
         }
         name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
+        name if name == QName::html(Name::DIALOG) => dialog::entered(interpreter, mem, r),
         name if name == QName::html(Name::SOURCE) => {
             player::inserted(interpreter, mem, mem.get(r).parent(), r);
         }

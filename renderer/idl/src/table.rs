@@ -32,6 +32,7 @@ pub enum Home {
     CaretPosition,
     CacheStorage,
     CloseEvent,
+    CloseWatcher,
     CommandEvent,
     Comment,
     UIEvent,
@@ -448,6 +449,7 @@ pub const HOMES: &[Home] = &[
     Home::CaretPosition,
     Home::CacheStorage,
     Home::CloseEvent,
+    Home::CloseWatcher,
     Home::CommandEvent,
     Home::Comment,
     Home::UIEvent,
@@ -952,6 +954,7 @@ pub enum T {
     ClampedUnsignedLongOrConstrainULongRange,
     Clipboard,
     CloseEventInit,
+    CloseWatcherOptions,
     ColorSpaceConversion,
     CommandEventInit,
     Comment,
@@ -1816,6 +1819,7 @@ pub static TYPES: &[Type] = &[
     Union(&[T::ClampedUnsignedLong as _, T::ConstrainULongRange as _]),
     Unbuilt("Clipboard"),
     Fields(&CLOSE_EVENT_INIT),
+    Fields(&CLOSE_WATCHER_OPTIONS),
     Enumeration("ColorSpaceConversion", &["none", "default"]),
     Fields(&COMMAND_EVENT_INIT),
     Is(Home::Comment),
@@ -2626,6 +2630,9 @@ static CLOSE_EVENT_INIT: Dictionary = Dictionary { name: "CloseEventInit", paren
     ("code", T::UnsignedShort as _, Default(Literal::Number(0.0))),
     ("reason", T::USVString as _, Default(Literal::Text(""))),
     ("wasClean", T::Boolean as _, Default(Literal::Boolean(false))),
+] };
+static CLOSE_WATCHER_OPTIONS: Dictionary = Dictionary { name: "CloseWatcherOptions", parent: None, members: &[
+    ("signal", T::AbortSignal as _, Optional),
 ] };
 static COMMAND_EVENT_INIT: Dictionary = Dictionary { name: "CommandEventInit", parent: Some(&EVENT_INIT), members: &[
     ("command", T::DOMString as _, Default(Literal::Text(""))),
@@ -4012,6 +4019,19 @@ Interface {
         Member { name: "wasClean", flags: 0, what: Attribute(&[(T::Boolean as _, Required)], Never, None) },
         Member { name: "code", flags: 0, what: Attribute(&[(T::UnsignedShort as _, Required)], Never, None) },
         Member { name: "reason", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
+    ],
+},
+Interface {
+    name: "CloseWatcher", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
+    constructors: &[&[(T::CloseWatcherOptions as _, Default(Literal::Empty))]], factory: None,
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "requestClose", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Undefined as _ }]) },
+        Member { name: "close", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Undefined as _ }]) },
+        Member { name: "destroy", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Undefined as _ }]) },
+        Member { name: "oncancel", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
+        Member { name: "onclose", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
     ],
 },
 Interface {
@@ -5696,7 +5716,7 @@ Interface {
     special: Special { ..Special::NONE },
     members: &[
         Member { name: "command", flags: flag::REACTIONS, what: Attribute(&[(T::DOMString as _, Required)], Yes, Some(Reflect { content: "command", how: How::Text, reads: false })) },
-        Member { name: "commandForElement", flags: flag::REACTIONS, what: Attribute(&[(T::ElementOrNull as _, Required)], Yes, Some(Reflect { content: "commandforelement", how: How::Element, reads: true })) },
+        Member { name: "commandForElement", flags: flag::REACTIONS, what: Attribute(&[(T::ElementOrNull as _, Required)], Yes, Some(Reflect { content: "commandfor", how: How::Element, reads: true })) },
         Member { name: "disabled", flags: flag::REACTIONS, what: Attribute(&[(T::Boolean as _, Required)], Yes, Some(Reflect { content: "disabled", how: How::Boolean, reads: true })) },
         Member { name: "form", flags: 0, what: Attribute(&[(T::HTMLFormElementOrNull as _, Required)], Never, None) },
         Member { name: "formAction", flags: flag::REACTIONS, what: Attribute(&[(T::USVString as _, Required)], Yes, Some(Reflect { content: "formaction", how: How::Text, reads: false })) },
@@ -5714,7 +5734,7 @@ Interface {
         Member { name: "reportValidity", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Boolean as _ }]) },
         Member { name: "setCustomValidity", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::Undefined as _ }]) },
         Member { name: "labels", flags: 0, what: Attribute(&[(T::NodeList as _, Required)], Never, None) },
-        Member { name: "popoverTargetElement", flags: flag::REACTIONS, what: Attribute(&[(T::ElementOrNull as _, Required)], Yes, Some(Reflect { content: "popovertargetelement", how: How::Element, reads: true })) },
+        Member { name: "popoverTargetElement", flags: flag::REACTIONS, what: Attribute(&[(T::ElementOrNull as _, Required)], Yes, Some(Reflect { content: "popovertarget", how: How::Element, reads: true })) },
         Member { name: "popoverTargetAction", flags: flag::REACTIONS, what: Attribute(&[(T::DOMString as _, Required)], Yes, Some(Reflect { content: "popovertargetaction", how: How::Known(&Known { words: &["toggle", "show", "hide"], missing: Some("toggle"), invalid: Some("toggle"), empty: Some("toggle") }, false), reads: true })) },
     ],
 },
@@ -6106,7 +6126,7 @@ Interface {
         Member { name: "showPicker", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Undefined as _ }]) },
         Member { name: "align", flags: flag::REACTIONS, what: Attribute(&[(T::DOMString as _, Required)], Yes, Some(Reflect { content: "align", how: How::Text, reads: true })) },
         Member { name: "useMap", flags: flag::REACTIONS, what: Attribute(&[(T::DOMString as _, Required)], Yes, Some(Reflect { content: "usemap", how: How::Text, reads: true })) },
-        Member { name: "popoverTargetElement", flags: flag::REACTIONS, what: Attribute(&[(T::ElementOrNull as _, Required)], Yes, Some(Reflect { content: "popovertargetelement", how: How::Element, reads: true })) },
+        Member { name: "popoverTargetElement", flags: flag::REACTIONS, what: Attribute(&[(T::ElementOrNull as _, Required)], Yes, Some(Reflect { content: "popovertarget", how: How::Element, reads: true })) },
         Member { name: "popoverTargetAction", flags: flag::REACTIONS, what: Attribute(&[(T::DOMString as _, Required)], Yes, Some(Reflect { content: "popovertargetaction", how: How::Known(&Known { words: &["toggle", "show", "hide"], missing: Some("toggle"), invalid: Some("toggle"), empty: Some("toggle") }, false), reads: true })) },
     ],
 },

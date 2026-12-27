@@ -18,7 +18,9 @@ pub mod canvas;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
+mod close_watcher;
 pub mod collection;
+mod command;
 pub mod computed;
 pub mod control;
 pub mod convert;
@@ -29,6 +31,7 @@ pub mod css;
 pub mod custom_elements;
 pub mod details;
 pub mod devices;
+mod dialog;
 mod direction;
 pub mod document;
 pub mod element;
@@ -86,6 +89,7 @@ mod player;
 pub mod plugins;
 mod pointer;
 pub mod policy;
+mod popover;
 pub mod range;
 pub mod reflect;
 pub mod refresh;
@@ -117,6 +121,7 @@ pub mod tables;
 pub mod target;
 pub mod tasks;
 pub mod timeline;
+mod toggling;
 pub mod tokens;
 pub mod traversal;
 pub mod tree;
@@ -229,6 +234,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CanvasRenderingContext2D, canvas::CONTEXT),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
+    (Home::CloseWatcher, &[close_watcher::CLOSE_WATCHER]),
     (Home::Comment, &[character_data::COMMENT]),
         (Home::CompositionEvent, &[event::NEW_ONE, keyboard::COMPOSITION]),
     (Home::CookieChangeEvent, &[event::NEW_ONE]),
@@ -385,13 +391,14 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLAnchorElement, &[hyperlink::LINK, hyperlink::TEXT]),
     (Home::HTMLAreaElement, &[hyperlink::LINK]),
     (Home::HTMLBaseElement, &[address::BASE]),
-    (Home::HTMLButtonElement, &[forms::BUTTON, validity::CONTROL]),
+    (Home::HTMLButtonElement, &[forms::BUTTON, command::BUTTON, validity::CONTROL]),
     (Home::HTMLCanvasElement, &[canvas::ELEMENT]),
     (Home::HTMLAllCollection, &[collection::HTML_ALL_COLLECTION]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
+    (Home::HTMLDialogElement, &[dialog::DIALOG_ELEMENT]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, html_element::HTML, html_element::NONCE, inner_text::HTML, view::HTML]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, html_element::HTML, html_element::NONCE, inner_text::HTML, view::HTML, popover::ELEMENT]),
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),

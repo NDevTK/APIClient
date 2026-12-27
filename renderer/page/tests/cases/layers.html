@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>
+  body { margin: 0; height: 3000px; font: 20px/1 Ahem; }
+</style>
+<body>
+<div id=t style="transform:translate(50px,50px);overflow:hidden;width:40px;height:40px;opacity:0.5;position:relative"><dialog id=d style="top:10px">d</dialog><div id=p popover style="position:static;width:30px;height:20px;top:5px;left:5px;margin:3px;float:left">p<span id=s style="position:fixed;top:1px;left:2px">s</span></div><div popover=manual id=q style="position:absolute;top:auto;left:auto;right:auto;bottom:auto;margin:0">q</div></div>
+<script>
+const $=id=>document.getElementById(id);
+const P=["display","position","top","right","bottom","left","width","height","backgroundColor","pointerEvents","overflow","zIndex","float","overlay","color","fontSize","borderTopWidth","marginTop","visibility","opacity"];
+const show=(e,ps)=>{const s=getComputedStyle(e,ps);print(e.id,ps||"",P.map(p=>p+"="+s[p]).join(";"))};
+const r=e=>{const b=e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]};
+for(const e of [d,p])show(e,"::backdrop");
+d.showModal();show(d);show(d,"::backdrop");print(r(d),d.offsetParent&&d.offsetParent.id,d.offsetLeft,d.offsetTop);
+print(document.elementFromPoint(600,600).id,document.elementsFromPoint(600,600).map(e=>e.id||e.localName));
+d.close();d.show();show(d);print(r(d));d.close();
+p.showPopover();show(p);show(p,"::backdrop");print(r(p),r($("s")),p.offsetParent&&p.offsetParent.id,p.offsetLeft,p.offsetTop);
+q.showPopover();show(q);print(r(q),q.offsetParent&&q.offsetParent.id,q.offsetTop);
+scrollTo(0,100);print(r(p),r(q));
+print(document.elementFromPoint(600,600).id,document.elementsFromPoint(8,8).map(e=>e.id||e.localName));
+t.style.display="none";print(r(p));t.style.display="";t.style.visibility="hidden";print(getComputedStyle(p).visibility);t.style.visibility="";
+p.addEventListener("beforetoggle",e=>print("bt",e.newState,p.popover));p.addEventListener("toggle",e=>print("tg",e.newState,p.popover));
+p.removeAttribute("popover");print(p.matches(":popover-open"),r(p));
+print(getComputedStyle(p).overlay);
+{ p.popover="auto"; const f=document.createElement("div"); f.style.cssText="display:flex;padding:10px"; f.innerHTML="<span>a</span><div popover=manual id=x style='inset:auto;margin:0;border:0;padding:0'>x</div><span id=y>b</span>"; document.body.prepend(f); scrollTo(0,0); $("x").showPopover(); print(r($("x")),r($("y")),document.elementFromPoint(5,5).id); $("x").style.cssText+="position:absolute;right:0;bottom:0"; print(r($("x"))); $("x").style.cssText="top:3000px;margin:0"; print(document.documentElement.scrollHeight,r($("x"))); $("x").hidePopover(); f.remove(); }
+{ const g=document.createElement("div"); g.style.cssText="opacity:0;clip-path:inset(0 100% 0 0);filter:blur(1px)"; g.innerHTML="<dialog id=x><div id=z style='height:10px'></div></dialog>"; document.body.prepend(g); $("x").showModal(); print(r($("x")),document.elementFromPoint(640,300).id,$("z").offsetParent&&$("z").offsetParent.id,$("z").offsetTop); $("x").close(); g.remove(); }
+{ q.hidePopover(); d.showModal(); p.showPopover(); print(document.elementsFromPoint(20,20).map(e=>e.id||e.localName)); d.append(q); q.showPopover(); print(r(q),document.elementsFromPoint(5,5).map(e=>e.id||e.localName)); p.hidePopover(); d.close(); print(r(q),q.matches(":popover-open")); }
+</script>

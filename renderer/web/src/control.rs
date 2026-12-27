@@ -397,12 +397,7 @@ impl States<'_> {
     pub fn labeled(self, label: Ref<Node>) -> Option<Ref<Node>> {
         if let Some(id) = self.value(label, "for") {
             let id = text::whole(self.store, self.mem, id);
-            let mut all = self.tree(self.root(label));
-            let found = all.find(|r| {
-                self.mem.get(*r).is_a(Kind::Element)
-                    && (self.value(*r, "id"))
-                        .is_some_and(|own| text::whole(self.store, self.mem, own) == id)
-            });
+            let found = self.by_id(self.root(label), &id);
             return found.filter(|r| self.is_labelable(*r));
         }
         let mut inside = self.tree(label).skip(1);
@@ -451,9 +446,17 @@ impl States<'_> {
 
     /// HTML §4.10.6 The button element, the state of its `type`.
     pub fn button_type(self, r: Ref<Node>) -> &'static str {
+        let is_plain = || {
+            let parent = self.parent(r);
+            self.has(r, "command")
+                || self.has(r, "commandfor")
+                || parent.is_some_and(|parent| self.is_one(parent, &["select"]))
+        };
         match &self.keyword(r, "type")[..] {
             "reset" => "reset",
             "button" => "button",
+            "submit" => "submit",
+            _ if is_plain() => "button",
             _ => "submit",
         }
     }
