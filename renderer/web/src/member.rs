@@ -215,6 +215,9 @@ pub struct Web {
     pub powers: Machine,
     pub primes: Machine,
     pub seals: Machine,
+    /// `audio::render::renders` and `audio::context::turns`.
+    pub render_audio: Machine,
+    pub turn_audio: Machine,
     /// `caches::came`.
     pub cache_came: Machine,
     /// `cookie::read`.
@@ -331,6 +334,8 @@ pub struct Thread {
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
     pub html: Html,
+    /// What the sounds of a page are made with.
+    pub audio: crate::audio::Made,
     /// The key under which an object keeps its listeners.
     pub listeners: Name,
     /// The key under which an image keeps its request.
@@ -418,7 +423,6 @@ impl Web {
         &self.bound[usize::from(number)].takes
     }
 
-    /// The message of a refusal by the member that a context is of.
     /// The context of a member that did not run itself.
     pub fn context_by_name(&self, home: Home, name: &str) -> i32 {
         let is_it = |of: &Bound| of.home == home && of.name == name;
@@ -426,6 +430,7 @@ impl Web {
         context(place.expect("a member that is built") as u16, 0)
     }
 
+    /// The message of a refusal by the member that a context is of.
     pub fn refusal(&self, context: i32, why: &str) -> String {
         let bound = &self.bound[(context >> 8) as usize];
         let (name, of) = (bound.name, bound.home.interface().name);
@@ -454,13 +459,16 @@ impl Web {
     }
 }
 
-/// Web IDL §3.6 Overload resolution algorithm: what the function takes that is given these values.
+/// What Chrome says where `takes` finds none.
+pub const UNRESOLVED: &str = "Overload resolution failed.";
+
+/// Web IDL §3.6 Overload resolution algorithm: what the function takes that is given these values, or none where it takes no such object.
 pub fn takes(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     number: u16,
     given: &[Value],
-) -> Arguments {
+) -> Option<Arguments> {
     let all = web(interpreter.store).overloads(number);
     let ([] | [_]) = all else {
         let longest = all.iter().map(|takes| takes.len()).max();
@@ -473,19 +481,23 @@ pub fn takes(
         let [first, others @ ..] = &left[..] else {
             // Too few were given for any: the one that wants the least says so.
             let least = all.iter().min_by_key(|takes| needs(takes));
-            return least.expect("two overloads");
+            return least.copied();
         };
         // "Distinguishing argument index": the first place where they take different types.
         let kind = |takes: &Arguments, i| taken(takes, i, count as u32).map(|taken| taken.0);
         let differs = |i: &u32| others.iter().any(|of| kind(of, *i) != kind(first, *i));
         let Some(place) = (0..count as u32).find(differs) else {
-            return first;
+            return Some(first);
         };
         let kinds: Vec<_> = left.iter().filter_map(|of| kind(of, place)).collect();
         let picked = convert::pick_of(interpreter, mem, &kinds, given[place as usize]);
-        return left[picked.unwrap_or(0)];
+        let is_object = |of: &renderer_idl::TypeId| matches!(TYPES[*of as usize], Type::Is(_));
+        if picked.is_none() && kinds.iter().all(is_object) {
+            return None;
+        }
+        return Some(left[picked.unwrap_or(0)]);
     };
-    all.first().copied().unwrap_or(&[])
+    Some(all.first().copied().unwrap_or(&[]))
 }
 
 /// How many arguments have to be given: Web IDL §3.7.7 Operations, the length of the function.
@@ -603,7 +615,10 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         return does_with(call, bound, &given);
     }
     let count = call.arguments.len() as u32;
-    let takes = takes(call.interpreter, call.mem, number, call.arguments);
+    let Some(takes) = takes(call.interpreter, call.mem, number, call.arguments) else {
+        let why = web.refusal(context(number, 0), UNRESOLVED);
+        return Err(call.type_error(&why));
+    };
     if count < needs(takes) {
         let why = format!(
             "{} argument{} required, but only {count} present.",
@@ -954,6 +969,13 @@ pub fn tables() -> Tables {
     let powers = machine(&mut tables, "powers", 1, crate::subtle::powers);
     let primes = machine(&mut tables, "primes", 1, crate::subtle::primes);
     let seals = machine(&mut tables, "seals", 2, crate::subtle::seals);
+    let render_audio = machine(
+        &mut tables,
+        "render_audio",
+        3,
+        crate::audio::render::renders,
+    );
+    let turn_audio = machine(&mut tables, "turn_audio", 0, crate::audio::context::turns);
     let cache_came = machine(&mut tables, "cache_came", 0, crate::caches::came);
     let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
     let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
@@ -1147,6 +1169,8 @@ pub fn tables() -> Tables {
         powers,
         primes,
         seals,
+        render_audio,
+        turn_audio,
         cache_came,
         cookies_read,
         senses,
@@ -1225,6 +1249,7 @@ pub fn tables() -> Tables {
             notes: false,
             happened: Vec::new(),
             html: Html::new(store),
+            audio: Default::default(),
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),
             image: platform::own_name(store, "image"),
