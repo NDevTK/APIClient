@@ -840,6 +840,11 @@ fn errors_and_pictures_are_cloned_as_in_chrome() {
 }
 
 #[test]
+fn what_is_transferred_goes_once_the_value_is_copied() {
+    check("transfer-order");
+}
+
+#[test]
 fn a_fragment_scrolls_no_picture_in_a_frame() {
     check("fragment-svg");
 }
