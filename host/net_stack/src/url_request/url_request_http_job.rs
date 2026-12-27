@@ -87,7 +87,8 @@ pub struct Response {
 }
 
 impl UrlRequestHttpJob {
-    /// Starts send `id` of `info` at `priority` in `partition`, its connections through `proxy_chain`, on `pool`.
+    /// Starts send `id` of `info` at `priority` in `partition`, its connections through `proxy_chain`, on `pool`,
+    /// `supports_spdy` being what HttpServerProperties say of its server.
     /// A host that is neither an IP address nor a compliant DNS name (URLRequestHttpJob::Create) ends the job with
     /// ERR_INVALID_URL before anything is asked of the pool: HSTS cannot cover such a host, and a proxy would be
     /// sent it.
@@ -97,6 +98,7 @@ impl UrlRequestHttpJob {
         partition: &str,
         info: HttpRequestInfo,
         priority: RequestPriority,
+        supports_spdy: bool,
         proxy_chain: ProxyChain,
     ) -> UrlRequestHttpJob {
         let scheme = info.url.scheme();
@@ -125,6 +127,7 @@ impl UrlRequestHttpJob {
             pool: pool.clone(),
             send: id,
             group,
+            supports_spdy,
         });
         let transaction = HttpNetworkTransaction::new(priority, factory);
         let state = Rc::new(RefCell::new(JobState {
