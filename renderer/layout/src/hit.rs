@@ -22,7 +22,7 @@ use renderer_dom::node::Node;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::Ref;
 use renderer_js::store::Name;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// From a corner on the page, whose own is that of its first box as nothing is scrolled, to before the other, in the space of a transform.
@@ -78,8 +78,8 @@ pub struct Places {
     scrolls: Scrolls,
     /// What the walk cost, which each path pays that asks for it.
     work: u64,
-    /// What the page was laid out as, the styles that said where each box is among the others, and the stamp of each element with one: see
-    /// `Boxes::stamp`.
+    /// What the page was laid out as, the styles by which each box is where it is among the others, and the stamp of each element with one:
+    /// see `Boxes::stamp`.
     of: Option<(BoxId, FragmentId)>,
     styles: HashMap<ShownId, Option<Arc<Style>>, Seeded>,
     stamps: HashMap<Ref<Node>, u64, Seeded>,
@@ -138,7 +138,9 @@ impl Area {
 impl Places {
     /// Walks over the boxes of a page.
     pub fn new(laid: Laid<'_>) -> Places {
-        Places::by(laid, Order::new)
+        let mut places = Places::by(laid, Order::new);
+        places.learn(laid);
+        places
     }
 
     /// The same of one box that `order::drawn` gave, and what is in it.
@@ -180,7 +182,6 @@ impl Places {
         let is_alike = |id: ShownId, now: &Option<Arc<Style>>| match (self.styles.get(&id), now) {
             (Some(Some(was)), Some(now)) => Arc::ptr_eq(was, now) || was.is_placed_as(now),
             (Some(None) | None, None) => true,
-            (None, Some(_)) => laid.mem.get(id.of).is_a(Kind::Text),
             _ => false,
         };
         self.of.is_some()
@@ -194,9 +195,12 @@ impl Places {
         laid: Laid<'_>,
         mut is_so: impl FnMut(ShownId, &Option<Arc<Style>>) -> bool,
     ) -> bool {
+        // A text is shown as the element is that it is in.
+        let mut seen: HashSet<ShownId, Seeded> = HashSet::default();
         let mut open = vec![laid.boxes.first_shown];
         while let Some(id) = open.pop() {
-            if self.stamps.get(&id.of) == Some(&laid.boxes.stamp(id.of)) {
+            let is_new = || self.stamps.get(&id.of) != Some(&laid.boxes.stamp(id.of));
+            if !is_new() || !seen.insert(id) {
                 continue;
             }
             let shown = laid.boxes.shown(id);
@@ -217,9 +221,7 @@ impl Places {
         });
         for (id, style) in all {
             self.stamps.insert(id.of, laid.boxes.stamp(id.of));
-            if let Some(was) = self.styles.get_mut(&id) {
-                *was = style;
-            }
+            self.styles.insert(id, style);
         }
     }
 
@@ -312,12 +314,6 @@ fn is_drawing(laid: Laid<'_>, unit: Unit) -> bool {
 }
 
 impl Places {
-    fn has_style(&mut self, laid: Laid<'_>, shown: ShownId) {
-        let style = laid.boxes.shown(shown).style.clone();
-        self.styles.insert(shown, style);
-        self.stamps.insert(shown.of, laid.boxes.stamp(shown.of));
-    }
-
     fn put_box(&mut self, laid: Laid<'_>, unit: Unit) {
         let style = unit.shown(laid).style.as_deref();
         let is_round = |style: &&Style| shape::is_round(style);
@@ -355,7 +351,6 @@ impl Eye for Places {
     }
 
     fn block(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
-        self.has_style(laid, unit.shown);
         // As in Chrome 159 an image is where it is painted, and a drawing where its background is, with its elements where they are.
         let content = &laid.contents.get(unit.of).content;
         if !matches!(content, Content::Replaced(..)) || is_drawing(laid, unit) {
@@ -420,9 +415,6 @@ impl Places {
     fn put_piece(&mut self, laid: Laid<'_>, unit: Unit, piece: &Piece) {
         let shown = unit.shown(laid).kids[piece.item as usize];
         let shown = shown.expect("what is seen says how");
-        if let Shows::Inline(_) = piece.shows {
-            self.has_style(laid, shown);
-        }
         let r = laid.boxes.shown(shown).of;
         let of_text = laid.mem.get(r).is_a(Kind::Text);
         self.all.push(Place {

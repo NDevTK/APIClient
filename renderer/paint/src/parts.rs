@@ -182,24 +182,29 @@ struct Kept {
 /// Those of a page and its frames, from one picture to the next.
 #[derive(Default)]
 pub struct Parts {
-    now: HashMap<Key, Arc<Kept>, Seeded>,
-    /// Those of the last picture that this one has not had yet.
-    before: HashMap<Key, Arc<Kept>, Seeded>,
+    /// Each with the last picture that had it.
+    all: HashMap<Key, (Arc<Kept>, u32), Seeded>,
+    picture: u32,
 }
 
 impl Parts {
     /// The picture is whole: what it has not is let go.
     pub fn turn(&mut self) {
-        self.before = std::mem::take(&mut self.now);
+        let own = self.picture;
+        self.all.retain(|_, (_, last)| *last == own);
+        self.picture = own.wrapping_add(1);
     }
 
     fn get(&mut self, key: &Key, is_same: impl Fn(&Beside) -> bool) -> Option<Arc<Kept>> {
-        if !self.now.contains_key(key) {
-            let (key, own) = self.before.remove_entry(key)?;
-            self.now.insert(key, own);
-        }
-        let own = self.now.get(key).filter(|own| is_same(&own.beside));
-        own.cloned()
+        let (own, last) = self.all.get_mut(key)?;
+        is_same(&own.beside).then(|| {
+            *last = self.picture;
+            own.clone()
+        })
+    }
+
+    fn put(&mut self, key: Key, own: Kept) {
+        self.all.insert(key, (Arc::new(own), self.picture));
     }
 }
 
@@ -449,7 +454,7 @@ impl Drawing {
         self.has_text |= has_own_text;
         self.painted.gaps.extend(own_gaps);
         if let Some(made) = made {
-            self.parts.now.insert(key, Arc::new(Kept { beside, made }));
+            self.parts.put(key, Kept { beside, made });
         }
     }
 

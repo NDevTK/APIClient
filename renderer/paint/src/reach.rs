@@ -77,6 +77,9 @@ impl Drawing {
     }
 
     pub(crate) fn meets(&mut self, page: Page<'_>, found: &Found, unit: Unit) {
+        if !self.is_reached() {
+            return;
+        }
         let area = pixels(unit.at, unit.fragment(page.laid).size);
         let style = unit.shown(page.laid).style.as_deref();
         self.reaches(found, unit, area, style);
