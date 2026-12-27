@@ -1,6 +1,6 @@
 //! HTML §9.3 Cross-document messaging of a window to itself, §9.4 Channel messaging, and structuredClone().
 
-use crate::canvas;
+use crate::canvas::{self, Stays};
 use crate::clone;
 use crate::event;
 use crate::exception;
@@ -269,101 +269,168 @@ pub fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
     s.run(Machine::InRealm, given, GOT, SENT)
 }
 
+/// The transferable objects.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Moves {
+    Buffer,
+    Bitmap,
+    Offscreen,
+    Port,
+}
+
+impl Moves {
+    fn of(s: &Step<'_, '_>, r: Ref<Object>) -> Option<Moves> {
+        if buffer_of(s.mem, Value::object(r)).is_some() {
+            return Some(Moves::Buffer);
+        }
+        match platform::interface_of(s.interpreter.store, s.mem, r)? {
+            Home::ImageBitmap => Some(Moves::Bitmap),
+            Home::OffscreenCanvas => Some(Moves::Offscreen),
+            Home::MessagePort => Some(Moves::Port),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Moves::Buffer => "ArrayBuffer",
+            Moves::Bitmap => "ImageBitmap",
+            Moves::Offscreen => "OffscreenCanvas",
+            Moves::Port => "Port",
+        }
+    }
+}
+
+/// The last steps of "StructuredSerializeWithTransfer", once the value is copied, which may have run getters: what each holds goes to the
+/// one that stands for it. Gives the ports. As in Chrome 159 it is one kind after the other, whatever the list's order, so that of a kind that
+/// is refused the kinds before it have gone; and a message counts the place among its kind.
+fn go(
+    s: &mut Step<'_, '_>,
+    context: i32,
+    moved: &[(Ref<Object>, Ref<Object>)],
+    from: Option<Ref<Object>>,
+) -> Result<Vec<Value>, Next> {
+    let of = |s: &Step<'_, '_>, moves: Moves| {
+        let moved = moved.iter().copied();
+        Vec::from_iter(moved.filter(|(old, _)| Moves::of(s, *old) == Some(moves)))
+    };
+    let gone = |s: &mut Step<'_, '_>, moves: Moves, i: usize| {
+        let why = format!("{} at index {i} is already detached.", moves.name());
+        exception::next_of(s, context, "DataCloneError", &why)
+    };
+    let buffers = of(s, Moves::Buffer);
+    let is_detached = |(old, _): &(Ref<Object>, _)| s.mem.get(Bytes::at(s.mem, *old)).is_detached();
+    if let Some(i) = buffers.iter().position(is_detached) {
+        return Err(gone(s, Moves::Buffer, i));
+    }
+    for (i, (old, new)) in buffers.into_iter().enumerate() {
+        let bytes = Bytes::at(s.mem, old);
+        if s.mem.get(bytes).is_memory() {
+            // Chrome throws no DataCloneError here.
+            let why =
+                format!("ArrayBuffer at index {i} is not detachable and could not be transferred.");
+            let why = web(s.interpreter.store).refusal(context, &why);
+            return Err(s.type_error(&why));
+        }
+        let bytes = Bytes::take(s.mem, bytes);
+        Bytes::put(s.mem, new, bytes);
+    }
+    let bitmaps = of(s, Moves::Bitmap);
+    let is_closed =
+        |(old, _): &(Ref<Object>, _)| canvas::stays(s.interpreter, s.mem, *old).is_some();
+    if let Some(i) = bitmaps.iter().position(is_closed) {
+        return Err(gone(s, Moves::Bitmap, i));
+    }
+    for (old, new) in bitmaps {
+        canvas::moves(s.mem, old, new);
+    }
+    for (i, (old, new)) in of(s, Moves::Offscreen).into_iter().enumerate() {
+        match canvas::stays(s.interpreter, s.mem, old) {
+            None => canvas::moves(s.mem, old, new),
+            Some(Stays::Detached) => return Err(gone(s, Moves::Offscreen, i)),
+            Some(Stays::HasContext) => {
+                let why = format!("OffscreenCanvas at index {i} has an associated context.");
+                return Err(exception::next_of(s, context, "InvalidStateError", &why));
+            }
+        }
+    }
+    let ports = of(s, Moves::Port);
+    for (i, (old, _)) in ports.iter().enumerate() {
+        let why = if s.mem.get(self::of(s.mem, *old)).is_detached != 0 {
+            "is already neutered"
+        } else if Some(*old) == from {
+            "contains the source port"
+        } else {
+            continue;
+        };
+        let why = format!("Port at index {i} {why}.");
+        return Err(exception::next_of(s, context, "DataCloneError", &why));
+    }
+    for (old, new) in &ports {
+        takes_over(s.mem, *old, *new);
+    }
+    let ports = ports.into_iter().map(|(_, new)| Value::object(new));
+    Ok(ports.collect())
+}
+
+/// §9.4.3 "transfer steps" and "transfer-receiving steps" of a port: the new one takes the place of the old one, with the messages that wait.
+fn takes_over(mem: &mut Mem, old: Ref<Object>, new: Ref<Object>) {
+    let (from, to) = (of(mem, old), of(mem, new));
+    let (other, waiting) = (mem.get(from).other, mem.get(from).waiting);
+    let gone = mem.edit(from);
+    (gone.other, gone.waiting, gone.is_detached) = (Value::HOLE, List::default(), 1);
+    let into = mem.edit(to);
+    (into.other, into.waiting) = (other, waiting);
+    if let Some(other) = other.as_object() {
+        let other = of(mem, other);
+        mem.edit(other).other = Value::object(new);
+    }
+}
+
 /// The machine behind these members, in the realm of the target: the value, a `Row` of what is transferred or a hole, and where it goes.
 pub fn send(s: &mut Step<'_, '_>) -> Next {
-    /// The ports of the message, a `Row`.
-    const PORTS: usize = OWN;
-    const COPY: usize = OWN + 1;
-    /// A `Row` of the buffers and the canvases that are transferred, each with the new one, which has what it holds once the value is copied.
-    const MOVED: usize = OWN + 2;
+    const COPY: usize = OWN;
+    /// A `Row` of what is transferred, each with the new one, which has what it holds once the value is copied.
+    const MOVED: usize = OWN + 1;
     let to = s.mem.get(s.row(C)).cells;
     let to = [KIND, CONTEXT, FROM, TARGET, SOURCE, ORIGIN]
         .map(|i| to.get(s.mem, i).expect("each cell of where it goes"));
     let kind = |of: Kind| to[KIND as usize] == Value::int(of as i32);
+    let context = to[CONTEXT as usize].as_int().expect("a context");
     if s.stage() == 0 {
-        let context = to[CONTEXT as usize].as_int().expect("a context");
-        let fails =
-            |s: &mut Step<'_, '_>, why: &str| exception::next_of(s, context, "DataCloneError", why);
         let list = match s.at(B) {
             Value::HOLE | Value::UNDEFINED => List::default(),
             list => s.mem.get(Row::at(list)).cells,
         };
-        let (mut pairs, mut ports) = (Vec::new(), Vec::new());
-        let mut moved = Vec::new();
+        let mut pairs: Vec<(Ref<Object>, Ref<Object>)> = Vec::new();
         for i in 0..list.len() {
             let old = list.get(s.mem, i).expect("inside the list");
             let r = old.as_object().expect("it was converted to one");
-            let store = s.interpreter.store;
-            if buffer_of(s.mem, old).is_some() {
-                let what = format!("ArrayBuffer at index {i}");
-                let why = if pairs.iter().any(|(old, _)| *old == r) {
-                    format!("{what} is a duplicate of an earlier ArrayBuffer.")
-                } else if s.mem.get(Bytes::at(s.mem, r)).is_detached() {
-                    format!("{what} is already detached.")
-                } else if s.mem.get(Bytes::at(s.mem, r)).is_memory() {
-                    // Chrome throws no DataCloneError here.
-                    let why = format!("{what} is not detachable and could not be transferred.");
-                    let why = web(store).refusal(context, &why);
-                    return s.type_error(&why);
-                } else {
-                    let new = s.interpreter.new_buffer(s.mem, 0);
-                    pairs.push((r, new));
-                    moved.extend([old, Value::object(new)]);
-                    continue;
-                };
-                return fails(s, &why);
-            }
-            let home = platform::interface_of(store, s.mem, r);
-            if let Some(home @ (Home::ImageBitmap | Home::OffscreenCanvas)) = home {
-                let name = home.interface().name;
-                if pairs.iter().any(|(old, _)| *old == r) {
-                    let why = format!("{name} at index {i} is a duplicate of an earlier {name}.");
-                    return fails(s, &why);
-                }
-                if let Some((error, why)) = canvas::stays(s.interpreter, s.mem, r) {
-                    return exception::next_of(s, context, error, why);
-                }
-                let new = canvas::stands_for(s.interpreter, s.mem, r);
-                pairs.push((r, new));
-                moved.extend([old, Value::object(new)]);
-                continue;
-            }
-            if home != Some(Home::MessagePort) {
+            let Some(moves) = Moves::of(s, r) else {
                 let why = format!("Value at index {i} does not have a transferable type.");
-                return fails(s, &why);
-            }
+                return exception::next_of(s, context, "DataCloneError", &why);
+            };
             if pairs.iter().any(|(old, _)| *old == r) {
-                let why = format!("Message port at index {i} is a duplicate of an earlier port.");
-                return fails(s, &why);
+                let why = match moves {
+                    Moves::Port => {
+                        format!("Message port at index {i} is a duplicate of an earlier port.")
+                    }
+                    _ => {
+                        let name = moves.name();
+                        format!("{name} at index {i} is a duplicate of an earlier {name}.")
+                    }
+                };
+                return exception::next_of(s, context, "DataCloneError", &why);
             }
-            if s.mem.get(of(s.mem, r)).is_detached != 0 {
-                let why = format!("Port at index {i} is already neutered.");
-                return fails(s, &why);
-            }
-            if old == to[FROM as usize] {
-                let why = format!("Port at index {i} contains the source port.");
-                return fails(s, &why);
-            }
-            // The new port takes the place of the old one, with the messages that wait.
-            let new = port(s.interpreter, s.mem);
-            let (from, to) = (of(s.mem, r), of(s.mem, new));
-            let (other, waiting) = (s.mem.get(from).other, s.mem.get(from).waiting);
-            s.mem.edit(from).other = Value::HOLE;
-            let gone = s.mem.edit(from);
-            (gone.waiting, gone.is_detached) = (List::default(), 1);
-            let into = s.mem.edit(to);
-            (into.other, into.waiting) = (other, waiting);
-            if let Some(other) = other.as_object() {
-                let other = of(s.mem, other);
-                s.mem.edit(other).other = Value::object(new);
-            }
+            let new = match moves {
+                Moves::Buffer => s.interpreter.new_buffer(s.mem, 0),
+                Moves::Port => port(s.interpreter, s.mem),
+                _ => canvas::stands_for(s.interpreter, s.mem, r),
+            };
             pairs.push((r, new));
-            ports.push(Value::object(new));
         }
-        let ports = List::default().extend(s.mem, ports);
-        let ports = Row::value(Row::of(s.mem, ports));
-        s.set(PORTS, ports);
-        let moved = List::default().extend(s.mem, moved);
+        let moved = pairs.iter().flat_map(|(old, new)| [*old, *new]);
+        let moved = List::default().extend(s.mem, moved.map(Value::object));
         let moved = Row::value(Row::of(s.mem, moved));
         s.set(MOVED, moved);
         let seen = clone::standing(s, &pairs);
@@ -371,17 +438,15 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
         return s.run(web(s.interpreter.store).clone, given, COPY, 1);
     }
     let moved = s.mem.get(s.row(MOVED)).cells;
-    for i in (0..moved.len()).step_by(2) {
-        let [old, new] = [i, i + 1].map(|i| moved.get(s.mem, i).and_then(ObjectValue::as_object));
-        let (old, new) = (old.expect("what goes"), new.expect("what it becomes"));
-        if buffer_of(s.mem, Value::object(old)).is_none() {
-            canvas::moves(s.mem, old, new);
-            continue;
-        }
-        let bytes = Bytes::take(s.mem, Bytes::at(s.mem, old));
-        Bytes::put(s.mem, new, bytes);
-    }
-    let (data, ports, target) = (s.at(COPY), s.at(PORTS), to[TARGET as usize]);
+    let moved = Vec::from_iter(moved.iter(s.mem).filter_map(ObjectValue::as_object));
+    let moved = Vec::from_iter(moved.as_chunks().0.iter().map(|[old, new]| (*old, *new)));
+    let ports = match go(s, context, &moved, to[FROM as usize].as_object()) {
+        Ok(ports) => ports,
+        Err(next) => return next,
+    };
+    let ports = List::default().extend(s.mem, ports);
+    let ports = Row::value(Row::of(s.mem, ports));
+    let (data, target) = (s.at(COPY), to[TARGET as usize]);
     if kind(Kind::Clone) {
         return Next::Return(data);
     }

@@ -254,25 +254,25 @@ pub const OFFSCREEN: &[Built] = &[
     super::steps("convertToBlob", |s| super::early(to_blob(s))),
 ];
 
-/// Of an OffscreenCanvas and an ImageBitmap, which are transferable objects: why it cannot go, by the name of the error and its words.
-pub fn stays(
-    interpreter: &mut Interpreter<'_>,
-    mem: &Mem,
-    of: Ref<Object>,
-) -> Option<(&'static str, &'static str)> {
-    if platform::is_made_as(mem, of, Home::ImageBitmap) {
-        return bitmap::shows(mem, of)
-            .is_none()
-            .then_some(("DataCloneError", bitmap::GONE));
+/// Why an OffscreenCanvas or an ImageBitmap, which are transferable objects, cannot go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Stays {
+    /// It has gone already, or was closed.
+    Detached,
+    HasContext,
+}
+
+pub fn stays(interpreter: &mut Interpreter<'_>, mem: &Mem, of: Ref<Object>) -> Option<Stays> {
+    let is_bitmap = platform::is_made_as(mem, of, Home::ImageBitmap);
+    let is_detached = match is_bitmap {
+        true => bitmap::shows(mem, of).is_none(),
+        false => is_detached(mem, of),
+    };
+    if is_detached {
+        return Some(Stays::Detached);
     }
-    if is_detached(mem, of) {
-        let why = "An OffscreenCanvas could not be transferred because it was detached.";
-        return Some(("DataCloneError", why));
-    }
-    super::kept(interpreter, mem, of).map(|_| {
-        let why = "An OffscreenCanvas could not be transferred because it had a rendering context.";
-        ("InvalidStateError", why)
-    })
+    let context = (!is_bitmap).then(|| super::kept(interpreter, mem, of));
+    context.flatten().map(|_| Stays::HasContext)
 }
 
 /// One of the same interface that has nothing yet, in the realm that runs.

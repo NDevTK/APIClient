@@ -558,6 +558,8 @@ fn imports(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN + 2;
     const NEXT: i32 = 1;
     const CAME: i32 = 2;
+    /// What a script threw that is of another origin, of which no more is told than of one that did not come.
+    const THREW: i32 = 3;
     let store: &Store = s.interpreter.store;
     if s.stage() == 0 {
         let me = of_realm(s.mem, s.interpreter.realm).expect("it is a worker's");
@@ -594,7 +596,17 @@ fn imports(s: &mut Step<'_, '_>) -> Next {
         s.set_number(RAN, 0.0);
         return s.to(NEXT);
     }
+    let fails = |s: &mut Step<'_, '_>, r: Ref<Request>| {
+        let address = s.show(s.mem.get(r).address);
+        let why = format!("The script at '{address}' failed to load.");
+        exception::next(s, "NetworkError", &why)
+    };
+    s.catch_no_more();
     let ran = s.number(RAN) as u32;
+    if s.stage() == THREW {
+        let ran = s.mem.get(s.row(ALL)).cells.get(s.mem, ran - 1);
+        return fails(s, request::request(ran.expect("one that ran")));
+    }
     let Some(r) = s.mem.get(s.row(ALL)).cells.get(s.mem, ran) else {
         return Next::Return(Value::UNDEFINED);
     };
@@ -605,13 +617,14 @@ fn imports(s: &mut Step<'_, '_>) -> Next {
     }
     let answer = s.mem.get(r).answer;
     let Some(text) = script_of(store, s.mem, r, answer) else {
-        let address = s.show(s.mem.get(r).address);
-        let why = format!("The script at '{address}' failed to load.");
-        return exception::next(s, "NetworkError", &why);
+        return fails(s, r);
     };
     s.set_number(RAN, f64::from(ran) + 1.0);
     let address = s.mem.get(r).address;
     let machine = web(store).worker_runs;
     let host = module::classic(s.interpreter, s.mem, r, body::of(answer));
+    if module::is_muted(s.mem, host) {
+        s.catch_at(THREW);
+    }
     s.run(machine, [text, address, Value::TRUE, host], GOT, NEXT)
 }

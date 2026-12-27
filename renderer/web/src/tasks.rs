@@ -4,6 +4,7 @@
 //!
 //! Time is the path's own: it stands still while nothing asks for it, and goes on to the next task when no other is left.
 
+use crate::animation;
 use crate::document;
 use crate::event;
 use crate::fonts;
@@ -725,14 +726,17 @@ pub fn callbacks(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             let r = rendering::of(s.interpreter, s.mem);
-            if worker::of_realm(s.mem, s.interpreter.realm).is_some() {
-                rendering::has_come(s.mem, r);
-            }
+            let now = match worker::of_realm(s.mem, s.interpreter.realm) {
+                Some(_) => {
+                    rendering::has_come(s.mem, r);
+                    performance::now(s.interpreter, s.mem)
+                }
+                None => animation::told(s.interpreter, s.mem),
+            };
             let frames = std::mem::take(&mut s.mem.edit(r).callbacks);
             let all = Row::value(Row::of(s.mem, frames));
             s.set(ALL, all);
             s.set_number(DONE, 0.0);
-            let now = performance::now(s.interpreter, s.mem);
             s.set_number(NOW, now);
             s.to(TURN)
         }
