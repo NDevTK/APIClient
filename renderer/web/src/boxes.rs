@@ -74,7 +74,7 @@ const LEAST: usize = 1 << 14;
 enum Stage {
     /// What the changes since the last ones reach is not known yet.
     Begins,
-    Boxes(Builder, Option<Rests>),
+    Boxes(Box<Builder>, Option<Rests>),
     /// Until the faces of all texts are there.
     Faces(Asking, Boxes, Option<(Rests, BoxId)>),
     Lines(Run, Boxes),
@@ -197,7 +197,10 @@ impl Making {
                         boxes
                     });
                     match tree::root(mem, document) {
-                        Some(root) => Stage::Boxes(Builder::new(mem, root, before.clone()), None),
+                        Some(root) => {
+                            let builder = Builder::new(mem, root, before.clone());
+                            Stage::Boxes(Box::new(builder), None)
+                        }
                         None => Stage::Nothing,
                     }
                 }
@@ -258,7 +261,8 @@ impl Making {
                     };
                     let Asked { of, id, size } = rests.asked;
                     boxes.changed_in((store, mem), of, told.as_deref());
-                    Stage::Boxes(Builder::inside(mem, boxes, of, id, size), Some(rests))
+                    let inside = Builder::inside(mem, boxes, of, id, size);
+                    Stage::Boxes(Box::new(inside), Some(rests))
                 }
                 Stage::Fits(run, mut boxes, mut left) => {
                     if work.is_done() {
