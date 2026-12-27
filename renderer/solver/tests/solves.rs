@@ -1763,3 +1763,16 @@ fn a_text_of_many_pieces_is_solved() {
         1,
     );
 }
+
+/// A list with nothing in it is one of the lists that a page tells apart, and an object with nothing in it one of the objects.
+#[test]
+fn an_empty_list_is_found() {
+    let script = "var v = JSON.parse(unknown('h', '')); print(Array.isArray(v) ? 'list ' + v.length : 'other')";
+    let (ends, _) = explore_for(script, 1000, 200);
+    let found: Vec<_> = ends
+        .iter()
+        .map(|end| (end.given, end.held[0].1.clone(), end.printed.join(" ")))
+        .collect();
+    let is_empty = |(given, _, printed): &(u32, String, String)| *given == 0 && printed == "list 0";
+    assert!(found.iter().any(is_empty), "{found:?}");
+}
