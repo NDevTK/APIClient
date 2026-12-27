@@ -42,11 +42,15 @@ struct Run {
 }
 
 fn frames(markup: &str, looks: bool) -> usize {
-    run(markup, looks).frames
+    run(markup, looks, FAST).frames
 }
 
+/// How often, and by how much work each, a picture is gone on with at each moment.
+const FAST: (u32, u32) = (100, 1_000_000);
+const SLOW: (u32, u32) = (2, 60);
+
 /// `looks`: whether the window takes pictures.
-fn run(markup: &str, looks: bool) -> Run {
+fn run(markup: &str, looks: bool, (steps, work): (u32, u32)) -> Run {
     let store = renderer_page::store();
     let page = STYLE.to_owned() + markup;
     let visit = Visit {
@@ -66,10 +70,10 @@ fn run(markup: &str, looks: bool) -> Run {
             page.hears();
             waits = page.turn(10_000);
         }
-        for _ in 0..100 {
+        for _ in 0..steps {
             answers(&faces);
             page.hears();
-            match page.paint(1_000_000) {
+            match page.paint(work) {
                 Some((at, Shown::Page(picture))) => {
                     run.painted += 1;
                     run.lists.push((at, picture.painted.list.clone()));
@@ -172,8 +176,8 @@ fn a_map_or_an_opacity_moves_without_another_painting() {
         "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>",
         "<div style='transition: all 2s' id=d></div><script>setTimeout(() => { d.style.cssText = 'scale: 2 .5; opacity: 0; transition: all 2s' }, 505)</script>",
     ] {
-        let own = run(page, true);
-        let other = run(&(page.to_owned() + TITLES), true);
+        let own = run(page, true, FAST);
+        let other = run(&(page.to_owned() + TITLES), true, FAST);
         assert!(own.painted < 12, "{page}: painted {} times", own.painted);
         assert!(
             other.painted > 150,
@@ -193,4 +197,16 @@ fn a_map_or_an_opacity_moves_without_another_painting() {
         }
         assert!(both > 100, "{page}: {both} moments");
     }
+}
+
+/// While the first picture is made the page has further frames of its own.
+#[test]
+fn a_picture_that_takes_longer_than_a_frame_is_not_made_again_for_what_moves() {
+    let page = "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>";
+    let own = run(page, true, SLOW);
+    // What follows it is of when it was whole.
+    let whole = own.lists[1].0;
+    assert!(whole > 30.0, "it was whole at {whole}");
+    assert!(own.painted < 12, "painted {} times", own.painted);
+    assert!(own.lists.len() > 100, "{} pictures", own.lists.len());
 }

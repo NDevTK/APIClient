@@ -529,6 +529,8 @@ impl Page {
                 };
                 self.timeline.elements[from].links.push(link);
             }
+        }
+        for at in 0..self.rows.len() {
             // Whoever listens has a list, whatever it listens for.
             let r = node::of_value(item(mem, self.rows[at], of::ELEMENT));
             let links = &self.timeline.elements[at].links;

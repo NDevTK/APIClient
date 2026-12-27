@@ -10,11 +10,13 @@
   </rect>
   <a id="a" href="#six"><text>a</text></a><circle id="c"><set id="six" attributeName="r" to="3" begin="indefinite" onbegin="tell('six begins')" /></circle>
 </svg>
+<svg id="far"><rect><animate id="again" attributeName="visibility" to="visible" begin="0s" dur="2s" repeatCount="4" /><set id="late" attributeName="width" to="100" begin="again.repeat(1)" onbegin="tell('late begins')" /></rect></svg>
 <div id="d"></div>
 <script>
   const by = id => document.getElementById(id), tell = (...of) => print(...of), wait = of => new Promise(done => setTimeout(done, of));
   print(typeof by("one").onbegin, by("d").onbegin, "onend" in by("d"), by("r").onend, typeof by("one").onend);
   by("one").addEventListener("beginEvent", e => tell("heard", e.type, e.bubbles, e.cancelable, e.constructor.name, e.isTrusted));
+  by("far").setCurrentTime(1.95);
   window.onload = async () => {
     await wait(500);
     by("r").dispatchEvent(new Event("poke")); await wait(200);
