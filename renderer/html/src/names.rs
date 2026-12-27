@@ -48,8 +48,8 @@ pub struct Names {
     /// The attribute that makes an element of HTML a custom one: HTML §4.13.1.
     pub is: QName,
     pub style: QName,
-    /// SVG 2 §5.6 The use element, which may ask for a file.
-    pub uses: QName,
+    /// SVG 2 §5.6 The use element, which may ask for a file, and those of SMIL Animation 3, which begin by themselves.
+    pub of_drawings: [QName; 5],
 }
 
 impl Names {
@@ -83,7 +83,8 @@ impl Names {
             ),
             is: QName::plain(store.name("is")),
             style: QName::plain(store.name("style")),
-            uses: QName::svg(store.name("use")),
+            of_drawings: ["use", "animate", "animateMotion", "animateTransform", "set"]
+                .map(|name| QName::svg(store.name(name))),
         }
     }
 

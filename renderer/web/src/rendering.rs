@@ -12,6 +12,7 @@ use crate::picture_document;
 use crate::platform;
 use crate::request::{self, Request};
 use crate::shown;
+use crate::smil;
 use crate::tasks::{self, FRAME};
 use crate::window;
 use renderer_dom::focus as kept;
@@ -81,6 +82,8 @@ record! {
         /// One more than `scrolled` was where the window was last brought to its document's target, which it stays at until the page has
         /// loaded or something else scrolls. 0 for none.
         anchored: u32,
+        /// The animations in its drawings, or none.
+        pub drawings: Ref<smil::Moving>,
         /// Whether a `style` attribute may name an image, see `shown`, and how many images of styles came.
         pub names: u32,
         pub pictured: u32,
@@ -174,7 +177,7 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
                     || animation::may_begin(interpreter, mem)
                     || shown::may_ask(interpreter, mem)));
     let is_asked = mem.get(all).blocking == 0 && kept::has_candidates(mem, document);
-    if is_changed || is_asked || kept::is_unseen(mem, document) {
+    if is_changed || is_asked || smil::waits(interpreter, mem) || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
     }
 }
