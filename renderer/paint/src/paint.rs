@@ -17,7 +17,8 @@ use crate::image;
 use crate::marks;
 use crate::shadow;
 use crate::style::{color, has, unpainted, word};
-use crate::svg::{self, Canvas};
+use crate::svg::{self, Aside, Canvas};
+use crate::swatches::Swatches;
 use crate::table;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
@@ -180,6 +181,7 @@ struct Drawing {
     walk: Option<svg::Walk>,
     foreign: Option<Unit>,
     waits: Vec<Option<svg::Walk>>,
+    swatches: Swatches,
     /// The transforms and the clips that no box has, by which an SVG has more.
     transforms: Vec<list::Transform>,
     clips: Vec<list::Clip>,
@@ -321,6 +323,20 @@ impl Canvas for Drawing {
     fn foreign(&mut self, unit: Unit) {
         debug_assert!(self.foreign.is_none(), "each is painted as it is met");
         self.foreign = Some(unit);
+    }
+
+    fn swatch(&mut self, of: Aside) -> u32 {
+        self.swatches.number(of)
+    }
+
+    fn next_swatch(&mut self) -> Option<(Aside, Space)> {
+        let next = self.swatches.next()?;
+        let space = self.moved(Space::default(), next.map);
+        let space = Drawing::grouped(self, space, Mode::SrcOver, false);
+        let (group, transform) = (space.group, space.transform);
+        self.swatches
+            .begin(group.expect("just made"), transform.expect("just made"));
+        Some((next, space))
     }
 
     fn gap(&mut self, what: &'static str) {
@@ -620,6 +636,12 @@ impl Painter {
             (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
         }
         painted.still = moved.of(painted.still);
+        let swatches = std::mem::take(&mut drawing.swatches);
+        let to = |of| moved.of(Some(of)).expect("it has a place");
+        let taken = swatches.split(&mut painted.list, to);
+        for Hole { before, .. } in &mut painted.holes {
+            *before -= taken.partition_point(|at| *at < *before);
+        }
         Poll::Ready(std::mem::take(&mut drawing.painted))
     }
 }
@@ -1034,6 +1056,11 @@ impl Drawing {
             }
             let item = &mut list.items[item];
             let alpha = match &mut item.paint {
+                Paint::Pattern(of) => {
+                    of.alpha *= group.opacity;
+                    item.group = group.parent;
+                    continue;
+                }
                 Paint::Color([.., alpha]) => alpha,
                 Paint::Image(picture) => &mut picture.alpha,
                 _ => continue,

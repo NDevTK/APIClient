@@ -94,6 +94,7 @@ cases! {
     svg_images within 1,
     // The corners of a marker that is turned, which its clip cuts.
     svg_markers within 7,
+    svg_patterns within 2,
     svg_foreign within 2,
     // The corner of the line around a letter, and letters that are turned.
     svg_text within 64,

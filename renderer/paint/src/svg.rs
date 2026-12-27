@@ -1,8 +1,7 @@
 //! What an `svg` in a page shows: SVG 2 §3 Rendering Model, the elements in it painted in the order of the document, as Blink's
 //! SVGRootPainter and SVGShapePainter have them.
 //!
-//! Residual. Not covered: patterns, masks that are images, and lines that do not
-//! scale. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
+//! Residual. Not covered: masks that are images, and lines that do not scale. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
 
 use crate::background;
 use crate::filter;
@@ -17,6 +16,7 @@ use raster::list::{Paint, Shape, pen_scale};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Path, Rect, Rule};
+use raster::pattern::Pattern;
 use renderer_canvas::text::{Glyph, Set};
 use renderer_css::keywords::kw;
 use renderer_css::style::Style;
@@ -34,7 +34,6 @@ use renderer_layout::tree::Pictured;
 use renderer_layout::unit::LayoutUnit;
 use renderer_svg::clip;
 use renderer_svg::figure::{Figure, moves, shape_of, vertices};
-use renderer_svg::length::measured;
 use renderer_svg::marker;
 use renderer_svg::place::{self, Around, Used, inside, is_container, scale};
 use renderer_svg::stroke::{dashes, pen, rule};
@@ -67,14 +66,31 @@ pub trait Canvas {
     fn put(&mut self, within: Within, clip: Option<u32>, shape: Shape, paint: Paint);
     /// Paints the box of a `foreignObject` with all that is in it, before anything else of the drawing.
     fn foreign(&mut self, unit: Unit);
+    /// The number of what a pattern repeats, whose elements are painted behind the others of the drawing.
+    fn swatch(&mut self, of: Aside) -> u32;
+    /// The next one that waits to be painted, and its space.
+    fn next_swatch(&mut self) -> Option<(Aside, Within)>;
     fn gap(&mut self, what: &'static str);
+}
+
+/// What a pattern repeats.
+pub struct Aside {
+    /// The element whose children are painted.
+    pub of: Ref<Node>,
+    /// The masks, the markers and the patterns that it is in, with itself.
+    pub within: Option<Arc<Used>>,
+    /// From the coordinates of those to one that is repeated.
+    pub map: Flat,
+    pub port: [f32; 2],
+    /// Of one that is repeated.
+    pub size: [f32; 2],
 }
 
 /// Where the elements of a level are painted.
 #[derive(Clone)]
 struct Place {
     around: Around,
-    /// The masks and the markers whose shapes these are.
+    /// The masks, the markers and the patterns whose shapes these are.
     masks: Option<Arc<Used>>,
     context: Context,
     within: Within,
@@ -208,7 +224,26 @@ impl Walk {
     /// Paints the next element. Whether there is another.
     pub fn step(&mut self, tree: &Tree<'_>, canvas: &mut dyn Canvas, letters: Letters<'_>) -> bool {
         let Some(level) = self.open.last_mut() else {
-            return false;
+            // Shapes are painted before what their patterns show, which is of no box.
+            self.of = None;
+            let next = canvas.next_swatch();
+            self.open.extend(next.map(|(of, within)| Level {
+                next: tree.children(of.of).next(),
+                has_others: true,
+                place: Place {
+                    around: Around {
+                        used: None,
+                        port: of.port,
+                    },
+                    masks: of.within,
+                    context: None,
+                    within,
+                    clip: None,
+                },
+                behind: None,
+                markers: Vec::new(),
+            }));
+            return !self.open.is_empty();
         };
         let Some(r) = level.next else {
             if let Some(marker) = level.markers.pop() {
@@ -218,7 +253,7 @@ impl Walk {
             let done = self.open.pop().expect("it was the last");
             let mask = done.behind.map(|mask| mask.begin(tree, canvas));
             self.open.extend(mask);
-            return !self.open.is_empty();
+            return true;
         };
         let place = level.place.clone();
         let behind = tree.laid.mem.get(r).next().some();
@@ -479,26 +514,14 @@ impl Masking {
             is_light,
         } = self;
         let [is_by_size, has_own_units] = units(tree, of);
-        let size = [bounds.right - bounds.left, bounds.bottom - bounds.top];
-        let (corner, whole) = match is_by_size {
-            true => ([bounds.left, bounds.top], [1.0; 2]),
-            false => ([0.0; 2], place.around.port),
+        let say = |name: &str| tree.attribute(of, name);
+        let others = [-0.1, -0.1, 1.2, 1.2];
+        let ([left, top], size) = {
+            let port = place.around.port;
+            let [corner, size] = server::area(&say, (is_by_size, bounds), port, others);
+            (corner, size.map(|side| side.max(0.0)))
         };
-        let side = |name: &str, axis: usize, other: f32| {
-            let text = tree.attribute(of, name);
-            let said = text.and_then(|text| measured(&text, whole[axis]));
-            let said = said.unwrap_or(other * whole[axis]);
-            if is_by_size { said * size[axis] } else { said }
-        };
-        let (left, top) = (
-            corner[0] + side("x", 0, -0.1),
-            corner[1] + side("y", 1, -0.1),
-        );
-        let (width, height) = (
-            side("width", 0, 1.2).max(0.0),
-            side("height", 1, 1.2).max(0.0),
-        );
-        let area = Rect::new(left, top, left + width, top + height);
+        let area = Rect::new(left, top, left + size[0], top + size[1]);
         place.clip = canvas.clipped(place.within, None, Shape::Rect(area));
         if is_light || mode != Mode::SrcOver {
             place.within = canvas.grouped(place.within, mode, is_light);
@@ -753,7 +776,7 @@ fn share(style: &Style, name: &str) -> f32 {
 
 /// What the area or the line of an element is painted with that has these bounds, seen by this share, or none.
 ///
-/// Residual. Not covered: a gradient as the context of a marker, whose place is that of the shape. The next diff builds: the map between them.
+/// Residual. Not covered: a gradient or a pattern as the context of a marker, whose place is that of the shape. The next diff builds: the map between them.
 /// Absence shows as: an arrow's head of one colour of the gradient that its line has.
 fn ink(
     tree: &Tree<'_>,
@@ -770,6 +793,10 @@ fn ink(
         return Some(match place.context.as_ref()?[at].clone()? {
             Paint::Color(color) => Paint::Color(shared(color, share)),
             Paint::Gradient(gradient, _) => Paint::Gradient(gradient, share),
+            Paint::Pattern(of) => Paint::Pattern(Box::new(Pattern {
+                alpha: server::rounded(share),
+                ..*of
+            })),
             other => other,
         });
     }
@@ -781,7 +808,8 @@ fn ink(
         [Item::Url(at), behind @ ..] => {
             let address = value.values().texts[*at as usize].to_string();
             let of = tree.named(r, &address);
-            let paint = of.map(|of| server::gradient(tree, of, bounds(), port, share, canvas));
+            let seen = (share, &place.masks);
+            let paint = of.map(|of| server::paint(tree, of, bounds(), port, seen, canvas));
             match paint {
                 Some(server::Served::Paint(paint)) => Some(paint),
                 Some(server::Served::Nothing) => return None,
