@@ -1,0 +1,45 @@
+<!doctype html>
+<script>/*print*/</script>
+<button id=b></button>
+<script>
+  // HTML §8.1.4.6 "report an exception": which script's "muted errors" have the page told of nothing but that there was one.
+  const lines = [], far = `http://far.test:${location.port || 80}${location.pathname.replace(/[^/]*$/, "")}muted/`;
+  let step;
+  addEventListener("error", e => {
+    if (e.target === window) lines.push(`${step} | ${e.message} ; ${e.filename.split("/").pop().replace("muted.html", "")} ; ${e.lineno ? "a line" : 0} ; ${e.error && e.error.message}`);
+  }, true);
+  addEventListener("unhandledrejection", e => lines.push(`${step} | unhandled ${e.reason}`));
+  const wait = () => new Promise(done => setTimeout(done, 60));
+  const add = (src, cors) => new Promise(done => {
+    const s = document.createElement("script");
+    s.src = src;
+    if (cors) s.crossOrigin = "";
+    s.onload = s.onerror = done;
+    document.body.append(s);
+  });
+  onload = async () => {
+    const steps = {
+      "far script": () => add(far + "far.js"),
+      "far text that is none": () => add(far + "../js.wrong"),
+      "near calls far": () => setTimeout(() => farThrows()),
+      "far calls near": () => setTimeout(() => farCalls(() => { throw new Error("mine"); })),
+      "far is the task": () => setTimeout(farThrows),
+      "far timer": () => farTimer(),
+      "far rejects": () => { farRejects(); },
+      "near rejects in far": () => farCalls(() => { Promise.reject(new Error("mine rejects")); }),
+      "far eval": () => setTimeout(() => farEval()),
+      "far function": () => setTimeout(() => farFunction()),
+      "far attribute": () => { farHandler(b); b.click(); },
+      "far error thrown near": () => setTimeout(() => { let kept; try { farThrows(); } catch (e) { kept = e; } throw kept; }),
+      "native in far": () => setTimeout(() => farCalls(document.querySelector.bind(document, "##"))),
+      "a listener": () => { const t = new EventTarget; t.addEventListener("x", farThrows); t.dispatchEvent(new Event("x")); },
+    };
+    for (step in steps) { await steps[step](); await wait(); }
+    // What did not come is asked for once more, whoever imports it.
+    const seen = src => import(src).catch(e => lines.push(`${e.name}: ${e.message.replace(/http.*\//, "")}`));
+    for (const src of ["./muted/none.js", "./muted/none.js", "./muted/deep.js", "./muted/deep.js"]) await seen(src);
+    const worker = new Worker("muted/worker.js", { type: "module" });
+    lines.push(await new Promise(done => { worker.onmessage = e => done(e.data); worker.onerror = e => done("error"); }));
+    lines.forEach(line => print(line));
+  };
+</script>
