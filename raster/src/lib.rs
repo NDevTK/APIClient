@@ -23,6 +23,7 @@ mod middle;
 pub mod mode;
 pub mod path;
 pub mod pattern;
+pub mod projective;
 mod rect;
 pub mod region;
 pub mod repeat;

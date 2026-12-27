@@ -8,9 +8,11 @@
 
 mod color;
 mod effect;
+mod plane;
 
 pub use color::Coloring;
 pub use effect::Mix;
+pub use plane::Plane;
 
 use crate::list::{Node, Shape};
 use crate::matrix::Matrix;
@@ -46,12 +48,14 @@ pub enum Filter {
     Shadow([f32; 2], f32, [u8; 4]),
     /// That of an element, whose last picture is what comes of it. None where nothing does.
     Element(Arc<[Step]>),
+    /// Seen where its plane is.
+    Plane(Box<Plane>),
 }
 
 impl Filter {
     /// Whether it is of a function of CSS, and not of an element.
     pub fn is_function(&self) -> bool {
-        !matches!(self, Filter::Element(_))
+        !matches!(self, Filter::Element(_) | Filter::Plane(_))
     }
 }
 
@@ -103,6 +107,8 @@ enum On {
     Merge,
     Spread(bool, [i32; 2]),
     Tile(Area),
+    /// None where nothing of it is seen.
+    Plane(Option<plane::Seen>),
 }
 
 /// A picture that is there where it is needed, and what its colours go through behind it.
@@ -178,6 +184,7 @@ impl On {
             On::Offset(by) => beside(area, *by),
             On::Spread(_, by) => around(area, *by),
             On::Tile(of) => *of,
+            On::Plane(of) => of.as_ref().map_or(Area::default(), |of| of.reads(area)),
         }
     }
 
@@ -247,6 +254,10 @@ impl On {
                 of.settle();
                 of.tile = effect::repeated(&of.tile, *source, area);
             }
+            On::Plane(seen) => {
+                of.settle();
+                of.tile = seen.as_ref()?.make(&of.tile, area);
+            }
             On::Merge => {}
             On::Flood(_) | On::Mix(_) => unreachable!("it was made above"),
         }
@@ -306,8 +317,13 @@ impl Value {
 }
 
 impl Made {
-    /// `matrix` leads to the screen.
+    /// `matrix` leads to the screen. None of the steps is a plane.
     pub fn new(steps: &[Filter], matrix: &Matrix) -> Made {
+        Made::of(steps, matrix, Area::default())
+    }
+
+    /// The same of any steps, for a picture of this area.
+    pub(crate) fn of(steps: &[Filter], matrix: &Matrix, picture: Area) -> Made {
         let zero = matrix.map(Point::default());
         let along = |x: f32, y: f32| matrix.map(Point::new(x, y)) - zero;
         let long = |by: Point| (by.x * by.x + by.y * by.y).sqrt();
@@ -360,6 +376,7 @@ impl Made {
                     let color = color.map(|v| f32::from(v) / 255.0);
                     put(shadow(*by, [*sigma; 2], color));
                 }
+                Filter::Plane(of) => put(On::Plane(plane::Seen::new(of, matrix, picture))),
                 Filter::Element(own) => all.extend(own.iter().map(|step| {
                     Drawn {
                         on: effect(&step.effect),
