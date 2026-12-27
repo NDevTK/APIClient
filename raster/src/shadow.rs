@@ -1,6 +1,7 @@
 //! A blurred shape in one colour, as Skia has it on the processor: that of a rectangle is computed (`SkBlurMask.cpp`), and that of any other
 //! is its coverage, blurred along the rows and then down (`SkMaskBlurFilter.cpp`). Measured in Chrome 159 drawing in software.
 
+use crate::gauss::{self, turned};
 use crate::image::Album;
 use crate::list::{Plain, Shape, draw_alone};
 use crate::matrix::Matrix;
@@ -154,29 +155,9 @@ impl Boxes {
             window => 3 * (window / 2) - 1,
         }
     }
-
-    pub(crate) fn row(&self, from: &[u8]) -> Vec<u8> {
-        let mut row: Vec<u64> = from.iter().map(|v| u64::from(*v)).collect();
-        for size in self.lengths() {
-            let mut sum = 0;
-            let one = |x: usize| {
-                sum += row.get(x).copied().unwrap_or(0);
-                if x >= size {
-                    sum -= row.get(x - size).copied().unwrap_or(0);
-                }
-                sum
-            };
-            row = (0..row.len() + size - 1).map(one).collect();
-        }
-        let length = from.len() + 2 * self.reach();
-        debug_assert_eq!(row.len(), length, "three boxes reach as far as it says");
-        let weight = self.weight();
-        let whole = |sum: u64| ((sum * weight + (1 << 31)) >> 32) as u8;
-        row.into_iter().map(whole).collect()
-    }
 }
 
-/// How far a blur reaches, and one of a row that is longer by that at both ends.
+/// How a shape is blurred.
 enum Blur {
     /// Weights in parts of 2^16, from the middle on.
     Narrow(Vec<u32>),
@@ -197,39 +178,40 @@ impl Blur {
             Blur::Wide(boxes) => boxes.reach(),
         }
     }
+}
 
-    fn row(&self, from: &[u8]) -> Vec<u8> {
-        let weights = match self {
-            Blur::Narrow(weights) => weights,
-            Blur::Wide(boxes) => return boxes.row(from),
-        };
-        let reach = self.reach();
-        let at = |x: isize| match usize::try_from(x) {
-            Ok(x) => from.get(x).copied().map_or(0, u32::from),
-            Err(_) => 0,
-        };
-        let one = |x: usize| {
-            let x = x as isize - reach as isize;
-            let sides = weights.iter().zip(0..).skip(1);
-            // In parts of 256, each product without what it has beyond them.
-            let part = |v: u32, weight: u32| (v * weight) >> 8;
-            let sides = sides.map(|(w, by)| part(at(x - by), *w) + part(at(x + by), *w));
-            ((part(at(x), weights[0]) + sides.sum::<u32>() + 128) >> 8).min(255) as u8
-        };
-        (0..from.len() + 2 * reach).map(one).collect()
+/// A row by such weights, which is longer by what they reach at both ends.
+fn weighted(weights: &[u32], from: &[u8]) -> Vec<u8> {
+    let reach = weights.len() - 1;
+    let at = |x: isize| match usize::try_from(x) {
+        Ok(x) => from.get(x).copied().map_or(0, u32::from),
+        Err(_) => 0,
+    };
+    let one = |x: usize| {
+        let x = x as isize - reach as isize;
+        let sides = weights.iter().zip(0..).skip(1);
+        // In parts of 256, each product without what it has beyond them.
+        let part = |v: u32, weight: u32| (v * weight) >> 8;
+        let sides = sides.map(|(w, by)| part(at(x - by), *w) + part(at(x + by), *w));
+        ((part(at(x), weights[0]) + sides.sum::<u32>() + 128) >> 8).min(255) as u8
+    };
+    (0..from.len() + 2 * reach).map(one).collect()
+}
+
+/// A picture of coverage, blurred both ways, so much larger at each side as the boxes reach.
+fn boxed(cover: &[u8], width: usize, boxes: &Boxes) -> Vec<u8> {
+    let reach = boxes.reach();
+    let (wide, high) = (width + 2 * reach, cover.len() / width + 2 * reach);
+    let mut all = vec![0; wide * high];
+    let rows = all.chunks_exact_mut(wide).skip(reach);
+    for (to, from) in rows.zip(cover.chunks_exact(width)) {
+        to[reach..reach + width].copy_from_slice(from);
     }
-}
-
-/// The rows of a picture of coverage as its columns.
-fn turned(pixels: &[u8], width: usize) -> Vec<u8> {
-    let height = pixels.len() / width;
-    let of = |x: usize| (0..height).map(move |y| pixels[y * width + x]);
-    (0..width).flat_map(of).collect()
-}
-
-fn along(pixels: &[u8], width: usize, blur: &Blur) -> Vec<u8> {
-    let rows = pixels.chunks_exact(width);
-    rows.flat_map(|row| blur.row(row)).collect()
+    let mut all = turned(&all, wide);
+    gauss::down(boxes, &mut all, high);
+    let mut all = turned(&all, high);
+    gauss::down(boxes, &mut all, wide);
+    all
 }
 
 /// So much of the shape is blurred as reaches what is seen: ComputeMaskBounds of SkMaskFilterBase.cpp.
@@ -261,8 +243,19 @@ fn blurred(path: &Path, rule: crate::path::Rule, sigma: f32, seen: Area) -> Mask
         return Mask::Any(around, cover);
     };
     let (width, height) = (around.width() as usize, around.height() as usize);
-    let across = along(&cover, width, &blur);
-    let down = along(&turned(&across, width + 2 * reach), height, &blur);
+    let wide = width + 2 * reach;
+    let blurred = match &blur {
+        Blur::Wide(boxes) => boxed(&cover, width, boxes),
+        Blur::Narrow(weights) => {
+            let along = |pixels: &[u8], width: usize| -> Vec<u8> {
+                let rows = pixels.chunks_exact(width);
+                rows.flat_map(|row| weighted(weights, row)).collect()
+            };
+            let across = along(&cover, width);
+            let down = along(&turned(&across, wide), height);
+            turned(&down, height + 2 * reach)
+        }
+    };
     let reach = reach as i32;
     let area = Area {
         left: around.left - reach,
@@ -270,7 +263,7 @@ fn blurred(path: &Path, rule: crate::path::Rule, sigma: f32, seen: Area) -> Mask
         right: around.right + reach,
         bottom: around.bottom + reach,
     };
-    Mask::Any(area, turned(&down, height + 2 * reach as usize))
+    Mask::Any(area, blurred)
 }
 
 impl Shadow {

@@ -67,11 +67,11 @@ fn blur(tile: &mut Tile, [across, down]: &[Blur; 2]) {
     if let Some(across) = &across.0 {
         let mut turned = gauss::turned(&tile.pixels, width);
         let height = tile.area.height() as usize;
-        gauss::down(across, &mut turned, height);
+        gauss::down(across, turned.as_flattened_mut(), height * 4);
         tile.pixels = gauss::turned(&turned, height);
     }
     if let Some(down) = &down.0 {
-        gauss::down(down, &mut tile.pixels, width);
+        gauss::down(down, tile.pixels.as_flattened_mut(), width * 4);
     }
 }
 
