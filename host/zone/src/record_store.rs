@@ -60,12 +60,14 @@ impl RecordStore {
         self.api_row(row);
     }
 
-    /// What was found on a page that is solved. A finding is told once: by what it is, and not by the text that proved it. One that no policy
-    /// stands before takes the place of one that a policy may block.
+    /// What was found on a page that is solved. A finding is told once: by what it is, and not by the text that proved it. One in the
+    /// site's own origin takes the place of one in a sandbox without it.
     pub fn found(&mut self, row: FindingRow) {
         let key = RowKey::Record(row.partition.clone(), row.identity);
         let is_worse = |known: &Row| match known {
-            Row::Finding(known) => !known.policies.is_empty() && row.policies.is_empty(),
+            Row::Finding(known) => {
+                (known.is_apart, known.is_silent) > (row.is_apart, row.is_silent)
+            }
             _ => unreachable!("the identity of a finding is that of no other row"),
         };
         if self.feed.get(&key).is_none_or(is_worse) {

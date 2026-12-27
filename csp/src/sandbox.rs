@@ -1,13 +1,13 @@
 //! HTML §7.1.5 Sandboxing: the "sandboxing flag set" of a document, by the words of all sandboxes around it. The renderer keeps the document
 //! from what they forbid, and the zone judges by the same rule what leaves the renderer.
 //!
-//! Residual. Not covered: the flags that are none of `Flags`, so a form, a dialog and a new window are not kept from a document. The next diff
-//! builds: each where it is asked for. Absence shows as: `alert()` in a sandboxed frame that returns as if somebody had seen it.
+//! Residual. Not covered: the flags that are none of `Flags`, and `allow-popups-to-escape-sandbox`, since no page opens a window. The next
+//! diff builds: the sandbox of a window that a page in one opens, with that. Absence shows as: a pop-up of a sandboxed page that has cookies.
 
-use std::collections::BTreeSet;
+use crate::Policy;
 
 /// The flags that are set. None is of a document in no sandbox.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct Flags(u32);
 
 impl From<Flags> for u32 {
@@ -17,6 +17,7 @@ impl From<Flags> for u32 {
 }
 
 impl Flags {
+    pub const NONE: Flags = Flags(0);
     /// The "sandboxed navigation browsing context flag", which no word takes away.
     const NAVIGATION: u32 = 1;
     /// The "sandboxed top-level navigation" flags: without and with an activation by the person.
@@ -24,11 +25,16 @@ impl Flags {
     const TOP_BY_PERSON: u32 = 1 << 2;
     const ORIGIN: u32 = 1 << 3;
     const SCRIPTS: u32 = 1 << 4;
+    const FORMS: u32 = 1 << 5;
+    /// The "sandboxed auxiliary navigation browsing context flag".
+    const POPUPS: u32 = 1 << 6;
+    const MODALS: u32 = 1 << 7;
+    const DOWNLOADS: u32 = 1 << 8;
 
     /// "Parse a sandboxing directive": those that these words leave set, or none where there is no sandbox.
     pub fn of(words: Option<&str>) -> Flags {
         let Some(words) = words else {
-            return Flags::default();
+            return Flags::NONE;
         };
         let kept = [
             ("allow-top-navigation", Flags::TOP),
@@ -38,10 +44,22 @@ impl Flags {
             ),
             ("allow-same-origin", Flags::ORIGIN),
             ("allow-scripts", Flags::SCRIPTS),
+            ("allow-forms", Flags::FORMS),
+            ("allow-popups", Flags::POPUPS),
+            ("allow-modals", Flags::MODALS),
+            ("allow-downloads", Flags::DOWNLOADS),
         ];
         let kept = kept.into_iter().filter(|(word, _)| !allows(words, word));
         let kept = kept.map(|(_, flag)| flag);
         Flags(kept.fold(Flags::NAVIGATION, |all, flag| all | flag))
+    }
+
+    /// "CSP-derived sandboxing flags" of the headers whose policies are enforced. Chrome 159 differs from the standard, which has the last
+    /// `sandbox` decide: what one of them forbids is forbidden.
+    pub fn stated<'a>(enforced: impl Iterator<Item = &'a str>) -> Flags {
+        let policies = enforced.flat_map(crate::split);
+        let words = policies.filter_map(|text| Policy::parse(text)?.sandbox());
+        words.fold(Flags::NONE, |all, of| all.with(Flags::of(Some(&of))))
     }
 
     /// Those that a number holds which `u32::from` gave.
@@ -76,24 +94,28 @@ impl Flags {
     pub fn may_go_outside(self) -> bool {
         !self.has(Flags::NAVIGATION)
     }
-}
 
-/// The words that both sandboxes allow, or none where neither is one.
-pub fn both(around: Option<&str>, own: Option<&str>) -> Option<String> {
-    let words = |of: &str| {
-        let all = of.split_ascii_whitespace();
-        all.map(str::to_ascii_lowercase).collect::<BTreeSet<_>>()
-    };
-    let allowed = match (around, own) {
-        (None, None) => return None,
-        (Some(one), None) | (None, Some(one)) => words(one),
-        (Some(a), Some(b)) => words(a).intersection(&words(b)).cloned().collect(),
-    };
-    Some(Vec::from_iter(allowed).join(" "))
+    pub fn may_submit(self) -> bool {
+        !self.has(Flags::FORMS)
+    }
+
+    /// Whether it may open a window.
+    pub fn may_open(self) -> bool {
+        !self.has(Flags::POPUPS)
+    }
+
+    /// Whether its `alert()` is shown.
+    pub fn may_show_dialogs(self) -> bool {
+        !self.has(Flags::MODALS)
+    }
+
+    pub fn may_download(self) -> bool {
+        !self.has(Flags::DOWNLOADS)
+    }
 }
 
 /// Whether these words of `sandbox` have this one.
-pub fn allows(sandbox: &str, word: &str) -> bool {
+fn allows(sandbox: &str, word: &str) -> bool {
     let mut words = sandbox.split_ascii_whitespace();
     words.any(|of| of.eq_ignore_ascii_case(word))
 }
@@ -113,19 +135,22 @@ mod tests {
         assert!(person.may_go_top(true) && !person.may_go_top(false) && person.runs_scripts());
         assert!(of("allow-top-navigation").may_go_top(false));
         assert!(!of("allow-top-navigation").with(person).may_go_top(false));
+        assert!(!all.may_submit() && !all.may_open() && !all.may_show_dialogs());
+        assert!(of("allow-forms").may_submit() && of("allow-popups").may_open());
+        assert!(of("allow-modals").may_show_dialogs() && of("allow-downloads").may_download());
     }
 
+    /// Two policies, of one header or of two: as Chrome 159, which holds a page to both.
     #[test]
-    fn a_frame_may_do_what_every_sandbox_around_it_allows() {
-        let of = |around: Option<&str>, own: Option<&str>| both(around, own);
-        assert_eq!(of(None, None), None);
-        assert_eq!(of(None, Some("")).as_deref(), Some(""));
-        let words = "allow-scripts ALLOW-SAME-ORIGIN";
-        let both = of(Some(words), None).expect("it is in one");
-        assert_eq!(both, "allow-same-origin allow-scripts");
-        assert_eq!(
-            of(Some(words), Some("allow-scripts allow-forms")).as_deref(),
-            Some("allow-scripts")
-        );
+    fn each_policy_forbids_for_itself() {
+        let of = |headers: &[&str]| Flags::stated(headers.iter().copied());
+        assert_eq!(of(&["img-src *", ""]), Flags::NONE);
+        let both = of(&[
+            "img-src *, sandbox allow-scripts allow-forms; img-src *",
+            "sandbox allow-scripts allow-modals",
+        ]);
+        assert!(both.runs_scripts() && both.is_alone());
+        assert!(!both.may_submit() && !both.may_show_dialogs());
+        assert_eq!(both, of(&["sandbox allow-scripts"]));
     }
 }

@@ -27,7 +27,7 @@ use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
 use crate::worker;
-use csp::sandbox::{Flags, both};
+use csp::sandbox::Flags;
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
@@ -338,6 +338,8 @@ impl How {
     pub const NAVIGATE: u8 = 0;
     pub const NO_CORS: u8 = 2;
     pub const CORS: u8 = 3;
+    /// A cache mode, of a reload.
+    pub const NO_CACHE: u8 = 3;
     /// What `fetch()` begins with.
     pub const FETCH: How = How {
         mode: How::CORS,
@@ -1432,9 +1434,8 @@ pub struct FrameOf {
     pub window: u32,
     /// §7.3.1 "target name".
     pub name: String,
-    /// The words that its attribute `sandbox` and those of the containers around it allow, as far as these are of this renderer, or none where
-    /// none has one.
-    pub sandbox: Option<String>,
+    /// What its attribute `sandbox` forbids the document, and what stands around it in this renderer.
+    pub sandbox: Flags,
     /// The attribute `allow`.
     pub allow: String,
     pub replaces: bool,
@@ -1445,23 +1446,17 @@ pub struct FrameOf {
 impl FrameOf {
     fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
         let (store, element) = (interpreter.store, mem.get(r).element);
-        let of = |element, name| {
+        let attribute = |name| {
             let v = script::attribute_of(interpreter, mem, element, name)?;
             Some(text::whole(store, mem, v).to_string())
         };
-        let attribute = |name| of(element, name);
         let aim = Aim::of(store, mem, r);
         let frame = frames::of_element(interpreter, mem, element);
-        let above = |frame: &Ref<frames::Frame>| frames::above(mem, *frame);
-        let way = std::iter::successors(frame.and_then(|frame| above(&frame)), above);
-        let around = way.filter_map(|frame| mem.get(frame).element.some());
-        let sandbox = around.fold(attribute("sandbox"), |own, element| {
-            both(of(element, "sandbox").as_deref(), own.as_deref())
-        });
+        let given = |frame| frames::given(interpreter, mem, frame);
         FrameOf {
             window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
-            sandbox,
+            sandbox: frame.map_or(Flags::NONE, given),
             allow: attribute("allow").unwrap_or_default(),
             replaces: aim.replaces,
             goes: aim.other,
@@ -1500,13 +1495,13 @@ impl Sent {
     /// Whether the document that a frame asks for is none for the renderer of a page at this address: it is of another origin, or `sandbox`
     /// gives it one of its own. It is said by who runs the page, and this is for one that has no zone beside it.
     pub fn is_far(&self, page: &str) -> bool {
-        let sandbox = self.frame.as_ref().and_then(|of| of.sandbox.as_deref());
+        let sandbox = self.frame.as_ref().map_or(Flags::NONE, |of| of.sandbox);
         let origin = |address: &str| {
             let url = Url::parse(address, None)?;
             Some(url.origin().to_string()).filter(|origin| origin != "null")
         };
         let own = origin(&self.address);
-        Flags::of(sandbox).is_alone() || own.is_none() || own != origin(page)
+        sandbox.is_alone() || own.is_none() || own != origin(page)
     }
 
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Sent {

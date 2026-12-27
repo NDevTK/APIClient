@@ -21,6 +21,7 @@ use apiclient_view::unknown::{Read, Span, Unknown, spelled};
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{groups, operation, sent_body};
 use crypto::digest::EvpMd;
+use csp::sandbox::Flags;
 use fetch_metadata::Destination;
 use std::collections::BTreeSet;
 
@@ -120,6 +121,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         Step::Open { address, name, .. } => Some(name.as_ref().unwrap_or(address).to_string()),
         _ => None,
     });
+    let sandbox = Flags::held(finding.sandbox);
     FindingRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Finding, &fields),
@@ -147,7 +149,8 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         } else {
             Vec::new()
         },
-        policies: finding.policies.iter().map(|of| of.to_string()).collect(),
+        is_apart: sandbox.is_alone(),
+        is_silent: !sandbox.may_show_dialogs(),
         attack,
     }
 }

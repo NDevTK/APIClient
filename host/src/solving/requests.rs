@@ -254,7 +254,7 @@ pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
     let Some(frame) = &asked.frame else {
         return false;
     };
-    let is_alone = Flags::of(frame.sandbox.as_deref()).is_alone();
+    let is_alone = Flags::held(frame.sandbox).is_alone();
     let is_near = |url: Url| origin_of_url(&url) == page.origin;
     is_alone || !Url::parse(&asked.address, None).is_some_and(is_near)
 }
@@ -307,14 +307,13 @@ impl Namer {
     }
 }
 
-/// The referrer policy of the document that this is.
-pub fn policy_of(reply: &Reply) -> ReferrerPolicy {
+/// The headers of the document that this is.
+pub fn headers_of(reply: &Reply) -> Vec<Header> {
     let header = |(name, value): &(String, Vec<u8>)| Header {
         name: name.clone().into_bytes(),
         value: value.clone(),
     };
-    let headers: Vec<Header> = reply.headers.iter().map(header).collect();
-    stated_policy(&headers).unwrap_or_default()
+    reply.headers.iter().map(header).collect()
 }
 
 /// The destinations that a page's own requests have, among the standard's.
@@ -532,6 +531,7 @@ pub mod tests {
             },
             is_worker: false,
             is_cross_site: false,
+            sandbox: Flags::NONE,
         }
     }
 
@@ -759,7 +759,6 @@ pub mod tests {
     #[test]
     fn a_far_document_is_none_for_this_renderer() {
         let goes = |address: &str, sandbox: Option<&str>| {
-            let sandbox = sandbox.map(|of| Str::new(of).expect("it is short"));
             let asked = Asked {
                 address: address.to_owned(),
                 destination: Destination::Frame,
@@ -767,7 +766,7 @@ pub mod tests {
                 frame: Some(FrameOf {
                     window: apiclient_messages::windows::Navigable(1),
                     name: Str::new("").expect("it is short"),
-                    sandbox,
+                    sandbox: Flags::of(sandbox).into(),
                     allow: Str::new("").expect("it is short"),
                     replaces: true,
                     goes: 0,
