@@ -1147,7 +1147,7 @@ fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
         }
     }
     let text = text::of_units(s.mem, &units);
-    Ok(Some(unknown::derived(s.mem, &[v], text)))
+    Ok(Some(unknown::derived_text(s.mem, &[v], text)))
 }
 
 /// The quoted form of `v`, whose units are those of `text`: `v` itself between the quotes where none of them has to be escaped.
@@ -1160,7 +1160,7 @@ fn quoted(s: &mut Step<'_, '_>, v: Value, text: Value) -> Result<Value, Next> {
         v
     } else {
         let escaped = text::of_units(s.mem, &units[1..units.len() - 1]);
-        unknown::derived(s.mem, &[v], escaped)
+        unknown::derived_text(s.mem, &[v], escaped)
     };
     let text = s.join(mark, inside)?;
     s.join(text, mark)

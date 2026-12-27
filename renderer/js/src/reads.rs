@@ -701,7 +701,7 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
 /// The text that an unknown spells, which has units at hand where the path's own text spells one.
 fn decoded_of(store: &Store, mem: &mut Mem, of: Value, decoded: Option<Value>) -> Value {
     let v = match decoded {
-        Some(decoded) => unknown::derived(mem, &[of], decoded),
+        Some(decoded) => unknown::derived_text(mem, &[of], decoded),
         None => unknown::without_example(store, mem, &[of], Sort::Text),
     };
     unknown::made(store, mem, v, Made::Decoded(of));
@@ -719,7 +719,7 @@ pub(crate) fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32)
     if unknown::known(mem, of).is_some() {
         return v;
     }
-    unknown::derived(mem, &[of], v)
+    unknown::derived_text(mem, &[of], v)
 }
 
 /// URL §5.1 application/x-www-form-urlencoded parsing of a name or a value, which every text has. An unknown's says that it was
