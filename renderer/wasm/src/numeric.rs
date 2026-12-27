@@ -21,6 +21,11 @@ pub enum Trap {
     Signature,
     SegmentAccess,
     NullException,
+    Null,
+    Cast,
+    ArrayIndex,
+    ArrayLength,
+    DataAccess,
 }
 
 impl Trap {
@@ -37,6 +42,11 @@ impl Trap {
             Trap::Signature => "function signature mismatch",
             Trap::SegmentAccess => "element segment out of bounds",
             Trap::NullException => "rethrowing null value",
+            Trap::Null => "dereferencing a null pointer",
+            Trap::Cast => "illegal cast",
+            Trap::ArrayIndex => "array element access out of bounds",
+            Trap::ArrayLength => "requested new array is too large",
+            Trap::DataAccess => "data segment out of bounds",
         }
     }
 }
