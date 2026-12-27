@@ -1,0 +1,145 @@
+<!DOCTYPE html><meta charset=utf-8>
+<style>body { font: 10px/10px Ahem; margin: 0 } .d::first-letter { font-size: 40px; line-height: 10px; color: red } .pre { white-space: pre } .i::first-letter { font-size: 80px } p, ul, fieldset { margin: 0; padding: 0; border: 0 }
+.bf::before { content: "q" } .bb::before { content: "q"; display: block } .be::before { content: "" } .bp::before { content: "(" } .af::after { content: "z" } .fl::before { content: "q"; float: left } .ib::before { content: "q"; display: inline-block }
+.cap::first-letter { float: left; font-size: 30px; line-height: 30px; padding: 1px 2px; margin-right: 3px; text-transform: uppercase } #o { width: 100px }</style><style id=s></style><div id=o></div>
+<script>/*print*/
+// The first letter of a text is seen by how high its characters are: ' behind one of 40 pixels, " behind one of 80.
+const round = v => Math.round(v * 100) / 100, range = document.createRange();
+const seen = () => {
+  let all = "";
+  const texts = document.createTreeWalker(o, NodeFilter.SHOW_TEXT);
+  for (let n; n = texts.nextNode(); all += "|") for (let i = 0; i < n.length; i++) {
+    range.setStart(n, i); range.setEnd(n, i + 1);
+    const high = Math.max(0, ...[...range.getClientRects()].map(r => r.height));
+    all += JSON.stringify(n.data[i]).slice(1, -1) + (high > 70 ? '"' : high > 35 ? "'" : "");
+  }
+  return all;
+};
+const all = [
+  "<div class=d>Tab</div>",
+  "<div class=d><span>Tab</span></div>",
+  "<div class=d><span></span><b>Tab</b></div>",
+  "<div class=d>(<b>Tab</b></div>",
+  "<div class=d>T<b>)ab</b></div>",
+  "<div class=d> <b> Tab</b></div>",
+  "<div class=d><br>Tab</div>",
+  "<div class='d pre'>\nTab</div>",
+  "<div class='d pre'> \nTab</div>",
+  "<div class=d><span style=display:inline-block>Tab</span>x</div>",
+  "<div class=d><span style=display:inline-block></span>Tab</div>",
+  "<div class=d><span style=float:left>Tab</span>xyz</div>",
+  "<div class=d><span style=position:absolute>Tab</span>xyz</div>",
+  "<div class=d><span style=display:none>Tab</span>xyz</div>",
+  "<div class=d><span style=display:contents>Tab</span>xyz</div>",
+  "<div class=d><div>Tab</div>xyz</div>",
+  "<div class=d><div></div>xyz</div>",
+  "<div class=d><div></div><div>xyz</div></div>",
+  "<div class=d><div class='d i'>Tab</div>xyz</div>",
+  "<div class=d><div class='d i'></div>xyz</div>",
+  "<div class=d><div class='d i'><br></div>xyz</div>",
+  "<div class=d><span class='d i'>Tab</span>xyz</div>",
+  "<div class=d><p style=overflow:hidden>Tab</p>xyz</div>",
+  "<div class=d><div style=display:flex>Tab</div>xyz</div>",
+  "<div class=d><div style=display:grid><b>Tab</b></div>xyz</div>",
+  "<div class=d><div style=display:flex></div>xyz</div>",
+  "<div class=d><table><tr><td>Tab</table>xyz</div>",
+  "<div class=d><table></table>xyz</div>",
+  "<div class=d><div style=columns:2>Tab</div>xyz</div>",
+  "<div class=d style=display:flex>Tab</div>",
+  "<div class=d style=display:flex><p>Tab</p></div>",
+  "<div class=d style=display:grid>Tab</div>",
+  "<div class=d style=display:inline-block>Tab</div>",
+  "<span class=d>Tab</span>",
+  "<div class=d style=display:table>Tab</div>",
+  "<div class=d style=display:table-cell>Tab</div>",
+  "<div class=d style=display:table-row>Tab</div>",
+  "<div class=d style=columns:2>Tab</div>",
+  "<div class=d style=display:flow-root>Tab</div>",
+  "<div class=d style=display:inline-flex>Tab</div>",
+  "<div class=d style=display:contents>Tab</div>",
+  "<div class=d style='display:table-caption'>Tab</div>",
+  "<ul><li class=d>Tab</li></ul>",
+  "<ul><li class=d style=list-style-position:inside>Tab</li></ul>",
+  "<ul><li class=d><div>Tab</div></li></ul>",
+  "<ul class=d><li>Tab</li></ul>",
+  "<div class='d bf'>Tab</div>",
+  "<div class='d bb'>Tab</div>",
+  "<div class='d be'>Tab</div>",
+  "<div class='d bp'>Tab</div>",
+  "<div class='d af'></div>",
+  "<div class='d cn'>Tab</div>",
+  "<div class='d fl'>Tab</div>",
+  "<div class='d ib'>Tab</div>",
+  "<div class=d><span class=bf>Tab</span></div>",
+  "<div class='d pre'>(\u0301Tab</div>",
+  "<div class='d pre'>\u2028Tab</div>",
+  "<div class='d pre'>\rTab</div>",
+  "<div class='d pre'>\tTab</div>",
+  "<div class=d>(((</div>",
+  "<div class=d>(((<b>Tab</b></div>",
+  "<div class=d>&shy;Tab</div>",
+  "<div class=d><wbr>Tab</div>",
+  "<fieldset class=d><legend>Leg</legend>Tab</fieldset>",
+  "<fieldset class=d>Tab</fieldset>",
+  "<div class=d><hr>Tab</div>",
+  "<div class=d><canvas width=3 height=3></canvas>Tab</div>",
+  "<div class=d><img style=display:block>Tab</div>",
+  "<div class=d><img style=float:left>Tab</div>",
+  "<div class='d pre'><b> </b>Tab</div>",
+  "<div class='d pre'><b> \n</b>Tab</div>",
+  "<div class=d style=white-space:pre-line><b> \n</b>Tab</div>",
+  "<div class=d>(<b></b></div>",
+  "<div class=d>(<br>Tab</div>",
+  "<div class=d>(<b>)</b></div>",
+  "<div class=d>(<b> )</b><i>x</i></div>",
+  "<div class=d>( <b>x</b></div>",
+  "<div class=d>(<span style=float:left>a</span></div>",
+  "<div class=d>(<span style=float:left>a</span>x</div>",
+  "<div class=d>(<div>Tab</div></div>",
+  "<div class=d><div>(</div>Tab</div>",
+  "<div class='d af'>(</div>",
+  "<div class=d>(<span style=display:inline-block>x</span></div>",
+  "<div class=d>(<span style=display:inline-block>x</span>y</div>",
+  "<div class='d bp'></div>",
+  "<div class='d bp'><b>Tab</b></div>",
+  "<div class='d pre'>(\nTab</div>",
+  "<div class='d pre'>(<b>\nTab</b></div>",
+  "<div class=d> <b>(</b><i>T</i></div>",
+  "<div class=d> T</div>",
+  "<div class=d><b>(</b> <i>T</i></div>",
+  "<div class=d><b>(</b> </div>",
+  "<div class='d pre'>(<b> </b></div>",
+  "<div class=d><span style=opacity:.5>(</span>T</div>",
+  "<div class=d><div><b>(</b></div><i>T</i></div>",
+  "<div class=d>\u200b<b>T</b></div>",
+  "<div class=d><div><span></span></div>T</div>",
+  "<div class=d><span><div></div></span>T</div>",
+  "<div class=d><span><div>T</div></span>T</div>",
+];
+for (const html of all) { o.innerHTML = html; const last = document.createElement("u"); o.append(last); print(html.replace(/\n/g, "\\n"), "=>", seen(), o.offsetHeight); }
+// Which characters it takes before and behind a letter.
+o.innerHTML = "<div class='d pre'></div>"; const d = o.firstChild;
+const count = text => { d.textContent = text; let n = 0; for (; n < text.length; n++) { range.setStart(d.firstChild, n); range.setEnd(d.firstChild, n + 1); if (![...range.getClientRects()].some(r => r.height > 35)) break; } return n; };
+for (const c of "()[]{}\u201c\u201d\u00ab\u00bb\u2018\u2019'\"!?.,;:*&@#%/\\-\u2013\u2014_\u00a1\u00bf\u3001\u3008\u3009\u301c\u30fb\u2026\u0301$+<=>^`|~\u00a9\u00a0\u2003\u3000\u202f\u200b\u00ad1\u2160") print(c.codePointAt(0).toString(16), count(c + "Ta"), count("T" + c + "a"), count(c + "a"));
+for (const text of ["T)))ab", "((( T", "T ) a", "T.-.", "1st", "e\u0301x", "T\u0301)x", "T)\u0301)x", "\u{1F600}x", "ijs", "a\u200d)b"]) print(JSON.stringify(text), count(text));
+// Where its box is, and what stands beside it.
+const boxes = () => [...o.querySelectorAll("*")].map(e => { const r = e.getBoundingClientRect(); return e.localName + " " + [r.left, r.top, r.width, r.height].map(round); }).join(" | ");
+const of = (n, a, b) => { range.setStart(n, a); range.setEnd(n, b); return [...range.getClientRects()].map(r => [r.left, r.top, r.width, r.height].map(round).join()).join(" "); };
+for (const html of ["<p class=cap>drop cap that goes on and <b>on</b></p>", "<p class=cap>(d) x<b></b></p>", "<p class=cap> <span>drop</span> cap</p>", "<p class=cap>d</p><i>x</i>", "<p class=cap>&quot;<b>drop</b> cap</p>"]) {
+  o.innerHTML = html; const texts = document.createTreeWalker(o, NodeFilter.SHOW_TEXT), all = [];
+  for (let n; n = texts.nextNode();) all.push([0, 1, 2, 3].filter(i => i < n.length).map(i => of(n, i, i + 1)).join(" ; "), of(n, 0, n.length));
+  print(html, "=>", boxes(), "//", all.join(" // "));
+}
+// It is another one behind a change.
+o.innerHTML = "<div class=d><p id=a>abc</p><p id=b>def</p></div>"; const D = o.firstChild; print("first", seen(), o.offsetHeight);
+a.firstChild.data = "(xyz"; print("text", seen()); a.firstChild.data = ""; print("no text", seen()); a.firstChild.data = "abc";
+a.style.display = "none"; print("none", seen()); a.style.display = ""; print("there", seen());
+D.insertBefore(b, a); print("moved", seen()); D.className = ""; print("no class", seen()); D.className = "d"; print("class", seen());
+b.className = "d i"; print("its own", seen()); b.className = ""; print("not its own", seen());
+s.textContent = ".d::first-letter { font-size: 80px }"; print("another rule", seen()); s.textContent = ""; print("without", seen());
+b.prepend("("); print("a mark before", seen()); b.firstChild.remove(); print("without", seen());
+// What applies to it.
+s.textContent = ".d::first-letter { position: absolute; display: block; width: 50px; padding-left: 5px; padding-inline-end: 7px; margin-inline-start: 3px; text-align: right; opacity: .5; --x: 1; text-indent: 4px; transform: scale(2); border: 1px solid; z-index: 3; cursor: pointer; letter-spacing: 1px }";
+const css = getComputedStyle(D, "::first-letter"); for (const name of ["position", "display", "text-align", "opacity", "--x", "text-indent", "border-top-width", "z-index", "cursor", "letter-spacing", "color", "font-size"]) print(name, css.getPropertyValue(name));
+print(boxes(), of(b.firstChild, 0, 1), of(b.firstChild, 1, 2)); s.textContent = ".d::first-letter { float: left }"; print(css.display, css.float, css.position);
+</script>

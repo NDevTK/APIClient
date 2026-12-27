@@ -13,7 +13,7 @@ use crate::body;
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, thread, web};
 use crate::request::{self, How, Request, Use};
-use crate::{event, exception, platform, sheets, target, tasks, window};
+use crate::{event, exception, platform, sheets, target, tasks, window, worker};
 use crypto::digest::EvpMd;
 use encoding::Encoding;
 use renderer_base::Text;
@@ -868,13 +868,18 @@ fn set_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<FaceSet> {
     let object = platform::make(interpreter, mem, Home::FontFaceSet, state);
     mem.edit(r).object = Value::object(object);
     mem.edit(window).fonts = r;
-    if tasks::is_loaded(interpreter, mem) {
+    if is_loaded(interpreter, mem) {
         settles(interpreter, mem, r);
     }
     r
 }
 
-/// The document is loaded, so that its set is no longer "pending on the environment".
+/// §3 "pending on the environment" is no set of a document that is loaded, and none of a worker.
+fn is_loaded(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    worker::of_realm(mem, interpreter.realm).is_some() || tasks::is_loaded(interpreter, mem)
+}
+
+/// The document is loaded: see `is_loaded`.
 pub fn document_loaded(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let window = window::window(interpreter, mem);
     if let Some(set) = mem.get(window).fonts.some() {
@@ -965,7 +970,7 @@ pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     let set = set.expect("the set");
     match s.stage() {
         0 => {
-            if !s.mem.get(set).loading.is_empty() || !tasks::is_loaded(s.interpreter, s.mem) {
+            if !s.mem.get(set).loading.is_empty() || !is_loaded(s.interpreter, s.mem) {
                 return Next::Return(Value::UNDEFINED);
             }
             let of = s.mem.get(set);
@@ -1039,7 +1044,8 @@ fn take_out(interpreter: &Interpreter<'_>, mem: &mut Mem, set: Ref<FaceSet>, r: 
     }
 }
 
-pub const DOCUMENT: &[Built] = &[does("fonts", |call| {
+/// §4 The FontFaceSource interface, of a document and of a worker's global object.
+pub const SOURCE: &[Built] = &[does("fonts", |call| {
     let styled = sheets::styled(call.interpreter, call.mem);
     follow(call.interpreter, call.mem, styled.rules());
     let set = set_of(call.interpreter, call.mem);

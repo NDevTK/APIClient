@@ -159,7 +159,7 @@ fn formed(s: &mut Step<'_, '_>, of: Value, asked: &Asked) -> Result<Value, Next>
         let why = "The ImageBitmap could not be allocated.";
         return Err(exception::next(s, "InvalidStateError", why));
     }
-    let to = super::on(s, Ref::NONE, pixels);
+    let to = super::on(s.interpreter.store, s.mem, Ref::NONE, pixels);
     let [across, down] = size.map(|side| side as f32);
     if asked.is_turned {
         for (at, v) in [(3, -1.0), (5, f64::from(down))] {
