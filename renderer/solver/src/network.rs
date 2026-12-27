@@ -15,7 +15,9 @@ use crate::table::Table;
 use crate::trail::Trail;
 use crate::way::Way;
 use renderer_page::source::is_attackers;
-use renderer_page::{Aim, Answer, Asked, Destination, Filter, Leaves, Pages, Reply, Sent, Use};
+use renderer_page::{
+    Aim, Answer, Asked, Destination, Filter, Heard, Leaves, Pages, Reply, Says, Sent, Use,
+};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -77,6 +79,8 @@ pub enum Left {
 
 struct Entry {
     marks: Marks,
+    /// What came of a socket so far, each so many milliseconds behind the asking: its answers. One that did not leave has `came` alone.
+    heard: Vec<(Heard, f64)>,
     /// What was asked, and how many equal ones its paths had asked before.
     sent: Rc<Sent>,
     before: u32,
@@ -112,6 +116,8 @@ pub(crate) struct Open {
     entry: u32,
     /// When it was asked, on the path's clock.
     at: f64,
+    /// How much of what came of a socket the path was given.
+    heard: u32,
 }
 
 /// An answer that a path was given, and when.
@@ -128,6 +134,7 @@ pub(crate) struct Requests {
     counts: Table<u32>,
     /// The place among the requests of all paths of each that asked for a style sheet, by its number in the page.
     sheets: Table<u32>,
+    /// Those that asked for something and may have an answer to come: a socket until its last.
     open: Vec<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
@@ -185,6 +192,7 @@ impl Network {
         of.push(number);
         self.entries.push(Entry {
             marks,
+            heard: Vec::new(),
             sent: sent.clone(),
             before,
             came: None,
@@ -214,16 +222,25 @@ impl Explorer<'_> {
         assert!(of.came.is_none(), "request {number} was answered twice");
         let is_answered = matches!(came, Came::Answer { .. });
         of.came = Some(came);
-        let (marks, sent, before) = (of.marks, of.sent.clone(), of.before);
-        let waiting = std::mem::take(&mut of.waiting);
+        self.wakes_of(number);
+        if is_answered {
+            self.gives_equal(number);
+        }
+    }
+
+    /// Lets the paths go on that wait for the request at this place.
+    fn wakes_of(&mut self, number: u32) {
+        let waiting = std::mem::take(&mut self.network.entries[number as usize].waiting);
         self.wakes();
         for (_, path) in waiting {
             self.goes_on(path.into());
         }
-        if !is_answered {
-            return;
-        }
-        // An equal one that did not leave has this answer too, on a path that has gone on to nothing behind it.
+    }
+
+    /// An equal one that did not leave has the answer of this one too, on a path that has gone on to nothing behind it.
+    fn gives_equal(&mut self, number: u32) {
+        let of = &self.network.entries[number as usize];
+        let (marks, sent, before) = (of.marks, of.sent.clone(), of.before);
         for other in self.network.equal[&sent].asked[before as usize].clone() {
             let of = &mut self.network.entries[other as usize];
             if !marks.are_of(of.marks) || !matches!(of.came, Some(Came::Unsent)) {
@@ -236,6 +253,60 @@ impl Explorer<'_> {
         }
     }
 
+    /// Says what came of a socket next, so many milliseconds behind its asking, and lets the paths go on that wait for it. The first is that
+    /// it opened, or failed.
+    pub fn heard(&mut self, number: u32, heard: Heard, took: f64) {
+        let of = &mut self.network.entries[number as usize];
+        assert!(of.came.is_none(), "socket {number} did not leave");
+        of.heard.push((heard, took));
+        let is_first = of.heard.len() == 1;
+        self.wakes_of(number);
+        if is_first {
+            self.gives_equal(number);
+        }
+    }
+
+    /// The page does something with a socket. The visit that a person has before them does it to the server; a path of the solver is given
+    /// what that visit's was, so its own only has to be as if it had left.
+    fn says(&mut self, here: &mut Here, asked: Asked, (socket, says): (u32, Says), sent: Sent) {
+        let open = &here.way.requests.open;
+        let place = open.iter().position(|open| open.id == socket);
+        let entry = place.map(|at| open[at].entry);
+        let is_message = matches!(says, Says::Text | Says::Bytes);
+        if is_message && !here.is_made_again() {
+            self.assumes(here);
+            self.record(here, asked, entry);
+        }
+        Pages::was_said(&mut self.world, asked);
+        let (Some(place), Some(number)) = (place, entry) else {
+            return;
+        };
+        if says == Says::Drops || self.person.is_none() && !is_message {
+            here.way.requests.open.remove(place);
+        }
+        let bytes = sent.body.unwrap_or_default();
+        if self.person.is_some() {
+            let did = Did::Says {
+                number,
+                says,
+                bytes,
+            };
+            self.did.push((self.since(), did));
+            return;
+        }
+        let heard = match says {
+            Says::Text | Says::Bytes => Heard::Left(bytes.len() as u32),
+            // RFC 6455 §7.1.5 "the WebSocket connection close code" of a frame without one is 1005.
+            Says::Closes(code) => Heard::Closed {
+                is_clean: true,
+                code: code.unwrap_or(1005),
+                reason: String::from_utf8(bytes).expect("a reason is written in UTF-8"),
+            },
+            Says::Drops => return,
+        };
+        self.pages.hears(&mut self.world, socket, &heard);
+    }
+
     /// The page asks for something. Whether the path goes on, which it does not where `asks` is off and nobody asked before.
     pub(crate) fn asked(&mut self, here: &mut Here, asked: Asked, asks: bool) -> bool {
         let mut sent = self.pages.sent(&self.world, asked);
@@ -244,6 +315,10 @@ impl Explorer<'_> {
             let known = here.way.requests.sheets.get(id).copied();
             known.expect("a style sheet was asked for ahead of what it names")
         });
+        if let Some(says) = sent.says {
+            self.says(here, asked, says, sent);
+            return true;
+        }
         let is_sheet = sent.destination == Destination::Style;
         if !leaves(&sent) {
             self.pages
@@ -283,6 +358,7 @@ impl Explorer<'_> {
                 id: asked.id,
                 entry,
                 at,
+                heard: 0,
             });
         }
         entry.is_some()
@@ -293,6 +369,13 @@ impl Explorer<'_> {
     fn serves(&mut self, here: &mut Here, asked: Asked, sent: &Sent) -> bool {
         if !is_attackers(&sent.address) {
             return false;
+        }
+        if asked.purpose == Use::Socket {
+            if here.attack().is_none() && !here.is_made_again() {
+                self.asks_attackers(here, sent);
+            }
+            self.pages.hears(&mut self.world, asked.id, &Heard::Failed);
+            return true;
         }
         let (kind, body) = match here.attack() {
             Some(attack) if asked.purpose.runs() => {
@@ -404,8 +487,9 @@ impl Explorer<'_> {
                 Then::Goes
             }
             (None, Some(_)) => Then::Goes,
+            // A socket that is open holds nothing up, and what comes over it may be all that is to come.
             (None, None) => {
-                let last = of.unsent.iter().next();
+                let last = of.unsent.iter().next().or(of.open.first());
                 Then::Rests(last.expect("it waits for one of its requests").entry, None)
             }
         }
@@ -420,14 +504,19 @@ impl Explorer<'_> {
         let mut unsent = of.unsent.clone();
         let mut next: Option<Given> = None;
         of.open.retain(|open| {
-            match entries[open.entry as usize].came {
-                None => {}
-                Some(Came::Answer { took, .. }) => {
-                    let at = (open.at + took).max(now);
-                    if next.is_none_or(|next| at < next.at) {
-                        next = Some(Given { open: *open, at });
-                    }
+            let of = &entries[open.entry as usize];
+            let mut comes = |took: f64| {
+                let at = (open.at + took).max(now);
+                if next.is_none_or(|next| at < next.at) {
+                    next = Some(Given { open: *open, at });
                 }
+            };
+            match of.came {
+                None => {
+                    let heard = of.heard.get(open.heard as usize);
+                    heard.iter().for_each(|(_, took)| comes(*took));
+                }
+                Some(Came::Answer { took, .. }) => comes(took),
                 Some(Came::Unsent) => {
                     unsent = unsent.with(*open);
                     return false;
@@ -439,22 +528,45 @@ impl Explorer<'_> {
         next
     }
 
-    /// Whether the request at this place may have an answer yet.
+    /// Whether the request at this place may have an answer yet that a path's clock waits for. One that opened a socket holds none.
     fn awaits_at(&self, entry: u32) -> bool {
-        self.network.entries[entry as usize].came.is_none()
+        let of = &self.network.entries[entry as usize];
+        of.came.is_none() && of.heard.is_empty()
     }
 
+    /// Whether anything may come yet of one of them.
     pub(crate) fn awaits_of(&self, of: &Requests) -> bool {
-        of.open.iter().any(|open| self.awaits_at(open.entry))
+        let mut entries = of
+            .open
+            .iter()
+            .map(|open| &self.network.entries[open.entry as usize]);
+        entries.any(|of| of.came.is_none() && of.heard.last().is_none_or(|last| !last.0.is_last()))
     }
 
     pub(crate) fn give_answer(&mut self, here: &mut Here, given: Given) {
         let of = &mut here.way.requests;
-        of.open.retain(|open| open.id != given.open.id);
         of.given = of.given.with(given);
         of.count += 1;
         let passes = given.at - self.time();
         self.pages.pass(&mut self.world, passes);
+        let of = &mut here.way.requests;
+        let entry = &mut self.network.entries[given.open.entry as usize];
+        if let Some((heard, _)) = entry.heard.get_mut(given.open.heard as usize) {
+            let is_last = heard.is_last();
+            of.open.retain_mut(|open| {
+                let is_it = open.id == given.open.id;
+                open.heard += u32::from(is_it);
+                !(is_it && is_last)
+            });
+            // Nobody has the visit again that a person has before them.
+            let heard = match self.person {
+                Some(_) => std::mem::replace(heard, Heard::Closing),
+                None => heard.clone(),
+            };
+            self.pages.hears(&mut self.world, given.open.id, &heard);
+            return;
+        }
+        of.open.retain(|open| open.id != given.open.id);
         let came = &self.network.entries[given.open.entry as usize].came;
         let Some(Came::Answer { answer, .. }) = came else {
             unreachable!("only an answer is given");
@@ -541,7 +653,7 @@ impl Requests {
 fn is_of_a_script(purpose: Use) -> bool {
     matches!(
         purpose,
-        Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon
+        Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Socket
     )
 }
 
@@ -554,4 +666,5 @@ fn leaves(sent: &Sent) -> bool {
     sent.destination == Destination::Frame
         || sent.address.starts_with("http:")
         || sent.address.starts_with("https:")
+        || sent.destination == Destination::Socket
 }

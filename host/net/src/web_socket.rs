@@ -76,6 +76,8 @@ pub enum FromSocket {
     Opened {
         protocol: String,
         extensions: String,
+        /// The values of the answer's `Set-Cookie` fields, which are the zone's to store.
+        cookies: Vec<Vec<u8>>,
     },
     /// OnDataFrame.
     Frame {
@@ -200,10 +202,13 @@ impl FromSocket {
             Self::Opened {
                 protocol,
                 extensions,
+                cookies,
             } => {
                 w.u8(OPEN);
                 w.bytes(protocol.as_bytes());
                 w.bytes(extensions.as_bytes());
+                w.u64(cookies.len() as u64);
+                cookies.iter().for_each(|cookie| w.bytes(cookie));
             }
             Self::Frame {
                 kind,
@@ -237,6 +242,10 @@ impl FromSocket {
             OPEN => Self::Opened {
                 protocol: r.string()?,
                 extensions: r.string()?,
+                cookies: {
+                    let n = r.u64()?;
+                    (0..n).map(|_| r.bytes()).collect::<Result<_, _>>()?
+                },
             },
             FRAME => {
                 let (kind, is_final, bytes) = read_frame(r)?;
@@ -344,6 +353,7 @@ mod tests {
             FromSocket::Opened {
                 protocol: "a".into(),
                 extensions: "permessage-deflate".into(),
+                cookies: vec![b"a=1".to_vec(), Vec::new()],
             },
             FromSocket::Frame {
                 kind,
@@ -373,6 +383,7 @@ mod tests {
         let opened = FromSocket::Opened {
             protocol: String::new(),
             extensions: String::new(),
+            cookies: Vec::new(),
         };
         assert!(told.check(&opened).is_ok());
         assert!(told.check(&opened).is_err());

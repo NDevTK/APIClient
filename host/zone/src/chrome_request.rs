@@ -262,6 +262,40 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     }
 }
 
+/// What a WebSocket's opening handshake (WebSockets Standard §3.1 "establish a WebSocket connection") is composed from.
+pub struct WebSocketComposition<'a> {
+    pub origin: &'a str,
+    pub cookie: Option<&'a [u8]>,
+    /// The page's `Sec-WebSocket-Protocol`.
+    pub protocols: Option<&'a [u8]>,
+}
+
+/// The handshake's list in the order that Chrome 159.0.8154.112 sends it over HTTP/1.1, but for the fields that are of the connection:
+/// `Host` and `Connection` before them, and the key and the extensions around the subprotocols behind them.
+pub fn compose_websocket(c: &WebSocketComposition<'_>) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let id = followed_chromium::this_os();
+    let fields: [(&str, &[u8]); 8] = [
+        ("Pragma", b"no-cache"),
+        ("Cache-Control", b"no-cache"),
+        ("User-Agent", id.user_agent.as_bytes()),
+        ("Upgrade", b"websocket"),
+        ("Origin", c.origin.as_bytes()),
+        ("Sec-WebSocket-Version", b"13"),
+        ("Accept-Encoding", ACCEPT_ENCODING.as_bytes()),
+        ("Accept-Language", ACCEPT_LANGUAGE.as_bytes()),
+    ];
+    let behind = [("Cookie", c.cookie), (SUBPROTOCOLS, c.protocols)];
+    let behind = behind
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)));
+    let all = fields.into_iter().chain(behind);
+    all.map(|(name, value)| (name.into(), value.into()))
+        .collect()
+}
+
+/// RFC 6455 §4.1: the field with the subprotocols that a page asks for.
+pub const SUBPROTOCOLS: &str = "Sec-WebSocket-Protocol";
+
 /// What a CORS-preflight request's list is composed from (Fetch §4.8 CORS-preflight fetch steps 1 to 5): the
 /// actual request's destination, method and CORS-unsafe request-header names, and the fields the zone computed
 /// for the preflight itself.

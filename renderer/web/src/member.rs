@@ -308,6 +308,8 @@ pub struct Web {
     pub keep: Machine,
     pub reset: Machine,
     pub exchange: Machine,
+    /// `web_socket::told`.
+    pub socket: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
     pub parse_xml: Machine,
@@ -909,6 +911,7 @@ pub fn tables() -> Tables {
     let javascript = machine(&mut tables, "javascript", 2, crate::javascript::evaluate);
     let activate = machine(&mut tables, "activate", 2, crate::activation::activate);
     let exchange = machine(&mut tables, "exchange", 1, crate::exchange::proceed);
+    let socket = machine(&mut tables, "socket", 2, crate::web_socket::told);
     let extract = machine(&mut tables, "extract", 1, crate::body::extract);
     let parse_document = machine(
         &mut tables,
@@ -1267,6 +1270,7 @@ pub fn tables() -> Tables {
         keep,
         reset,
         exchange,
+        socket,
         extract,
         parse_document,
         parse_xml,

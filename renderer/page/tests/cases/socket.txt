@@ -1,0 +1,75 @@
+# Google Chrome for Testing 159.0.8154.112
+url : ws://HOST/socket.html
+url chat: ws://HOST/chat
+url /chat?x=1: ws://HOST/chat?x=1
+url ws://a.test:80/: ws://a.test/
+url wss://a.test: wss://a.test/
+url http://a.test/: ws://a.test/
+url HTTPS://a.test:443/x: wss://a.test/x
+url ftp://a.test/: SyntaxError Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. 'ftp' is not allowed.
+url ws://: SyntaxError Failed to construct 'WebSocket': The URL 'ws://' is invalid.
+url chat#: SyntaxError Failed to construct 'WebSocket': The URL contains a fragment identifier (''). Fragment identifiers are not allowed in WebSocket URLs.
+url chat#a b: SyntaxError Failed to construct 'WebSocket': The URL contains a fragment identifier ('a%20b'). Fragment identifiers are not allowed in WebSocket URLs.
+url blob:x: SyntaxError Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. 'blob' is not allowed.
+protocols "": SyntaxError Failed to construct 'WebSocket': The subprotocol '' is invalid.
+protocols "a": ||blob|2
+protocols "a b": SyntaxError Failed to construct 'WebSocket': The subprotocol 'a b' is invalid.
+protocols "a,b": SyntaxError Failed to construct 'WebSocket': The subprotocol 'a,b' is invalid.
+protocols []: ||blob|2
+protocols ["a","b"]: ||blob|2
+protocols ["a","a"]: SyntaxError Failed to construct 'WebSocket': The subprotocol 'a' is duplicated.
+protocols ["é"]: SyntaxError Failed to construct 'WebSocket': The subprotocol '\u00E9' is invalid.
+protocols ["a\\"]: SyntaxError Failed to construct 'WebSocket': The subprotocol 'a\\' is invalid.
+protocols "chat.v1": ||blob|2
+protocols undefined: ||blob|2
+protocols null: ||blob|2
+protocols 5: ||blob|2
+no arguments: TypeError Failed to construct 'WebSocket': 1 argument required, but only 0 present.
+called: TypeError Failed to construct 'WebSocket': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+0,1,2,3,1,1
+CLOSED,CLOSING,CONNECTING,OPEN,binaryType,bufferedAmount,close,constructor,extensions,onclose,onerror,onmessage,onopen,protocol,readyState,send,url
+new 0 "" 0
+send early: InvalidStateError Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.
+send nothing: TypeError Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.
+close 1001: InvalidAccessError Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 1001 is neither.
+close 2999: InvalidAccessError Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 2999 is neither.
+close 70000: InvalidAccessError Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 65535 is neither.
+close long: SyntaxError Failed to execute 'close' on 'WebSocket': The close reason must not be greater than 123 UTF-8 bytes.
+first Event open  state 1 falsefalsetrue
+open "b" ""
+buffered 16
+binaryType: blob
+first MessageEvent message "héllo" ws://HOST true state 1 falsefalsetrue
+first MessageEvent message "�x" ws://HOST true state 1 falsefalsetrue
+first MessageEvent message "5" ws://HOST true state 1 falsefalsetrue
+first MessageEvent message Blob 2 "" 2,3 ws://HOST true state 1 falsefalsetrue
+first MessageEvent message Blob 3 "" 97,98,255 ws://HOST true state 1 falsefalsetrue
+first MessageEvent message Blob 3 "" 0,1,2 ws://HOST true state 1 falsefalsetrue
+later 0
+first MessageEvent message buffer 0,1,2,3 ws://HOST true state 1 falsefalsetrue
+first MessageEvent message buffer 0,0 ws://HOST true state 1 falsefalsetrue
+first MessageEvent message "" ws://HOST true state 1 falsefalsetrue
+closing 2
+lost 4
+first CloseEvent close true,3001,"whÿ" state 3 falsefalsetrue
+close closed: undefined
+lost 9 b
+close 3000 bye now Event open  state 1 falsefalsetrue
+close 3000 bye now CloseEvent close true,3000,"bye now" state 3 falsefalsetrue
+close 0 Event open  state 1 falsefalsetrue
+close 0 CloseEvent close true,1005,"" state 3 falsefalsetrue
+close 1000 Event open  state 1 falsefalsetrue
+close 1000 CloseEvent close true,1000,"" state 3 falsefalsetrue
+drop Event open  state 1 falsefalsetrue
+drop CloseEvent close false,1006,"" state 3 falsefalsetrue
+refused Event error  state 3 falsefalsetrue
+refused CloseEvent close false,1006,"" state 3 falsefalsetrue
+given up 2
+given up Event error  state 3 falsefalsetrue
+given up CloseEvent close false,1006,"" state 3 falsefalsetrue
+plain Event open  state 1 falsefalsetrue
+plain CloseEvent close true,1005,"" state 3 falsefalsetrue
+undefined Event open  state 1 falsefalsetrue
+reason alone: InvalidAccessError Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 0 is neither.
+undefined CloseEvent close true,1005,"" state 3 falsefalsetrue
+end
