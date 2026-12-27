@@ -252,7 +252,7 @@ fn behind_space(text: &[u16], at: usize) -> usize {
         .count()
 }
 
-/// The place behind the value that begins at `at`.
+/// The place behind the value of a JSON text that begins at `at`.
 fn behind_value(text: &[u16], at: usize) -> usize {
     let (mut at, mut depth) = (at, 0);
     loop {
@@ -280,8 +280,11 @@ fn behind_value(text: &[u16], at: usize) -> usize {
     }
 }
 
-/// `None` where nothing in the text could stand there.
+/// `None` where nothing in the text could stand there, or where it is no JSON, as one that a path was only given to be.
 fn find(text: &[u16], pointer: &str) -> Option<Found> {
+    if !is_json(text.iter().copied()) {
+        return None;
+    }
     let mut at = behind_space(text, 0);
     let mut member = None;
     let mut keys = keys(pointer).peekable();

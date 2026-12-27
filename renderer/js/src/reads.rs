@@ -556,11 +556,18 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
         };
     }
     // The path was given that it spells one, where the text at hand does not.
-    let decoded = decoded.unwrap_or(Value::HOLE);
-    let v = unknown::derived(step.mem, &[of], decoded);
-    unknown::made(store, step.mem, v, Made::Decoded(of));
-    unknown::always(step.mem, v, Sort::Text);
-    Next::Return(v)
+    Next::Return(decoded_of(store, step.mem, of, decoded))
+}
+
+/// The text that an unknown spells, which has units at hand where the path's own text spells one.
+fn decoded_of(store: &Store, mem: &mut Mem, of: Value, decoded: Option<Value>) -> Value {
+    let v = match decoded {
+        Some(decoded) => unknown::derived(mem, &[of], decoded),
+        None => unknown::without_example(store, mem, &[of], Sort::Text),
+    };
+    unknown::made(store, mem, v, Made::Decoded(of));
+    unknown::always(mem, v, Sort::Text);
+    v
 }
 
 /// The units of a text from one place to another: of an unknown's, an unknown that
@@ -584,9 +591,7 @@ pub fn form(store: &Store, mem: &mut Mem, of: Value) -> Value {
     if known(mem, of).is_some() {
         return decoded.expect("a name or a value of a form is a text");
     }
-    let v = unknown::derived(mem, &[of], decoded.unwrap_or(Value::HOLE));
-    unknown::made(store, mem, v, Made::Decoded(of));
-    v
+    decoded_of(store, mem, of, decoded)
 }
 
 /// ECMAScript §19.2.6.5 Decode ( string, preserveEscapeSet ), of a text that spells none.
