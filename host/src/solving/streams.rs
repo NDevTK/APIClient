@@ -167,8 +167,8 @@ impl Visited {
 
     /// Tells who asked, and the solver what the visit was told.
     fn tells(&mut self, of: &Stream, comes: Comes, took: u32) {
-        let is_last = matches!(comes, Comes::Ends(_));
-        if let Some(place) = of.place.filter(|_| self.solver.is_some()) {
+        let is_last = matches!(comes, Comes::Ends(_) | Comes::Forbidden(_));
+        if let Some(place) = of.place.filter(|_| self.has_solver()) {
             let came = Came::Stream(comes.clone());
             self.replay.hears(place, came, took);
         }

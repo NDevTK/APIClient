@@ -10,6 +10,7 @@
 //! Absence shows as a `fetch(u, {cache: "no-store"})` answered from the HTTP cache and an empty `statusText` over HTTP/1.1.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use url::Url;
@@ -124,6 +125,8 @@ pub struct FetchRequest {
     pub last_event_id: Option<Vec<u8>>,
     /// When real time reaches the moment that the page's clock stood at as it asked: it leaves no sooner.
     pub not_before: Instant,
+    /// Whether its page did something before it that the session has not done yet, as setting a cookie is: it leaves behind that.
+    pub is_behind: bool,
     pub client: Option<DocumentRecord>,
     /// Fetch §2.2.5's "user-activation" of a navigation.
     pub user_activation: bool,
@@ -133,6 +136,9 @@ pub struct FetchRequest {
     pub asks_redirects: bool,
     /// Fetch §2.2.5's initiator is "prefetch": a link asks for what another page may use, and this one reads nothing of it.
     pub is_prefetch: bool,
+    /// Content Security Policy Level 3 §4.1.2: what its client's policies have to say of the addresses that redirects lead to, each with
+    /// whether it is enforced.
+    pub guards: Arc<[(bool, csp::Guard)]>,
     /// Fetch §2.2.5's keepalive: the person's world's request goes on after its fetch group ended.
     pub keepalive: bool,
 }
@@ -152,6 +158,8 @@ pub struct Response {
     pub computed_type: String,
     /// The `Referer` of the last request of its URL list.
     pub referrer: Option<String>,
+    /// Those of the request's guards that an address behind a redirect did not match.
+    pub violates: Box<[u32]>,
 }
 
 /// How a fetch ended. `Declined` is the zone's own refusal, by the signal and its value; `NetworkError` is Fetch's network error, and
@@ -164,6 +172,8 @@ pub enum Outcome {
     Lost {
         why: String,
     },
+    /// A network error, since an address behind a redirect did not match these of the request's guards, of which one is enforced.
+    Forbidden(Vec<u32>),
     Response(Response),
     /// A redirect whose target has not been requested, for a request that asks its redirects.
     Redirect(Box<Paused>),
@@ -751,6 +761,8 @@ struct Fetch {
     hop: Option<Hop>,
     /// The send that is out for its actual request, where the body of the reply comes behind its head.
     stream: Option<u64>,
+    /// See `Response::violates`.
+    violates: Vec<u32>,
 }
 
 impl Fetch {
@@ -767,6 +779,22 @@ impl Fetch {
             }
             Leaves::Nothing => false,
         }
+    }
+
+    /// Notes the guards that the address does not match which the last redirect led to, each once. Whether one of them is enforced.
+    fn is_forbidden(&mut self) -> bool {
+        let url = self.url_list.last().expect("a redirect led there");
+        let redirects = self.url_list.len() as u32 - 1;
+        let mut is_forbidden = false;
+        for (place, (is_enforced, guard)) in self.r.guards.iter().enumerate() {
+            let place = place as u32;
+            if guard.allows(url, redirects) || self.violates.contains(&place) {
+                continue;
+            }
+            self.violates.push(place);
+            is_forbidden |= is_enforced;
+        }
+        is_forbidden
     }
 
     /// `r`, whose URL is `first`, before its first hop.
@@ -798,6 +826,7 @@ impl Fetch {
             tainting: Tainting::Basic,
             hop: None,
             stream: None,
+            violates: Vec::new(),
             r,
         }
     }
@@ -1733,13 +1762,10 @@ impl ZoneFetch {
             }
             return self.answered(net, id, leg, Err(Stop::Declined(token)));
         }
-        let at = self
-            .fetches
-            .get(&id)
-            .expect("an exchange starts on a fetch being made")
-            .r
-            .not_before;
-        if at > Instant::now() {
+        let asked = self.fetches.get_mut(&id);
+        let asked = &mut asked.expect("an exchange starts on a fetch being made").r;
+        let at = asked.not_before;
+        if std::mem::take(&mut asked.is_behind) || at > Instant::now() {
             self.early
                 .insert((at, self.early_next), Parked { fetch: id, leg, x });
             self.early_next += 1;
@@ -2397,6 +2423,7 @@ impl ZoneFetch {
                     tainting: f.tainting.word(),
                     computed_type: String::new(),
                     referrer: None,
+                    violates: Box::default(),
                 });
                 if let (false, Some(response)) = (resumable, &paused) {
                     return Next::Done(Outcome::Redirect(Box::new(Paused {
@@ -2455,7 +2482,10 @@ impl ZoneFetch {
                         response,
                     })));
                 }
-                return Next::Hop;
+                return match f.is_forbidden() {
+                    true => Next::Done(Outcome::Forbidden(std::mem::take(&mut f.violates))),
+                    false => Next::Hop,
+                };
             }
             if locations.len() > 1 {
                 return Next::Done(Outcome::NetworkError {
@@ -2521,19 +2551,30 @@ impl ZoneFetch {
             tainting: f.tainting.word(),
             computed_type,
             referrer: h.referer,
+            violates: std::mem::take(&mut f.violates).into(),
         }))
     }
 }
 
 /// MIME Sniffing §7 Determining the computed MIME type of a resource, of a reply with `headers` and `body`.
-fn computed_type(headers: &[Header], body: &[u8]) -> String {
+pub fn computed_type(headers: &[Header], body: &[u8]) -> String {
+    let (supplied, apache) = supplied_type(headers);
+    mime_sniff::computed(supplied.as_ref(), apache, nosniff(headers), body)
+}
+
+/// Whether that is not known before as much of the body is there as `mime_sniff::HEADER` says.
+pub fn type_is_inside(headers: &[Header]) -> bool {
+    let (supplied, apache) = supplied_type(headers);
+    mime_sniff::looks_inside(supplied.as_ref(), apache, nosniff(headers))
+}
+
+fn supplied_type(headers: &[Header]) -> (Option<mime_sniff::MimeType>, bool) {
     let content_types: Vec<&[u8]> = headers
         .iter()
         .filter(|h| h.name.eq_ignore_ascii_case(b"content-type"))
         .map(|h| h.value.as_slice())
         .collect();
-    let (supplied, apache) = mime_sniff::supplied(&content_types);
-    mime_sniff::computed(supplied.as_ref(), apache, nosniff(headers), body)
+    mime_sniff::supplied(&content_types)
 }
 
 /// The actual request of fetch `f`'s hop, answered by `outcome` with the cookies named `cookies`.
@@ -2654,6 +2695,7 @@ pub(crate) mod tests {
             tainting: Tainting::Basic,
             hop: None,
             stream: None,
+            violates: Vec::new(),
             r,
         };
         Paused {
@@ -2670,6 +2712,7 @@ pub(crate) mod tests {
                 tainting: "basic",
                 computed_type: String::new(),
                 referrer: None,
+                violates: Box::default(),
             },
         }
     }
@@ -2842,6 +2885,27 @@ pub(crate) mod tests {
         let filed: Vec<&str> = z.refused_since(0).map(|(_, r)| r.url.as_str()).collect();
         assert_eq!(filed, ["https://b.test/x"]);
         assert!(z.sends.is_empty());
+    }
+
+    /// Content Security Policy: a redirect ends at an address that an enforced guard does not match, before that is asked for, and one that is
+    /// only monitored is noted once. What is told of either is its place alone.
+    #[test]
+    fn a_guard_judges_where_a_redirect_leads() {
+        let own = "https://a.test";
+        let guard = |is_enforced, words| (is_enforced, csp::Guard::new(words, own));
+        let mut f = paused_at("https://b.test/x").f;
+        f.r.guards = [
+            guard(false, "'self'"),
+            guard(true, "'self' b.test/only"),
+            guard(false, "'none'"),
+        ]
+        .into();
+        assert!(!f.is_forbidden());
+        assert_eq!(f.violates, [0, 2]);
+        f.url_list
+            .push(Url::parse("https://c.test/", None).unwrap());
+        assert!(f.is_forbidden());
+        assert_eq!(f.violates, [0, 2, 1]);
     }
 
     /// The person's send of a request a solving world was refused goes as the zone composes it from the document it

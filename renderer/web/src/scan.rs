@@ -4,14 +4,15 @@
 //! Chrome 159 reads each piece of a document ahead before a script in it runs. It asks for scripts, images and style sheets, and
 //! leaves out images that are lazy, scripts that it would not run, and what lies in a template or a comment.
 //!
-//! Residual: the poster of a video and `<input type=image>`; until then a server is asked for these
-//! later than Chrome asks. What a script writes is not read ahead either: of a page whose script writes others, those behind
-//! the first are asked for one by one.
+//! Residual. Not covered: what a script writes is not read ahead. The next diff builds: a reader ahead of what `document.write` gives.
+//! Absence shows as: of a page whose script writes others, those behind the first are asked for one by one.
 
 use crate::address::{self, Resolved};
 use crate::links;
+use crate::referrer;
 use crate::request::{self, How, Use};
 use crate::script::{self, Sort};
+use crate::security_policy;
 use crate::sheets;
 use crate::source_set;
 use crate::tasks;
@@ -44,6 +45,7 @@ pub fn end(interpreter: &Interpreter<'_>, mem: &mut Mem, parser: Ref<Parser>) {
     let all = tasks::of(interpreter, mem);
     let of = mem.edit(all);
     (of.scouted, of.scouted_base) = (Ref::NONE, Value::HOLE);
+    of.scouted_policy = 0;
 }
 
 /// "Speculative fetch" for the elements that were made ahead, in their order.
@@ -70,6 +72,13 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             }
             continue;
         }
+        if mem.get(r).name() == QName::html(Name::META) {
+            let policy = referrer::stated(interpreter, mem, r);
+            if policy != 0 {
+                mem.edit(all).scouted_policy = policy as u16;
+            }
+            continue;
+        }
         if sheets::is_style(mem, r) {
             imported(interpreter, mem, r, given);
             continue;
@@ -82,7 +91,10 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             let integrity = QName::plain(interpreter.store.name("integrity"));
             let integrity = attributes::get(mem, r, integrity).filter(|_| purpose != Use::Image);
             let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
-            request::ask_ahead(interpreter, mem, purpose, to, how, integrity);
+            let nonce = security_policy::nonce_of(interpreter, mem, r).unwrap_or(Value::HOLE);
+            let policy = referrer::ahead(interpreter, mem, r, mem.get(all).scouted_policy);
+            let given = ([integrity, nonce, policy], true);
+            request::ask_ahead(interpreter, mem, purpose, to, how, given);
         }
     }
 }
@@ -103,7 +115,10 @@ fn imported(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, give
         let base = (given, Encoding::UTF_8);
         if let Resolved::Is(to) = address::resolve_with(interpreter, mem, base, address) {
             let how = How::of_element(None);
-            request::ask_ahead(interpreter, mem, Use::Import, to, how, empty);
+            let meta = mem.get(tasks::of(interpreter, mem)).scouted_policy;
+            let policy = referrer::ahead(interpreter, mem, r, meta);
+            let given = ([empty, Value::HOLE, policy], true);
+            request::ask_ahead(interpreter, mem, Use::Import, to, how, given);
         }
     }
 }
@@ -121,6 +136,23 @@ fn wanted(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<
             return None;
         }
         return (!is_lazy).then(|| (Use::Image, src, How::of_element(crossorigin.as_deref())));
+    }
+    let of_media = match mem.get(r).name() {
+        name if name == QName::html(Name::VIDEO) => Some("poster"),
+        name if name == QName::html(Name::INPUT) => {
+            word(mem, "type").and_then(|kind| (kind == "image").then_some("src"))
+        }
+        _ => None,
+    };
+    if let Some(name) = of_media {
+        let src = get(mem, name)?;
+        let is_one = !script::trimmed(store, mem, src).is_empty();
+        return is_one.then(|| (Use::Image, src, How::of_element(crossorigin.as_deref())));
+    }
+    if mem.get(r).name() == QName::svg(Name::IMAGE) {
+        let src = script::source_of(store, mem, r)?;
+        return (text::len(store, mem, src) > 0)
+            .then(|| (Use::Image, src, How::of_element(crossorigin.as_deref())));
     }
     if links::may_load(mem, r) {
         let of = links::ahead(interpreter, mem, r)?;

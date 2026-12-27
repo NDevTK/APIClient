@@ -31,11 +31,11 @@ pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Client, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, Use, Wants,
-    fragment_of,
+    Aim, Client, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, SourceGuard, Use,
+    Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
-use renderer_web::script::{self, Prepared};
+use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
@@ -190,7 +190,8 @@ pub enum Rest {
     /// The page wants what stands at the address: who runs it gives [`Pages::answer`] now or later.
     Ask(Asked),
     /// There is nothing to do before a request is answered, or before so many milliseconds pass on the page's clock, if it has a
-    /// task for that time. They pass when the page goes on without an answer.
+    /// task for that time. They pass when the page goes on without an answer. The text of its own document counts among the requests until
+    /// it had all of it: see [`Pages::feed`].
     Waits {
         requests: u32,
         time: Option<f64>,
@@ -223,9 +224,6 @@ pub enum Rest {
     Acts(Option<By>),
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
-    /// The parser has read what it has: more of the document goes to [`Parser::feed`], or [`Parser::close`]. It never comes again
-    /// once a script opened the document, whose rest is for nobody then.
-    Input,
     /// An agent of the page has had its turn while another does nothing ([`Pages::is_idle`]), which may have what comes until this moment of its
     /// clock: an answer, or something that a person does. The page goes on in any case.
     Turn(f64),
@@ -268,6 +266,8 @@ pub enum Answer {
     Elsewhere,
     /// Nothing, or not what was asked for.
     Failed,
+    /// Nothing, since an address behind a redirect did not match these of [`Sent::guards`].
+    Forbidden(Vec<u32>),
 }
 
 /// What a thread needs to run pages, nothing of any one of them.
@@ -347,7 +347,8 @@ impl<'s> Pages<'s> {
         let path = Self::path(world);
         let document = javascript::renew(&mut self.interpreter, &mut world.mem);
         self.load(world, path, document);
-        self.feed(world, text);
+        self.feed(world, Some(text));
+        self.feed(world, None);
         let restore = web(self.store).restore;
         self.begin(world, Runs::Jobs, restore, &operands([]));
     }
@@ -362,26 +363,36 @@ impl<'s> Pages<'s> {
         self.stands(world, path, document);
     }
 
-    /// The page's document gets its whole text, which is a parser's or, of a type that is no markup, what the browser puts into its own.
-    pub fn feed(&mut self, world: &mut World, text: Value) {
+    /// The page's document gets the next piece of its text, which is a parser's or, of a type that is no markup, what the browser puts into its
+    /// own; or, for none, it had the last. A page whose parser has read what there is rests with [`Rest::Waits`] until then. What comes behind
+    /// a script's `document.open()` is nobody's.
+    pub fn feed(&mut self, world: &mut World, text: Option<Value>) {
         self.at_top(world, |interpreter, mem| {
             let top = frames::top(interpreter, mem);
-            loading::feed(interpreter, mem, top, text);
+            if mem.get(tasks::of(interpreter, mem)).opened != Opened::No as u16 {
+                return;
+            }
+            match text {
+                Some(text) => loading::feed(interpreter, mem, top, text),
+                None => loading::close(interpreter, mem, top),
+            }
         });
+        self.waits_again(world);
     }
 
-    /// The same of what the visit opened: its text, or its file where it is a picture.
+    /// The same of all that the visit opened: its text, or its file where it is a picture.
     pub fn feed_visit(&mut self, world: &mut World, visit: &Visit<'_>, markup: &str) {
-        if loading::Comes::of(visit.kind) != Some(loading::Comes::Picture) {
-            let markup = Value::name(self.store.name(markup).0);
-            return self.feed(world, markup);
-        }
-        let reply = Reply {
-            body: visit.file.to_vec(),
-            ..Reply::default()
+        let whole = if loading::Comes::of(visit.kind) == Some(loading::Comes::Picture) {
+            let reply = Reply {
+                body: visit.file.to_vec(),
+                ..Reply::default()
+            };
+            body::reply(&self.interpreter, &mut world.mem, &reply)
+        } else {
+            Value::name(self.store.name(markup).0)
         };
-        let reply = body::reply(&self.interpreter, &mut world.mem, &reply);
-        self.feed(world, reply);
+        self.feed(world, Some(whole));
+        self.feed(world, None);
     }
 
     /// The world is that of the page with this document.
@@ -668,9 +679,12 @@ impl<'s> Pages<'s> {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
+        if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
+            request::violated(&mut self.interpreter, mem, id, violates);
+        }
         let answer = match answer {
             Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
-            Answer::Failed => Value::NULL,
+            Answer::Failed | Answer::Forbidden(_) => Value::NULL,
             Answer::Image(file) => request::image(mem, &file),
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
@@ -756,7 +770,7 @@ impl<'s> Pages<'s> {
     }
 
     /// The Content Security Policies that hold in the document whose script rests, or in the worker: the text of each that is enforced and
-    /// forbids something, in the order in which they came.
+    /// of which not all is applied, in the order in which they came.
     pub fn policies(&self, world: &World) -> Vec<String> {
         security_policy::narrowing(&self.interpreter, &world.mem)
     }
@@ -1055,10 +1069,7 @@ impl<'s> Pages<'s> {
         let due = first.and_then(|_| tasks::due(&self.interpreter, &mut world.mem));
         let now = world.mem.get(Self::path(world)).time;
         if due.is_none_or(|due| due > 0.0 && now + due > self.limit) {
-            if wants {
-                return Some(Rest::Input);
-            }
-            let requests = self.open_requests(world);
+            let requests = self.open_requests(world) + u32::from(wants);
             if due.is_none() && requests == 0 {
                 return Some(Rest::Done);
             }
@@ -1112,6 +1123,8 @@ impl<'s> Pages<'s> {
         for new in reads.take_made(&mut world.mem) {
             shown = element::made(&mut self.interpreter, &mut world.mem, new).or(shown);
         }
+        // What markup violates a script did that writes it, or nobody.
+        self.interpreter.place_of_step(&mut world.mem, &world.stack);
         if let Some(shown) = shown {
             let (machine, given) = (web(self.store).frame_loads, [frames::value(shown)]);
             if world.stack.size() == 0 {
@@ -1260,7 +1273,14 @@ impl<'s> Pages<'s> {
             self.begin(world, Runs::Jobs, web(self.store).checkpoint, &operands([]));
             return Went::On;
         }
-        match script::prepare(&mut self.interpreter, &mut world.mem, node, true) {
+        let prepared = script::prepare(
+            &mut self.interpreter,
+            &mut world.mem,
+            node,
+            Prepares::Parser,
+        );
+        self.interpreter.place_of_step(&mut world.mem, &world.stack);
+        match prepared {
             Prepared::Nothing => reads.script_ran(&mut world.mem),
             // HTML §4.12.1.1: a script of the page's own markup waits for the style sheets before it.
             Prepared::Runs(source, of)

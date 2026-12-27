@@ -8,12 +8,12 @@
 use crate::act::{Next, Stands};
 use crate::attack::{Attack, Finding, Sites};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
-use crate::network::{Given, Left, MADE, Made, Marks, Network, Then};
+use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
-use crate::record::{Record, Sighting};
+use crate::record::{self, Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
@@ -453,6 +453,8 @@ pub struct Explorer<'s> {
     pub records: Vec<Record>,
     /// Other values that a record's sources held on a path that made it too.
     pub sightings: Vec<Sighting>,
+    /// The questions that the records name, each behind the one before it.
+    pub questions: Vec<record::Question>,
     /// What the page did, in its order, on the path that is the visit: the one of neither of `Marks`, as it goes the first time.
     /// Each with the milliseconds since the page began, by its own clock. Who shows the page takes them out.
     pub did: Vec<(f64, Did)>,
@@ -475,6 +477,20 @@ impl<'s> Explorer<'s> {
     /// The same within so many bytes, which are all that the program may take: half of them for the worlds, three eighths for all else
     /// that is counted, and the last for what the system's allocator loses between what it gave out, a tenth where that was looked at.
     pub fn within(most: usize, store: &'s Store, markup: &str, visit: &Visit<'_>) -> Explorer<'s> {
+        Explorer::with(most, store, Some(markup), visit)
+    }
+
+    /// The same of a document whose text comes: see [`Explorer::reads`].
+    pub fn in_pieces(most: usize, store: &'s Store, visit: &Visit<'_>) -> Explorer<'s> {
+        Explorer::with(most, store, None, visit)
+    }
+
+    fn with(
+        most: usize,
+        store: &'s Store,
+        markup: Option<&str>,
+        visit: &Visit<'_>,
+    ) -> Explorer<'s> {
         let mut pages = Pages::new(store);
         let of = &mut pages.interpreter;
         (of.start, of.seed) = (
@@ -487,13 +503,21 @@ impl<'s> Explorer<'s> {
         let mut world = World::new(&heap);
         let empty = world.fork();
         pages.open(&mut world, visit);
-        pages.feed_visit(&mut world, visit, markup);
+        if let Some(markup) = markup {
+            pages.feed_visit(&mut world, visit, markup);
+        }
         let kept = world.fork();
         let root = world.switch(empty);
         let address = visit.sources.iter().find(|of| of.0 == "location.href");
         let address = address.map_or(String::new(), |of| of.1.to_owned());
+        let mut network = Network::default();
+        let mut way = Way::default();
+        way.requests = match markup {
+            Some(_) => Requests::default(),
+            None => network.page(&address, pages.interpreter.start),
+        };
         let first = Waiting {
-            stand: Stand::at(root, Way::default()),
+            stand: Stand::at(root, way),
             from: 0,
             others: Trail::default(),
             aim: None,
@@ -544,9 +568,10 @@ impl<'s> Explorer<'s> {
             listens: HashSet::new(),
             assumed: [0; 2],
             threw: Vec::new(),
-            network: Network::default(),
+            network,
             records: Vec::new(),
             sightings: Vec::new(),
+            questions: Vec::new(),
             did: Vec::new(),
             recorder: Recorder::default(),
             pictures: None,

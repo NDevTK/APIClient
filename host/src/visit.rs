@@ -3,6 +3,7 @@
 use apiclient_messages::Credentials;
 use apiclient_net::Header;
 use apiclient_net_stack::json_object;
+use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
@@ -12,8 +13,8 @@ use fetch_metadata::{Destination, Mode};
 use url::Url;
 
 use crate::fetch::{
-    DocumentRecord, FetchRequest, Outcome, UNASKED_REDIRECT, get, is_attachment, isomorphic,
-    origin_of_url, stated_policy,
+    DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, get, is_attachment,
+    isomorphic, origin_of_url, stated_policy,
 };
 use crate::opener_policy;
 
@@ -56,7 +57,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
             "POST" => CacheMode::NoCache,
             _ => to.cache_mode,
         },
-        streams: false,
+        streams: true,
         last_event_id: None,
         method: form.method,
         url: to.address.to_owned(),
@@ -90,11 +91,13 @@ pub fn request(to: To<'_>) -> FetchRequest {
         use_cors_preflight: false,
         integrity: String::new(),
         not_before: Instant::now(),
+        is_behind: false,
         client: to.by.cloned(),
         user_activation: to.is_person,
         asker: Role::Person.into(),
         asks_redirects: false,
         is_prefetch: false,
+        guards: Arc::new([]),
         keepalive: false,
     }
 }
@@ -107,12 +110,15 @@ pub struct Document {
     pub referrer: String,
     /// The value of the header `Refresh`, or empty.
     pub refresh: String,
+    pub status: u16,
     /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: Vec<(bool, String)>,
     /// See `opener_policy::is_apart`.
     pub is_apart: bool,
     pub computed_type: String,
+    /// What is there of its bytes, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
+    pub stream: Option<u64>,
 }
 
 /// Content Security Policy §2.2.2 "Parse a response's CSPs": the headers that it reads, those that are to be enforced first.
@@ -129,35 +135,28 @@ fn policies(headers: &[Header]) -> Vec<(bool, String)> {
     of.collect()
 }
 
-/// The document of a visit of `address`, or why there is none. None within where the page stays that is there: HTML §7.4.5
+/// The document of a visit of `address`, or none where the page stays that is there: HTML §7.4.5
 /// Populating a session history entry makes none of a 204 or a 205, nor of an attachment, which is to be downloaded.
 ///
 /// Residual. Not covered: the download, whose bytes are let go. The next diff keeps them as a file for the person. Absence shows as
 /// a link to a file after which nothing happens.
-pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, String> {
-    let response = match outcome {
-        Outcome::Response(response) => response,
-        Outcome::Declined(why) => return Err(format!("the zone refused {address}: {why}")),
-        Outcome::NetworkError { why } | Outcome::Lost { why } => {
-            return Err(format!("{address} is a network error: {why}"));
-        }
-        Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
-    };
+pub fn document(address: &str, response: Response) -> Option<Document> {
     let url = response.url_list.last();
     let url = url.expect("a response's URL list is never empty").clone();
     let origin = origin_of_url(&Url::parse(&url, None).expect("the zone asked for it"));
     eprintln!(
         "[host] @SEED {}",
         json_object!("seed": address, "url": &url, "status": response.status,
-                           "computedType": &response.computed_type, "bytes": response.body.len())
+                           "computedType": &response.computed_type)
     );
     if matches!(response.status, 204 | 205) || is_attachment(&response.headers) {
-        return Ok(None);
+        return None;
     }
     let refresh = get(&response.headers, "Refresh").unwrap_or_default();
-    Ok(Some(Document {
+    Some(Document {
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
+        status: response.status,
         policies: policies(&response.headers),
         is_apart: opener_policy::is_apart(&response.headers, &origin),
         record: DocumentRecord {
@@ -174,5 +173,19 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
         },
         computed_type: response.computed_type,
         body: response.body,
-    }))
+        stream: response.stream,
+    })
+}
+
+/// The response that a navigation came to, or why there is none.
+pub fn response(address: &str, outcome: Outcome) -> Result<Response, String> {
+    match outcome {
+        Outcome::Response(response) => Ok(response),
+        Outcome::Declined(why) => Err(format!("the zone refused {address}: {why}")),
+        Outcome::NetworkError { why } | Outcome::Lost { why } => {
+            Err(format!("{address} is a network error: {why}"))
+        }
+        Outcome::Forbidden(_) => unreachable!("nothing guards a visit"),
+        Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
+    }
 }

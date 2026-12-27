@@ -453,9 +453,11 @@ const ARCHIVE: &[Row] = &[
     },
 ];
 
-/// §5.2: the resource header, at most 1445 bytes of a resource the zone holds whole.
+/// §5.2: how many bytes the resource header has at the most.
+pub const HEADER: usize = 1445;
+
 fn resource_header(body: &[u8]) -> &[u8] {
-    &body[..body.len().min(1445)]
+    &body[..body.len().min(HEADER)]
 }
 
 /// §7.1 the rules for identifying an unknown MIME type.
@@ -543,6 +545,22 @@ pub fn computed(supplied: Option<&MimeType>, apache: bool, nosniff: bool, body: 
         Some(t) => t.to_owned(),
         None => m.serialize(),
     }
+}
+
+/// Whether `computed` looks into the body for these, so that the first [`HEADER`] bytes have to be there.
+pub fn looks_inside(supplied: Option<&MimeType>, apache: bool, nosniff: bool) -> bool {
+    let Some(m) = supplied else {
+        return true;
+    };
+    let essence = m.essence();
+    let is_unknown = matches!(
+        &essence[..],
+        "unknown/unknown" | "application/unknown" | "*/*"
+    );
+    let is_media = matches!(&m.type_[..], "image" | "audio" | "video");
+    !m.is_xml()
+        && !m.is_html()
+        && (is_unknown || !nosniff && (apache || is_media || essence == "application/ogg"))
 }
 
 /// MIME Sniffing §4.6: a JavaScript MIME type's essence.

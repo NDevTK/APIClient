@@ -9,13 +9,14 @@ use crate::animation::{self, css};
 use crate::focus;
 use crate::fonts;
 use crate::frames;
+use crate::hits::Hits;
 use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{image, platform, rendering, window};
+use crate::{image, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -38,7 +39,7 @@ use renderer_layout::caret::{self, Caret};
 use renderer_layout::fields::{self, Drawn, Look};
 use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
 use renderer_layout::fragment::{Extent, Point};
-use renderer_layout::hit::{At, Places};
+use renderer_layout::hit::On;
 use renderer_layout::lines::{Faces, There};
 use renderer_layout::order;
 pub use renderer_layout::place::Rect;
@@ -124,13 +125,14 @@ pub struct Making {
 #[derive(Clone, Default)]
 struct Recent(Arc<Mutex<Vec<Listed>>>);
 
-type Listed = (Weak<()>, Arc<Places>);
+type Listed = (Weak<()>, Arc<Hits>);
 
 /// How many of them stand: for the path that runs, and those that part from it.
 const RECENT: usize = 4;
 
-/// The work of one step, which the question paid for: see `Work::rest`.
-const PIECE: u32 = 1 << 15;
+/// The work of one step, which the question paid for: see `Work::rest`. It takes as long as a turn of the visit's does, by what
+/// docs/scheduler-policy.md says of a unit.
+const PIECE: u32 = 1 << 10;
 const NO_FONT: &str = "a font, without which nothing has a size";
 /// What a change costs behind which a place is asked for: the boxes that it reaches, their fragments and their lines.
 const CHANGE: u64 = 64;
@@ -296,6 +298,9 @@ impl Making {
                         run: &run,
                         style: &|_| unreachable!("no transform is asked for at rest"),
                         style_in: &|_, _| unreachable!("nothing is drawn"),
+                        drawn: |_, _, _| unreachable!("no transform is asked for at rest"),
+                        file: &|_| unreachable!("nothing is drawn"),
+                        natural: &|_| unreachable!("nothing is drawn"),
                         scrolled: &|_| Point::default(),
                         base: Point::default(),
                         is_resting: true,
@@ -543,6 +548,13 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
         sheets::forget(s.mem);
         return Err(Next::More);
     }
+    // Those that it has of a font that was not measured are half an em for the time being.
+    if sheets::measures(s.interpreter, &styled) == There::Comes {
+        return Err(Next::Outside);
+    }
+    if styled.is_old() {
+        return Err(Next::More);
+    }
     if styled.boxes.is_done() {
         return Ok(styled);
     }
@@ -557,6 +569,7 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
         }
         Ok(Poll::Ready(There::Comes)) => Err(Next::Outside),
         Ok(Poll::Ready(There::Never)) => Err(Next::Gap(NO_FONT)),
+        Ok(Poll::Ready(There::Yes)) if styled.asks_fonts() => Err(Next::More),
         Ok(Poll::Ready(There::Yes)) => Ok(styled),
     }
 }
@@ -569,14 +582,22 @@ pub fn for_picture(
     work: &mut Work,
 ) -> Poll<There> {
     animation::tick(interpreter, mem);
-    let styled = sheets::styled(interpreter, mem);
-    while !styled.boxes.is_done() {
+    loop {
+        let styled = sheets::styled(interpreter, mem);
+        if sheets::measures(interpreter, &styled) == There::Comes {
+            return Poll::Ready(There::Comes);
+        }
+        if styled.is_old() {
+            continue;
+        }
+        if styled.boxes.is_done() {
+            return Poll::Ready(There::Yes);
+        }
         match go_on(interpreter, mem, &styled, Until::Lines, work) {
             Err(_) | Ok(Poll::Ready(There::Yes)) => {}
             Ok(step) => return step,
         }
     }
-    Poll::Ready(There::Yes)
 }
 
 /// Has a world that was forked from another make its own boxes, unless those of that one are made: the other's go on by its answers.
@@ -830,6 +851,9 @@ pub fn view<R>(
     let style = |r| styled.whole_style(&answers, r, None);
     let style_in = |r, around: &Arc<Style>| styled.style_in(&answers, r, around);
     let kept = |r| kept(store, mem, scrolled, r);
+    let (image, drawing) = (thread(interpreter).image, thread(interpreter).drawing);
+    let file = |r| svg_files::document(store, mem, r, drawing);
+    let natural = |r| image::in_drawing(store, mem, r, image);
     let view = View {
         laid: Laid {
             store,
@@ -840,6 +864,9 @@ pub fn view<R>(
             run,
             style: &style,
             style_in: &style_in,
+            drawn: renderer_svg::place::foreign,
+            file: &file,
+            natural: &natural,
             scrolled: &kept,
             base: Point::default(),
             is_resting: false,
@@ -926,14 +953,7 @@ pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: (&str, bool)) 
         return Some(Natural::default());
     }
     let file = image::named(store, mem, images, address)?;
-    let whole = file.size.map(|side| Some(side as f32));
-    let size = file.sides.map_or(whole, |sides| sides.size);
-    let ratio = file.sides.and_then(|sides| sides.ratio);
-    Some(Natural {
-        shows: Pictured::Image(file.name),
-        ratio: ratio.map(|ratio| Float::of(ratio.into())),
-        ..Natural::of(size.map(|side| side.map(LayoutUnit::of)))
-    })
+    Some(file.natural())
 }
 
 /// Has the box of an element be scrolled so far, or the window for the document.
@@ -1086,7 +1106,7 @@ impl<'a> View<'a> {
     ///
     /// Residual: they are found in one go. The diff that gives a pass over the boxes a machine rests in it; until then one step looks at all
     /// the boxes of a page.
-    pub fn places(&self, work: &mut Work) -> Arc<Places> {
+    pub fn hits(&self, work: &mut Work) -> Arc<Hits> {
         let this = &self.making.this;
         let mut kept = held(&self.making.places.0);
         let is_this = |of: &Weak<()>| std::ptr::eq(of.as_ptr(), Arc::as_ptr(this));
@@ -1094,42 +1114,29 @@ impl<'a> View<'a> {
         let last = last.map(|at| kept.remove(at).1);
         let last = last.and_then(|last| Arc::try_unwrap(last).ok());
         let last = last.and_then(|mut last| last.follow(self.laid).then_some(last));
-        let places = Arc::new(last.unwrap_or_else(|| Places::new(self.laid)));
+        let hits = Arc::new(last.unwrap_or_else(|| Hits::new(self.laid)));
         kept.truncate(RECENT - 1);
-        kept.insert(0, (Arc::downgrade(this), places.clone()));
-        work.charge(places.work());
-        places
+        kept.insert(0, (Arc::downgrade(this), hits.clone()));
+        work.charge(hits.places.work());
+        hits
     }
 
-    /// What a point of the window lies in, the one on top first, of what takes a pointer. An element may come more than once.
-    pub fn at_point<'b>(
-        &'b self,
-        places: &'b Places,
-        point: [f64; 2],
-        work: &mut Work,
-    ) -> impl Iterator<Item = At<'b>> {
-        let states = States {
-            store: self.store,
-            mem: self.laid.mem,
-        };
-        let takes = move |r: Ref<Node>, style: &Style| takes(style) && !states.is_inert(r);
-        places.at(self.laid, self.on_page(point), takes, work)
-    }
-
-    fn on_page(&self, point: [f64; 2]) -> [f64; 2] {
+    pub fn on_page(&self, point: [f64; 2]) -> [f64; 2] {
         let at = self.window().at;
         [0, 1].map(|axis: usize| point[axis] + at[axis].pixels())
     }
 
     /// The place in the document that is next to a point of the window: `renderer_layout::caret`.
     pub fn caret(&self, point: [f64; 2], advances: Advances<'_>, work: &mut Work) -> Option<Caret> {
-        let (places, point) = (self.places(work), self.on_page(point));
+        let (hits, point) = (self.hits(work), self.on_page(point));
         let takes = |_: Ref<Node>, style: &Style| takes(style);
-        let on = places
-            .at(self.laid, point, takes, work)
-            .find_map(|at| at.on);
+        let mut all = hits.places.at(self.laid, point, takes, work);
+        let on = all.find_map(|at| match at.on {
+            On::Box(unit, own) => Some((unit, own)),
+            _ => None,
+        });
         let (unit, own) = match on {
-            Some((unit, own)) => (*unit, own),
+            Some(on) => on,
             None => (order::root(self.laid)?, point),
         };
         caret::at(self.laid, unit, own, advances)
@@ -1172,7 +1179,7 @@ impl<'a> View<'a> {
 }
 
 /// Whether a style leaves its element to a pointer.
-fn takes(style: &Style) -> bool {
+pub fn takes(style: &Style) -> bool {
     word(style, "visibility") == "visible" && word(style, "pointer-events") != "none"
 }
 

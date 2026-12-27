@@ -261,8 +261,8 @@ The messages start from what a page, egress and the window need, divided as Chro
 
 | Family | To the renderer | To the host |
 |---|---|---|
-| Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
-| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, how the answer is wanted, whether a worker of the document asks, the referrer policy that the page states, and the request of the style sheet or the script that names it; `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
+| Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`: the next bytes, with their moment on the page's clock; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
+| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Violates`; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, how the answer is wanted, whether a worker of the document asks, the referrer policy that the page states, and the request of the style sheet or the script that names it; `AskGuard`, `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
@@ -275,6 +275,10 @@ The messages start from what a page, egress and the window need, divided as Chro
 Three have their place and are built with the feature: a WebSocket and a stream are a request whose bytes go both ways, in pieces each
 side makes room for; a download is a request whose answer the zone keeps for the person and only names to the renderer.
 
+- **A document's Content Security Policies are the renderer's to apply**, since a `meta` element may state one on one path alone: `Commit`
+  brings the headers, the window's record has all of them, and the crate `csp` reads them. What a redirect leads to only the zone sees. So a
+  request says in an `AskGuard` for each policy which sources still judge its address, the zone asks no address that an enforced one does not
+  match, and `Violates` tells which did not by its number alone: the address stays the zone's. A guard only narrows.
 - **Cookies and storage are read without waiting.** A document has its cookie text and its areas at `Commit` and by `Changed`. A write
   takes effect in the renderer at once and is sent; the zone's jar has the last word, and a write it refuses or changes comes back as
   `Changed`.
@@ -299,6 +303,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **A visit's clock goes with the person's.** Each message to it says how many milliseconds are gone since the page began, and it does
   what is due by then and rests until the next. So an input comes to the page as it is at that moment, and a request that has no answer
   yet holds no timer up. The solver's clock goes by itself: it passes what nothing is due in.
+- **A document comes in pieces**, as its server sends it. Each path has the next piece at the moment that it came, as an answer has one, and
+  runs its scripts, timers and requests in between, so the page's own parser waits as any task does. The renderer begins once the bytes tell the
+  encoding, and the zone gives it the page once they tell the type. That of a frame comes whole, as an answer.
 - **A document is solved for the work it was given.** A page may have paths without end, so a solving renderer rests when its work is
   done and says what waits: paths, searches that were given so many texts, or nothing. The host decides from that and from what was
   found which document goes on. The work is in the solver's unit, so the same page rests at the same place on every machine.

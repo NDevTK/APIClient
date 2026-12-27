@@ -38,10 +38,9 @@ pub fn color(style: &Style, name: &str) -> Option<Color> {
 
 /// What the style asks of its box's own picture that painting does not do yet, by the longhands that ask it.
 pub fn unpainted(style: &Style, gaps: &mut std::collections::BTreeSet<&'static str>) {
-    const ELSE: [(&str, &str, &str); 3] = [
+    const ELSE: [(&str, &str, &str); 2] = [
         ("border-image-source", "none", "`border-image`"),
         ("offset-path", "none", "`offset-path`"),
-        ("outline-style", "none", "`outline`"),
     ];
     let asked = ELSE
         .iter()
@@ -81,9 +80,7 @@ pub fn line(style: &Style, name: &str) -> Line {
 
 /// Whether a longhand has this keyword among its values.
 pub fn has(style: &Style, name: &str, word: &str) -> bool {
-    let names = &Grammar::get().keywords;
-    let mut items = style.named(name).items().iter();
-    items.any(|item| matches!(item, Item::Keyword(own) if names.name(*own) == word))
+    style.has(name, word)
 }
 
 /// The first keyword of a longhand, or nothing.

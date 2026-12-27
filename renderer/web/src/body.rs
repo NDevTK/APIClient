@@ -322,33 +322,6 @@ pub fn kind(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Option<String> {
     Some(text::whole(store, mem, kind).to_string())
 }
 
-/// HTML §7.4.4 The `X-Frame-Options` header, for a document whose ancestors are all of its origin, and the source list `'none'` of CSP
-/// §6.4.2 frame-ancestors: whether no frame may show what came.
-///
-/// Residual. Not covered: other source lists of `frame-ancestors`. The next diff builds: the policies of a document. Absence shows as: a
-/// frame that shows what its server allows for other sites alone.
-pub fn refuses_frames(store: &Store, mem: &mut Mem, r: Ref<Response>) -> bool {
-    let headers = mem.get(r).headers;
-    let mut lowered = |name| {
-        let value = Headers::get(store, mem, headers, name);
-        value.map(|value| {
-            text::whole(store, mem, value)
-                .to_string()
-                .to_ascii_lowercase()
-        })
-    };
-    let policy = lowered("content-security-policy").unwrap_or_default();
-    let lists = policy.split([';', ',']).map(str::trim);
-    let lists: Vec<&str> = lists
-        .filter_map(|of| of.strip_prefix("frame-ancestors"))
-        .collect();
-    if !lists.is_empty() {
-        return lists.iter().any(|of| of.trim() == "'none'");
-    }
-    let options = lowered("x-frame-options").unwrap_or_default();
-    options.split(',').any(|of| of.trim() == "deny")
-}
-
 /// The charset of its Content-Type.
 fn charset(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Option<Encoding> {
     let kind = MimeType::parse(&kind(store, mem, r)?)?;
@@ -394,6 +367,11 @@ pub fn is_taken(mem: &Mem, r: Ref<Response>) -> bool {
 /// §2.2.3 "ok status".
 pub fn is_ok(mem: &Mem, r: Ref<Response>) -> bool {
     (200..300).contains(&mem.get(r).status)
+}
+
+/// Whether it is an "opaque filtered response", which makes what is of it CORS-cross-origin.
+pub fn is_opaque(mem: &Mem, r: Ref<Response>) -> bool {
+    mem.get(r).kind == Filter::Opaque as u16
 }
 
 /// §2.2.6 "filtered response" of what a page is given.

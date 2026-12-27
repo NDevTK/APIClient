@@ -404,7 +404,7 @@ fn open(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// "Terminate this's fetch controller".
-fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Exchange>) {
+fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Exchange>) {
     if let Some(old) = std::mem::take(&mut mem.edit(r).request).some() {
         request::cancel(interpreter, mem, old);
     }

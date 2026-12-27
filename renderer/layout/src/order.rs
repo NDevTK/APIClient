@@ -6,7 +6,9 @@
 
 use crate::apart::{self, Apart};
 use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
+use crate::outline::is_ringed;
 use crate::place::{Laid, Within};
+use crate::shape;
 use crate::stacking::{is, is_decorated, is_out, stacks};
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Overflow, Position};
@@ -15,7 +17,8 @@ use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_css::transform::{self, Flat};
-use renderer_dom::raised;
+use renderer_dom::{Node, raised};
+use renderer_heap::Ref;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -96,12 +99,23 @@ struct Placed {
     is_still: bool,
 }
 
-/// The box that leaves of what is in it only what is inside of its borders, or of its paddings too, in the clip around it.
+/// The box that leaves a part of what is in it only, in the clip around it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Clip {
     pub parent: Option<u32>,
     pub of: Unit,
-    pub is_of_content: bool,
+    pub to: ClipTo,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ClipTo {
+    /// What is inside of its borders.
+    Port,
+    /// What is inside of its paddings.
+    Content,
+    /// The sides that its `clip` gives, from its corner: see `shape::clipped`. The box itself is cut too, and all that is in it, whoever holds
+    /// that.
+    Sides([LayoutUnit; 4]),
 }
 
 /// What a line's box, by its item, is painted as.
@@ -151,12 +165,36 @@ pub struct Group {
     /// The groups of what floats.
     pub floats: Vec<u32>,
     pub contents: Vec<Contents>,
+    /// What has an outline, each behind those in it, as PaintPhase::kOutline comes to them.
+    pub outlines: Vec<Ringed>,
+}
+
+/// A box with an outline, or by its item an inline box in the lines of one, whose corner is then that of what is in the box.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Ringed {
+    pub unit: Unit,
+    pub item: Option<u32>,
+}
+
+impl Ringed {
+    /// The one whose style has the outline.
+    pub fn shown(self, laid: Laid<'_>) -> ShownId {
+        match self.item {
+            Some(item) => {
+                let kid = self.unit.shown(laid).kids[item as usize];
+                kid.expect("an inline box shows something")
+            }
+            None => self.unit.shown,
+        }
+    }
 }
 
 /// What stands before the blocks and floats.
 #[derive(Debug)]
 pub enum Contents {
     Lines(Lines),
+    /// What a replaced element shows, in front of all backgrounds: Appendix E.2 7.1.
+    Whole(Unit),
     /// The group of an item of a flex container, which is painted as one in a line is: css-flexbox-1 §4.3 Flex Item Z-Ordering.
     Item(u32),
 }
@@ -199,6 +237,8 @@ enum Of {
     Rules(u32),
     /// An inline box that is painted by itself.
     Part,
+    /// One whose outline lies on those of all that is in it.
+    Outline(u32),
 }
 
 impl Unit {
@@ -261,13 +301,22 @@ impl Walk {
             self.part(laid, found, unit);
             return None;
         }
+        if let Of::Outline(group) = of {
+            let outlines = &mut self.context.groups[group as usize].outlines;
+            outlines.push(Ringed { unit, item: None });
+            return None;
+        }
         if unit.part.is_some() {
             self.lines(laid, found, unit, 0);
             return None;
         }
         let group = self.group(laid, unit, of)?;
+        let unit = found.clipped(laid, unit);
         let blocks = &mut self.context.groups[group as usize].blocks;
         blocks.push(Block::Own(unit));
+        if is_ringed(laid, unit.shown) {
+            self.open.push((unit, Of::Outline(group)));
+        }
         let (style, fragment) = (unit.style(laid), unit.fragment(laid));
         if style.skips {
             return None;
@@ -279,7 +328,7 @@ impl Walk {
                 found.clips.push(Clip {
                     parent,
                     of: unit,
-                    is_of_content: false,
+                    to: ClipTo::Port,
                 });
                 Some(found.clips.len() as u32 - 1)
             }
@@ -378,8 +427,9 @@ impl Walk {
                             decorations,
                             of: None,
                         }));
-                        let pieces = lines.iter().flat_map(|line| &line.pieces);
-                        self.boxes(laid, found, &around, group, pieces);
+                        let pieces = || lines.iter().flat_map(|line| &line.pieces);
+                        self.outlines(laid, around, group, pieces());
+                        self.boxes(laid, found, &around, group, pieces());
                     }
                     Some(all) => {
                         let apart = Apart { all, decorations };
@@ -390,7 +440,11 @@ impl Walk {
                     }
                 }
             }
-            // One without anything in it, or a picture.
+            (Content::Replaced(..), _) => {
+                let contents = &mut self.context.groups[group as usize].contents;
+                contents.push(Contents::Whole(unit));
+            }
+            // One without anything in it.
             _ => {}
         }
         None
@@ -414,6 +468,7 @@ impl Walk {
         };
         let start = self.open.len();
         let piece = |[line, piece]: &[u32; 2]| &lines[*line as usize].pieces[*piece as usize];
+        self.outlines(laid, unit, group, own.pieces.iter().map(piece));
         self.boxes(laid, found, &unit, group, own.pieces.iter().map(piece));
         let kids = &unit.shown(laid).kids;
         self.open.extend(own.within.iter().map(|number| {
@@ -434,6 +489,49 @@ impl Walk {
             };
             std::cmp::Reverse(item)
         });
+    }
+
+    /// Puts those inline boxes into the group that have an outline and a part among these pieces.
+    fn outlines<'a>(
+        &mut self,
+        laid: Laid<'_>,
+        unit: Unit,
+        group: u32,
+        pieces: impl Iterator<Item = &'a Piece>,
+    ) {
+        let kids = &unit.shown(laid).kids;
+        let is_one = |item: &u32| {
+            let kid = kids[*item as usize];
+            is_ringed(laid, kid.expect("an inline box shows something"))
+        };
+        let parts = pieces.filter(|piece| matches!(piece.shows, Shows::Inline(_)));
+        let mut own: Vec<u32> = parts.map(|piece| piece.item).filter(is_one).collect();
+        if own.is_empty() {
+            return;
+        }
+        own.sort_unstable();
+        own.dedup();
+        // One that began earlier than another and has not ended is around it.
+        let mut open = Vec::new();
+        let mut next = own.into_iter().peekable();
+        let first = *next.peek().expect("there is one");
+        let outlines = &mut self.context.groups[group as usize].outlines;
+        for (at, item) in (first..).zip(&unit.inline(laid).items[first as usize..]) {
+            match item {
+                Item::Open(..) => open.push(next.next_if_eq(&at)),
+                Item::Close => {
+                    let ended = open.pop().flatten();
+                    outlines.extend(ended.map(|item| Ringed {
+                        unit,
+                        item: Some(item),
+                    }));
+                    if open.is_empty() && next.peek().is_none() {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Opens those of the pieces of the lines that were put into the group last that are boxes.
@@ -588,7 +686,11 @@ impl Found {
                 is_still: false,
             },
             // It is met in each column that has a part of what is around it.
-            None => self.away.remove(&shown)?,
+            None => {
+                let placed = self.away.remove(&shown)?;
+                let clip = self.clip_of_away(placed.clip, around.clip);
+                Placed { clip, ..placed }
+            }
         };
         Some(Unit {
             of,
@@ -606,6 +708,56 @@ impl Found {
             },
             within: placed.within,
             part: None,
+        })
+    }
+
+    /// Has `still` be there.
+    pub fn still(&mut self, laid: Laid<'_>) -> u32 {
+        *self.still.get_or_insert_with(|| {
+            let [corner, _] = laid.outside(laid.document()).port;
+            self.transforms.push(Transform {
+                parent: None,
+                map: Flat::shift(corner.map(LayoutUnit::pixels)),
+            });
+            self.transforms.len() as u32 - 1
+        })
+    }
+
+    /// A box with what its `clip` leaves of it.
+    fn clipped(&mut self, laid: Laid<'_>, unit: Unit) -> Unit {
+        if !unit.style(laid).is_out_of_flow() {
+            return unit;
+        }
+        let style = unit.shown(laid).style.as_deref();
+        let sides = style.and_then(|style| shape::clipped(style, unit.fragment(laid).size));
+        let Some(sides) = sides else {
+            return unit;
+        };
+        self.clips.push(Clip {
+            parent: unit.clip,
+            of: unit,
+            to: ClipTo::Sides(sides),
+        });
+        Unit {
+            clip: Some(self.clips.len() as u32 - 1),
+            ..unit
+        }
+    }
+
+    /// The clip of what is out of the flow, from that of the box that holds it: what the `clip` of any box between the two leaves, as far as
+    /// the clips on the way are of this walk and not of its `Eye`.
+    fn clip_of_away(&mut self, holder: Option<u32>, around: Option<u32>) -> Option<u32> {
+        let own = |at: u32| self.clips.get(at as usize);
+        let chain = |from: Option<u32>| std::iter::successors(from, |at| own(*at)?.parent);
+        let is_cut = |at: &u32| own(*at).is_some_and(|of| matches!(of.to, ClipTo::Sides(_)));
+        let cuts = chain(around).filter(is_cut);
+        let between: Vec<u32> = cuts
+            .filter(|at| !chain(holder).any(|of| of == *at))
+            .collect();
+        between.into_iter().rev().fold(holder, |parent, at| {
+            let own = self.clips[at as usize];
+            self.clips.push(Clip { parent, ..own });
+            Some(self.clips.len() as u32 - 1)
         })
     }
 
@@ -688,13 +840,19 @@ impl Found {
 pub trait Eye {
     /// A stacking context begins, in the space of its own transform. The unit as it is to be gone through, or none where nothing of it is
     /// seen.
-    fn enter(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) -> Option<Unit>;
+    fn enter(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) -> Option<Unit>;
 
     /// All that is in it was shown. The unit as `enter` gave it.
     fn leave(&mut self, _: Laid<'_>, _: Unit) {}
 
-    /// A box, before the lines in it. What it shows itself may have a clip of its own, which joins those that were found.
-    fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
+    /// All that `Order::begin_drawn` began was shown.
+    fn back(&mut self) {}
+
+    /// A box, before the lines in it.
+    fn block(&mut self, laid: Laid<'_>, found: &Found, unit: Unit);
+
+    /// What a replaced element shows in its box. It may have a clip of its own, which joins those that were found.
+    fn whole(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
 
     /// The collapsed borders of a table, behind its cells.
     fn rules(&mut self, _laid: Laid<'_>, _unit: Unit) {}
@@ -704,6 +862,9 @@ pub trait Eye {
 
     /// A piece of a line that is no box of its own.
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
+
+    /// An outline, above all else that is in the group and is not positioned: css-ui-4 §3.
+    fn outline(&mut self, _laid: Laid<'_>, _of: Ringed, _work: &mut Work) {}
 }
 
 #[derive(Clone, Copy)]
@@ -725,9 +886,12 @@ enum Task {
     Floats(Rc<Context>, u32, usize),
     /// Of a group the box with lines, the line and the piece.
     Lines(Rc<Context>, u32, [usize; 3]),
+    Outlines(Rc<Context>, u32, usize),
     Positioned(Rc<Context>, Range<usize>),
-    /// The root, or one of the top layer.
+    /// The root, one of the top layer, or one that a drawing has.
     Context(Unit),
+    /// All that is in one that a drawing has was gone through.
+    Back,
 }
 
 /// Goes through a page's boxes in the order in which they are painted, and rests between any two.
@@ -754,18 +918,51 @@ pub fn root(laid: Laid<'_>) -> Option<Unit> {
     })
 }
 
+/// The box of a `foreignObject` of the drawing whose box is `around`, with its corner at a place in a space of its own. None for one that has
+/// none.
+pub fn drawn(
+    laid: Laid<'_>,
+    around: Unit,
+    r: Ref<Node>,
+    (at, space, clip): (Point, Space, Option<u32>),
+) -> Option<Unit> {
+    let Content::Replaced(_, kids) = laid.content(around.of, around.fragment(laid)) else {
+        return None;
+    };
+    let is_it = |of: &Option<ShownId>| of.is_some_and(|of| of.of == r);
+    let shown = &around.shown(laid).kids;
+    let kid = shown.iter().position(is_it)?;
+    let (_, fragment) = around.fragment(laid).kid_of(kid as u32)?;
+    let fragment = fragment.expect("it is no part of any flow");
+    let port = [at, laid.layouter.get(fragment).size];
+    Some(Unit {
+        of: kids[kid],
+        fragment,
+        shown: shown[kid].expect("it was found"),
+        at,
+        clip,
+        decoration: None,
+        space,
+        within: Within { port, block: port },
+        part: None,
+    })
+}
+
 impl Order {
+    /// Of one box that `drawn` gave.
+    pub fn of(unit: Unit) -> Order {
+        Order {
+            found: Found::default(),
+            tasks: vec![Task::Context(unit)],
+        }
+    }
+
     pub fn new(laid: Laid<'_>) -> Order {
         let mut found = Found::default();
         let mut tasks = Vec::new();
         if let Some(root) = root(laid) {
             if laid.run.away.iter().any(|away| away.is_fixed) {
-                let (parent, map) = (
-                    None,
-                    Flat::shift(root.within.port[0].map(LayoutUnit::pixels)),
-                );
-                found.transforms.push(Transform { parent, map });
-                found.still = Some(0);
+                found.still(laid);
             }
             // What is fixed stands in the space of the window, which begins behind a bar at its left.
             let start = laid.run.port()[0].map(|side| LayoutUnit::ZERO - side);
@@ -804,6 +1001,11 @@ impl Order {
         Order { found, tasks }
     }
 
+    /// Has the box of a `foreignObject` gone through next, as its drawing meets it.
+    pub fn begin_drawn(&mut self, unit: Unit) {
+        self.tasks.extend([Task::Back, Task::Context(unit)]);
+    }
+
     /// Goes on by one step. Whether there is another.
     pub fn step(&mut self, laid: Laid<'_>, eye: &mut impl Eye, work: &mut Work) -> bool {
         if let Some(task) = self.tasks.pop() {
@@ -820,6 +1022,7 @@ impl Order {
                 Some(context) => self.begin(context.into()),
             },
             Task::Leave(unit) => eye.leave(laid, *unit),
+            Task::Back => eye.back(),
             Task::Blocks(context, group, mut range) => {
                 let Some(block) = range.next() else {
                     return;
@@ -827,7 +1030,7 @@ impl Order {
                 let unit = context.groups[group as usize].blocks[block];
                 self.tasks.push(Task::Blocks(context, group, range));
                 match unit {
-                    Block::Own(unit) => eye.block(laid, &mut self.found, unit),
+                    Block::Own(unit) => eye.block(laid, &self.found, unit),
                     Block::Rules(unit) => eye.rules(laid, unit),
                 }
             }
@@ -843,6 +1046,13 @@ impl Order {
                     self.tasks
                         .push(Task::Floats(context.clone(), group, float + 1));
                     self.group(context, of);
+                }
+            }
+            Task::Outlines(context, group, outline) => {
+                let outlines = &context.groups[group as usize].outlines;
+                if let Some(of) = outlines.get(outline).copied() {
+                    self.tasks.push(Task::Outlines(context, group, outline + 1));
+                    eye.outline(laid, of, work);
                 }
             }
             Task::Positioned(context, mut range) => {
@@ -866,6 +1076,11 @@ impl Order {
                 let own = match context.groups[group as usize].contents.get(lines) {
                     None => return,
                     Some(Contents::Lines(own)) => own,
+                    Some(Contents::Whole(unit)) => {
+                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
+                        self.tasks.push(next);
+                        return eye.whole(laid, &mut self.found, *unit);
+                    }
                     Some(Contents::Item(item)) => {
                         let item = *item;
                         let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
@@ -944,6 +1159,7 @@ impl Order {
         let (blocks, all) = (context.groups[0].blocks.len(), context.positioned.len());
         self.tasks.extend([
             Task::Positioned(context.clone(), below..all),
+            Task::Outlines(context.clone(), 0, 0),
             Task::Lines(context.clone(), 0, [0; 3]),
             Task::Floats(context.clone(), 0, 0),
             Task::Blocks(context.clone(), 0, 1..blocks),
@@ -956,6 +1172,7 @@ impl Order {
     fn group(&mut self, context: Rc<Context>, group: u32) {
         let blocks = context.groups[group as usize].blocks.len();
         self.tasks.extend([
+            Task::Outlines(context.clone(), group, 0),
             Task::Lines(context.clone(), group, [0; 3]),
             Task::Floats(context.clone(), group, 0),
             Task::Blocks(context, group, 0..blocks),
@@ -966,12 +1183,14 @@ impl Order {
     /// PaintPropertyTreeBuilder has it (CanPropagateSubpixelAccumulation), unless the transform only moves it.
     fn enter(&mut self, laid: Laid<'_>, mut unit: Unit, eye: &mut impl Eye) -> Option<Unit> {
         if unit.part.is_some() {
-            return eye.enter(laid, &self.found, unit);
+            return eye.enter(laid, &mut self.found, unit);
         }
         let shown = unit.shown(laid).style.as_deref();
         let style = shown.expect("a box that makes a context has a style");
         let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
-        let own = transform::of(style, size);
+        // Where a box of a drawing stands is said by that.
+        let is_drawn = unit.style(laid).is_drawn;
+        let own = transform::of(style, size).filter(|_| !is_drawn);
         let mut space = unit.space;
         if let Some(own) = own {
             let own = own.flat();
@@ -983,6 +1202,6 @@ impl Order {
             self.found.transforms.push(Transform { parent, map });
             space.transform = Some(self.found.transforms.len() as u32 - 1);
         }
-        eye.enter(laid, &self.found, Unit { space, ..unit })
+        eye.enter(laid, &mut self.found, Unit { space, ..unit })
     }
 }

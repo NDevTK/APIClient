@@ -48,9 +48,11 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 8,
-        /// The next bytes of a document, and whether they are its last.
+        /// The next bytes of a document, which came so many milliseconds after its page began, and whether nothing comes behind them. The page
+        /// runs in between: each of its paths reads them at that moment.
         Body {
             document: Document,
+            at: u32,
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 2,
@@ -136,6 +138,9 @@ choice! {
         Socket { request: Request, took: u32, hears: Hears, } = 16,
         /// This came of the answer to a request that is wanted as it comes, so many milliseconds behind the asking.
         Stream { request: Request, took: u32, comes: Comes, } = 17,
+        /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
+        /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
+        Violates { request: Request, guard: u32, } = 18,
     }
 }
 
@@ -206,11 +211,24 @@ choice! {
             /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer.
             frame: Option<FrameOf>,
             integrity: Str<{ 8 * 1024 }>,
+            /// So many `AskGuard`s follow before the headers.
+            guards: u32,
             headers: u32,
             /// None for a request without a body.
             bytes: Option<u32>,
             wants: Wants,
         } = 5,
+        /// Content Security Policy Level 3 §4.1.2: what a policy of who asks still has to say of the addresses that redirects lead to. The
+        /// zone follows none that a guard which is enforced does not match, and tells of one that does not by its place among these. It can
+        /// only narrow what the zone lets through.
+        AskGuard {
+            request: Request,
+            is_enforced: bool,
+            /// The "self-origin" of the policy, serialized.
+            own: Str<{ ToRenderer::HEADER_NAME }>,
+            /// The value of its directive.
+            words: Str<{ ToRenderer::BODY }>,
+        } = 16,
         AskHeader {
             request: Request,
             name: Str<{ ToRenderer::HEADER_NAME }>,

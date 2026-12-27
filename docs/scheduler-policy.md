@@ -106,6 +106,8 @@ By age alone a request that needs two parameters at once was not made within 8M 
 
 **A document that a page leads back to has one solver** (`same` in host/src/solving/mod.rs). A page that loads itself again, or that goes in circles with others, began a solver with each load, of which none came far: 31 renderers and 1.7 GB after 20 seconds of a page that reloads itself every half second (2026-12-27). Among the pages that lead to one another by their own acts, or by a person's reload, the solver at an address goes on where the same document came again, and ends for the new one's where another came. Addresses that differ in their query or fragment alone are one place, so a page that adds the time to its address has one solver too, begun anew with each load. A document is the same where nothing but tokens differs (host/src/solving/again.rs, with what 18 public pages did). What the ended one found stays in the records.
 
+**A page that its own script left, with no press of the person in the 5 seconds before, is worth less than where the script went**: its solver ends once it did 8 million units without a new record or finding, and of the pages that led to one another so the last eight have one at the most. Both are placeholders: how late a solver finds something behind so much work without was measured on no real site. Without them a page that goes on to ever new addresses had a solver for each until the memory was short.
+
 A new function and a new request count for one turn alone, and a finding for nothing beyond its place. A request is new where none went to its address by its method, or where a parameter, a header or a member of its body has a name that none had there, or it names another operation of its server; another value makes a record and nothing new. Before that each of 45 envelopes that error reports of forced paths sent to one address on the saved tldraw.com brought its path a turn before all others. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
 
 ## The agents of one path
@@ -127,10 +129,10 @@ Acts of others come to a page whose worker computes as to one that waits for an 
 | compiling: a goal of the parser; the units of the source; a list | 1; 1 for 64; 1 for 16 |
 | a node of the HTML parser, a token of a style sheet | 1 |
 | an element that is styled | 8 |
-| laying out: a box; its text; a change behind which a place is asked for | 1; 1 for 16 units; 64 |
+| laying out: a box; its text as it is taken, measured and cut into lines; a change behind which a place is asked for | 1; 1 for 16, for 4 and for 16 units; 64 |
 | a byte of a body that is read | 1 |
 
-None of these was measured against another on this engine: what each takes of the processor for a unit is unknown, and the first of them that is far off shows as a page whose turns last long at little work.
+One was measured against the others: on the saved react.dev, styling and laying out the page took 1.5 microseconds for each of 45,000 units, three times what a unit of linear.app's scripts takes (`explore` built with its checks, 2026-12-27). So its boxes rest behind 1,024 units, a third of the visit's turn (`PIECE`, web/src/boxes.rs). What the rest take for a unit is unknown, and the first of them that is far off shows as a page whose turns last long at little work.
 
 Three things that take time are charged to nobody: a fork, the collector, and the compiling of a function at its first call, which the solver has done in one go. They depend on which path came first, so they are no part of a path's work (CLAUDE.md, "Scheduler"). Against the host's budget and a lane's share a turn costs 400 units beside what it did: 0.2 ms went for a turn of a page that does 70 units in each, half a microsecond for a unit of linear.app, whose turns do thousands (`explore` built with its checks, 2026-12-26).
 

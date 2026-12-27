@@ -16,6 +16,7 @@ use crate::matrix::Matrix;
 use crate::middle;
 use crate::mode::Mode;
 use crate::path::{Area, Path, Point, Rect, Rule};
+use crate::pattern::{self, Drawn, Pattern};
 use crate::rect;
 use crate::repeat::Repeated;
 use crate::rows::Sink;
@@ -37,6 +38,17 @@ pub struct List {
     pub clips: Vec<Clip>,
     pub groups: Vec<Group>,
     pub items: Vec<Item>,
+    /// What the patterns in it repeat, of which a later one may be in an earlier one.
+    pub swatches: Vec<Swatch>,
+}
+
+/// A list that others are painted with. All in it is in its first transform.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Swatch {
+    pub transforms: Vec<Transform>,
+    pub clips: Vec<Clip>,
+    pub groups: Vec<Group>,
+    pub items: Vec<Item>,
 }
 
 impl List {
@@ -44,13 +56,14 @@ impl List {
     /// leads from its space to that of the item.
     pub fn lay(
         &mut self,
-        inner: List,
+        mut inner: List,
         (transform, clip, group): (Node, Node, Node),
         shape: Shape,
         matrix: Matrix,
     ) {
         let [transforms, clips] = [self.transforms.len(), self.clips.len()].map(|n| n as u32);
         let groups = self.groups.len() as u32;
+        self.adopt(std::mem::take(&mut inner.swatches), &mut inner.items);
         self.transforms.push(Transform {
             parent: transform,
             matrix,
@@ -150,6 +163,8 @@ pub enum Shape {
     /// All of each pixel whose middle is in the rectangle.
     Whole(Rect),
     Path(Path, Rule),
+    /// The same, where all of each pixel whose middle is in it is.
+    Sharp(Path, Rule),
     /// A line along a path.
     Line(Path, Pen),
     /// A line around a rectangle.
@@ -161,7 +176,7 @@ impl Shape {
     pub(crate) fn on_screen(&self, matrix: &Matrix) -> (Path, Rule) {
         match self {
             Shape::Rect(of) | Shape::Whole(of) => (Path::rect(*of).mapped(matrix), Rule::NonZero),
-            Shape::Path(path, rule) => (path.mapped(matrix), *rule),
+            Shape::Path(path, rule) | Shape::Sharp(path, rule) => (path.mapped(matrix), *rule),
             Shape::Line(path, pen) => {
                 let outline = path.stroked(pen, pen_scale(matrix));
                 (outline.mapped(matrix), Rule::NonZero)
@@ -177,7 +192,7 @@ impl Shape {
     fn bounds(&self) -> Option<Rect> {
         let (of, pen) = match self {
             Shape::Rect(of) | Shape::Whole(of) => return Some(*of),
-            Shape::Path(path, _) => return path.bounds(),
+            Shape::Path(path, _) | Shape::Sharp(path, _) => return path.bounds(),
             Shape::Line(path, pen) => (path.bounds()?, pen),
             Shape::Frame(of, pen) => (*of, pen),
         };
@@ -225,6 +240,8 @@ pub enum Paint {
     Repeated(Box<Repeated>),
     /// Over the shape, by its own pixels.
     Tiled(Box<Tiled>),
+    /// Over the shape, by one of the list's swatches.
+    Pattern(Box<Pattern>),
     /// So much of it as the item's shape leaves.
     Shadow(Box<Shadow>),
 }
@@ -237,6 +254,8 @@ pub(crate) enum Plain<'a> {
     Gradient(&'a Gradient, f32),
     Image(&'a Stretched),
     Tiled(&'a Tiled),
+    /// With an alpha for all of it.
+    Pattern(&'a Tiled, f32),
 }
 
 /// The picture is drawn in squares of this size, so that every coordinate in one has the bits that Skia's numbers have.
@@ -252,6 +271,9 @@ pub struct Picture<L> {
     regions: Mutex<Regions>,
     /// What is made once for an item, by the item.
     made: Mutex<HashMap<usize, Arc<Mutex<Option<Again>>>>>,
+    is_swatch: bool,
+    /// Those of the list's swatches that were drawn.
+    drawn: Drawn,
     /// The rectangle around each item, or none where all of the picture may be in it.
     bounds: Vec<Option<Rect>>,
     /// What each group's picture goes through on the screen, if any does so.
@@ -287,6 +309,15 @@ impl<L: Deref<Target = List>> Picture<L> {
     }
 
     pub fn with_images(list: L, area: Area, album: Arc<Album>) -> Picture<L> {
+        let own = Picture::of_swatch(list, area, album, Drawn::default());
+        Picture {
+            is_swatch: false,
+            ..own
+        }
+    }
+
+    /// One whose patterns were drawn before.
+    pub(crate) fn of_swatch(list: L, area: Area, album: Arc<Album>, drawn: Drawn) -> Picture<L> {
         let bounds = |item: &Item| {
             let matrix = list.matrix(item.transform);
             Path::rect(item.shape.bounds()?).mapped(&matrix).bounds()
@@ -322,6 +353,8 @@ impl<L: Deref<Target = List>> Picture<L> {
             list,
             area,
             album,
+            drawn,
+            is_swatch: true,
             regions: Mutex::default(),
             made: Mutex::default(),
         }
@@ -397,8 +430,9 @@ impl<L: Deref<Target = List>> Picture<L> {
     /// Whether any of these items may show in the area.
     pub fn is_near(&self, items: Range<usize>, area: Area) -> bool {
         let is_in = |at: usize| {
-            let area = || self.needed(self.list.items[at].group, area);
-            self.bounds[at].is_none_or(|bounds| is_near(bounds, area()))
+            let group = self.list.items[at].group;
+            let is_near = |bounds| is_near(bounds, self.needed(group, area));
+            self.bounds[at].is_none_or(is_near) || self.fills(group, area)
         };
         items.into_iter().any(is_in)
     }
@@ -414,6 +448,17 @@ impl<L: Deref<Target = List>> Picture<L> {
             .rev()
             .filter_map(|at| self.filters[*at as usize].as_ref());
         made.fold(area, |area, made| made.needs(area))
+    }
+
+    /// Whether a group shows something in an area where none of its items is.
+    fn fills(&self, group: Node, area: Area) -> bool {
+        let mut all = self.list.chain(group);
+        !self.filters.is_empty()
+            && all.any(|at| {
+                let made = self.filters[at as usize].as_ref();
+                let around = || self.needed(self.list.groups[at as usize].parent, area);
+                made.is_some_and(|made| made.fills(around()))
+            })
     }
 
     /// Draws a part of the picture with the origin of its coordinates here. `open`: the groups that are begun.
@@ -444,7 +489,7 @@ impl<L: Deref<Target = List>> Picture<L> {
         };
         for number in numbers {
             let (item, bounds) = (&self.list.items[number], self.bounds[number]);
-            if self.list.reaches_outside(item.group) {
+            if self.list.reaches_outside(item.group) || self.fills(item.group, tile_area) {
                 layers.of(item.group);
             }
             if near.0 != item.group {
@@ -463,7 +508,7 @@ impl<L: Deref<Target = List>> Picture<L> {
                 continue;
             }
             let matrix = shift.after(&self.list.matrix(item.transform));
-            let (again, cast);
+            let (again, cast, pattern);
             let mut held = Held::default();
             let ink = match &item.paint {
                 Paint::Repeated(of) => {
@@ -492,6 +537,15 @@ impl<L: Deref<Target = List>> Picture<L> {
                 ),
                 Paint::Image(of) => held.ink((&item.shape, Plain::Image(of)), &matrix, &self.album),
                 Paint::Tiled(of) => held.ink((&item.shape, Plain::Tiled(of)), &matrix, &self.album),
+                Paint::Pattern(of) => {
+                    let (alpha, ready) = (of.alpha, (&self.drawn, &self.album));
+                    let Some(of) = pattern::tiled(of, &matrix, &self.list, ready) else {
+                        continue;
+                    };
+                    pattern = of;
+                    let ink = Plain::Pattern(&pattern, alpha);
+                    held.ink((&item.shape, ink), &matrix, &self.album)
+                }
             };
             let Some(ink) = ink else {
                 continue;
@@ -511,6 +565,7 @@ impl<L: Deref<Target = List>> Picture<L> {
                 origin,
                 mode: item.mode,
                 exact,
+                has_stages: self.is_swatch,
             };
             let mut masked;
             let sink: &mut dyn Sink = match &region.mask {
@@ -707,6 +762,7 @@ impl Behind {
                 origin,
                 mode: Mode::SrcOver,
                 exact: [0.0; 4],
+                has_stages: false,
             };
             draw_shape(shape, &matrix, area.shifted(-x, -y), false, &mut painter);
         };
@@ -786,6 +842,7 @@ impl Layers<'_, '_> {
                 origin: self.origin,
                 mode: group.mode,
                 exact: [0.0; 4],
+                has_stages: false,
             };
             match &region.mask {
                 None => painter.block(region.area, 255),
@@ -886,6 +943,7 @@ impl<'p> Held<'p> {
                 Ink::Image(self.image.insert(made))
             }
             Plain::Tiled(of) => Ink::Tiled(self.tiled.insert(of.made(matrix)?)),
+            Plain::Pattern(of, alpha) => Ink::Pattern(self.tiled.insert(of.made(matrix)?), alpha),
         })
     }
 }
@@ -910,6 +968,7 @@ pub(crate) fn draw_alone(
             origin,
             mode: Mode::SrcOver,
             exact: [0.0; 4],
+            has_stages: false,
         };
         draw_shape(shape, &matrix, area.shifted(-x, -y), false, &mut painter);
     }
@@ -918,14 +977,10 @@ pub(crate) fn draw_alone(
 fn draw_shape(shape: &Shape, matrix: &Matrix, area: Area, sums: bool, sink: &mut dyn Sink) {
     match shape {
         Shape::Whole(of) => {
-            let corners = [
-                (of.left, of.top),
-                (of.right, of.top),
-                (of.right, of.bottom),
-                (of.left, of.bottom),
-            ];
-            let corners = corners.map(|(x, y)| matrix.map(Point::new(x, y)));
-            middle::fill(corners, area, sink);
+            middle::fill(of.corners(matrix), area, sink);
+        }
+        Shape::Sharp(path, rule) => {
+            middle::fill_path(&path.mapped(matrix), *rule, area, sink);
         }
         Shape::Rect(of) if matrix.keeps_rects() => {
             rect::fill(matrix.map_rect(*of).meet(area.into()), sink);

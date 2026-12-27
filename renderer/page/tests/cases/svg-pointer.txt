@@ -1,0 +1,31 @@
+# Google Chrome for Testing 159.0.8154.112
+30,30: plain,a | 60,10: empty,a | 80,30: a | 57,30: empty,a | 130,30: clear,a | 180,30: circle,a | 164,14: a | 214,30: ring,a | 230,30: a | 264,14: line,a | 278,28: line,a | 286,36: a
+320,18: turned,a | 308,18: a | 360,20: one,box,a | 375,35: box,a | 390,50: box,a | 15,75: text,a | 35,75: a | 45,75: span,a | 85,75: a | 100,68: use,a | 100,80: use,a | 145,65: cut,a | 165,65: a | 190,65: over,a | 210,65: over,a
+260,80: clipped,a | 245,65: a | 310,80: shaped,a | 295,65: a | 12,102: p,foreign,a | 35,105: p,foreign,a | 44,105: b,p,foreign,a | 12,115: deep,inner,foreign,a | 28,128: inner,foreign,a | 105,155: far,foreign,a | 60,140: foreign,a | 160,135: wide,moved,a | 230,135: a | 260,120: image,a | 300,120: faint,a | 340,120: a | 380,120: falls,a | 260,160: first,a
+a | a | a | body,html
+out body,html beside low,beside low,under own low body,html own,under under
+auto 10101100 00000000 01011110 00000000
+bounding-box 10101111 10101111 10101111 10101111
+visiblePainted 10101100 00000000 01011110 00000000
+visibleFill 10101100 00000000 10101100 00000000
+visibleStroke 01011110 00000000 01011110 00000000
+visible 11111110 00000000 11111110 00000000
+painted 10101100 11111110 01011110 00000100
+fill 10101100 10101100 10101100 10101100
+stroke 01011110 01011110 01011110 01011110
+all 11111110 11111110 11111110 11111110
+none 00000000 00000000 00000000 00000000
+foreign 13,58,50,30 1 undefined 100
+p 13,58,50,5 1 100 100
+b 28,58,10,5 1 20 0
+far 53,78,10,10 1 20 20
+inner 13,63,10,10 1 undefined 20
+deep 13,63,5,5 1 undefined 0
+moved 78,73,40,20 1 undefined 40
+wide 78,73,200,10 1 200 200
+52,30: empty,a | 69,30: empty,a | 71,30: a | 80,30: a
+30,12: a | 30,52: plain,a
+23,58,50,5
+23,58,100,5 113,78,10,10
+50,105: a
+171.5,30.1,7.1,7.1 171.5,30.1,7.1,7.1

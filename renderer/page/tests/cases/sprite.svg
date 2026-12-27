@@ -1,0 +1,2 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="30" height="20"><style>.s { fill: red; stroke-width: 6 }</style><defs><linearGradient id="shade"><stop stop-color="lime"/></linearGradient></defs>
+<symbol id="icon" viewBox="0 0 10 10"><rect class="s" x="1" y="2" width="8" height="6"/></symbol><g id="group"><circle class="s" cx="5" cy="5" r="5" fill="url(#shade)"/></g><g id="again"><use xlink:href="#group" x="20"/></g><script>window.ran = true; print('no script of it runs')</script></svg>

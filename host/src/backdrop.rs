@@ -30,10 +30,20 @@ fn filters(of: &Backdrop) -> Made {
     Made::new(&steps, &Matrix { a, b, c, d, e, f })
 }
 
-/// What the layers of a picture came to, for as long as all that is below them is the same.
+/// What the filters of a layer made of the window's pixels, and by what.
+struct Known {
+    of: Backdrop,
+    by: [i64; 2],
+    /// None where nothing of it is there, or it is too much.
+    made: Option<Tile>,
+    /// The picture that is drawn now has the layer.
+    is_seen: bool,
+}
+
+/// What the layers of a picture came to. The next picture has of each what stands where nothing below it changed.
 pub struct Kept<Key> {
     key: Option<Key>,
-    made: Vec<(u32, Option<Tile>)>,
+    known: Vec<Known>,
     /// How much of `FILTERED` is left.
     left: u64,
 }
@@ -42,70 +52,146 @@ impl<Key> Default for Kept<Key> {
     fn default() -> Kept<Key> {
         Kept {
             key: None,
-            made: Vec::new(),
+            known: Vec::new(),
             left: 0,
         }
     }
 }
 
+/// An area around two, of which one may be nothing.
+pub fn around(one: Option<Area>, other: Area) -> Option<Area> {
+    match other.is_empty() {
+        true => one,
+        false => Some(one.map_or(other, |one| one.with(other))),
+    }
+}
+
 impl<Key: PartialEq> Kept<Key> {
-    pub fn begin(&mut self, key: Key) {
+    /// `key`: where all of it stands. `is_new`: another picture is drawn than was the last time.
+    pub fn begin(&mut self, key: Key, is_new: bool) {
         if self.key.as_ref() != Some(&key) {
-            (self.key, self.left) = (Some(key), FILTERED);
-            self.made.clear();
+            self.key = Some(key);
+            self.known.clear();
+        } else if is_new {
+            self.known.retain(|of| of.is_seen);
+        } else {
+            return;
         }
+        self.known.iter_mut().for_each(|of| of.is_seen = false);
+        self.left = FILTERED;
     }
 
     /// What the filters of a layer that is moved so far make of the window's pixels, `width` to a row, within `room`. None where nothing of it
-    /// is there, or it is too much.
+    /// is there, or it is too much. `changed`: what of the window below the layer is not as it was in the last picture; what the filters
+    /// change is put to that.
     pub fn picture(
         &mut self,
         of: &Backdrop,
         by: [i64; 2],
         room: Area,
         pixels: (&[u32], u32),
+        changed: &mut Option<Area>,
     ) -> Option<&Tile> {
-        let known = self.made.iter().position(|(layer, _)| *layer == of.layer);
-        let known = known.unwrap_or_else(|| {
-            let made = picture(of, by, room, pixels, &mut self.left);
-            self.made.push((of.layer, made));
-            self.made.len() - 1
-        });
-        self.made[known].1.as_ref()
+        let at = self.known.iter().position(|own| own.of.layer == of.layer);
+        let is_as_before = |own: &Known| own.by == by && own.of == *of;
+        let at = match at {
+            Some(at) if self.known[at].is_seen => at,
+            Some(at) if is_as_before(&self.known[at]) => {
+                let own = &mut self.known[at];
+                own.is_seen = true;
+                own.renew(changed, pixels, &mut self.left);
+                at
+            }
+            old => {
+                let old = old.map(|at| self.known.swap_remove(at));
+                let was = old.and_then(|old| old.made).map(|made| made.area);
+                *changed = was.map_or(*changed, |was| around(*changed, was));
+                let area = placed(of, by).meet(room);
+                *changed = around(*changed, area);
+                let filters = filters(of);
+                let made = (!area.is_empty())
+                    .then(|| drawn(&filters, (area, area), pixels, &mut self.left));
+                self.known.push(Known {
+                    of: of.clone(),
+                    by,
+                    made: made.flatten(),
+                    is_seen: true,
+                });
+                self.known.len() - 1
+            }
+        };
+        self.known[at].made.as_ref()
     }
 }
 
-fn picture(
-    of: &Backdrop,
-    [x, y]: [i64; 2],
-    room: Area,
-    (pixels, width): (&[u32], u32),
-    left: &mut u64,
-) -> Option<Tile> {
+#[cfg(test)]
+impl<Key> Kept<Key> {
+    pub fn made(&self, layer: u32) -> Option<&Tile> {
+        let own = self.known.iter().find(|own| own.of.layer == layer)?;
+        own.made.as_ref()
+    }
+}
+
+impl Known {
+    /// Makes again what shows some of what changed.
+    fn renew(&mut self, changed: &mut Option<Area>, pixels: (&[u32], u32), left: &mut u64) {
+        let (Some(made), Some(area)) = (&mut self.made, *changed) else {
+            return;
+        };
+        let filters = filters(&self.of);
+        let by = filters.reach();
+        let area = Area {
+            left: area.left.saturating_sub(by),
+            top: area.top.saturating_sub(by),
+            right: area.right.saturating_add(by),
+            bottom: area.bottom.saturating_add(by),
+        };
+        let (area, bounds) = (area.meet(made.area), made.area);
+        if area.is_empty() {
+            return;
+        }
+        *changed = around(*changed, area);
+        match drawn(&filters, (area, bounds), pixels, left) {
+            Some(part) => made.put(&part),
+            None => {
+                *changed = around(*changed, bounds);
+                self.made = None;
+            }
+        }
+    }
+}
+
+/// Where it stands in the window.
+fn placed(of: &Backdrop, [x, y]: [i64; 2]) -> Area {
     let side = |v: u32, by: i64| i32::try_from(i64::from(v) + by).unwrap_or(i32::MAX);
-    let area = Area {
+    Area {
         left: side(of.area.left, x),
         top: side(of.area.top, y),
         right: side(of.area.right, x),
         bottom: side(of.area.bottom, y),
-    };
-    let area = area.meet(room);
-    if area.is_empty() {
-        return None;
     }
-    let filters = filters(of);
+}
+
+/// What the filters make in a part of an area at whose sides the pixels are mirrored.
+fn drawn(
+    filters: &Made,
+    (area, bounds): (Area, Area),
+    (pixels, width): (&[u32], u32),
+    left: &mut u64,
+) -> Option<Tile> {
     *left = left.checked_sub(filters.cost(area))?;
-    let mut below = Tile::new(area);
-    let rows = below.pixels.chunks_exact_mut(area.width() as usize);
-    for (y, row) in (area.top..).zip(rows) {
+    let mut below = Tile::new(filters.needs_below(area, bounds));
+    let from = below.area;
+    let rows = below.pixels.chunks_exact_mut(from.width() as usize);
+    for (y, row) in (from.top..).zip(rows) {
         let start = y as usize * width as usize;
-        let own = &pixels[start + area.left as usize..start + area.right as usize];
+        let own = &pixels[start + from.left as usize..start + from.right as usize];
         for (to, from) in row.iter_mut().zip(own) {
             let [_, r, g, b] = from.to_be_bytes();
             *to = [r, g, b, 0xFF];
         }
     }
-    Some(filters.behind(&below, area, area))
+    Some(filters.behind(&below, area, bounds))
 }
 
 /// Lays it on a row of the window's pixels from this place on, so far as the row of its layer says by its alpha.

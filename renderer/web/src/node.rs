@@ -26,6 +26,7 @@ use renderer_js::object::{Class, ObjectValue};
 use renderer_js::operate;
 use renderer_js::store::Store;
 use renderer_js::text;
+use renderer_js::unknown::{self, Question};
 
 /// The root of `this`, whose walk goes on in the first own cell; with `composed` the shadow-including one.
 macro_rules! need_root {
@@ -298,6 +299,17 @@ fn is_text(s: &Step<'_, '_>, r: Ref<Node>, value: Value) -> bool {
         && operate::same_value(store, mem, child.data(), value)
 }
 
+/// What the path is asked of a text that is empty at hand and may be another.
+pub fn emptiness(store: &Store, mem: &mut Mem, source: Value) -> Option<Question> {
+    if !text::has_parts(store, mem, source) {
+        return None;
+    }
+    let question = Question::Truth(given_back(store, mem, source));
+    unknown::fixed(store, mem, question)
+        .is_none()
+        .then_some(question)
+}
+
 /// The textContent setter: "string replace all".
 pub fn set_text_content(s: &mut Step<'_, '_>) -> Next {
     let (this, given) = (s.object(B), s.given(0));
@@ -309,6 +321,12 @@ pub fn set_text_content(s: &mut Step<'_, '_>) -> Next {
     match s.mem.get(this).kind() {
         // As in Chrome 159 nothing changes where the text is what it was, unless somebody observes the document.
         Kind::Element | Kind::Fragment if is_text(s, this, value) => Next::Return(Value::UNDEFINED),
+        Kind::Element | Kind::Fragment
+            if text::len(s.interpreter.store, s.mem, value) == 0
+                && let Some(question) = emptiness(s.interpreter.store, s.mem, value) =>
+        {
+            Next::Ask(question)
+        }
         Kind::Element | Kind::Fragment => {
             let new = if text::len(s.interpreter.store, s.mem, value) == 0 {
                 Ref::NONE
@@ -519,7 +537,10 @@ pub fn cloned(s: &mut Step<'_, '_>, of: Ref<Node>, document: Ref<Node>) -> Ref<N
     if s.mem.get(new).is_a(Kind::Document) {
         crate::platform::unforgeable(s.interpreter, s.mem, new, crate::Home::Document);
     }
-    element::made(s.interpreter, s.mem, new);
+    if s.mem.get(of).is_a(Kind::Element) {
+        node::copy_refused(s.mem, of, new);
+    }
+    element::begins(s.interpreter, s.mem, new);
     if s.mem.get(of).is_a(Kind::Element) {
         html_element::clone_nonce(s.interpreter, s.mem, of, new);
     }

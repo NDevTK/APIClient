@@ -6,7 +6,7 @@ use raster::path::{Path, Point, Rect};
 use raster::stroke::{Cap, Join, Pen};
 
 /// StyledStrokeData::StrokeIsDashed: a thin dotted line has squares and a thick one has circles.
-fn has_squares(line: Line, width: f32) -> bool {
+pub(crate) fn has_squares(line: Line, width: f32) -> bool {
     line == Line::Dashed || width <= 3.0
 }
 
@@ -51,7 +51,7 @@ fn dashes(line: Line, width: f32, length: f32, is_closed: bool) -> Option<[f32; 
     Some([dash, gap])
 }
 
-fn pen(width: f32, has_squares: bool) -> Pen {
+pub(crate) fn pen(width: f32, has_squares: bool) -> Pen {
     Pen {
         width,
         cap: if has_squares { Cap::Butt } else { Cap::Round },
@@ -62,7 +62,7 @@ fn pen(width: f32, has_squares: bool) -> Pen {
 
 /// The line along a path, `width` wide, whose dashes are those of a line as wide as `thick`.
 pub fn along(path: &Path, line: Line, [width, thick]: [f32; 2], is_closed: bool) -> Shape {
-    let dashes = dashes(line, thick, path.length().trunc(), is_closed);
+    let dashes = dashes(line, thick, path.length(1.0).trunc(), is_closed);
     let dashed = dashes.map_or(path.clone(), |dashes| path.dashed(&dashes, 0.0, 1.0));
     Shape::Line(dashed, pen(width, has_squares(line, thick)))
 }

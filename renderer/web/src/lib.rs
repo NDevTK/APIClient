@@ -57,6 +57,7 @@ pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod history;
+mod hits;
 pub mod html_element;
 pub mod hyperlink;
 pub mod image;
@@ -128,6 +129,8 @@ pub mod stylesheet;
 pub mod submission;
 mod subtle;
 pub mod svg;
+mod svg_files;
+pub mod svg_geometry;
 pub mod svg_length;
 pub mod svg_load;
 pub mod tables;
@@ -139,6 +142,7 @@ pub mod tokens;
 mod touch;
 pub mod traversal;
 pub mod tree;
+mod trusted_types;
 mod typing;
 pub mod uncalled;
 pub mod unload;
@@ -186,6 +190,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<import_map::ImportMap>(),
     Kind::of::<headers::Headers>(),
     Kind::of::<image::Loader>(),
+    Kind::of::<svg_files::File>(),
     Kind::of::<player::Player>(),
     Kind::of::<canvas::Context>(),
     Kind::of::<canvas::Track>(),
@@ -207,6 +212,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<security_policy::Policy>(),
+    Kind::of::<security_policy::Container>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
@@ -310,6 +316,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CookieStore, &[cookie_store::STORE]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
+    (Home::TrustedHTML, &[trusted_types::VALUE]),
+    (Home::TrustedScript, &[trusted_types::VALUE]),
+    (Home::TrustedScriptURL, &[trusted_types::VALUE]),
+    (Home::TrustedTypePolicy, &[trusted_types::POLICY]),
+    (Home::TrustedTypePolicyFactory, &[trusted_types::FACTORY]),
     (Home::CryptoKey, &[subtle::KEY]),
     (Home::CSSConditionRule, &[stylesheet::CONDITION]),
     (Home::CSSContainerRule, &[stylesheet::CONTAINER]),
@@ -600,7 +611,10 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGAnimatedString, &[svg::ANIMATED]),
     (Home::SVGAnimatedTransformList, &[svg::ANIMATED_OBJECT]),
     (Home::SVGElement, &[named::DATASET, style::INLINE, focus::ELEMENT, html_element::NONCE, svg::ELEMENT]),
-    (Home::SVGGraphicsElement, &[svg::GRAPHICS]),
+    (Home::SVGGeometryElement, &[svg_geometry::GEOMETRY]),
+    (Home::SVGGraphicsElement, &[svg::GRAPHICS, svg_geometry::GRAPHICS]),
+    (Home::SVGTextContentElement, &[svg_geometry::TEXT]),
+    (Home::SVGImageElement, &[image::IN_DRAWING]),
     (Home::SVGLength, &[svg::QUANTITY]),
     (Home::SVGLengthList, &[svg::LIST]),
     (Home::SVGMarkerElement, &[svg::MARKER]),
@@ -645,6 +659,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         tasks::TIMERS,
         canvas::CREATES,
         crypto::WINDOW,
+        trusted_types::WINDOW,
         indexed_db::members::WINDOW,
         caches::WINDOW,
         cookie_store::WINDOW,

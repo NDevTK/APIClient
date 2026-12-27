@@ -73,6 +73,8 @@ impl Interpreter<'_> {
                 cells[to as usize + 1] = Value::int(how);
                 return Leave::Frames;
             }
+            // The variable that waits for it keeps what it held.
+            Op::Yield { .. } | Op::Await { .. } if how == THROW => {}
             Op::Yield { to, .. } => {
                 cells[to as usize] = value;
                 cells[to as usize + 1] = Value::boolean(how == RETURN);
@@ -191,7 +193,7 @@ impl Interpreter<'_> {
             Op::Import { a, .. } => {
                 let cells = stack.frame();
                 let (specifier, options) = (cells[a as usize], cells[a as usize + 1]);
-                let from = self.loaded_as(mem, cells[cell::FUNCTION as usize]);
+                let from = self.host_of(mem, cells[cell::FUNCTION as usize]);
                 Leave::Call(Machine::Import, operands([from, specifier, options]))
             }
             Op::ImportMeta { to } => {

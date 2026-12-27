@@ -3,6 +3,7 @@
 //! speaks as: an instance's row names no document, and a header only the user agent sets is refused in a field.
 
 use apiclient_messages::Credentials;
+use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
@@ -103,12 +104,14 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         streams: false,
         last_event_id: None,
         not_before: Instant::now(),
+        is_behind: false,
         client: Some(s.record.clone()),
         user_activation: false,
         asker: Asker::PersonSend,
         // A redirect's target is another request, which the person has not been shown.
         asks_redirects: true,
         is_prefetch: false,
+        guards: Arc::new([]),
         keepalive: false,
     })
 }

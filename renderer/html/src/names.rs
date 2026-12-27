@@ -47,8 +47,13 @@ pub struct Names {
     definition_url: (Name, QName),
     /// The attribute that makes an element of HTML a custom one: HTML §4.13.1.
     pub is: QName,
-    pub style: QName,
+    /// SVG 2 §5.6 The use element, which may ask for a file.
+    pub uses: QName,
+    /// Of the names of attributes that were asked about whether they are judged, each at the place of its number.
+    judged: Box<[(Name, bool); JUDGED]>,
 }
+
+const JUDGED: usize = 256;
 
 impl Names {
     pub fn new(store: &Store) -> Names {
@@ -80,8 +85,24 @@ impl Names {
                 QName::plain(store.name("definitionURL")),
             ),
             is: QName::plain(store.name("is")),
-            style: QName::plain(store.name("style")),
+            uses: QName::svg(store.name("use")),
+            judged: Box::new([(Name::EMPTY, false); JUDGED]),
         }
+    }
+
+    /// Whether an attribute of this name may be one that Content Security Policy has a word on: `style`, `nonce`, and all that begin as the
+    /// name of an event handler does.
+    pub fn is_judged(&mut self, store: &Store, name: QName) -> bool {
+        let local = name.local();
+        let known = &mut self.judged[local.0 as usize % JUDGED];
+        if known.0 != local {
+            let text = store.text(local).to_string();
+            *known = (
+                local,
+                text.starts_with("on") || matches!(&text[..], "style" | "nonce"),
+            );
+        }
+        known.1
     }
 
     /// The name of `units` with its ASCII letters in lowercase.

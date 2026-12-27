@@ -38,7 +38,9 @@ pub struct Visit<'a> {
     pub entry: Entry<'a>,
     /// The value of the header `Refresh`, or nothing.
     pub refresh: &'a str,
-    /// See `security_policy::state`.
+    /// The status of its response, or 0 for one that none brought.
+    pub status: u32,
+    /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: &'a [(bool, &'a str)],
     pub browser: Browser<'a>,
     pub window: Window,
@@ -112,7 +114,7 @@ impl Default for Browser<'_> {
         Browser {
             user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
             platform: "Linux x86_64",
-            languages: &["en-US", "en"],
+            languages: &renderer_layout::drawing::LANGUAGES,
             time_zone: "UTC",
             hints: Hints::default(),
         }
@@ -342,7 +344,7 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);
     node::set_encoding(mem, document, visit.encoding);
-    security_policy::state(interpreter, mem, visit.policies);
+    security_policy::begin(interpreter, mem, visit.policies, visit.status);
     refresh::plan(interpreter, mem, visit.refresh);
     document
 }

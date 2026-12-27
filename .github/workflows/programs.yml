@@ -1,5 +1,5 @@
 # The browser's release programs of one revision, built on Linux for a run on a live site or beside Chrome (tools/ghtest.mjs starts
-# it, tools/getbuild.mjs fetches what it built). The packages of the three systems are host-matrix.yml's.
+# it, tools/getbuild.mjs fetches what it built), and then opened on real apps. The packages of the three systems are host-matrix.yml's.
 name: programs
 run-name: "programs ${{ inputs.lane }} ${{ inputs.ref }}"
 
@@ -44,4 +44,18 @@ jobs:
         with:
           name: ${{ env.ARTIFACT }}
           path: out
+          retention-days: 5
+      # As tests.yml: a runner that restricts user namespaces gets the profile an install would carry.
+      - name: AppArmor profile
+        run: |
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
+      # Real apps, which fixtures do not stand for: a landing whose pages end is red here, with its programs kept for whoever looks.
+      - name: Real apps in the window
+        run: node testing/apps_window.mjs out "$RUNNER_TEMP/apps" --pictures "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
           retention-days: 5

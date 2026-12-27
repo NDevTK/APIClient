@@ -293,6 +293,12 @@ pub struct Tables {
     pub resolve: Option<u32>,
     /// The machine that asks in which realm the script stands that called it: see `Interpreter::caller`.
     pub asks_caller: Option<Machine>,
+    /// The code that an object is to `eval` and to `Function`, as a trusted script is, or the value again.
+    pub code_of: fn(&Mem, Value) -> Value,
+    /// §19.2.1.2 HostEnsureCanCompileStrings, where the crate has one: it is given the text, what asks, a `Compiles`, and the object that
+    /// `code_of` had the text of, and returns the text that is compiled in its place, or throws. For WebAssembly there is no text, and it
+    /// returns undefined or the directive that forbids it.
+    pub may_compile: Option<Machine>,
     /// What the crate that added to the tables keeps beside them.
     pub more: Box<dyn Any + Send + Sync>,
     /// What each interpreter keeps for that crate: the scratch of its machines, and nothing of any world.
@@ -374,6 +380,8 @@ impl Tables {
             },
             resolve: None,
             asks_caller: None,
+            code_of: |_, v| v,
+            may_compile: None,
             more: Box::new(()),
             thread: |_| Box::new(()),
         }

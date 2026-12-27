@@ -414,7 +414,11 @@ impl<'s> Interpreter<'s> {
     ) -> Leave {
         let mut buffer = Vec::new();
         let given = call.arguments.slice(mem, &mut buffer);
-        match self.run_native(mem, callee, call.this, call.new_target, given) {
+        let made = self.run_native(mem, callee, call.this, call.new_target, given);
+        if !self.wants_place.get().is_none() {
+            self.place_of_step(mem, stack);
+        }
+        match made {
             Ok(Some(value)) => self.deliver(mem, stack, value),
             Ok(None) => {
                 self.push_native(mem, stack, callee, call.this, call.new_target, given);

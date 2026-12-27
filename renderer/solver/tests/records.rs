@@ -1,8 +1,9 @@
 //! What is said of the requests that a page's paths make.
 
-use renderer_solver::record::{At, Body, Kept, Need, Record, Runs, What};
+use renderer_base::Text;
+use renderer_solver::record::{At, Body, Kept, Question, Record, Run, Source, What};
 use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
-use std::fmt::Write;
+use std::fmt::{Display, Write};
 
 const ADDRESS: &str = "https://a.test/p/";
 const VISIT: &[(&str, &str)] = &[
@@ -12,14 +13,30 @@ const VISIT: &[(&str, &str)] = &[
     ("window.name", "n"),
 ];
 
+trait Named {
+    fn name(&self) -> &str;
+}
+
+impl Named for Source {
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Named for (String, Option<Text>) {
+    fn name(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The page's own units as they are, and between braces those of a source: which, from where to where, and `%` where they were
 /// decoded, `!` where something was made of them.
-fn spelled(record: &Record, runs: &Runs) -> String {
+fn spelled<S: Named, T: Display>(sources: &[S], runs: &[Run<T>]) -> String {
     let mut out = String::new();
     for run in runs {
-        let text = run.text.as_deref().unwrap_or("?");
+        let text = run.text.as_ref().map_or("?".to_owned(), T::to_string);
         if run.from.is_empty() {
-            out += text;
+            out += &text;
             continue;
         }
         let from = run.from.iter().map(|of| {
@@ -28,7 +45,7 @@ fn spelled(record: &Record, runs: &Runs) -> String {
                 Kept::Decoded => "%",
                 Kept::Made => "!",
             };
-            let name = &record.sources[of.source as usize].name;
+            let name = sources[of.source as usize].name();
             let place = of.path.clone().unwrap_or(format!("{}..{}", of.from, of.to));
             format!("{name} {place}{kept}")
         });
@@ -37,13 +54,38 @@ fn spelled(record: &Record, runs: &Runs) -> String {
     out
 }
 
-fn need(record: &Record, need: &Need) -> String {
+/// A record with the questions that led there.
+#[derive(Debug)]
+struct Said {
+    record: Record,
+    needs: Vec<Question>,
+}
+
+impl std::ops::Deref for Said {
+    type Target = Record;
+
+    fn deref(&self) -> &Record {
+        &self.record
+    }
+}
+
+impl Said {
+    fn of(record: Record, all: &[Question]) -> Said {
+        let find = |number: Option<u32>| all.get(number? as usize);
+        let needs = std::iter::successors(find(record.needs), |of| find(of.before));
+        let mut needs: Vec<_> = needs.cloned().collect();
+        needs.reverse();
+        Said { record, needs }
+    }
+}
+
+fn need(need: &Question) -> String {
     let what = match &need.what {
-        What::Equals(text) => format!("is {text:?}"),
+        What::Equals(text) => format!("is {:?}", text.to_string()),
         What::Has { text, at } => match at {
-            At::Somewhere => format!("has {text:?}"),
-            At::Start => format!("starts with {text:?}"),
-            At::End => format!("ends with {text:?}"),
+            At::Somewhere => format!("has {:?}", text.to_string()),
+            At::Start => format!("starts with {:?}", text.to_string()),
+            At::End => format!("ends with {:?}", text.to_string()),
         },
         What::Length { least, most } => format!("has {least} to {most} units"),
         What::Number { least, most, .. } => format!("is {least} to {most}"),
@@ -55,15 +97,15 @@ fn need(record: &Record, need: &Need) -> String {
         if need.yes { "" } else { "not: " },
         if need.given { ", given" } else { "" },
     );
-    format!("{yes}{} {what}{given}", spelled(record, &need.of))
+    format!("{yes}{} {what}{given}", spelled(&need.sources, &need.of))
 }
 
 /// The records of a page whose server answers what a visit asks with the text, and the sightings.
-fn records(script: &str, reply: &str) -> (Vec<Record>, Vec<String>) {
+fn records(script: &str, reply: &str) -> (Vec<Said>, Vec<String>) {
     records_of(script, reply, VISIT)
 }
 
-fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Record>, Vec<String>) {
+fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Said>, Vec<String>) {
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(visit));
@@ -89,25 +131,28 @@ fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Record>
         }
     }
     let sightings = explorer.sightings.iter().map(|seen| {
-        let held: Vec<_> = seen.held.iter().map(|(_, text)| &text[..]).collect();
+        let held: Vec<_> = seen.held.iter().map(|(_, text)| text.to_string()).collect();
         format!("{}: {}", seen.record, held.join(", "))
     });
-    (explorer.records, sightings.collect())
+    let sightings = sightings.collect();
+    let (records, questions) = (explorer.records, explorer.questions);
+    let said = |record| Said::of(record, &questions);
+    (records.into_iter().map(said).collect(), sightings)
 }
 
 /// Method, address, headers and body of each.
 fn requests(script: &str) -> Vec<String> {
     let (records, _) = records(script, "{}");
     let all = records.iter().map(|record| {
-        let address = spelled(record, &record.address).replace(ADDRESS, "");
-        let mut out = format!("{} {address}", spelled(record, &record.method));
+        let address = spelled(&record.sources, &record.address).replace(ADDRESS, "");
+        let mut out = format!("{} {address}", spelled(&record.sources, &record.method));
         for (name, value) in &record.headers {
-            write!(out, " {name}: {}", spelled(record, value)).unwrap();
+            write!(out, " {name}: {}", spelled(&record.sources, value)).unwrap();
         }
         match &record.body {
             None => {}
             Some(Body::Text { kind, runs }) => {
-                write!(out, " = {kind} {}", spelled(record, runs)).unwrap();
+                write!(out, " = {kind} {}", spelled(&record.sources, runs)).unwrap();
             }
             Some(body) => write!(out, " = {body:?}").unwrap(),
         }
@@ -154,7 +199,7 @@ fn a_request_behind_a_condition_says_what_it_needs() {
     let [record] = &records[..] else {
         panic!("one request: {records:?}")
     };
-    let needs: Vec<_> = record.needs.iter().map(|of| need(record, of)).collect();
+    let needs: Vec<_> = record.needs.iter().map(|of| need(of)).collect();
     let expected = [
         "{admin: window.name 0..5} is \"admin\"",
         "{x: location.hash 1..2} is \"x\"",
@@ -164,7 +209,7 @@ fn a_request_behind_a_condition_says_what_it_needs() {
         (&expected.map(str::to_owned)[..], 0)
     );
     assert_eq!(
-        spelled(record, &record.address),
+        spelled(&record.sources, &record.address),
         "https://a.test/p/admin/{admin: window.name 0..5}"
     );
 }
@@ -177,7 +222,7 @@ fn a_part_that_no_text_is_known_of_says_so() {
     let [record] = &records[..] else {
         panic!("one request: {records:?}")
     };
-    let address = spelled(record, &record.address);
+    let address = spelled(&record.sources, &record.address);
     assert_eq!(address, "https://a.test/p/u/{?: window.name 0..1!}");
 }
 
@@ -190,7 +235,8 @@ fn another_value_that_the_page_asks_for_is_a_sighting() {
     assert_eq!(records.len(), 1, "{records:?}");
     let mut held: Vec<_> = sightings.iter().map(|seen| &seen[..]).collect();
     let texts = records[0].sources[0].texts.as_ref();
-    held.push(&texts.expect("a text whose units it names").1);
+    let own = texts.expect("a text whose units it names").1.to_string();
+    held.push(&own);
     held.sort_unstable();
     assert_eq!(held, ["#a%20b", "0: #edit", "0: #home"]);
 }
@@ -220,7 +266,7 @@ fn a_value_of_json_says_which() {
         .find(|of| of.needs.iter().all(|need| !need.given));
     let visit = visit.expect("what the visit asks for");
     assert_eq!(
-        spelled(visit, &visit.address),
+        spelled(&visit.sources, &visit.address),
         "https://a.test/p/u/{7: window.name /user/id!}/{x/y: window.name /user/tag%}"
     );
 }
@@ -233,14 +279,14 @@ fn visit(name: &str) -> [(&str, &str); 2] {
 fn of_json(script: &str, name: &str) -> Vec<String> {
     let (records, _) = records_of(script, "", &visit(name));
     let all = records.iter().map(|record| {
-        let address = spelled(record, &record.address).replace(ADDRESS, "");
-        let of_value = |need: &&Need| {
+        let address = spelled(&record.sources, &record.address).replace(ADDRESS, "");
+        let of_value = |need: &&Question| {
             need.of
                 .iter()
                 .all(|run| run.from.iter().all(|of| of.path.is_some()))
         };
         let needs = record.needs.iter().filter(of_value);
-        let needs: Vec<_> = needs.map(|of| need(record, of)).collect();
+        let needs: Vec<_> = needs.map(|of| need(of)).collect();
         assert_eq!(record.unexplained, 0, "{address}");
         format!("{address} where {}", needs.join(" and "))
     });
@@ -293,7 +339,7 @@ fn a_date_of_json_is_followed() {
         at.setUTCDate(at.getUTCDate() + 1); fetch('day/' + at.toISOString() + '/' + (at < new Date(2040, 1)));";
     let visit = visit(r#"{"at": "2026-01-02T03:04:05Z"}"#);
     let (records, _) = records_of(script, "", &visit);
-    let all = records.iter().map(|of| spelled(of, &of.address));
+    let all = records.iter().map(|of| spelled(&of.sources, &of.address));
     let all: Vec<_> = all.map(|of| of.replace(ADDRESS, "")).collect();
     let expected = "day/{2026-01-03T03:04:05.000Z: window.name /at!}/";
     assert!(all.iter().any(|of| of.starts_with(expected)), "{all:?}");
@@ -320,10 +366,8 @@ fn another_reply_leads_to_another_request() {
             panic!("two requests: {records:?}")
         };
         let needs = record.needs.iter();
-        let needs: Vec<_> = needs
-            .map(|of| need(record, of).replace(ADDRESS, ""))
-            .collect();
-        let address = spelled(record, &record.address).replace(ADDRESS, "");
+        let needs: Vec<_> = needs.map(|of| need(of).replace(ADDRESS, "")).collect();
+        let address = spelled(&record.sources, &record.address).replace(ADDRESS, "");
         assert_eq!(address, "admin/{7: reply 1 to GET me /id!}", "{script}");
         let admin = "{admin: reply 1 to GET me /role} is \"admin\"";
         assert_eq!(needs.last().map(|need| &need[..]), Some(admin), "{script}");

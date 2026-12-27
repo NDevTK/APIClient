@@ -3,7 +3,7 @@
 // makes workers one behind another: classic ones and modules, from its own origin, by a redirect, from a blob: and a data: address, and some
 // that fail. Each imports a script, fetches and sends a synchronous XMLHttpRequest. Chrome loads it headed from a fresh profile, then
 // apiclient-host --seed on the same port, and what each sent is compared, request by request with its fields in order, and what the page was
-// told.
+// told. Its classic scripts import modules too: inline ones, those from outside by each way to ask for one, and what a script evaluates.
 //
 //   node testing/wire_scripts_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
@@ -60,6 +60,26 @@ await adds("/dir/script.js?both&policy=unsafe-url", { referrerpolicy: "no-referr
 await adds("/moves?to=/dir/script.js?moved", {});
 await adds("http://127.0.0.1:" + location.port + "/dir/script.js?other", {});
 await adds("http://127.0.0.1:" + location.port + "/dir/script.js?other,with", { crossorigin: "use-credentials" });
+const classic = (name, src, attributes) => new Promise(done => {
+  const script = document.createElement("script");
+  for (const name in attributes) script.setAttribute(name, attributes[name]);
+  window.imported = (...of) => { said.push([name, of]); done(); };
+  if (src.startsWith("import")) script.text = src; else script.src = src;
+  document.body.append(script);
+});
+const away = "http://127.0.0.1:" + location.port + "/dir/classic.js?";
+await classic("inline", "import('./dependency.js?inline').then(() => imported('came'), imported)", {});
+await classic("own", "/moves?to=/dir/classic.js?own", {});
+await classic("states a policy", "/dir/classic.js?policy=no-referrer", {});
+await classic("has a policy", "/dir/classic.js?attribute", { referrerpolicy: "no-referrer" });
+await classic("from another", "/moves?to=" + away + "muted", {});
+await classic("from another with CORS", away + "cors", { crossorigin: "" });
+await classic("from another with credentials", away + "with", { crossorigin: "use-credentials" });
+await classic("evaluates", "/dir/evaluates.js", {});
+await new Promise(done => { window.imported = (...of) => { said.push(["a timer", of]); done(); }; setTimeout("import('./dependency.js?timer').then(() => imported('came'))"); });
+/* It imports while a module of its address is on its way. */
+window.isRun = () => document.body.append(Object.assign(document.createElement("script"), { type: "module", src: "/dir/twice.js" }));
+await classic("of one address", "/dir/twice.js", { crossorigin: "" });
 const other = "http://127.0.0.1:" + location.port, own = location.origin + "/", base = "self.base = '" + own + "';";
 await works("own", "/dir/worker.js?own", { name: "a name" });
 await works("own again", "/dir/worker.js?own");
@@ -118,6 +138,20 @@ const server = createServer((req, res) => {
     const of = new URL(req.url, 'http://localhost').search;
     return res.end(`import "./dependency.js${of}"; import "http://localhost:${server.address().port}/dir/deeper.js${of}";
 await import("./dependency.js${of}&later").then(() => imported(import.meta.url), e => imported(e.name));`);
+  }
+  const imports = (what) => `import('./dependency.js?${what}').then(() => imported('came'), (e) => imported(e.message))`;
+  if (pathname === '/dir/classic.js') {
+    res.writeHead(200, cors);
+    return res.end(`import('http://localhost:${server.address().port}/dependency.js${new URL(req.url, 'http://localhost').search}').then(() => ${imports('relative')});`);
+  }
+  if (pathname === '/dir/evaluates.js') {
+    res.writeHead(200, cors);
+    return res.end(`eval("import('./dependency.js?eval')").then(() => (0, eval)("import('./dependency.js?indirect')")).then(() => new Function("${imports('function')}")());`);
+  }
+  if (pathname === '/dir/twice.js') {
+    const isFirst = asked.filter(([what]) => what === `GET ${req.url}`).length === 1;
+    const script = isFirst ? `isRun(); setTimeout(() => ${imports('twice')}, 100);` : 'export {};';
+    return setTimeout(() => { res.writeHead(200, cors); res.end(script); }, isFirst ? 0 : 700);
   }
   if (pathname === '/dir/module.js') { res.writeHead(200, head); return res.end(module('./', `http://127.0.0.1:${server.address().port}/dir/`)); }
   if (pathname.endsWith('/deeper.js')) { res.writeHead(200, cors); return res.end(`import "./dependency.js?of${req.url}";`); }

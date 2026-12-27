@@ -62,6 +62,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         is_prefetch: false,
         frame: None,
         integrity: Str::new("").expect("short"),
+        guards: 0,
         headers: 0,
         bytes: None,
         wants: Wants::Whole,
@@ -120,6 +121,24 @@ fn for_script(message: ToHost) -> ToHost {
             *wants = Wants::Pieces;
         }
     })
+}
+
+/// With so many guards, of which it says these.
+fn guarded(message: ToHost, count: u32, says: &[&str]) -> Vec<Act> {
+    let message = with(message, |message| {
+        if let ToHost::Ask { guards, .. } = message {
+            *guards = count;
+        }
+    });
+    let guards = says.iter().map(|words| {
+        asks(ToHost::AskGuard {
+            request: Request(1),
+            is_enforced: true,
+            own: Str::new("null").expect("short"),
+            words: Str::new(*words).expect("short"),
+        })
+    });
+    std::iter::once(asks(message)).chain(guards).collect()
 }
 
 fn cancel(request: u32) -> Act {
@@ -263,6 +282,29 @@ fn lies(own: &str) -> Vec<Lie> {
             vec![asks(ask(1, "ftp://a.test/")), asks(ask(2, &own("behind")))],
         ),
         (
+            "guards a request with words that say nothing",
+            true,
+            guarded(ask(1, &own("a")), 2, &["", "\u{e9} 'nonce- ://:x"])
+                .into_iter()
+                .chain([Hears(1)])
+                .collect(),
+        ),
+        (
+            "has more guards than there may be",
+            false,
+            guarded(ask(1, &own("behind")), 65, &[]),
+        ),
+        (
+            "has more guards than it said",
+            false,
+            guarded(ask(1, &own("a")), 1, &["*", "*"]),
+        ),
+        (
+            "has more words in its guards than there may be",
+            false,
+            guarded(ask(1, &own("behind")), 1, &[&"* ".repeat(5000)]),
+        ),
+        (
             "asks a host with an escape in its name",
             true,
             vec![asks(ask(1, "http://a*b.test/")), Hears(1)],
@@ -308,8 +350,13 @@ fn renderer() -> ! {
     }) {}
     let opens = Opens::of(&opens).expect("the zone says how the page opens");
     let address = opens.address.to_string();
-    if let Some(to) = CIRCLES.iter().find(|(from, _)| address.ends_with(from)) {
-        goes_round(&mut channel, reader, &address, to.1, is_visits);
+    let to = CIRCLES.iter().find(|(from, _)| address.ends_with(from));
+    let to = to.map(|(_, to)| (*to).to_owned()).or_else(|| {
+        let (_, number) = address.split_once("/on")?;
+        Some(format!("/on{}", number.parse::<u32>().ok()? + 1))
+    });
+    if let Some(to) = to {
+        goes_round(&mut channel, reader, &address, &to, is_visits);
     }
     let (own, place) = address
         .split_once("/?")
@@ -486,8 +533,9 @@ fn goes_round(
     }
 }
 
-/// Pages that lead to one another have no more solvers than documents, however often one is loaded.
-fn has_one_solver(programs: &Programs, path: &str) -> Result<(), String> {
+/// Pages that lead to one another have no more solvers than documents, however often one is loaded, and those that go on to ever new ones, as
+/// `/on1` does, a few. `most`: how many renderers they have with the visit's.
+fn has_few_renderers(programs: &Programs, path: &str, most: usize) -> Result<(), String> {
     // Solvers begin when the machine has time for them.
     const FOR: Duration = Duration::from_secs(3);
     let has = Has {
@@ -516,8 +564,8 @@ fn has_one_solver(programs: &Programs, path: &str) -> Result<(), String> {
     }
     let live = programs.renderers().unwrap_or(0);
     host.stop()?;
-    // A visit, two solvers, and what still ends.
-    (loads > 20 && live <= 6)
+    // Some may still be ending.
+    (loads > 20 && live <= most + 4)
         .then_some(())
         .ok_or(format!("{path}: {live} renderers behind {loads} loads"))
 }
@@ -533,8 +581,9 @@ fn main() {
         result.map_err(|why| format!("{}: {why}", lie.what))
     });
     // One behind the other, since their renderers are counted.
-    failed.extend(all(1, &CIRCLES[..3], |(path, _)| {
-        has_one_solver(&programs, path)
+    let pages = [("/again", 2), ("/changes", 2), ("/there", 3), ("/on1", 10)];
+    failed.extend(all(1, &pages, |(path, most)| {
+        has_few_renderers(&programs, path, *most)
     }));
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!("{} lies, {} failed", lies.len(), failed.len());

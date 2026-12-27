@@ -37,6 +37,7 @@ assumed! {
     Json = "the members of an unknown JSON text",
     Looked = "a built-in function looks at an unknown",
     Evaluated = "a text from outside is evaluated",
+    Policy = "a Content Security Policy refuses an address that holds an unknown",
     Imported = "a module whose specifier or options are unknown",
 }
 

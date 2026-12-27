@@ -96,9 +96,26 @@ impl Made<'_> {
 
     /// As SkRasterPipeline has it.
     fn color(&self, at: Point) -> Pixel {
-        if !self.is_smooth {
-            return self.at([at.x, at.y]);
+        match self.is_smooth {
+            true => self.mixed(at).map(|v| (v + 0.5) as u8),
+            false => self.at([at.x, at.y]),
         }
+    }
+
+    /// The same before it is rounded, in parts of one and with a share of its alpha: what a pixel of the tile is, as SkRasterPipeline's stages of high
+    /// precision have it.
+    pub(crate) fn exact(&self, [x, y]: [i32; 2], alpha: f32) -> [f32; 4] {
+        let at = Point::new(x as f32 + 0.5, y as f32 + 0.5);
+        let at = self.inverse.map(at);
+        let color = match self.is_smooth {
+            true => self.mixed(at),
+            false => self.at([at.x, at.y]).map(f32::from),
+        };
+        color.map(|v| v / 255.0 * alpha)
+    }
+
+    /// Of the four pixels that are near.
+    fn mixed(&self, at: Point) -> [f32; 4] {
         let (left, top) = (at.x - 0.5, at.y - 0.5);
         let part = [left - left.floor(), top - top.floor()];
         let corner = [left.floor() + 0.5, top.floor() + 0.5];
@@ -111,7 +128,7 @@ impl Made<'_> {
                 *sum += by * f32::from(of);
             }
         }
-        sum.map(|v| (v + 0.5) as u8)
+        sum
     }
 
     /// `first` is where the whole piece of the row begins.

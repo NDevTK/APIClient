@@ -4,7 +4,7 @@ use crate::requests::{Asked, Asking, is_first_of_worker};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, LAYERS, TILES, Tile, UNSHOWN};
-use apiclient_messages::records::{Finding, Long, Step};
+use apiclient_messages::records::{Finding, Long, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
@@ -43,8 +43,7 @@ pub enum Broken {
 enum State {
     /// It was not sent all of what it finds.
     Opening,
-    /// Its last bytes were not sent.
-    Loading,
+    /// Its bytes come, or did.
     Solving,
     Resting,
 }
@@ -78,6 +77,8 @@ pub struct Conversation {
     /// How many bytes it said of these.
     kept: usize,
     documents: HashMap<Document, State>,
+    /// Those whose bytes are not all there.
+    reads: HashSet<Document>,
     /// Those of which it runs the visit alone, and those of which it runs all paths.
     paths: HashMap<Document, Paths>,
     half: Option<Half>,
@@ -98,6 +99,10 @@ pub struct Conversation {
     files: HashMap<File, Asks>,
     /// The number of the last frame of each document, and of the last that was shown.
     frames: HashMap<Document, [u32; 2]>,
+    /// Of how many units each text is that the records of a document name, by its number.
+    texts: HashMap<Document, Vec<u32>>,
+    /// How many questions were said that led the paths of each document.
+    questions: HashMap<Document, u32>,
     /// How many inputs each document was given.
     inputs: HashMap<Document, u32>,
 }
@@ -146,6 +151,10 @@ impl Conversation {
                 let open = self.open.get(request).expect("it has its answer");
                 let is_one = open.brings != Brings::Nothing;
                 assert_eq!(is_one, open.comes.is_some(), "{message:?}");
+                return;
+            }
+            ToRenderer::Violates { request, .. } => {
+                assert!(self.open.contains_key(request), "it has its answer");
                 return;
             }
             ToRenderer::FrameIs { request, document } => {
@@ -251,19 +260,20 @@ impl Conversation {
             }
             ToRenderer::Opens { document, last, .. } => {
                 let to = if *last {
-                    State::Loading
+                    self.reads.insert(*document);
+                    State::Solving
                 } else {
                     State::Opening
                 };
                 (document, Some(State::Opening), to)
             }
             ToRenderer::Body { document, last, .. } => {
-                let to = if *last {
-                    State::Solving
-                } else {
-                    State::Loading
+                let is_open = match last {
+                    true => self.reads.remove(document),
+                    false => self.reads.contains(document),
                 };
-                (document, Some(State::Loading), to)
+                assert!(is_open, "{document:?} has all of its bytes");
+                return;
             }
             ToRenderer::Solve { document, .. } => (document, Some(State::Resting), State::Solving),
         };
@@ -359,7 +369,9 @@ impl Conversation {
                     self.open.insert(request, open);
                     Half::Asking(Box::new(Asking::new(message)?))
                 }
-                ToHost::AskHeader { request, .. } | ToHost::AskBytes { request, .. } => {
+                ToHost::AskGuard { request, .. }
+                | ToHost::AskHeader { request, .. }
+                | ToHost::AskBytes { request, .. } => {
                     return Err(Broken::Request(request));
                 }
                 ToHost::Crashed { .. } => return Ok(Some(Heard::Said(Box::new(message)))),
@@ -475,14 +487,55 @@ impl Conversation {
         if matches!(&long, Long::Finding { finding } if !opens(finding)) {
             return Err(Broken::Attack(document));
         }
+        self.judge_texts(document, &long)?;
         Ok(Some(Heard::Long(document, Box::new(long))))
+    }
+
+    /// The texts and the questions of a document are counted, and none is named that was not said.
+    fn judge_texts(&mut self, document: Document, long: &Long) -> Result<(), Broken> {
+        let texts = self.texts.entry(document).or_default();
+        if let Long::Text { text } = long {
+            if text.number as usize != texts.len() {
+                return Err(Broken::Order(document));
+            }
+            let length = text.text.encode_utf16().count();
+            texts.push(
+                u32::try_from(length).expect("a text has fewer units than it may have bytes"),
+            );
+        }
+        let stands = |of: &Words| {
+            of.behind.as_ref().is_none_or(|behind| {
+                let end = behind.at.checked_add(of.length);
+                let whole = texts.get(behind.text as usize);
+                end.is_some_and(|end| whole.is_some_and(|whole| end <= *whole))
+            })
+        };
+        let questions = self.questions.entry(document).or_default();
+        let last = match long {
+            Long::Record { record } => record.needs,
+            Long::Question { question } => {
+                let names = question.of.iter().flat_map(|part| part.from.iter());
+                let mut names = names.map(|place| place.source as usize);
+                if question.number != *questions || names.any(|of| of >= question.sources.len()) {
+                    return Err(Broken::Order(document));
+                }
+                question.before
+            }
+            _ => None,
+        };
+        if last.is_some_and(|last| last >= *questions) {
+            return Err(Broken::Order(document));
+        }
+        *questions += u32::from(matches!(long, Long::Question { .. }));
+        let all_stand = long.words().into_iter().all(stands);
+        all_stand.then_some(()).ok_or(Broken::Order(document))
     }
 
     /// A frame comes at any time from the document's last bytes on, at rest as well: a person who scrolls sees more of it.
     fn judge_frame(&mut self, document: Document, frame: &Frame) -> Result<(), Broken> {
         match self.documents.get(&document) {
             None => return Err(Broken::Unknown(document)),
-            Some(State::Opening | State::Loading) => return Err(Broken::Order(document)),
+            Some(State::Opening) => return Err(Broken::Order(document)),
             Some(State::Solving | State::Resting) => {}
         }
         self.judge_paths(document, Paths::Visit)?;
@@ -521,7 +574,7 @@ impl Conversation {
         match (*state, message) {
             // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
             (State::Resting, ToHost::Gap { .. } | ToHost::FrameGone { .. }) => Ok(()),
-            (State::Resting, _) | (State::Opening | State::Loading, ToHost::Resting { .. }) => {
+            (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
             }
             (State::Solving, ToHost::Resting { inputs, .. }) => {
@@ -565,14 +618,15 @@ mod tests {
             conversation.say(&ToRenderer::Opens {
                 document: Document(number),
                 bytes: Bytes::new(*b"a").unwrap(),
-                last: true,
-            });
-            conversation.say(&ToRenderer::Body {
-                document: Document(number),
-                bytes: Bytes::new(*b"<p>").unwrap(),
                 last: number == 1,
             });
         }
+        conversation.say(&ToRenderer::Body {
+            document: Document(1),
+            at: 0,
+            bytes: Bytes::new(*b"<p>").unwrap(),
+            last: false,
+        });
         conversation
     }
 
@@ -598,6 +652,7 @@ mod tests {
             is_prefetch: false,
             frame: None,
             integrity: Str::new("").unwrap(),
+            guards: 0,
             headers,
             bytes,
             wants: Wants::Whole,
@@ -618,6 +673,7 @@ mod tests {
             redirect,
             is_prefetch,
             integrity,
+            guards,
             headers,
             bytes,
             wants,
@@ -651,6 +707,7 @@ mod tests {
                 replaces: true,
             }),
             integrity,
+            guards,
             headers,
             bytes,
             wants,
@@ -879,6 +936,7 @@ mod tests {
                 is_prefetch,
                 frame,
                 integrity,
+                guards,
                 headers,
                 bytes,
                 wants,
@@ -901,6 +959,7 @@ mod tests {
                 is_prefetch,
                 frame,
                 integrity,
+                guards,
                 headers,
                 bytes,
                 wants,
@@ -1184,6 +1243,7 @@ mod tests {
                 status_text: Vec::new(),
                 headers: vec![("x-a".to_owned(), vec![b'a'; header])],
                 body: vec![b'b'; body],
+                violates: vec![2],
             })
         };
         let end = |messages: &[ToRenderer]| match messages.last() {
@@ -1191,7 +1251,7 @@ mod tests {
             last => panic!("{last:?}"),
         };
         let whole = messages(Request(1), reply(1, 2 * ToRenderer::BODY + 1), 3);
-        assert_eq!((whole.len(), end(&whole)), (6, End::Whole));
+        assert_eq!((whole.len(), end(&whole)), (7, End::Whole));
         let long = messages(Request(1), reply(ToRenderer::HEADER_VALUE + 1, 1), 3);
         assert_eq!((long.len(), end(&long)), (1, End::Failed));
         assert_eq!(end(&messages(Request(1), Answer::Failed, 3)), End::Failed);

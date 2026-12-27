@@ -59,6 +59,7 @@ macro_rules! cases {
 }
 
 cases! {
+    attachments within 1,
     bars,
     // Chrome 159 blends one of them, `color-burn`, in floating point, and steps stand for the curves of its gradients here.
     blends within 1,
@@ -69,14 +70,17 @@ cases! {
     border_sides within 1,
     backdrops within 4,
     backdrops_mixed within 3,
+    clip within 0,
     clip_paths within 2,
     colors within 1,
     columns,
     inline_groups,
     effects,
     filtered_root,
+    filter_areas within 1,
     filters within 2,
     flex,
+    focus_rings,
     gradients,
     images,
     layers,
@@ -85,10 +89,23 @@ cases! {
     mask_elements,
     masks,
     order,
+    outlines,
+    // The curves of a rounded one, whose clips meet its lines.
+    outline_lines within 2,
     placed,
     shadows,
     svg,
     svg_dashes within 5,
+    svg_images within 1,
+    // The corners of a marker that is turned, which its clip cuts.
+    svg_contexts within 1,
+    svg_filters within 6,
+    svg_lines within 1,
+    svg_markers within 7,
+    svg_patterns within 2,
+    svg_foreign within 2,
+    // The corner of the line around a letter, and letters that are turned.
+    svg_text within 64,
     tables,
     text,
     triangles,

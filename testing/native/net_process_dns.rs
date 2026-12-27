@@ -173,6 +173,14 @@ mod linux {
         answer: impl Fn(&Query) -> Option<Vec<u8>> + Send + 'static,
     ) -> (SocketAddr, mpsc::Receiver<Query>) {
         let socket = UdpSocket::bind(address).expect("a loopback nameserver");
+        answering(socket, answer)
+    }
+
+    /// The same on this socket.
+    fn answering(
+        socket: UdpSocket,
+        answer: impl Fn(&Query) -> Option<Vec<u8>> + Send + 'static,
+    ) -> (SocketAddr, mpsc::Receiver<Query>) {
         let at = socket.local_addr().expect("its address");
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -224,8 +232,17 @@ mod linux {
     /// A truncated reply is asked again over TCP, the length and the query in two segments. Whether the ID is another.
     fn a_truncated_reply_moves_to_tcp(client: &Rc<Client>) -> bool {
         const TC: u16 = 0x200;
-        let (at, queries) = nameserver("127.0.0.1:0", |q| Some(q.response(TC, false)));
-        let listener = TcpListener::bind(at).expect("the nameserver's TCP port");
+        // Another program may have the number of one's port for the other.
+        let both = || {
+            let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+            Some((UdpSocket::bind(listener.local_addr().ok()?).ok()?, listener))
+        };
+        let (socket, listener) = std::iter::repeat_with(both)
+            .take(100)
+            .flatten()
+            .next()
+            .expect("a port that is free for both");
+        let (at, queries) = answering(socket, |q| Some(q.response(TC, false)));
         let server = std::thread::spawn(move || {
             let (mut stream, from) = listener.accept().expect("the TCP retry connects");
             let mut length = [0; 2];

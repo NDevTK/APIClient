@@ -1289,6 +1289,24 @@ fn the_sort_of_a_value_of_json_is_asked() {
     );
 }
 
+/// A list inside of another is gone into wherever the text may have one, and not just where the text at hand has it.
+#[test]
+fn an_unknown_list_is_flattened() {
+    let lists = [("", ""), ("0", "1"), ("[null,null]", "2")];
+    for made in ["[v].flat()", "[0].flatMap(() => v)", "[].concat(v)"] {
+        let source = format!("var v = JSON.parse(unknown('h', '')); print({made}.length);");
+        finds(&source, &lists);
+    }
+    finds(
+        "var v = JSON.parse(unknown('h', '[[1],[2,3]]')); print(v.flat().length);",
+        &[
+            ("[[1],[2,3]]", "3"),
+            ("[[1],[2,3],null]", "4"),
+            ("[[1],[2,3,null]]", "4"),
+        ],
+    );
+}
+
 /// The characters of an unknown text are asked for one by one, and pairs of surrogates are one each.
 #[test]
 fn an_unknown_text_is_iterated() {
@@ -1743,5 +1761,32 @@ fn a_text_of_many_pieces_is_solved() {
         if (s.includes('yQk0k1k2')) print('found');",
         &[("", ""), ("Q", "found")],
         1,
+    );
+}
+
+/// A list with nothing in it is one of the lists that a page tells apart, and an object with nothing in it one of the objects.
+#[test]
+fn an_empty_list_is_found() {
+    let script = "var v = JSON.parse(unknown('h', '')); print(Array.isArray(v) ? 'list ' + v.length : 'other')";
+    let (ends, _) = explore_for(script, 1000, 200);
+    let found: Vec<_> = ends
+        .iter()
+        .map(|end| (end.given, end.held[0].1.clone(), end.printed.join(" ")))
+        .collect();
+    let is_empty = |(given, _, printed): &(u32, String, String)| *given == 0 && printed == "list 0";
+    assert!(found.iter().any(is_empty), "{found:?}");
+}
+
+/// ECMAScript §22.2.6.11 RegExp.prototype [ %Symbol.replace% ]: a path that says where the match lies knows no more of its end.
+#[test]
+fn a_page_asks_where_an_unknown_match_lies() {
+    // No text is made for a pattern that names a group of its own.
+    let script = r"var v = unknown('h', 'n').replace(/(q+)\1z/, (all, one, at) => at === 3 ? 'three' : 'other');
+        print(typeof v)";
+    let (ends, _) = explore_for(script, 1000, 200);
+    let printed: Vec<_> = ends.iter().map(|end| end.printed.join(" ")).collect();
+    assert!(
+        printed.len() > 2 && printed.iter().all(|of| of == "string"),
+        "{printed:?}"
     );
 }

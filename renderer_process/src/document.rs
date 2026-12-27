@@ -1,14 +1,15 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
 use crate::images::{Asked, Files};
+use crate::records::Texts;
 use crate::visit::{Found, Told, did, done, filled};
 use apiclient_messages::visit::{Content, Input, Opens};
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
-use encoding::Encoding;
+use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
-use renderer_solver::record::{Record, Sighting};
+use renderer_solver::record::{Question, Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer, Picture};
 use renderer_solver::{Comes, Finding};
 use std::collections::HashMap;
@@ -17,10 +18,11 @@ use std::sync::Arc;
 enum State<'s> {
     /// What it finds comes, as so many bytes of an `Opens` so far.
     Opening(Vec<u8>),
-    /// So many of its bytes came, whose encoding is known once all are there.
+    /// So many of its bytes came, and not enough yet to know their encoding, or a picture whole. What the person did waits, each with its moment.
     Loading {
         opens: Box<Opens>,
         body: Vec<u8>,
+        done: Vec<(f64, renderer_solver::Input)>,
     },
     Solving(Box<Explorer<'s>>),
 }
@@ -33,7 +35,11 @@ pub struct Document<'s> {
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
+    /// What makes the text of the bytes that are still to come.
+    decoder: Option<Decoder>,
     gaps: Known,
+    /// The texts that its records name.
+    pub texts: Texts,
     threw: Known,
     /// So many bytes of the next `Content` came.
     content: Vec<u8>,
@@ -81,6 +87,13 @@ impl Said {
     }
 }
 
+/// The text of the next bytes, which has whole characters alone: what a piece has of one that goes on in the next is kept.
+fn decoded(decoder: &mut Decoder, bytes: &[u8], last: bool) -> String {
+    let mut units = Vec::with_capacity(bytes.len());
+    decoder.decode(bytes, last, &mut units);
+    String::from_utf16(&units).expect("a decoder makes whole characters")
+}
+
 impl<'s> Document<'s> {
     pub fn new(paths: Paths, work: u32, memory: usize) -> Document<'s> {
         Document {
@@ -88,7 +101,9 @@ impl<'s> Document<'s> {
             memory,
             work,
             state: State::Opening(Vec::new()),
+            decoder: None,
             gaps: Known::default(),
+            texts: Texts::default(),
             threw: Known::default(),
             content: Vec::new(),
             inputs: 0,
@@ -108,49 +123,75 @@ impl<'s> Document<'s> {
             self.state = State::Loading {
                 opens: Box::new(opens),
                 body: Vec::new(),
+                done: Vec::new(),
             };
         }
     }
 
-    /// Takes the next bytes, and begins once they are the last.
+    /// Takes the next bytes, which came at that moment, and begins once enough are there to say what they are.
     pub fn body(
         &mut self,
         store: &'s Store,
         (faces, files): (&Shared, &Arc<Files>),
-        bytes: &[u8],
+        (bytes, at): (&[u8], u32),
         last: bool,
     ) {
-        let State::Loading { opens, body } = &mut self.state else {
+        if let Some(mut decoder) = self.decoder.take() {
+            let text = decoded(&mut decoder, bytes, last);
+            let explorer = self.solver();
+            if !text.is_empty() {
+                explorer.reads(Some(&text), at.into());
+            }
+            if last {
+                explorer.reads(None, at.into());
+            } else {
+                self.decoder = Some(decoder);
+            }
+            self.runs = self.work > 0;
+            return;
+        }
+        let State::Loading { opens, body, done } = &mut self.state else {
             panic!("bytes of a document came before what it finds, or behind its last");
         };
         body.extend_from_slice(bytes);
-        if last {
-            let is_visit = self.paths == Paths::Visit;
-            let of = mime_sniff::Comes::of(&opens.kind).expect("the zone gives what is shown");
-            let (markup, file, encoding) = if of == mime_sniff::Comes::Picture {
-                (Vec::new(), &body[..], Encoding::UTF_8)
-            } else {
-                let header = Encoding::of_label(&opens.charset);
-                let (markup, encoding) = sniffed::text(body, of.into(), header, None);
-                (markup, &[][..], encoding)
-            };
-            let markup = String::from_utf16(&markup).expect("a decoder makes whole characters");
-            let found = Found::new(opens, file);
-            let mut explorer = Explorer::within(
-                self.memory,
-                store,
-                &markup,
-                &found.visit(is_visit, encoding),
-            );
-            explorer.measures_with(Box::new(faces.clone()));
-            let files = files.clone();
-            explorer.reads_images_with(Box::new(Asked(files)));
-            if is_visit {
-                explorer.paints_with(faces.clone());
-            }
-            self.state = State::Solving(Box::new(explorer));
-            self.runs = true;
+        let of = mime_sniff::Comes::of(&opens.kind).expect("the zone gives what is shown");
+        let is_picture = of == mime_sniff::Comes::Picture;
+        let header = Encoding::of_label(&opens.charset);
+        if !last && (is_picture || !sniffed::is_settled(body, of.into(), header)) {
+            return;
         }
+        let is_visit = self.paths == Paths::Visit;
+        let (encoding, mark) = match is_picture {
+            true => (Encoding::UTF_8, 0),
+            false => sniffed::of(body, of.into(), header, None),
+        };
+        let mut decoder = Decoder::new(encoding);
+        let (markup, file) = match is_picture {
+            true => (String::new(), &body[..]),
+            false => (decoded(&mut decoder, &body[mark..], last), &[][..]),
+        };
+        let found = Found::new(opens, file);
+        let visit = found.visit(is_visit, encoding);
+        let mut explorer = match last {
+            true => Explorer::within(self.memory, store, &markup, &visit),
+            false => {
+                let mut explorer = Explorer::in_pieces(self.memory, store, &visit);
+                explorer.reads(Some(&markup), at.into());
+                self.decoder = Some(decoder);
+                explorer
+            }
+        };
+        explorer.measures_with(Box::new(faces.clone()));
+        let files = files.clone();
+        explorer.reads_images_with(Box::new(Asked(files)));
+        if is_visit {
+            explorer.paints_with(faces.clone());
+        }
+        for (at, input) in done.drain(..) {
+            explorer.does(at, input);
+        }
+        self.state = State::Solving(Box::new(explorer));
+        self.runs = true;
     }
 
     fn solver(&mut self) -> &mut Explorer<'s> {
@@ -215,6 +256,9 @@ impl<'s> Document<'s> {
 
     fn does(&mut self, at: u32, input: renderer_solver::Input) {
         self.inputs += 1;
+        if let State::Loading { done, .. } = &mut self.state {
+            return done.push((at.into(), input));
+        }
         self.solver().does(at.into(), input);
         self.runs = self.work > 0;
     }
@@ -229,15 +273,16 @@ impl<'s> Document<'s> {
         self.solver().asks()
     }
 
-    /// What the solver says of the requests that the paths made, since this was asked last: records, and records again with other
-    /// texts.
-    pub fn records(&mut self) -> (Vec<Record>, Vec<Sighting>) {
+    /// What the solver says of the requests that the paths made, since this was asked last: the questions that led there, records, and records
+    /// again with other texts.
+    pub fn records(&mut self) -> (Vec<Question>, Vec<Record>, Vec<Sighting>) {
         let solver = self.solver();
+        let questions = std::mem::take(&mut solver.questions);
         let records = std::mem::take(&mut solver.records);
         let sightings = std::mem::take(&mut solver.sightings);
         match self.paths {
-            Paths::Visit => (Vec::new(), Vec::new()),
-            Paths::All => (records, sightings),
+            Paths::Visit => (Vec::new(), Vec::new(), Vec::new()),
+            Paths::All => (questions, records, sightings),
         }
     }
 

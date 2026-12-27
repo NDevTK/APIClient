@@ -8,21 +8,27 @@ use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::image;
 use crate::imports;
+use crate::inner_text;
 use crate::links;
 use crate::member::{Act, Built, attribute, does, web};
 use crate::module;
+use crate::node as nodes;
 use crate::player;
 use crate::request::{self, How, Request, Use, request};
+use crate::security_policy;
+use crate::svg_files;
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
+use crate::trusted_types;
 use crate::window;
 use crate::{sheets, stylesheet};
+use csp::Inline;
 use renderer_dom::node::{self, Node, flag as node_flag};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
-use renderer_js::object::{Class, ObjectValue};
+use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::operate::Fault;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
@@ -32,7 +38,8 @@ use renderer_js::text;
 pub enum Prepared {
     /// Nothing runs now.
     Nothing,
-    /// The text of an inline script or import map, which runs at once, and the third operand of `execute`.
+    /// The text of an inline script or import map, which runs at once, and the third operand of `execute`. That is false for one that has
+    /// to be judged first, whereupon `execute` prepares it again.
     Runs(Value, Value),
     /// The parser waits for this script.
     Blocks(Ref<Request>),
@@ -90,31 +97,67 @@ pub fn changed(
     }
     links::changed(interpreter, mem, r, name);
     image::changed(interpreter, mem, r, name);
+    svg_files::changed(interpreter, mem, r, name);
     frames::changed(interpreter, mem, r, name);
     player::changed(interpreter, mem, r, name, is_set);
     canvas::changed(interpreter, mem, r, name);
     if is_set && mem.get(r).name() == QName::html(Name::SCRIPT) {
         if name == SRC && may_start(mem, r) && is_connected(mem, r) {
-            let prepared = prepare(interpreter, mem, r, false);
-            debug_assert!(
-                !matches!(prepared, Prepared::Runs(..) | Prepared::Blocks(_)),
-                "a script with an address is no inline one"
-            );
+            match prepare(interpreter, mem, r, Prepares::Page) {
+                Prepared::Nothing => {}
+                // One with a text beside the address, which the default policy sees in a task of its own.
+                Prepared::Runs(text, Value::FALSE) => {
+                    let given = [Value::object(r), text, Value::FALSE];
+                    tasks::queue(interpreter, mem, web(interpreter.store).execute, given);
+                }
+                Prepared::Runs(..) | Prepared::Blocks(_) => {
+                    unreachable!("a script with an address is no inline one")
+                }
+            }
         } else if name == QName::plain(Name::ASYNC) {
             mem.edit(r).set_flag(node_flag::NOT_ASYNC, true);
         }
     }
 }
 
-/// "Prepare the script element", which is connected. `by_parser`: its parser document is not null.
+/// Who has a script prepared.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Prepares {
+    /// The parser that made it, whose "parser document" is not null then.
+    Parser,
+    /// What a script changed.
+    Page,
+    /// The same, behind `Prepared::Runs` with false: this is its text.
+    Judged(Value),
+}
+
+/// Trusted Types §3.8 "Prepare the script text", as far as no code of the page runs for it: whether `execute` has to ask what the text is.
+/// So it has for an unknown one of which the path does not know whether it is empty.
+fn is_open(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, source: Value) -> bool {
+    let store = interpreter.store;
+    if text::len(store, mem, source) == 0 && nodes::emptiness(store, mem, source).is_some() {
+        return true;
+    }
+    if !security_policy::requires_types(interpreter, mem) {
+        return false;
+    }
+    let trusted = match node::script_text(mem, r) {
+        Value::HOLE => Value::name(Name::EMPTY.0),
+        trusted => trusted,
+    };
+    text::whole(store, mem, trusted) != text::whole(store, mem, source)
+}
+
+/// "Prepare the script element", which is connected.
 ///
-/// Residual: speculation rules, which only say what may be loaded ahead, are passed over. CSP §4.2.3 "should element's inline behavior be blocked" comes with the policies of a document.
+/// Residual: speculation rules, which only say what may be loaded ahead, are passed over.
 pub fn prepare(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Node>,
-    by_parser: bool,
+    by: Prepares,
 ) -> Prepared {
+    let by_parser = by == Prepares::Parser;
     let store: &Store = interpreter.store;
     let of = |mem: &Mem, name| attribute_of(interpreter, mem, r, name);
     if mem.get(r).has(node_flag::STARTED) {
@@ -125,15 +168,25 @@ pub fn prepare(
         mem.edit(r).set_flag(node_flag::NOT_ASYNC, false);
     }
     let src = source_of(store, mem, r);
-    let Ok(source) = child_text(store, mem, r) else {
+    let Ok(mut source) = child_text(store, mem, r) else {
         return Prepared::Nothing;
     };
+    match by {
+        Prepares::Page if is_open(interpreter, mem, r, source) => {
+            return Prepared::Runs(source, Value::FALSE);
+        }
+        Prepares::Judged(text) => source = text,
+        Prepares::Page | Prepares::Parser => {}
+    }
     if src.is_none() && text::len(store, mem, source) == 0 {
         return Prepared::Nothing;
     }
     let kind = sort_of(store, mem, r);
     let is_classic = kind == Sort::Classic;
     if kind == Sort::None {
+        if by_parser {
+            node::set_script_text(mem, r, source);
+        }
         return Prepared::Nothing;
     }
     let no_module = of(mem, "nomodule").is_some();
@@ -149,6 +202,13 @@ pub fn prepare(
         return Prepared::Nothing;
     }
     let is_module = kind == Sort::Module;
+    let is_told = is_classic || is_module || kind == Sort::ImportMap;
+    if src.is_none() && is_told {
+        let of = (r, by_parser);
+        if security_policy::blocks_inline(interpreter, mem, of, Inline::Script, source) {
+            return Prepared::Nothing;
+        }
+    }
     if kind == Sort::ImportMap {
         // One from outside is not built by anybody: the standard fires `error` for it.
         if src.is_some() {
@@ -185,7 +245,7 @@ pub fn prepare(
     let Some(src) = src else {
         if is_module {
             let how = how_of_module(interpreter, mem, r);
-            let request = stands_for(interpreter, mem, purpose, r, Value::HOLE, how);
+            let request = stands_for(interpreter, mem, (purpose, by_parser), r, Value::HOLE, how);
             module::load_text(interpreter, mem, source, request);
             return Prepared::Nothing;
         }
@@ -196,10 +256,10 @@ pub fn prepare(
         return Prepared::Nothing;
     }
     if is_module {
-        load_module(interpreter, mem, purpose, r, src);
+        load_module(interpreter, mem, (purpose, by_parser), r, src);
         return Prepared::Nothing;
     }
-    match ask(interpreter, mem, purpose, r, src) {
+    match ask(interpreter, mem, (purpose, by_parser), r, src) {
         Some(request) if purpose == Use::Blocks => Prepared::Blocks(request),
         _ => Prepared::Nothing,
     }
@@ -208,7 +268,7 @@ pub fn prepare(
 /// Where the script of an element is, if it is elsewhere. The attribute of an SVG script is `href`, with or without its namespace.
 pub fn source_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
     let of = |name| attributes::get(mem, r, name);
-    if mem.get(r).name() != QName::svg(Name::SCRIPT) {
+    if mem.get(r).name().space() != renderer_dom::Space::Svg {
         return of(QName::plain(Name::SRC));
     }
     let href = store.name("href");
@@ -253,7 +313,7 @@ pub fn sort_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Sort {
 fn load_module(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    purpose: Use,
+    purpose: (Use, bool),
     element: Ref<Node>,
     src: Value,
 ) {
@@ -284,16 +344,18 @@ fn how_of_module(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -
 /// A request that is not sent, for a module script to wait among the others: its answer is what became of the graph. An inline one
 /// has no address.
 fn stands_for(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    purpose: Use,
+    (purpose, by_parser): (Use, bool),
     element: Ref<Node>,
     address: Value,
     how: How,
 ) -> Ref<Request> {
     let r = Request::new(interpreter, mem, address, how);
+    let nonce = security_policy::nonce_of(interpreter, mem, element);
     let new = mem.edit(r);
     new.set_purpose(purpose);
+    (new.nonce, new.is_parsers) = (nonce.unwrap_or(Value::HOLE), by_parser.into());
     new.element = element;
     waits(interpreter, mem, purpose, r);
     r
@@ -306,21 +368,23 @@ pub fn fail(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     tasks::queue(interpreter, mem, fire, [Value::object(r), error]);
 }
 
-/// Asks for what an element names, or tells it that the address is none.
+/// Asks for what an element names, or tells it that the address is none. `by_parser`: its parser asks for its script.
 pub fn ask(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    purpose: Use,
+    (purpose, by_parser): (Use, bool),
     element: Ref<Node>,
     address: Value,
 ) -> Option<Ref<Request>> {
     let crossorigin = attribute_of(interpreter, mem, element, "crossorigin");
     let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
     let how = How::of_element(crossorigin.as_deref());
-    let Some(r) = request::ask_for(interpreter, mem, purpose, element, address, how) else {
+    let Some(r) = request::of_element(interpreter, mem, purpose, element, address, how) else {
         fail(interpreter, mem, element);
         return None;
     };
+    mem.edit(r).is_parsers = by_parser.into();
+    request::ask(interpreter, mem, r);
     waits(interpreter, mem, purpose, r);
     Some(r)
 }
@@ -340,7 +404,7 @@ pub fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<
             let deferred = of.deferred.push(mem, me);
             mem.edit(all).deferred = deferred;
         }
-        Use::Image | Use::Backdrop => of.images += 1,
+        Use::Image | Use::Backdrop | Use::Drawing => of.images += 1,
         _ => {}
     }
 }
@@ -414,24 +478,68 @@ pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// What the stack of an error says that an inline script's text was loaded as: the document's address where its parser made the script, and
-/// nothing where another did. A hole for a script from outside, whose own address is said.
+/// What the stack of an error says that an inline script's text was loaded as, as `Interpreter::root` takes it: the document's address and the
+/// place there where its parser read the script, and nothing where a script wrote or made it.
 ///
-/// Residual: lines are counted from the text's beginning, and an address that a path has as unknown is said as the visit has it. The diff
-/// that has the parser tell the line of each script adds that; until then an error of a document's second script says a line too low.
-fn shown(s: &mut Step<'_, '_>) -> Value {
-    if !matches!(s.at(C), Value::HOLE | Value::NULL) {
-        return Value::HOLE;
-    }
-    let r: Ref<Node> = s.object(A).cast();
-    if !s.mem.get(r).has(node_flag::NOT_ASYNC) {
+/// Residual: an address that a path has as unknown is said as the visit has it. The next diff builds: `stack` as a text with the units of
+/// that. Absence shows as: a page that writes its own stack, of which no attack by the address is sought.
+pub fn shown(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Value {
+    let place = node::text_place(mem, r);
+    let is_written = place.is_none() && node::is_html_document(mem, mem.get(r).owner());
+    if !mem.get(r).has(node_flag::NOT_ASYNC) || is_written {
         return Value::UNDEFINED;
     }
-    window::shown(s)
+    let address = window::shown(interpreter, mem);
+    let Some(place) = place else {
+        return address;
+    };
+    let [line, column] = place.map(|of| Value::int(of as i32));
+    let cells = List::default().extend(mem, [address, line, column]);
+    Row::value(Row::of(mem, cells))
+}
+
+/// Trusted Types §3.8 "Prepare the script text" of the script in `A` with the text in `B`; then it is prepared again and does what comes of
+/// that.
+fn judges(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const JUDGED: i32 = 1;
+    let (r, store) = (s.object(A), s.interpreter.store);
+    if s.stage() == 0 {
+        let source = s.frame[B];
+        if text::len(store, s.mem, source) == 0
+            && let Some(question) = nodes::emptiness(store, s.mem, source)
+        {
+            return Next::Ask(question);
+        }
+        if !is_open(s.interpreter, s.mem, r, source) {
+            return s.give(GOT, source, JUDGED);
+        }
+        let sink = match s.mem.get(r).name().is_html() {
+            true => "HTMLScriptElement text",
+            false => "SVGScriptElement text",
+        };
+        return trusted_types::ask(s, source, trusted_types::Kind::Script, sink, GOT, JUDGED);
+    }
+    // The page's own code ran, which may have done more than judge it.
+    if !may_start(s.mem, r) || !is_connected(s.mem, r) {
+        return Next::Return(Value::UNDEFINED);
+    }
+    // In Chrome 159 one that is refused has no text, and what stands at its address runs all the same.
+    let text = Some(s.frame[GOT]).filter(|v| text::is_text(*v));
+    let text = text.unwrap_or(Value::name(Name::EMPTY.0));
+    match prepare(s.interpreter, s.mem, r, Prepares::Judged(text)) {
+        Prepared::Nothing => Next::Return(Value::UNDEFINED),
+        Prepared::Runs(source, of) => {
+            let given = [Value::object(r), source, of];
+            s.run_last(web(store).execute, given)
+        }
+        Prepared::Blocks(_) => unreachable!("only a parser waits for a script"),
+    }
 }
 
 /// "Execute the script element" in `A`: `B` is its text, or null where it could not be had, and `C` the request of a script from
-/// outside, null for an import map, or a hole. `D`: no script waits below, so the jobs run while this one is still the current script.
+/// outside, null for an import map, false for what `prepare` could not judge, or a hole. `D`: no script waits below, so the jobs run while
+/// this one is still the current script.
 pub fn execute(s: &mut Step<'_, '_>) -> Next {
     /// Where the walk to the root is; then the number of the script's code, and what running it gave.
     const GOT: usize = OWN;
@@ -443,14 +551,17 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
     const RAN: i32 = 4;
     const CLEANED: i32 = 5;
     const ENDED: i32 = 6;
+    if s.at(C) == Value::FALSE {
+        return judges(s);
+    }
     let all = tasks::of(s.interpreter, s.mem);
     let is_module = module::parts(s.mem, s.at(B)).is_some();
     let is_map = s.at(C) == Value::NULL;
-    let address = match s.at(C) {
-        Value::HOLE | Value::NULL => Value::HOLE,
-        me => s.mem.get(request(me)).address,
-    };
-    let is_outside = address != Value::HOLE;
+    let asked = Some(s.at(C)).filter(|me| !matches!(*me, Value::HOLE | Value::NULL));
+    let asked = asked.map(|me| s.mem.get(request(me)));
+    let outside = asked.filter(|asked| asked.address != Value::HOLE);
+    let outside = outside.map(|asked| (asked.module, asked.address));
+    let is_outside = outside.is_some();
     match s.stage() {
         0 => {
             let element = s.object(A);
@@ -493,16 +604,15 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             s.give(GOT, Value::object(at), ROOT)
         }
         READ => {
-            let shown = shown(s);
-            match s.script_read(
-                GOT,
-                if is_outside {
-                    address
-                } else {
-                    Value::UNDEFINED
-                },
-                shown,
-            ) {
+            let (host, shown) = match outside {
+                Some(outside) => outside,
+                None => {
+                    let element = s.object(A);
+                    let host = module::inline(s.interpreter, s.mem, element);
+                    (host, shown(s.interpreter, s.mem, element))
+                }
+            };
+            match s.script_read(GOT, host, shown) {
                 Ok(script) => {
                     s.catch_at(THREW);
                     let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
@@ -571,8 +681,30 @@ pub const TEXT: Built = Built {
     sets: Some(Act::Steps(0, crate::node::set_text_content)),
 };
 
+/// Trusted Types §4.1.2.2 "Update script trustedness algorithm" with what a member of a script element is given, whose new text it is.
+fn set_text(s: &mut Step<'_, '_>) -> Next {
+    let (r, given) = (s.object(B), s.given(0));
+    node::set_script_text(s.mem, r, given);
+    crate::node::set_text_content(s)
+}
+
 /// The members of a script element that do not reflect.
 pub const SCRIPT: &[Built] = &[
+    Built {
+        name: "textContent",
+        does: Act::Steps(2, crate::node::text_content),
+        sets: Some(Act::Steps(0, set_text)),
+    },
+    Built {
+        name: "innerText",
+        does: Act::Steps(0, inner_text::read),
+        sets: Some(Act::Steps(0, set_text)),
+    },
+    Built {
+        name: "text",
+        does: TEXT.does,
+        sets: Some(Act::Steps(0, set_text)),
+    },
     attribute(
         "async",
         |call| {
@@ -591,7 +723,6 @@ pub const SCRIPT: &[Built] = &[
             Ok(Value::UNDEFINED)
         },
     ),
-    TEXT,
     does("supports", |call| {
         let kind = call.text_of(0).map(|kind| kind.to_string());
         let known = ["classic", "importmap", "module", "speculationrules"];

@@ -14,9 +14,11 @@ use crate::member::web;
 use crate::node::name_of;
 use crate::player;
 use crate::refresh;
-use crate::script::{self, Prepared};
+use crate::script::{self, Prepared, Prepares};
+use crate::security_policy;
 use crate::sheets;
 use crate::stylesheet;
+use crate::svg_files;
 use crate::window;
 use renderer_dom::custom::{self, Agent, Walk};
 use renderer_dom::focus as kept;
@@ -493,6 +495,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                         if refresh::is_meta(s.mem, next) {
                             refresh::meta(s.interpreter, s.mem, next);
                         }
+                        security_policy::enters(s.interpreter, s.mem, next);
                         if sheets::is_owner(s.mem, next) {
                             stylesheet::forget(s.interpreter.store, s.mem, next);
                         }
@@ -534,7 +537,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 let fire = web(s.interpreter.store).fire;
                 return s.run(fire, [Value::object(next), kind], AT, 9);
             }
-            match script::prepare(s.interpreter, s.mem, next, false) {
+            match script::prepare(s.interpreter, s.mem, next, Prepares::Page) {
                 Prepared::Nothing => Next::More,
                 Prepared::Runs(source, of) => {
                     let execute = web(s.interpreter.store).execute;
@@ -588,6 +591,9 @@ pub fn adopt(
         node::set_owner(s.interpreter.store, s.mem, at, owner);
         if image::may_show(s.mem, at) {
             image::update(s.interpreter, s.mem, at);
+        }
+        if svg_files::is_one(s.interpreter.store, s.mem, at) {
+            svg_files::update(s.interpreter, s.mem, at);
         }
         at = node::inclusive_after(s.mem, root, at)?;
     }

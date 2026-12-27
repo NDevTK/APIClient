@@ -17,7 +17,7 @@ input[type=hidden i] { display: none !important; }
 html, body { display: block; }
 body { margin: 8px; }
 html { view-transition-name: root; }
-html:focus-visible { outline: none; }
+html:focus-visible, body:focus-visible, embed:focus-visible, iframe:focus-visible, object:focus-visible { outline: none; }
 
 /* §15.3.3 Flow content */
 address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p, plaintext,
@@ -66,6 +66,8 @@ rt { display: ruby-text; font-size: 50%; text-align: start; text-wrap: nowrap; t
 :any-link { color: -webkit-link; text-decoration: underline; cursor: pointer; }
 :any-link:active { color: -webkit-activelink; }
 :focus-visible { outline: auto 1px -webkit-focus-ring-color; }
+a:-webkit-any-link:focus-visible { outline-offset: 1px; }
+input[type=checkbox i]:focus-visible, input[type=radio i]:focus-visible { outline-offset: 2px; }
 mark { background-color: Mark; color: MarkText; }
 abbr[title], acronym[title] { text-decoration: underline dotted; }
 ins, u { text-decoration: underline; }

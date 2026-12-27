@@ -6,17 +6,81 @@
 use crate::document::gap;
 use crate::requests::credentials_mode;
 use apiclient_messages::records::{
-    At, Class, CodePlace, Content, Finding, HeaderOf, Held, Kept, Key, Left, Long, Need, PartOf,
-    Place, Record, Run, Runs, Sighting, SourceOf, Step, Text, TextsOf, What,
+    About, At, Behind, Bound, Class, CodePlace, Content, Finding, HeaderOf, Held, Kept, Key,
+    LONGEST, Left, Long, Named, PartOf, Place, Question, Record, Run, Runs, Sighting, SourceOf,
+    Step, Text, TextsOf, What, Words,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
 };
+use renderer_base::Text as Units;
 use renderer_page::source::Class as SourceClass;
 use renderer_solver::record as solver;
+use std::collections::HashMap;
 
-/// How many of the questions a path was asked go with a record: the last.
-const NEEDS: usize = 1024;
+/// Of how many units at the most a text is said again in each record, and how many are of a longer one.
+const SHORT: usize = 256;
+const BEGIN: usize = 64;
+
+/// How many bytes of texts are said of a document. The zone keeps what is said, and ends a renderer that says more than it has room for: what
+/// is left of that is for the records.
+const TEXTS: usize = 64 << 20;
+
+/// The texts that the records of a document name.
+#[derive(Default)]
+pub struct Texts {
+    numbers: HashMap<Units, u32>,
+    size: usize,
+    /// Those of which the zone does not know yet.
+    new: Vec<Long>,
+}
+
+impl Texts {
+    /// The number of the text, unless it is too long to be said.
+    fn number(&mut self, of: &Units) -> Option<u32> {
+        if let Some(known) = self.numbers.get(of) {
+            return Some(*known);
+        }
+        // The number and the length of it, and the kind of the message.
+        const HEAD: usize = 9;
+        let text = Text::new(of.to_string()).filter(|text| text.len() + HEAD <= LONGEST)?;
+        if self.size + text.len() > TEXTS {
+            return None;
+        }
+        self.size += text.len();
+        let number = u32::try_from(self.numbers.len()).ok()?;
+        self.numbers.insert(of.clone(), number);
+        let text = Named { number, text };
+        self.new.push(Long::Text { text });
+        Some(number)
+    }
+
+    fn words(&mut self, of: &Units) -> Words {
+        self.stretch(of, None)
+    }
+
+    /// `whole`: the text that it is a part of, where one is, and the unit that it begins at there.
+    fn stretch(&mut self, of: &Units, whole: Option<(&Units, u32)>) -> Words {
+        let is_short = of.len() <= SHORT;
+        let begin = of.units().take(if is_short { SHORT } else { BEGIN });
+        let begin: Vec<u16> = begin.collect();
+        let behind = (!is_short).then(|| {
+            let (text, at) = whole.unwrap_or((of, 0));
+            let text = self.number(text)?;
+            Some(Behind { text, at })
+        });
+        Words {
+            begin: Text::cut(&String::from_utf16_lossy(&begin)),
+            length: u32::try_from(of.len()).expect("a text has fewer units"),
+            behind: behind.flatten(),
+        }
+    }
+
+    /// The texts that a record named and that are not said yet, which go before it.
+    pub fn new(&mut self) -> Vec<Long> {
+        std::mem::take(&mut self.new)
+    }
+}
 
 /// The messages that say it, or none where it is longer than it may be.
 fn parts(document: Number, long: &Long) -> Option<Vec<ToHost>> {
@@ -95,13 +159,32 @@ fn body(of: &solver::Body) -> Option<Content> {
     })
 }
 
-fn need(of: &solver::Need) -> Option<Need> {
-    Some(Need {
-        of: runs(&of.of)?,
+pub fn question(of: &solver::Question, texts: &mut Texts) -> Option<Long> {
+    let about = of.of.iter().map(|run| {
+        // The units of one source as they stand there are a part of its text.
+        let whole = match &run.from[..] {
+            [one] if one.kept == solver::Kept::Same => {
+                let (_, held) = &of.sources[one.source as usize];
+                held.as_ref().map(|held| (held, one.from))
+            }
+            _ => None,
+        };
+        Some(About {
+            text: run.text.as_ref().map(|of| texts.stretch(of, whole)),
+            from: list(run.from.iter().map(place))?,
+        })
+    });
+    let question = Question {
+        number: of.number,
+        before: of.before,
+        sources: list(of.sources.iter().map(|(name, _)| text(name)))?,
+        of: list(about)?,
         what: match &of.what {
-            solver::What::Equals(of) => What::Equals { text: text(of)? },
+            solver::What::Equals(of) => What::Equals {
+                text: texts.words(of),
+            },
             solver::What::Has { text: of, at } => What::Has {
-                text: text(of)?,
+                text: texts.words(of),
                 at: match at {
                     solver::At::Somewhere => At::Somewhere,
                     solver::At::Start => At::Start,
@@ -124,7 +207,7 @@ fn need(of: &solver::Need) -> Option<Need> {
                 with_most: *with_most,
             },
             solver::What::Matches { pattern, flags } => What::Matches {
-                pattern: text(pattern)?,
+                pattern: texts.words(pattern),
                 flags: Str::new(flags)?,
             },
             solver::What::Json => What::Json,
@@ -132,7 +215,8 @@ fn need(of: &solver::Need) -> Option<Need> {
         },
         yes: of.yes,
         given: of.given,
-    })
+    };
+    Some(Long::Question { question })
 }
 
 /// The messages that say something in parts, and a gap where it is longer than it may be.
@@ -144,8 +228,7 @@ pub fn said(document: Number, long: Option<Long>) -> Vec<ToHost> {
 }
 
 /// `asked`: the number that the zone has for the record's `Ask`.
-pub fn record(of: &solver::Record, asked: Option<Request>) -> Option<Long> {
-    let cut = of.needs.len().saturating_sub(NEEDS);
+pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Option<Long> {
     let record = Record {
         number: of.number,
         asked: asked.map(|request| request.0),
@@ -161,9 +244,14 @@ pub fn record(of: &solver::Record, asked: Option<Request>) -> Option<Long> {
                 texts: match &of.texts {
                     None => None,
                     Some((visit, held)) => Some(TextsOf {
-                        visit: text(visit)?,
-                        held: text(held)?,
+                        visit: texts.words(visit),
+                        held: texts.words(held),
                     }),
+                },
+                bound: match of.bound {
+                    solver::Bound::Nothing => Bound::Nothing,
+                    solver::Bound::Something => Bound::Something,
+                    solver::Bound::Exact => Bound::Exact,
                 },
             })
         }))?,
@@ -182,8 +270,8 @@ pub fn record(of: &solver::Record, asked: Option<Request>) -> Option<Long> {
                 offset: at.offset,
             })
         })?,
-        needs: list(of.needs[cut..].iter().map(need))?,
-        cut: u32::try_from(cut).ok()?,
+        needs: of.needs,
+        given: of.given,
         unexplained: of.unexplained,
         assumed: list(of.assumed.iter().map(|of| Str::new(*of)))?,
         made_up: list(of.made_up.iter().map(|of| text(of)))?,
@@ -192,13 +280,13 @@ pub fn record(of: &solver::Record, asked: Option<Request>) -> Option<Long> {
     Some(Long::Record { record })
 }
 
-pub fn sighting(of: &solver::Sighting) -> Option<Long> {
+pub fn sighting(of: &solver::Sighting, texts: &mut Texts) -> Option<Long> {
     let sighting = Sighting {
         record: of.record,
         held: list(of.held.iter().map(|(source, of)| {
             Some(Held {
                 source: *source,
-                text: text(of)?,
+                text: texts.words(of),
             })
         }))?,
     };

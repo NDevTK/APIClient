@@ -8,17 +8,18 @@
 //! at the point beside its corner.
 
 use crate::fragment::{Line, Point, Shows};
-use crate::order::{Eye, Found, Order, PieceOf, Unit};
+use crate::order::{ClipTo, Eye, Found, Order, PieceOf, Unit};
 use crate::place::Laid;
 use crate::shape::{self, Cut, Edges, Shape};
 use crate::style::Position;
-use crate::tree::ShownId;
+use crate::tree::{Content, ShownId};
 use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_css::transform::Flat;
 use renderer_dom::node::Node;
-use renderer_dom::{Kind, Tree};
+use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::Ref;
+use renderer_js::store::Name;
 use std::cell::RefCell;
 
 /// From a corner on the page, whose own is that of its first box as nothing is scrolled, to before the other, in the space of a transform.
@@ -48,6 +49,8 @@ enum Of {
     Inline,
     /// A line of the element, which is on top of the boxes of blocks as far as it is filled: BoxFragmentPainter::HitTestLineBoxFragment.
     Line,
+    /// What is in the box of an `svg`, by its number likewise.
+    Drawing(u32),
 }
 
 struct Space {
@@ -81,15 +84,34 @@ pub struct Places {
 const SHAPE: u32 = 1 << 31;
 
 /// What a point lies in.
-pub struct At<'a> {
+#[derive(Clone, Copy)]
+pub struct At {
     pub element: Ref<Node>,
-    /// It is a text of it, and not only its box.
-    pub is_text: bool,
-    /// The box, and where the point is in its space.
-    pub on: Option<(&'a Unit, [f64; 2])>,
+    pub on: On,
+}
+
+/// Which part of the element that is.
+#[derive(Clone, Copy)]
+pub enum On {
+    /// Its box, and where the point is in the space of that.
+    Box(Unit, [f64; 2]),
+    Text,
+    /// An inline box or a line.
+    Inline,
+    /// The box of an `svg`, whose elements say themselves whether they are at the point.
+    Drawing(Unit, [f64; 2]),
 }
 
 impl Area {
+    /// All there is in a space.
+    fn endless(space: Option<u32>) -> Area {
+        Area {
+            space,
+            from: [f64::NEG_INFINITY; 2],
+            to: [f64::INFINITY; 2],
+        }
+    }
+
     fn of(unit: Unit, by: Point, size: Point) -> Area {
         let from = [0, 1].map(|axis: usize| (unit.at[axis] + by[axis]).pixels());
         Area {
@@ -109,8 +131,17 @@ impl Area {
 }
 
 impl Places {
-    /// Walks over the boxes.
+    /// Walks over the boxes of a page.
     pub fn new(laid: Laid<'_>) -> Places {
+        Places::by(laid, Order::new)
+    }
+
+    /// The same of one box that `order::drawn` gave, and what is in it.
+    pub fn within(laid: Laid<'_>, unit: Unit) -> Places {
+        Places::by(laid, |_| Order::of(unit))
+    }
+
+    fn by(laid: Laid<'_>, order: impl FnOnce(Laid<'_>) -> Order) -> Places {
         let document = laid.document();
         let window = (laid.scrolled)(document);
         let scrolled = RefCell::default();
@@ -129,7 +160,7 @@ impl Places {
             window,
             ..Places::default()
         };
-        let (mut order, mut work) = (Order::new(laid), Work::new(u32::MAX));
+        let (mut order, mut work) = (order(laid), Work::new(u32::MAX));
         while order.step(laid, &mut places, &mut work) {}
         let found = order.found;
         places.still = found.still;
@@ -140,7 +171,13 @@ impl Places {
                 into: of.map.inverse(),
             }));
         places.clips.extend(found.clips.iter().map(|clip| {
-            let [corner, size] = clip.of.fragment(laid).port(clip.of.style(laid));
+            let port = || clip.of.fragment(laid).port(clip.of.style(laid));
+            let [corner, size] = match clip.to {
+                ClipTo::Sides([left, top, right, bottom]) => {
+                    [[left, top], [right - left, bottom - top]]
+                }
+                ClipTo::Port | ClipTo::Content => port(),
+            };
             let area = Area::of(clip.of, corner, size);
             (area, clip.parent)
         }));
@@ -183,7 +220,7 @@ impl Places {
         point: [f64; 2],
         takes: impl Fn(Ref<Node>, &Style) -> bool + 'a,
         work: &mut Work,
-    ) -> impl Iterator<Item = At<'a>> {
+    ) -> impl Iterator<Item = At> {
         // A look at a place costs a small part of what the walk had with it.
         work.charge(self.all.len() as u64 / 8);
         let mut points = vec![Some(point)];
@@ -200,7 +237,7 @@ impl Places {
             }
             // What an element says takes a look at all that is around it, and few boxes are at the point.
             let style = laid.boxes.shown(place.shown).style.as_deref()?;
-            if !takes(place.element, style) {
+            if !matches!(place.of, Of::Drawing(_)) && !takes(place.element, style) {
                 return None;
             }
             let shape = |of: u32| self.shapes.get((of ^ SHAPE) as usize);
@@ -226,18 +263,45 @@ impl Places {
                 })
                 .then(|| At {
                     element: place.element,
-                    is_text: place.of == Of::Text,
                     on: match place.of {
-                        Of::Box(unit) => Some((&self.units[unit as usize], point)),
-                        Of::Text | Of::Inline | Of::Line => None,
+                        Of::Box(unit) => On::Box(self.units[unit as usize], point),
+                        Of::Drawing(unit) => On::Drawing(self.units[unit as usize], point),
+                        Of::Text => On::Text,
+                        Of::Inline | Of::Line => On::Inline,
                     },
                 })
         })
     }
 }
 
+/// Whether the box is that of an outermost `svg`.
+fn is_drawing(laid: Laid<'_>, unit: Unit) -> bool {
+    let of = laid.mem.get(unit.shown(laid).of);
+    of.is_a(Kind::Element) && of.name() == QName::svg(Name::SVG)
+}
+
+impl Places {
+    fn put_box(&mut self, laid: Laid<'_>, unit: Unit) {
+        let style = unit.shown(laid).style.as_deref();
+        let is_round = |style: &&Style| shape::is_round(style);
+        let round = style.filter(is_round).map(|_| {
+            self.rounds.push(Edges::of(laid, unit).rounded());
+            self.rounds.len() as u32 - 1
+        });
+        self.all.push(Place {
+            area: Area::of(unit, Point::default(), unit.fragment(laid).size),
+            round,
+            clip: unit.clip,
+            element: unit.shown(laid).of,
+            shown: unit.shown,
+            of: Of::Box(self.units.len() as u32),
+        });
+        self.units.push(unit);
+    }
+}
+
 impl Eye for Places {
-    fn enter(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+    fn enter(&mut self, laid: Laid<'_>, _: &mut Found, unit: Unit) -> Option<Unit> {
         let style = unit.own_shown(laid).style.as_deref();
         let edges = || Edges::of(laid, unit);
         let cut = style.filter(|_| unit.part.is_none());
@@ -253,21 +317,26 @@ impl Eye for Places {
         Some(Unit { clip, ..unit })
     }
 
-    fn block(&mut self, laid: Laid<'_>, _: &mut Found, unit: Unit) {
+    fn block(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
         self.sticks |= unit.style(laid).position == Position::Sticky;
-        let style = unit.shown(laid).style.as_deref();
-        let is_round = |style: &&Style| shape::is_round(style);
-        let round = style.filter(is_round).map(|_| {
-            self.rounds.push(Edges::of(laid, unit).rounded());
-            self.rounds.len() as u32 - 1
-        });
+        // As in Chrome 159 an image is where it is painted, and a drawing where its background is, with its elements where they are.
+        let content = &laid.contents.get(unit.of).content;
+        if !matches!(content, Content::Replaced(..)) || is_drawing(laid, unit) {
+            self.put_box(laid, unit);
+        }
+    }
+
+    fn whole(&mut self, laid: Laid<'_>, _: &mut Found, unit: Unit) {
+        if !is_drawing(laid, unit) {
+            return self.put_box(laid, unit);
+        }
         self.all.push(Place {
-            area: Area::of(unit, Point::default(), unit.fragment(laid).size),
-            round,
+            area: Area::endless(unit.space.transform),
+            round: None,
             clip: unit.clip,
             element: unit.shown(laid).of,
             shown: unit.shown,
-            of: Of::Box(self.units.len() as u32),
+            of: Of::Drawing(self.units.len() as u32),
         });
         self.units.push(unit);
     }

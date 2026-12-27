@@ -13,6 +13,11 @@ partial interface CSSStyleDeclaration {
   [CEReactions] attribute [LegacyNullToEmptyString] CSSOMString cssFloat;
 };
 
+partial interface HTMLScriptElement {
+  [CEReactions] attribute (TrustedScript or [LegacyNullToEmptyString] DOMString) innerText;
+  [CEReactions] attribute (TrustedScript or [LegacyNullToEmptyString] DOMString) textContent;
+};
+
 partial interface File {
   readonly attribute object lastModifiedDate;
 };
@@ -196,3 +201,7 @@ enum MediaSessionAction {
 enum OffscreenRenderingContextType { "2d", "bitmaprenderer", "webgl", "webgl2", "webgpu" };
 
 enum ImageOrientation { "from-image", "flipY", "none" };
+
+partial interface SVGImageElement {
+  Promise<undefined> decode();
+};
