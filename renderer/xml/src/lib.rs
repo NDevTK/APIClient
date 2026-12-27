@@ -158,8 +158,7 @@ impl Parser {
         if of.current == held {
             of.current = new;
         }
-        let made = of.made;
-        let made = made.push(mem, renderer_dom::node::value(new));
+        let made = std::mem::take(&mut of.made).push(mem, renderer_dom::node::value(new));
         mem.edit(r).made = made;
         if mem.get(new).parent().is_none() {
             renderer_dom::node::append(mem, into, new);
@@ -184,7 +183,7 @@ impl Parser {
     /// Adds `text` to the end of the input.
     pub fn feed(mem: &mut Mem, r: Ref<Parser>, text: Value) {
         debug_assert!(mem.get(r).is_closed == 0, "input behind the input's end");
-        let coming = mem.get(r).coming.push(mem, text);
+        let coming = std::mem::take(&mut mem.edit(r).coming).push(mem, text);
         mem.edit(r).coming = coming;
     }
 
@@ -231,7 +230,7 @@ impl Parser {
     /// The nodes that ask for something or may be more than their name and attributes say, since this was asked
     /// last: `made` of the web's element.rs is for each.
     pub fn take_made(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
-        let made = mem.get(r).made;
+        let made = *mem.get(r).made;
         if made.is_empty() {
             return Vec::new();
         }
@@ -242,7 +241,7 @@ impl Parser {
 
     /// The svg elements inside of others that ended since this was asked last, for each of which it rests.
     pub fn take_ended(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
-        let ended = mem.get(r).ended;
+        let ended = *mem.get(r).ended;
         if ended.is_empty() {
             return Vec::new();
         }
@@ -360,10 +359,22 @@ impl Reader<'_> {
 }
 
 fn load<'a>(store: &'a Store, mem: &'a mut Mem, r: Ref<Parser>) -> Reader<'a> {
+    // The reader has the lists until `save` gives them back.
+    let of = mem.edit(r);
+    let [attributes, open, spaces, entities, defaults, made, ended] = [
+        &mut of.attributes,
+        &mut of.open,
+        &mut of.spaces,
+        &mut of.entities,
+        &mut of.defaults,
+        &mut of.made,
+        &mut of.ended,
+    ]
+    .map(std::mem::take);
     let of = mem.get(r);
     let n =
         std::array::from_fn::<u32, NUMBERS, _>(|at| of.numbers.get(mem, at as u32).unwrap_or(0));
-    let texts = of.texts;
+    let texts = *of.texts;
     let string = |at: usize| match texts.get(mem, at as u32) {
         Some(text) => text::whole(store, mem, text).to_string(),
         None => String::new(),
@@ -415,18 +426,18 @@ fn load<'a>(store: &'a Store, mem: &'a mut Mem, r: Ref<Parser>) -> Reader<'a> {
         element: written(3),
         attribute: written(5),
         doctype: [string(7), string(8), string(9)],
-        attributes: of.attributes,
-        open: of.open,
-        spaces: of.spaces,
-        entities: of.entities,
-        defaults: of.defaults,
+        attributes,
+        open,
+        spaces,
+        entities,
+        defaults,
         document: of.document,
         current: of.current,
         leaf: of.leaf,
         leaf_text: of.leaf_text,
         is_shown: of.is_shown != 0,
-        made: of.made,
-        ended: of.ended,
+        made,
+        ended,
         is_fragment: of.is_fragment != 0,
         held: beside.0,
         held_into: beside.1,

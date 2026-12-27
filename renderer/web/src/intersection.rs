@@ -15,7 +15,7 @@ use renderer_css::numeric::Unit;
 use renderer_css::token::Kind as Token;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, Tree};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -52,7 +52,7 @@ const UPDATED: u32 = 2;
 const ENTRY_TARGET: u32 = 7;
 
 fn cell(mem: &Mem, row: Value, i: u32) -> Value {
-    let cells = mem.get(Row::at(row)).cells;
+    let cells = *mem.get(Row::at(row)).cells;
     cells.get(mem, i).expect("each of its cells")
 }
 
@@ -70,7 +70,7 @@ fn row(mem: &mut Mem, cells: impl IntoIterator<Item = Value>) -> Value {
     Row::value(Row::of(mem, cells))
 }
 
-fn all(mem: &Mem, list: List<Value>) -> Vec<Value> {
+fn all(mem: &Mem, list: Cells<Value>) -> Vec<Value> {
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
 }
 
@@ -80,7 +80,7 @@ fn state(mem: &Mem, observer: Value) -> Value {
 
 fn rows(mem: &Mem, observer: Value, cell_of: u32) -> Vec<Value> {
     let kept = cell(mem, state(mem, observer), cell_of);
-    all(mem, mem.get(Row::at(kept)).cells)
+    all(mem, *mem.get(Row::at(kept)).cells)
 }
 
 /// The four sides of a margin from the top on, each pixels or a share.
@@ -158,7 +158,7 @@ fn new(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let mut thresholds: Vec<f64> = match threshold.as_number() {
         Some(one) => vec![one],
         None => {
-            let given = all(call.mem, call.mem.get(Row::at(threshold)).cells);
+            let given = all(call.mem, *call.mem.get(Row::at(threshold)).cells);
             given.into_iter().filter_map(Value::as_number).collect()
         }
     };
@@ -213,7 +213,7 @@ fn watch(interpreter: &Interpreter<'_>, mem: &mut Mem, observer: Value, targets:
     let list = List::default().extend(mem, targets.iter().copied());
     mem.edit(kept).cells = list;
     let queue = Row::at(cell(mem, state(mem, observer), QUEUE));
-    let mut waiting = all(mem, mem.get(queue).cells);
+    let mut waiting = all(mem, *mem.get(queue).cells);
     let of_entry = |mem: &Mem, of: &Value| cell(mem, state(mem, *of), ENTRY_TARGET);
     let is_left = |of: &Value| {
         let target = of_entry(mem, of);
@@ -226,7 +226,7 @@ fn watch(interpreter: &Interpreter<'_>, mem: &mut Mem, observer: Value, targets:
         mem.edit(queue).cells = waiting;
     }
     let r = rendering::of(interpreter, mem);
-    let mut observers = all(mem, mem.get(r).crossings);
+    let mut observers = all(mem, *mem.get(r).crossings);
     match observers.iter().position(|of| *of == observer) {
         None if !targets.is_empty() => observers.push(observer),
         Some(at) if targets.is_empty() => drop(observers.remove(at)),
@@ -481,7 +481,7 @@ const NEAR_FRAME: [f64; 2] = [2500.0; 2];
 /// text there are no boxes, and all are sent.
 pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
     let all_of = rendering::of(s.interpreter, s.mem);
-    let mut waits = all(s.mem, s.mem.get(all_of).lazy);
+    let mut waits = all(s.mem, *s.mem.get(all_of).lazy);
     waits.retain(|r| request::is_waited_for(s.mem, request::request(*r)));
     let near: Vec<bool> = match thread(s.interpreter).faces.is_none() {
         true => vec![true; waits.len()],
@@ -542,13 +542,13 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
     let all_of = rendering::of(s.interpreter, s.mem);
     let now = tasks::now(s.interpreter, s.mem);
     let (mut is_told, mut known) = (false, Left::default());
-    for observer in all(s.mem, s.mem.get(all_of).crossings) {
+    for observer in all(s.mem, *s.mem.get(all_of).crossings) {
         let kept = state(s.mem, observer);
         let root = node::of_value(cell(s.mem, kept, ROOT));
         let root = root.some().filter(|r| !s.mem.get(*r).is_a(Kind::Document));
         let thresholds = all(
             s.mem,
-            s.mem.get(Row::at(cell(s.mem, kept, THRESHOLDS))).cells,
+            *s.mem.get(Row::at(cell(s.mem, kept, THRESHOLDS))).cells,
         );
         let asks = Asks {
             root,
@@ -650,7 +650,7 @@ pub fn tells(s: &mut Step<'_, '_>) -> Next {
         0 => {
             let r = rendering::of(s.interpreter, s.mem);
             s.mem.edit(r).is_told = 0;
-            let observers = all(s.mem, s.mem.get(r).crossings);
+            let observers = all(s.mem, *s.mem.get(r).crossings);
             let observers = row(s.mem, observers);
             s.set(ALL, observers);
             s.set_number(DONE, 0.0);
@@ -658,7 +658,7 @@ pub fn tells(s: &mut Step<'_, '_>) -> Next {
         }
         TURN => {
             s.catch_no_more();
-            let (list, done) = (s.mem.get(s.row(ALL)).cells, s.number(DONE));
+            let (list, done) = (*s.mem.get(s.row(ALL)).cells, s.number(DONE));
             let Some(observer) = list.get(s.mem, done as u32) else {
                 return Next::Return(Value::UNDEFINED);
             };

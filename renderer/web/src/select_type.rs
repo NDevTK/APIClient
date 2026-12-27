@@ -80,7 +80,7 @@ impl Kept {
         let Some(kept) = property::kept(interpreter.store, mem, select, key) else {
             return Kept::default();
         };
-        let cells = mem.get(Row::at(kept)).cells;
+        let cells = *mem.get(Row::at(kept)).cells;
         let cell = |i: u32| cells.get(mem, i).expect("`keep` wrote each");
         let said = |i: u32| text::whole(interpreter.store, mem, cell(i)).to_string();
         let marks = |i: u32| said(i).bytes().map(|of| of == b'1').collect();

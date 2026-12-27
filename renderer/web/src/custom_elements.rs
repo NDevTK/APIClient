@@ -255,7 +255,7 @@ fn define(s: &mut Step<'_, '_>) -> Next {
             s.to(CALLBACK)
         }
         CALLBACK => {
-            let read = s.mem.get(s.row(READ)).cells;
+            let read = *s.mem.get(s.row(READ)).cells;
             let is_associated = s.number(FLAGS) as u16 & flag::FORM_ASSOCIATED != 0;
             if read.len() == CALLBACKS.len() as u32 {
                 return s.to(DEFINES);
@@ -327,7 +327,7 @@ fn define(s: &mut Step<'_, '_>) -> Next {
                     List::default().extend(s.mem, names)
                 }
             };
-            let read = s.mem.get(s.row(READ)).cells;
+            let read = *s.mem.get(s.row(READ)).cells;
             let mut callbacks = [Value::HOLE; CALLBACKS.len()];
             for (i, callback) in callbacks.iter_mut().enumerate() {
                 *callback = read.get(s.mem, i as u32).unwrap_or(Value::HOLE);
@@ -370,7 +370,7 @@ fn define(s: &mut Step<'_, '_>) -> Next {
 
 /// The names in a sequence of texts.
 fn names(s: &Step<'_, '_>, cell: usize) -> Vec<Name> {
-    let (store, cells) = (s.interpreter.store, s.mem.get(s.row(cell)).cells);
+    let (store, cells) = (s.interpreter.store, *s.mem.get(s.row(cell)).cells);
     let all = (0..cells.len()).filter_map(|i| cells.get(s.mem, i));
     all.map(|v| match v.as_name() {
         Some(name) => Name(name),
@@ -427,7 +427,7 @@ pub fn reacting(s: &mut Step<'_, '_>) -> Next {
             s.set(FROM, Value::int(from as i32));
             s.catch_at(THREW);
             let machine = Machine::of(s.at(A).as_int().expect("a machine's number"));
-            let cells = s.mem.get(s.row(B)).cells;
+            let cells = *s.mem.get(s.row(B)).cells;
             let mut given = [Value::HOLE; OPERANDS];
             for (i, cell) in given.iter_mut().enumerate() {
                 *cell = cells.get(s.mem, i as u32).expect("all operands");
@@ -508,7 +508,7 @@ pub fn react(s: &mut Step<'_, '_>) -> Next {
                     s.run(web(store).upgrade, given, GOT, NEXT)
                 }
                 Some(Reaction::Callback(row)) => {
-                    let cells = s.mem.get(row).cells;
+                    let cells = *s.mem.get(row).cells;
                     let all = (0..cells.len()).filter_map(|i| cells.get(s.mem, i));
                     let all: Vec<Value> = all.collect();
                     s.call(all[0], of, &all[1..], GOT, NEXT)
@@ -539,8 +539,8 @@ pub fn upgrade(s: &mut Step<'_, '_>) -> Next {
         if tree::is_connected(s.mem, element) {
             custom::calls(s.mem, agent, element, CONNECTED, &[]);
         }
-        let building = s.mem.get(definition).building;
-        let building = building.push(s.mem, Value::object(element));
+        let building = std::mem::take(&mut s.mem.edit(definition).building)
+            .push(s.mem, Value::object(element));
         s.mem.edit(definition).building = building;
         s.catch_at(FAILED);
         if s.mem.get(definition).flags & flag::NO_SHADOW != 0
@@ -554,8 +554,9 @@ pub fn upgrade(s: &mut Step<'_, '_>) -> Next {
         let constructor = s.mem.get(definition).constructor;
         return s.construct(constructor, &[], GOT, CONSTRUCTED);
     }
-    let building = s.mem.get(definition).building;
-    let building = building.cut(s.mem, building.len() - 1);
+    let building = *s.mem.get(definition).building;
+    let building =
+        std::mem::take(&mut s.mem.edit(definition).building).cut(s.mem, building.len() - 1);
     s.mem.edit(definition).building = building;
     let error = if s.stage() == FAILED {
         s.caught()
@@ -647,7 +648,7 @@ fn made(
     let prototype = prototype.as_object();
     let prototype =
         prototype.unwrap_or_else(|| Realm::home(mem, interpreter.realm, prototype_home(home)));
-    let building = mem.get(definition).building;
+    let building = *mem.get(definition).building;
     let Some(last) = building.len().checked_sub(1) else {
         let (document, of) = (window::document(interpreter, mem), mem.get(definition));
         let (name, is) = (QName::html(of.local()), of.is());

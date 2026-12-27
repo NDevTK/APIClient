@@ -117,7 +117,7 @@ pub const STORAGE: &[Built] = &[
             let (new, of) = call.mem.make::<Kept>(0);
             of.name = name;
             let all = caches(call.interpreter, call.mem);
-            let list = call.mem.get(all).all.push(call.mem, value(new));
+            let list = std::mem::take(&mut call.mem.edit(all).all).push(call.mem, value(new));
             call.mem.edit(all).all = list;
             new
         });
@@ -128,7 +128,7 @@ pub const STORAGE: &[Built] = &[
         let known = named(call.interpreter, call.mem, call.given(0));
         if let Some(known) = known {
             let all = caches(call.interpreter, call.mem);
-            let list = call.mem.get(all).all;
+            let list = std::mem::take(&mut call.mem.edit(all).all);
             let list = without(call.mem, list, |v| v == value(known));
             call.mem.edit(all).all = list;
         }
@@ -217,7 +217,7 @@ fn matching(
     let entries: Vec<Value> = mem.get(of).entries.iter(mem).collect();
     let mut found = Vec::new();
     for (i, entry) in (0..).zip(entries) {
-        let cells = mem.get(Row::at(entry)).cells;
+        let cells = *mem.get(Row::at(entry)).cells;
         let cell = |mem: &Mem, i| cells.get(mem, i).expect("a request and a response");
         let (kept, response) = (request::request(cell(mem, 0)), body::of(cell(mem, 1)));
         if let Some(asked) = request {
@@ -283,17 +283,17 @@ fn put_in(store: &Store, mem: &mut Mem, of: Ref<Kept>, request: Ref<Request>, r:
     take_out(mem, of, &old);
     let entry = List::default().extend(mem, [request::value(request), value(r)]);
     let entry = Row::value(Row::of(mem, entry));
-    let entries = mem.get(of).entries.push(mem, entry);
+    let entries = std::mem::take(&mut mem.edit(of).entries).push(mem, entry);
     mem.edit(of).entries = entries;
 }
 
 fn take_out(mem: &mut Mem, of: Ref<Kept>, places: &[u32]) {
-    let entries = mem.get(of).entries;
+    let entries = *mem.get(of).entries;
     let rest = (0..)
         .zip(entries.iter(mem))
         .filter(|(i, _)| !places.contains(i));
     let rest: Vec<Value> = rest.map(|(_, v)| v).collect();
-    let entries = entries.cut(mem, 0);
+    let entries = std::mem::take(&mut mem.edit(of).entries).cut(mem, 0);
     let entries = entries.extend(mem, rest);
     mem.edit(of).entries = entries;
 }
@@ -543,11 +543,11 @@ fn add(s: &mut Step<'_, '_>, given: Vec<Value>) -> Next {
 
 /// A reply that add() or addAll() asked for: `A` says which, `B` is the Response, or if `C` is true why there is none.
 pub fn came(s: &mut Step<'_, '_>) -> Next {
-    let which = s.mem.get(s.row(A)).cells;
+    let which = *s.mem.get(s.row(A)).cells;
     let cell = |mem: &Mem, i| which.get(mem, i).expect("each part of it");
     let (state, i) = (Row::at(cell(s.mem, 0)), cell(s.mem, 1));
     let i = i.as_int().expect("which request") as u32;
-    let cells = s.mem.get(state).cells;
+    let cells = *s.mem.get(state).cells;
     let at = |mem: &Mem, i| cells.get(mem, i).expect("each part of the state");
     let promise = at(s.mem, PROMISE);
     if promise == Value::HOLE {

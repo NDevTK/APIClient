@@ -159,9 +159,8 @@ impl Function {
         made: &Compiled,
         index: u32,
     ) -> Ref<Function> {
-        let Instance {
-            module, functions, ..
-        } = *mem.get(instance);
+        let of = mem.get(instance);
+        let (module, functions) = (of.module, *of.functions);
         let there = functions.get(mem, index).expect("validation saw it");
         if there != Value::HOLE {
             return Function::at(there);
@@ -293,8 +292,7 @@ impl Table {
 
     /// §4.7.1 "Allocation", growtable.
     pub fn grow(mem: &mut Mem, r: Ref<Table>, by: u32, with: Value) {
-        let items = mem.get(r).items;
-        let items = items.extend(mem, (0..by).map(|_| with));
+        let items = std::mem::take(&mut mem.edit(r).items).extend(mem, (0..by).map(|_| with));
         mem.edit(r).items = items;
     }
 }

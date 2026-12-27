@@ -204,7 +204,7 @@ pub fn part(
     let Some(row) = row.filter(|_| own != others) else {
         return answer;
     };
-    let whole = ImageFile::read(mem, mem.get(row).cells);
+    let whole = ImageFile::read(mem, *mem.get(row).cells);
     match reads(interpreter).filter(|_| whole.sides.is_some()) {
         Some(reads) => {
             let part = reads.part(whole.name, &own);
@@ -510,7 +510,7 @@ fn image_request(call: &mut Call<'_, '_>) -> Option<Ref<Request>> {
 /// The size that an answer says.
 fn answered_size(mem: &Mem, of: Ref<Request>) -> Option<[f64; 2]> {
     let answer = mem.get(of.some()?).answer;
-    let size = mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
+    let size = *mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
     let side = |i| size.get(mem, i).and_then(Value::as_number);
     Some([side(0)?, side(1)?])
 }
@@ -519,7 +519,7 @@ fn answered_size(mem: &Mem, of: Ref<Request>) -> Option<[f64; 2]> {
 fn is_drawing(mem: &Mem, of: Ref<Request>) -> bool {
     let answer = of.some().map(|of| mem.get(of).answer);
     let row = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
-    row.is_some_and(|row| ImageFile::read(mem, mem.get(row).cells).sides.is_some())
+    row.is_some_and(|row| ImageFile::read(mem, *mem.get(row).cells).sides.is_some())
 }
 
 /// HTML §4.8.4.1 "density-corrected natural width and height".
@@ -581,7 +581,7 @@ pub fn named(
     address: (&str, bool),
 ) -> Option<ImageFile> {
     let (found, _) = entry(store, mem, images, address)?;
-    let cells = mem.get(found.as_handle::<{ tag::STATE }, Row>()?).cells;
+    let cells = *mem.get(found.as_handle::<{ tag::STATE }, Row>()?).cells;
     Some(ImageFile::read(mem, cells))
 }
 
@@ -628,7 +628,7 @@ pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(Image
     let kept = property::kept(store, mem, r, key)?;
     let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
     let shown = mem.get(mem.get(kept).shown.some()?).answer;
-    let image = mem.get(shown.as_handle::<{ tag::STATE }, Row>()?).cells;
+    let image = *mem.get(shown.as_handle::<{ tag::STATE }, Row>()?).cells;
     let density = mem.get(kept).density.as_number().expect("a number");
     Some((ImageFile::read(mem, image), density))
 }
@@ -721,7 +721,7 @@ pub fn decode(s: &mut Step<'_, '_>) -> Next {
     };
     match asked.map(|asked| (asked, s.mem.get(asked).answer)) {
         Some((asked, Value::HOLE)) => {
-            let decodes = s.mem.get(asked).decodes.push(s.mem, promise);
+            let decodes = std::mem::take(&mut s.mem.edit(asked).decodes).push(s.mem, promise);
             s.mem.edit(asked).decodes = decodes;
             Next::Return(Value::UNDEFINED)
         }

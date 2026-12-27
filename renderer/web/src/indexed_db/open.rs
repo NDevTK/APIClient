@@ -26,14 +26,14 @@ const UPGRADES: u32 = 2;
 /// The database by this name, which may not exist yet: see `Database`.
 pub fn database(interpreter: &Interpreter<'_>, mem: &mut Mem, name: Value) -> Ref<Database> {
     let all = factory(interpreter, mem);
-    let list = mem.get(all).databases;
+    let list = *mem.get(all).databases;
     let is_it = |r: &Ref<Database>| is_same(interpreter.store, mem, mem.get(*r).name, name);
     if let Some(known) = list.iter(mem).map(of_value).find(is_it) {
         return known;
     }
     let (new, of) = mem.make::<Database>(0);
     of.name = name;
-    let list = mem.get(all).databases.push(mem, value_of(new));
+    let list = std::mem::take(&mut mem.edit(all).databases).push(mem, value_of(new));
     mem.edit(all).databases = list;
     new
 }
@@ -63,7 +63,7 @@ pub fn ask(
     let object = platform::make(interpreter, mem, Home::IDBOpenDBRequest, value_of(r));
     mem.edit(r).object = Value::object(object);
     let is_first = mem.get(database).queue.is_empty();
-    let list = mem.get(database).queue.push(mem, value_of(r));
+    let list = std::mem::take(&mut mem.edit(database).queue).push(mem, value_of(r));
     mem.edit(database).queue = list;
     if is_first {
         queue(interpreter, mem, database);
@@ -77,7 +77,7 @@ pub fn close(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Connection
     if of.is_closing != 0 {
         return;
     }
-    let stores = mem.get(of.database).stores;
+    let stores = *mem.get(of.database).stores;
     let names = names_of_stores(interpreter.store, mem, stores);
     let of = mem.edit(r);
     (of.is_closing, of.names) = (1, names);
@@ -88,12 +88,12 @@ pub fn close(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Connection
 /// goes on.
 pub fn leaves(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Connection>) {
     let (is_closing, database) = (mem.get(r).is_closing != 0, mem.get(r).database);
-    let live = mem.get(database).live;
+    let live = *mem.get(database).live;
     let is_mine = |of: Value| mem.get(of_value::<Transaction>(of)).connection == r;
     if !is_closing || live.iter(mem).any(is_mine) {
         return;
     }
-    let all = mem.get(database).connections;
+    let all = std::mem::take(&mut mem.edit(database).connections);
     let rest = without(mem, all, value_of(r));
     mem.edit(database).connections = rest;
     queue(interpreter, mem, database);
@@ -122,7 +122,7 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
     let (is_open, phase, given) = (
         of.op == Op::Open as u16,
         of.phase,
-        s.mem.get(Row::at(of.given)).cells,
+        *s.mem.get(Row::at(of.given)).cells,
     );
     let old = s.mem.get(database).version;
     let wanted = given.get(s.mem, 1).expect("the version that is asked for");
@@ -139,7 +139,7 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
         },
     ];
     let end = |s: &mut Step<'_, '_>, result: Result<Value, Value>| {
-        let queue = s.mem.get(database).queue;
+        let queue = std::mem::take(&mut s.mem.edit(database).queue);
         let rest = without(s.mem, queue, first);
         s.mem.edit(database).queue = rest;
         let of = s.mem.edit(r);
@@ -171,7 +171,7 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
                 let connection = connect(s, database, wanted);
                 return end(s, Ok(connection));
             }
-            let others = s.mem.get(database).connections;
+            let others = *s.mem.get(database).connections;
             let others: Vec<Value> = others.iter(s.mem).collect();
             let others = List::default().extend(s.mem, others);
             let others = Row::value(Row::of(s.mem, others));
@@ -179,7 +179,7 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
             s.give(DONE, Value::int(0), TELLS)
         }
         TELLS => {
-            let others = s.mem.get(s.row(TOLD)).cells;
+            let others = *s.mem.get(s.row(TOLD)).cells;
             let done = s.at(DONE).as_int().expect("a count") as u32;
             if let Some(next) = others.get(s.mem, done) {
                 s.set(DONE, Value::int(done as i32 + 1));
@@ -268,7 +268,7 @@ fn connect(s: &mut Step<'_, '_>, database: Ref<Database>, version: u64) -> Value
     (of.database, of.version) = (database, version);
     let object = platform::make(s.interpreter, s.mem, Home::IDBDatabase, value_of(r));
     s.mem.edit(r).object = Value::object(object);
-    let all = s.mem.get(database).connections.push(s.mem, value_of(r));
+    let all = std::mem::take(&mut s.mem.edit(database).connections).push(s.mem, value_of(r));
     s.mem.edit(database).connections = all;
     Value::object(object)
 }

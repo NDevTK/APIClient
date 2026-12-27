@@ -63,7 +63,7 @@ struct Given {
 }
 
 fn given(s: &Step<'_, '_>) -> Given {
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let cell = |i: u32| cells.get(s.mem, i).expect("`queue` gave it each");
     let text = |i| text::whole(s.interpreter.store, s.mem, cell(i)).to_string();
     let number = |i| cell(i).as_int().expect("a number");

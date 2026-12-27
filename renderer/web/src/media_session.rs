@@ -35,7 +35,7 @@ fn part<const AT: u32>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 fn set_part<const AT: u32>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let (state, given) = (platform::state(call.mem, call.this_node()), call.given(0));
-    let cells = call.mem.get(Row::at(state)).cells;
+    let cells = *call.mem.get(Row::at(state)).cells;
     cells.set(call.mem, AT, given);
     Ok(Value::UNDEFINED)
 }
@@ -165,7 +165,7 @@ pub const METADATA: &[Built] = &[
         |call| {
             let images = images(call, call.given(0))?;
             let state = platform::state(call.mem, call.this_node());
-            let cells = call.mem.get(Row::at(state)).cells;
+            let cells = *call.mem.get(Row::at(state)).cells;
             cells.set(call.mem, ARTWORK, images);
             Ok(Value::UNDEFINED)
         },

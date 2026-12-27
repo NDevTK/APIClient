@@ -495,7 +495,7 @@ pub fn line(store: &Store, mem: &Mem, state: Ref<Row>) -> Line {
     let dashes = match state::get(mem, state, cell::DASH) {
         Value::HOLE => Vec::new(),
         of => {
-            let cells = mem.get(Row::at(of)).cells;
+            let cells = *mem.get(Row::at(of)).cells;
             cells.iter(mem).map(|v| number_of(v) as f32).collect()
         }
     };

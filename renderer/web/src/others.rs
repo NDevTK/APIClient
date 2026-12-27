@@ -111,13 +111,13 @@ pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: &[u32]) {
 }
 
 pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
-    let others = mem.get(window::site(interpreter, mem)).others;
+    let others = *mem.get(window::site(interpreter, mem)).others;
     others.iter(mem).map(frames::at).collect()
 }
 
 /// How many windows of the page are known here whose containers are not, but for the outermost, which has none.
 pub fn count(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
-    let others = mem.get(window::site(interpreter, mem)).others;
+    let others = *mem.get(window::site(interpreter, mem)).others;
     others.len().saturating_sub(1)
 }
 
@@ -277,7 +277,7 @@ pub fn posts(
         to.into_iter().chain([Row::value(kept), said]),
     );
     let numbers = |mem: &Mem, of: Value| {
-        let of = mem.get(Row::at(of)).cells;
+        let of = *mem.get(Row::at(of)).cells;
         Vec::from_iter(of.iter(mem).map(number))
     };
     for of in numbers(mem, starts) {
@@ -314,13 +314,13 @@ fn waits(interpreter: &mut Interpreter<'_>, mem: &mut Mem, parts: impl IntoItera
     let parts = List::default().extend(mem, parts);
     let parts = Row::value(Row::of(mem, parts));
     let posting = posting(interpreter, mem);
-    let waits = mem.get(posting).waits.push(mem, parts);
+    let waits = std::mem::take(&mut mem.edit(posting).waits).push(mem, parts);
     mem.edit(posting).waits = waits;
     goes_on(interpreter, mem);
 }
 
 fn cells<const N: usize>(mem: &Mem, row: Ref<Row>) -> [Value; N] {
-    let cells = mem.get(row).cells;
+    let cells = *mem.get(row).cells;
     std::array::from_fn(|i| cells.get(mem, i as u32).expect("each part"))
 }
 
@@ -339,7 +339,7 @@ pub fn taken(interpreter: &mut Interpreter<'_>, mem: &mut Mem, bytes: u32) {
 /// Says those that there is room for.
 fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let posting = posting(interpreter, mem);
-    let all = mem.get(posting).waits;
+    let all = *mem.get(posting).waits;
     let mut said = 0;
     while mem.get(posting).said < ROOM
         && let Some(post) = all.get(mem, said)

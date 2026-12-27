@@ -19,7 +19,7 @@ use crate::visit::{self, Happened};
 use crate::window;
 use cookies::{Host, SameSite, Source, Uri, path_match};
 use renderer_base::Text;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, OWN, Step};
@@ -135,7 +135,7 @@ impl Row {
         self.value != Value::HOLE && self.expiry >= now.floor()
     }
 
-    fn all(mem: &Mem, list: List) -> Vec<Row> {
+    fn all(mem: &Mem, list: Cells) -> Vec<Row> {
         let at = |i| list.get(mem, i).expect("a row is whole");
         let number = |i| at(i).as_number().expect("a number of a row");
         let rows = (0..list.len()).step_by(EACH as usize);
@@ -231,7 +231,8 @@ pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
     for cookie in found {
         let cookie = text::of_str(mem, cookie);
         if let Some(row) = received(interpreter, mem, cookie, true) {
-            let Cookies { found, written, .. } = *mem.get(r);
+            let of = mem.edit(r);
+            let [found, written] = [&mut of.found, &mut of.written].map(std::mem::take);
             let [found, written] = [found, written].map(|list| without(mem, list, &row));
             let found = found.extend(mem, row.cells());
             let of = mem.edit(r);
@@ -244,7 +245,7 @@ pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
 
 /// The rows of the list but for those of this cookie.
 fn without(mem: &mut Mem, list: List, row: &Row) -> List {
-    let mut all = Row::all(mem, list);
+    let mut all = Row::all(mem, *list);
     let count = all.len();
     all.retain(|old| !old.is_same(row));
     match all.len() == count {
@@ -359,7 +360,7 @@ pub fn sets(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: Value) -> b
         return false;
     };
     let r = cookies(interpreter, mem);
-    let (found, written) = (mem.get(r).found, mem.get(r).written);
+    let (found, written) = (*mem.get(r).found, *mem.get(r).written);
     let old = Row::all(mem, written)
         .into_iter()
         .position(|old| old.is_same(&row));
@@ -384,7 +385,7 @@ pub fn sets(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: Value) -> b
             }
         }
         None => {
-            let written = written.extend(mem, row.cells());
+            let written = std::mem::take(&mut mem.edit(r).written).extend(mem, row.cells());
             mem.edit(r).written = written;
         }
     }
@@ -411,7 +412,7 @@ pub fn listed(
     whole: Value,
 ) -> Vec<Row> {
     let r = cookies(interpreter, mem);
-    let (found, written) = (mem.get(r).found, mem.get(r).written);
+    let (found, written) = (*mem.get(r).found, *mem.get(r).written);
     let mut known = Row::all(mem, written);
     known.retain(|row| row.value != Value::HOLE);
     known.extend(Row::all(mem, found));
@@ -430,7 +431,7 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
     let r = cookies(s.interpreter, s.mem);
     let store: &Store = s.interpreter.store;
     if s.stage() == 0 && s.mem.get(r).is_asked == 0 {
-        let found = Row::all(s.mem, s.mem.get(r).found);
+        let found = Row::all(s.mem, *s.mem.get(r).found);
         let now = s.interpreter.now(s.mem) / 1000.0;
         let whole =
             need!(said(store, s.mem, found, &address.path, now).map_err(|fault| s.fault(fault)));
@@ -442,14 +443,14 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
         let of = s.mem.edit(r);
         (of.is_asked, of.outside) = (1, outside);
     }
-    let (outside, written) = (s.mem.get(r).outside, s.mem.get(r).written);
+    let (outside, written) = (s.mem.get(r).outside, *s.mem.get(r).written);
     if written.is_empty() {
         return Next::Return(outside);
     }
     let Some(outside) = example(s.mem, outside).filter(|v| text::is_text(*v)) else {
         return Next::Gap("the cookies of a page that finds an unknown without an example");
     };
-    let known = Row::all(s.mem, s.mem.get(r).found);
+    let known = Row::all(s.mem, *s.mem.get(r).found);
     let mut rows = rows_of(store, s.mem, outside, known);
     let written = Row::all(s.mem, written);
     rows.retain(|row| !written.iter().any(|new| new.is_same(row)));

@@ -10,7 +10,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, NEW, attribute, does, web};
 use crate::platform;
 use crate::tasks;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -44,7 +44,7 @@ fn this(call: &Call<'_, '_>) -> Ref<Transfer> {
 
 /// The type and the data.
 fn parts(mem: &Mem, entry: Value) -> [Value; 2] {
-    let cells = mem.get(Row::at(entry)).cells;
+    let cells = *mem.get(Row::at(entry)).cells;
     [0, 1].map(|i| cells.get(mem, i).expect("an entry has two parts"))
 }
 
@@ -56,9 +56,9 @@ fn entries(mem: &Mem, r: Ref<Transfer>) -> Vec<Value> {
     mem.get(r).entries.iter(mem).collect()
 }
 
-fn files(mem: &Mem, r: Ref<Transfer>) -> List<Value> {
+fn files(mem: &Mem, r: Ref<Transfer>) -> Cells<Value> {
     let state = platform::state(mem, mem.get(r).files.as_object().expect("made with it"));
-    mem.get(Row::at(state)).cells
+    *mem.get(Row::at(state)).cells
 }
 
 /// Gives the store other entries. Its FileList stays the same object, and its types are listed anew when they are asked for.

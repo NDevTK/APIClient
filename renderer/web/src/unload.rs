@@ -87,12 +87,12 @@ pub fn hide(s: &mut Step<'_, '_>) -> Next {
         }
         _ => {
             let rest = s.row(REST);
-            let cells = s.mem.get(rest).cells;
+            let cells = *s.mem.get(rest).cells;
             let Some(last) = cells.len().checked_sub(1) else {
                 return Next::Return(Value::UNDEFINED);
             };
             let realm = cells.get(s.mem, last).expect("one of them");
-            let cells = cells.cut(s.mem, last);
+            let cells = std::mem::take(&mut s.mem.edit(rest).cells).cut(s.mem, last);
             s.mem.edit(rest).cells = cells;
             let hide = Value::int(web(s.interpreter.store).hide.number());
             s.run(Machine::InRealm, [realm, hide], OWN, 3)

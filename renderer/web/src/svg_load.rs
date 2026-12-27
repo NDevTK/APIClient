@@ -118,8 +118,8 @@ pub fn loads(s: &mut Step<'_, '_>) -> Next {
                     && hears(s.interpreter, s.mem, at)
                 {
                     let row = Row::at(s.at(ALL));
-                    let cells = s.mem.get(row).cells;
-                    let cells = cells.push(s.mem, Value::object(at));
+                    let cells =
+                        std::mem::take(&mut s.mem.edit(row).cells).push(s.mem, Value::object(at));
                     s.mem.edit(row).cells = cells;
                 }
                 match node::composed_after(s.mem, document, at) {
@@ -131,7 +131,7 @@ pub fn loads(s: &mut Step<'_, '_>) -> Next {
         }
         _ => {
             let next = s.number(NEXT);
-            let cells = s.mem.get(Row::at(s.at(ALL))).cells;
+            let cells = *s.mem.get(Row::at(s.at(ALL))).cells;
             let Some(r) = cells.get(s.mem, next as u32) else {
                 return Next::Return(Value::UNDEFINED);
             };

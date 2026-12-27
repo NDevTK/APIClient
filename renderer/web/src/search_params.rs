@@ -10,7 +10,7 @@ use crate::url_record::{Part, answer, encodes, is_known, string, text_of};
 use encoding::Encoding;
 use renderer_content::code::Compare;
 use renderer_content::store::Name;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop, regexp};
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
@@ -108,7 +108,7 @@ pub const PARAMS: &[Built] = &[
     steps("append", 2, |s| {
         with_list(s, |s, r| {
             let (name, value) = (argument(s, 0), argument(s, 1));
-            let list = s.mem.get(r).list.extend(s.mem, [name, value]);
+            let list = std::mem::take(&mut s.mem.edit(r).list).extend(s.mem, [name, value]);
             Ok(Made::Changed(list))
         })
     }),
@@ -175,8 +175,7 @@ pub const PARAMS: &[Built] = &[
             if stage == 0 {
                 return listed(s);
             }
-            let list = s.mem.get(of(s.mem, s.object(B))).list;
-            let row = Row::value(Row::of(s.mem, list));
+            let row = row(s.mem, s.object(B));
             s.run(web(s.interpreter.store).write_form, [row], OWN, 2)
         }
     }),
@@ -192,14 +191,14 @@ fn new(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         read(store, call.mem, r, whole, true);
     } else {
         // A record's names and values by turns, or a sequence of sequences.
-        let given = call.mem.get(Row::at(given)).cells;
+        let given = *call.mem.get(Row::at(given)).cells;
         let mut list = Vec::new();
         for v in (0..given.len()).filter_map(|i| given.get(call.mem, i)) {
             if text::is_text(v) {
                 list.push(v);
                 continue;
             }
-            let pair = call.mem.get(Row::at(v)).cells;
+            let pair = *call.mem.get(Row::at(v)).cells;
             if pair.len() != 2 {
                 let why = "Failed to construct 'URLSearchParams': Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements";
                 return Err(call.type_error(why));
@@ -219,13 +218,13 @@ fn new(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 /// An argument of a member, a text or an unknown, or a hole.
 fn argument(s: &Step<'_, '_>, i: u32) -> Value {
-    let given = s.mem.get(s.row(C)).cells;
+    let given = *s.mem.get(s.row(C)).cells;
     given.get(s.mem, i).unwrap_or(Value::HOLE)
 }
 
 /// Makes unknowns of the arguments that are from outside, once, so that each question is about the same one.
 fn take_arguments(s: &mut Step<'_, '_>) {
-    let given = s.mem.get(s.row(C)).cells;
+    let given = *s.mem.get(s.row(C)).cells;
     let mut list: Vec<Value> = (0..given.len())
         .filter_map(|i| given.get(s.mem, i))
         .collect();
@@ -238,11 +237,11 @@ fn take_arguments(s: &mut Step<'_, '_>) {
 }
 
 fn pairs(mem: &Mem, r: Ref<Params>) -> impl Iterator<Item = [Value; 2]> {
-    let list = mem.get(r).list;
+    let list = *mem.get(r).list;
     (0..list.len() / 2).map(move |i| pair(mem, list, i).expect("inside of the list"))
 }
 
-fn pair(mem: &Mem, list: List, i: u32) -> Option<[Value; 2]> {
+fn pair(mem: &Mem, list: Cells, i: u32) -> Option<[Value; 2]> {
     Some([list.get(mem, i * 2)?, list.get(mem, i * 2 + 1)?])
 }
 
@@ -275,12 +274,14 @@ fn with_list(
             match need!(does(s, r)) {
                 Made::Is(v) => Next::Return(v),
                 Made::Changed(list) => {
+                    let now = *list;
                     s.mem.edit(r).list = list;
                     if s.mem.get(r).url == Value::NULL {
                         return Next::Return(Value::UNDEFINED);
                     }
                     // URL §6.2 "update a URLSearchParams object".
-                    let row = Row::value(Row::of(s.mem, list));
+                    let row = now.copied(s.mem);
+                    let row = Row::value(Row::of(s.mem, row));
                     s.run(web(s.interpreter.store).write_form, [row], OWN, 2)
                 }
             }
@@ -450,7 +451,8 @@ pub fn divide(s: &mut Step<'_, '_>) -> Next {
             let (pieces, at) = (s.object(PIECES), s.number(AT) as u32);
             let piece = s.interpreter.own(s.mem, pieces, Key::Index(at));
             let Some(piece) = piece.map(|piece| piece.value) else {
-                let list = s.mem.get(s.row(LIST)).cells;
+                let list = s.row(LIST);
+                let list = std::mem::take(&mut s.mem.edit(list).cells);
                 let new = s.mem.edit(r);
                 (new.list, new.whole) = (list, Value::HOLE);
                 return Next::Return(Value::UNDEFINED);
@@ -467,7 +469,7 @@ pub fn divide(s: &mut Step<'_, '_>) -> Next {
                 };
                 let pair = [name, value].map(|v| reads::form(store, s.mem, v));
                 let list = s.row(LIST);
-                let cells = s.mem.get(list).cells.extend(s.mem, pair);
+                let cells = std::mem::take(&mut s.mem.edit(list).cells).extend(s.mem, pair);
                 s.mem.edit(list).cells = cells;
             }
             s.set_number(AT, f64::from(at + 1));
@@ -494,7 +496,7 @@ pub fn write(s: &mut Step<'_, '_>) -> Next {
             s.to(1)
         }
         1 => {
-            let (list, at) = (s.mem.get(s.row(A)).cells, s.number(AT) as u32);
+            let (list, at) = (*s.mem.get(s.row(A)).cells, s.number(AT) as u32);
             match list.get(s.mem, at) {
                 Some(v) if is_known(s.mem, v) && s.at(B).as_int().unwrap_or(0) != 0 => {
                     let of = Encoding::of_number(s.at(B).as_int().unwrap_or(0) as u8);
@@ -538,7 +540,7 @@ pub fn ready(store: &Store, mem: &Mem, params: Ref<Object>) -> Option<(Machine, 
 
 /// The list as `write` takes it.
 pub fn row(mem: &mut Mem, params: Ref<Object>) -> Value {
-    let list = mem.get(of(mem, params)).list;
+    let list = mem.get(of(mem, params)).list.copied(mem);
     Row::value(Row::of(mem, list))
 }
 
@@ -546,7 +548,7 @@ pub fn row(mem: &mut Mem, params: Ref<Object>) -> Value {
 pub fn known(store: &Store, mem: &mut Mem, r: Ref<Object>) -> Option<Value> {
     let is_one = platform::implements(store, mem, r, Home::URLSearchParams);
     let r = is_one.then(|| of(mem, r))?;
-    let (list, whole) = (mem.get(r).list, mem.get(r).whole);
+    let (list, whole) = (*mem.get(r).list, mem.get(r).whole);
     let mut out = String::new();
     let mut texts = Vec::new();
     for i in 0..list.len() {
@@ -560,5 +562,5 @@ pub fn known(store: &Store, mem: &mut Mem, r: Ref<Object>) -> Option<Value> {
 }
 
 pub fn pair_at(mem: &Mem, params: Ref<Object>, i: u32) -> Option<[Value; 2]> {
-    pair(mem, mem.get(of(mem, params)).list, i)
+    pair(mem, *mem.get(of(mem, params)).list, i)
 }

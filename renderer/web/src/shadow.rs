@@ -256,7 +256,7 @@ pub fn is_serialized(mem: &Mem, root: Ref<Node>, asked: bool, given: Value) -> b
     if given == Value::HOLE {
         return false;
     }
-    let all = mem.get(Row::at(given)).cells;
+    let all = *mem.get(Row::at(given)).cells;
     (0..all.len()).any(|i| all.get(mem, i) == Some(Value::object(root)))
 }
 

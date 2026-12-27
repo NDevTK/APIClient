@@ -167,7 +167,7 @@ fn beside(s: &mut Step<'_, '_>, side: Side) -> Next {
         if parent.is_none() {
             return Next::Return(Value::UNDEFINED);
         }
-        let given = s.mem.get(Row::at(s.at(C))).cells;
+        let given = *s.mem.get(Row::at(s.at(C))).cells;
         let is_given =
             |r: Ref<Node>| (0..given.len()).any(|i| given.get(s.mem, i) == Some(Value::object(r)));
         let step = |r: Ref<Node>| match side {

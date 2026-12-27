@@ -3,7 +3,7 @@
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, web};
 use crate::{event, platform, tasks};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::object::{Object, ObjectValue, Row};
@@ -45,8 +45,8 @@ const VOLUME: u32 = 3;
 const RATE: u32 = 4;
 const PITCH: u32 = 5;
 
-fn cells(mem: &Mem, r: Ref<Object>) -> List {
-    mem.get(Row::at(platform::state(mem, r))).cells
+fn cells(mem: &Mem, r: Ref<Object>) -> Cells {
+    *mem.get(Row::at(platform::state(mem, r))).cells
 }
 
 fn get<const PLACE: u32>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {

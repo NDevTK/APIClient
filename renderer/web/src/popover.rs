@@ -450,7 +450,7 @@ pub fn hide_stack(s: &mut Step<'_, '_>) -> Next {
                 return Next::Return(Value::UNDEFINED);
             }
             // Those that a listener showed meanwhile.
-            let stay = s.mem.get(s.row(STAY)).cells;
+            let stay = *s.mem.get(s.row(STAY)).cells;
             let stay: Vec<_> = stay.iter(s.mem).map(node::of_value).collect();
             let more: Vec<_> = all(s)
                 .into_iter()
@@ -549,7 +549,7 @@ pub fn undoes(s: &mut Step<'_, '_>) -> Next {
     let Some(number) = s.at(C).as_int() else {
         return Next::Return(s.at(B));
     };
-    let cells = s.mem.get(s.row(D)).cells;
+    let cells = *s.mem.get(s.row(D)).cells;
     let mut given = [Value::HOLE; OPERANDS];
     for (i, of) in given.iter_mut().enumerate() {
         *of = cells.get(s.mem, i as u32).expect("each operand");

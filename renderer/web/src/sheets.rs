@@ -533,7 +533,7 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
         return Some([Value::name(Name::EMPTY.0), asked.address, encoding]);
     }
     let sheet = asked.answer.as_handle::<{ tag::STATE }, Row>()?;
-    let cells = mem.get(sheet).cells;
+    let cells = *mem.get(sheet).cells;
     Some([0, 1, 2].map(|i| cells.get(mem, i).expect("what `answered` put there")))
 }
 

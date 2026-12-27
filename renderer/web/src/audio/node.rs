@@ -260,12 +260,12 @@ fn edit(mem: &mut Mem, r: Ref<Object>) -> &mut Unit {
 }
 
 pub fn setting(mem: &Mem, r: Ref<Object>, at: u32) -> Value {
-    let cells = mem.get(unit(mem, r).settings).cells;
+    let cells = *mem.get(unit(mem, r).settings).cells;
     cells.get(mem, at).expect("a setting of the kind")
 }
 
 pub fn put(mem: &mut Mem, r: Ref<Object>, at: u32, v: Value) {
-    let cells = mem.get(unit(mem, r).settings).cells;
+    let cells = *mem.get(unit(mem, r).settings).cells;
     cells.set(mem, at, v);
 }
 
@@ -339,7 +339,7 @@ fn make(
     let new = platform::make(interpreter, mem, of.home, state);
     if matches!(sort, sort::ANALYSER | sort::SCRIPT) {
         let context = of_value::<Context>(mem, context);
-        let ears = mem.get(context).ears.push(mem, Value::object(new));
+        let ears = std::mem::take(&mut mem.edit(context).ears).push(mem, Value::object(new));
         mem.edit(context).ears = ears;
     }
     new
@@ -592,7 +592,7 @@ fn iir(call: &mut Call<'_, '_>, with: With) -> Made {
         None => [0, 1].map(|i| call.given(i)),
     };
     let numbers = |v: Value| -> Vec<f64> {
-        let cells = call.mem.get(Row::at(v)).cells;
+        let cells = *call.mem.get(Row::at(v)).cells;
         cells
             .iter(call.mem)
             .map(|v| v.as_number().expect("a number"))
@@ -1312,7 +1312,7 @@ pub fn context_of(mem: &Mem, r: Ref<Object>) -> &Context {
 }
 
 pub fn floats_of(mem: &Mem, row: Value) -> Vec<f32> {
-    let cells = mem.get(Row::at(row)).cells;
+    let cells = *mem.get(Row::at(row)).cells;
     let cells = cells.iter(mem);
     cells
         .map(|v| v.as_number().expect("a number") as f32)
@@ -1321,7 +1321,7 @@ pub fn floats_of(mem: &Mem, row: Value) -> Vec<f32> {
 
 pub fn iir_weights(mem: &Mem, r: Ref<Object>) -> iir::Weights {
     let [forward, back] = [set::FORWARD, set::BACK].map(|at| {
-        let cells = mem.get(Row::at(setting(mem, r, at))).cells;
+        let cells = *mem.get(Row::at(setting(mem, r, at))).cells;
         let cells = cells.iter(mem);
         cells
             .map(|v| v.as_number().expect("a number"))
@@ -1443,7 +1443,7 @@ fn starts(s: &mut Step<'_, '_>) -> Next {
         writes(s.mem, this, schedule);
     }
     let of = of_value::<Context>(s.mem, context);
-    let started = s.mem.get(of).started.push(s.mem, Value::object(this));
+    let started = std::mem::take(&mut s.mem.edit(of).started).push(s.mem, Value::object(this));
     s.mem.edit(of).started = started;
     render::wakes(s.interpreter, s.mem, context);
     Next::Return(Value::UNDEFINED)
@@ -1573,14 +1573,14 @@ fn links(
 ) {
     if is_param(s, to) {
         let dial = of::<super::Dial>(s.mem, to);
-        let links = s.mem.get(dial).links;
+        let links = std::mem::take(&mut s.mem.edit(dial).links);
         let links = how(s.mem, links);
         s.mem.edit(dial).links = links;
         return;
     }
     let row = unit(s.mem, to).inputs.get(s.mem, input);
     let row = Row::at(row.expect("an input"));
-    let links = s.mem.get(row).cells;
+    let links = std::mem::take(&mut s.mem.edit(row).cells);
     let links = how(s.mem, links);
     s.mem.edit(row).cells = links;
 }
@@ -1619,11 +1619,11 @@ fn connects(s: &mut Step<'_, '_>) -> Next {
         return next;
     }
     let (output, input) = (Value::number(output), Value::number(input));
-    let leads = unit(s.mem, this).leads;
+    let leads = *unit(s.mem, this).leads;
     let old: Vec<Value> = leads.iter(s.mem).collect();
     let new = [output, Value::object(to), input];
     if old.as_chunks::<3>().0.iter().all(|lead| *lead != new) {
-        let leads = leads.extend(s.mem, new);
+        let leads = std::mem::take(&mut edit(s.mem, this).leads).extend(s.mem, new);
         edit(s.mem, this).leads = leads;
         let at = input.as_number().expect("a number") as u32;
         let own = [Value::object(this), output];

@@ -89,7 +89,7 @@ pub fn told(mem: &Mem, r: Ref<Track>) -> Told {
 
 /// The path of the steps up to a place of the list.
 pub fn path(mem: &Mem, steps: Ref<Row>, length: u32) -> Path {
-    let cells = mem.get(steps).cells;
+    let cells = *mem.get(steps).cells;
     let mut all = cells.iter(mem).take(length as usize);
     let mut path = Path::new();
     while let Some(kind) = all.next() {
@@ -164,7 +164,7 @@ fn put(mem: &mut Mem, r: Ref<Track>, steps: &[Part]) {
         }
         is_closed = kind == CLOSE;
     }
-    let list = mem.get(row).cells.extend(mem, cells);
+    let list = std::mem::take(&mut mem.edit(row).cells).extend(mem, cells);
     mem.edit(row).cells = list;
     let of = mem.edit(r);
     (of.from, of.last, of.is_closed) = (from, last, is_closed.into());
