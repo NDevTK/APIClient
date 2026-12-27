@@ -121,7 +121,7 @@ impl Interpreter<'_> {
             Unary::Text => unknown::always(mem, v, Sort::Text),
             // What is no BigInt for sure becomes a number.
             Unary::BigInt | Unary::Key => {}
-            _ if unknown::sort(mem, a).is_some() => unknown::always(mem, v, Sort::Number),
+            _ if unknown::is_no_bigint(mem, a) => unknown::always(mem, v, Sort::Number),
             _ => {}
         }
         Ok(v)
