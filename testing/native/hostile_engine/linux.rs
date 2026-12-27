@@ -70,6 +70,7 @@ const ALLOWED: [c_long; 23] = [
     libc::SYS_getpid,
     libc::SYS_exit,
     libc::SYS_exit_group,
+    libc::SYS_sched_yield,
     libc::SYS_mmap,
     libc::SYS_mprotect,
     libc::SYS_tgkill,
