@@ -310,12 +310,13 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::Keys, [s.at(LEVEL), wanted], KEYS, 2)
         }
         2 => {
-            let (keys, out) = (s.mem.get(s.row(KEYS)).cells, s.row(OUT));
+            let (keys, out) = (s.row(KEYS), s.row(OUT));
             if s.at(LEVEL) == s.at(A) {
                 // Nothing lies below the object itself.
-                s.mem.edit(out).cells = keys;
+                s.mem.edit(out).cells = std::mem::take(&mut s.mem.edit(keys).cells);
                 return s.to(3);
             }
+            let keys = s.mem.get(keys).cells;
             let (level, mut at) = (s.object(LEVEL), s.number(AT) as u32);
             let end = keys.len().min(at + PIECE);
             while at < end {

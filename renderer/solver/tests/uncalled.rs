@@ -77,6 +77,32 @@ fn an_argument_is_no_attacker_s() {
     assert_eq!(records(script), ["show: GET shown"]);
 }
 
+/// A path that is led to another text runs the page again, and its call is of the function and on the object that this made.
+#[test]
+fn a_page_that_runs_again_has_its_own_function_called() {
+    let store = renderer_page::asked_store();
+    let markup = "<!doctype html><script>if (name.length > 40) fetch('long');
+        class Api { list() { if (name.startsWith('zz-')) fetch(this.base + '/' + name.slice(0, 3)); } }
+        const api = new Api; api.base = 'v2';</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    for _ in 0..2000 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    let texts = |runs: &renderer_solver::record::Runs| -> Option<String> {
+        runs.iter().map(|run| run.text.as_deref()).collect()
+    };
+    let all: Vec<_> = explorer
+        .records
+        .iter()
+        .map(|of| texts(&of.address))
+        .collect();
+    assert!(all.contains(&Some(format!("{ADDRESS}v2/zz-"))), "{all:?}");
+}
+
 /// The function is there again in a world that was let go and made again.
 #[test]
 fn a_world_that_is_made_again_has_the_function() {

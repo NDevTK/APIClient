@@ -6,7 +6,7 @@
 //! `record::words_as`. It rests on two facts. Any bytes are a `T` once `sound` has seen that they end inside their block,
 //! because a `Field` is any bits. And a reference lives as long as a borrow of `Mem`, whose blocks nobody else writes.
 
-use crate::arena::{PLAIN, RECORDS, Units, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
+use crate::arena::{CONTENT, PLAIN, RECORDS, Units, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
 use crate::packed;
 use crate::record::{Head, Record, Ref};
 use crate::table::{ENTRIES, Entry, Table, entry, new_block, set_entry};
@@ -383,6 +383,18 @@ impl Mem {
             Head::of(self.word(r.place())),
             (r.place() % PLACES) as usize,
         )
+    }
+
+    /// The same of a handle that was made in another world, which may name any place of this one: whether a record of the type begins there.
+    pub fn begins<T: Record + ?Sized>(&self, r: Ref<T>) -> bool {
+        if !self.stands(r) {
+            return false;
+        }
+        let arena = &self.heap.arena;
+        let unit = self.table.find(arena, r.place() / PLACES);
+        let offset = (r.place() % PLACES) as usize;
+        let whole = packed::unpack(arena, unit);
+        arena.state(unit) & CONTENT == RECORDS && packed::heads(&whole).any(|head| head.0 == offset)
     }
 
     /// The kind of the record `r` names, whatever `T` says; 0 for one that was reclaimed.

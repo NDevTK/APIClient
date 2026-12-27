@@ -1003,7 +1003,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let keyframe = machine(&mut tables, "keyframe", 5, animation::argument::read_one);
     let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
     let resizes = machine(&mut tables, "window resizes", 0, window::resizes);
-    let canvas_commits = machine(&mut tables, "canvas commits", 0, canvas::commits);
+    let canvas_commits = machine(&mut tables, "canvas commits", 1, canvas::commits);
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let comes_near = machine(
@@ -1083,7 +1083,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let depart = machine(&mut tables, "depart", 2, crate::history::depart);
     let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
-    let hide = machine(&mut tables, "hide", 1, crate::unload::hide);
+    let hide = machine(&mut tables, "hide", 2, crate::unload::hide);
     let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
     let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
