@@ -1254,6 +1254,11 @@ fn images_of_drawings_load_as_in_chrome() {
 }
 
 #[test]
+fn a_use_shows_what_another_file_has_as_in_chrome() {
+    check("svg-use");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }

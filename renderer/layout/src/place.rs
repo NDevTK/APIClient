@@ -49,6 +49,8 @@ pub struct Laid<'a> {
     /// The style that an element would have in one with this style.
     pub style_in: &'a StyleIn<'a>,
     pub drawn: Drawn,
+    /// The document of the file that a `use` names, once it is there.
+    pub file: &'a dyn Fn(Ref<Node>) -> Option<Ref<Node>>,
     /// What an `image` in a drawing shows, once it is there.
     pub natural: &'a dyn Fn(Ref<Node>) -> Option<Natural>,
     /// How far what is in an element's box was scrolled, asked of those that scroll.
