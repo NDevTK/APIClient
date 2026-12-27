@@ -254,10 +254,12 @@ fn the_first_request_of_a_call_has_all_its_parts() {
 #[test]
 fn a_body_of_json_is_there() {
     let script = "const save = of => { const body = JSON.stringify(of); return fetch('save', { method: 'POST', ...body && { body } }); };";
-    assert_eq!(
-        parts(&first_record(script)),
-        ["POST", "https://a.test/p/save", "{}"]
-    );
+    let own = "const save = of => { const body = typeof of === 'string' ? of : JSON.stringify(of);
+        return fetch('save', { method: 'POST', ...body && { body } }); };";
+    for script in [script, own] {
+        let expected = ["POST", "https://a.test/p/save", "{}"];
+        assert_eq!(parts(&first_record(script)), expected, "{script}");
+    }
 }
 
 /// What is said of a request does not go through the whole path that makes it, which a build with checks counts.
