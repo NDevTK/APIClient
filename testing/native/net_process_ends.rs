@@ -4,7 +4,7 @@
 //! answer completing its own send. The broker's rows: an honest stand-in asks a connection for its send, is
 //! handed a socket the zone connected to the send's peer, writes to it, and exits when its channel closes (the
 //! control); a stand-in asking a connection for a send that is not out is no longer trusted (armed); one that serves a send over
-//! another connection while its own is being made is told that there is none, and goes on with the next. A body of
+//! another connection while its own is being made, and ends the job of that, is handed none for it, and goes on with the next. A body of
 //! hundreds of UploadChunk messages crosses to a stand-in that joins them and echoes it, whole. The stand-ins
 //! are this binary, started in the network role.
 //!
@@ -70,16 +70,18 @@ fn stand_in(mode: &str) -> ! {
                 inbox: inbox.clone(),
             };
             let mut frames = MessageReader::new(reader);
+            let mut asks = 0;
             while let Some(p) = frames.read_message().expect("the zone's channel reads") {
                 let p = p.expect("well formed");
                 match ToProcess::decode(&p).expect("a message decodes") {
                     ToProcess::Configure { .. } => {}
                     ToProcess::Send { id, .. } => {
-                        let ask = if mode == "honest" { id } else { id + 1000 };
+                        asks = if mode == "honest" { id } else { id + 1000 };
                         (&chan)
                             .write_all(
                                 &FromProcess::Connect {
-                                    id: ask,
+                                    job: 1,
+                                    send: asks,
                                     cause: ConnectCause::Job,
                                 }
                                 .encode(),
@@ -93,7 +95,10 @@ fn stand_in(mode: &str) -> ! {
                         panic!("the broker's rows make no tunnel")
                     }
                     ToProcess::Cancel { .. } => panic!("the broker's rows give up no send"),
-                    ToProcess::Connected { id, socket } => {
+                    ToProcess::Resolved { job } => assert_eq!(job, 1, "the job that asked"),
+                    ToProcess::Connected { job, socket } => {
+                        assert_eq!(job, 1, "the job that asked");
+                        let id = asks;
                         // The handed socket is non-blocking, and a fresh one takes four bytes at once.
                         inbox
                             .borrow_mut()
@@ -119,10 +124,11 @@ fn stand_in(mode: &str) -> ! {
                 let mut chan = &chan;
                 chan.write_all(&said).expect("the zone's channel writes");
             };
-            // The send served meanwhile, until the zone has told of its connection, and one that waits to ask for its own by then.
+            // The send served meanwhile by its own number for a job, and one that is handed its connection.
             let (mut served, mut waits) = (None, None);
             let asks = |id| FromProcess::Connect {
-                id,
+                job: id,
+                send: id,
                 cause: ConnectCause::Job,
             };
             while let Some(p) = frames.read_message().expect("the zone's channel reads") {
@@ -133,17 +139,16 @@ fn stand_in(mode: &str) -> ! {
                         // In one piece, so that the zone reads the answer before the connection can be there.
                         let error = SendError::Network("served".to_owned());
                         let answer = FromProcess::Error { id, error };
-                        say([asks(id).encode(), answer.encode()].concat());
+                        let ended = FromProcess::JobEnded { job: id };
+                        say([asks(id).encode(), answer.encode(), ended.encode()].concat());
                     }
-                    ToProcess::Send { id, .. } => waits = Some(id),
-                    ToProcess::Connected { id, socket } if served == Some(id) => {
-                        assert!(socket.is_err(), "send {id} wants no connection any more");
-                        say(
-                            asks(waits.expect("the zone tells of it once the next is out"))
-                                .encode(),
-                        );
+                    ToProcess::Send { id, .. } => {
+                        waits = Some(id);
+                        say(asks(id).encode());
                     }
-                    ToProcess::Connected { id, socket } => {
+                    ToProcess::Resolved { job } => assert_ne!(served, Some(job), "it is over"),
+                    ToProcess::Connected { job: id, socket } => {
+                        assert_eq!(waits, Some(id), "the job of the other is over");
                         let socket = socket.expect("the zone connected the send's peer").socket;
                         let mut socket = inbox.borrow_mut().take(&socket);
                         socket.write_all(b"ping").expect("the handed socket writes");

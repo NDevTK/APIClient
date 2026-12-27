@@ -28,6 +28,12 @@ name = "net_process_connect_errors"
 path = "../../testing/native/net_process_connect_errors.rs"
 harness = false
 
+# Connections made beside each other, one to a server that takes none for a while among them.
+[[test]]
+name = "net_process_connects"
+path = "../../testing/native/net_process_connects.rs"
+harness = false
+
 [[test]]
 name = "net_process_dns"
 path = "../../testing/native/net_process_dns.rs"

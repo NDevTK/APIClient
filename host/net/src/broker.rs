@@ -1,11 +1,11 @@
-//! The zone's side of the socket broker: for a send the zone decided, it resolves the peer the send's
+//! The zone's side of the socket broker: for each connect job of a send the zone decided, it resolves the peer the send's
 //! connections reach (its proxy, else the URL's host and port) and connects one TCP socket to it, which the
 //! client hands the network process (apiclient_sandbox::socket). The network process makes no socket, connect or
 //! name lookup of its own, so it reaches only peers the zone connected for its sends.
 //!
 //! A connection is made on a thread of its own, as Chromium resolves on a worker (HostResolverSystemTask's
 //! getaddrinfo) and connects off its IO thread's critical path, so the zone's pump serves every other peer
-//! meanwhile; the thread wakes the pump when it is done.
+//! meanwhile, and one that takes long holds no other up; the thread wakes the pump when it is done, and as it knows the addresses.
 //!
 //! Named residual. Not covered: the IPv4 fallback Chromium's TransportConnectJob starts 300 ms into an IPv6
 //! attempt (kIPv6FallbackTime), and its host cache; addresses are tried in the resolver's order, one at a time.
@@ -26,7 +26,7 @@ use apiclient_net_stack::base::net_errors::{ERR_NAME_NOT_RESOLVED, ERR_TIMED_OUT
 use apiclient_sandbox::pump::Waker;
 
 use crate::host_resolver_system_task::{self, HostResolverFlags};
-use crate::protocol::{ConnectCause, NoConnection};
+use crate::protocol::NoConnection;
 use crate::tcp_socket_options::set_default_options_for_client;
 #[cfg(unix)]
 use apiclient_net_stack::base::net_errors_posix::map_connect_error;
@@ -122,58 +122,50 @@ pub(crate) struct Made {
     pub resolved: Vec<SocketAddr>,
 }
 
-/// One connection being made for a send, for the cause its Connect stated.
+/// What the thread of a connection says of it.
+pub(crate) enum Step {
+    /// It knows the addresses that it connects to (LOAD_STATE_RESOLVING_HOST is over).
+    Resolved,
+    /// Its last.
+    Made(Result<Made, NoConnection>),
+}
+
+/// One connection being made for a connect job.
 pub(crate) struct Connecting {
-    pub send: u64,
-    pub cause: ConnectCause,
-    pub peer: Peer,
-    rx: mpsc::Receiver<Result<Made, NoConnection>>,
+    rx: mpsc::Receiver<Step>,
 }
 
 impl Connecting {
-    /// Starts connecting `peer` for `send` in `partition` on a thread of its own, which wakes `waker` once done.
-    pub fn start(
-        resolver: &Resolver,
-        partition: &str,
-        send: u64,
-        cause: ConnectCause,
-        peer: Peer,
-        waker: Waker,
-    ) -> Connecting {
+    /// Starts connecting `peer` in `partition` on a thread of its own, which wakes `waker` at each step.
+    pub fn start(resolver: &Resolver, partition: &str, peer: Peer, waker: Waker) -> Connecting {
         let (tx, rx) = mpsc::channel();
         let fixed = resolver.fixed(partition, &peer);
-        let p = peer.clone();
         std::thread::spawn(move || {
-            let addrs = fixed.map_or_else(|| lookup(&p), |a| Ok(vec![a]));
-            let made = addrs.and_then(|resolved| connect(&p, resolved));
-            // The client may have dropped this connection, its process having ended.
-            let _ = tx.send(made);
-            waker.wake();
+            // The client may have dropped this connection, its job or its process having ended.
+            let say = |step| {
+                let is_wanted = tx.send(step).is_ok();
+                waker.wake();
+                is_wanted
+            };
+            let made = match fixed.map_or_else(|| lookup(&peer), |a| Ok(vec![a])) {
+                Ok(resolved) if say(Step::Resolved) => connect(&peer, resolved),
+                Ok(_) => return,
+                Err(no) => Err(no),
+            };
+            say(Step::Made(made));
         });
-        Connecting {
-            send,
-            cause,
-            peer,
-            rx,
-        }
+        Connecting { rx }
     }
 
-    /// The outcome, once made; None while the thread is still connecting.
-    pub fn poll(&self) -> Option<Result<Made, NoConnection>> {
+    /// Its next step; None while there is none. None is asked behind the last.
+    pub fn poll(&self) -> Option<Step> {
         match self.rx.try_recv() {
-            Ok(m) => Some(m),
+            Ok(step) => Some(step),
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => {
                 panic!("a connection's thread ended without answering")
             }
         }
-    }
-
-    /// The outcome, waiting for it.
-    pub fn wait(&self) -> Result<Made, NoConnection> {
-        self.rx
-            .recv()
-            .expect("a connection's thread answers before it ends")
     }
 }
 

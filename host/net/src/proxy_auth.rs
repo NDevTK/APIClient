@@ -1,5 +1,5 @@
 //! The zone's half of a CONNECT tunnel's proxy authentication (docs/net-stack-design.md §3, HTTP authentication):
-//! the profile's HttpAuthCache and, for each tunnelling send that may carry credentials, the proxy's
+//! the profile's HttpAuthCache and, for each connect job of a tunnel, the proxy's
 //! HttpAuthController, as Chromium 159.0.8154.112's HttpProxyConnectJob holds one per job. The network process
 //! holds neither: each CONNECT carries the one field computed here, and a 407 comes back as a challenge.
 //!
@@ -79,20 +79,25 @@ impl Clock for MonotonicClock {
 /// HttpNetworkTransaction's kMaxRestarts: a transaction restarted this many times fails ERR_TOO_MANY_RETRIES.
 const K_MAX_RESTARTS: usize = 32;
 
-/// A tunnelling send's controller, the endpoint its CONNECT names, whether the person's credentials may ride on
-/// it, and its transaction's restarts so far.
+/// The controller of a tunnel's connect job, with what it was made of, the endpoint its CONNECT names, and whether the person's
+/// credentials may ride on it.
 struct Tunnel {
     auth: HttpAuthController,
+    proxy: String,
+    partition: String,
     endpoint: HostPortPair,
     credentials: CredentialState,
-    restarts: usize,
+    /// The send that hears of the job's challenges.
+    send: Option<u64>,
 }
 
 pub struct ProxyAuth {
     cache: Rc<RefCell<HttpAuthCache>>,
     factory: Rc<RefCell<HttpAuthHandlerRegistryFactory>>,
-    /// Each tunnelling send's controller, from its first connection to its answer.
+    /// Each tunnelling connect job's controller, until the job ends.
     tunnels: BTreeMap<u64, Tunnel>,
+    /// How often the transaction of each send was restarted, which spans its connect jobs (CheckMaxRestarts).
+    restarts: BTreeMap<u64, usize>,
 }
 
 /// An empty HttpAuthCache ordered by the zone's tick clock.
@@ -111,6 +116,7 @@ impl Default for ProxyAuth {
                 HttpAuthHandlerRegistryFactory::create_default(None),
             )),
             tunnels: BTreeMap::new(),
+            restarts: BTreeMap::new(),
         }
     }
 }
@@ -132,15 +138,34 @@ impl ProxyAuth {
         &self.cache
     }
 
-    /// DoGenerateAuthToken for the first CONNECT of a new connection of send `send`, a tunnel through the HTTP
+    /// A controller of the proxy's challenges. That of an uncredentialed send reads a cache of its own, which holds nothing.
+    fn controller(
+        &self,
+        proxy: &str,
+        partition: &str,
+        credentials: CredentialState,
+    ) -> HttpAuthController {
+        let cache = match credentials {
+            CredentialState::Credentialed => self.cache.clone(),
+            CredentialState::Uncredentialed => new_cache(),
+        };
+        HttpAuthController::new(
+            Target::Proxy,
+            &Url::parse(proxy, None).expect("an address"),
+            &NetworkAnonymizationKey::create_same_site(partition),
+            cache,
+            self.factory.clone(),
+        )
+    }
+
+    /// DoGenerateAuthToken for the first CONNECT of a new connection of the connect job `job`, a tunnel through the HTTP
     /// proxy `proxy` (`http://host:port`) to `endpoint` in the partition `partition`, asked for `cause`: the
     /// field its controller has. A connect job's first connection makes the job's controller, whose field comes
     /// preemptively from the cache; a reconnect within the job keeps it, after OnConnectionClosed where the
-    /// connection closed under the credentials. An uncredentialed send's controller reads a cache of its own,
-    /// which holds nothing.
+    /// connection closed under the credentials.
     pub fn round(
         &mut self,
-        send: u64,
+        job: u64,
         proxy: &str,
         endpoint: HostPortPair,
         partition: &str,
@@ -149,37 +174,21 @@ impl ProxyAuth {
     ) -> Option<Field> {
         let tunnel = match cause {
             ConnectCause::Job => {
-                let cache = match credentials {
-                    CredentialState::Credentialed => self.cache.clone(),
-                    CredentialState::Uncredentialed => new_cache(),
-                };
-                // The transaction's restarts span its connect jobs (CheckMaxRestarts).
-                let restarts = self.tunnels.get(&send).map_or(0, |t| {
-                    assert_eq!(
-                        t.credentials, credentials,
-                        "send {send}'s credential state is decided once"
-                    );
-                    t.restarts
-                });
                 let tunnel = Tunnel {
-                    auth: HttpAuthController::new(
-                        Target::Proxy,
-                        &Url::parse(proxy, None).expect("an address"),
-                        &NetworkAnonymizationKey::create_same_site(partition),
-                        cache,
-                        self.factory.clone(),
-                    ),
+                    auth: self.controller(proxy, partition, credentials),
+                    proxy: proxy.to_owned(),
+                    partition: partition.to_owned(),
                     endpoint,
                     credentials,
-                    restarts,
+                    send: None,
                 };
-                self.tunnels.insert(send, tunnel);
-                self.tunnels.get_mut(&send).expect("inserted above")
+                self.tunnels.insert(job, tunnel);
+                self.tunnels.get_mut(&job).expect("inserted above")
             }
             ConnectCause::AuthReconnect | ConnectCause::AuthReconnectAfterClose => {
                 let tunnel = self
                     .tunnels
-                    .get_mut(&send)
+                    .get_mut(&job)
                     .filter(|t| t.auth.have_auth_handler())
                     .expect("the client refused a reconnect no answered challenge asked");
                 if cause == ConnectCause::AuthReconnectAfterClose {
@@ -196,17 +205,19 @@ impl ProxyAuth {
         field
     }
 
-    /// Whether send `send` may ask a reconnect within its connect job: a challenge of its tunnel chose a handler.
-    pub fn may_reconnect(&self, send: u64) -> bool {
+    /// Whether `job` may ask a reconnect within itself: a challenge of its tunnel chose a handler.
+    pub fn may_reconnect(&self, job: u64) -> bool {
         self.tunnels
-            .get(&send)
+            .get(&job)
             .is_some_and(|t| t.auth.have_auth_handler())
     }
 
     /// RestartWithAuth's CheckMaxRestarts, then the restart's field.
-    fn restart(tunnel: &mut Tunnel) -> Answer {
-        tunnel.restarts += 1;
-        if tunnel.restarts >= K_MAX_RESTARTS {
+    fn restart(tunnel: &mut Tunnel, restarts: &mut BTreeMap<u64, usize>) -> Answer {
+        let send = tunnel.send.expect("a challenge named its send");
+        let restarts = restarts.entry(send).or_default();
+        *restarts += 1;
+        if *restarts >= K_MAX_RESTARTS {
             return Answer::Fail(ERR_TOO_MANY_RETRIES);
         }
         Answer::Restart(Self::field(tunnel).map(|f| f.value))
@@ -224,12 +235,25 @@ impl ProxyAuth {
         })
     }
 
-    /// HandleProxyAuthChallenge for send `send`'s 407 `headers`, then URLRequestHttpJob's choice: an identity
+    /// HandleProxyAuthChallenge for the 407 `headers` of `job`, which `send` hears of, then URLRequestHttpJob's choice: an identity
     /// the controller chose from the cache restarts at once (IsReadyToRestartForAuth); one only the person can
     /// give is a prompt, which an uncredentialed send never shows, cancelling it; a challenge no handler answers
-    /// fails the tunnel with the controller's error. None where `send` made no tunnel the zone counted.
-    pub fn challenge(&mut self, send: u64, headers: HttpResponseHeaders) -> Option<Answer> {
-        let tunnel = self.tunnels.get_mut(&send)?;
+    /// fails the tunnel with the controller's error. A job that a send of the other credential state began has a new controller by
+    /// this one's. None where `job` made no tunnel the zone counted.
+    pub fn challenge(
+        &mut self,
+        job: u64,
+        (send, credentials): (u64, CredentialState),
+        headers: HttpResponseHeaders,
+    ) -> Option<Answer> {
+        let tunnel = self.tunnels.get(&job)?;
+        let other = (tunnel.credentials != credentials)
+            .then(|| self.controller(&tunnel.proxy, &tunnel.partition, credentials));
+        let tunnel = self.tunnels.get_mut(&job).expect("just seen");
+        if let Some(other) = other {
+            (tunnel.auth, tunnel.credentials) = (other, credentials);
+        }
+        tunnel.send = Some(send);
         let mut response = HttpResponseInfo {
             headers: Some(headers),
             ..HttpResponseInfo::default()
@@ -246,7 +270,7 @@ impl ProxyAuth {
             );
             // RestartWithAuth(AuthCredentials()): the chosen identity stays and is stored for the realm.
             tunnel.auth.reset_auth(&AuthCredentials::default());
-            return Some(Self::restart(tunnel));
+            return Some(Self::restart(tunnel, &mut self.restarts));
         }
         if tunnel.credentials == CredentialState::Uncredentialed {
             return Some(Answer::Cancel);
@@ -256,28 +280,33 @@ impl ProxyAuth {
         )))
     }
 
-    /// SetAuth: the person's `credentials` answer send `send`'s prompt; the next CONNECT carries them.
-    pub fn set_auth(&mut self, send: u64, credentials: &AuthCredentials) -> Answer {
+    /// SetAuth: the person's `credentials` answer the prompt of `job`; the next CONNECT carries them.
+    pub fn set_auth(&mut self, job: u64, credentials: &AuthCredentials) -> Answer {
         let tunnel = self
             .tunnels
-            .get_mut(&send)
-            .expect("a prompt is answered for a send whose challenge asked it");
+            .get_mut(&job)
+            .expect("a prompt is answered for a job whose challenge asked it");
         tunnel.auth.reset_auth(credentials);
-        Self::restart(tunnel)
+        Self::restart(tunnel, &mut self.restarts)
     }
 
-    /// CancelAuth: no identity answers send `send`'s prompt, so its 407 is the response.
-    pub fn cancel_auth(&mut self, send: u64) -> Answer {
+    /// CancelAuth: no identity answers the prompt of `job`, so its 407 is the response.
+    pub fn cancel_auth(&mut self, job: u64) -> Answer {
         assert!(
-            self.tunnels.contains_key(&send),
-            "a prompt is cancelled for a send whose challenge asked it"
+            self.tunnels.contains_key(&job),
+            "a prompt is cancelled for a job whose challenge asked it"
         );
         Answer::Cancel
     }
 
-    /// Send `send` was answered: its controller goes.
+    /// Send `send` was answered.
     pub fn end(&mut self, send: u64) {
-        self.tunnels.remove(&send);
+        self.restarts.remove(&send);
+    }
+
+    /// `job` is over: its controller goes.
+    pub fn end_job(&mut self, job: u64) {
+        self.tunnels.remove(&job);
     }
 }
 
@@ -313,7 +342,10 @@ mod tests {
             z.round(1, PROXY, endpoint(), "p", credentialed, ConnectCause::Job),
             None
         );
-        let Answer::Prompt(info) = z.challenge(1, challenge_407()).expect("send 1 tunnels") else {
+        let Answer::Prompt(info) = z
+            .challenge(1, (1, credentialed), challenge_407())
+            .expect("send 1 tunnels")
+        else {
             panic!("an empty cache asks the person")
         };
         assert!(info.is_proxy);
@@ -338,15 +370,9 @@ mod tests {
     #[test]
     fn a_cached_realm_restarts_without_asking() {
         let mut z = ProxyAuth::default();
+        let credentialed = CredentialState::Credentialed;
         assert_eq!(
-            z.round(
-                1,
-                PROXY,
-                endpoint(),
-                "p",
-                CredentialState::Credentialed,
-                ConnectCause::Job
-            ),
+            z.round(1, PROXY, endpoint(), "p", credentialed, ConnectCause::Job),
             None
         );
         z.cache().borrow_mut().add(
@@ -360,7 +386,8 @@ mod tests {
             "/",
         );
         assert_eq!(
-            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            z.challenge(1, (1, credentialed), challenge_407())
+                .expect("send 1 tunnels"),
             Answer::Restart(Some(FOO_BAR.to_vec()))
         );
     }
@@ -386,7 +413,8 @@ mod tests {
             None
         );
         assert_eq!(
-            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            z.challenge(1, (1, uncredentialed), challenge_407())
+                .expect("send 1 tunnels"),
             Answer::Cancel
         );
         let credentialed = CredentialState::Credentialed;
@@ -403,8 +431,15 @@ mod tests {
             b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Mystery x\r\n\r\n",
         ));
         assert_eq!(
-            z.challenge(3, unsupported).expect("send 3 tunnels"),
+            z.challenge(3, (3, uncredentialed), unsupported)
+                .expect("send 3 tunnels"),
             Answer::Fail(apiclient_net_stack::base::net_errors::ERR_PROXY_AUTH_UNSUPPORTED)
+        );
+        // A job that it began, and that a credentialed send hears of then, is answered as that one's.
+        z.round(4, PROXY, endpoint(), "p", uncredentialed, ConnectCause::Job);
+        assert_eq!(
+            z.challenge(4, (5, credentialed), challenge_407()),
+            Some(Answer::Restart(Some(FOO_BAR.to_vec())))
         );
     }
 
@@ -421,7 +456,8 @@ mod tests {
         );
         assert!(!z.may_reconnect(1));
         assert!(matches!(
-            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            z.challenge(1, (1, credentialed), challenge_407())
+                .expect("send 1 tunnels"),
             Answer::Prompt(_)
         ));
         assert!(z.may_reconnect(1));
@@ -453,37 +489,27 @@ mod tests {
     #[test]
     fn a_cancelled_prompt() {
         let mut z = ProxyAuth::default();
-        z.round(
-            1,
-            PROXY,
-            endpoint(),
-            "p",
-            CredentialState::Credentialed,
-            ConnectCause::Job,
-        );
+        let credentialed = CredentialState::Credentialed;
+        z.round(1, PROXY, endpoint(), "p", credentialed, ConnectCause::Job);
         assert!(matches!(
-            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            z.challenge(1, (1, credentialed), challenge_407())
+                .expect("send 1 tunnels"),
             Answer::Prompt(_)
         ));
         assert_eq!(z.cancel_auth(1), Answer::Cancel);
-        assert_eq!(z.challenge(2, challenge_407()), None);
+        assert_eq!(z.challenge(2, (2, credentialed), challenge_407()), None);
     }
 
     /// CheckMaxRestarts: a proxy that rejects every answer fails the send's 32nd restart ERR_TOO_MANY_RETRIES.
     #[test]
     fn the_thirty_second_restart_fails() {
         let mut z = ProxyAuth::default();
-        z.round(
-            1,
-            PROXY,
-            endpoint(),
-            "p",
-            CredentialState::Credentialed,
-            ConnectCause::Job,
-        );
+        let credentialed = CredentialState::Credentialed;
+        z.round(1, PROXY, endpoint(), "p", credentialed, ConnectCause::Job);
         for n in 1..K_MAX_RESTARTS {
             assert!(matches!(
-                z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+                z.challenge(1, (1, credentialed), challenge_407())
+                    .expect("send 1 tunnels"),
                 Answer::Prompt(_)
             ));
             let answer = z.set_auth(1, &AuthCredentials::new("foo", "bar"));
@@ -494,7 +520,8 @@ mod tests {
             );
         }
         assert!(matches!(
-            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            z.challenge(1, (1, credentialed), challenge_407())
+                .expect("send 1 tunnels"),
             Answer::Prompt(_)
         ));
         assert_eq!(
@@ -511,12 +538,14 @@ mod tests {
         let credentialed = CredentialState::Credentialed;
         z.round(1, PROXY, endpoint(), "p", credentialed, ConnectCause::Job);
         assert!(matches!(
-            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            z.challenge(1, (1, credentialed), challenge_407())
+                .expect("send 1 tunnels"),
             Answer::Prompt(_)
         ));
         z.set_auth(1, &AuthCredentials::new("foo", "bar"));
         assert!(matches!(
-            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            z.challenge(1, (1, credentialed), challenge_407())
+                .expect("send 1 tunnels"),
             Answer::Prompt(_)
         ));
         assert_eq!(
@@ -527,7 +556,8 @@ mod tests {
             b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Mystery x\r\n\r\n",
         ));
         assert_eq!(
-            z.challenge(2, unsupported).expect("send 2 tunnels"),
+            z.challenge(2, (2, credentialed), unsupported)
+                .expect("send 2 tunnels"),
             Answer::Fail(apiclient_net_stack::base::net_errors::ERR_PROXY_AUTH_UNSUPPORTED)
         );
     }

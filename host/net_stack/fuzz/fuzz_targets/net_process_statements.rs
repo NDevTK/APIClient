@@ -56,6 +56,7 @@ fuzz_target!(|data: &[u8]| {
         FromProcess::Reply { .. }
         | FromProcess::Error { .. }
         | FromProcess::Connect { .. }
+        | FromProcess::JobEnded { .. }
         | FromProcess::Written { .. } => {}
     }
 });
