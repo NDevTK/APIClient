@@ -354,10 +354,13 @@ impl Sweep<'_> {
 
 /// Shows every record of the type `T` that the world can reach, in the order in which they were made. `roots` are the places of the records
 /// the host holds. How many records of any type it reached.
+///
+/// `from`: only those made from this place on, as far as the stack, the roots, one another or a block that no other world shares names them.
 pub(crate) fn each<T: Record + ?Sized>(
     mem: &Mem,
     stack: &Stack,
     roots: &[u64],
+    from: u64,
     show: &mut dyn FnMut(Ref<T>, &T),
 ) -> usize {
     let arena = &mem.heap.arena;
@@ -365,8 +368,8 @@ pub(crate) fn each<T: Record + ?Sized>(
         arena,
         kinds: &mem.heap.kinds,
         table: &mem.table,
-        from: 0,
-        marks: Marks::new(0),
+        from,
+        marks: Marks::new(from),
         left: Vec::new(),
         near: Box::new([(u64::MAX, ZERO); NEAR]),
         by: "the host",
@@ -378,6 +381,9 @@ pub(crate) fn each<T: Record + ?Sized>(
     tracer.by = "a frame";
     for place in cells.iter().filter_map(|cell| cell.place()) {
         tracer.reach(place);
+    }
+    if from > 0 && mem.table.top != ZERO {
+        tracer.own(mem.table.top, mem.table.height, 0);
     }
     let others = stack.others(mem);
     for (from, to) in std::iter::once((below.start, below.end)).chain(others) {
