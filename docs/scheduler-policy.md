@@ -54,7 +54,7 @@ By age alone a request that needs two parameters at once was not made within 8M 
 
 **All solvers together have half of the machine's memory**, or what the machine has left for them where that is less, each as much as the others (`share` in host/src/solving/mod.rs). The zone states it with each slice of work, so one more page takes from the others at their next slice, and `Explorer::within` shares it out. The half is a placeholder: solving is work behind the page that the person sees, and the half leaves as much to all else. What settles it is how much the person's pages and other programs take on real machines beside solvers of real sites, seen as the count of @SOLVERPAUSED and the time that the system pages.
 
-A new function and a new request count for one turn alone, and a finding for nothing beyond its place. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
+A new function and a new request count for one turn alone, and a finding for nothing beyond its place. A request is new where none went to its address by its method, or where a parameter, a header or a member of its body has a name that none had there, or it names another operation of its server; another value makes a record and nothing new. Before that each of 45 envelopes that error reports of forced paths sent to one address on the saved tldraw.com brought its path a turn before all others. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
 
 ## What a unit of work costs
 

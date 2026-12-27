@@ -1151,9 +1151,7 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Ask(asked) => {
-                    let count = self.records.len();
                     self.asked(&mut here, asked, true);
-                    here.brings |= self.records.len() > count;
                 }
                 Rest::Leaves(leaves) => self.leaves(&mut here, leaves, is_visit),
                 Rest::Waits { time, .. } => {
@@ -1657,7 +1655,7 @@ pub(crate) struct Here {
     pub aim: Option<Aim>,
     pub rank: Rank,
     /// Whether it came to code or made a request in this turn that no path had.
-    brings: bool,
+    pub(crate) brings: bool,
 }
 
 impl Here {
