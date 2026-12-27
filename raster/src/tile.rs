@@ -93,6 +93,16 @@ impl Tile {
         &mut self.pixels[within]
     }
 
+    /// The same to be read.
+    pub(crate) fn seen(&self, y: i32, left: i32, right: i32) -> &[Pixel] {
+        &self.pixels[self.within(y, left, right)]
+    }
+
+    /// The pixel at a place inside.
+    pub(crate) fn at(&self, x: i32, y: i32) -> Pixel {
+        self.pixels[self.within(y, x, x).start]
+    }
+
     fn within(&self, y: i32, left: i32, right: i32) -> Range<usize> {
         let start = (y - self.area.top) as usize * self.area.width() as usize;
         let of = |x: i32| start + (x - self.area.left) as usize;

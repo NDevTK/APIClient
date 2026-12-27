@@ -360,12 +360,30 @@ impl Walk {
                 is_light: has(style, "mask-mode", "luminance") || is_own && is_light(tree, of),
             }
         });
-        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
-        match filter::steps(style, "filter", current) {
+        let of_place = place.clone();
+        let mut around = || {
+            let bounds = figure.as_ref().map(Figure::bounds);
+            let of = || bounds_of(tree, r, style, (&of_place, &mut *faces), canvas);
+            bounds.or_else(of).unwrap_or_default()
+        };
+        let subject = &mut filter::Subject {
+            tree,
+            element: r,
+            bounds: &mut around,
+            port,
+            is_drawn: true,
+        };
+        match filter::steps(style, "filter", subject) {
             Ok(None) => {}
             Ok(Some(steps)) => {
+                let has_element = steps.iter().any(|step| !step.is_function());
                 let place_in = (place.within, place.clip.take());
                 place.within = canvas.filtered(place_in, steps, has_group);
+                if has_element {
+                    // It may show something where the element shows nothing.
+                    let (nothing, nowhere) = (Paint::Color([0; 4]), Shape::Rect(Rect::default()));
+                    canvas.put(place.within, None, nowhere, nothing);
+                }
             }
             Err(gap) => canvas.gap(gap),
         }
