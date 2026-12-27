@@ -1029,14 +1029,6 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Script(Script::Missing(code)) => {
-                    match self.takes_place(&mut here, code) {
-                        Some(true) => {
-                            self.rests_where_due(&here);
-                            continue;
-                        }
-                        Some(false) => break false,
-                        None => {}
-                    }
                     if renderer_js::make(self.store, code, u32::MAX >> 1).is_err() {
                         break false;
                     }
@@ -1077,7 +1069,6 @@ impl<'s> Explorer<'s> {
                 | Rest::Fired(_)
                 | Rest::Acts(_)
                 | Rest::Missed(_) => {}
-                Rest::Gave => self.gave(&mut here),
                 Rest::Ask(asked) => {
                     if !self.asked(&mut here, asked, false) {
                         break false;
@@ -1253,6 +1244,7 @@ impl<'s> Explorer<'s> {
         let thrown = loop {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
+            self.pages.has_person = is_visit && self.person.is_some();
             self.pages.frame = is_visit && self.shows_more(here.way.work);
             self.rests_between(&here);
             let start = self.pages.interpreter.start;
@@ -1295,12 +1287,6 @@ impl<'s> Explorer<'s> {
                     return self.outside.push(*Self::rested(root, here, work));
                 }
                 Rest::Script(Script::Missing(code)) => {
-                    match self.takes_place(&mut here, code) {
-                        Some(true) => continue,
-                        Some(false) => return self.loses(here),
-                        None => {}
-                    }
-                    self.meets(&here, code);
                     here.brings = true;
                     here.way.is_new = true;
                     self.called.insert(code);
@@ -1385,10 +1371,7 @@ impl<'s> Explorer<'s> {
                     }
                     let time = match self.is_behind_call(&mut here) {
                         // What the page would go on with is what it does on the path where nobody called.
-                        Some(false) => {
-                            self.finds_uncalled(&mut here, Stands::Over);
-                            break Pages::thrown(&self.world);
-                        }
+                        Some(false) => break Pages::thrown(&self.world),
                         Some(true) => None,
                         None => time,
                     };
@@ -1442,7 +1425,6 @@ impl<'s> Explorer<'s> {
                     }
                 },
                 Rest::Missed(what) => here.way.missed = Some(what),
-                Rest::Gave => self.gave(&mut here),
                 Rest::Acts(by) => {
                     if !self.acts_by(&mut here, by) {
                         return self.loses(here);

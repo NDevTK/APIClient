@@ -484,13 +484,7 @@ impl Explorer<'_> {
         if asks && is_served && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             let is_new = self.record(here, asked, entry) && self.is_another(name);
-            // Where the page goes on with what such a function gave, it asks for what it asks for anyway.
-            let is_placed = here
-                .way
-                .called()
-                .is_some_and(|called| called.instead.is_some());
-            let is_calls = is_of_a_script(asked.purpose) && (is_new || !is_placed);
-            if is_calls || is_new && asked.purpose.runs() {
+            if is_of_a_script(asked.purpose) || is_new && asked.purpose.runs() {
                 self.has_asked(here);
             }
             self.asked_new += u64::from(is_new && is_of_a_script(asked.purpose));

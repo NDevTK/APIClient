@@ -90,8 +90,6 @@ pub(crate) struct Way {
     pub work: u64,
     /// It ran a text, or code that no path had run, so it may have made functions that nobody knows of.
     pub is_new: bool,
-    /// What `World::now` gave where it called a function that nothing had called, or 0.
-    pub placed: u64,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
     pub assumed: u64,
     pub requests: Requests,

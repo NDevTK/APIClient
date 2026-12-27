@@ -117,7 +117,7 @@ impl Solving {
     }
 
     /// It is closed, whoever wants that, and its page hears of it.
-    fn leaves_picker(&mut self) {
+    pub fn leaves_picker(&mut self) {
         let Some(own) = self.picker.take() else {
             return;
         };

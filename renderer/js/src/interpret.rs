@@ -161,8 +161,6 @@ pub struct Interpreter<'s> {
     pub start: f64,
     /// What the draws of a new path begin with.
     pub seed: u64,
-    /// The function whose next call a run rests at, as at the first one of any: its number, or -1 for none.
-    pub meets: i64,
 }
 
 /// The keys that a rest leaves out, in so many cells or in an array.
@@ -217,7 +215,6 @@ impl<'s> Interpreter<'s> {
             registers: Vec::new(),
             start: 0.0,
             seed: 0,
-            meets: -1,
         }
     }
 
@@ -957,8 +954,7 @@ impl<'s> Interpreter<'s> {
                 let id = $id as u32;
                 // One that another thread made since this run began has sites this thread remembers nothing for yet.
                 let sites = self.seen.len();
-                let is_met = i64::from(id) == self.meets;
-                match store.made(id).filter(|code| code.last_site() <= sites && !is_met) {
+                match store.made(id).filter(|code| code.last_site() <= sites) {
                     Some(code) => code,
                     None => break Err(Before::Missing(id)),
                 }

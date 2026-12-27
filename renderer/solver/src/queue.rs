@@ -9,7 +9,6 @@
 
 use crate::attack::Site;
 use crate::explorer::Item;
-use crate::in_place::Ground;
 use crate::tally::{Stage, Tally};
 use crate::way::Way;
 use renderer_base::hash::Seeded;
@@ -50,10 +49,6 @@ pub(crate) enum To {
     Site(Rc<Site>),
     /// A call of the function of this code, which nothing in the page was seen to do.
     Call(u32),
-    /// The same, in the place of a call of the function of the second one.
-    InPlace(u32, u32),
-    /// The same, on this ground.
-    Again(u32, Ground),
     /// A made up reply to a request of this method and address without its query.
     Reply(Name),
 }
@@ -228,7 +223,7 @@ pub(crate) struct Queue {
     /// had.
     calls: HashMap<Arm, (usize, u32), Seeded>,
     /// Of the call that had the last turn: where it stood.
-    pub stage: Option<Stage>,
+    stage: Option<Stage>,
     count: u64,
     numbers: HashMap<To, Arm, Seeded>,
     /// How many turns each arm had, by its number.
@@ -401,11 +396,6 @@ impl Queue {
         }
     }
 
-    /// Whether the call asked for nothing yet.
-    pub fn is_to_ask(&self, arm: Arm) -> bool {
-        self.calls.contains_key(&arm)
-    }
-
     /// The path that has its turn asked for something, for which this call was made.
     pub fn has_asked(&mut self, arm: Arm) {
         if let Some(stage) = self.stage {
@@ -434,13 +424,10 @@ impl Queue {
         let next = self.next_call.filter(is_next);
         let next = next.map(|kind| (Stage::of(kind, false, 0), None));
         // Of two of which the same is said, the one that is further.
-        let next = waiting
-            .chain(next)
-            .max_by(|(a, one_goes), (b, other_goes)| {
-                let [one, other] = [a, b].map(|stage| self.tally.value(*stage));
-                let further = a.cmp(b).then(one_goes.is_some().cmp(&other_goes.is_some()));
-                one.total_cmp(&other).then(further)
-            });
+        let next = waiting.chain(next).max_by(|(a, _), (b, _)| {
+            let [one, other] = [a, b].map(|stage| self.tally.value(*stage));
+            one.total_cmp(&other).then(a.cmp(b))
+        });
         let (stage, arm) = next.expect("something waits there");
         self.stage = Some(stage);
         let Some(arm) = arm else {
@@ -502,9 +489,7 @@ impl Queue {
             let of = match to {
                 To::Question(..) => &mut all[0],
                 To::Message(_) | To::Click(..) => &mut all[1],
-                To::Site(_) | To::Reply(_) | To::Call(_) | To::InPlace(..) | To::Again(..) => {
-                    continue;
-                }
+                To::Site(_) | To::Reply(_) | To::Call(_) => continue,
             };
             of[0] += 1;
             of[1] += usize::from(self.served[*arm as usize] > 0);

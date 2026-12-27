@@ -152,8 +152,7 @@ impl Explorer<'_> {
         if self.queue.let_go(&mut has_room) {
             return true;
         }
-        let placed = self.uncalled.in_place.bases();
-        for base in placed.chain(self.uncalled.bases.iter_mut().rev()) {
+        for base in self.uncalled.bases.iter_mut().rev() {
             base.stand.let_go();
             if has_room() {
                 return true;

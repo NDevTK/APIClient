@@ -8,7 +8,7 @@ fn main() {
     for file in std::env::args().skip(1) {
         let bytes = std::fs::read(&file).expect("a file that is read");
         let (size, begun) = (bytes.len(), Instant::now());
-        let mut compiler = Compiler::new(bytes.into());
+        let mut compiler = Compiler::new(bytes.into(), std::sync::Arc::default());
         let made = loop {
             match compiler.step(&mut Work::new(1000)) {
                 Step::More => {}

@@ -11,13 +11,12 @@ mod workers;
 
 use renderer_base::Work;
 use renderer_dom::{Changes, Node, Tree, node};
-use renderer_heap::{Heap, Kind, List, Mem, Ref, Value, World, record};
+use renderer_heap::{Heap, Kind, Mem, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
-pub use renderer_js::closures::Held;
-use renderer_js::closures::{self, Closure, Met};
+use renderer_js::closures::Closure;
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine::{self, Machine, operands};
-use renderer_js::object::{Class, Object, ObjectValue, Row};
+use renderer_js::object::{ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
@@ -41,9 +40,10 @@ pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags};
 use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
+pub use renderer_web::simple_dialog::Kind as Asks;
+use renderer_web::simple_dialog::{self, Dialog};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
-use renderer_web::uncalled;
 pub use renderer_web::visit::{
     Act, Browser, Changed, Entry, Framing, Happened, Hints, How, Key, Keys, Noted, Pointer, Visit,
     Window,
@@ -77,6 +77,8 @@ record! {
         into: Ref<Frame>,
                 /// The request that the script on top of the stack stands still for.
         pauses: Ref<Request>,
+        /// The dialog that it stands still for.
+        dialog: Ref<Dialog>,
         /// The request that the machine at the bottom of the stack ends.
         running: Ref<Request>,
                 /// The title that who runs the page was told, and the number of the document's change that was the last by then.
@@ -234,8 +236,6 @@ pub enum Rest {
     Fired(Value),
     /// How the person does what [`Pages::click`] asked for, or none where nobody can click that element: it is clicked all the same.
     Acts(Option<By>),
-    /// The function that was called in the place of another returned, and who called it is to go on with that: [`Pages::call_in_place`].
-    Gave,
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
     /// An agent of the page has had its turn while another does nothing ([`Pages::is_idle`]), which may have what comes until this moment of its
@@ -294,6 +294,8 @@ pub struct Pages<'s> {
     pub prints_errors: bool,
     /// Whether what a page does is noted for [`Pages::happened`].
     pub notes: bool,
+    /// Whether a person has the page before them: what it asks them in a dialog waits for [`Pages::answers_dialog`].
+    pub has_person: bool,
     /// Whether the page rests once as soon as none of its tasks runs, with [`Rest::Frame`].
     pub frame: bool,
     /// Has the page rest once as soon as none of its tasks runs and at least so many began, with [`Rest::Between`].
@@ -331,6 +333,7 @@ impl<'s> Pages<'s> {
             asks_writes: false,
             prints_errors: false,
             notes: false,
+            has_person: false,
             frame: false,
             between: None,
             now: None,
@@ -599,6 +602,15 @@ impl<'s> Pages<'s> {
         self.waits_again(world);
     }
 
+    /// The person has answered the dialog of this number, by OK or not, with this in the field of a prompt. One that no script waits for any
+    /// more is over.
+    pub fn answers_dialog(&mut self, world: &mut World, number: u32, is_ok: bool, text: &str) {
+        let page = world.anchor::<Page>();
+        if let Some(dialog) = world.mem.get(page).dialog.some() {
+            simple_dialog::answers(self.store, &mut world.mem, dialog, (number, is_ok, text));
+        }
+    }
+
     /// Another document is to take the place of the page's: first of all else it is asked whether it wants the person to be asked,
     /// which [`Rest::MayLeave`] says. Whether they are asked, and what they said, is for who runs the page.
     pub fn asks_to_leave(&self, world: &mut World) {
@@ -706,48 +718,6 @@ impl<'s> Pages<'s> {
         self.waits_again(world);
     }
 
-    /// The call that the page is about to do, where it rests because the code of the function is not made or was to be met.
-    pub fn met(&self, world: &World) -> Option<Met> {
-        closures::met(self.store, &world.mem, &world.stack)
-    }
-
-    /// Calls the function in the place of the one that the page is about to call, where that is not to construct. Its arguments are those of
-    /// that call where they are, or have, functions of the page; what is data, and what it takes beyond them, the source says as for
-    /// [`Pages::call`]. Where the page took the function from an object, and this one is a member of another under the same name, that object
-    /// has the other's members from here on, for who looks at the rest of them later.
-    pub fn call_in_place(&mut self, world: &mut World, of: &Closure, source: Name) -> bool {
-        let Some(met) = self.met(world) else {
-            return false;
-        };
-        let machine = web(self.store).calls_in_place;
-        self.at_top(world, |interpreter, mem| {
-            tasks::sets_aside(interpreter, mem);
-        });
-        self.interpreter.stand(&world.mem, Self::path(world));
-        let mem = &mut world.mem;
-        let held = Held::of(self.store, mem, of.this, Value::object(of.function));
-        let into = met.held.zip(held).filter(|(a, b)| a.name == b.name);
-        let mut this = met.this;
-        match into {
-            Some((held, other)) => self.interpreter.becomes(mem, held.object, other.object),
-            None if this.as_object().is_some() => this = of.this,
-            None => {}
-        }
-        let takes = of.takes(self.store).max(0) as usize;
-        let given = (0..takes.max(met.given.len())).map(|at| {
-            let given = met.given.get(at).copied();
-            given.filter(|v| does(mem, *v)).unwrap_or(Value::HOLE)
-        });
-        let given: Vec<Value> = given.collect();
-        let row = List::default().extend(mem, given);
-        let row = Row::value(Row::of(mem, row));
-        let given = [Value::object(of.function), this, Value::name(source.0), row];
-        let (mem, stack) = (&mut world.mem, &mut world.stack);
-        self.interpreter.exchanges(mem, stack, machine, given);
-        self.waits_again(world);
-        true
-    }
-
     /// The page goes on with what it was about to do before such a call.
     pub fn takes_aside(&mut self, world: &mut World) {
         self.at_top(world, |interpreter, mem| {
@@ -766,13 +736,6 @@ impl<'s> Pages<'s> {
     /// Whether the function that was called so gave a promise that is not settled.
     pub fn owes_result(&mut self, world: &mut World) -> bool {
         self.at_top(world, |interpreter, mem| tasks::is_owed(interpreter, mem))
-    }
-
-    /// Whether the last such call threw, once nothing runs.
-    pub fn has_thrown(&mut self, world: &mut World) -> bool {
-        self.at_top(world, |interpreter, mem| {
-            tasks::has_given(interpreter, mem).is_none()
-        })
     }
 
     /// The texts of what the page asks for, which say where their units came from.
@@ -901,6 +864,7 @@ impl<'s> Pages<'s> {
         self.interpreter.stand(&world.mem, Self::path(world));
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
+        of.has_person = self.has_person;
         loop {
             if let Some(missed) = thread(&mut self.interpreter).missed.pop() {
                 return Rest::Missed(missed);
@@ -949,6 +913,16 @@ impl<'s> Pages<'s> {
     /// The page's own agent goes on, or says why it does not.
     fn goes_on(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         let page = world.anchor::<Page>();
+        if let Some(dialog) = world.mem.get(page).dialog.some() {
+            if !world.mem.get(dialog).is_answered() {
+                return Some(Rest::Waits {
+                    requests: self.open_requests(world),
+                    time: None,
+                });
+            }
+            world.mem.edit(page).dialog = Ref::NONE;
+            machine::answer(&mut world.stack, Value::handle::<{ tag::STATE }, _>(dialog));
+        }
         if let Some(pauses) = world.mem.get(page).pauses.some() {
             if world.mem.get(pauses).answer == Value::HOLE {
                 return Some(Rest::Waits {
@@ -1024,6 +998,7 @@ impl<'s> Pages<'s> {
         let of = world.mem.edit(page);
         let (here, into, running) = (of.here, of.into, of.running);
         (of.parses, of.running, of.pauses) = (0, Ref::NONE, Ref::NONE);
+        of.dialog = Ref::NONE;
         self.enter(world, here);
         for frame in [here, into] {
             // A script whose turn is next keeps its insertion point.
@@ -1563,10 +1538,11 @@ impl<'s> Pages<'s> {
                     world.mem.edit(page).pauses = request;
                     return None;
                 }
-                machine::answer(&mut world.stack, Value::UNDEFINED);
-                if uncalled::is_gave(self.store, call) {
-                    return Some(Rest::Gave);
+                if let Some(dialog) = simple_dialog::opened(self.store, call, value) {
+                    world.mem.edit(page).dialog = dialog;
+                    return None;
                 }
+                machine::answer(&mut world.stack, Value::UNDEFINED);
                 if let Some(by) = By::told(self.store, call, value) {
                     return Some(Rest::Acts(by));
                 }
@@ -1582,14 +1558,4 @@ impl<'s> Pages<'s> {
             rest => Some(Rest::Script(rest)),
         }
     }
-}
-
-/// Whether the value is a function, or an ordinary object that has one as a member.
-fn does(mem: &Mem, v: Value) -> bool {
-    let is_function = |of: &Object| of.is(Class::Function) || of.is(Class::Bound);
-    v.as_object().map(|r| mem.get(r)).is_some_and(|of| {
-        let is_plain = of.is(Class::Ordinary);
-        let mut members = of.values(mem).filter_map(Value::as_object);
-        is_function(of) || is_plain && members.any(|r| is_function(mem.get(r)))
-    })
 }

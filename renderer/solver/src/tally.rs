@@ -1,31 +1,13 @@
 //! What the calls brought that nothing in a page made, by why each was made and how long it went on: docs/scheduler-policy.md. The next turn
 //! goes to the one of which that says the most.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
-/// That of the calls of functions which make one that names an address.
-pub(crate) const HOLDS: usize = 3;
+/// How many reasons there are: see `uncalled::For::kind`.
+pub(crate) const KINDS: usize = 4;
 
-/// That of the calls in the place of another that has the function's name.
-pub(crate) const IN_PLACE: usize = 4;
-
-/// That of the calls at another moment.
-pub(crate) const AGAIN: usize = 5;
-
-/// That of such calls once the function returned, as who called it goes on.
-pub(crate) const RETURNED: usize = 6;
-
-/// That of the calls in the place of another that has not.
-pub(crate) const ELSEWHERE: usize = 7;
-
-/// The first of those of functions which name an address.
-const NAMES: usize = 8;
-
-/// That of the calls of functions which name an address, at each moment of the page for itself: one where all of them lack something says nothing
-/// of the next. `is_again`: they were found elsewhere.
-pub(crate) fn names_at(moment: usize, is_again: bool) -> usize {
-    NAMES + 2 * moment + usize::from(is_again)
-}
+/// That of the calls of functions which name an address.
+pub(crate) const NAMES: usize = 3;
 
 /// How many stages there are: the first turn, and then each time three times as many as all before it, the last of them without an end.
 const STAGES: usize = 8;
@@ -33,21 +15,11 @@ const STAGES: usize = 8;
 /// The most work of a turn, as the product gives it.
 const TURN: f64 = 1000.0;
 
-/// How many turns the call of a function that names an address has as one, since few ask for anything before: half as many again as the 17 to 22
-/// that a method of NocoDB's interface takes, whose client joins its settings anew for each request.
-const WHOLE: u32 = 32;
-
-/// How many calls of functions that name an address are taken to have asked before the first did.
-///
-/// A placeholder: of those of NocoDB's interface one in three asks at a moment where it can, and where one in three does, four of a hundred
-/// pages would give up on them behind eight that did not.
-const LIKELY: f64 = 3.0;
-
 /// Where a call stands: why it was made, and how many turns it had.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) struct Stage {
     is_led: bool,
-    kind: u16,
+    kind: u8,
     of: u8,
 }
 
@@ -58,27 +30,16 @@ struct Brought {
     work: u64,
 }
 
-impl Brought {
-    const NONE: Brought = Brought {
-        requests: 0,
-        work: 0,
-    };
-}
-
 #[derive(Default)]
-pub(crate) struct Tally(HashMap<(bool, u16), [Brought; STAGES]>);
+pub(crate) struct Tally([[[Brought; STAGES]; KINDS]; 2]);
 
 impl Stage {
     /// `is_led`: its first path is at its end, and one goes on that was led to another arm.
     pub fn of(kind: usize, is_led: bool, turns: u32) -> Stage {
-        let of = match (kind == IN_PLACE || kind >= NAMES) && turns < WHOLE {
-            true => 0,
-            false => (u32::BITS - turns.leading_zeros()).div_ceil(2) as usize,
-        };
-        // Where a question led to the path it says little why the function was called.
-        let kind = if is_led { 0 } else { kind };
+        let of = (u32::BITS - turns.leading_zeros()).div_ceil(2) as usize;
+        debug_assert!(kind < KINDS, "{kind} is no reason");
         Stage {
-            kind: u16::try_from(kind).expect("a page has fewer moments"),
+            kind: kind as u8,
             is_led,
             of: of.min(STAGES - 1) as u8,
         }
@@ -90,9 +51,9 @@ impl Tally {
     /// beside another: without such a one there is none beside it.
     fn counts(&mut self, stage: Stage, count: impl Fn(&mut Brought)) {
         let of = usize::from(stage.of);
-        let is_beside = usize::from(stage.kind) < HOLDS;
-        for kind in BTreeSet::from([if is_beside { 0 } else { stage.kind }, stage.kind]) {
-            count(&mut self.0.entry((stage.is_led, kind)).or_default()[of]);
+        let kind = usize::from(stage.kind);
+        for kind in BTreeSet::from([if kind == NAMES { NAMES } else { 0 }, kind]) {
+            count(&mut self.0[usize::from(stage.is_led)][kind][of]);
         }
     }
 
@@ -108,24 +69,12 @@ impl Tally {
     /// whichever says the most. One request more than came is taken to come of the turns of a single call, so that what nobody tried yet is
     /// tried, and a longer way later than a shorter one.
     pub fn value(&self, stage: Stage) -> f64 {
-        let kind = usize::from(stage.kind);
-        // Where a function names an address and nothing was tried with it, more has to speak against it.
-        let is_likely = kind == IN_PLACE || kind >= NAMES && (kind - NAMES).is_multiple_of(2);
-        let like = match is_likely {
-            true => LIKELY,
-            false => 1.0,
-        };
-        let (mut requests, mut work, mut most) = (like, 0.0, 0.0);
-        let all = self.0.get(&(stage.is_led, stage.kind));
-        let all = all.unwrap_or(&[Brought::NONE; STAGES]).iter();
+        let (mut requests, mut work, mut most) = (1.0, 0.0, 0.0);
+        let all = self.0[usize::from(stage.is_led)][usize::from(stage.kind)].iter();
         for (i, brought) in all.enumerate().skip(usize::from(stage.of)) {
             requests += f64::from(brought.requests);
             work += brought.work as f64;
-            let way = match i {
-                0 if kind == IN_PLACE || kind >= NAMES => WHOLE,
-                _ => 1 << (2 * i),
-            };
-            most = f64::max(most, requests / (work + like * TURN * f64::from(way)));
+            most = f64::max(most, requests / (work + TURN * f64::from(1 << (2 * i))));
         }
         most
     }

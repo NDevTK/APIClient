@@ -861,7 +861,7 @@ impl<'s> Interpreter<'s> {
         let sites = self.sites();
         self.store
             .made(number)
-            .filter(|code| code.last_site() <= sites && i64::from(number) != self.meets)
+            .filter(|code| code.last_site() <= sites)
     }
 }
 

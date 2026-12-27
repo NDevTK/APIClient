@@ -101,9 +101,7 @@ record! {
         /// Whether a sheet that a script of the parser waits for stands in the body, for which the parser itself waits: see `sheets::halts`.
         pub halts: u16,
         /// The referrer policy that a meta element of the document that is read ahead stated, as `referrer` numbers them, or 0.
-        pub scouted_policy: u8,
-        /// Whether the timer that runs was set aside with what waited.
-        is_aside: u8,
+        pub scouted_policy: u16,
         /// The requests of sheets by their addresses, once there is one, and those of elements whose sheets import others: see `imports`.
         pub imports: Ref<Map>,
         pub importers: List<Value>,
@@ -449,9 +447,7 @@ pub fn sets_aside(interpreter: &Interpreter<'_>, mem: &mut Mem) {
         called = called.push(mem, task);
     }
     let called = Row::of(mem, called);
-    let all = mem.edit(r);
-    all.called = called;
-    all.is_aside = u8::from(all.nesting > 0);
+    mem.edit(r).called = called;
 }
 
 pub fn takes_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
@@ -473,12 +469,6 @@ pub fn takes_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 pub fn gave(interpreter: &Interpreter<'_>, mem: &mut Mem, v: Value) {
     let called = *mem.get(mem.get(of(interpreter, mem)).called).cells;
     called.set(mem, 0, v);
-}
-
-/// What it gave, if it did.
-pub fn has_given(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Value> {
-    let called = *mem.get(mem.get(of(interpreter, mem)).called).cells;
-    called.get(mem, 0).filter(|v| *v != Value::HOLE)
 }
 
 /// Whether what it gave is a promise that is not settled.
@@ -697,8 +687,7 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             let nesting = s.mem.get(me).nesting;
-            let running = s.mem.edit(all);
-            (running.nesting, running.is_aside) = (nesting, 0);
+            s.mem.edit(all).nesting = nesting;
             s.catch_at(THREW);
             let (handler, window) = (s.at(B), s.at(renderer_js::machine::D));
             if text::is_text(handler) {
@@ -716,9 +705,7 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
             s.run(web(s.interpreter.store).report, [thrown], GOT, RETURNED)
         }
         _ => {
-            let running = s.mem.edit(all);
-            running.nesting = 0;
-            let is_aside = std::mem::take(&mut running.is_aside) != 0;
+            s.mem.edit(all).nesting = 0;
             let of = s.mem.get(me);
             let (id, every, nesting) = (of.id, of.every, of.nesting);
             if of.machine == Value::HOLE {
@@ -727,11 +714,6 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
             if every < 0.0 {
                 let timers = *s.mem.get(all).timers;
                 timers.set(s.mem, id - 1, Value::HOLE);
-                return Next::Return(Value::UNDEFINED);
-            }
-            if is_aside {
-                let row = s.mem.get(all).called;
-                Row::push(s.mem, row, s.at(A));
                 return Next::Return(Value::UNDEFINED);
             }
             s.mem.edit(me).nesting = nesting.saturating_add(1);

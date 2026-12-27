@@ -5,7 +5,6 @@ use renderer_heap::{List, Value};
 use renderer_js::builtins::promise;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
 use renderer_js::object::Row;
-use renderer_js::store::{Name, Store};
 
 /// Calls the function in `A` with this `this` in `B` and so many arguments as `D` says, or constructs with it where that is less than none.
 /// The arguments are the members `1`, `2` and so on of what the JSON text says that the source of the name in `C` holds, so that any of them
@@ -65,60 +64,4 @@ pub fn call(s: &mut Step<'_, '_>) -> Next {
             Next::Return(Value::UNDEFINED)
         }
     }
-}
-
-/// Calls the function in `A` with the `this` in `B` in the place of another that the page was about to call. The `Row` in `D` has the arguments
-/// of that call, with a hole for each that the source of the name in `C` says, as for [`call`].
-pub fn in_place(s: &mut Step<'_, '_>) -> Next {
-    const GIVEN: usize = OWN;
-    const LIST: usize = OWN + 1;
-    const NEXT: usize = OWN + 2;
-    match s.stage() {
-        0 => {
-            let none = Value::name(s.interpreter.store.name("{}").0);
-            s.run(Machine::ReadSource, [s.at(C), none], GIVEN, 1)
-        }
-        1 => {
-            let list = Row::of(s.mem, List::default());
-            s.set(LIST, Row::value(list));
-            s.run(Machine::ReadJson, [s.at(GIVEN)], GIVEN, 2)
-        }
-        2 => {
-            let (list, all) = (Row::at(s.at(LIST)), *s.mem.get(Row::at(s.at(D))).cells);
-            loop {
-                let at = s.mem.get(list).cells.len();
-                match all.get(s.mem, at) {
-                    Some(Value::HOLE) => {
-                        let name = s.interpreter.store.name(&format!("argument {}", at + 1));
-                        return s.get_name(s.at(GIVEN), name, NEXT, 3);
-                    }
-                    Some(given) => Row::push(s.mem, list, given),
-                    None => {
-                        let cells = *s.mem.get(list).cells;
-                        let given = (0..at).filter_map(|i| cells.get(s.mem, i));
-                        let given: Vec<Value> = given.collect();
-                        return s.call(s.at(A), s.at(B), &given, NEXT, 4);
-                    }
-                }
-            }
-        }
-        3 => {
-            let (list, next) = (Row::at(s.at(LIST)), s.at(NEXT));
-            Row::push(s.mem, list, next);
-            s.to(2)
-        }
-        4 => {
-            let call = Value::name(s.interpreter.store.name(GAVE).0);
-            s.run(Machine::Host, [call, s.at(NEXT)], GIVEN, 5)
-        }
-        _ => Next::Return(s.at(NEXT)),
-    }
-}
-
-/// The host's call that says what a function gave that was called in the place of another.
-const GAVE: &str = "gave";
-
-/// Whether the host's call is that one.
-pub fn is_gave(store: &Store, call: Name) -> bool {
-    call == store.name(GAVE)
 }

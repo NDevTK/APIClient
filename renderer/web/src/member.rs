@@ -330,8 +330,6 @@ pub struct Web {
     pub clicked: Machine,
     /// `uncalled::call`.
     pub calls: Machine,
-    /// `uncalled::in_place`.
-    pub calls_in_place: Machine,
     pub points: Machine,
     pub turns: Machine,
     pub types: Machine,
@@ -410,6 +408,8 @@ pub struct Thread {
     pub missed: Vec<&'static str>,
     /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
     pub notes: bool,
+    /// Whether a person has the page before them, who answers its dialogs.
+    pub has_person: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1059,7 +1059,6 @@ pub fn tables(is_asked: bool) -> Tables {
     let worker_failed = machine(&mut tables, "worker failed", 1, crate::worker::failed);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
-    let calls_in_place = machine(&mut tables, "calls_in_place", 3, crate::uncalled::in_place);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let points = machine(&mut tables, "points", 6, crate::pointer::points);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
@@ -1477,7 +1476,6 @@ pub fn tables(is_asked: bool) -> Tables {
         message,
         clicked,
         calls,
-        calls_in_place,
         points,
         turns,
         types,
@@ -1538,6 +1536,7 @@ pub fn tables(is_asked: bool) -> Tables {
             listens: Vec::new(),
             curves: HashMap::default(),
             notes: false,
+            has_person: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),

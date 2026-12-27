@@ -337,7 +337,7 @@ impl Bar<'_> {
         }
         self.sheet.keep_in(Some(within));
         match &shown.editing {
-            Some(edit) => self.edited(own, from, within, edit),
+            Some(edit) => edited(self.sheet, self.scale, own, (from, within), edit),
             None => {
                 let mut x = from[0];
                 for (part, ink) in parts(&shown.front_tab().address) {
@@ -350,30 +350,36 @@ impl Bar<'_> {
         }
         self.sheet.keep_in(None);
     }
+}
 
-    /// The address as the person edits it, of which the part around the caret is seen.
-    fn edited(&mut self, own: Type, [left, baseline]: [f32; 2], within: Rect, edit: &TextEdit) {
-        let (before, after) = edit.halves();
-        let (caret, whole) = (own.width(before), own.width(&edit.text));
-        let edge = (1.5 * self.scale).round().max(1.0);
-        let room = within.right - within.left - edge;
-        let left = left - (caret - room).max(0.0);
-        let middle = (within.top + within.bottom) / 2.0;
-        let half = own.size * 0.65;
-        let mark = |left: f32, right: f32| Rect {
-            left: left.round(),
-            top: (middle - half).round(),
-            right: right.round(),
-            bottom: (middle + half).round(),
-        };
-        if edit.all {
-            self.sheet.fill(mark(left, left + whole), SELECTED);
-        }
-        let x = self.sheet.text(own, [left, baseline], before, INK);
-        self.sheet.text(own, [x, baseline], after, INK);
-        if !edit.all {
-            self.sheet.fill(mark(x, x + edge), BLUE);
-        }
+/// A line as the person edits it, of which the part around the caret is seen.
+pub fn edited(
+    sheet: &mut Sheet,
+    scale: f32,
+    own: Type,
+    ([left, baseline], within): ([f32; 2], Rect),
+    edit: &TextEdit,
+) {
+    let (before, after) = edit.halves();
+    let (caret, whole) = (own.width(before), own.width(&edit.text));
+    let edge = (1.5 * scale).round().max(1.0);
+    let room = within.right - within.left - edge;
+    let left = left - (caret - room).max(0.0);
+    let middle = (within.top + within.bottom) / 2.0;
+    let half = own.size * 0.65;
+    let mark = |left: f32, right: f32| Rect {
+        left: left.round(),
+        top: (middle - half).round(),
+        right: right.round(),
+        bottom: (middle + half).round(),
+    };
+    if edit.all {
+        sheet.fill(mark(left, left + whole), SELECTED);
+    }
+    let x = sheet.text(own, [left, baseline], before, INK);
+    sheet.text(own, [x, baseline], after, INK);
+    if !edit.all {
+        sheet.fill(mark(x, x + edge), BLUE);
     }
 }
 
