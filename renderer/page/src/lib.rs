@@ -45,7 +45,7 @@ pub use renderer_web::visit::{
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
     body, custom_elements, document, element, exchange, frames, history, javascript, links, markup,
-    person, rendering, reopen, scan, svg_load, target, visit, window, xml_markup,
+    person, rendering, reopen, scan, security_policy, svg_load, target, visit, window, xml_markup,
 };
 use renderer_xml::Parser as Xml;
 use std::sync::Arc;
@@ -732,6 +732,12 @@ impl<'s> Pages<'s> {
             .mem
             .get(world.mem.get(world.anchor::<Page>()).top)
             .parser
+    }
+
+    /// The Content Security Policies that hold in the document whose script rests, or in the worker: the text of each that is enforced and
+    /// forbids something, in the order in which they came.
+    pub fn policies(&self, world: &World) -> Vec<String> {
+        security_policy::narrowing(&self.interpreter, &world.mem)
     }
 
     /// How many exceptions were reported that no listener canceled.

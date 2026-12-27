@@ -275,6 +275,8 @@ pub struct Web {
     /// Those of `fetch` and `body`.
     pub fetched: Machine,
     pub consumed: Machine,
+    pub compiles_wasm: Machine,
+    pub streams_wasm: Machine,
     promised: Machine,
     /// Those of `clone` and `channel`.
     pub clone: Machine,
@@ -928,6 +930,8 @@ pub fn tables() -> Tables {
     let idle = machine(&mut tables, "idle", 1, tasks::idle);
     let fetched = machine(&mut tables, "fetched", 0, crate::fetch::fetched);
     let consumed = machine(&mut tables, "consumed", 1, crate::body::consumed);
+    let compiles_wasm = machine(&mut tables, "compiles_wasm", 1, crate::wasm::compiles);
+    let streams_wasm = machine(&mut tables, "streams_wasm", 0, crate::wasm::streamed);
     let promised = machine(&mut tables, "promised", 1, promised);
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
@@ -1145,6 +1149,7 @@ pub fn tables() -> Tables {
     }
     crate::ambient::console(&mut tables);
     crate::remote::functions(&mut tables);
+    crate::wasm::members(&mut tables);
     crate::css::namespace(&mut tables);
     let pairs = |home: &Home| {
         let iterable = home.interface().special.iterable;
@@ -1293,6 +1298,8 @@ pub fn tables() -> Tables {
         idle,
         fetched,
         consumed,
+        compiles_wasm,
+        streams_wasm,
         promised,
         clone,
         deliver,

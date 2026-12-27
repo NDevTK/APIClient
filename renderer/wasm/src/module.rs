@@ -1,0 +1,144 @@
+//! WebAssembly §2.5 Modules, as they are held once they are valid.
+
+use crate::op::Op;
+use crate::types::{External, GlobalType, Limits, Signature, TableType, Type};
+use std::ops::Range;
+
+/// What an import or an export is of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Func,
+    Table,
+    Memory,
+    Global,
+}
+
+impl Kind {
+    /// As the JavaScript interface's ImportExportKind has it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Func => "function",
+            Kind::Table => "table",
+            Kind::Memory => "memory",
+            Kind::Global => "global",
+        }
+    }
+}
+
+impl External {
+    pub fn kind(&self) -> Kind {
+        match self {
+            External::Func(_) => Kind::Func,
+            External::Table(_) => Kind::Table,
+            External::Memory(_) => Kind::Memory,
+            External::Global(_) => Kind::Global,
+        }
+    }
+}
+
+/// One of the instructions that §3.4.13 "Expressions" allows in a constant one, in the order of their stack.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Constant {
+    /// A number as it lies in a cell.
+    Number(u64),
+    Global(u32),
+    Null,
+    Function(u32),
+    Add32,
+    Sub32,
+    Mul32,
+    Add64,
+    Sub64,
+    Mul64,
+}
+
+/// A constant expression.
+pub type Init = Box<[Constant]>;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Passive,
+    /// It is put into this table or memory from there on.
+    Active(u32, Init),
+    /// §2.5.9 "Element Segments": it only says which functions are referred to.
+    Declarative,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Element {
+    pub of: Type,
+    pub mode: Mode,
+    pub items: Items,
+}
+
+/// What an element segment has: functions, or what expressions make.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Items {
+    Functions(Box<[u32]>),
+    Inits(Box<[Init]>),
+}
+
+impl Items {
+    pub fn len(&self) -> usize {
+        match self {
+            Items::Functions(all) => all.len(),
+            Items::Inits(all) => all.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Data {
+    pub mode: Mode,
+    /// Where its bytes stand in the module's.
+    pub bytes: Range<usize>,
+}
+
+/// A function of the module's own, ready to run.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Function {
+    pub ops: Box<[Op]>,
+    /// Where each `BranchTable` goes on.
+    pub tables: Box<[Box<[u32]>]>,
+    /// How many of its registers are parameters, locals with these, and all: of numbers and of references.
+    pub params: [u16; 2],
+    pub locals: [u16; 2],
+    pub registers: [u16; 2],
+}
+
+/// A valid module. Functions, tables, memories and globals are numbered with those that are imported first.
+#[derive(Debug, Default)]
+pub struct Module {
+    pub types: Vec<Signature>,
+    pub imports: Vec<(String, String, External)>,
+    pub exports: Vec<(String, Kind, u32)>,
+    /// The type of each function, and the code of those that are not imported.
+    pub functions: Vec<u32>,
+    pub code: Vec<Function>,
+    pub tables: Vec<(TableType, Option<Init>)>,
+    pub memories: Vec<Limits>,
+    pub globals: Vec<GlobalType>,
+    /// Those of the globals that are not imported.
+    pub inits: Vec<Init>,
+    pub elements: Vec<Element>,
+    pub data: Vec<Data>,
+    pub start: Option<u32>,
+    /// The custom sections by name, and where their contents stand in the module's bytes.
+    pub custom: Vec<(String, Range<usize>)>,
+}
+
+impl Module {
+    /// How many of the things of this kind are imported.
+    pub fn imported(&self, kind: Kind) -> usize {
+        let of = self.imports.iter().filter(|import| import.2.kind() == kind);
+        of.count()
+    }
+
+    pub fn signature(&self, function: u32) -> &Signature {
+        &self.types[self.functions[function as usize] as usize]
+    }
+}

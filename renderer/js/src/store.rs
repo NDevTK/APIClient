@@ -3,6 +3,7 @@
 
 use crate::builtins::Tables;
 use crate::pattern::Patterns;
+use crate::wasm::Modules;
 use renderer_base::{Numbered, Shelf};
 use renderer_content::store as content;
 use std::ops::Deref;
@@ -88,6 +89,7 @@ pub struct Store {
     pub content: content::Store,
     shapes: Shelf<Shape>,
     pub(crate) patterns: Patterns,
+    pub wasm: Modules,
     indexes: Mutex<Indexes>,
     /// The names of the built-in functions, by the function's number.
     natives: OnceLock<Box<[Name]>>,
@@ -113,6 +115,7 @@ impl Store {
             content: content::Store::new(),
             shapes: Shelf::default(),
             patterns: Patterns::default(),
+            wasm: Modules::default(),
             indexes: Mutex::default(),
             natives: OnceLock::new(),
             tables,

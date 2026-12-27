@@ -13,7 +13,7 @@ use apiclient_view::surface::{
 };
 use apiclient_view::unknown::spelled;
 
-use crate::panel_state::{Attack, Mark, RowRef, RowTone, RowView, Section};
+use crate::panel_state::{Attack, Mark, RowRef, RowTone, RowView, Section, section_words};
 use crate::plain_words;
 use crate::poc_steps;
 use crate::record_detail;
@@ -226,6 +226,10 @@ pub fn api(a: &ApiRow) -> Record {
 }
 
 pub fn finding(f: &FindingRow) -> Record {
+    let section = match f.policies[..] {
+        [] => Section::Proven,
+        _ => Section::Unproven,
+    };
     let mut said = vec![];
     if !f.not_asked.is_empty() {
         said.push("the server was not asked for that page".to_owned());
@@ -234,10 +238,11 @@ pub fn finding(f: &FindingRow) -> Record {
         Some(r) => format!("{} {}", r.method, r.url),
         None => format!("through {}", f.sink),
     });
-    said.push(if poc_steps::opened_address(&f.attack).is_some() {
-        "one link proves it".to_owned()
-    } else {
-        "proven in several steps".to_owned()
+    let is_one = poc_steps::opened_address(&f.attack).is_some();
+    said.push(match (f.policies.is_empty(), is_one) {
+        (true, true) => "one link proves it".to_owned(),
+        (true, false) => "proven in several steps".to_owned(),
+        (false, _) => "not proven under the page's policy".to_owned(),
     });
     let view = RowView {
         key: RowRef::Row(RowKey::Record(f.partition.clone(), f.identity)),
@@ -247,7 +252,10 @@ pub fn finding(f: &FindingRow) -> Record {
         sub: String::new(),
         fields: Vec::new(),
         attacks: Vec::new(),
-        tone: RowTone::Proven,
+        tone: match section {
+            Section::Proven => RowTone::Proven,
+            _ => RowTone::Plain,
+        },
     };
     let text = lower(&[
         &view.main,
@@ -256,10 +264,10 @@ pub fn finding(f: &FindingRow) -> Record {
         &f.sources.join("\n"),
         &f.poc,
         &f.partition,
-        "proven",
+        section_words(section).0,
     ]);
     Record {
-        section: Section::Proven,
+        section,
         view,
         said,
         learned: 0,
