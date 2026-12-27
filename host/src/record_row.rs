@@ -226,10 +226,6 @@ pub fn api(a: &ApiRow) -> Record {
 }
 
 pub fn finding(f: &FindingRow) -> Record {
-    let section = match f.policies[..] {
-        [] => Section::Proven,
-        _ => Section::Unproven,
-    };
     let mut said = vec![];
     if !f.not_asked.is_empty() {
         said.push("the server was not asked for that page".to_owned());
@@ -239,11 +235,13 @@ pub fn finding(f: &FindingRow) -> Record {
         None => format!("through {}", f.sink),
     });
     let is_one = poc_steps::opened_address(&f.attack).is_some();
-    said.push(match (f.policies.is_empty(), is_one) {
-        (true, true) => "one link proves it".to_owned(),
-        (true, false) => "proven in several steps".to_owned(),
-        (false, _) => "not proven under the page's policy".to_owned(),
+    said.push(match is_one {
+        true => "one link proves it".to_owned(),
+        false => "proven in several steps".to_owned(),
     });
+    if f.is_apart {
+        said.push("in a sandbox without the site's origin".to_owned());
+    }
     let view = RowView {
         key: RowRef::Row(RowKey::Record(f.partition.clone(), f.identity)),
         lead: String::new(),
@@ -252,10 +250,7 @@ pub fn finding(f: &FindingRow) -> Record {
         sub: String::new(),
         fields: Vec::new(),
         attacks: Vec::new(),
-        tone: match section {
-            Section::Proven => RowTone::Proven,
-            _ => RowTone::Plain,
-        },
+        tone: RowTone::Proven,
     };
     let text = lower(&[
         &view.main,
@@ -264,10 +259,10 @@ pub fn finding(f: &FindingRow) -> Record {
         &f.sources.join("\n"),
         &f.poc,
         &f.partition,
-        section_words(section).0,
+        section_words(Section::Proven).0,
     ]);
     Record {
-        section,
+        section: Section::Proven,
         view,
         said,
         learned: 0,

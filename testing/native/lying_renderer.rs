@@ -89,7 +89,7 @@ fn for_frame(message: ToHost) -> ToHost {
             *frame = Some(FrameOf {
                 window: apiclient_messages::windows::Navigable(1),
                 name: empty(),
-                sandbox: None,
+                sandbox: 0,
                 allow: Str::new("").expect("short"),
                 replaces: true,
                 goes: 0,

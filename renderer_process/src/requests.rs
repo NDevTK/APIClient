@@ -483,10 +483,7 @@ fn asking(
         Some(of) => Some(FrameOf {
             window: Navigable(of.window),
             name: Str::new(&of.name[..])?,
-            sandbox: match &of.sandbox {
-                Some(words) => Some(Str::new(&words[..])?),
-                None => None,
-            },
+            sandbox: of.sandbox.into(),
             allow: Str::new(&of.allow[..])?,
             replaces: of.replaces,
             goes: of.goes,

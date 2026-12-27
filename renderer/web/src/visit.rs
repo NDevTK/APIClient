@@ -19,6 +19,7 @@ use crate::security_policy;
 use crate::storage::{self, Kind};
 use crate::tasks;
 use crate::window::{self, Site};
+use csp::sandbox::Flags;
 use encoding::Encoding;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{Mem, Ref, Value};
@@ -531,7 +532,10 @@ fn finds(
         visit.window,
         kind,
     );
-    let is_new = root::begin(interpreter, mem, visit.within.as_ref());
+    let policies = visit.policies.iter();
+    let enforced = policies.filter(|(is_enforced, _)| *is_enforced);
+    let stated = Flags::stated(enforced.map(|(_, header)| *header));
+    let is_new = root::begin(interpreter, mem, visit.within.as_ref(), stated);
     cookie::fill(interpreter, mem, visit.cookies);
     // What the documents that are there have of it is what they wrote by now.
     if is_new {

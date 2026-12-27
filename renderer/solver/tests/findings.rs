@@ -11,7 +11,7 @@ use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::store::Store;
 use renderer_page::{Answer, Pages, Rest, Visit};
-use renderer_solver::{Came, Explorer, Finding, Key, Sink, Step, Waits};
+use renderer_solver::{Came, Explorer, Finding, Flags, Key, Sink, Step, Waits};
 
 const VISIT: &[(&str, &str)] = &[
     ("location.hash", "#a"),
@@ -335,30 +335,33 @@ fn a_policy_stops_an_attack() {
     ] {
         let found = found(page, policy);
         assert_eq!(!found.is_empty(), is_found, "{page} {policy} {found:?}");
-        assert!(found.iter().all(|of| of.policies.is_empty()));
     }
     let meta = "<meta http-equiv=content-security-policy content=\"script-src 'nonce-a'\">";
     assert_eq!(found(&format!("<head>{meta}{writes}"), "img-src *"), []);
     assert!(!found(&format!("<head>{writes}{meta}"), "img-src *").is_empty());
 }
 
-/// A finding says which policies are to be enforced where its program ran and are not wholly applied.
+/// A program runs in a sandbox that lets scripts run, and its finding says what that forbids. In one that lets none run nothing does.
 #[test]
-fn a_finding_names_the_policies_that_are_not_applied() {
+fn a_finding_says_what_a_sandbox_forbids_its_document() {
     let store = renderer_page::asked_store();
-    let policies = [
-        (true, "sandbox allow-scripts, img-src *"),
-        (false, "sandbox"),
-    ];
-    let visit = Visit {
-        policies: &policies,
-        ..Visit::of(VISIT)
+    let found = |policies: &[(bool, &str)]| {
+        let visit = Visit {
+            policies,
+            ..Visit::of(VISIT)
+        };
+        let page = "<script>document.write(name)</script>";
+        let mut explorer = Explorer::new(&store, page, &visit);
+        while explorer.turn(1000) == Waits::New {}
+        let found = explorer.findings.iter();
+        found.map(|of| of.sandbox).collect::<Vec<_>>()
     };
-    let mut explorer = Explorer::new(&store, "<script>document.write(name)</script>", &visit);
-    while explorer.turn(1000) == Waits::New {}
-    let names = |of: &Finding| of.policies == ["sandbox allow-scripts"];
-    let is_said = !explorer.findings.is_empty() && explorer.findings.iter().all(names);
-    assert!(is_said, "{:?}", explorer.findings);
+    let words = "allow-scripts allow-modals";
+    let policy = format!("sandbox {words}, img-src *");
+    let policies = [(true, &policy[..]), (false, "sandbox")];
+    assert_eq!(found(&policies), [Flags::of(Some(words))]);
+    assert_eq!(found(&[(false, "sandbox")]), [Flags::NONE]);
+    assert_eq!(found(&[(true, "sandbox allow-modals")]), []);
 }
 
 /// Whether a name is in a `Set` is not asked yet, only looked up for the name at hand. So nobody seeks a name that the page would
