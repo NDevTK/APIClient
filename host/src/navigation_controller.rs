@@ -103,6 +103,14 @@ impl NavigationController {
         Some((self.begin(Application::Reload, is_person), entry))
     }
 
+    /// The current entry of a tab that was closed begins to load as a traversal does. The documents that its entries had are gone.
+    pub fn again(&mut self) -> Option<(NavigationId, Entry)> {
+        self.entries.iter_mut().for_each(|of| of.document = None);
+        let current = self.current?;
+        let entry = self.entries[current].clone();
+        Some((self.begin(Application::Traverse(current), true), entry))
+    }
+
     /// The traversal by `delta` entries begins, with the entry it leads to; None where there is no such entry, and for a page while
     /// the person's navigation is under way.
     pub fn traverse_by_delta(

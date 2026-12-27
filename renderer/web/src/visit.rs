@@ -218,6 +218,8 @@ pub struct Keys {
 /// UI Events §3.5.1 Interface KeyboardEvent, of a key that the person presses or lets go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Key<'a> {
+    /// See `Happened::LeavesKey`.
+    pub act: u32,
     pub is_down: bool,
     pub key: &'a str,
     pub code: &'a str,
@@ -314,6 +316,8 @@ pub enum Happened {
     },
     /// A script closes this window, which is a tab's.
     Closes(u32),
+    /// The page let the keydown of this `Key::act` go, and had no use of its own for it.
+    LeavesKey(u32),
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
     /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.

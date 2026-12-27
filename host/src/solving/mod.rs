@@ -30,8 +30,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Content, Did, Input, LONGEST, Opens, Owner, Place, Size, Stores, Target,
-    Window,
+    Act as OfPointer, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place, Size,
+    Stores, Target, Window,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -50,12 +50,14 @@ use csp::sandbox::Flags;
 use fetch_metadata::Origin;
 use url::Url;
 
+use crate::accelerators::Command;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin, stated_policy,
 };
 use crate::font_service;
 use crate::page_view::{self, Picture, Sees};
 use crate::visit;
+use apiclient_zone::chrome_request::CacheMode;
 
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
@@ -150,6 +152,8 @@ pub struct Page {
     /// The bytes that are there, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
     pub stream: Option<u64>,
+    /// The person loaded it past the cache, as all that it asks for before it is loaded.
+    pub is_anew: bool,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -351,6 +355,8 @@ struct Visited {
     fates: BTreeMap<(bool, u32), (String, &'static str)>,
     /// Whether it was told that the solver has nothing left.
     is_told: bool,
+    /// The person loads it past the cache, until it is loaded.
+    is_anew: bool,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// Whether the solver ended for want of memory.
@@ -449,7 +455,12 @@ pub struct Solving {
     hand: VecDeque<Passing>,
     held: Option<Held>,
     picker: Option<Picker>,
+    /// What the browser does by the keys that pages were given last, by the page and the key's `act`, where the page has no use for them.
+    keys: VecDeque<(PageId, u32, Command)>,
 }
+
+/// More keys than a page is behind with where it answers at all.
+const KEYS: usize = 64;
 
 /// Where a navigation of a page's document leads.
 pub enum Leads {
@@ -1160,6 +1171,7 @@ impl Solving {
             namers: BTreeMap::new(),
             fates: BTreeMap::new(),
             is_told: false,
+            is_anew: page.is_anew,
             written: 0,
             is_full: false,
             is_own: false,
@@ -1399,26 +1411,50 @@ impl Solving {
             self.acts_at += 1;
             pointer.number = self.acts_at;
         }
-        if let (Input::Key { .. }, Some((id, picker))) =
-            (&input, self.picker_with_keys((id, document)))
-        {
-            return self.tells(id, picker, input);
-        }
         let own = self.shown_with(id, document).map(|of| of.window);
         let own = own.unwrap_or(Navigable::OWN);
-        // The keys go to the document that has the focus.
-        if let Input::Key { .. } = &input {
-            let focused = self.windows.tab_of(id, own);
-            let focused = focused.and_then(|tab| self.windows.focused(tab));
-            let (id, window) = focused.unwrap_or((id, own));
-            return self.person_at(id, (window, DOCUMENT), input);
-        }
         if let Input::Pointer { pointer } = &input
             && let Some(is_taken) = self.holds((id, document), pointer)
         {
             return is_taken;
         }
         self.person_at(id, (own, document), input)
+    }
+
+    /// A key of the person's in the tab of this document goes to the one that has the focus. `or`: what the browser does by it where no page has a use
+    /// for it, which is to be done at once where there is no page to ask.
+    pub fn key(&mut self, root: Root, mut key: OfKey, or: Option<Command>) -> Option<Command> {
+        self.acts_at += 1;
+        let act = self.acts_at;
+        key.act = act;
+        let input = Input::Key { key };
+        let (page, is_taken) = match self.picker_with_keys(root) {
+            Some((page, picker)) => (page, self.tells(page, picker, input)),
+            None => {
+                let own = self.shown_with(root.0, root.1).map(|of| of.window);
+                let own = own.unwrap_or(Navigable::OWN);
+                let focused = self.windows.tab_of(root.0, own);
+                let focused = focused.and_then(|tab| self.windows.focused(tab));
+                let (page, window) = focused.unwrap_or((root.0, own));
+                (page, self.person_at(page, (window, DOCUMENT), input))
+            }
+        };
+        if !is_taken {
+            return or;
+        }
+        if self.keys.len() == KEYS {
+            self.keys.pop_front();
+        }
+        self.keys.extend(or.map(|or| (page, act, or)));
+        None
+    }
+
+    /// The page leaves the key of this number. What the browser does by it, where it was given that one. Those before it are held back.
+    pub fn leaves_key(&mut self, page: PageId, act: u32) -> Option<Command> {
+        let is_it = |of: &(PageId, u32, Command)| (of.0, of.1) == (page, act);
+        let found = self.keys.iter().find(|of| is_it(of)).map(|of| of.2);
+        self.keys.retain(|of| of.0 != page || of.1 > act);
+        found
     }
 
     /// The document of a tab has such a window from now on, and what is in its frames is seen where that is.
@@ -1790,6 +1826,7 @@ impl Solving {
             from: None,
             body: document.body,
             stream: document.stream,
+            is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -2915,6 +2952,7 @@ impl Visited {
         {
             return Err(format!("the cursor {:?}", &name[..]));
         }
+        self.is_anew &= document != DOCUMENT || did != Did::Loaded;
         self.comes(at);
         self.acts_size += size(&did);
         if self.acts_size > AHEAD_BYTES {
@@ -3046,6 +3084,10 @@ impl Visited {
         let from = (by.as_ref().unwrap_or(record), self.namer_of(who, &asked)?);
         let request = requests::request(&asked, from, who.is_visits, since)?;
         let mut request = request;
+        // Chrome's FrameLoadType::kReloadBypassingCache, whose documents ask for all with FetchCacheMode::kBypassCache until they are loaded.
+        if self.is_anew && who.is_visits && request.cache_mode == CacheMode::Default {
+            request.cache_mode = CacheMode::Reload;
+        }
         request.is_behind = who.is_visits && !self.acts.is_empty();
         if let (Destination::Socket, Some(place)) = (&asked.destination, place) {
             let Some(delay) = self.sockets.delay(since, random()) else {
