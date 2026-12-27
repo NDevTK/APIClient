@@ -707,7 +707,7 @@ impl PageView {
 mod tests {
     use super::*;
     use apiclient_messages::picture::{
-        Backdrop, FILTERED, LAYERS, MEMORY, Number, STEPS, Step, TILE_BYTES,
+        Backdrop, Cut, FILTERED, LAYERS, MEMORY, Number, STEPS, Step, TILE_BYTES,
     };
 
     fn on(grounds: &[Ground]) -> Few<Layer, { LAYERS as usize }> {
@@ -956,6 +956,9 @@ mod tests {
         ];
         let mut view = PageView::default();
         view.place(place);
+        // One whose pixels stay, as those of a window do.
+        let (mut kept, mut pixels) = (PageView::default(), vec![0x33_4455; 520 * 420]);
+        kept.place(place);
         for (number, (places, backdrops)) in (1..).zip(pictures) {
             let tiles = (0..).zip(places).flat_map(|(layer, places)| {
                 (0..).zip(places).map(move |(column, place)| Tile {
@@ -979,6 +982,10 @@ mod tests {
                 frame: Arc::new(frame.clone()),
             };
             view.show(Some(new()));
+            kept.show(Some(new()));
+            let parts = kept.paint(&mut pixels, 520, number > 1);
+            let drawn = parts.iter().map(|of| of.width() * of.height()).sum::<i32>();
+            assert!(number != 2 || drawn < 500 * 400, "{parts:?}");
             if number == 5 {
                 // It is not drawn, and the next one has what changed.
                 continue;
@@ -986,7 +993,9 @@ mod tests {
             let mut alone = PageView::default();
             alone.place(place);
             alone.show(Some(new()));
-            assert!(seen(&mut view) == seen(&mut alone), "picture {number}");
+            let alone = seen(&mut alone);
+            assert!(seen(&mut view) == alone, "picture {number}");
+            assert!(pixels == alone, "picture {number} by its parts");
         }
         // A tile that says it is as it was is taken for that, below what filters it.
         let last = seen(&mut view);
@@ -1005,6 +1014,114 @@ mod tests {
             frame,
         }));
         assert!(seen(&mut view) != last && made(&view) == before);
+    }
+
+    /// A list in a round box in the page, and a longer one in that: the window moves the innermost that goes on, cuts them off, and draws no
+    /// more than that again.
+    #[test]
+    fn a_box_in_the_page_moves_before_the_page_hears_of_it() {
+        let area = |[left, top, right, bottom]: [u32; 4]| Area {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let scroller = |number, on, port: [u32; 4], round, height| Scroller {
+            number,
+            on,
+            port: area(port),
+            cut: Cut {
+                area: area(port),
+                corners: [Number(round); 4],
+            },
+            width: port[2] - port[0],
+            height,
+            left: 0,
+            top: 0,
+        };
+        let new = picture(1, 1000, (0, 0), Vec::new());
+        // Each row of a tile has its number as its colour, half seen in the inner one.
+        let row = |at: u32, alpha: u32| {
+            [at % 256 * alpha / 255, 0, 0, alpha].map(|v| u8::try_from(v).expect("a colour"))
+        };
+        for (place, alpha) in [(4, 255), (5, 102)] {
+            let all: Vec<_> = (0..TILE * TILE).map(|at| row(at / TILE, alpha)).collect();
+            new.memory.write(place * TILE_BYTES, &all);
+        }
+        let tile = |place, layer| Tile {
+            place,
+            column: 0,
+            row: 0,
+            layer,
+        };
+        let frame = Frame {
+            scrollers: Few::new(vec![
+                scroller(7, Ground::Page, [20, 10, 120, 90], 20.0, 200),
+                scroller(9, Ground::Scroller { at: 0 }, [10, 20, 60, 60], 0.0, 90),
+            ])
+            .expect("two"),
+            layers: on(&[
+                Ground::Page,
+                Ground::Scroller { at: 0 },
+                Ground::Scroller { at: 1 },
+            ]),
+            tiles: Few::new(vec![tile(4, 1), tile(5, 2)]).expect("two"),
+            ..Frame::clone(&new.frame)
+        };
+        let mut view = PageView::default();
+        view.place(Place {
+            width: 300,
+            height: 100,
+            ..Place::default()
+        });
+        view.show(Some(Picture {
+            frame: Arc::new(frame),
+            ..new
+        }));
+        let mut target = vec![0; 300 * 100];
+        view.paint(&mut target, 300, false);
+        let ground = 0x00AB_CDEF;
+        let at = |target: &[u32], x: usize, y: usize| target[y * 300 + x];
+        // Its corner is round, and nothing of it is beside it.
+        assert_eq!(
+            [(20, 10), (19, 50), (120, 50)].map(|(x, y)| at(&target, x, y)),
+            [ground; 3]
+        );
+        assert_eq!(
+            [(21, 50), (60, 10)].map(|(x, y)| at(&target, x, y)),
+            [40 << 16, 0]
+        );
+        let mixed = |inner: u32, outer: u32| (inner * 102 / 255 + (outer * 153 + 127) / 255) << 16;
+        assert_eq!(at(&target, 40, 50), mixed(20, 40));
+        // Of the page nothing is another, and of the inner one 50 are left, which is all that it goes.
+        assert!(view.turn((40.0, 50.0), (0.0, 30.0)));
+        let parts = view.paint(&mut target, 300, true);
+        let inner = raster::path::Area {
+            left: 30,
+            top: 30,
+            right: 80,
+            bottom: 70,
+        };
+        assert_eq!(parts, [inner]);
+        assert_eq!(at(&target, 40, 50), mixed(50, 40));
+        assert!(view.turn((40.0, 50.0), (0.0, 90.0)));
+        // It ends there, and the next turn is for the one around it.
+        assert!(view.turn((40.0, 50.0), (0.0, 15.0)));
+        view.paint(&mut target, 300, true);
+        assert_eq!(at(&target, 40, 50), mixed(85, 55));
+        assert_eq!(view.scrolled(), [0, 0]);
+        let mut alone = vec![0; 300 * 100];
+        view.paint(&mut alone, 300, false);
+        assert!(target == alone);
+        // Beside both it is the page's.
+        assert!(view.turn((200.0, 50.0), (0.0, 25.0)));
+        assert_eq!(view.scrolled(), [0, 25]);
+        let wants = view.sees().expect("it is new").wants();
+        let seen = wants
+            .scrollers
+            .iter()
+            .map(|of| (of.scroller, of.seen.bottom));
+        assert_eq!(seen.collect::<Vec<_>>(), [(7, 256), (9, 256)]);
     }
 
     /// A frame that asks for more than the window does: each of its layers makes what is below it a little lighter.
