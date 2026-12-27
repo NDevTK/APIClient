@@ -768,6 +768,11 @@ fn a_document_that_loads_with_a_fragment_stays_at_its_target() {
 }
 
 #[test]
+fn a_fragment_scrolls_no_picture_in_a_frame() {
+    check("fragment-svg");
+}
+
+#[test]
 fn a_frame_has_the_size_of_its_container_as_that_is_now() {
     check("resized-frame");
 }
