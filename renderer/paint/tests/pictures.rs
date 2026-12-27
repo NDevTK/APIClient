@@ -69,5 +69,6 @@ cases! {
     placed,
     shadows,
     svg,
+    tables,
     text,
 }

@@ -3,6 +3,7 @@
 
 use crate::floats::Float;
 use crate::grid::Drawn;
+use crate::place::Area;
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Holds, Position, Sides, TextStyle};
 use crate::unit::LayoutUnit;
@@ -75,8 +76,52 @@ pub struct Fragment {
     pub away: Vec<Away>,
     /// The floats in it that what stands behind it is beside as well, of a box that begins no formatting context of its own.
     pub floats: Vec<Float>,
+    /// Of a table: the part without its captions, which its borders are around. css-tables-3 §5.3.1.
+    pub frame: Option<Area>,
+    /// Of a table whose borders are collapsed: from where to where its columns go and its rows, from its corner.
+    pub slots: Option<Arc<[Vec<[LayoutUnit; 2]>; 2]>>,
+    /// Of a part of a table with cells: where those are that begin in it, which its background is seen in. §5.3.2.
+    pub seen: Vec<Area>,
     /// The tracks of a grid container.
     pub drawn: Option<Arc<Drawn>>,
+}
+
+impl Fragment {
+    /// One that has nothing of its own but its size and what stands in it.
+    pub(crate) fn of_kids(size: Point, kids: Vec<(Point, Option<FragmentId>)>) -> Fragment {
+        let zero = [LayoutUnit::ZERO; 2];
+        Fragment {
+            size,
+            parts: Parts::Blocks(kids),
+            bars: zero,
+            reach: zero,
+            inside: zero,
+            padding: [LayoutUnit::ZERO; 4],
+            ends: size,
+            asks_height: false,
+            is_asked: false,
+            before: Strut::default(),
+            behind: Strut::default(),
+            is_through: false,
+            baselines: [None; 2],
+            is_replaced: false,
+            loose: Vec::new(),
+            away: Vec::new(),
+            floats: Vec::new(),
+            frame: None,
+            slots: None,
+            seen: Vec::new(),
+            drawn: None,
+        }
+    }
+
+    /// The boxes in it, none where it has lines.
+    pub(crate) fn kids(&self) -> &[(Point, Option<FragmentId>)] {
+        match &self.parts {
+            Parts::Blocks(kids) => kids,
+            Parts::Lines(_) => &[],
+        }
+    }
 }
 
 /// An edge of a box, or its middle, as it stands in what is around it.

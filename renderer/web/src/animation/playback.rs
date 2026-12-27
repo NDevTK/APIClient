@@ -7,7 +7,6 @@ use super::{
 };
 use crate::member::web;
 use crate::{event, exception, platform, rendering, window};
-use renderer_dom::node::Changes;
 use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::promise;
@@ -503,7 +502,7 @@ fn leave(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
         list.retain(|of| *of != animation);
         let list = List::default().extend(mem, list);
         keep(interpreter, mem, r, KEPT, list);
-        Changes::note(mem, r);
+        super::moves(mem, r);
     }
 }
 
@@ -533,7 +532,7 @@ pub(super) fn set_effect(
 /// The effect, its timing or its keyframes are others.
 fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value, did_seek: bool) {
     if let Some(r) = target(mem, animation) {
-        Changes::note(mem, r);
+        super::moves(mem, r);
     }
     update(interpreter, mem, animation, did_seek, false);
 }

@@ -108,10 +108,18 @@ pub struct Lines {
     pub decorations: Vec<Option<u32>>,
 }
 
+/// What is painted of a box among the blocks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Block {
+    Own(Unit),
+    /// The collapsed borders of a table: css-tables-3 §5.3.3.1.
+    Rules(Unit),
+}
+
 #[derive(Default, Debug)]
 pub struct Group {
     /// The boxes whose backgrounds are painted, in the order of the tree, the group's own box first.
-    pub blocks: Vec<Unit>,
+    pub blocks: Vec<Block>,
     /// The groups of what floats.
     pub floats: Vec<u32>,
     pub contents: Vec<Contents>,
@@ -159,6 +167,8 @@ enum Of {
     Item(u32, u32, u32),
     /// An item of a flex container.
     Flexed(u32),
+    /// A table, behind what is in it: its collapsed borders lie on the backgrounds of its cells.
+    Rules(u32),
 }
 
 impl Unit {
@@ -206,8 +216,14 @@ impl Walk {
             context.positioned.sort_by_key(|(level, _)| *level);
             return Some(context);
         };
+        if let Of::Rules(group) = of {
+            let blocks = &mut self.context.groups[group as usize].blocks;
+            blocks.push(Block::Rules(unit));
+            return None;
+        }
         let group = self.group(laid, unit, of)?;
-        self.context.groups[group as usize].blocks.push(unit);
+        let blocks = &mut self.context.groups[group as usize].blocks;
+        blocks.push(Block::Own(unit));
         let (style, fragment) = (unit.style(laid), unit.fragment(laid));
         if style.skips {
             return None;
@@ -275,8 +291,15 @@ impl Walk {
                 }
             };
         match (&laid.contents.get(unit.of).content, &fragment.parts) {
-            (Content::Blocks(boxes), Parts::Blocks(parts)) => {
+            (
+                content @ (Content::Blocks(_) | Content::Table(_) | Content::Part(_)),
+                Parts::Blocks(parts),
+            ) => {
+                let boxes = content.kids().expect("they are boxes");
                 debug_assert_eq!(boxes.len(), parts.len(), "each box has its fragment");
+                if fragment.slots.is_some() {
+                    self.open.push((unit, Of::Rules(group)));
+                }
                 let start = self.open.len();
                 let kids = boxes.iter().zip(parts).enumerate();
                 self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
@@ -349,7 +372,11 @@ impl Walk {
 
     /// The group that a box is painted in, or none where it makes a context.
     fn group(&mut self, laid: Laid<'_>, unit: Unit, of: Of) -> Option<u32> {
-        let (Of::Own(group) | Of::Child(group) | Of::Item(group, ..) | Of::Flexed(group)) = of;
+        let (Of::Own(group)
+        | Of::Child(group)
+        | Of::Item(group, ..)
+        | Of::Flexed(group)
+        | Of::Rules(group)) = of;
         if matches!(of, Of::Own(_)) {
             return Some(group);
         }
@@ -475,6 +502,9 @@ pub trait Eye {
     /// A box, before the lines in it. What it shows itself may have a clip of its own, which joins those that were found.
     fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
 
+    /// The collapsed borders of a table, behind its cells.
+    fn rules(&mut self, _laid: Laid<'_>, _unit: Unit) {}
+
     /// A piece of a line that is no box of its own.
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
 }
@@ -565,7 +595,10 @@ impl Order {
                 };
                 let unit = context.groups[group as usize].blocks[block];
                 self.tasks.push(Task::Blocks(context, group, range));
-                eye.block(laid, &mut self.found, unit);
+                match unit {
+                    Block::Own(unit) => eye.block(laid, &mut self.found, unit),
+                    Block::Rules(unit) => eye.rules(laid, unit),
+                }
             }
             Task::Floats(context, group, float) => {
                 let floats = &context.groups[group as usize].floats;

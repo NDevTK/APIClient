@@ -7,7 +7,7 @@ use crate::flow::{Layouter, Run};
 use crate::fragment::{Away, Fragment, Parts, Piece, Point, Shows};
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
-use crate::tree::{self, Boxes, Content, Inline, Item};
+use crate::tree::{self, Boxes, Content, Inline, Item, Path};
 use crate::unit::LayoutUnit;
 use renderer_css::style::Style;
 use renderer_css::transform::{self, Flat};
@@ -395,29 +395,8 @@ impl<'a> Laid<'a> {
         // Those that it goes through, each with its element and the number of the next one in it.
         let mut path: Vec<(Stand<'a>, Ref<Node>, u32)> = Vec::new();
         for (left, place) in way.iter().enumerate().rev() {
-            if let Some(kid) = place.at {
-                let (
-                    Parts::Blocks(kids),
-                    Content::Blocks(ids) | Content::Flex(ids) | Content::Grid(ids),
-                ) = (&stand.fragment.parts, &self.contents.get(stand.id).content)
-                else {
-                    unreachable!("a child is among blocks");
-                };
-                self.enter(&stand, place.of, &mut stages);
-                path.push((stand, place.of, kid));
-                stand = match kids[kid as usize] {
-                    (by, Some(into)) => {
-                        let into = (ids[kid as usize], &**self.layouter.get(into));
-                        let drawn = stand.fragment.drawn.as_ref();
-                        let area = drawn.map(|drawn| drawn.areas[kid as usize]);
-                        let own = self.go(stand, place.of, into, by, stages.len());
-                        Stand {
-                            around: area.unwrap_or(own.around),
-                            ..own
-                        }
-                    }
-                    (_, None) => self.away(&path),
-                };
+            for kid in place.at.iter().flat_map(Path::steps).copied() {
+                stand = self.child(stand, (place.of, kid), &mut stages, &mut path);
             }
             let Some((first, last)) = place.items else {
                 continue;
@@ -447,6 +426,9 @@ impl<'a> Laid<'a> {
                     }
                     _ => self.away(&path),
                 };
+                for kid in place.inner.iter().flat_map(Path::steps).copied() {
+                    stand = self.child(stand, (place.of, kid), &mut stages, &mut path);
+                }
                 continue;
             }
             assert_eq!(
@@ -554,6 +536,35 @@ impl<'a> Laid<'a> {
     fn stage_of(self, stand: &Stand<'_>, of: Ref<Node>) -> Option<Stage> {
         let style = &self.contents.get(stand.id).style;
         self.stage(style, stand.fragment, of, stand.at, stand.by)
+    }
+
+    /// Goes from a box on the way to that of the element `of` to the child of this number.
+    fn child(
+        self,
+        stand: Stand<'a>,
+        (of, kid): (Ref<Node>, u32),
+        stages: &mut Vec<Stage>,
+        path: &mut Vec<(Stand<'a>, Ref<Node>, u32)>,
+    ) -> Stand<'a> {
+        let (Parts::Blocks(kids), Some(ids)) = (
+            &stand.fragment.parts,
+            self.contents.get(stand.id).content.kids(),
+        ) else {
+            unreachable!("a child is among blocks");
+        };
+        self.enter(&stand, of, stages);
+        path.push((stand, of, kid));
+        let (by, Some(into)) = kids[kid as usize] else {
+            return self.away(path);
+        };
+        let into = (ids[kid as usize], &**self.layouter.get(into));
+        let drawn = stand.fragment.drawn.as_ref();
+        let area = drawn.map(|drawn| drawn.areas[kid as usize]);
+        let own = self.go(stand, of, into, by, stages.len());
+        Stand {
+            around: area.unwrap_or(own.around),
+            ..own
+        }
     }
 
     /// Goes into a box of the element.
