@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the Chrome for Testing build of the followed Chromium, and current stable's where it is another version,
 # world-readable, idempotently. The wire comparison reads the followed one; web-platform behaviour is measured in
-# current stable (docs/spec/network-stack.md).
+# current stable (docs/spec/network-stack.md). A build of neither version, which this script put there before, is deleted.
 #
 # tools/chrome_roll.mjs --stable states both versions, the followed one from tools/followed_chromium.json. A driver
 # runs Chrome as an unprivileged account (its sandbox stays on), which cannot traverse root's home where puppeteer
@@ -32,3 +32,9 @@ install() {
 }
 [ -n "$VERSIONS" ] || { echo "REFUSING: tools/chrome_roll.mjs --stable states no version" >&2; exit 1; }
 for v in $VERSIONS; do install "$v"; done
+for dest in /opt/chrome-for-testing-*; do
+  grep -qxF "${dest#/opt/chrome-for-testing-}" <<<"$VERSIONS" && continue
+  if pgrep -f "^$dest/" >/dev/null; then echo "$dest is running: it stays"; continue; fi
+  echo "$dest is of neither version: deleted"
+  rm -rf "$dest"
+done
