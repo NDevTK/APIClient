@@ -141,6 +141,7 @@ impl Drawing {
             begins_below: false,
             is_light: false,
             filters: None,
+            backdrop: None,
             mode: look.mode,
             clip: look.clip,
         });

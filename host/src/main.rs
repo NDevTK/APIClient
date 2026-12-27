@@ -7,6 +7,7 @@
 //! The network process and the renderer are the programs beside this one.
 
 mod answer_record;
+mod backdrop;
 mod confirmation;
 mod egress_list;
 mod fetch;

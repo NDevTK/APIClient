@@ -2,10 +2,10 @@
 
 mod scene;
 
-use raster::filter::{Filter, Filters};
-use raster::list::{Group, List, Picture};
+use raster::filter::{Backdrop, Filter, Filters};
+use raster::list::{Group, Item, List, Paint, Picture, Shape};
 use raster::mode::Mode;
-use raster::path::Area;
+use raster::path::{Area, Rect};
 use raster::{Pixel, Tile};
 use std::fmt::Write;
 use std::path::Path;
@@ -104,8 +104,9 @@ fn draw_in_tiles(list: &List, area: Area, size: i32, text: &str) {
                 bottom: top + size,
             };
             let part = part.meet(area);
-            let mut tile = Tile::new(part);
+            let mut tile = Tile::new(picture.drawn_for(part));
             picture.draw(&mut tile);
+            let tile = tile.part(part);
             for (y, row) in (part.top..).zip(tile.pixels.chunks(part.width() as usize)) {
                 let from = (y * area.right + left) as usize;
                 let expected = &all.pixels[from..from + row.len()];
@@ -157,10 +158,59 @@ fn tiles_of_what_is_filtered_are_parts_of_the_picture() {
                     transform: None,
                     steps,
                 })),
+                backdrop: None,
             };
             list.groups.push(group);
         }
         list.items.iter_mut().for_each(|item| item.group = Some(1));
+        draw_in_tiles(&list, area, 11, text);
+    }
+}
+
+/// So it is where what is below a tile is seen through filters, twice.
+#[test]
+fn tiles_of_backdrops_are_parts_of_the_picture() {
+    let group = |parent, filters: Vec<Filter>, [left, top, right, bottom]: [f32; 4]| Group {
+        parent,
+        opacity: 0.8,
+        begins_below: false,
+        mode: Mode::SrcOver,
+        clip: None,
+        is_light: false,
+        filters: None,
+        backdrop: Some(Box::new(Backdrop {
+            filters: Filters {
+                transform: None,
+                steps: filters,
+            },
+            shape: Shape::Rect(Rect::new(left, top, right, bottom)),
+        })),
+    };
+    for text in scenes().iter().step_by(9) {
+        let (area, mut list) = scene::read(text);
+        if !list.groups.is_empty() {
+            continue;
+        }
+        let shadow = Filter::Shadow([3.0, -2.0], 1.0, [200, 0, 90, 180]);
+        list.groups.extend([
+            group(None, vec![Filter::Blur(2.2)], [3.0, 4.0, 40.5, 30.0]),
+            group(
+                None,
+                vec![Filter::Blur(5.0), shadow],
+                [20.0, -9.0, 33.0, 90.0],
+            ),
+        ]);
+        for (at, rect) in [(0, [3.0, 4.0, 40.5, 30.0]), (1, [20.0, -9.0, 33.0, 90.0])] {
+            let [left, top, right, bottom] = rect;
+            list.items.push(Item {
+                transform: None,
+                clip: None,
+                group: Some(at),
+                shape: Shape::Rect(Rect::new(left, top, right, bottom)),
+                paint: Paint::Color([10, 200, 30, 40]),
+                mode: Mode::SrcOver,
+            });
+        }
         draw_in_tiles(&list, area, 11, text);
     }
 }

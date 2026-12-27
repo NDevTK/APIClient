@@ -677,6 +677,7 @@ mod tests {
             ground: 0,
             stills: 0,
             tiles: List::new(vec![tile]).unwrap(),
+            backdrops: List::new(Vec::new()).unwrap(),
         };
         ToHost::Drawn {
             document: Document(document),
