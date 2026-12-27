@@ -932,6 +932,7 @@ impl Fetch {
             url: h.current.as_str(),
             destination: self.r.destination,
             is_prefetch: self.r.is_prefetch,
+            is_file: self.r.mode == Mode::Navigate && self.r.destination == Destination::None,
             is_workers: self
                 .r
                 .client

@@ -16,6 +16,7 @@ use crate::picker;
 use crate::pointer;
 use crate::refresh;
 use crate::root::{self, Around};
+use crate::saving::Piece;
 use crate::security_policy;
 use crate::simple_dialog;
 use crate::storage::{self, Kind};
@@ -289,6 +290,8 @@ pub enum Happened {
         said: String,
         first: String,
     },
+    /// The page has the person keep a file whose bytes it has itself.
+    Saves(Piece),
     /// The answer to `Changed::AsksToLeave`: whether the person is to be asked first.
     MayLeave(bool),
     /// A script wrote an item, or took it away where there is no value, or all items where there is no key.

@@ -899,6 +899,50 @@ fn documents_beside_each_other_are_in_one_world() {
 
 /// A script stands still for each until it is answered, and what the page does behind it comes then.
 #[test]
+fn the_bytes_of_a_page_are_kept_in_pieces() {
+    let store = renderer_page::asked_store();
+    let mut pages = Pages::new(&store);
+    (pages.notes, pages.has_person) = (true, true);
+    let mut world = World::new(&renderer_page::heap(1 << 30));
+    let sources = [("location.href", ADDRESS)];
+    pages.open(&mut world, &plain(&sources));
+    let script =
+        "<body><script>const all = Array(1500).fill(new Uint8Array(1024).map((_, i) => i));
+        for (const [name, of] of [['a.csv', all], ['', []]]) {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob(of, { type: 'text/csv' }));
+            a.download = name;
+            a.click();
+            URL.revokeObjectURL(a.href);
+        }</script>";
+    feed(&mut world, &store, script);
+    let mut pieces = Vec::new();
+    loop {
+        let rest = pages.run(&mut world, &mut Work::new(1 << 20));
+        for of in pages.happened(&mut world) {
+            if let Happened::Saves(piece) = of.what {
+                assert!(piece.address.starts_with("blob:https://a.test/"));
+                assert_eq!(piece.kind, "text/csv");
+                assert!(piece.bytes.iter().enumerate().all(|(i, b)| *b == i as u8));
+                let count = piece.bytes.len();
+                pieces.push((piece.number, piece.name, piece.from, count, piece.whole));
+            }
+        }
+        if rest == Rest::Done {
+            break;
+        }
+        goes_on(&store, &mut world, rest);
+    }
+    let one = |from, count| (1, "a.csv".to_owned(), from, count, 1_536_000);
+    let expected = [
+        one(0, 1 << 20),
+        one(1 << 20, 487_424),
+        (2, String::new(), 0, 0, 0),
+    ];
+    assert_eq!(pieces, expected);
+}
+
+#[test]
 fn a_dialog_is_answered_before_the_script_goes_on() {
     let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);

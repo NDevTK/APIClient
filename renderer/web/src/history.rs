@@ -20,6 +20,7 @@ use crate::member::{Act, Built, attribute, does, steps, thread, web};
 use crate::navigation::{self, Api, By, Going, Kind};
 use crate::platform;
 use crate::request::{self, Aim, Request, Use};
+use crate::saving;
 use crate::security_policy;
 use crate::tasks;
 use crate::visit::{self, Entry, Happened, How};
@@ -841,6 +842,11 @@ pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
             None => aim.window.is_empty() || flags.may_open(),
         };
         if !may {
+            return;
+        }
+        if let Some(name) = &aim.download
+            && saving::keeps(s.interpreter, s.mem, to, name)
+        {
             return;
         }
         return request::ask(s.interpreter, s.mem, r);

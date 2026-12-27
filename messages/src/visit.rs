@@ -10,6 +10,10 @@ use crate::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
 /// (renderer/web/src/storage.rs), three bytes each.
 pub const LONGEST: usize = 16 * 1024 * 1024;
 
+/// The longest name that a page gives a file, and how much of the file it says at once.
+pub const NAME: usize = 4096;
+pub const PIECE: usize = 1 << 20;
+
 type Text = Str<LONGEST>;
 
 record! {
@@ -399,6 +403,24 @@ choice! {
         Asks { number: u32, kind: Dialog, said: Str<{ DIALOG }>, first: Str<{ DIALOG }>, } = 21,
         /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
         MayLeave { asks: bool, } = 22,
+        /// The document has the person keep a file whose bytes it has itself.
+        Saves { file: Saved, } = 23,
+    }
+}
+
+record! {
+    /// A piece of a file: those bytes of `whole` that begin at `from`, after all before them.
+    pub struct Saved {
+        /// Which of the document's files it is of.
+        pub number: u32,
+        pub from: u32,
+        pub whole: u32,
+        /// What it is called by the element, or empty.
+        pub name: Str<{ NAME }>,
+        /// It begins with `blob:`.
+        pub address: Text,
+        pub kind: Str<1024>,
+        pub bytes: Bytes<PIECE>,
     }
 }
 
@@ -473,8 +495,8 @@ record! {
         pub is_behind: bool,
         /// The referrer policy that the element states, or empty.
         pub policy: Str<64>,
-        /// HTML §4.6.6 Downloading resources: the document is to be kept as a file.
-        pub is_download: bool,
+        /// HTML §4.6.6 Downloading resources: the document is to be kept as a file, with the name that the element has for it, or empty.
+        pub download: Option<Str<{ NAME }>>,
         /// The window that gets the document, where that is not the page's own and its container is in another renderer.
         pub other: Option<Navigable>,
     }

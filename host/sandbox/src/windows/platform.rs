@@ -38,6 +38,44 @@ pub(crate) fn time_zone() -> Option<String> {
     String::from_utf16(name.get(..count)?).ok()
 }
 
+/// The known folder of that name, wherever the person has put it.
+pub(crate) fn downloads() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::UI::Shell::FOLDERID_Downloads;
+    use windows_sys::core::{GUID, HRESULT};
+
+    use super::SystemModule;
+
+    let (shell, com) = (
+        SystemModule::load("shell32.dll"),
+        SystemModule::load("ole32.dll"),
+    );
+    type Known = unsafe extern "system" fn(*const GUID, u32, HANDLE, *mut *mut u16) -> HRESULT;
+    type Free = unsafe extern "system" fn(*const core::ffi::c_void);
+    // SAFETY: the exports' signatures (shlobj_core.h, combaseapi.h).
+    let (known, free): (Known, Free) = unsafe {
+        (
+            shell.export(b"SHGetKnownFolderPath\0"),
+            com.export(b"CoTaskMemFree\0"),
+        )
+    };
+    let mut name: *mut u16 = std::ptr::null_mut();
+    // SAFETY: a known folder's id, the user of the process, and a live local for the name.
+    let result = unsafe { known(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut name) };
+    let path = (result >= 0 && !name.is_null()).then(|| {
+        // SAFETY: the name that was given ends with a zero.
+        let units = unsafe {
+            let count = (0..).take_while(|&at| *name.add(at) != 0).count();
+            std::slice::from_raw_parts(name, count)
+        };
+        std::ffi::OsString::from_wide(units).into()
+    });
+    // SAFETY: it is the caller's to free, whether it succeeded or not, and a null one is none.
+    unsafe { free(name.cast()) };
+    path
+}
+
 /// The machine's memory in bytes.
 pub(crate) fn machine_memory() -> u64 {
     memory_status().ullTotalPhys

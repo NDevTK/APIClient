@@ -11,6 +11,9 @@ mod backdrop;
 mod compose;
 mod confirmation;
 mod data_url;
+mod download_box;
+mod download_name;
+mod downloads;
 mod egress_list;
 mod embeds;
 mod fetch;
@@ -323,7 +326,7 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] | --sandbox-selftest | --version";
+const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--download-dir <dir>] | --sandbox-selftest | --version";
 
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
@@ -361,7 +364,11 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
     // The person's egress grants, which the zone states before any request is judged.
     let zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
-    let mut session = Session::new(pump, net, zone, store, fonts);
+    // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.
+    let downloads = option("--download-dir").map(PathBuf::from);
+    let downloads = downloads.or_else(apiclient_sandbox::platform::downloads);
+    let downloads = downloads.unwrap_or_else(|| Path::new(&dir).join("Downloads"));
+    let mut session = Session::new(pump, net, zone, store, fonts, downloads);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();
