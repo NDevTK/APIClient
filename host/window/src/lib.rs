@@ -139,6 +139,8 @@ pub enum Input {
         modifiers: Modifiers,
     },
     Key(Key),
+    /// Another window has the keys from now on.
+    Left,
 }
 
 /// A key the person pressed or released, in the terms UI Events §3.5.1 Interface KeyboardEvent states it.
@@ -403,6 +405,7 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                 self.keys.focused();
                 return;
             }
+            WindowEvent::Focused(false) => Input::Left,
             WindowEvent::ModifiersChanged(m) => {
                 self.keys.held(m.state());
                 return;
