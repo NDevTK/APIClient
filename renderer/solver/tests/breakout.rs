@@ -5,7 +5,9 @@ use renderer_dom::{Attributes, Kind, Node, Tree as _, node};
 use renderer_heap::{Mem, Ref, Value, World};
 use renderer_html::{Html, Parser, Place, Rest, Start};
 use renderer_js::store::Store;
+use renderer_page::Behind;
 use renderer_solver::breakouts;
+use renderer_xml::Parser as Xml;
 
 /// A document's parser that has read the texts, and its document.
 fn read(store: &Store, texts: &[&str], close: bool) -> (World, Ref<Parser>, Ref<Node>) {
@@ -93,7 +95,7 @@ fn every_place_is_left() {
     ] {
         let (world, parser, _) = read(&store, &[before], false);
         let place = Parser::place(&world.mem, parser);
-        let texts = breakouts(&store, place, program, true);
+        let texts = breakouts(&store, Behind::Html(place), program, true);
         assert_eq!(texts.len(), 2, "{before:?} is {place:?}");
         for text in texts {
             let text = text.to_string();
@@ -106,4 +108,52 @@ fn every_place_is_left() {
     }
     let (world, parser, _) = read(&store, &["<plaintext>"], false);
     assert_eq!(Parser::place(&world.mem, parser), Place::Plain);
+}
+
+/// A document of XML that has read the texts, and its parser.
+fn read_xml(store: &Store, texts: &[&str], close: bool) -> (World, Ref<Xml>, Ref<Node>) {
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    let document = node::document(&mut world.mem, renderer_dom::Home::XMLDocument, Ref::NONE);
+    let parser = Xml::new(&mut world.mem, document, false);
+    for text in texts {
+        Xml::feed(&mut world.mem, parser, Value::name(store.name(text).0));
+    }
+    if close {
+        Xml::close(&mut world.mem, parser);
+    }
+    while !matches!(
+        Xml::parse(store, &mut world.mem, parser, &mut Work::new(1 << 20)),
+        renderer_xml::Rest::Input | renderer_xml::Rest::Done
+    ) {}
+    (world, parser, document)
+}
+
+#[test]
+fn every_place_of_xml_is_left() {
+    let store = Store::new();
+    let program = "alert(1)&&1<2";
+    for (before, behind) in [
+        ("<r>", "</r>"),
+        ("<r><title>", "</title></r>"),
+        ("<r><p:a xmlns:p='u' p:title=\"", "\">b</p:a></r>"),
+        ("<r><a title='x", "' id='y'/></r>"),
+        ("<r><a ", " id='y'>b</a></r>"),
+        ("<r><!-- ", " --></r>"),
+        ("<r><![CDATA[", "]]></r>"),
+        ("<r><?a ", "?></r>"),
+    ] {
+        let (world, parser, _) = read_xml(&store, &[before], false);
+        let place = Xml::place(&store, &world.mem, parser);
+        let texts = breakouts(&store, Behind::Xml(place), program, true);
+        let runs = texts.iter().filter(|text| {
+            let whole = [before, &text.to_string(), behind];
+            let (world, parser, document) = read_xml(&store, &whole, true);
+            !Xml::is_wrong(&world.mem, parser) && runs(&store, &world.mem, document, program)
+        });
+        // One for each default namespace at the least.
+        assert!(
+            runs.count() >= 2,
+            "{before}…{behind} is left by none of {texts:?}"
+        );
+    }
 }
