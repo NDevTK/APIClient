@@ -88,7 +88,11 @@ pub const SCOPE: &[Built] = &[does("activeElement", |call| {
 pub const WINDOW: &[Built] = &[
     steps("focus", 0, |s| {
         let own = frames::value(frames::current(s.interpreter, s.mem));
-        s.run_last(web(s.interpreter.store).views_focus, [own])
+        let caller = s.interpreter.caller;
+        let by = frames::within(s.interpreter, s.mem, caller, |interpreter, mem| {
+            frames::value(frames::current(interpreter, mem))
+        });
+        s.run_last(web(s.interpreter.store).views_focus, [own, by])
     }),
     does("blur", |_| Ok(Value::UNDEFINED)),
 ];

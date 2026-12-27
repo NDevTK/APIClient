@@ -8,13 +8,12 @@ use crate::caches::Caches;
 use crate::cookie::Cookies;
 use crate::frames::{self, Frame};
 use crate::indexed_db::Factory;
-use crate::others::Became;
 use crate::storage::Area;
-use crate::window;
+use crate::window::{self, Site};
 pub use csp::sandbox::Flags;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
-use renderer_js::object::Row;
+use renderer_js::object::{Row, tag};
 use renderer_js::text;
 use url::Url;
 
@@ -25,8 +24,6 @@ pub struct Around<'a> {
     pub origins: &'a [&'a str],
     /// The numbers of their windows, in the same order: see `others`.
     pub windows: &'a [u32],
-    /// The other windows of the page, each as it is there.
-    pub others: &'a [Became],
     /// What the sandboxes around it forbid, all together.
     pub sandbox: Flags,
     /// "Fallback base URL", or nothing where that is the document's address.
@@ -60,12 +57,17 @@ record! {
 
 record! {
     /// What the documents of one origin keep together where they are in the same way within pages: Storage §4.4 "storage key", which in Chrome 159
-    /// tells one of the outermost site from one that a document of another site is around. What lies in it is made when it is first asked for.
+    /// tells one of the outermost site from one that a document of another site is around, and these by the outermost site. What
+    /// lies in it is made when it is first asked for.
     pub struct Partition = 159 {
         gap: u16,
         gap2: u32,
-        /// Of each `storage::Kind`.
-        pub areas: [Ref<Area>; 2],
+        /// The site of the outermost documents around those of another site, or nothing for one that no document of another site is around.
+        around: Value,
+        /// Its `localStorage`, once one was made.
+        pub local: Ref<Area>,
+        /// Its `sessionStorage` in each tab: the `Frame` of the tab's own window, and the `Area` behind that.
+        pub sessions: List<Value>,
         pub cookies: Ref<Cookies>,
         /// See `locks`: a `Row` of the requests.
         pub locks: Ref<Row>,
@@ -78,13 +80,13 @@ record! {
 }
 
 /// The new document whose realm runs is the outermost of such a tree. `around`: what is around it, or none where that is nothing. `stated`: what its
-/// own policies forbid it, by §7.1.5 "CSP-derived sandboxing flags". Before anything of it runs. Whether nothing of what it keeps is there yet.
+/// own policies forbid it, by §7.1.5 "CSP-derived sandboxing flags". Before anything of it runs.
 pub fn begin(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     around: Option<&Around<'_>>,
     stated: Flags,
-) -> bool {
+) {
     let store = interpreter.store;
     let around = around.copied().unwrap_or_default();
     let origins = around.origins.iter();
@@ -95,10 +97,22 @@ pub fn begin(
         window::site(interpreter, mem),
         window::window(interpreter, mem),
     );
-    let place = usize::from(around.is_cross_site);
-    let known = mem.get(site).partitions[place].some();
-    let partition = known.unwrap_or_else(|| mem.make::<Partition>(0).0);
-    mem.edit(site).partitions[place] = partition;
+    let key = if around.is_cross_site {
+        around.site
+    } else {
+        ""
+    };
+    let key = Value::name(store.name(key).0);
+    let mut known = partitions(mem, site).into_iter();
+    let known = known.find(|of| mem.get(*of).around == key);
+    let partition = known.unwrap_or_else(|| {
+        let (new, of) = mem.make::<Partition>(0);
+        of.around = key;
+        let all = std::mem::take(&mut mem.edit(site).partitions);
+        let all = all.push(mem, Value::handle::<{ tag::STATE }, _>(new));
+        mem.edit(site).partitions = all;
+        new
+    });
     let flags = around.sandbox.with(stated);
     let frame = mem.get(own).frame;
     let name = |of| match of {
@@ -112,7 +126,16 @@ pub fn begin(
     (new.base, new.site) = (name(around.base), name(around.site));
     mem.edit(own).root = r;
     frames::keeps(interpreter, mem, flags);
-    known.is_none()
+}
+
+pub fn partitions(mem: &Mem, site: Ref<Site>) -> Vec<Ref<Partition>> {
+    let of = |v: Value| v.as_handle::<{ tag::STATE }, _>().expect("a partition");
+    mem.get(site).partitions.iter(mem).map(of).collect()
+}
+
+/// That of the realm that runs.
+pub fn own(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Root> {
+    mem.get(window::window(interpreter, mem)).root
 }
 
 fn of<'m>(interpreter: &Interpreter<'_>, mem: &'m Mem) -> &'m Root {

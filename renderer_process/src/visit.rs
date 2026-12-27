@@ -4,7 +4,7 @@ use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
     self as told, Area, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item, Opens,
-    Owner, Place, Size, Target, Window as Sizes,
+    Owner, Place, Size, Stores, Target, Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
@@ -63,10 +63,7 @@ impl<'a> Found<'a> {
                 Some(within) => within.windows.iter().map(|of| of.0).collect(),
                 None => Vec::new(),
             },
-            others: match &of.within {
-                Some(within) => within.others.iter().map(became).collect(),
-                None => Vec::new(),
-            },
+            others: of.others.iter().map(became).collect(),
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
             brands: of
                 .browser
@@ -120,10 +117,10 @@ impl<'a> Found<'a> {
             is_plain,
             is_apart: self.of.apart,
             encoding,
+            others: &self.others,
             within: self.of.within.as_ref().map(|of| Around {
                 origins: &self.origins,
                 windows: &self.windows,
-                others: &self.others,
                 sandbox: Flags::held(of.sandbox),
                 base: &of.base,
                 own: &of.own,
@@ -138,7 +135,7 @@ fn size(of: &Size) -> [u32; 2] {
     [of.width, of.height]
 }
 
-fn sizes(of: &Sizes) -> Window {
+pub fn sizes(of: &Sizes) -> Window {
     Window {
         view: size(&of.page),
         outer: size(&of.whole),
@@ -199,6 +196,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             is_ok: *is_ok,
             text: text.to_string(),
         },
+        Given::Stands { .. } => unreachable!("the document takes it: `Document::stands`"),
         Given::Key { key } => Input::Key(Typed {
             is_down: key.is_down,
             key: key.key.to_string(),
@@ -234,6 +232,19 @@ fn became(of: &Change) -> Became {
             window: window.0,
             origin: origin.to_string(),
         },
+        Change::Opens {
+            window,
+            opener,
+            name,
+        } => Became::Opens {
+            window: window.0,
+            opener: opener.map(|of| of.0),
+            name: name.to_string(),
+        },
+        Change::Opener { window, opener } => Became::Opener {
+            window: window.0,
+            opener: opener.map(|of| of.0),
+        },
     }
 }
 
@@ -258,6 +269,19 @@ fn change(of: Became) -> Change {
         Became::Leaves { window } => Change::Leaves {
             window: Navigable(window),
         },
+        Became::Opens {
+            window,
+            opener,
+            name,
+        } => Change::Opens {
+            window: Navigable(window),
+            opener: opener.map(Navigable),
+            name: Str::cut(&name),
+        },
+        Became::Opener { window, opener } => Change::Opener {
+            window: Navigable(window),
+            opener: opener.map(Navigable),
+        },
         Became::Shows { .. } => unreachable!("a renderer says no origin"),
     }
 }
@@ -279,6 +303,32 @@ pub fn posted(of: Posted) -> Input {
         },
         value: of.value.to_vec(),
         ports: of.ports.iter().map(|port| port.0).collect(),
+    }
+}
+
+/// What the stores of the document in this window have by another.
+pub fn stored(window: u32, stores: Stores) -> Input {
+    match stores {
+        Stores::Cookies { all, written } => Input::Cookies {
+            window,
+            all: all.iter().map(|cookie| cookie.to_string()).collect(),
+            written,
+        },
+        Stores::Stored {
+            area,
+            key,
+            value,
+            by,
+        } => Input::Stored {
+            window,
+            kind: match area {
+                Area::Local => Kind::Local,
+                Area::Session => Kind::Session,
+            },
+            key: key.map(|key| key.to_string()),
+            value: value.map(|value| value.to_string()),
+            by: by.to_string(),
+        },
     }
 }
 
@@ -312,6 +362,9 @@ fn points(of: &told::Pointer) -> Pointer {
         act: match of.act {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
+            // Residual. Not covered: a document that hears where the pointer is and of no move. The next diff builds: that act in the page's own.
+            // Absence shows as: a move behind a drag out of a frame that Chrome has none of.
+            told::Act::Over => Act::Move,
             told::Act::Press { button, clicks } => Act::Press(button, clicks),
             told::Act::Release { button, clicks } => Act::Release(button, clicks),
             told::Act::Wheel { by } => Act::Wheel(pair(by)),
@@ -457,6 +510,9 @@ fn happened(of: Happened) -> Option<Did> {
                 ports: List::new(of.ports.iter().map(goes).collect())?,
                 value: Bytes::new(of.value)?,
             },
+        },
+        Happened::Closes(window) => Did::Closes {
+            window: Navigable(window),
         },
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),

@@ -686,7 +686,7 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
     } = *mem.get(picker);
     let site = window::site(interpreter, mem);
     mem.edit(site).picker = Ref::NONE;
-    frames::is_gone(interpreter, mem, frame);
+    frames::goes_for_good(interpreter, mem, frame);
 
     let held = node::control_mut(mem, of);
     held.set(flag::OPEN, false);

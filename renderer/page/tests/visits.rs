@@ -386,16 +386,22 @@ fn a_page_hears_what_changed_outside() {
         ..plain(&sources)
     };
     let script = "<script>addEventListener('storage', function (event) { print(event.key, event.oldValue, event.newValue, event.url, event.storageArea === localStorage, event.isTrusted, localStorage.length); });
-        document.cookie = 'b=2'; localStorage.mine = 1; onload = function () { print(document.cookie, localStorage.length); setTimeout(function () { print(document.cookie, localStorage.k, localStorage.mine); }, 1000); };</script>";
+        document.cookie = 'b=2'; document.cookie = 'd=4'; localStorage.mine = 1; onload = function () { print(document.cookie, localStorage.length); setTimeout(function () { print(document.cookie, localStorage.k, localStorage.mine); }, 1000); };</script>";
     let stored = |key, value, by| Changed::Stored {
+        window: 0,
         kind: Area::Local,
         key,
         value,
         by,
     };
+    let all = ["c=3".to_string()];
     let other = Some("https://a.test/other");
     let changes = [
-        Changed::Cookies(&["c=3"]),
+        Changed::Cookies {
+            window: 0,
+            all: &all,
+            written: 1,
+        },
         stored(Some("k"), Some("new"), other),
         stored(Some("mine"), Some("refused"), None),
         stored(Some("gone"), None, other),
@@ -424,7 +430,7 @@ fn a_page_hears_what_changed_outside() {
         "k v new https://a.test/other true true 0",
         "gone x null https://a.test/other true true 0",
         "null null null https://a.test/last true true 0",
-        "c=3 undefined undefined",
+        "c=3; d=4 undefined undefined",
     ];
     assert_eq!(pages.interpreter.printed, expected);
 }
@@ -574,7 +580,6 @@ fn a_framed_page_finds_what_is_around_it() {
     let around = Around {
         origins: &["https://b.test", "https://top.test"],
         windows: &[OTHERS, OTHERS + 1],
-        others: &[],
         sandbox: Flags::NONE,
         base: "",
         own: "",
@@ -658,15 +663,15 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
         place,
         name: name.to_owned(),
     };
+    let others = &[
+        enters(OTHERS + 1, OTHERS, 0, "first"),
+        enters(OTHERS + 2, OTHERS, 2, "last"),
+        enters(OTHERS + 3, OTHERS + 2, 0, "deep"),
+        enters(OTHERS + 4, OTHERS + 9, 0, "nowhere"),
+    ];
     let around = Around {
         origins: &["https://b.test"],
         windows: &[OTHERS],
-        others: &[
-            enters(OTHERS + 1, OTHERS, 0, "first"),
-            enters(OTHERS + 2, OTHERS, 2, "last"),
-            enters(OTHERS + 3, OTHERS + 2, 0, "deep"),
-            enters(OTHERS + 4, OTHERS + 9, 0, "nowhere"),
-        ],
         sandbox: Flags::NONE,
         base: "",
         own: "",
@@ -676,6 +681,7 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
     let sources = [("location.href", ADDRESS)];
     let visit = Visit {
         within: Some(around),
+        others,
         ..plain(&sources)
     };
     let script = "<iframe name=mine></iframe><script>
@@ -731,7 +737,6 @@ fn a_port_goes_to_another_renderer() {
     let around = Around {
         origins: &["https://b.test"],
         windows: &[OTHERS],
-        others: &[],
         sandbox: Flags::NONE,
         base: "",
         own: "",
@@ -792,15 +797,15 @@ fn documents_beside_each_other_are_in_one_world() {
         Joins(u32, u32, &'static str),
         Retires(u32),
     }
+    let others = &[Became::Enters {
+        window: OTHERS + 1,
+        around: OTHERS,
+        place: 1,
+        name: "two".to_owned(),
+    }];
     let around = Around {
         origins: &["https://b.test"],
         windows: &[OTHERS],
-        others: &[Became::Enters {
-            window: OTHERS + 1,
-            around: OTHERS,
-            place: 1,
-            name: "two".to_owned(),
-        }],
         sandbox: Flags::NONE,
         base: "",
         own: "",
@@ -810,6 +815,7 @@ fn documents_beside_each_other_are_in_one_world() {
     let sources = [("location.href", ADDRESS)];
     let visit = Visit {
         within: Some(around),
+        others,
         local: &[("k", "v")],
         ..plain(&sources)
     };

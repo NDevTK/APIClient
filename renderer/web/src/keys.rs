@@ -43,7 +43,7 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let given = Row::value(Row::of(mem, cells));
     // They go to the picker that is open, or to the document that has the focus. Who runs the page knows which of its renderers has that.
     let focused = picker::has_keys(interpreter, mem);
-    let focused = focused.or_else(|| page_focus::focused(interpreter, mem));
+    let focused = focused.or_else(|| page_focus::hears_keys(interpreter, mem));
     let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
     let realm = realm.unwrap_or(interpreter.realm);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
