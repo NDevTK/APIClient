@@ -6,6 +6,7 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
+use renderer_page::others::{Does, To};
 use renderer_page::{
     Aim, Area, Around, Became, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit,
 };
@@ -693,7 +694,7 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
     let mut windows = Vec::new();
     for what in came.happened {
         match what {
-            Happened::Posts(post) => posts.push((post.from, post.to, post.target)),
+            Happened::Posts(post) => posts.push(post.to),
             Happened::Windows(of) => windows.push(of),
             _ => {}
         }
@@ -715,8 +716,69 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
         (1, OTHERS, "https://a.test"),
         (0, OTHERS + 1, "https://c.test"),
     ];
-    assert_eq!(
-        posts,
-        expected.map(|(from, to, target)| (from, to, target.to_owned()))
-    );
+    let window = |(from, to, target): (u32, u32, &str)| To::Window {
+        from,
+        to,
+        target: target.to_owned(),
+    };
+    assert_eq!(posts, expected.map(window));
+}
+
+/// HTML §9.4.4 "transfer steps": a port that leaves the page takes along what waits for it, and its other end speaks to where it is.
+#[test]
+fn a_port_goes_to_another_renderer() {
+    let around = Around {
+        origins: &["https://b.test"],
+        windows: &[OTHERS],
+        others: &[],
+        sandbox: None,
+        base: "",
+        own: "",
+        is_cross_site: true,
+        site: "https://top.test",
+    };
+    let sources = [("location.href", ADDRESS)];
+    let visit = Visit {
+        within: Some(around),
+        ..plain(&sources)
+    };
+    let script = "<script>const [a, b, c] = [1, 2, 3].map(() => new MessageChannel());
+        a.port1.postMessage('early'); a.port1.postMessage(b.port1, [b.port1]); a.port1.onmessage = () => {};
+        parent.postMessage({ port: a.port2 }, '*', [a.port2]); a.port1.postMessage('late');
+        try { a.port1.postMessage(1, [a.port1]) } catch (e) { print(e.message) }
+        try { parent.postMessage(1, '*', [a.port2]) } catch (e) { print(e.message) }
+        b.port2.close(); c.port1.close(); parent.postMessage(0, '*', [c.port2]);</script>";
+    let came = run(&visit, script, &[]);
+    let expected = [
+        "Failed to execute 'postMessage' on 'MessagePort': Port at index 0 contains the source port.",
+        "Failed to execute 'postMessage' on 'Window': Port at index 0 is already neutered.",
+    ];
+    assert_eq!(came.printed, expected);
+    let said = came.happened.into_iter().filter_map(|what| match what {
+        Happened::Posts(post) => {
+            let ports = post.ports.into_iter().map(|of| (of.number, of.is_new));
+            let to = match post.to {
+                To::Port(number) => number,
+                To::Window { .. } => 0,
+            };
+            Some(Ok((to, ports.collect::<Vec<_>>())))
+        }
+        Happened::Port(does) => Some(Err(does)),
+        _ => None,
+    });
+    let to = |port, ports: &[u32]| {
+        let ports = ports.iter().map(|number| (*number, true));
+        Ok((port, Vec::from_iter(ports)))
+    };
+    let expected = [
+        to(0, &[1]),
+        Err(Does::Starts(1)),
+        to(1, &[]),
+        to(1, &[2]),
+        to(1, &[]),
+        Err(Does::Closes(2)),
+        to(0, &[3]),
+        Err(Does::Closes(3)),
+    ];
+    assert_eq!(Vec::from_iter(said), expected);
 }

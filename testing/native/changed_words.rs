@@ -15,10 +15,11 @@
 mod hosts;
 
 use apiclient_messages::fonts::File;
+use apiclient_messages::ports::{Does, Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Size, Target};
-use apiclient_messages::windows::{self, Navigable, Post};
+use apiclient_messages::windows::{self, Navigable, Post, To};
 use apiclient_messages::{Bytes, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame};
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::Channel;
@@ -364,10 +365,36 @@ fn made(last: u32, how: u64) -> ToHost {
             let window = |chance: &mut Chance| {
                 Navigable(chance.one(&[0, 1, 2, Navigable::OTHERS, Navigable::OTHERS + 1]))
             };
+            let port = |chance: &mut Chance| Port(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
+            let ports = (0..chance.below(3)).map(|_| Goes {
+                port: port(&mut chance),
+                is_new: chance.below(2) == 0,
+                heard: chance.one(&[0, 1, u32::MAX]),
+            });
+            let ports = List::new(ports.collect()).expect("short");
+            let to = match chance.below(3) {
+                0 => To::Port {
+                    port: port(&mut chance),
+                },
+                1 => {
+                    let port = port(&mut chance);
+                    let does = match chance.below(3) {
+                        0 => Does::Starts { port },
+                        1 => Does::Closes { port },
+                        _ => Does::Heard { port, count: 1 },
+                    };
+                    return long(document, Did::Ports { does });
+                }
+                _ => To::Window {
+                    from: window(&mut chance),
+                    to: window(&mut chance),
+                    target: Str::new(chance.one(&["*", "null", "", "http://far.test"]))
+                        .expect("short"),
+                },
+            };
             let post = Post {
-                from: window(&mut chance),
-                to: window(&mut chance),
-                target: Str::new(chance.one(&["*", "null", "", "http://far.test"])).expect("short"),
+                to,
+                ports,
                 value: Bytes::new(*b"abc").expect("short"),
             };
             long(document, Did::Posts { post })

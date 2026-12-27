@@ -7,8 +7,9 @@ use crate::exception;
 use crate::frames;
 use crate::given::Given;
 use crate::handler;
+use crate::kept;
 use crate::member::{Act, Built, NEW, does, steps, web};
-use crate::others;
+use crate::others::{self, Does, PortGoes};
 use crate::platform;
 use crate::remote;
 use crate::target::OUTSIDE;
@@ -34,6 +35,10 @@ record! {
         enabled: u16,
         /// "[[Detached]]": 1 once another took its place.
         is_detached: u32,
+        /// The number by which who runs the page knows it, or 0 for one whose other end is in the page, and how many messages one of a
+        /// number had since it came to the page.
+        number: u32,
+        heard: u32,
         /// The port it is entangled with, or a hole.
         other: Value,
         /// Messages that wait for the queue to be enabled: by turns the value and a `Row` of the ports with it.
@@ -91,6 +96,11 @@ pub const PORT: &[Built] = &[
     does("close", |call| {
         let this = call.this.as_object().expect("checked by who calls");
         let r = of(call.mem, this);
+        let number = call.mem.get(r).number;
+        if number != 0 {
+            forgets(call.interpreter, call.mem, this);
+            others::port_does(call.interpreter, call.mem, Does::Closes(number));
+        }
         if let Some(other) = call.mem.get(r).other.as_object() {
             let other = of(call.mem, other);
             call.mem.edit(other).other = Value::HOLE;
@@ -114,7 +124,12 @@ pub const PORT: &[Built] = &[
 fn start(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) {
     let port = of(mem, r);
     let waiting = std::mem::take(&mut mem.edit(port).waiting);
-    mem.edit(port).enabled = 1;
+    let was = std::mem::replace(&mut mem.edit(port).enabled, 1);
+    let number = mem.get(port).number;
+    if number != 0 && was == 0 {
+        mem.edit(port).heard += waiting.len() / 2;
+        others::port_does(interpreter, mem, Does::Starts(number));
+    }
     for i in (0..waiting.len()).step_by(2) {
         let of = |i| waiting.get(mem, i).expect("a message and its ports");
         let (data, ports) = (of(i), of(i + 1));
@@ -188,18 +203,31 @@ pub enum Kind {
     /// From who made a worker to the worker's global object, and back.
     Worker,
     Global,
-    /// To a window of another renderer.
+    /// To a window or a port of another renderer.
     Far,
 }
 
 /// The cells of the `Row` that says where: a `Kind`; the context of the member; what it was called on; the target; and of a message to a
-/// window its source and its origin. One to a window of another renderer has the frames of both, and the origin that alone is to have it.
+/// window its source and its origin. One to a window of another renderer has the frames of both, and the origin that alone is to have it, and
+/// one to a port there the number of the port that says it.
 const KIND: u32 = 0;
 const CONTEXT: u32 = 1;
 const FROM: u32 = 2;
 const TARGET: u32 = 3;
 const SOURCE: u32 = 4;
 const ORIGIN: u32 = 5;
+
+/// What the `Row` of a message to a window of another renderer says of it: the numbers of that and of who sends it, and the origin.
+pub fn window_of(mem: &Mem, cells: Ref<Row>) -> [Value; 3] {
+    let cells = mem.get(cells).cells;
+    let get = |i| cells.get(mem, i).expect("each cell of where it goes");
+    let [to, from] = [TARGET, SOURCE].map(|i| mem.get(frames::at(get(i))).number);
+    [
+        Value::number(to.into()),
+        Value::number(from.into()),
+        get(ORIGIN),
+    ]
+}
 
 /// postMessage() of a port, a window, a worker and its global object, and structuredClone(): the value's copy goes to the target, with what
 /// is transferred. It is made in the realm of who has it.
@@ -265,6 +293,11 @@ pub fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
     match kind {
         Kind::Port => {
             let me = of(s.mem, object.expect("a port"));
+            let number = s.mem.get(me).number;
+            if number != 0 {
+                let to = [Value::number(number.into()), Value::HOLE, Value::HOLE];
+                return leaves(s, (Kind::Far, home), (transfer, to), (GOT, SENT, THREW));
+            }
             let other = s.mem.get(me).other;
             if let Some(other) = other.as_object() {
                 to[0] = Value::object(other);
@@ -405,15 +438,21 @@ fn go(
         return Err(exception::next_of(s, context, "DataCloneError", &why));
     }
     for (old, new) in &ports {
-        takes_over(s.mem, *old, *new);
+        takes_over(s.interpreter, s.mem, *old, *new);
     }
     let ports = ports.into_iter().map(|(_, new)| Value::object(new));
     Ok(ports.collect())
 }
 
 /// §9.4.3 "transfer steps" and "transfer-receiving steps" of a port: the new one takes the place of the old one, with the messages that wait.
-fn takes_over(mem: &mut Mem, old: Ref<Object>, new: Ref<Object>) {
+fn takes_over(interpreter: &Interpreter<'_>, mem: &mut Mem, old: Ref<Object>, new: Ref<Object>) {
     let (from, to) = (of(mem, old), of(mem, new));
+    let (number, heard) = (mem.get(from).number, mem.get(from).heard);
+    if number != 0 {
+        forgets(interpreter, mem, old);
+        is_far(interpreter, mem, new, number);
+        mem.edit(to).heard = heard;
+    }
     let (other, waiting) = (mem.get(from).other, mem.get(from).waiting);
     let gone = mem.edit(from);
     (gone.other, gone.waiting, gone.is_detached) = (Value::HOLE, List::default(), 1);
@@ -425,14 +464,200 @@ fn takes_over(mem: &mut Mem, old: Ref<Object>, new: Ref<Object>) {
     }
 }
 
+/// The other end of the port is not in the page, and who runs the page knows it by this number. It is kept as long as something may come to it.
+fn is_far(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, number: u32) {
+    let port = of(mem, r);
+    let of = mem.edit(port);
+    (of.number, of.heard, of.other) = (number, 0, Value::HOLE);
+    let posting = others::posting(interpreter, mem);
+    let ports = mem.get(posting).ports.push(mem, Value::object(r));
+    mem.edit(posting).ports = ports;
+}
+
+/// Nothing comes to it any more by its number.
+fn forgets(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) {
+    let port = of(mem, r);
+    mem.edit(port).number = 0;
+    let posting = others::posting(interpreter, mem);
+    let ports = mem.get(posting).ports;
+    let rest = Vec::from_iter(ports.iter(mem).filter(|port| *port != Value::object(r)));
+    let rest = List::default().extend(mem, rest);
+    mem.edit(posting).ports = rest;
+}
+
+fn numbered(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Option<Ref<Object>> {
+    let ports = mem.get(others::posting(interpreter, mem)).ports;
+    let mut ports = ports.iter(mem).filter_map(ObjectValue::as_object);
+    ports.find(|port| mem.get(of(mem, *port)).number == number)
+}
+
+/// A port that was transferred leaves the page: what is said of it, what is to be done once that was said, and the messages that waited for it,
+/// with the number of the port that they come from again.
+fn departs(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+) -> (PortGoes, Option<Does>, List<Value>) {
+    let port = of(mem, r);
+    let waiting = std::mem::take(&mut mem.edit(port).waiting);
+    let of_port = mem.get(port);
+    let (number, heard, other) = (of_port.number, of_port.heard, of_port.other);
+    if number != 0 {
+        // Who runs the page has what this one did not hear.
+        forgets(interpreter, mem, r);
+        let is_new = false;
+        return (
+            PortGoes {
+                number,
+                is_new,
+                heard,
+            },
+            None,
+            List::default(),
+        );
+    }
+    let posting = others::posting(interpreter, mem);
+    let of_posting = mem.edit(posting);
+    of_posting.numbered += 1;
+    let number = of_posting.numbered;
+    let goes = PortGoes {
+        number,
+        is_new: true,
+        heard: 0,
+    };
+    let Some(other) = other.as_object() else {
+        return (goes, Some(Does::Closes(number)), waiting);
+    };
+    is_far(interpreter, mem, other, number);
+    let is_started = mem.get(of(mem, other)).enabled != 0;
+    let starts = is_started.then_some(Does::Starts(number));
+    (goes, starts, waiting)
+}
+
+/// A port of this number came to the page.
+pub fn arrives(interpreter: &mut Interpreter<'_>, mem: &mut Mem, number: u32) -> Value {
+    let r = port(interpreter, mem);
+    is_far(interpreter, mem, r, number);
+    Value::object(r)
+}
+
+/// Nothing is at the other end of the port any more.
+pub fn is_closed(interpreter: &Interpreter<'_>, mem: &mut Mem, number: u32) {
+    if let Some(r) = numbered(interpreter, mem, number) {
+        forgets(interpreter, mem, r);
+    }
+}
+
+/// How many messages a port has before who runs the page is told that it had them.
+const HEARD: u32 = 32;
+
+/// A message comes to the port of this number. One that is gone by now went to another owner, who has the message too.
+pub fn hears(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    number: u32,
+    (value, ports): (&[u8], &[u32]),
+) {
+    let Some(r) = numbered(interpreter, mem, number) else {
+        return;
+    };
+    let port = of(mem, r);
+    let realm = mem.get(port).realm;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        let (data, ports) = read(interpreter, mem, value, ports);
+        if mem.get(port).enabled == 0 {
+            let waiting = mem.get(port).waiting.extend(mem, [data, ports]);
+            mem.edit(port).waiting = waiting;
+            return;
+        }
+        queue(interpreter, mem, Value::object(r), data, ports);
+        mem.edit(port).heard += 1;
+        let heard = mem.get(port).heard;
+        if heard.is_multiple_of(HEARD) {
+            others::port_does(interpreter, mem, Does::Heard(number, heard));
+        }
+    });
+}
+
+/// The value of a message from outside, or a hole where it says none, and a `Row` of the ports of these numbers that came with it.
+pub fn read(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    value: &[u8],
+    ports: &[u32],
+) -> (Value, Value) {
+    let ports = ports
+        .iter()
+        .map(|number| arrives(interpreter, mem, *number));
+    let ports: Vec<Value> = ports.collect();
+    let data = kept::read_with(interpreter, mem, value, &ports).unwrap_or(Value::HOLE);
+    let ports = List::default().extend(mem, ports);
+    (data, Row::value(Row::of(mem, ports)))
+}
+
+/// Says what leaves the page: a `Row` in `A` of messages, each of them the `Row` that says where to or the number of the port that says it, the
+/// value and a `Row` of the ports with it. What waited for one of these goes behind the others.
+pub fn says(s: &mut Step<'_, '_>) -> Next {
+    const PLACE: usize = OWN;
+    const KEPT: usize = OWN + 1;
+    /// What is said of the ports, and a `Row` of what is done with them then.
+    const PORTS: usize = OWN + 2;
+    const EACH: u32 = 3;
+    let all = s.row(A);
+    let place = match s.stage() {
+        0 => 0,
+        _ => s.at(PLACE).as_int().expect("a place") as u32,
+    };
+    let get = |mem: &Mem, i| mem.get(all).cells.get(mem, place + i);
+    let Some(to) = get(s.mem, 0) else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    if s.stage() == 2 {
+        let (kept, ports) = (s.row(KEPT), s.row(PORTS));
+        others::posts(s.interpreter, s.mem, to, kept, ports);
+        let then = PLACE;
+        return s.give(then, Value::int((place + EACH) as i32), 1);
+    }
+    let [value, ports] = [1, 2].map(|i| get(s.mem, i).expect("each part of a message"));
+    let mut said = Vec::new();
+    let (mut starts, mut closes) = (Vec::new(), Vec::new());
+    for r in Vec::from_iter(s.mem.get(Row::at(ports)).cells.iter(s.mem)) {
+        let r = r.as_object().expect("a port");
+        let (goes, then, waiting) = departs(s.interpreter, s.mem, r);
+        let number = Value::number(goes.number.into());
+        said.extend([
+            number,
+            Value::boolean(goes.is_new),
+            Value::number(goes.heard.into()),
+        ]);
+        match then {
+            Some(Does::Starts(_)) => starts.push(number),
+            Some(Does::Closes(_)) => closes.push(number),
+            _ => {}
+        }
+        for pair in Vec::from_iter(waiting.iter(s.mem)).as_chunks::<2>().0 {
+            for part in [number, pair[0], pair[1]] {
+                Row::push(s.mem, all, part);
+            }
+        }
+    }
+    let count = Value::int(place as i32);
+    s.set(PLACE, count);
+    let parts = [said, starts, closes].map(|of| {
+        let of = List::default().extend(s.mem, of);
+        Row::value(Row::of(s.mem, of))
+    });
+    let parts = List::default().extend(s.mem, parts);
+    let parts = Row::value(Row::of(s.mem, parts));
+    s.set(PORTS, parts);
+    s.run(web(s.interpreter.store).keep, [value, ports], KEPT, 2)
+}
+
 /// The machine behind these members, in the realm of the target: the value, a `Row` of what is transferred or a hole, and where it goes.
 pub fn send(s: &mut Step<'_, '_>) -> Next {
     const COPY: usize = OWN;
     /// A `Row` of what is transferred, each with the new one, which has what it holds once the value is copied.
     const MOVED: usize = OWN + 1;
-    /// What is said of the copy to another renderer.
-    const KEPT: usize = OWN + 2;
-    const IS_KEPT: i32 = 2;
     let to = s.mem.get(s.row(C)).cells;
     let to = [KIND, CONTEXT, FROM, TARGET, SOURCE, ORIGIN]
         .map(|i| to.get(s.mem, i).expect("each cell of where it goes"));
@@ -478,12 +703,6 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
         let given = [s.at(A), to[CONTEXT as usize], seen];
         return s.run(web(s.interpreter.store).clone, given, COPY, 1);
     }
-    if s.stage() == IS_KEPT {
-        let frames = [SOURCE, TARGET].map(|at| frames::at(to[at as usize]));
-        let kept = s.row(KEPT);
-        others::posts(s.interpreter, s.mem, frames, to[ORIGIN as usize], kept);
-        return Next::Return(Value::UNDEFINED);
-    }
     let moved = s.mem.get(s.row(MOVED)).cells;
     let moved = Vec::from_iter(moved.iter(s.mem).filter_map(ObjectValue::as_object));
     let moved = Vec::from_iter(moved.as_chunks().0.iter().map(|[old, new]| (*old, *new)));
@@ -491,15 +710,17 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
         Ok(ports) => ports,
         Err(next) => return next,
     };
-    if kind(Kind::Far) {
-        if !ports.is_empty() {
-            others::lacks_ports(s.interpreter);
-            return Next::Return(Value::UNDEFINED);
-        }
-        return s.run(web(s.interpreter.store).keep, [s.at(COPY)], KEPT, IS_KEPT);
-    }
     let ports = List::default().extend(s.mem, ports);
     let ports = Row::value(Row::of(s.mem, ports));
+    if kind(Kind::Far) {
+        let to = match to[TARGET as usize].as_number() {
+            Some(_) => to[TARGET as usize],
+            None => s.at(C),
+        };
+        let message = List::default().extend(s.mem, [to, s.at(COPY), ports]);
+        let message = Row::value(Row::of(s.mem, message));
+        return s.run_last(web(s.interpreter.store).leaves_page, [message]);
+    }
     let (data, target) = (s.at(COPY), to[TARGET as usize]);
     if kind(Kind::Clone) {
         return Next::Return(data);

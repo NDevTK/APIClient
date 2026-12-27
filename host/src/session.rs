@@ -684,6 +684,7 @@ impl Session {
         }
         let did = match did {
             Did::Posts { post } => return self.solving.posts(page, post),
+            Did::Ports { does } => return self.solving.port_does(page, &does),
             Did::Leaves { to } => return self.leaves(page, to, document, false),
             did => did,
         };
@@ -746,7 +747,7 @@ impl Session {
                     self.load(entry, CacheMode::NoCache, navigation, false, None);
                 }
             }
-            Did::Windows { .. } | Did::Posts { .. } | Did::Leaves { .. } => {
+            Did::Windows { .. } | Did::Posts { .. } | Did::Ports { .. } | Did::Leaves { .. } => {
                 unreachable!("they were taken before")
             }
             Did::Goes { delta } => {

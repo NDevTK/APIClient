@@ -15,7 +15,7 @@ use renderer_js::builtins::regexp::pattern_id;
 use renderer_js::bytes::{Bytes, ELEMENTS, Element, Window};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
-use renderer_js::machine::{A, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::pattern;
@@ -59,9 +59,11 @@ enum Mark {
     Blob,
     /// Its width and its height. The array of its pixels follows.
     Image,
+    /// The place of a MessagePort among those that the value takes along.
+    Port,
 }
 
-const MARKS: [Mark; 16] = [
+const MARKS: [Mark; 17] = [
     Mark::Again,
     Mark::End,
     Mark::Plain,
@@ -78,6 +80,7 @@ const MARKS: [Mark; 16] = [
     Mark::View,
     Mark::Blob,
     Mark::Image,
+    Mark::Port,
 ];
 
 impl Mark {
@@ -105,7 +108,7 @@ const ERRORS: [Intrinsic; 7] = [
     Intrinsic::UriErrorPrototype,
 ];
 
-/// Lays out the value in `A`, which `clone` made: a `Row`.
+/// Lays out the value in `A`, which `clone` made: a `Row`. `B`: a `Row` of the ports that go along, if any do.
 pub fn write(s: &mut Step<'_, '_>) -> Next {
     const OUT: usize = OWN;
     /// A `Map` of the objects that began to their numbers.
@@ -288,6 +291,14 @@ fn begin(s: &mut Step<'_, '_>, [out, seen, open]: [usize; 3], v: Value) {
             items = held(s, Some(Value::object(data)));
             Mark::Image
         }
+        Class::Platform if platform::is_made_as(s.mem, r, Home::MessagePort) => {
+            let row = s.at(B).as_handle::<{ tag::STATE }, Row>();
+            let ports = row.map(|row| s.mem.get(row).cells).unwrap_or_default();
+            let place = ports.iter(s.mem).position(|port| port == v);
+            let place = place.expect("a value with a port that does not go along is no copy");
+            parts.push(Value::int(place as i32));
+            Mark::Port
+        }
         Class::Platform => {
             // Its name and its message.
             let of = s.mem.get(Row::at(platform::state(s.mem, r))).cells;
@@ -465,6 +476,16 @@ struct Open {
 
 /// The value that `bytes` wrote, in the interpreter's realm, or none for bytes that say none.
 pub fn read(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> Option<Value> {
+    read_with(interpreter, mem, given, &[])
+}
+
+/// The same of a value that came with these ports.
+pub fn read_with(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    given: &[u8],
+    ports: &[Value],
+) -> Option<Value> {
     let mut from = Read { bytes: given };
     let mut all: Vec<Value> = Vec::new();
     let mut open: Vec<Open> = Vec::new();
@@ -497,6 +518,12 @@ pub fn read(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> O
                         true => return Some(Value::object(r)),
                         false => continue,
                     }
+                }
+                Mark::Port => {
+                    let place = from.value(mem)?.as_int()?;
+                    let port = *ports.get(usize::try_from(place).ok()?)?;
+                    all.push(port);
+                    port
                 }
                 kind if kind.ends() => {
                     let count = if kind == Mark::Image { 2 } else { 3 };
@@ -662,7 +689,9 @@ fn begun(
             let modified = modified.as_number()?;
             return Some(blob::make(interpreter, mem, [bytes, kind, name], modified));
         }
-        Mark::Again | Mark::End | Mark::Elements | Mark::View | Mark::Image => return None,
+        Mark::Again | Mark::End | Mark::Elements | Mark::View | Mark::Image | Mark::Port => {
+            return None;
+        }
     };
     let above = interpreter.intrinsic(mem, above);
     Some(interpreter.object_of(mem, class, above, own.as_slice()))

@@ -1,6 +1,7 @@
 //! What who shows a page gives it when it opens, and what of it that one hears: Chromium's `CommitNavigationParams` and
 //! `LocalFrameHost`, as far as they are built.
 
+use crate::channel;
 use crate::cookie;
 use crate::frames;
 use crate::history;
@@ -8,7 +9,7 @@ use crate::kept;
 use crate::keys;
 use crate::loading;
 use crate::member::thread;
-use crate::others::{self, Became, Post};
+use crate::others::{self, Became, Does, From, Post};
 use crate::outside::{self, Around};
 use crate::own_page;
 use crate::pointer;
@@ -264,6 +265,8 @@ pub enum Happened {
     Windows(Became),
     /// A message goes to a window of another renderer.
     Posts(Post),
+    /// What a script did with a port whose other end is in another renderer.
+    Port(Does),
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -306,12 +309,14 @@ pub enum Changed<'a> {
     },
     /// So many bytes of the messages went on that `Happened::Posts` had.
     PostsTaken(u32),
-    /// A message from a document of this origin, from the first of these windows to the second.
+    /// A message from another renderer, and the numbers of the ports that came with it.
     Posted {
-        windows: [u32; 2],
-        origin: &'a str,
+        from: From<'a>,
         value: &'a [u8],
+        ports: &'a [u32],
     },
+    /// Nothing is at the other end of the port of this number any more.
+    PortCloses(u32),
     /// The person did something with the pointer, or with a key.
     Pointer(Pointer),
     Key(Key<'a>),
@@ -342,11 +347,10 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => frames::goes(interpreter, mem, window, number, referrer),
         Changed::Moves { address, replaces } => refresh::moves(interpreter, mem, address, replaces),
         Changed::PostsTaken(bytes) => others::taken(interpreter, mem, bytes),
-        Changed::Posted {
-            windows,
-            origin,
-            value,
-        } => others::posted(interpreter, mem, windows, origin, value),
+        Changed::Posted { from, value, ports } => {
+            others::posted(interpreter, mem, from, value, ports);
+        }
+        Changed::PortCloses(number) => channel::is_closed(interpreter, mem, number),
         Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Window(sizes) => window::resize(interpreter, mem, sizes),

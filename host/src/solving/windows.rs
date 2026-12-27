@@ -6,11 +6,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use apiclient_messages::Str;
-use apiclient_messages::windows::{Change, Name, Navigable, Post, Posted};
+use apiclient_messages::ports::Port;
+use apiclient_messages::visit::LONGEST;
+use apiclient_messages::windows::{Change, From, Name, Navigable, Post, Posted, To};
+use apiclient_messages::{Bytes, Str};
 use csp::sandbox::Flags;
 
 use super::PageId;
+use super::ports::{Comes, End, Ports};
 
 /// A window, by a number that no other has.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -53,17 +56,15 @@ struct Delivery {
     from: (PageId, Id),
     to: Id,
     origin: Str<1024>,
-    post: Post,
+    value: Bytes<LONGEST>,
+    ports: Vec<End>,
 }
 
 /// What goes to the renderer of a page now.
 pub enum Goes {
     Window(Change),
-    /// The message, and the page that sent it, whose message went on.
-    Message {
-        posted: Posted,
-        by: PageId,
-    },
+    Message(Posted),
+    PortCloses(Port),
 }
 
 /// How many windows a tab may have: beyond that no renderer of ours says one.
@@ -74,6 +75,7 @@ pub struct Windows {
     all: BTreeMap<Id, Window>,
     channels: BTreeMap<PageId, Channel>,
     last: u64,
+    pub ports: Ports,
 }
 
 impl Windows {
@@ -162,7 +164,7 @@ impl Windows {
     /// The renderer of the container has the document of this window again, or nobody has.
     pub fn is_near(&mut self, page: PageId, container: PageId) {
         let id = self.of(page, Navigable::OWN);
-        self.channels.remove(&page);
+        self.forgets(page);
         let Some(id) = id else {
             return;
         };
@@ -180,7 +182,20 @@ impl Windows {
             self.empties(id);
             self.all.remove(&id);
         }
-        self.channels.remove(&page);
+        self.forgets(page);
+    }
+
+    /// The renderer of the page is told nothing any more. Who posted to it learns that this went on.
+    fn forgets(&mut self, page: PageId) {
+        let posts = self.channels.remove(&page).map(|of| of.posts);
+        for Delivery {
+            from, value, ports, ..
+        } in posts.unwrap_or_default()
+        {
+            self.ports.owed.push((from.0, value.len() as u32));
+            self.ports.drops(ports);
+        }
+        self.ports.closes(page);
     }
 
     /// The document that the window showed is gone, with the windows in it.
@@ -286,38 +301,41 @@ impl Windows {
         }
     }
 
-    /// Takes a message of a document of this page. How many bytes went on that nobody is to have, of one that is for no window or for no such
-    /// origin.
-    pub fn posts(&mut self, page: PageId, post: Post) -> Option<u32> {
-        let count = post.value.len() as u32;
+    /// Takes a message of a document of this page. One that is for no window, or for no such origin, nobody is to have.
+    pub fn posts(&mut self, page: PageId, post: Post) {
+        let Post { to, ports, value } = post;
+        let ports = self.ports.go(page, &ports);
+        let (from, to, target) = match to {
+            To::Port { port } => return self.ports.posts(page, port, value, ports),
+            To::Window { from, to, target } => (from, to, target),
+        };
+        let is_its = from.0 < Navigable::OTHERS;
         let from = self
-            .of(page, post.from)
-            .filter(|_| post.from.0 < Navigable::OTHERS);
-        let (Some(from), Some(to)) = (from, self.of(page, post.to)) else {
-            return Some(count);
+            .of(page, from)
+            .filter(|id| is_its && self.all[id].shown == page);
+        let to = self.of(page, to).filter(|to| self.all.contains_key(to));
+        let hears = to
+            .map(|to| self.all[&to].shown)
+            .filter(|hears| *hears != page);
+        let is_for = |of: &&mut Channel| {
+            let is_one = &of.origin[..] != "null" && of.origin == target;
+            &target[..] == "*" || is_one
         };
-        let Some(window) = self.all.get(&to) else {
-            return Some(count);
+        let origin = self.channels.get(&page).map(|of| of.origin.clone());
+        let channel = hears.and_then(|hears| self.channels.get_mut(&hears));
+        let (Some(from), Some(to), Some(origin), Some(channel)) =
+            (from, to, origin, channel.filter(is_for))
+        else {
+            self.ports.owed.push((page, value.len() as u32));
+            return self.ports.drops(ports);
         };
-        let hears = window.shown;
-        let own = self.channels.get(&hears).map(|of| of.origin.clone());
-        let is_one = own.is_some_and(|own| &own[..] != "null" && own == post.target);
-        let is_for = &post.target[..] == "*" || is_one;
-        let origin = self.channels[&page].origin.clone();
-        if !is_for || self.all[&from].shown != page || hears == page {
-            return Some(count);
-        }
-        let channel = self
-            .channels
-            .get_mut(&hears)
-            .expect("a page that shows one");
         channel.posts.push_back(Delivery {
             from: (page, from),
             to,
             origin,
-            post,
+            value,
+            ports,
         });
-        None
     }
 
     /// The pages that are to hear something.
@@ -325,7 +343,9 @@ impl Windows {
         let has = |(page, channel): (&PageId, &Channel)| {
             (!channel.news.is_empty() || !channel.posts.is_empty()).then_some(*page)
         };
-        self.channels.iter().filter_map(has).collect()
+        let all = self.channels.iter().filter_map(has);
+        let all: BTreeSet<PageId> = all.chain(self.ports.waiting()).collect();
+        all.into_iter().collect()
     }
 
     /// All that is new of the windows for the renderer of this page.
@@ -339,18 +359,38 @@ impl Windows {
             return Some(Goes::Window(change));
         }
         let channel = self.channels.get_mut(&page)?;
-        let delivery = channel.posts.pop_front()?;
-        let (by, from) = delivery.from;
+        let Some(delivery) = channel.posts.pop_front() else {
+            return self.next_of_port(page);
+        };
         let number = |id| channel.numbers.get(&id).copied();
         // One that is gone by now is no window there.
         let none = Navigable(u32::MAX);
-        let posted = Posted {
-            from: number(from).unwrap_or(none),
+        let from = From::Window {
+            from: number(delivery.from.1).unwrap_or(none),
             to: number(delivery.to).unwrap_or(none),
             origin: delivery.origin,
-            value: delivery.post.value,
         };
-        Some(Goes::Message { posted, by })
+        let value = delivery.value;
+        self.ports.owed.push((delivery.from.0, value.len() as u32));
+        let ports = self.ports.gives(page, delivery.ports);
+        Some(Goes::Message(Posted { from, ports, value }))
+    }
+
+    fn next_of_port(&mut self, page: PageId) -> Option<Goes> {
+        Some(match self.ports.next(page)? {
+            Comes::Closes(port) => Goes::PortCloses(port),
+            Comes::Letter {
+                to,
+                value,
+                ports,
+                by,
+            } => {
+                let bytes = value.len() as u32;
+                self.ports.owed.extend(by.map(|by| (by, bytes)));
+                let from = From::Port { port: to };
+                Goes::Message(Posted { from, ports, value })
+            }
+        })
     }
 
     fn next_change(&mut self, page: PageId) -> Option<Change> {
@@ -488,7 +528,7 @@ impl Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::Bytes;
+    use apiclient_messages::List;
 
     fn name(of: &str) -> Name {
         Str::new(of).expect("it is short")
@@ -517,10 +557,10 @@ mod tests {
     }
 
     fn post(from: Navigable, to: Navigable, target: &str) -> Post {
+        let target = Str::new(target).expect("it is short");
         Post {
-            from,
-            to,
-            target: Str::new(target).expect("it is short"),
+            to: To::Window { from, to, target },
+            ports: List::new(Vec::new()).expect("none"),
             value: Bytes::new(*b"abc").expect("it is short"),
         }
     }
@@ -613,11 +653,14 @@ mod tests {
     #[test]
     fn a_message_goes_to_the_origin_that_it_is_for() {
         let (mut windows, pages) = tab();
-        let mut posts = |post| windows.posts(pages[1], post);
+        let mut posts = |post| {
+            windows.posts(pages[1], post);
+            std::mem::take(&mut windows.ports.owed)
+        };
         let own = Navigable::OWN;
-        assert_eq!(posts(post(own, other(0), "*")), None);
-        assert_eq!(posts(post(own, other(0), "http://a.test")), None);
-        assert_eq!(posts(post(own, Navigable(1), "*")), None);
+        assert_eq!(posts(post(own, other(0), "*")), []);
+        assert_eq!(posts(post(own, other(0), "http://a.test")), []);
+        assert_eq!(posts(post(own, Navigable(1), "*")), []);
         // The one below has an origin of its own, and no other is one that this page speaks for.
         for wrong in [
             post(own, other(0), "http://b.test"),
@@ -626,15 +669,21 @@ mod tests {
             post(other(1), other(0), "*"),
             post(own, own, "*"),
         ] {
-            assert_eq!(posts(wrong), Some(3));
+            assert_eq!(posts(wrong), [(pages[1], 3)]);
         }
         for (page, from, count) in [(pages[0], Navigable(3), 2), (pages[2], other(0), 1)] {
             for _ in 0..count {
-                let Some(Goes::Message { posted, by }) = windows.next(page) else {
+                let Some(Goes::Message(posted)) = windows.next(page) else {
                     panic!("a message comes");
                 };
-                assert_eq!((posted.from, posted.to, by), (from, own, pages[1]));
-                assert_eq!(&posted.origin[..], "http://b.test");
+                let origin = origin(B);
+                let window = From::Window {
+                    from,
+                    to: own,
+                    origin,
+                };
+                assert_eq!(posted.from, window);
+                assert_eq!(std::mem::take(&mut windows.ports.owed), [(pages[1], 3)]);
             }
         }
         assert_eq!(windows.waiting(), []);
