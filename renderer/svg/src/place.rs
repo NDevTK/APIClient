@@ -3,8 +3,8 @@
 use crate::figure::{Figure, moves};
 use crate::length::length;
 use crate::text::Laid;
-use crate::tree::{Tree, UNSEEN};
-use crate::view::{fitted, matrix, sized, view_box};
+use crate::tree::Tree;
+use crate::view::{fitted, flat, matrix, sized, view_box};
 use raster::matrix::Matrix;
 use raster::path::Rect;
 use renderer_css::style::Style;
@@ -13,7 +13,10 @@ use renderer_dom::node::is_outer_svg;
 use renderer_dom::{Node, QName, Tree as _};
 use renderer_heap::Ref;
 use renderer_js::store::Name;
+use renderer_layout::fragment::Point;
 use renderer_layout::lines::Faces;
+use renderer_layout::place;
+use renderer_layout::unit::LayoutUnit;
 use std::sync::Arc;
 
 /// An element that a `use` stands for or that masks another, within the others that are being painted so.
@@ -54,18 +57,19 @@ impl Stands {
             }
         }
         let root = way.pop()?;
-        let mut map = Flat::IDENTITY;
-        let mut port = inner;
-        if let Some(view) = view_box(tree, root).filter(|view| view[2] > 0.0 && view[3] > 0.0) {
-            map = fitted(tree, root, view, inner.map(f64::from));
-            port = [view[2] as f32, view[3] as f32];
-        }
-        let around = Around { used: None, port };
+        // As if there were no view box where that has no area.
+        let (map, around) = outermost(tree, root, inner).unwrap_or_else(|| {
+            let around = Around {
+                used: None,
+                port: inner,
+            };
+            (Matrix::IDENTITY, around)
+        });
         let mut stands = Stands {
             around,
             style: tree.style(root),
-            matrix: matrix(&map),
-            own: matrix(&map),
+            matrix: map,
+            own: map,
         };
         let mut fresh = None;
         for at in way.into_iter().rev() {
@@ -74,8 +78,7 @@ impl Stands {
                 stands.own = own;
             }
             let (style, port) = (tree.style(at), stands.around.port);
-            let figure = Figure::of(tree, at, &style, port);
-            let mut map = moves(&style, port, figure.as_ref()).unwrap_or(Flat::IDENTITY);
+            let mut map = own_map(tree, at, &style, port).unwrap_or(Flat::IDENTITY);
             match tree.tag(at).as_deref() {
                 Some("svg") => {
                     let size = sized(&style, port);
@@ -96,6 +99,44 @@ impl Stands {
         }
         Some(stands)
     }
+}
+
+/// §8.2 The initial viewport: the map from the content box of an outermost `svg`, which is so large, to what is in it, and what that stands in.
+/// None where nothing of it is rendered.
+pub fn outermost(tree: &Tree<'_>, root: Ref<Node>, inner: [f32; 2]) -> Option<(Matrix, Around)> {
+    let (mut map, mut port) = (Matrix::IDENTITY, inner);
+    if let Some(view) = view_box(tree, root) {
+        if view[2] == 0.0 || view[3] == 0.0 {
+            return None;
+        }
+        map = matrix(&fitted(tree, root, view, inner.map(f64::from)));
+        port = [view[2] as f32, view[3] as f32];
+    }
+    Some((map, Around { used: None, port }))
+}
+
+/// What the style of an element does to its coordinates.
+pub fn own_map(tree: &Tree<'_>, r: Ref<Node>, style: &Style, port: [f32; 2]) -> Option<Flat> {
+    let figure = match tree.tag(r).as_deref() {
+        Some(tag @ ("image" | "foreignObject")) => boxed(tag, style, port).ok().map(Figure::Rect),
+        _ => Figure::of(tree, r, style, port),
+    };
+    moves(style, port, figure.as_ref())
+}
+
+/// Where a `foreignObject` stands in the content box of its drawing: `renderer_layout::place::Drawn`.
+pub fn foreign(laid: place::Laid<'_>, r: Ref<Node>, inner: Point) -> Option<Flat> {
+    let tree = Tree { laid };
+    let stands = Stands::of(&tree, r, inner.map(LayoutUnit::float))?;
+    let own = boxed("foreignObject", &stands.style, stands.around.port).ok()?;
+    let [x, y] = corner(own);
+    let map = flat(&stands.matrix);
+    Some(map.after(&Flat::shift([x, y].map(LayoutUnit::pixels))))
+}
+
+/// The corner of a box of HTML in a drawing: PhysicalOffset::FromPointFFloor.
+pub fn corner(of: Rect) -> Point {
+    [of.left, of.top].map(LayoutUnit::floor_of)
 }
 
 /// SVGLayoutSupport::CalculateScreenFontSizeScalingFactor: how much larger letters are on the screen, whose heights are whole pixels there.
@@ -243,14 +284,16 @@ fn viewport(
 }
 
 /// SVG 2 §12.1 "Overview of embedded content": the box of an `image` or a `foreignObject`.
-pub fn boxed(style: &Style, port: [f32; 2]) -> Result<Rect, &'static str> {
+pub fn boxed(tag: &str, style: &Style, port: [f32; 2]) -> Result<Rect, &'static str> {
     let of = |name: &str, whole: f32| length(style, name, whole);
     let (x, y) = (
         of("x", port[0]).unwrap_or(0.0),
         of("y", port[1]).unwrap_or(0.0),
     );
-    let (Some(width), Some(height)) = (of("width", port[0]), of("height", port[1])) else {
-        return Err("an `image` in an SVG that does not say its size");
+    let (width, height) = match (of("width", port[0]), of("height", port[1])) {
+        (Some(width), Some(height)) => (width, height),
+        (width, height) if tag == "foreignObject" => (width.unwrap_or(0.0), height.unwrap_or(0.0)),
+        _ => return Err("an `image` in an SVG that does not say its size"),
     };
     Ok(Rect::new(x, y, x + width.max(0.0), y + height.max(0.0)))
 }
@@ -280,7 +323,9 @@ pub fn bounds(
                 let scale = scale(&outer.after(&map));
                 Laid::of(tree, r, &style, &around, (scale, faces)).bounds()
             }
-            "image" | "foreignObject" => Some(boxed(&style, around.port)?),
+            // A `use` shows none.
+            "foreignObject" if around.used.is_some() => continue,
+            "image" | "foreignObject" => Some(boxed(&tag, &style, around.port)?),
             _ => Figure::of(tree, r, &style, around.port).map(|own| own.bounds()),
         };
         if let Some(own) = own {
@@ -306,10 +351,7 @@ pub fn bounds(
         let map = map.after(&matrix(&Flat::shift(inside.shift).after(&inside.map)));
         let next = |at: &Ref<Node>| tree.next(*at).filter(|_| inside.has_others);
         for child in std::iter::successors(inside.first, next) {
-            let is_seen = tree
-                .tag(child)
-                .is_some_and(|tag| !UNSEEN.contains(&&tag[..]));
-            if !is_seen {
+            if !tree.is_seen(child, !inside.has_others) {
                 continue;
             }
             let style = inside.around.style(tree, child);
@@ -317,7 +359,7 @@ pub fn bounds(
                 continue;
             }
             let port = inside.around.port;
-            let own = moves(&style, port, Figure::of(tree, child, &style, port).as_ref());
+            let own = own_map(tree, child, &style, port);
             let map = own.map_or(map, |own| map.after(&matrix(&own)));
             open.push((child, style, inside.around.clone(), map));
         }

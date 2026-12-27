@@ -176,8 +176,10 @@ struct Drawing {
     /// What each group of the list has.
     held: Vec<Held>,
     has_text: bool,
-    /// The `svg` that is being painted.
+    /// The `svg` that is being painted, the box that it met last, and those which wait for one, if there is more of them.
     walk: Option<svg::Walk>,
+    foreign: Option<Unit>,
+    waits: Vec<Option<svg::Walk>>,
     /// The transforms and the clips that no box has, by which an SVG has more.
     transforms: Vec<list::Transform>,
     clips: Vec<list::Clip>,
@@ -274,6 +276,11 @@ impl Canvas for Drawing {
 
     fn put(&mut self, within: Space, clip: Option<u32>, shape: Shape, paint: Paint) {
         self.put_with((within, clip), shape, paint);
+    }
+
+    fn foreign(&mut self, unit: Unit) {
+        debug_assert!(self.foreign.is_none(), "each is painted as it is met");
+        self.foreign = Some(unit);
     }
 
     fn gap(&mut self, what: &'static str) {
@@ -383,7 +390,8 @@ fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Opt
 
 /// Where the window's corner is on the page for what is in this transform and stands still in the window.
 fn window(found: &Found, transform: Option<u32>) -> [f32; 2] {
-    let parent = |of: &u32| found.transforms[*of as usize].parent;
+    // Those of a drawing are none of the page's boxes, and nothing in one stands still in the window.
+    let parent = |of: &u32| found.transforms.get(*of as usize)?.parent;
     let mut around = std::iter::successors(transform, parent);
     match found.still.filter(|still| around.any(|of| of == *still)) {
         Some(still) => {
@@ -417,8 +425,14 @@ impl Painter {
             if let Some(mut walk) = drawing.walk.take() {
                 work.charge(1);
                 let letters = (&mut *faces, page.pictures);
-                if walk.step(&Tree { laid: page.laid }, drawing, letters) {
-                    drawing.walk = Some(walk);
+                let has_more = walk.step(&Tree { laid: page.laid }, drawing, letters);
+                let walk = has_more.then_some(walk);
+                match drawing.foreign.take() {
+                    Some(unit) => {
+                        drawing.waits.push(walk);
+                        order.begin_drawn(unit);
+                    }
+                    None => drawing.walk = walk,
                 }
                 continue;
             }
@@ -449,7 +463,7 @@ impl Painter {
             });
             list::Clip {
                 parent: settled(clip.parent, order.found.clips.len()),
-                transform: clip.of.space.transform,
+                transform: settled(clip.of.space.transform, order.found.transforms.len()),
                 shape: outer.inside(edges.map(LayoutUnit::float)).shape(),
             }
         };
@@ -482,7 +496,7 @@ impl Painter {
                 e: shift[0],
                 f: shift[1],
             };
-            let parent = of.parent;
+            let parent = settled(of.parent, order.found.transforms.len());
             list::Transform { parent, matrix }
         });
         painted.list.transforms = transforms.collect();
@@ -515,6 +529,10 @@ impl Painter {
             item.transform = settled(item.transform, others[0]);
             item.clip = settled(item.clip, others[1]);
         }
+        for Hole { place, .. } in &mut painted.holes {
+            place.0.transform = settled(place.0.transform, others[0]);
+            place.1 = settled(place.1, others[1]);
+        }
         Poll::Ready(std::mem::take(&mut drawing.painted))
     }
 }
@@ -530,8 +548,12 @@ impl Eye for Hand<'_> {
         unit
     }
 
-    fn block(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
-        self.drawing.paint_block(self.page, found, unit);
+    fn block(&mut self, _: Laid<'_>, unit: Unit) {
+        self.drawing.paint_block(self.page, unit);
+    }
+
+    fn whole(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
+        self.drawing.paint_whole(self.page, found, unit);
     }
 
     fn rules(&mut self, laid: Laid<'_>, unit: Unit) {
@@ -543,6 +565,12 @@ impl Eye for Hand<'_> {
 
     fn leave(&mut self, _: Laid<'_>, unit: Unit) {
         self.drawing.mask(self.page, unit, unit.space);
+    }
+
+    fn back(&mut self) {
+        debug_assert!(self.drawing.walk.is_none(), "what is in it is painted");
+        let walk = self.drawing.waits.pop();
+        self.drawing.walk = walk.expect("the one that met it waits");
     }
 
     fn piece(&mut self, _: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
@@ -966,7 +994,7 @@ impl Drawing {
         Some(of)
     }
 
-    fn paint_block(&mut self, page: Page<'_>, found: &mut Found, unit: Unit) {
+    fn paint_block(&mut self, page: Page<'_>, unit: Unit) {
         let laid = page.laid;
         let shown = unit.shown(laid);
         let Some(style) = shown.style.as_deref() else {
@@ -1044,13 +1072,26 @@ impl Drawing {
                 self.put(place_in, shape, color);
             }
         }
-        if let Content::Replaced(natural) = &laid.contents.get(unit.of).content {
-            let clip = image_clip(style, laid, found, unit);
-            let tree = Tree { laid };
-            match tree.tag(shown.of).as_deref() {
-                Some("svg") => self.begin_svg(&tree, found, (unit, clip), shown.of),
-                _ => self.paint_image(page, (unit, clip), style, natural),
-            }
+    }
+
+    /// What a replaced element shows. The elements of a drawing say themselves whether they are visible.
+    fn paint_whole(&mut self, page: Page<'_>, found: &mut Found, unit: Unit) {
+        let (laid, shown) = (page.laid, unit.shown(page.laid));
+        let Content::Replaced(natural, _) = &laid.contents.get(unit.of).content else {
+            unreachable!("only a replaced element is shown as a whole");
+        };
+        let Some(style) = shown.style.as_deref() else {
+            return;
+        };
+        let tree = Tree { laid };
+        let is_drawing = tree.tag(shown.of).as_deref() == Some("svg");
+        if !is_drawing && !is_visible(style) {
+            return;
+        }
+        let clip = image_clip(style, laid, found, unit);
+        match is_drawing {
+            true => self.begin_svg(&tree, found, (unit, clip), shown.of),
+            false => self.paint_image(page, (unit, clip), style, natural),
         }
     }
 
@@ -1079,8 +1120,7 @@ impl Drawing {
             }
             false => clip,
         };
-        let boxes = ([unit.at, fragment.size], [corner, inner]);
-        self.walk = svg::Walk::new(tree, element, (unit.space, clip), boxes.0, boxes.1, self);
+        self.walk = svg::Walk::new(tree, element, (unit, clip), [corner, inner], self);
     }
 
     /// css-tables-3 §5.3.2 Drawing cell backgrounds: that of a row, a column or a group of them is seen in the cells that begin there.
