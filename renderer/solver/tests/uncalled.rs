@@ -82,7 +82,7 @@ fn an_argument_is_no_attacker_s() {
 fn a_page_that_runs_again_has_its_own_function_called() {
     let store = renderer_page::asked_store();
     let markup = "<!doctype html><script>if (name.length > 40) fetch('long');
-        class Api { list() { if (name === 'zz') fetch('in/' + this.base + '/' + name); } }
+        class Api { list() { if (name.startsWith('zz-')) fetch(this.base + '/' + name.slice(0, 3)); } }
         const api = new Api; api.base = 'v2';</script>";
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
@@ -100,7 +100,7 @@ fn a_page_that_runs_again_has_its_own_function_called() {
         .iter()
         .map(|of| texts(&of.address))
         .collect();
-    assert!(all.contains(&Some(format!("{ADDRESS}in/v2/zz"))), "{all:?}");
+    assert!(all.contains(&Some(format!("{ADDRESS}v2/zz-"))), "{all:?}");
 }
 
 /// The function is there again in a world that was let go and made again.
