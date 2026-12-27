@@ -2,12 +2,15 @@
 
 use raster::Tile;
 use raster::filter::{Backdrop, Filter, Filters};
-use raster::list::{Clip, Group, Item, List, Node, Paint, Picture, Shape, Swatch, Transform};
+use raster::list::{
+    Clip, Group, Item, List, Node, Paint, Part, Picture, Place, Run, Shape, Swatch, Transform,
+};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Area, Rect};
 use raster::pattern::Pattern;
 use raster::shared::Shared;
+use std::sync::Arc;
 
 const AREA: Area = Area {
     left: 0,
@@ -26,15 +29,25 @@ fn rect([left, top, width, height]: [f32; 4]) -> Shape {
     Shape::Rect(Rect::new(left, top, left + width, top + height))
 }
 
-fn item([transform, clip, group]: [Node; 3], at: [f32; 4], color: [u8; 4]) -> Item {
-    Item {
+fn item([transform, clip, group]: [Node; 3], at: [f32; 4], color: [u8; 4]) -> Run {
+    let place = Place {
         transform,
         clip,
         group,
+    };
+    let item = Item {
         shape: rect(at),
         paint: Paint::Color(color),
         mode: Mode::SrcOver,
-    }
+    };
+    let part = Arc::new(Part::from_iter([item]));
+    Run { place, part }
+}
+
+/// Has the seventh thing painted so.
+fn painted(list: &mut List, paint: Paint) {
+    let part = list.runs[6].part.changed(|item| item.paint = paint.clone());
+    list.runs[6].part = Arc::new(part);
 }
 
 fn filters(transform: u32, steps: Vec<Filter>) -> Filters {
@@ -85,7 +98,7 @@ fn page() -> List {
                 ..group(1.0)
             },
         ],
-        items: Shared::default(),
+        runs: Shared::default(),
         swatches: Shared::default(),
     };
     for at in 0..12_u8 {
@@ -93,7 +106,7 @@ fn page() -> List {
         let clip = (at < 4).then_some(0);
         let color = [at * 20, 255 - at * 20, 90, 200];
         let own = item([Some(THINGS), clip, None], [x, y, 30.0, 25.5], color);
-        list.items.push(own);
+        list.runs.push(own);
     }
     let blurred = item(
         [Some(1), None, Some(0)],
@@ -106,7 +119,7 @@ fn page() -> List {
         [0, 0, 0, 90],
     );
     let dialog = item([Some(DIALOG), None, None], [0.0, 0.0, 41.0, 33.0], [255; 4]);
-    list.items.extend([blurred, ground, dialog]);
+    list.runs.extend([blurred, ground, dialog]);
     list
 }
 
@@ -129,7 +142,7 @@ fn kept_from(first: impl FnOnce(&mut List), change: impl FnOnce(&mut List)) -> [
     first(&mut before);
     change(&mut after);
     let [old, new] = [&before, &after].map(|list| Picture::new(list, AREA));
-    let [others, items] = [&before, &after].map(|list| 0..list.items.len());
+    let [others, items] = [&before, &after].map(|list| 0..list.runs.len());
     let changes = new.changes(&items, (&old, &others));
     let [was, group] = [(&old, &others), (&new, &items)].map(|(of, items)| of.last_backdrop(items));
     let below = group
@@ -145,13 +158,15 @@ fn kept_from(first: impl FnOnce(&mut List), change: impl FnOnce(&mut List)) -> [
             bottom: top + TILE,
         };
         let own = drawn(&new, items.len(), part);
-        if !new.is_changed(&old, &changes, part) {
-            kept[0] += 1;
-            assert!(
-                own.pixels == drawn(&old, others.len(), part).pixels,
-                "{part:?}"
-            );
+        let changed = new.changed_part(&old, &changes, part);
+        kept[0] += usize::from(changed.is_none());
+        // Beside what changed it is as before, and that alone is as in all of the tile.
+        let mut parts = drawn(&old, others.len(), part);
+        if let Some(changed) = changed {
+            assert_eq!(changed.meet(part), changed);
+            parts.put(&drawn(&new, items.len(), changed));
         }
+        assert!(own.pixels == parts.pixels, "{part:?}");
         let is_same = |of| !new.is_changed(&old, of, part);
         let of = match (group, was) {
             (Some(_), Some(was)) if below.as_ref().is_some_and(is_same) => {
@@ -177,7 +192,7 @@ fn a_tile_that_nothing_changed_in_is_kept() {
     let [tiles, below] = kept(moved(64.0));
     assert!((60..80).contains(&tiles) && below == all, "{tiles} {below}");
     // What is below the ground shows further.
-    let [tiles, below] = kept(|list| list.items[6].paint = Paint::Color([1, 2, 3, 255]));
+    let [tiles, below] = kept(|list| painted(list, Paint::Color([1, 2, 3, 255])));
     assert!(
         (50..80).contains(&tiles) && tiles == below,
         "{tiles} {below}"
@@ -194,10 +209,10 @@ fn a_tile_that_nothing_changed_in_is_kept() {
                 of.transform = of.transform.map(|at| at + 1);
             }
         }
-        list.items
+        list.runs
             .iter_mut()
-            .for_each(|of| of.transform = of.transform.map(|at| at + 1));
-        list.items.insert(
+            .for_each(|of| of.place.transform = of.place.transform.map(|at| at + 1));
+        list.runs.insert(
             0,
             item([Some(0), None, None], [100.0, 30.0, 9.0, 9.0], [9; 4]),
         );
@@ -206,7 +221,7 @@ fn a_tile_that_nothing_changed_in_is_kept() {
         (50..80).contains(&tiles) && tiles == below,
         "{tiles} {below}"
     );
-    let [tiles, below] = kept(|list| drop(list.items.remove(12)));
+    let [tiles, below] = kept(|list| drop(list.runs.remove(12)));
     assert!(
         (50..80).contains(&tiles) && tiles == below,
         "{tiles} {below}"
@@ -226,7 +241,43 @@ fn a_tile_that_nothing_changed_in_is_kept() {
         backdrop.filters.steps = vec![Filter::Blur(3.0)];
     };
     assert_eq!(kept(blur), [0; 2]);
-    assert_eq!(kept(|list| drop(list.items.remove(13))), [0; 2]);
+    assert_eq!(kept(|list| drop(list.runs.remove(13))), [0; 2]);
+}
+
+/// What a mask leaves is another in its group alone, wherever the mask is.
+#[test]
+fn a_mask_changes_what_is_masked() {
+    let masked = |by: f32| {
+        move |list: &mut List| {
+            let group = |parent, mode| Group {
+                parent,
+                opacity: 1.0,
+                begins_below: false,
+                mode,
+                clip: None,
+                is_light: false,
+                filters: None,
+                backdrop: None,
+            };
+            list.groups.clear();
+            list.groups
+                .extend([group(None, Mode::SrcOver), group(Some(0), Mode::DstIn)]);
+            list.runs.truncate(12);
+            list.runs.push(item(
+                [None, None, Some(0)],
+                [40.0, 30.0, 50.0, 20.0],
+                [9, 90, 200, 255],
+            ));
+            list.runs.push(item(
+                [None, None, Some(1)],
+                [40.0, 30.0, by, 20.0],
+                [0, 0, 0, 255],
+            ));
+        }
+    };
+    let [tiles, _] = kept_from(masked(20.0), masked(26.0));
+    // Those that the group is in, of two pixels more on each side.
+    assert_eq!(tiles, 80 - 4 * 2);
 }
 
 /// What a pattern repeats is no item, and those that are painted with it change with it.
@@ -242,14 +293,17 @@ fn a_pattern_changes_with_what_it_repeats() {
                 }],
                 clips: Vec::new(),
                 groups: Vec::new(),
-                items: vec![own].into(),
+                runs: vec![own].into(),
             });
-            list.items[6].paint = Paint::Pattern(Box::new(Pattern {
-                swatch: 0,
-                size: [4.0, 5.0],
-                matrix: Matrix::IDENTITY,
-                alpha: 0.5,
-            }));
+            self::painted(
+                list,
+                Paint::Pattern(Box::new(Pattern {
+                    swatch: 0,
+                    size: [4.0, 5.0],
+                    matrix: Matrix::IDENTITY,
+                    alpha: 0.5,
+                })),
+            );
         }
     };
     assert_eq!(kept_from(painted(200), painted(200)), [80; 2]);

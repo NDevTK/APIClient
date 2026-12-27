@@ -71,19 +71,13 @@ impl Tile {
         std::mem::take(&mut self.pixels)
     }
 
-    /// Lays this picture on another of the same area with an alpha, as SkBlendARGB32 does.
+    /// Lays this picture on another that has its area with an alpha, as SkBlendARGB32 does.
     pub(crate) fn lay_on(&self, below: &mut Tile, opacity: f32) {
         let part = (opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u32 + 1;
-        for (pixel, over) in below.pixels.iter_mut().zip(&self.pixels) {
-            // Most of a group is empty often, and that leaves what is below.
-            if *over == [0; 4] {
-                continue;
-            }
-            let rest = 0xFFFF - u32::from(over[3]) * part;
-            let rest = (rest + (rest >> 8)) >> 8;
-            for (own, over) in pixel.iter_mut().zip(over) {
-                *own = ((u32::from(*over) * part + u32::from(*own) * rest) >> 8) as u8;
-            }
+        let Area { left, right, .. } = self.area;
+        let rows = self.pixels.chunks_exact((right - left).max(1) as usize);
+        for (y, own) in (self.area.top..).zip(rows) {
+            lay_group(own, part, below.row(y, left, right));
         }
     }
 
@@ -107,6 +101,21 @@ impl Tile {
         let start = (y - self.area.top) as usize * self.area.width() as usize;
         let of = |x: i32| start + (x - self.area.left) as usize;
         of(left)..of(right)
+    }
+}
+
+/// A row of a group on what is below it.
+fn lay_group(all: &[Pixel], part: u32, below: &mut [Pixel]) {
+    for (pixel, over) in below.iter_mut().zip(all) {
+        // Most of a group is empty often, and that leaves what is below.
+        if *over == [0; 4] {
+            continue;
+        }
+        let rest = 0xFFFF - u32::from(over[3]) * part;
+        let rest = (rest + (rest >> 8)) >> 8;
+        for (own, over) in pixel.iter_mut().zip(over) {
+            *own = ((u32::from(*over) * part + u32::from(*own) * rest) >> 8) as u8;
+        }
     }
 }
 

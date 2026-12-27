@@ -641,9 +641,17 @@ a point, is charged by the question.
 
 **The display list** is made in the order of CSS 2 Appendix E and css-position-4 §Painting Order: rectangles, rounded rectangles,
 paths, runs of glyphs, pictures and shadows, each with a place in four trees, of transforms, clips, effects and scroll areas, as
-Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. The list of a
-fragment is found by the fragment, so an unchanged part is not painted again, and it names no record, so another thread reads it
-while the page runs on.
+Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. It names no record, so another
+thread reads it while the page runs on.
+
+The list is made of parts, each of the items of one place in the trees, as Blink's paint chunks are: a box itself, the lines of a box
+between two boxes in them, or a drawing. A part is found again by all that it was painted from: the box's style and its fragment, for
+lines and drawings the stamp of their element, which is another behind each change that reaches something in it (`Boxes::stamp`), and
+for a drawing the stamps of what it names besides. All boxes, or all lines, of a span of blocks in a row are one part as well, found
+by the span, which the walk over the boxes makes anew where the stamp of its box is another. So a hover paints the link's lines, and
+the others are put there as they are. What makes a part stale stands in one place, `renderer/paint/src/parts.rs`, and a build with
+asserts paints each part anew all the same and ends where the two differ. Two lists are compared by their parts, and of a tile that
+was drawn only the rectangle is drawn again in which something differs.
 
 **The rasterizer**, `raster/` at the top of the repository, without dependencies, takes such a list and
 draws a tile. It reads no file format: pictures come as pixels and glyphs as outlines. So the window's own drawing may use it
