@@ -107,7 +107,7 @@ impl<'s> Document<'s> {
             let opens = Opens::of(all).expect("the zone says what a document finds");
             self.state = State::Loading {
                 opens: Box::new(opens),
-                decoder: Decoder::default(),
+                decoder: Decoder::past_mark(),
                 markup: String::new(),
             };
         }
