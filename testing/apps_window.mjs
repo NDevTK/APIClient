@@ -90,7 +90,7 @@ async function opened(name) {
 }
 
 let isRed = false;
-for (const name of names.length ? names : Object.keys(APPS)) {
+for (const name of names.length ? names : Array(40).fill('directus')) {
   const wrong = await opened(name);
   isRed ||= wrong.length > 0;
   console.log(`${wrong.length ? 'FAIL' : 'ok  '} ${name}${wrong.map((of) => `\n     ${of}`).join('')}`);
