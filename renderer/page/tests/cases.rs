@@ -1093,6 +1093,11 @@ fn the_fields_of_dates_have_the_keys_as_in_chrome() {
 }
 
 #[test]
+fn a_calendar_has_the_keys_as_in_chrome() {
+    check("picker-dates");
+}
+
+#[test]
 fn a_picker_has_the_keys_as_in_chrome() {
     check("picker-keys");
 }
