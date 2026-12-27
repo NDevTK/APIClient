@@ -37,7 +37,7 @@ use values::{Change, Does};
 
 record! {
     /// The animations in the drawings of a page.
-    pub struct Moving = 152 {
+    pub struct Moving = 155 {
         /// Whether something happened to one that its times do not know yet, or its clock does not run.
         is_stale: u16,
         /// One more than how many changes the document had when they were looked at last.
