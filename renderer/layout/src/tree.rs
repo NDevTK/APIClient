@@ -7,6 +7,7 @@
 //! Residual. Not covered: `::first-line`, and ruby, which is lines as others are. The next diffs build: each with its layout. Absence shows as:
 //! a paragraph whose first line is not in small capitals.
 
+pub mod cases;
 mod fixup;
 pub mod letter;
 
@@ -23,6 +24,7 @@ use crate::style::{
 };
 use crate::table::model::{Span, Table};
 use crate::unit::LayoutUnit;
+use cases::transformed;
 use letter::Seeks;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
@@ -41,7 +43,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::task::Poll;
-use unicode::texts::{lowercase, uppercase};
 
 #[derive(PartialEq, Eq, Hash, Debug)]
 pub struct BoxNode {
@@ -785,17 +786,13 @@ fn becomes(unit: u16, collapse: Collapse, ends_with_space: bool) -> Becomes {
 /// How many units of the text of its lines stand before each unit of a node's text, and behind the last. `count`: how many it has there,
 /// which says whether a space stood before it that takes in others.
 pub fn places(units: &[u16], style: &TextStyle, count: u32) -> Vec<u32> {
-    let counted = |mut ends_with_space: bool| {
+    let counted = |(mut ends_with_space, before)| {
         let (mut places, mut at) = (Vec::with_capacity(units.len() + 1), 0);
-        for c in char::decode_utf16(units.iter().copied()) {
-            let is_pair = matches!(c, Ok(c) if c.len_utf16() == 2);
-            let own = match c {
-                Ok(c) => transformed(c.encode_utf16(&mut [0; 2]), style),
-                Err(half) => vec![half.unpaired_surrogate()],
-            };
+        cases::each(units, style.case(), before, &mut |count, own| {
+            let is_pair = count == 2;
             places.push(at);
-            for (i, unit) in own.into_iter().enumerate() {
-                let what = becomes(unit, style.collapse, ends_with_space);
+            for (i, unit) in own.iter().enumerate() {
+                let what = becomes(*unit, style.collapse, ends_with_space);
                 at += u32::from(what != Becomes::Nothing);
                 ends_with_space = match what {
                     Becomes::Itself => false,
@@ -806,15 +803,16 @@ pub fn places(units: &[u16], style: &TextStyle, count: u32) -> Vec<u32> {
                     places.push(at);
                 }
             }
-        }
+        });
         places.push(at);
         places
     };
-    let places = counted(false);
-    match places.last() == Some(&count) {
-        true => places,
-        false => counted(true),
-    }
+    // Nor does a node say whether it begins in a word, by which its first letter may become two.
+    const LETTER: u16 = 0x61;
+    let ways = [(false, SPACE), (true, SPACE), (false, LETTER)];
+    let is_one = |places: &Vec<u32>| places.last() == Some(&count);
+    let found = ways.into_iter().map(counted).find(is_one);
+    found.unwrap_or_else(|| counted((true, LETTER)))
 }
 
 /// Makes the boxes, a node at each step.
@@ -1272,7 +1270,10 @@ impl Builder {
             _ => {
                 let (units, gap) = lists::content(source, &style, &mut self.counters);
                 self.boxes.gaps.extend(gap);
-                (None, lists::Shows::Text(transformed(&units, &text)))
+                (
+                    None,
+                    lists::Shows::Text(transformed(&units, text.case(), SPACE)),
+                )
             }
         };
         if let lists::Shows::Text(units) = &shows {
@@ -1377,7 +1378,7 @@ impl Builder {
             let sign_shown = self.show(Some(&style), r);
             run.put(Item::Aside(sign), Some(sign_shown), Ref::NONE);
         }
-        let units = transformed(&of.text.unwrap_or_default(), &styled.text);
+        let units = transformed(&of.text.unwrap_or_default(), styled.text.case(), SPACE);
         self.boxes.wants.text(&styled.text, &units);
         let styled = Styled {
             own: contents.styles.own(own),
@@ -1477,7 +1478,7 @@ impl Builder {
     ) -> (BoxId, Vec<Option<ShownId>>) {
         let mut run = Run::default();
         for units in all {
-            let units = transformed(units, text);
+            let units = transformed(units, text.case(), SPACE);
             self.boxes.wants.text(text, &units);
             run.put_text(&units, text, shown);
             // The line that a text without any has, and that behind its last line feed.
@@ -1955,30 +1956,6 @@ fn field_of(source: &dyn Source, r: Ref<Node>, styled: &Styled) -> Option<Field>
 
 fn is_replaced(name: QName, tag: &str) -> bool {
     name.is_html() && REPLACED.contains(&tag) || name.space() == Space::Svg && tag == "svg"
-}
-
-/// css-text-3 §2.1 Case Transforms.
-fn transformed(units: &[u16], style: &TextStyle) -> Vec<u16> {
-    let map = match style.transform.first() {
-        Some(&"uppercase") => uppercase,
-        Some(&"lowercase") => lowercase,
-        _ => return units.to_vec(),
-    };
-    let mut out = Vec::with_capacity(units.len());
-    for c in char::decode_utf16(units.iter().copied()) {
-        let c = match c {
-            Ok(c) => u32::from(c),
-            Err(half) => {
-                out.push(half.unpaired_surrogate());
-                continue;
-            }
-        };
-        for c in map(c).unwrap_or(&[c]) {
-            let c = char::from_u32(*c).expect("a case of a character is one");
-            out.extend(c.encode_utf16(&mut [0; 2]).iter());
-        }
-    }
-    out
 }
 
 /// The elements around one, the nearest first.

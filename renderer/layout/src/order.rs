@@ -626,6 +626,18 @@ impl Found {
         })
     }
 
+    /// Has `still` be there.
+    pub fn still(&mut self, laid: Laid<'_>) -> u32 {
+        *self.still.get_or_insert_with(|| {
+            let [corner, _] = laid.outside(laid.document()).port;
+            self.transforms.push(Transform {
+                parent: None,
+                map: Flat::shift(corner.map(LayoutUnit::pixels)),
+            });
+            self.transforms.len() as u32 - 1
+        })
+    }
+
     /// A box with what its `clip` leaves of it.
     fn clipped(&mut self, laid: Laid<'_>, unit: Unit) -> Unit {
         if !unit.style(laid).is_out_of_flow() {
@@ -743,7 +755,7 @@ impl Found {
 pub trait Eye {
     /// A stacking context begins, in the space of its own transform. The unit as it is to be gone through, or none where nothing of it is
     /// seen.
-    fn enter(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) -> Option<Unit>;
+    fn enter(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) -> Option<Unit>;
 
     /// All that is in it was shown. The unit as `enter` gave it.
     fn leave(&mut self, _: Laid<'_>, _: Unit) {}
@@ -815,12 +827,7 @@ impl Order {
         let mut tasks = Vec::new();
         if let Some(root) = root(laid) {
             if laid.run.away.iter().any(|away| away.is_fixed) {
-                let (parent, map) = (
-                    None,
-                    Flat::shift(root.within.port[0].map(LayoutUnit::pixels)),
-                );
-                found.transforms.push(Transform { parent, map });
-                found.still = Some(0);
+                found.still(laid);
             }
             // What is fixed stands in the space of the window, which begins behind a bar at its left.
             let start = laid.run.port()[0].map(|side| LayoutUnit::ZERO - side);
@@ -1021,7 +1028,7 @@ impl Order {
     /// PaintPropertyTreeBuilder has it (CanPropagateSubpixelAccumulation), unless the transform only moves it.
     fn enter(&mut self, laid: Laid<'_>, mut unit: Unit, eye: &mut impl Eye) -> Option<Unit> {
         if unit.part.is_some() {
-            return eye.enter(laid, &self.found, unit);
+            return eye.enter(laid, &mut self.found, unit);
         }
         let shown = unit.shown(laid).style.as_deref();
         let style = shown.expect("a box that makes a context has a style");
@@ -1038,6 +1045,6 @@ impl Order {
             self.found.transforms.push(Transform { parent, map });
             space.transform = Some(self.found.transforms.len() as u32 - 1);
         }
-        eye.enter(laid, &self.found, Unit { space, ..unit })
+        eye.enter(laid, &mut self.found, Unit { space, ..unit })
     }
 }

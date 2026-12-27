@@ -243,7 +243,7 @@ impl Places {
 }
 
 impl Eye for Places {
-    fn enter(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+    fn enter(&mut self, laid: Laid<'_>, _: &mut Found, unit: Unit) -> Option<Unit> {
         let style = unit.own_shown(laid).style.as_deref();
         let edges = || Edges::of(laid, unit);
         let cut = style.filter(|_| unit.part.is_none());
