@@ -486,3 +486,21 @@ fn a_reply_in_pieces_holds_the_clock_until_it_came() {
         ["head abc timer go late", "head abc timer other late"]
     );
 }
+
+/// Both answers of a person are paths, and what they write is what the page seeks of it.
+#[test]
+fn what_a_person_would_say_to_a_dialog_is_sought() {
+    let source = "const is = confirm('sure?'); const text = prompt('name', 'n');
+        print(is, text === null ? 'none' : text === 'admin' ? 'admin' : 'other');";
+    let run = run(source, echo, false, 1 << 30);
+    let printed: Vec<&str> = run.printed.iter().flatten().map(|of| &of[..]).collect();
+    let expected = [
+        "false admin",
+        "false none",
+        "false other",
+        "true admin",
+        "true none",
+        "true other",
+    ];
+    assert_eq!(printed, expected);
+}

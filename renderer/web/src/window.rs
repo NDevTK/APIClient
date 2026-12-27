@@ -144,8 +144,12 @@ record! {
         pub order: f64,
         /// How often something was drawn on a canvas.
         pub drawn: u32,
-        /// How many pickers were opened, and the one that is.
+        /// How many pickers were opened.
         pub picked: u32,
+        /// How many dialogs were asked for: see `simple_dialog`.
+        pub dialogs: u32,
+        gap2: u32,
+        /// The picker that is open.
         pub picker: Ref<Picker>,
     }
 }

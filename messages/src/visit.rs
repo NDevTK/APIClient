@@ -249,6 +249,8 @@ choice! {
         Holds { window: Navigable, is_held: bool, } = 15,
         /// Nobody shows the picker of this number that the page asked for: see `Did::Picks`.
         PickerRefused { picker: u32, } = 16,
+        /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
+        Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
     }
 }
 
@@ -333,6 +335,17 @@ impl Field for Place {
     }
 }
 
+/// Bytes of a text that a dialog shows, and of what a person writes there.
+pub const DIALOG: usize = 8000;
+
+choice! {
+    pub enum Dialog {
+        Alert = 1,
+        Confirm = 2,
+        Prompt = 3,
+    }
+}
+
 choice! {
     /// What the page did on the path that is the visit.
     pub enum Did {
@@ -378,6 +391,9 @@ choice! {
         Picks { picker: Picks, } = 19,
         /// The picker of this number is closed. Its document stands until `Input::Retires`.
         PickerGone { picker: u32, } = 20,
+        /// HTML §8.9.1 Simple dialogs: a script of the document stands still until the dialog of this number is answered. `said` is its text, and `first`
+        /// what is in the field of a prompt at first.
+        Asks { number: u32, kind: Dialog, said: Str<{ DIALOG }>, first: Str<{ DIALOG }>, } = 21,
     }
 }
 

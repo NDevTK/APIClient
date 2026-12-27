@@ -84,6 +84,12 @@ pub enum Input {
         delta: [f64; 2],
     },
     Touched,
+    /// They answer the dialog of this number: by OK or not, and with this in the field of a prompt.
+    Answers {
+        number: u32,
+        is_ok: bool,
+        text: String,
+    },
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
         markup: String,
@@ -191,7 +197,7 @@ impl Input {
                 delta: *delta,
             },
             Input::Touched => Changed::Touched,
-            Input::Goes(_) | Input::Joins { .. } | Input::Reads { .. } => {
+            Input::Goes(_) | Input::Joins { .. } | Input::Reads { .. } | Input::Answers { .. } => {
                 unreachable!("the page does something with it")
             }
         }
@@ -288,6 +294,11 @@ impl Explorer<'_> {
                 let world = &mut self.world;
                 match input {
                     Input::Goes(delta) => self.pages.go(world, delta),
+                    Input::Answers {
+                        number,
+                        is_ok,
+                        text,
+                    } => self.pages.answers_dialog(world, number, is_ok, &text),
                     Input::Joins {
                         window,
                         number,
