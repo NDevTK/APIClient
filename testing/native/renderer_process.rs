@@ -1067,7 +1067,7 @@ fn stand_in(mode: &str) -> ! {
                 steps: List::new(Vec::new()).expect("short"),
                 request: None,
                 not_asked: false,
-                policies: List::new(Vec::new()).expect("short"),
+                sandbox: 0,
             },
         }),
         mode => panic!("no stand-in is {mode}"),

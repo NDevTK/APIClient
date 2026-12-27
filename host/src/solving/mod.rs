@@ -47,9 +47,12 @@ use csp::sandbox::Flags;
 use fetch_metadata::Origin;
 use url::Url;
 
-use crate::fetch::{DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin};
+use crate::fetch::{
+    DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin, stated_policy,
+};
 use crate::font_service;
 use crate::page_view::{self, Picture, Sees};
+use crate::visit;
 
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
@@ -599,17 +602,25 @@ impl Worker {
             return None;
         }
         // HTML §7.1.6 Policy containers: one of its own, from its response.
-        let (address, policy) = match &answer {
-            Answer::Reply(reply) => (reply.address.clone(), requests::policy_of(reply)),
+        let (address, policy, stated) = match &answer {
+            Answer::Reply(reply) => {
+                let headers = requests::headers_of(reply);
+                let policy = stated_policy(&headers).unwrap_or_default();
+                let stated = visit::sandbox(&visit::policies(&headers));
+                (reply.address.clone(), policy, stated)
+            }
             _ => Default::default(),
         };
         let document = self.renderer.answer(asked, answer, took);
         if let Some(document) = document {
+            let by = self.record(asked.document, page);
+            let frame = asked.frame.as_ref().map_or(0, |of| of.sandbox);
             let record = DocumentRecord {
                 url: address,
                 referrer_policy: policy,
                 is_worker: asked.destination == Destination::Worker,
-                ..self.record(asked.document, page).clone()
+                sandbox: by.sandbox.with(Flags::held(frame)).with(stated),
+                ..by.clone()
             };
             self.frames.insert(document, record);
         }
@@ -1557,9 +1568,8 @@ impl Solving {
         let url = url.filter(|url| matches!(url.scheme(), "http" | "https"));
         let site = self.site(self.top_of(page));
         let pressed = self.pages.get(&page).and_then(|page| page.pressed);
-        let sandbox = self.around(page, of).and_then(|of| of.sandbox.as_deref());
         let aim = windows::By {
-            sandbox: Flags::of(sandbox),
+            sandbox: by.sandbox,
             is_touched: pressed.is_some(),
             is_active: pressed.is_some_and(|pressed| pressed.elapsed() < ACTIVE),
             is_tops: url.is_some_and(|url| crate::fetch::site_of_url(&url) == site),

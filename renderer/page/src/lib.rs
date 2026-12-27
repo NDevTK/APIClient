@@ -36,7 +36,7 @@ pub use renderer_web::request::{
     Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
-pub use renderer_web::root::Around;
+pub use renderer_web::root::{Around, Flags};
 use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
@@ -48,7 +48,7 @@ pub use renderer_web::visit::{
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
     body, custom_elements, document, element, exchange, frames, history, javascript, links, markup,
-    person, rendering, reopen, scan, security_policy, svg_load, target, visit, window, xml_markup,
+    person, rendering, reopen, scan, svg_load, target, visit, window, xml_markup,
 };
 use renderer_xml::Parser as Xml;
 use std::sync::Arc;
@@ -826,10 +826,9 @@ impl<'s> Pages<'s> {
             .parser
     }
 
-    /// The Content Security Policies that hold in the document whose script rests, or in the worker: the text of each that is enforced and
-    /// of which not all is applied, in the order in which they came.
-    pub fn policies(&self, world: &World) -> Vec<String> {
-        security_policy::narrowing(&self.interpreter, &world.mem)
+    /// What a sandbox forbids the document whose script rests, or the owner of the worker.
+    pub fn sandbox(&self, world: &World) -> Flags {
+        frames::flags(&self.interpreter, &world.mem)
     }
 
     /// How many exceptions were reported that no listener canceled.

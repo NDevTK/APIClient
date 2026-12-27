@@ -11,7 +11,7 @@ use crate::indexed_db::Factory;
 use crate::others::Became;
 use crate::storage::Area;
 use crate::window;
-use csp::sandbox::Flags;
+pub use csp::sandbox::Flags;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::Row;
@@ -27,8 +27,8 @@ pub struct Around<'a> {
     pub windows: &'a [u32],
     /// The other windows of the page, each as it is there.
     pub others: &'a [Became],
-    /// The words that all sandboxes around it allow, or none where it is in none.
-    pub sandbox: Option<&'a str>,
+    /// What the sandboxes around it forbid, all together.
+    pub sandbox: Flags,
     /// "Fallback base URL", or nothing where that is the document's address.
     pub base: &'a str,
     /// The origin that 'self' is in the policies that it has from the document around it, or nothing.
@@ -77,9 +77,14 @@ record! {
     }
 }
 
-/// The new document whose realm runs is the outermost of such a tree. `around`: what is around it, or none where that is nothing. Before anything
-/// of it runs. Whether nothing of what it keeps is there yet.
-pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: Option<&Around<'_>>) -> bool {
+/// The new document whose realm runs is the outermost of such a tree. `around`: what is around it, or none where that is nothing. `stated`: what its
+/// own policies forbid it, by §7.1.5 "CSP-derived sandboxing flags". Before anything of it runs. Whether nothing of what it keeps is there yet.
+pub fn begin(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    around: Option<&Around<'_>>,
+    stated: Flags,
+) -> bool {
     let store = interpreter.store;
     let around = around.copied().unwrap_or_default();
     let origins = around.origins.iter();
@@ -94,7 +99,7 @@ pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: Option<&Aroun
     let known = mem.get(site).partitions[place].some();
     let partition = known.unwrap_or_else(|| mem.make::<Partition>(0).0);
     mem.edit(site).partitions[place] = partition;
-    let flags = Flags::of(around.sandbox);
+    let flags = around.sandbox.with(stated);
     let frame = mem.get(own).frame;
     let name = |of| match of {
         "" => Value::HOLE,

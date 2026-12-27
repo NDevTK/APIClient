@@ -1,9 +1,9 @@
 //! Content Security Policy Level 3 §2.2 "Policies" of a document: the policies of its `policy container` (HTML §7.1.7), which its response,
 //! a `meta` element and the document that it comes from state. What they say is `csp`'s to read.
 //!
-//! Residual. Not covered: `sandbox`, the reports that `report-to` names and `ReportingObserver`, and the place of a violation by an element of the
-//! markup that is neither a script nor a style. The next diff builds: the flags of HTML §7.1.5 from `sandbox`, by which the zone gives the document an origin of its own. Absence
-//! shows as: a page whose policy has `sandbox` alone and whose scripts run.
+//! Residual. Not covered: the reports that `report-to` names and `ReportingObserver`, and the place of a violation by an element of the
+//! markup that is neither a script nor a style. The next diff builds: Reporting API §3's endpoints and its queue. Absence shows as: no request
+//! to an endpoint of `Reporting-Endpoints` where Chrome sends one.
 
 use crate::address::{self, Resolved};
 use crate::base64;
@@ -23,6 +23,7 @@ use crate::tree::is_connected;
 use crate::trusted_types;
 use crate::window::{self, Window};
 use crypto::digest::EvpMd;
+use csp::sandbox::Flags;
 use csp::{Algorithm, Inline, Load, Policy as Parsed};
 use encoding::Encoding;
 use renderer_base::Text;
@@ -244,12 +245,12 @@ fn parsed(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Policy>) -> Arc<Parse
     parsed.clone()
 }
 
-/// The texts of the window's policies that are enforced and say more than is applied here.
-pub fn narrowing(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<String> {
+/// §6.3.2 `sandbox`: what the window's policies that are enforced forbid by it.
+pub fn sandbox(interpreter: &Interpreter<'_>, mem: &Mem) -> Flags {
     let all = all(interpreter, mem).into_iter();
-    let all = all.filter(|(r, parsed)| mem.get(*r).is_enforced != 0 && parsed.is_ahead());
-    let text = |r: Ref<Policy>| text::whole(interpreter.store, mem, mem.get(r).text).to_string();
-    all.map(|(r, _)| text(r)).collect()
+    let enforced = all.filter(|(r, _)| mem.get(*r).is_enforced != 0);
+    let words = enforced.filter_map(|(_, parsed)| parsed.sandbox());
+    words.fold(Flags::NONE, |all, of| all.with(Flags::of(Some(&of))))
 }
 
 /// §2.4 "Violations", as far as the act that violates says it.
