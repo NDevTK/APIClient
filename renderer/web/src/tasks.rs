@@ -261,6 +261,12 @@ pub fn now(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     time(interpreter, mem) - origin(interpreter, mem)
 }
 
+/// What the person's clock shows, in milliseconds since 1970 where they are.
+pub fn local(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+    let now = time(interpreter, mem);
+    now + interpreter.person.offset(now)
+}
+
 /// High Resolution Time §4 "time origin", in milliseconds since 1970.
 pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     mem.get(of(interpreter, mem)).start

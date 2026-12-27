@@ -699,8 +699,7 @@ pub fn keydown(s: &mut Step<'_, '_>, r: Ref<Node>, key: &str, keys: Keys) -> Opt
             let numbers = s.mem.get(edit).fields;
             let number = numbers[field.kind as usize];
             let now = Some(number).filter(|now| *now != NO_NUMBER);
-            let time = tasks::now(s.interpreter, s.mem);
-            let time = time + s.interpreter.person.offset(time);
+            let time = tasks::local(s.interpreter, s.mem);
             let is_up = key == "ArrowUp";
             let next = field.stepped(now, is_up, date::parts(time).year as i32);
             // DateTimeHour12FieldElement::NotifyOwnerIfStepUpRollOver and its other: the hours go on into the other half of the day.

@@ -206,6 +206,22 @@ impl States<'_> {
         self.raw(r).is_none()
     }
 
+    /// HTML §4.10.5.3.9 The list attribute: the "suggestions source element" of an input.
+    pub fn suggestions(self, r: Ref<Node>) -> Option<Ref<Node>> {
+        const NONE: [&str; 9] = [
+            "hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button",
+        ];
+        let id = self.text(r, "list")?;
+        if NONE.contains(&&self.input_type(r)[..]) {
+            return None;
+        }
+        let mut all = self.tree(self.root(r));
+        let found = all.find(|r| {
+            self.mem.get(*r).is_a(Kind::Element) && self.text(*r, "id").as_ref() == Some(&id)
+        });
+        found.filter(|r| self.is_one(*r, &["datalist"]))
+    }
+
     /// What `value` reads of an input as a text.
     pub fn input_value(self, r: Ref<Node>) -> String {
         let kind = self.input_type(r);

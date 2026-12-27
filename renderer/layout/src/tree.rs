@@ -14,7 +14,7 @@ mod parts;
 
 use crate::counters::{Begun, Counters, Passed};
 use crate::drawing::{self, Port};
-use crate::fields::{self, Control, Drawn, Field, Held, Part as ControlPart, PartName, Rows, Wide};
+use crate::fields::{self, Control, Drawn, Field, Held, Part as ControlPart, Rows, Wide};
 use crate::flow::Layouter;
 use crate::fragment::Way;
 use crate::lines::{Faces, There};
@@ -270,13 +270,8 @@ pub trait Source {
     fn has_letter(&mut self, element: Ref<Node>) -> bool;
     /// The style of that, whose text is in an element that has the other style.
     fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style>;
-    /// The style of a part of a control, by the name of its pseudo-element and its number, in a box that has the other style.
-    fn part(
-        &mut self,
-        element: Ref<Node>,
-        name: (PartName, u32),
-        around: &Arc<Style>,
-    ) -> Arc<Style>;
+    /// The style of a part of a control in a box that has the other style.
+    fn part(&mut self, element: Ref<Node>, part: &ControlPart, around: &Arc<Style>) -> Arc<Style>;
     /// What is in the box of a control that is `Control::Parts`.
     fn holds(&mut self, _: Ref<Node>) -> Vec<Held> {
         Vec::new()

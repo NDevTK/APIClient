@@ -265,17 +265,18 @@ impl Resolver {
     ) -> Arc<Style> {
         let around = self.entries.get(element);
         let around = &around.expect("the element's style is made first").style;
-        self.pseudo_in(maker, rules, of, (element, around), (name, 0))
+        self.pseudo_in(maker, rules, of, (element, around), (name, 0, None))
     }
 
-    /// The same of one in these of `pseudo::state` that inherits from another style than the element's, as `::first-letter` from where its text is.
+    /// The same of one in these of `pseudo::state` that inherits from another style than the element's, as `::first-letter` from where its text
+    /// is, and with these declarations as an element has them in its `style`.
     pub fn pseudo_in(
         &self,
         maker: &mut Maker,
         rules: &Scopes,
         of: Matching<'_>,
         (element, around): (Ref<Node>, &Arc<Style>),
-        (name, states): ((Element, u32), u8),
+        (name, states, own): ((Element, u32), u8, Option<&Text>),
     ) -> Arc<Style> {
         let entry = self
             .entries
@@ -283,6 +284,7 @@ impl Resolver {
             .expect("the element's style is made first")
             .clone();
         let all = entry.pseudo.iter().flat_map(|all| all.iter());
+        let block = own.map(|own| maker.block(of.store, own.clone(), false));
         let mut own: Vec<Found> = all
             .filter(|found| found.pseudo == Some(name) && found.states & !states == 0)
             .copied()
@@ -302,7 +304,9 @@ impl Resolver {
             around: Arc::as_ptr(around) as usize,
             rules: places(rules, &own),
             hints: 0,
-            own: 0,
+            own: block
+                .as_ref()
+                .map_or(0, |block| Arc::as_ptr(block) as usize),
             over: Vec::new(),
             kind,
             pseudo: Some(name),
@@ -310,7 +314,16 @@ impl Resolver {
         if let Some(shared) = maker.shared.get(&key) {
             return shared.style.clone();
         }
-        let declared = declared(rules, &own);
+        let mut declared = declared(rules, &own);
+        let base = maker.styles.environment().base.clone();
+        if let Some(block) = &block {
+            let behind = declared.iter().position(|of| of.context > context::OWN);
+            let behind = behind.unwrap_or(declared.len());
+            declared.insert(
+                behind,
+                Declared::of_block(block, Origin::Author, base.as_deref()),
+            );
+        }
         let root = self.root_style(of.mem, element);
         let on = On {
             around: Some(around),
