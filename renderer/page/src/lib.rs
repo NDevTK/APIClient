@@ -531,6 +531,13 @@ impl<'s> Pages<'s> {
         })
     }
 
+    /// Whether the person sees something of the page's own document: HTML §8.1.7.3 has no rendering of one that is render-blocked.
+    pub fn is_shown(&mut self, world: &mut World) -> bool {
+        self.at_top(world, |interpreter, mem| {
+            !tasks::is_render_blocked(interpreter, mem)
+        })
+    }
+
     /// Whether the page's own document is there with all that it was loaded with.
     pub fn is_loaded(&self, world: &World) -> bool {
         let top = world.mem.get(world.anchor::<Page>()).top;
