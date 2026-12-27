@@ -11,6 +11,7 @@ mod control;
 mod corners;
 mod decoration;
 mod filter;
+mod filter_element;
 mod glyphs;
 mod gradient;
 mod image;

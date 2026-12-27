@@ -433,6 +433,24 @@ fn background(style: &Style) -> Option<[u8; 4]> {
 }
 
 /// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
+/// What a filter of a box does.
+fn filtered(
+    page: Page<'_>,
+    unit: Unit,
+    style: &Style,
+    name: &str,
+) -> Result<Option<Vec<Filter>>, &'static str> {
+    let area = pixels(unit.at, unit.fragment(page.laid).size);
+    let subject = &mut filter::Subject {
+        tree: &Tree { laid: page.laid },
+        element: unit.shown(page.laid).of,
+        bounds: &mut || area,
+        port: [area.right - area.left, area.bottom - area.top],
+        is_drawn: false,
+    };
+    filter::steps(style, name, subject)
+}
+
 /// LayoutHTMLCanvas::DrawsBackgroundOntoContentLayer: the colour behind what was drawn on a canvas, where that is no box's but one with it, so
 /// that nothing comes between them.
 fn below_canvas(page: Page<'_>, unit: Unit, style: &Style) -> Option<[u8; 4]> {
@@ -783,8 +801,7 @@ impl Drawing {
             let area = enclosing(unit.at, unit.fragment(laid).size);
             clip = self.clipped(space, clip, Shape::Rect(area));
         }
-        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
-        match filter::steps(style, "filter", current) {
+        match self::filtered(page, unit, style, "filter") {
             Ok(None) => {}
             Ok(Some(steps)) => {
                 space = self.filtered((space, clip.take()), steps, true);
@@ -812,10 +829,9 @@ impl Drawing {
             self.painted.gaps.insert(gap);
             return;
         }
-        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let mut all = Vec::new();
         for name in ["backdrop-filter", "filter"] {
-            match filter::steps(style, name, current) {
+            match self::filtered(page, unit, style, name) {
                 Ok(steps) => all.extend(steps.unwrap_or_default()),
                 Err(gap) => {
                     self.painted.gaps.insert(gap);
