@@ -728,7 +728,9 @@ impl Solving {
         // What a visit says that the person has left did not come to be.
         let is_left = who.is_visits && worker.state == State::Ends;
         for event in worker.renderer.hear(event) {
-            if !is_left || matches!(event, Event::Ended(_)) {
+            // Behind what broke it, nothing that it says is done.
+            let is_heard = !is_left && heard.gone.is_none();
+            if is_heard || matches!(event, Event::Ended(_)) {
                 let why = page.takes(who, event, zone, &mut heard);
                 heard.gone = heard.gone.or(why.map(|why| Gone {
                     is_visits: who.is_visits,
