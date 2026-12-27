@@ -59,6 +59,6 @@ pub fn draw(
         Picture::with_images(&painted.list, area, album(html)).draw(&mut tile);
         let mut gaps = painted.gaps;
         gaps.extend(laid.boxes.gaps.iter().copied());
-        (tile.pixels, gaps)
+        (tile.take(), gaps)
     })
 }
