@@ -29,9 +29,9 @@ use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use apiclient_net::SendError;
 use apiclient_net::protocol::{self, FromProcess, ToProcess};
 use apiclient_net::web_socket::{FromSocket, ToSocket};
-use apiclient_net::{PrivacyMode, Request, SendError};
 use apiclient_net_stack::base::message_loop::loop_clock::LoopClock;
 use apiclient_net_stack::base::message_loop::message_pump::{
     DelayedRunTime, Delegate, NextWorkInfo,
@@ -57,9 +57,9 @@ use apiclient_net_stack::socket::transport_client_socket_pool::{Pool, PoolNotice
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::Platform;
 use apiclient_net_stack::ssl::ssl_config::SslContextConfig;
-use apiclient_net_stack::url_request::url_request_http_job::UrlRequestHttpJob;
 use apiclient_sandbox::Channel;
 use apiclient_sandbox::socket::Inbox;
+use url_loader::{Send, UrlLoader};
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
@@ -195,15 +195,6 @@ fn read_channel(
     waker.schedule_work();
 }
 
-/// One send as the zone handed it: the request, its partition and privacy mode, and its proxy (None for direct).
-struct Send {
-    partition: String,
-    privacy_mode: PrivacyMode,
-    request: Request,
-    proxy: Option<String>,
-    supports_spdy: bool,
-}
-
 /// The stack's loop: the zone's Configure sets the verifier's additional trust anchors, then the pump runs `Serve`
 /// until the zone closed the channel.
 fn serve(
@@ -257,8 +248,8 @@ struct Serve<'a> {
     pump: &'a Rc<MessagePumpForIo>,
     clock: LoopClock,
     pool: Rc<Pool>,
-    /// The sends in flight, each with whether its Written was stated.
-    jobs: RefCell<BTreeMap<u64, (UrlRequestHttpJob, bool)>>,
+    /// The sends in flight.
+    jobs: RefCell<BTreeMap<u64, UrlLoader>>,
     /// The sends the zone gave up whose answer waits for the pool to be done with them.
     cancelled: RefCell<BTreeSet<u64>>,
     /// The WebSockets, from their Open to their end.
@@ -289,6 +280,7 @@ impl Serve<'_> {
                     body_length,
                     proxy,
                     supports_spdy,
+                    streams,
                 })) => {
                     let send = Send {
                         partition,
@@ -296,6 +288,7 @@ impl Serve<'_> {
                         request: request.with_body(None),
                         proxy,
                         supports_spdy,
+                        streams,
                     };
                     match body_length {
                         None => (id, send),
@@ -334,9 +327,15 @@ impl Serve<'_> {
                 }
                 Ok(Some(ToProcess::Cancel { id })) => {
                     // A send with no job was answered before the message came.
-                    if let Some((job, _)) = self.jobs.borrow_mut().remove(&id) {
-                        job.cancel();
+                    let job = self.jobs.borrow_mut().remove(&id);
+                    if job.is_some_and(|job| !job.end()) {
                         self.cancelled.borrow_mut().insert(id);
+                    }
+                    continue;
+                }
+                Ok(Some(ToProcess::Taken { id, bytes })) => {
+                    if let Some(job) = self.jobs.borrow().get(&id) {
+                        job.taken(usize::try_from(bytes).expect("no more was told"));
                     }
                     continue;
                 }
@@ -360,16 +359,8 @@ impl Serve<'_> {
                 });
                 continue;
             }
-            let job = url_loader::start(
-                &self.pool,
-                id,
-                &send.partition,
-                send.privacy_mode,
-                &send.request,
-                send.proxy.as_deref(),
-                send.supports_spdy,
-            );
-            self.jobs.borrow_mut().insert(id, (job, false));
+            let job = UrlLoader::start(&self.pool, id, &send);
+            self.jobs.borrow_mut().insert(id, job);
         }
     }
 
@@ -547,30 +538,12 @@ fn connection_inputs() -> ConnectionInputs {
     }
 }
 
-/// Each send's Written once its request is all sent, and its answer once it ended.
-fn answer_jobs(
-    pool: &Pool,
-    jobs: &mut BTreeMap<u64, (UrlRequestHttpJob, bool)>,
-    answer: &dyn Fn(FromProcess),
-) {
-    let mut ended = Vec::new();
-    for (&id, (job, stated)) in jobs.iter_mut() {
-        if !*stated && job.request_sent() {
-            *stated = true;
-            answer(FromProcess::Written { id });
-        }
-        if let Some(a) = url_loader::take_answer(job, pool, id) {
-            ended.push((id, a));
-        }
-    }
-    for (id, a) in ended {
-        jobs.remove(&id);
-        pool.take_refusal(id);
-        answer(match a {
-            Ok(reply) => FromProcess::Reply { id, reply },
-            Err(error) => FromProcess::Error { id, error },
-        });
-    }
+/// Tells the zone what came of each send, and lets go of those that nothing more comes of.
+fn answer_jobs(pool: &Pool, jobs: &mut BTreeMap<u64, UrlLoader>, answer: &dyn Fn(FromProcess)) {
+    let ended = jobs.extract_if(.., |&id, job| job.tell(pool, id, answer));
+    ended.for_each(|(_, job)| {
+        job.end();
+    });
 }
 
 #[cfg(test)]
