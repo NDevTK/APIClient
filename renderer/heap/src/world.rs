@@ -332,7 +332,22 @@ impl World {
 
     /// Shows every record of the type `T` that the world can reach, in the order in which they were made. How many it reached of any type.
     pub fn each<T: Record + ?Sized>(&self, show: &mut dyn FnMut(Ref<T>, &T)) -> usize {
-        each(&self.mem, &self.stack, &self.roots(Vec::new()), show)
+        self.each_since(0, show)
+    }
+
+    /// The same of those made since the world gave this for [`World::now`], as far as something says so that this world alone has: what a world
+    /// wrote before it was forked again into a record that is older than that is not looked at.
+    pub fn each_since<T: Record + ?Sized>(
+        &self,
+        from: u64,
+        show: &mut dyn FnMut(Ref<T>, &T),
+    ) -> usize {
+        each(&self.mem, &self.stack, &self.roots(Vec::new()), from, show)
+    }
+
+    /// Records are made in an order: what is behind all that were made so far.
+    pub fn now(&self) -> u64 {
+        self.mem.next
     }
 
     fn roots(&self, held: Vec<Value>) -> Vec<u64> {
