@@ -213,7 +213,7 @@ fn the_visit_alone_says_what_it_does() {
     let icon = Happened::Icon("https://a.test/favicon.ico".to_owned());
     assert_eq!(
         others,
-        [&title, &Happened::ContentLoaded, &Happened::Loaded, &icon]
+        [&title, &icon, &Happened::ContentLoaded, &Happened::Loaded]
     );
     assert_eq!(happened.iter().copied().filter(stored).count(), 300);
     assert_eq!(left, ["next"]);
