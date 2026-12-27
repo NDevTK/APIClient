@@ -5,17 +5,16 @@
 //! A text is laid out once [`FaceTable::has`] says that its faces are there, and from then on nothing of it waits.
 //!
 //! Residual. Not covered: the language of a text, which a style does not have yet, so a character that no family has is asked for
-//! without one; a bold or slanted text whose family has no such face, for which Chrome makes one; and of a page's own face the axes
-//! of its width and its slant, `size-adjust` and the like. The next diffs build: the language in `TextStyle`; outlines that are made bold or slanted;
-//! and what its rule says of them. Absence shows as: Chinese glyphs in a Japanese page, and a bold text of a page's own font that
-//! looks as the others do.
+//! without one; and of a page's own face the axes of its width and its slant, `size-adjust` and the like. The next diffs build: the
+//! language in `TextStyle`; and what its rule says of them. Absence shows as: Chinese glyphs in a Japanese page, and a wide text of a
+//! page's own font that is as narrow as the others.
 #![forbid(unsafe_code)]
 
 mod emoji;
 mod runs;
 
-use fonts::Face;
 use fonts::shape::{Feature, Placed, Run};
+use fonts::{Face, Made};
 use renderer_base::hash::Seeded;
 use renderer_layout::lines::{Drawn, Faces, Metrics, Others, There, Units, is_nothing};
 use renderer_layout::style::{Family, Float, Font as Asked, PageFace, TextStyle};
@@ -50,9 +49,54 @@ type Axes = Vec<([u8; 4], Float)>;
 /// What a character is looked for in.
 #[derive(Clone, PartialEq, Debug)]
 enum Source {
-    Machine(Font),
+    Machine(Font, Wish),
     /// With the values of its axes, if it is a variable font.
-    Page(PageFace, Axes),
+    Page(PageFace, Axes, Made),
+}
+
+/// What a text asks of a face, made of it where it has it not: css-fonts-4 §7.3 Synthesized faces.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Wish {
+    weight: f32,
+    is_italic: bool,
+    makes: [bool; 2],
+    /// By how much a face may be lighter: FontCache::CreateFontPlatformData, but for one that the machine has for a character.
+    less: Option<f32>,
+}
+
+/// Where Chrome 159 takes a weight for a bold one.
+const BOLD: f32 = 600.0;
+
+impl Wish {
+    fn of(font: &Asked, less: Option<f32>) -> Wish {
+        Wish {
+            weight: font.weight.get(),
+            is_italic: font.is_italic,
+            makes: font.makes,
+            less,
+        }
+    }
+
+    fn of_face(self, face: &Face) -> Made {
+        let look = face.look();
+        let is_light = match self.less {
+            Some(less) => self.weight > look.weight + less,
+            None => self.weight >= BOLD && look.weight < BOLD,
+        };
+        Made {
+            is_bold: is_light && self.makes[0],
+            is_slanted: self.is_italic && !look.is_slanted && self.makes[1],
+        }
+    }
+
+    /// CSSSegmentedFontFace::GetFontData: by what the rule says of the face.
+    fn of_rule(self, face: &PageFace) -> Made {
+        let is_light = self.weight >= BOLD && face.weight[1].get() < BOLD;
+        Made {
+            is_bold: is_light && self.makes[0],
+            is_slanted: self.is_italic && !face.is_italic && self.makes[1],
+        }
+    }
 }
 
 /// A font of the machine: a number that stands for its bytes, and which named instance of a variable font it is, from 1 on, or 0.
@@ -84,10 +128,12 @@ pub struct FaceTable {
     files: HashMap<u32, File, Seeded>,
     /// None for bytes that are no font.
     faces: HashMap<Font, Option<Arc<Face>>, Seeded>,
+    /// What was made of them.
+    made: HashMap<(Font, Made), Arc<Face>, Seeded>,
     /// Those of pages, by numbers that their bytes have, so that no page has another's.
     own: HashMap<u64, Option<Arc<Face>>, Seeded>,
     /// The same at these values.
-    placed: HashMap<(u64, Axes), Arc<Face>, Seeded>,
+    placed: HashMap<(u64, Axes, Made), Arc<Face>, Seeded>,
     asks: Vec<Ask>,
 }
 
@@ -211,7 +257,7 @@ impl FaceTable {
         match self.files.get(&font.file) {
             Some(File::Here(bytes)) => {
                 let face = Face::read(bytes.clone(), 0);
-                let face = face.map(Arc::new);
+                let face = face.map(|face| Arc::new(face.named(font.instance)));
                 self.faces.insert(font, face.clone());
                 Ok(face)
             }
@@ -224,10 +270,26 @@ impl FaceTable {
         }
     }
 
+    /// The same with what is to be made of it.
+    fn face_as(&mut self, font: Font, wish: Wish) -> Result<Option<Arc<Face>>, Waits> {
+        let Some(face) = self.face(font)? else {
+            return Ok(None);
+        };
+        let made = wish.of_face(&face);
+        if made == Made::default() {
+            return Ok(Some(face));
+        }
+        let own = self.made.entry((font, made));
+        Ok(Some(
+            own.or_insert_with(|| Arc::new(face.with(made))).clone(),
+        ))
+    }
+
     /// The fonts that the families have, the first one first, and the standard one last.
     fn fonts(&mut self, font: &Asked) -> Result<Vec<Source>, Waits> {
         let look = Look::of(font);
         let standard = Family::Generic("");
+        let wish = Wish::of(font, Some(200.0));
         let mut fonts: Vec<Source> = Vec::new();
         let mut waits = false;
         for family in font.families.iter().chain([&standard]) {
@@ -242,7 +304,7 @@ impl FaceTable {
                         let mut axes = vec![(*b"wght", Float::of(weight.into()))];
                         axes.extend(font.is_optical.then_some((*b"opsz", font.size)));
                         axes.extend(&font.axes);
-                        Source::Page(face.clone(), axes)
+                        Source::Page(face.clone(), axes, wish.of_rule(face))
                     }));
                     continue;
                 }
@@ -251,7 +313,7 @@ impl FaceTable {
             match self.ask(question) {
                 Err(Waits) => waits = true,
                 Ok(answer) => {
-                    let font = answer.map(Source::Machine);
+                    let font = answer.map(|font| Source::Machine(font, wish));
                     fonts.extend(font.filter(|font| !fonts.contains(font)));
                 }
             }
@@ -262,8 +324,8 @@ impl FaceTable {
     /// The face of a font, for the character if it is for only some. None where the font is no font, or is not there yet.
     fn face_of(&mut self, font: &Source, c: char) -> Result<Option<Arc<Face>>, Waits> {
         match font {
-            Source::Machine(font) => self.face(*font),
-            Source::Page(face, axes) => {
+            Source::Machine(font, wish) => self.face_as(*font, *wish),
+            Source::Page(face, axes, made) => {
                 let Some(file) = face.file.filter(|_| face.is_for(c)) else {
                     return Ok(None);
                 };
@@ -274,9 +336,9 @@ impl FaceTable {
                     let axes: Axes = axes.copied().collect();
                     let at = || {
                         let axes: Vec<_> = axes.iter().map(|(tag, v)| (*tag, v.get())).collect();
-                        Arc::new(own.instance(&axes))
+                        Arc::new(own.instance(&axes).with(*made))
                     };
-                    let placed = self.placed.entry((file, axes.clone()));
+                    let placed = self.placed.entry((file, axes.clone(), *made));
                     placed.or_insert_with(at).clone()
                 }))
             }
@@ -298,7 +360,7 @@ impl FaceTable {
     /// `beside`: what the machine had for others in the run, each of which Blink's FontFallbackIterator tries before it asks again.
     fn matching(
         &mut self,
-        fonts: &[Source],
+        (fonts, wish): (&[Source], Wish),
         cluster: &[char],
         sort: Sort,
         beside: &mut Vec<Arc<Face>>,
@@ -310,7 +372,7 @@ impl FaceTable {
             Sort::Emoji | Sort::EmojiSelected => self.ask(Question::Character(c, true))?,
             Sort::Text | Sort::TextSelected => None,
         };
-        let emoji = emoji.map(Source::Machine);
+        let emoji = emoji.map(|font| Source::Machine(font, wish));
         // An emoji by its own nature is a character of the text's fonts like others, and a selected one is of none that has no colours.
         let (first, last) = match sort {
             Sort::EmojiSelected => (emoji, None),
@@ -335,7 +397,7 @@ impl FaceTable {
         let Some(font) = self.ask(Question::Character(c, false))? else {
             return Ok(None);
         };
-        let face = self.face(font)?.filter(has);
+        let face = self.face_as(font, wish)?.filter(has);
         beside.extend(face.clone());
         Ok(face)
     }
@@ -350,6 +412,7 @@ impl FaceTable {
     ) -> Result<Vec<Part>, Waits> {
         let fonts = self.fonts(font)?;
         let first = self.first_of(&fonts)?;
+        let wish = Wish::of(font, None);
         let mut parts: Vec<Part> = Vec::new();
         let mut known: HashMap<(Vec<char>, Sort), Option<Arc<Face>>, Seeded> = HashMap::default();
         let mut waits = false;
@@ -372,7 +435,7 @@ impl FaceTable {
                 Some(face) => face.clone(),
                 None => {
                     let found = match key.0.is_empty() {
-                        false => self.matching(&fonts, &key.0, cluster.sort, &mut beside),
+                        false => self.matching((&fonts, wish), &key.0, cluster.sort, &mut beside),
                         true => Ok(None),
                     };
                     // The others are asked for as well, so that all come in one round.
@@ -572,7 +635,7 @@ impl Faces for FaceTable {
             return None;
         };
         for font in &fonts {
-            if let Source::Page(face, _) = font
+            if let Source::Page(face, ..) = font
                 && face.file.is_none()
             {
                 if face.is_for(c) {
