@@ -2,7 +2,7 @@
 //! the person, and the records of both. Everything of it happens on one thread, in the order that the pump reports it, and
 //! nothing of it waits in place: a page, a server and the person are each taken when they have something.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -41,7 +41,8 @@ use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
 use crate::opener_policy::{self, Stands};
 use crate::own_page::OwnPage;
-use crate::page_dialog::{self, PageDialog};
+use crate::page_dialog::{self, Asker, PageDialog};
+use crate::page_leave::{self, Load, PageLeave, Why};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
@@ -108,8 +109,10 @@ struct Tab {
     loads: String,
     /// `document.title` of the page.
     title: String,
-    /// What the page asks the person.
+    /// What the page asks the person, or the zone of the page.
     dialog: Option<PageDialog>,
+    /// What waits until the page may be left.
+    leaving: Option<PageLeave>,
 }
 
 impl Tab {
@@ -128,6 +131,7 @@ impl Tab {
             loads: String::new(),
             title: String::new(),
             dialog: None,
+            leaving: None,
         }
     }
 }
@@ -179,6 +183,8 @@ pub struct Session {
     /// `ZoneFetch::cookies_taken` as the documents were told of them last.
     cookies_told: u64,
     view: Option<View>,
+    /// The person closed the window, and no page has them stay.
+    is_over: bool,
     /// The hold on the profile, let go of as the session ends.
     singleton: Option<ProcessSingleton>,
 }
@@ -321,6 +327,7 @@ impl Session {
             refused_seen: 0,
             cookies_told: 0,
             view: None,
+            is_over: false,
             singleton: None,
         }
     }
@@ -422,6 +429,167 @@ impl Session {
             .then(|| "this page came of a form, which is not sent again by itself".to_owned());
         if is_again {
             return of.history.stop();
+        }
+        let load = Load {
+            entry,
+            cache_mode,
+            navigation,
+            is_person,
+            form,
+        };
+        self.leaves_page_for(tab, Why::Loads(Box::new(load)), is_person);
+    }
+
+    /// The page of the tab, where there is one, is to be left. Its documents are asked first whether they want the person to be asked.
+    fn leaves_page_for(&mut self, tab: TabId, why: Why, is_person: bool) {
+        let of = &mut self.tabs[tab];
+        let is_closed = |of: &PageLeave| !matches!(of.why, Why::Loads(_));
+        if !is_person && of.leaving.as_ref().is_some_and(is_closed) {
+            // The person is about to close it.
+            return of.history.stop();
+        }
+        // Who is asked, and does as much again, has said it.
+        let before = of.leaving.take();
+        let is_said = is_person && before.is_some_and(|of| of.is_asked);
+        of.dialog.take_if(|of| of.asker.is_none());
+        if is_person {
+            self.closes_dialog(tab);
+        }
+        let waits = match is_said {
+            true => BTreeSet::new(),
+            false => self.solving.asks_to_leave(self.tabs[tab].window),
+        };
+        if waits.is_empty() {
+            return self.may_go(tab, why);
+        }
+        self.tabs[tab].leaving = Some(PageLeave::new(why, waits, Instant::now()));
+    }
+
+    /// Nothing keeps the page of the tab.
+    fn may_go(&mut self, tab: TabId, why: Why) {
+        match why {
+            Why::Loads(load) => self.begins(tab, *load),
+            Why::TabCloses => self.closed(tab),
+            Why::WindowCloses => self.window_may_go(),
+        }
+    }
+
+    /// The window closes once no page of it has said that the person is to be asked.
+    fn window_may_go(&mut self) {
+        let waits = |(id, of): (TabId, &Tab)| {
+            let own = of.leaving.as_ref().filter(|of| of.why.is_window());
+            own.map(|of| (id, of.is_asked))
+        };
+        let waits: Vec<_> = self.tabs.all().filter_map(waits).collect();
+        self.is_over = waits.is_empty();
+        if let Some((tab, _)) = waits.into_iter().find(|(_, is_asked)| *is_asked) {
+            self.selects(tab);
+        }
+    }
+
+    /// The person closes the window, with each page that is in it. Whoever does it again is not asked once more.
+    fn window_closes(&mut self) {
+        let is_again = |(_, of): (TabId, &Tab)| {
+            let own = of.leaving.as_ref();
+            own.is_some_and(|of| of.why.is_window())
+        };
+        if self.view.is_none() || self.tabs.all().any(is_again) {
+            self.is_over = true;
+            return;
+        }
+        let all: Vec<TabId> = self.tabs.all().map(|(id, _)| id).collect();
+        for tab in all {
+            let waits = self.solving.asks_to_leave(self.tabs[tab].window);
+            if !waits.is_empty() {
+                self.closes_dialog(tab);
+                let own = PageLeave::new(Why::WindowCloses, waits, Instant::now());
+                self.tabs[tab].leaving = Some(own);
+            }
+        }
+        self.window_may_go();
+    }
+
+    /// A document said whether it wants the person to be asked before it goes, or is gone.
+    fn may_leave(&mut self, root: solving::Root, asks: bool) {
+        // One that is gone is in no tab any more.
+        let waits = |of: &Tab| of.leaving.as_ref().is_some_and(|of| of.waits_for(root));
+        let found = self
+            .tabs
+            .all()
+            .find(|(_, of)| waits(of))
+            .map(|(tab, _)| tab);
+        let Some(tab) = found else {
+            return;
+        };
+        let of = self.tabs[tab].leaving.as_mut().expect("just seen");
+        match of.said(root, asks && self.view.is_some()) {
+            page_leave::Then::Waits => {}
+            page_leave::Then::Goes => {
+                let of = self.tabs[tab].leaving.take().expect("just seen");
+                self.may_go(tab, of.why);
+            }
+            page_leave::Then::Asks => {
+                let (shown, is_pages) = (
+                    of.why.shown(),
+                    matches!(&of.why, Why::Loads(load) if !load.is_person),
+                );
+                self.closes_dialog(tab);
+                if !is_pages {
+                    self.selects(tab);
+                }
+                self.shows_dialog(tab, PageDialog::of(shown, None));
+            }
+        }
+    }
+
+    /// Leaves what did not say in time whether it may be left. When the next one is due.
+    fn leaves_due(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        let due = |of: &Tab| of.leaving.as_ref().and_then(PageLeave::due);
+        let is_due = |(id, of): (TabId, &Tab)| due(of).is_some_and(|due| due <= now).then_some(id);
+        let late: Vec<TabId> = self.tabs.all().filter_map(is_due).collect();
+        for tab in late {
+            if let Some(of) = self.tabs.get_mut(tab).and_then(|of| of.leaving.take()) {
+                self.may_go(tab, of.why);
+            }
+        }
+        self.tabs.all().filter_map(|(_, of)| due(of)).min()
+    }
+
+    /// The person stays on the page.
+    fn stays(&mut self, tab: TabId) {
+        let Some(own) = self.tabs[tab].leaving.take() else {
+            return;
+        };
+        match own.why {
+            Why::Loads(_) => self.tabs[tab].history.stop(),
+            Why::TabCloses => {}
+            Why::WindowCloses => {
+                let all: Vec<TabId> = self.tabs.all().map(|(id, _)| id).collect();
+                for tab in all {
+                    let of = &mut self.tabs[tab];
+                    if of.leaving.take_if(|of| of.why.is_window()).is_some() {
+                        of.dialog.take_if(|of| of.asker.is_none());
+                    }
+                }
+                let view = self.view.as_ref().expect("the person was asked in it");
+                view.link.quit.stays();
+            }
+        }
+        self.is_changed();
+    }
+
+    /// Asks for the document of a navigation.
+    fn begins(&mut self, tab: TabId, load: Load) {
+        let Load {
+            entry,
+            cache_mode,
+            navigation,
+            is_person,
+            form,
+        } = load;
+        if !self.tabs[tab].history.is_ongoing(navigation) {
+            return;
         }
         let request = visit::request(To {
             address: &entry.address,
@@ -569,6 +737,7 @@ impl Session {
         of.title.clear();
         of.page = Page::None;
         of.icon.leaves();
+        (of.dialog, of.leaving) = (None, None);
         if let Some(root) = of.solved.take() {
             self.leaves_page(root, is_its);
         }
@@ -753,10 +922,11 @@ impl Session {
     /// Hands the window the pictures that are due. When the next one is.
     fn take_pictures(&mut self) -> Option<Instant> {
         for root in self.solving.lost() {
+            self.may_leave(root, false);
             // What asked is gone, and nobody waits for the answer.
             for tab in self.tabs.ids().collect::<Vec<_>>() {
                 let dialog = &mut self.tabs[tab].dialog;
-                if dialog.take_if(|of| (of.page, of.of) == root).is_some() {
+                if dialog.take_if(|of| of.asker.is_some_and(|of| of.root == root)).is_some() {
                     self.is_changed();
                 }
             }
@@ -856,6 +1026,7 @@ impl Session {
                 let shown = (&kind, said.to_string(), &first[..]);
                 return self.asks((page, of), number, shown, &document);
             }
+            Did::MayLeave { asks } => return self.may_leave((page, of), asks),
             Did::Leaves { to } => return self.leaves((page, of), to, document, false),
             did => did,
         };
@@ -924,6 +1095,7 @@ impl Session {
             | Did::Asks { .. }
             | Did::Captures { .. }
             | Did::Closes { .. }
+            | Did::MayLeave { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 let history = &mut self.tabs[tab].history;
@@ -938,17 +1110,21 @@ impl Session {
     /// A page has a script wait for the person's answer.
     fn asks(
         &mut self,
-        own: (solving::PageId, Document),
+        root: solving::Root,
         number: u32,
         shown: (&Dialog, String, &str),
         document: &DocumentRecord,
     ) {
-        let (page, kind) = (own.0, shown.0.clone());
-        let tab = self.tab_of(own).filter(|_| self.view.is_some());
+        let (page, kind) = (root.0, shown.0.clone());
+        let tab = self.tab_of(root).filter(|_| self.view.is_some());
         let Some(tab) = tab else {
             // Nobody has it before them.
             return self.solving.answers(page, number, None);
         };
+        if self.tabs[tab].leaving.is_some() {
+            // The page is about to go.
+            return self.solving.answers(page, number, None);
+        }
         self.closes_dialog(tab);
         let is_front = tab == self.tabs.active();
         if !is_front && kind != Dialog::Alert {
@@ -956,7 +1132,7 @@ impl Session {
         }
         let top = self.tabs[tab].stands.as_ref().map(|of| of.origin.clone());
         let title = page_dialog::title(&document.origin, &top.unwrap_or(document.origin.clone()));
-        let mut dialog = PageDialog::new(own, number, title, shown);
+        let mut dialog = PageDialog::new(Asker { root, number }, title, shown);
         if !is_front {
             // It is there once the person comes to the tab, and the page does not wait for that.
             self.solving.answers(page, number, None);
@@ -980,19 +1156,32 @@ impl Session {
     /// The dialog that a tab has stands there no more, and what waits for it hears that nobody said OK.
     fn closes_dialog(&mut self, tab: TabId) {
         let dialog = self.tabs[tab].dialog.take();
-        if let Some(of) = dialog.filter(|of| !of.is_answered) {
-            self.solving.answers(of.page, of.number, None);
+        let asker = dialog.filter(|of| !of.is_answered).and_then(|of| of.asker);
+        if let Some(of) = asker {
+            self.solving.answers(of.root.0, of.number, None);
         }
     }
 
     /// The person answers the dialog before them.
     fn answers_dialog(&mut self, is_ok: bool) {
         let tab = self.tabs.active();
-        let dialog = self.tabs[tab].dialog.take();
-        if let Some(of) = dialog.filter(|of| !of.is_answered) {
-            let written = of.shown.field.map_or(String::new(), |field| field.text);
-            let answer = is_ok.then_some(&written[..]);
-            self.solving.answers(of.page, of.number, answer);
+        let Some(dialog) = self.tabs[tab].dialog.take() else {
+            return;
+        };
+        self.is_changed();
+        match dialog.asker {
+            Some(of) if !dialog.is_answered => {
+                let field = dialog.shown.field;
+                let written = field.map_or(String::new(), |field| field.text);
+                let answer = is_ok.then_some(&written[..]);
+                self.solving.answers(of.root.0, of.number, answer);
+            }
+            Some(_) => {}
+            None if is_ok => {
+                let of = self.tabs[tab].leaving.take();
+                self.may_go(tab, of.expect("the box asks for it").why);
+            }
+            None => self.stays(tab),
         }
     }
 
@@ -1327,8 +1516,10 @@ impl Session {
             return;
         };
         let around = self.tabs[tab].history.around();
-        if self.solving.is_opened(window) || around == (0, 0) {
-            self.closes(tab);
+        // The person who is asked about it already is not hurried by a page that says it again.
+        let is_asked = self.tabs[tab].leaving.is_some();
+        if !is_asked && (self.solving.is_opened(window) || around == (0, 0)) {
+            self.closes(tab, false);
         }
     }
 
@@ -1342,14 +1533,12 @@ impl Session {
         if tab != was
             && let Some(of) = &mut self.tabs.get_mut(was).and_then(|of| of.dialog.as_mut())
         {
-            // An alert stays for when the person comes back, and its page goes on. The others are over.
-            match of.shown.is_alert {
-                true if !std::mem::replace(&mut of.is_answered, true) => {
-                    let (page, number) = (of.page, of.number);
-                    self.solving.answers(page, number, None);
-                }
-                true => {}
-                false => self.closes_dialog(was),
+            // An alert stays for when the person comes back, and its page goes on. So does whether the page is left. The others are over.
+            match of.asker {
+                None => {}
+                Some(_) if of.shown.may_cancel => self.closes_dialog(was),
+                Some(_) if std::mem::replace(&mut of.is_answered, true) => {}
+                Some(by) => self.solving.answers(by.root.0, by.number, None),
             }
         }
         let Some(view) = self.view.as_mut().filter(|_| tab != was) else {
@@ -1374,16 +1563,20 @@ impl Session {
         self.comes_to_front(was);
     }
 
-    /// The person closes a tab, and with the last one the window.
-    fn closes(&mut self, tab: TabId) {
-        self.closes_dialog(tab);
+    /// The person or a page closes a tab, and with the last one the window.
+    fn closes(&mut self, tab: TabId, is_person: bool) {
+        match self.tabs.all().count() {
+            // The last one goes with the window.
+            1 => platform::raise_close_request(),
+            _ => self.leaves_page_for(tab, Why::TabCloses, is_person),
+        }
+    }
+
+    fn closed(&mut self, tab: TabId) {
         let was = self.tabs.active();
         let Some(of) = self.tabs.close(tab) else {
-            // The last one goes with the window.
-            if tab == was {
-                platform::raise_close_request();
-            }
-            return;
+            // The others closed meanwhile.
+            return platform::raise_close_request();
         };
         if let Some(root) = of.solved {
             self.leaves_page(root, false);
@@ -1600,7 +1793,14 @@ impl Session {
 
     /// Goes on until the person closes the browser, or with no window until no page has anything left to do.
     pub fn run(&mut self) {
-        while !platform::stop_requested() {
+        while !platform::session_ending() {
+            if platform::takes_close_requests() {
+                self.window_closes();
+            }
+            let next_leave = self.leaves_due();
+            if self.is_over {
+                break;
+            }
             self.take_second_starts();
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
@@ -1632,9 +1832,16 @@ impl Session {
             self.give_work();
             // What each of these left to another is due at once.
             let (next_send, next_run) = (self.zone.next_due(), self.solving.next_run());
-            let due = [next_act, next_news, next_picture, next_send, next_run];
+            let due = [
+                next_act,
+                next_news,
+                next_picture,
+                next_send,
+                next_run,
+                next_leave,
+            ];
             let due = due.into_iter().flatten().min();
-            let waits = !self.waiting.is_empty() || !self.heads.is_empty();
+            let waits = !self.waiting.is_empty() || !self.heads.is_empty() || next_leave.is_some();
             if self.view.is_none() && !waits && !self.solving.is_busy() {
                 break;
             }
@@ -1688,9 +1895,9 @@ impl Session {
 
     /// The session's end: the window closes, no request leaves any more, and another host may stand on the profile.
     ///
-    /// Residual. Not covered: HTML §7.4.2.4 Preventing navigation, by which a page may keep itself open, and §7.5.9 Unloading
-    /// documents, with the events and `keepalive` requests of its end: the renderer has no message for them. The next diff has it
-    /// unload the page of the visit. Absence shows as a page's `pagehide` beacon that Chrome sends and this does not.
+    /// Residual. Not covered: HTML §7.5.9 Unloading documents, "unload", with the events and `keepalive` requests of a page's end, here and
+    /// where another page takes its place. The next diff sends `Input::Retires` to each document that is left, and waits for its end as
+    /// `page_leave` does. Absence shows as: a page's `pagehide` beacon that Chrome sends and this does not.
     fn end(&mut self) {
         if let Some(view) = &self.view {
             view.link.quit.close();
@@ -1860,7 +2067,7 @@ impl Session {
             }
             PersonAct::MovesTab(tab, to) => self.tabs.moves(tab, to),
             PersonAct::On(Act::Tab(tab)) => self.selects(tab),
-            PersonAct::On(Act::CloseTab(tab)) => self.closes(tab),
+            PersonAct::On(Act::CloseTab(tab)) => self.closes(tab, true),
             PersonAct::On(Act::NewTab) => self.opens_empty(),
             PersonAct::On(Act::Answers(is_ok)) => {
                 let dialog = self.tabs[self.tabs.active()].dialog.as_ref();
@@ -1879,7 +2086,7 @@ impl Session {
     fn tab_key(&mut self, does: TabKey) {
         let goes = match does {
             TabKey::New => return self.opens_empty(),
-            TabKey::Close => return self.closes(self.tabs.active()),
+            TabKey::Close => return self.closes(self.tabs.active(), true),
             TabKey::Beside(by) => Some(self.tabs.beside(by)),
             TabKey::At(place) => self.tabs.at(place),
         };
@@ -1911,7 +2118,12 @@ impl Session {
                     self.load(tab, entry, CacheMode::NoCache, (navigation, true), None);
                 }
             }
-            Act::Stop => of.history.stop(),
+            Act::Stop => {
+                of.history.stop();
+                if of.leaving.take().is_some() {
+                    of.dialog.take_if(|of| of.asker.is_none());
+                }
+            }
             Act::Address if of.editing.is_none() => {
                 let address = of.history.current_url().unwrap_or_default();
                 of.editing = Some(TextEdit::of_all(address));

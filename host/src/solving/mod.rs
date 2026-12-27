@@ -2033,6 +2033,17 @@ impl Solving {
         })
     }
 
+    /// Another document is to take the place of the one in the tab, or none: it and those in its frames are asked whether they want the person to be
+    /// asked before. Those that will say it.
+    pub fn asks_to_leave(&mut self, tab: WindowId) -> BTreeSet<Root> {
+        let of = self.pages.iter();
+        let all = of.flat_map(|(of, page)| page.roots.keys().map(|root| (*of, *root)));
+        let its = all.filter(|root| self.tab_of(*root) == Some(tab));
+        let its: Vec<Root> = its.collect();
+        let tells = |root: &Root| self.tells(root.0, root.1, Input::AsksToLeave);
+        its.into_iter().filter(tells).collect()
+    }
+
     /// The person said OK to the dialog of this number, with what they wrote, or did not.
     pub fn answers(&mut self, page: PageId, number: u32, answer: Option<&str>) {
         let text = Str::new(answer.unwrap_or_default());

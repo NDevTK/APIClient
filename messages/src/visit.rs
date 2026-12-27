@@ -256,6 +256,9 @@ choice! {
         Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
         /// The window that one of the documents opened is a tab, of these sizes, and the `about:blank` that it shows has this number.
         Stands { document: Document, window: Navigable, sizes: Window, } = 40,
+        /// Another document is to take the place of this one: HTML §7.5.9 Unloading documents, "steps to fire beforeunload". `Did::MayLeave` says what
+        /// came of it.
+        AsksToLeave = 18,
     }
 }
 
@@ -406,6 +409,8 @@ choice! {
         Captures { is_held: bool, } = 40,
         /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
         Closes { window: Navigable, } = 41,
+        /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
+        MayLeave { asks: bool, } = 22,
     }
 }
 
