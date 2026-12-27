@@ -535,6 +535,28 @@ fn background(style: &Style) -> Option<[u8; 4]> {
     color(style, "background-color").filter(|color| color[3] > 0)
 }
 
+/// Whether nothing of a box itself is painted, as it is with most.
+fn is_bare(laid: Laid<'_>, unit: Unit) -> bool {
+    const NONE: [&str; 4] = [
+        "background-image",
+        "border-image-source",
+        "box-shadow",
+        "appearance",
+    ];
+    let find = |style: &Style| {
+        let mut gaps = BTreeSet::new();
+        unpainted(style, &mut gaps);
+        gaps.is_empty()
+            && background(style).is_none()
+            && border::widths(style) == [0.0; 4]
+            && NONE.iter().all(|name| is(style.named(name), "none"))
+    };
+    let style = unit.shown(laid).style.as_deref();
+    style.is_none_or(|style| style.facts.ask(stacking::fact::BARE, || find(style)))
+        && unit.fragment(laid).bars == [LayoutUnit::ZERO; 2]
+        && unit.style(laid).columns.is_none()
+}
+
 /// What a filter of a box does.
 fn filtered(
     page: Page<'_>,
@@ -859,6 +881,9 @@ impl Eye for Hand<'_> {
     fn block(&mut self, _: Laid<'_>, found: &Found, unit: Unit) {
         let (page, drawing) = (self.page, &mut *self.drawing);
         drawing.meets(page, found, unit);
+        if is_bare(page.laid, unit) {
+            return;
+        }
         let is_canvas = drawing.canvas == Some(Some(unit.shown(page.laid).of));
         let Some(key) = Key::block(page, unit, is_canvas) else {
             return;
