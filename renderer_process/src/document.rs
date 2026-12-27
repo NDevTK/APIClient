@@ -3,7 +3,7 @@
 use crate::images::{Asked, Files};
 use crate::records::Texts;
 use crate::visit::{Found, Told, did, done, filled, posted};
-use apiclient_messages::visit::{Content, Input as Given, Opens};
+use apiclient_messages::visit::{Content, Input as Given, Opens, Size};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use encoding::{Decoder, Encoding};
