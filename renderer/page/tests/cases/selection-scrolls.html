@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- person size 400x300; move 25 5; press; drag 45 5; drag 60 295; drag 61 295; drag 62 295; drag 63 340; drag 63 340; drag 63 340; release; move 60 150; move 25 5; press; release -->
+<style>
+body { margin: 0; font: 10px/1 Ahem; color: #888; height: 500px }
+p { margin: 0 }
+</style>
+<p>first line</p>
+<p style="margin: 285px 0 145px">behind the edge</p>
+<p>last line</p>
+<script>/*print*/
+const say = when => print(when, scrollX, scrollY, JSON.stringify(String(getSelection())));
+addEventListener("scrollend", () => say("scrollend"));
+for (const kind of ["mousedown", "mouseup", "click"]) addEventListener(kind, () => say(kind));
+</script>

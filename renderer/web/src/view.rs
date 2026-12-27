@@ -343,6 +343,38 @@ pub fn scroll(
     goal: impl FnOnce(&Port) -> Goal,
     behavior: &str,
 ) -> Early<Option<Value>> {
+    let Some((of, to, is_smooth)) = goes_to(s, r, goal, behavior)? else {
+        return Ok(None);
+    };
+    let promise = s.interpreter.new_promise(s.mem);
+    if !is_smooth {
+        boxes::keep(s.interpreter, s.mem, of, to);
+    }
+    rendering::scrolled(s.interpreter, s.mem, of, to, promise);
+    Ok(Some(promise))
+}
+
+/// The same for a drag that selects beyond an edge, at once. Chrome 159 tells of no end of these: no `scrollend`.
+pub fn scroll_on(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    goal: impl FnOnce(&Port) -> Goal,
+) -> Early<bool> {
+    let Some((of, to, _)) = goes_to(s, r, goal, "instant")? else {
+        return Ok(false);
+    };
+    boxes::keep(s.interpreter, s.mem, of, to);
+    rendering::scrolled(s.interpreter, s.mem, of, to, Value::UNDEFINED);
+    Ok(true)
+}
+
+/// What a scroll moves, where to and whether smoothly, if that is somewhere else.
+fn goes_to(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    goal: impl FnOnce(&Port) -> Goal,
+    behavior: &str,
+) -> Early<Option<(Ref<Node>, renderer_layout::fragment::Point, bool)>> {
     let document = window::document(s.interpreter, s.mem);
     let found = asked(s, r, |view| {
         let (of, port) = match r == document {
@@ -359,18 +391,8 @@ pub fn scroll(
         };
         Some((of, port.at, port.within(to), is_smooth))
     })?;
-    let Some((of, at, to, is_smooth)) = found.flatten() else {
-        return Ok(None);
-    };
-    if at == to {
-        return Ok(None);
-    }
-    let promise = s.interpreter.new_promise(s.mem);
-    if !is_smooth {
-        boxes::keep(s.interpreter, s.mem, of, to);
-    }
-    rendering::scrolled(s.interpreter, s.mem, of, to, promise);
-    Ok(Some(promise))
+    let found = found.flatten().filter(|(_, at, to, _)| at != to);
+    Ok(found.map(|(of, _, to, is_smooth)| (of, to, is_smooth)))
 }
 
 /// What a scroll gives a script: the promise of its end, or one that is kept already where nothing moves.

@@ -412,16 +412,17 @@ pub fn autoscrolls(s: &mut Step<'_, '_>) -> Next {
     }));
     let by = by.flatten().unwrap_or_default();
     let goal = |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis]));
-    let is_there = by == [0.0; 2] || need!(view::scroll(s, of, goal, "instant")).is_none();
-    if is_there {
+    let goes = by != [0.0; 2] && need!(view::scroll_on(s, of, goal));
+    let root = crate::node::document_element(s.mem, document).some();
+    let Some(root) = root.filter(|_| goes) else {
         frame_selection::turns(s.mem, state, false);
         return done;
-    }
+    };
     turns_later(s);
     let top = need!(view::on_top(s, point)).map(|top| top.element);
     let act = Act {
         kind: Kind::Drag,
-        at: top.unwrap_or(of),
+        at: top.unwrap_or(if of == document { root } else { of }),
         point,
         clicks: 0,
         shift: false,

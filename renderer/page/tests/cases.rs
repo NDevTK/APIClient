@@ -1372,6 +1372,11 @@ fn the_pointer_and_the_keys_select_as_in_chrome() {
 }
 
 #[test]
+fn a_selection_beyond_the_edge() {
+    check("selection-scrolls");
+}
+
+#[test]
 fn a_text_is_copied_and_pasted_as_in_chrome() {
     check("clipboard");
 }
