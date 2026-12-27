@@ -130,6 +130,17 @@ impl Explorer<'_> {
         true
     }
 
+    /// The page went on to this while a picture of it was painted, which is the last one by now.
+    fn goes_on_with(&mut self, Moment { at, root }: Moment) {
+        self.enter(root);
+        let is_followed = self.follows();
+        let root = self.leave();
+        if !is_followed {
+            let pictures = self.pictures.as_mut().expect("it paints");
+            pictures.now = Some((Moment { at, root }, Painting::default()));
+        }
+    }
+
     /// Whether [`Explorer::paint`] has something to do.
     pub fn is_painting(&self) -> bool {
         let pictures = self.pictures.as_ref();
@@ -197,11 +208,12 @@ impl Explorer<'_> {
         pictures.spent += work.charged();
         match step {
             Poll::Ready(Some(picture)) => {
-                let next = pictures.next.take();
-                pictures.now = next.map(|next| (next, Painting::default()));
                 let (later, motion) = painting.moves().unzip();
                 pictures.moves = later.map(|later| frame_at(at, later));
-                pictures.motion = motion.flatten().filter(|_| pictures.now.is_none());
+                pictures.motion = motion.flatten();
+                if let Some(next) = pictures.next.take() {
+                    self.goes_on_with(next);
+                }
                 Some((at, Shown::Page(Box::new(picture))))
             }
             step => {
