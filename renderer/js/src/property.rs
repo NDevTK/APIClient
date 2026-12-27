@@ -6,6 +6,7 @@ use crate::assumed::Assumed;
 use crate::builtins::typed_array;
 use crate::interpret::{Interpreter, environment_of};
 use crate::map::{self, Map};
+use crate::measure::{self, Negative};
 use crate::object::{
     Accessor, Class, Elements, Environment, Object, ObjectValue, Row, array, flag, function, tag,
 };
@@ -218,6 +219,11 @@ const KEYS_OF_WEB: u32 = 4096;
 /// How far past its end an array's list is filled with holes for a new element.
 const GAP: u32 = 1024;
 
+/// Whether a text of the length has a unit at `index`.
+pub fn reaches(length: Value, index: u32) -> Question {
+    Question::Compare(Compare::Greater, length, Value::number(index.into()))
+}
+
 pub fn text_index(store: &Store, mem: &Mem, text: Value, index: u32) -> bool {
     index < text::len(store, mem, text)
 }
@@ -317,27 +323,20 @@ impl Interpreter<'_> {
                 });
             }
             Class::Text => {
-                let text = object.own_cell(0);
-                let is_own = matches!(key, Key::Index(_) | Key::Name(Name::LENGTH));
-                if is_own && text::has_parts(self.store, mem, text) {
-                    Assumed::Object.mark(mem, self.path);
-                }
-                match key {
-                    Key::Name(Name::LENGTH) => {
-                        return Some(Property {
-                            value: Value::number(f64::from(text::len(self.store, mem, text))),
-                            attributes: 0,
-                            place: Place::Computed,
-                        });
-                    }
-                    Key::Index(index) if text_index(self.store, mem, text, index) => {
-                        return Some(Property {
-                            value: text::unit_text(self.store, mem, text, index),
-                            attributes: ENUMERABLE,
-                            place: Place::Computed,
-                        });
-                    }
-                    _ => {}
+                let (text, length) = (object.own_cell(0), object.own_cell(1));
+                let own = match key {
+                    Key::Name(Name::LENGTH) => Some((length, 0)),
+                    Key::Index(index) => self
+                        .unit_of(mem, text, length, index)
+                        .map(|unit| (unit, ENUMERABLE)),
+                    _ => None,
+                };
+                if let Some((value, attributes)) = own {
+                    return Some(Property {
+                        value,
+                        attributes,
+                        place: Place::Computed,
+                    });
                 }
             }
             Class::Platform | Class::NamedElement => {
@@ -436,8 +435,33 @@ impl Interpreter<'_> {
         }
     }
 
+    /// ECMAScript §10.4.3.5 StringGetOwnProperty ( S, P ) of the text of an object and its length.
+    fn unit_of(&self, mem: &mut Mem, text: Value, length: Value, index: u32) -> Option<Value> {
+        let store = self.store;
+        let Some(is_there) = unknown::fixed(store, mem, reaches(length, index)) else {
+            Assumed::Object.mark(mem, self.path);
+            let by_example = text_index(store, mem, text, index);
+            return by_example.then(|| text::unit_text(store, mem, text, index));
+        };
+        if !is_there {
+            return None;
+        }
+        let of = unknown::whole(store, mem, text);
+        if let Some(of) = unknown::known(mem, of) {
+            return Some(text::unit_text(store, mem, of, index));
+        }
+        let places = [index, index + 1].map(|at| Value::number(at.into()));
+        Some(measure::cut(store, mem, of, places, Negative::Zero))
+    }
+
     /// What the path is asked before the object says whether it has a property of this key.
     pub fn asks_name(&self, mem: &Mem, r: Ref<Object>, key: Key) -> Option<Question> {
+        if let (Key::Index(index), Class::Text) = (key, mem.get(r).class()) {
+            let question = reaches(mem.get(r).own_cell(1), index);
+            return unknown::fixed(self.store, mem, question)
+                .is_none()
+                .then_some(question);
+        }
         self.open_name(mem, r, key)?.err()
     }
 

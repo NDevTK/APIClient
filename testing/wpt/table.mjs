@@ -31,7 +31,7 @@ const env = process.env, whole = closings.length === files.length && closings.re
 const say = [];
 say.push('# Web platform tests in the browser', `revision: ${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}`, `wpt: ${revision}`, `chrome: ${version}`,
   `run: ${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID} attempt ${env.GITHUB_RUN_ATTEMPT}`, '');
-// The line that testing/ci/results_site.mjs reads, for a whole run alone.
+// A total stands for a run that came to its end alone.
 say.push(whole ? `  ${sum.have}/${sum.want} of what Chrome passes, in ${pages.length} pages` : `no total: ${files.length - closings.length} of ${files.length} parts did not end, ${pages.length} pages were run`, '');
 say.push('| how a page ended | pages |', '|---|---|', ...Object.entries(ends).sort((a, b) => b[1] - a[1]).map(([end, n]) => `| ${end} | ${n} |`), '');
 say.push(`Not run: ${Object.entries(closings[0]?.left ?? {}).map(([kind, n]) => `${n} of the kind ${kind}`).join(', ')}. Pages of which wpt.fyi has nothing of Chrome's: ${sum.unknown}.`, '');

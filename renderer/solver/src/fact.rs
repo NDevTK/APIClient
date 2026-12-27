@@ -283,7 +283,7 @@ fn placed(
 }
 
 pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> Said {
-    let (question, negated) = unknown::behind(mem, question);
+    let (question, negated) = unknown::behind(store, mem, question);
     let yes = yes != negated;
     if let Some(wanted) = wanted(store, mem, question, yes) {
         return Said::Value(wanted);

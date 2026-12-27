@@ -1,9 +1,9 @@
 /* Runs the web platform tests in the browser itself: a host with a profile of its own for each page, against the tests' own server.
  *
- *   node testing/wpt/run.mjs <programs> <wpt checkout> <manifest> <out.jsonl> [--shard k/n] [--at-once n] [<path>...]
+ *   node testing/wpt/run.mjs <programs> <wpt checkout> <manifest> <out.jsonl> [--at-once n] <area or path>...
  *
- * <manifest> is what `wpt manifest` writes. A <path> is the beginning of a test's address, as /dom/nodes/; without one all run. A line of
- * <out.jsonl> is a page: `end` is OK, ERROR (its harness says so), TIMEOUT (as long as WPT gives it), CRASH (a process of the
+ * <manifest> is what `wpt manifest` writes. An area is one of areas.json, and a path the beginning of a test's address, as /dom/nodes/. A
+ * line of <out.jsonl> is a page: `end` is OK, ERROR (its harness says so), TIMEOUT (as long as WPT gives it), CRASH (a process of the
  * browser ended), or SILENT (the page had nothing left to do and never told a result), with how many of its subtests passed. A crash
  * test has one, which passes where nothing ended. The last line counts what this runner does not run: pages that are compared as
  * pictures, or that a person has to look at or drive. The browser runs without its solver (--disable-solver).
@@ -17,15 +17,15 @@ import { cpus, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const opt = { shard: '1/1', 'at-once': cpus().length }, rest = [];
+const opt = { 'at-once': cpus().length }, rest = [];
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   if (a.startsWith('--') && a.slice(2) in opt) opt[a.slice(2)] = process.argv[++i]; else rest.push(a);
 }
-const [programs, wpt, manifest, out, ...paths] = rest;
-const shard = /^(\d+)\/(\d+)$/.exec(opt.shard);
-if (!out || !shard) { console.error('usage: node testing/wpt/run.mjs <programs> <wpt checkout> <manifest> <out.jsonl> [--shard k/n] [--at-once n] [<path>...]'); process.exit(2); }
-const [part, parts] = [Number(shard[1]) - 1, Number(shard[2])];
+const [programs, wpt, manifest, out, ...given] = rest;
+const { areas } = JSON.parse(readFileSync(new URL('areas.json', import.meta.url), 'utf8'));
+const paths = given.flatMap((g) => (g.startsWith('/') ? [g] : areas[g] ?? [null]));
+if (!paths.length || paths.includes(null)) { console.error('usage: node testing/wpt/run.mjs <programs> <wpt checkout> <manifest> <out.jsonl> [--at-once n] <area or path>...'); process.exit(2); }
 
 /* The addresses of a kind of tests, with whether each is a long one. */
 function* listed(items, above = '') {
@@ -35,9 +35,9 @@ function* listed(items, above = '') {
   }
 }
 const { items } = JSON.parse(readFileSync(manifest, 'utf8'));
-const asked = ({ url }) => !paths.length || paths.some((p) => url.startsWith(p));
+const asked = ({ url }) => paths.some((p) => url.startsWith(p));
 const tests = [...[...listed(items.testharness)].filter(asked), ...[...listed(items.crashtest)].filter(asked).map((t) => ({ ...t, crash: true }))]
-  .sort((a, b) => (a.url < b.url ? -1 : 1)).filter((_, i) => i % parts === part);
+  .sort((a, b) => (a.url < b.url ? -1 : 1));
 const left = Object.fromEntries(Object.entries(items).filter(([kind]) => !['testharness', 'crashtest', 'support', 'conformancechecker', 'spec'].includes(kind))
   .map(([kind, of]) => [kind, [...listed(of)].filter(asked).length]));
 

@@ -66,6 +66,26 @@ pub fn measure(mem: &mut Mem, v: Value, of: Value, sought: Option<Value>) {
     unknown::at_least(mem, r, least);
 }
 
+/// The length of a text, an unknown where units of it are from outside.
+pub fn length_of(store: &Store, mem: &mut Mem, text: Value) -> Value {
+    let length = Value::number(f64::from(text::len(store, mem, text)));
+    let of = unknown::whole(store, mem, text);
+    if known(mem, of).is_some() {
+        return length;
+    }
+    let length = unknown::derived(mem, &[of], length);
+    measure(mem, length, of, None);
+    if let (Some(r), Holds::ForEvery) = (as_unknown(length), unknown::holds(mem, of)) {
+        let units = text::len(store, mem, text);
+        let open: u32 = text::runs(store, mem, text, 0, units)
+            .iter()
+            .map(|run| run.len)
+            .sum();
+        unknown::at_least(mem, r, f64::from(units - open));
+    }
+    length
+}
+
 /// Says of `v`, which is `a + by`, that it measures what `a` does.
 pub fn added(mem: &mut Mem, v: Value, a: Value, by: i32) {
     let (Some(r), Some(from)) = (as_unknown(v), measured(mem, a)) else {
