@@ -1,8 +1,8 @@
 //! css-break-3 §2 "box fragments": what a strip has in each column. A box that lies in one column as a whole is the fragment that it was,
 //! and one that goes on in the next has a new one for each part of it.
 
-use super::Strip;
 use super::page::{Kind, kind};
+use super::{Column, Strip, column_of};
 use crate::flow::Layouter;
 use crate::fragment::{Away, Cut, Extent, Fragment, FragmentId, Line, Parts, Piece, Point};
 use crate::store::{BoxId, Contents};
@@ -109,28 +109,26 @@ impl Layouter {
         contents: &Contents,
         id: BoxId,
         strip: &Strip,
-        lefts: &[LayoutUnit],
+        columns: &[Column],
     ) -> Vec<FragmentId> {
-        let (height, count) = (strip.height, strip.count);
         let mut known = HashMap::default();
-        if count == 1 {
+        if let ([row], [column]) = (&strip.rows[..], columns) {
             // What stands behind its last box is not in it.
-            let row = strip.row.max(height);
+            let row = row.size.max(column.height);
             let is_all = self.get(strip.fragment).size[1] <= row;
             return vec![match is_all {
                 true => strip.fragment,
                 false => {
                     let ends = ([ZERO, row], 0);
-                    self.cut(contents, (id, strip.fragment), ends, lefts, &mut known)
+                    self.cut(contents, (id, strip.fragment), ends, columns, &mut known)
                 }
             }];
         }
-        let cut = |number: u32| {
-            let from = height.of_many(number);
-            let ends = ([from, from + height], number as usize);
-            self.cut(contents, (id, strip.fragment), ends, lefts, &mut known)
+        let cut = |(number, column): (usize, &Column)| {
+            let ends = ([column.from, column.from + column.height], number);
+            self.cut(contents, (id, strip.fragment), ends, columns, &mut known)
         };
-        (0..count).map(cut).collect()
+        columns.iter().enumerate().map(cut).collect()
     }
 
     /// Where the children of a box are.
@@ -158,7 +156,7 @@ impl Layouter {
         contents: &Contents,
         (of, source): (BoxId, FragmentId),
         ([from, to], column): ([LayoutUnit; 2], usize),
-        lefts: &[LayoutUnit],
+        columns: &[Column],
         known: &mut HashMap<FragmentId, Rc<Spans>, Seeded>,
     ) -> FragmentId {
         let mut begins =
@@ -203,8 +201,10 @@ impl Layouter {
                 let boxes = contents.get(own_id).content.kids().expect("it has boxes");
                 let of = boxes[number as usize];
                 let is_high = self.get(kid).broke.tall > own.to - own.from;
-                let is_cut = (lies == Lies::Over || lies == Lies::Within && is_high)
-                    && kind(contents.get(of)) != Kind::Whole;
+                // Columns that stand in these were broken with them: a row of them is in one.
+                let is_whole = kind(contents.get(of)) == Kind::Whole
+                    || matches!(self.get(kid).parts, Parts::Columns(_));
+                let is_cut = (lies == Lies::Over || lies == Lies::Within && is_high) && !is_whole;
                 if is_cut {
                     let mut next = begins(of, kid, [own.from - at[1], own.to - at[1]], self);
                     (next.number, next.place) = (number, at);
@@ -215,7 +215,7 @@ impl Layouter {
                 continue;
             }
             let own = open.pop().expect("it is the last");
-            let part = self.part(&fragment, &own, lefts);
+            let part = self.part(&fragment, &own, columns);
             let height = part.size[1];
             let id = self.keep(part);
             let Some(around) = open.last_mut() else {
@@ -230,7 +230,7 @@ impl Layouter {
     }
 
     /// The fragment of what a column has of a box.
-    fn part(&self, source: &Fragment, own: &Cutting, lefts: &[LayoutUnit]) -> Fragment {
+    fn part(&self, source: &Fragment, own: &Cutting, columns: &[Column]) -> Fragment {
         let whole = source.size[1];
         let from = own.from.or_zero();
         let to = own.to.min(whole).max(from);
@@ -260,16 +260,12 @@ impl Layouter {
             .baselines
             .map(|of| of.filter(|y| is_in(*y)).map(|y| y - from));
         // What is out of the flow stands in the column that it is in, seen from this one: it is found from where it would have stood.
-        let high = own.to - own.from;
         let part_of = |away: &Away| {
-            let last = lefts.len() - 1;
-            let before = (own.from - away.at[1]).count_up(high) as usize;
-            let behind = (away.at[1] - own.from).count_of(high) as usize;
-            let column = (own.column + behind).min(last).saturating_sub(before);
-            let down = |column: usize| high.of_many(column as u32);
+            let here = &columns[own.column];
+            let there = &columns[column_of(columns, here.from + away.at[1] - own.from)];
             let by = [
-                lefts[column] - lefts[own.column],
-                down(own.column) - down(column) - from,
+                there.at[0] - here.at[0],
+                here.from - there.from + there.at[1] - here.at[1] - from,
             ];
             away.moved(by)
         };
