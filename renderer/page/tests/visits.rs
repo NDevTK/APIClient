@@ -6,7 +6,7 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
-use renderer_page::{Aim, Area, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit};
+use renderer_page::{Aim, Area, Around, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit};
 
 const ADDRESS: &str = "https://a.test/one/page?q=1#f";
 
@@ -548,4 +548,82 @@ fn a_page_goes_where_its_markup_and_open_say() {
         ]
     );
     assert_eq!(printed, ["null null null true true false", "SyntaxError"]);
+}
+
+/// What a page knows of the documents around it is what who shows it says. The texts are Chrome 159's, of testing/wire_frames_native.mjs.
+#[test]
+fn a_framed_page_finds_what_is_around_it() {
+    let around = Around {
+        origins: &["https://b.test", "https://top.test"],
+        sandbox: None,
+        base: "",
+        own: "",
+        is_cross_site: true,
+    };
+    let sources = [("location.href", ADDRESS)];
+    let visit = |sandbox| Visit {
+        within: Some(Around { sandbox, ..around }),
+        ..plain(&sources)
+    };
+    let script = "<body onload='print(1)'><noscript><p></noscript><script>const says = f => { try { print(f()) } catch (e) { print(e.name + ': ' + e.message) } };
+        says(() => [parent === self, top === self, parent === top, parent.parent === top, top.parent === top, frameElement, origin]);
+        says(() => [...location.ancestorOrigins]); says(() => parent.document); says(() => top.location.href); says(() => parent.closed);
+        says(() => document.cookie); says(() => localStorage.length); says(() => document.querySelector('p'));</script>";
+    let blocked = |own: &str| {
+        let why = "Failed to read a named property";
+        let from =
+            format!("Blocked a frame with origin \"{own}\" from accessing a cross-origin frame.");
+        [
+            format!("SecurityError: {why} 'document' from 'Window': {from}"),
+            format!("SecurityError: {why} 'href' from 'Location': {from}"),
+        ]
+    };
+    let [document, href] = blocked("https://a.test");
+    let expected = [
+        "false,false,false,true,true,,https://a.test",
+        "https://b.test,https://top.test",
+        &document,
+        &href,
+        "false",
+        "",
+        "0",
+        "null",
+        "1",
+    ];
+    assert_eq!(run(&visit(None), script, &[]).printed, expected);
+    let [document, href] = blocked("null");
+    let without = "The document is sandboxed and lacks the 'allow-same-origin' flag.";
+    let expected = [
+        "false,false,false,true,true,,null",
+        "https://b.test,https://top.test",
+        &document,
+        &href,
+        "false",
+        &format!("SecurityError: Failed to read the 'cookie' property from 'Document': {without}"),
+        &format!(
+            "SecurityError: Failed to read the 'localStorage' property from 'Window': {without}"
+        ),
+        "null",
+        "1",
+    ];
+    assert_eq!(
+        run(&visit(Some("allow-scripts")), script, &[]).printed,
+        expected
+    );
+    assert_eq!(
+        run(&visit(Some("allow-same-origin")), script, &[]).printed,
+        [""; 0]
+    );
+}
+
+/// As Chrome 159 has it.
+#[test]
+fn a_page_has_a_thousand_frames_and_no_more() {
+    let sources = [("location.href", ADDRESS)];
+    let script = "<body><script>const all = Array.from({ length: 1002 }, () => document.createElement('iframe')); document.body.append(...all);
+        print(frames.length, !!all[999].contentWindow, all[1000].contentWindow, all[1001].contentDocument);
+        const inner = all[0].contentDocument.createElement('iframe'); all[0].contentDocument.body.append(inner); print(inner.contentWindow);
+        all[5].remove(); document.body.append(all[1001]); print(frames.length, !!all[1001].contentWindow);</script>";
+    let expected = ["1000 true null null", "null", "1000 true"];
+    assert_eq!(run(&plain(&sources), script, &[]).printed, expected);
 }

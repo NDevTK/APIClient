@@ -43,10 +43,31 @@ record! {
         pub charset: Str<64>,
         /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
         pub apart: bool,
+        /// Of a document that a frame shows what is around it, or none of the page's own.
+        pub within: Option<Within>,
         /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
         /// of the former tells.
         pub seed: u64,
         pub secret: [u64; 4],
+    }
+}
+
+/// How many documents a frame may be in, one in the other.
+pub const DEEPEST: usize = 1000;
+
+record! {
+    /// What a document in a frame knows of the documents around it, which are none of its renderer's.
+    pub struct Within {
+        /// HTML §7.2.4 `location.ancestorOrigins`: each document's origin as its serialization, the innermost first.
+        pub around: List<Str<1024>, DEEPEST>,
+        /// HTML §7.1.5 Sandboxing: the words that all sandboxes around it allow, or none where it is in none.
+        pub sandbox: Option<Str<1024>>,
+        /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
+        pub is_cross_site: bool,
+        /// "Fallback base URL", for a document whose address is none that others are resolved by, or empty.
+        pub base: Text,
+        /// The origin that 'self' is in the policies that the document has from the one around it, or empty where it has its own.
+        pub own: Str<1024>,
     }
 }
 
@@ -371,6 +392,7 @@ impl Opens {
             policies: List::new(Vec::new())?,
             charset: Str::new("")?,
             apart: false,
+            within: None,
             seed: 0,
             secret: [0; 4],
         })

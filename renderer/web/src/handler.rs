@@ -298,6 +298,9 @@ pub fn compile(s: &mut Step<'_, '_>) -> Next {
             if !text::is_text(body) {
                 return Next::Return(body);
             }
+            if !node::runs_scripts(s.mem, window::document(s.interpreter, s.mem)) {
+                return Next::Return(Value::NULL);
+            }
             let kind = Name(s.mem.get(r).kind.as_name().expect("a type is a name"));
             let name = thread(s.interpreter).handlers.of_kind[&kind];
             if security_policy::blocks_late(s.interpreter, s.mem, s.object(B), name, body) {

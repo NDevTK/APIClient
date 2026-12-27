@@ -8,9 +8,9 @@ use std::time::Instant;
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
-    Opens, Policy, Size, Target, Window,
+    LONGEST, Opens, Policy, Size, Target, Window, Within,
 };
-use apiclient_messages::{Bytes, List, On, Str};
+use apiclient_messages::{Bytes, List, On, Request, Str};
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
 use apiclient_net_stack::base::values::{DictValue, Value};
@@ -38,7 +38,7 @@ use crate::fetch::{
 };
 use crate::font_service::FontService;
 use crate::lettering;
-use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within};
+use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
 use crate::own_page::OwnPage;
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
@@ -51,7 +51,7 @@ use crate::poc_steps;
 use crate::pointer;
 use crate::process_singleton::ProcessSingleton;
 use crate::screen::{Act, Page, Shown};
-use crate::solving::{self, Solving};
+use crate::solving::{self, Framed, Solving};
 use crate::tab_icon::{self, TabIcon};
 use crate::text_edit::TextEdit;
 use crate::title_page::TitlePage;
@@ -510,7 +510,7 @@ impl Session {
         };
         let url = document.record.url.clone();
         // An address that no message holds is one that no server takes.
-        if let Some(opens) = self.opens(&document, kind, state) {
+        if let Some(opens) = self.opens(&document, (kind, state), None) {
             let page = solving::Page {
                 top_level_site: site_of_origin(&document.record.origin),
                 document: document.record,
@@ -538,16 +538,67 @@ impl Session {
         );
     }
 
-    /// What the page finds as it opens, from the zone's own stores.
-    fn opens(&mut self, document: &visit::Document, kind: Str<256>, state: &[u8]) -> Option<Opens> {
-        let origin = serialized_origin(&document.record.origin);
+    /// A document for a frame begins in a renderer of its own, or its container shows nothing.
+    fn frames(&mut self, framed: Framed) {
+        let essence = framed.document.computed_type.split(';').next();
+        let kind = Str::new(essence.unwrap_or_default());
+        let (page, request) = (framed.around.page, framed.around.request);
+        let (url, stream) = (framed.document.record.url.clone(), framed.document.stream);
+        let opens = kind.and_then(|kind| {
+            let within = Within::try_from(&framed).ok()?;
+            let of = (
+                &framed.top_level_site[..],
+                within,
+                framed.size.clone(),
+                Str::new(&framed.around.name[..])?,
+            );
+            self.opens(&framed.document, (kind, &[]), Some(of))
+        });
+        let room = platform::commit_room().saturating_sub(RESERVE);
+        let is_there =
+            opens.is_some_and(|opens| self.solving.frame(&self.pump, framed, opens, room));
+        if !is_there {
+            self.solving.frame_loads(page, request);
+            self.lets_go(stream);
+        }
+        eprintln!(
+            "[host] @FRAME {}",
+            json_object!("url": url, "shown": is_there)
+        );
+    }
+
+    /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too.
+    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> String {
+        let origin = serialized_origin(&document.origin);
+        match document.is_cross_site {
+            true => format!("{origin}^{top_level_site}"),
+            false => origin,
+        }
+    }
+
+    /// What the page finds as it opens, from the zone's own stores. `of`: for a document in a frame the site of the page, what is around it, and
+    /// its size.
+    fn opens(
+        &mut self,
+        document: &visit::Document,
+        (kind, state): (Str<256>, &[u8]),
+        of: Option<(&str, Within, Size, Str<LONGEST>)>,
+    ) -> Option<Opens> {
+        let own = site_of_origin(&document.record.origin);
+        let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
         let cookies = self.zone.document_cookies(&document.record);
         let (before, behind) = self.history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
         let window = self.view.as_ref().and_then(View::window);
-        let window = window.unwrap_or(Window::COMMON);
-        if let Some(view) = &mut self.view {
-            view.told = window.clone();
+        let mut window = window.unwrap_or(Window::COMMON);
+        let (within, name) = match of {
+            Some((_, within, size, name)) => (Some((within, size)), name),
+            None => (None, Str::new("").expect("it is short")),
+        };
+        match (&within, &mut self.view) {
+            (Some((_, size)), _) => window.page = size.clone(),
+            (None, Some(view)) => view.told = window.clone(),
+            (None, None) => {}
         }
         let policies = document.policies.iter().map(|(is_enforced, header)| {
             Some(Policy {
@@ -572,6 +623,8 @@ impl Session {
             policies: List::new(policies.collect::<Option<_>>()?)?,
             charset: charset(&document.computed_type),
             apart: document.is_apart,
+            name,
+            within: within.map(|(within, _)| within),
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
             ..Opens::at(&document.record.url)?
@@ -629,6 +682,10 @@ impl Session {
             }
             return;
         }
+        if let Some(around) = self.solving.around(page) {
+            let (container, request) = (around.page, around.request);
+            return self.frame_did(page, (container, request), did, &document);
+        }
         let origin = serialized_origin(&document.origin);
         match did {
             Did::Title { title } => {
@@ -664,9 +721,9 @@ impl Session {
                 how,
             } => {
                 let how = match how {
-                    How::Pushed => Within::Pushed,
-                    How::Replaced => Within::Replaced,
-                    How::Went { delta } => Within::Went(delta.0),
+                    How::Pushed => Goes::Pushed,
+                    How::Replaced => Goes::Replaced,
+                    How::Went { delta } => Goes::Went(delta.0),
                 };
                 self.history
                     .stands(address.to_string(), state.to_vec(), how);
@@ -693,6 +750,38 @@ impl Session {
                     self.load(entry, CacheMode::Default, navigation, true, None);
                 }
             }
+        }
+    }
+
+    /// The document that a frame shows did something. Its title, its icon and the pointer over it are nothing of the page's.
+    ///
+    /// Residual. Not covered: that it navigates, and that its entries are those of the page's session history. The next diff builds: both,
+    /// with `Goes` for a frame from outside of it. Absence shows as: a link in an embedded page that does nothing.
+    fn frame_did(
+        &mut self,
+        page: solving::PageId,
+        (container, request): (solving::PageId, Request),
+        did: Did,
+        document: &DocumentRecord,
+    ) {
+        match did {
+            Did::Loaded => {
+                eprintln!("[host] @FRAMELOADED {}", json_object!("url": &document.url));
+                self.solving.frame_loads(container, request);
+            }
+            Did::Cookie { cookie } => self.zone.document_sets_cookie(document, &cookie),
+            Did::Stored { area, key, value } => {
+                let top = self.solving.top_of(page);
+                let site = self.solving.site(top);
+                let origin = Session::storage_key(document, &site);
+                let (key, value) = (key.as_deref(), value.as_deref());
+                self.storage.stored(&area, &origin, key, value);
+            }
+            Did::Leaves { to } => eprintln!(
+                "[host] @STAYS {}",
+                json_object!("url": &document.url, "address": &to.address[..], "why": "a frame that navigates")
+            ),
+            _ => {}
         }
     }
 
@@ -800,6 +889,9 @@ impl Session {
         for asked in heard.fonts {
             self.fonts.ask(who, asked);
         }
+        for framed in heard.framed {
+            self.frames(framed);
+        }
         if let Some(gone) = heard.gone {
             self.says_gone(who, &document, &gone);
         }
@@ -831,6 +923,7 @@ impl Session {
         let own = self.view.as_ref().and_then(|view| view.own(who.page()));
         let what = match own {
             Some(_) => "OWN",
+            None if self.solving.top_of(who.page()) != who.page() => "FRAME",
             None if gone.is_visits => "PAGE",
             None => "SOLVER",
         };

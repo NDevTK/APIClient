@@ -14,6 +14,7 @@ use crate::history::{self, Past};
 use crate::indexed_db::Factory;
 use crate::loading;
 use crate::member::{Act, Built, does, web};
+use crate::outside::{self, Outside};
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
@@ -131,6 +132,8 @@ record! {
         /// The navigable that the page's own document is in, and the `Frame`s of the others in the order they were made: see `frames`.
         pub top: Ref<Frame>,
         pub frames: List<Value>,
+        /// What is around the page, if a frame of another renderer shows it.
+        pub outside: Ref<Outside>,
         /// All `Request`s that were made, by their numbers from 1 on.
         pub requests: List<Value>,
         /// How many of them were told to who runs the page, and how many have no answer.
@@ -217,7 +220,7 @@ pub const MEMBERS: &[Built] = &[
         if !frames::is_alive(call.mem, own) {
             return Ok(Value::NULL);
         }
-        let top = frames::top(call.interpreter, call.mem);
+        let top = frames::outermost(call.interpreter, call.mem);
         Ok(frames::global(call.interpreter, call.mem, top))
     }),
     does("parent", |call| {
@@ -225,7 +228,7 @@ pub const MEMBERS: &[Built] = &[
         if !frames::is_alive(call.mem, own) {
             return Ok(Value::NULL);
         }
-        let above = frames::above(call.mem, own).unwrap_or(own);
+        let above = frames::parent(call.interpreter, call.mem, own);
         Ok(frames::global(call.interpreter, call.mem, above))
     }),
     does("event", |call| {
@@ -899,7 +902,8 @@ pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
 }
 
 pub fn origin_of(mem: &Mem, window: Ref<Window>) -> Value {
-    held_by(mem, principal(mem, window), "location.origin")
+    let alone = outside::origin(mem, mem.get(mem.get(window).site).outside);
+    alone.unwrap_or_else(|| held_by(mem, principal(mem, window), "location.origin"))
 }
 
 /// Whether the page's origin is one of `https:`: Mixed Content §4.3 "Does settings prohibit mixed security contexts?".
