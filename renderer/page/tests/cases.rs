@@ -947,6 +947,11 @@ fn quirks_and_overflow_are_those_of_chrome() {
 }
 
 #[test]
+fn a_block_without_a_line_has_a_baseline_in_what_holds_it() {
+    check("inner-baselines");
+}
+
+#[test]
 fn a_style_attribute_asks_for_its_images() {
     check("style-asks");
 }
