@@ -11,22 +11,7 @@ use renderer_heap::{List, Mem, Moment, Ref, Value, record};
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Store;
 
-macro_rules! numbered {
-    ($(#[$doc:meta])* $vis:vis enum $name:ident { $($(#[$d:meta])* $variant:ident,)* }) => {
-        $(#[$doc])*
-        #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-        #[repr(u8)]
-        $vis enum $name { #[default] $($(#[$d])* $variant,)* }
-        impl $name {
-            pub fn of(number: u8) -> $name {
-                const ALL: &[$name] = &[$($name::$variant,)*];
-                ALL[number as usize]
-            }
-        }
-    };
-}
-
-numbered! {
+renderer_base::numbered! {
     /// HTML §13.2.5 Tokenization, its states. The three less-than sign states and end tag states of RCDATA, RAWTEXT and script
     /// data are one each, with the state they go back to beside them; so are the data and its likes.
     pub enum State {
@@ -108,7 +93,7 @@ numbered! {
     }
 }
 
-numbered! {
+renderer_base::numbered! {
     /// HTML §13.2.4.1 The insertion mode.
     pub enum Mode {
         Initial,

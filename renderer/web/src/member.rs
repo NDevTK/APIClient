@@ -3,6 +3,7 @@
 
 use crate::animation;
 use crate::convert::{self, Now};
+use crate::request::ImageFile;
 use crate::select::Queries;
 use crate::style::Blocks;
 use crate::visit::Noted;
@@ -298,6 +299,7 @@ pub struct Web {
     pub exchange: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
+    pub parse_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
     /// `history::traverse`.
@@ -363,16 +365,16 @@ pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
 
 /// Who decodes the images of a page, of which the same bytes are the same at any time.
 pub trait Images {
-    /// The size of an image by its file, and the number that who draws the page knows it by, or none for bytes that are none.
-    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)>;
+    /// An image by its file and whether that is an SVG, or none for bytes that are none.
+    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
 }
 
 /// One that has sizes only.
-impl<F: Fn(Vec<u8>) -> Option<([u32; 2], u32)>> Images for F {
-    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)> {
-        self(file)
+impl<F: Fn(Vec<u8>, bool) -> Option<ImageFile>> Images for F {
+    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
+        self(file, is_svg)
     }
 
     fn pixels(&self, _: u32) -> Option<Pixels> {
@@ -869,6 +871,7 @@ pub fn tables() -> Tables {
         2,
         crate::markup::parse_document,
     );
+    let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
     let serialize = machine(&mut tables, "serialize", 6, |s| {
         crate::markup::serialize(s, crate::markup::Of::Inside)
     });
@@ -1201,6 +1204,7 @@ pub fn tables() -> Tables {
         exchange,
         extract,
         parse_document,
+        parse_xml,
         serialize,
         rejects,
         traverse,

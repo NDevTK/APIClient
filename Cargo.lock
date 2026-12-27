@@ -78,6 +78,7 @@ dependencies = [
  "cookie_jar",
  "crypto",
  "fetch_metadata",
+ "fonts",
  "http_cache",
  "mime_sniff",
  "public_suffix",
@@ -1363,6 +1364,7 @@ dependencies = [
  "renderer-layout",
  "renderer-paint",
  "renderer-web",
+ "renderer-xml",
  "url",
 ]
 
@@ -1442,8 +1444,21 @@ dependencies = [
  "renderer-idl",
  "renderer-js",
  "renderer-layout",
+ "renderer-xml",
  "unicode",
  "url",
+]
+
+[[package]]
+name = "renderer-xml"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-content",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
 ]
 
 [[package]]

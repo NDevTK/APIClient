@@ -1,6 +1,7 @@
 //! The style rules of the sheets a document uses, by what an element must have for them to match, and which of them do.
 
 use crate::cascade::{NO_LAYER, Origin};
+use crate::counter_style::CounterStyles;
 use crate::invalidation::{Ask, Invalidation};
 use crate::matching::{Matcher, Matching};
 use crate::media::Machine;
@@ -257,7 +258,9 @@ pub struct Rules {
     states: Vec<State>,
     /// css-properties-values-api-1 §2: of each name the last rule's.
     pub registered: Arc<Registry>,
-    /// The names of attributes, in lower case, that are asked of what stands around an element.
+    /// The names of attributes, in lower case, that some selector asks.
+    pub(crate) asked: HashSet<Name, Seeded>,
+    /// Those that are asked of what stands around an element.
     asked_around: HashSet<Name, Seeded>,
     pub(crate) invalidation: Invalidation,
     /// Some selector asks of the host more than whether it is that, or of what is around it.
@@ -267,6 +270,8 @@ pub struct Rules {
     pub(crate) keyframes: HashMap<Name, (u32, u32), Seeded>,
     /// The `@font-face` rules, each by its sheet and its place among those of it.
     pub faces: Vec<(u32, u32)>,
+    /// The last `@counter-style` of each name.
+    pub counters: CounterStyles,
     /// Some declaration may name an image, and once somebody asks, the addresses of these with `Used::from` of the first sheet that
     /// names each.
     pub names_images: bool,
@@ -462,6 +467,8 @@ impl Rules {
             let is_context = |part: &Simple| matches!(part, Simple::HostContext(_));
             rules.asks_context |= parts.iter().any(is_context);
             rules.asks_host |= is_asked;
+            let asked = sheet.selectors.attributes.iter().map(|of| of.lower);
+            rules.asked.extend(asked);
             let mut at = range.start;
             layers.enter(&used.layers);
             rules.moves |= sheet.declarations.iter().any(|own| motion::is_of(own.of));
@@ -506,6 +513,14 @@ impl Rules {
                         let nth = sheet.faces.iter().position(|face| face.rule == at);
                         let nth = nth.expect("each such rule was read");
                         rules.faces.push((number as u32, nth as u32));
+                        false
+                    }
+                    RuleKind::CounterStyle(_) => {
+                        // One that says too little is none.
+                        if let Some((_, name, style)) = sheet.counters.iter().find(|of| of.0 == at)
+                        {
+                            rules.counters.own.insert(name.clone(), style.clone());
+                        }
                         false
                     }
                     RuleKind::Keyframes(name) => {

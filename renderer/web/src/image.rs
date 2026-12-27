@@ -5,7 +5,7 @@ use crate::address::{self, Resolved};
 use crate::given::Given;
 use crate::member::{Act, Built, FACTORY, does, steps, thread, web};
 use crate::rendering;
-use crate::request::{self, How, Request, Use, request};
+use crate::request::{self, How, ImageFile, Request, Use, request};
 use crate::script::{self, attribute_of, trimmed};
 use crate::source_set::{self, Selected};
 use crate::{element, exception, platform, tasks, view, window};
@@ -418,6 +418,13 @@ fn answered_size(mem: &Mem, of: Ref<Request>) -> Option<[f64; 2]> {
     Some([side(0)?, side(1)?])
 }
 
+/// Whether an answer is an SVG file.
+fn is_drawing(mem: &Mem, of: Ref<Request>) -> bool {
+    let answer = of.some().map(|of| mem.get(of).answer);
+    let row = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
+    row.is_some_and(|row| ImageFile::read(mem, mem.get(row).cells).sides.is_some())
+}
+
 /// HTML §4.8.4.1 "density-corrected natural width and height".
 fn corrected(mem: &Mem, kept: Ref<Loader>, of: Ref<Request>) -> Option<[f64; 2]> {
     let density = mem.get(kept).density.as_number().expect("a number");
@@ -455,16 +462,20 @@ pub fn style_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Reque
     mem.edit(frames).pictured += 1;
 }
 
-/// The number that who draws the page knows an image of this address by, and its size, once it is there.
-pub fn named(store: &Store, mem: &Mem, images: Ref<Map>, address: &str) -> Option<(u32, [f64; 2])> {
+/// The image of this address that was asked for by CORS or not, once it is there.
+pub fn named(
+    store: &Store,
+    mem: &Mem,
+    images: Ref<Map>,
+    (address, by_cors): (&str, bool),
+) -> Option<ImageFile> {
     let all = images.some()?;
-    let how = How::of_element(None);
+    let how = How::of_element(by_cors.then_some("anonymous"));
     let key = format!("{} {} {address}", how.mode, how.credentials);
     let key = Value::name(store.name(&key).0);
     let found = Map::get(store, mem, all, key)?.value;
     let cells = mem.get(found.as_handle::<{ tag::STATE }, Row>()?).cells;
-    let [width, height, name] = [0, 1, 2].map(|i| cells.get(mem, i).and_then(Value::as_number));
-    Some((name? as u32, [width?, height?]))
+    Some(ImageFile::read(mem, cells))
 }
 
 /// The width and the height of the box that the image of an element makes. `key`: `Thread::image`.
@@ -482,14 +493,14 @@ pub fn shown_size(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<[
     Some([(down * width / height).floor() / 64.0, down / 64.0])
 }
 
-/// The number that who draws the page knows the image by that an element shows. `key`: `Thread::image`.
-pub fn shown_name(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<u32> {
+/// The image that an element shows, and its density. `key`: `Thread::image`.
+pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(ImageFile, f64)> {
     let kept = property::kept(store, mem, r, key)?;
     let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
     let shown = mem.get(mem.get(kept).shown.some()?).answer;
     let image = mem.get(shown.as_handle::<{ tag::STATE }, Row>()?).cells;
-    let name = image.get(mem, 2).and_then(Value::as_number);
-    Some(name.expect("request::image gives it one") as u32)
+    let density = mem.get(kept).density.as_number().expect("a number");
+    Some((ImageFile::read(mem, image), density))
 }
 
 /// What Chrome 159 has for `width` and `height` of an image without a box: the size as it is in the file.
@@ -518,9 +529,14 @@ fn natural(call: &mut Call<'_, '_>, i: usize) -> f64 {
     let kept = loader(call.interpreter, call.mem, call.this_node());
     let size = kept.and_then(|kept| {
         let content = call.mem.get(kept).content;
-        corrected(call.mem, kept, content)
+        let side = corrected(call.mem, kept, content)?[i];
+        // As in Chrome 159.
+        Some(match is_drawing(call.mem, content) {
+            true => (side + 0.5).floor(),
+            false => side.trunc(),
+        })
     });
-    size.map_or(0.0, |size| size[i].trunc())
+    size.unwrap_or(0.0)
 }
 
 /// HTML §4.8.3, the getters of `width` and `height`: those of its box, or of an image without one what the attribute says or its own.

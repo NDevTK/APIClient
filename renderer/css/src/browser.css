@@ -109,6 +109,8 @@ ol { list-style-type: decimal; }
 dir, menu, ul { list-style-type: disc; }
 :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
 :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
+/* css-lists-3 §3.1.1 Properties Applying to ::marker */
+::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; text-transform: none; text-align: start; text-indent: 0 !important; }
 
 /* §15.3.8 Tables */
 table { display: table; }
