@@ -16,11 +16,12 @@ use std::sync::Arc;
 enum State<'s> {
     /// What it finds comes, as so many bytes of an `Opens` so far.
     Opening(Vec<u8>),
-    /// Its bytes come, as the text that they are so far.
+    /// Its bytes come, as the text that they are so far, or as they are where they are a picture.
     Loading {
         opens: Box<Opens>,
         decoder: Decoder,
         markup: String,
+        file: Vec<u8>,
     },
     Solving(Box<Explorer<'s>>),
 }
@@ -109,6 +110,7 @@ impl<'s> Document<'s> {
                 opens: Box::new(opens),
                 decoder: Decoder::past_mark(),
                 markup: String::new(),
+                file: Vec::new(),
             };
         }
     }
@@ -128,16 +130,21 @@ impl<'s> Document<'s> {
             opens,
             decoder,
             markup,
+            file,
         } = &mut self.state
         else {
             panic!("bytes of a document came before what it finds, or behind its last");
         };
-        for text in decoder.decode(bytes, last) {
-            markup.push_str(&text.to_string());
+        if mime_sniff::Comes::of(&opens.kind) == Some(mime_sniff::Comes::Picture) {
+            file.extend_from_slice(bytes);
+        } else {
+            for text in decoder.decode(bytes, last) {
+                markup.push_str(&text.to_string());
+            }
         }
         if last {
             let is_visit = self.paths == Paths::Visit;
-            let found = Found::new(opens);
+            let found = Found::new(opens, file);
             let mut explorer = Explorer::within(self.memory, store, markup, &found.visit(is_visit));
             explorer.measures_with(Box::new(faces.clone()));
             let files = files.clone();

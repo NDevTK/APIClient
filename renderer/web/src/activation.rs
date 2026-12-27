@@ -10,6 +10,7 @@ use crate::frames;
 use crate::history;
 use crate::member::{Built, steps, web};
 use crate::mouse;
+use crate::picture_document;
 use crate::request::Aim;
 use crate::state::{self, States};
 use crate::window;
@@ -72,6 +73,8 @@ enum Does {
     Pops,
     /// HTML §4.11.2: opens or closes this details element.
     Unfolds(Ref<Node>),
+    /// Shows all of a picture that is a document of its own, or as much as fits the window.
+    Zooms,
 }
 
 /// The activation behavior of the element for a click whose target is `target`. The standard gives one to every link, button and
@@ -113,6 +116,8 @@ fn does(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, target: Ref<Node
     } else if states.is_one(r, &["label"]) {
         let control = states.labeled(r).filter(|_| !is_below(is_interactive));
         control.map(Does::Labels)
+    } else if picture_document::is_zoomed(interpreter, mem, r) {
+        Some(Does::Zooms)
     } else {
         let details = states.folds(r).filter(|_| !is_below(is_control));
         details.map(Does::Unfolds)
@@ -262,6 +267,10 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
                     FOLLOWS,
                 )
             }
+            Some(Does::Zooms) => s.run_last(
+                web(store).zooms,
+                [Value::object(this), Value::object(event)],
+            ),
             Some(Does::Commands(target)) => {
                 let given = [Value::object(this), Value::object(target)];
                 s.run_last(web(store).raised.command, given)

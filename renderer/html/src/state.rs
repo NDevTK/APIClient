@@ -197,6 +197,7 @@ record! {
         root: Ref<Node>,
         table_text: Value,
         made: List<Value>,
+        ended: List<Value>,
         template_modes: List<u8>,
         open: List<Value>,
                 formatting: List<Value>,
@@ -344,6 +345,18 @@ impl Parser {
         (0..made.len()).filter_map(get).collect()
     }
 
+    /// The svg elements inside of others that the parser is behind since this was asked last, for each of which it rests.
+    pub fn take_ended(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
+        let tree = mem.get(r).tree;
+        let ended = mem.get(tree).ended;
+        if ended.is_empty() {
+            return Vec::new();
+        }
+        mem.edit(tree).ended = List::default();
+        let get = |i| ended.get(mem, i).and_then(ObjectValue::as_object);
+        (0..ended.len()).filter_map(get).collect()
+    }
+
     /// The node whose children the parser makes: the document, or HTML §13.4's root of a fragment.
     pub fn root(mem: &Mem, r: Ref<Parser>) -> Ref<Node> {
         let tree = mem.get(mem.get(r).tree);
@@ -411,6 +424,8 @@ pub(crate) struct Step<'a> {
     pub coming: List<Value>,
     /// The iframe elements, and the img, link, details and meta elements made with attributes, that nobody was told of.
     pub made: List<Value>,
+    /// See `Parser::take_ended`.
+    pub ended: List<Value>,
     pub next: u32,
     /// HTML §13.2.3.5 "insertion point", one for each script that runs: how many texts of `ahead` lie behind it.
     pub marks: List<u32>,
@@ -504,6 +519,7 @@ impl<'a> Step<'a> {
             ahead: parser.ahead,
             coming: parser.coming,
             made: tree.made,
+            ended: tree.ended,
             next: tree.next,
             marks: parser.marks,
             mode: Mode::of(parser.mode),
@@ -583,6 +599,7 @@ impl<'a> Step<'a> {
         tree.root = self.root;
         tree.table_text = self.table_text;
         tree.held = self.held;
+        tree.ended = self.ended;
         (tree.held_in, tree.held_before) = (self.held_place.parent, self.held_place.before);
         tree.template_modes = self.template_modes;
         tree.open = self.open;

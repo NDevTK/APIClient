@@ -749,6 +749,7 @@ pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Reques
 /// a script waits below, whose jobs wait for it.
 pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
+    const SVGS: i32 = 5;
     let (ready, document) = (
         s.at(A).as_int().expect("a readiness") as u32,
         window::document(s.interpreter, s.mem),
@@ -770,7 +771,12 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             s.mem.edit(all).ready = ready as u16;
             came(s, if is_complete { LOAD - 1 } else { 0 });
             let target = Value::object(document);
-            send(s, Home::Event, "readystatechange", 0, &[], target, 0, 1)
+            let then = if is_complete { SVGS } else { 1 };
+            send(s, Home::Event, "readystatechange", 0, &[], target, 0, then)
+        }
+        SVGS => {
+            let loads = web(s.interpreter.store).svg_loads;
+            s.run(loads, [Value::HOLE, s.at(B)], GOT, 1)
         }
         1 if is_complete => {
             came(s, LOAD);

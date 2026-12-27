@@ -121,13 +121,61 @@ fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub fn is_link(mem: &Mem, r: Ref<Node>) -> bool {
-    mem.get(r).name() == QName::html(Name::LINK)
+    match mem.get(r).is_a(Kind::Element) {
+        true => mem.get(r).name() == QName::html(Name::LINK),
+        false => is_instruction(mem, r),
+    }
+}
+
+/// Associating Style Sheets with XML documents 1.0 §3 The xml-stylesheet processing instruction: whether it may be one by its place, which
+/// is outside of the root. What it says are "pseudo-attributes", of the names of a link's.
+pub fn is_instruction(mem: &Mem, r: Ref<Node>) -> bool {
+    let node = mem.get(r);
+    let is_top = |r: Ref<Node>| mem.get(r).is_a(Kind::Document);
+    node.is_a(Kind::ProcessingInstruction) && node.parent().some().is_some_and(is_top)
+}
+
+/// The value of an attribute, or of a pseudo-attribute.
+pub fn said(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<Value> {
+    if mem.get(r).is_a(Kind::Element) {
+        return attributes::get(mem, r, QName::plain(store.name(name)));
+    }
+    let data = text::whole(store, mem, mem.get(r).data()).to_string();
+    let mut rest = data.trim_ascii_start();
+    while let Some((of, behind)) = rest.split_once('=') {
+        let behind = behind.trim_ascii_start();
+        let quote = behind.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let (value, next) = behind[1..].split_once(quote)?;
+        if of.trim_ascii() == name {
+            let value = [
+                ("&lt;", "<"),
+                ("&gt;", ">"),
+                ("&quot;", "\""),
+                ("&apos;", "'"),
+                ("&amp;", "&"),
+            ]
+            .iter()
+            .fold(value.to_owned(), |value, (from, to)| {
+                value.replace(from, to)
+            });
+            return Some(Value::name(store.name(&value).0));
+        }
+        rest = next.trim_ascii_start();
+    }
+    None
 }
 
 /// HTML §4.6.7.21 Link type "stylesheet": whether the link names a sheet that is to be loaded.
 fn is_sheet(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     let of = |name| word(interpreter.store, mem, r, name);
-    let rel = of("rel").unwrap_or_default();
+    let rel = match mem.get(r).is_a(Kind::Element) {
+        true => of("rel").unwrap_or_default(),
+        false if mem.get(r).name() != QName::plain(interpreter.store.name("xml-stylesheet")) => {
+            return false;
+        }
+        false if of("alternate").as_deref() == Some("yes") => return false,
+        false => "stylesheet".to_owned(),
+    };
     let has = |of: &str| rel.split_ascii_whitespace().any(|word| word == of);
     has("stylesheet")
         && !has("alternate")
@@ -142,7 +190,7 @@ fn is_css(kind: Option<String>) -> bool {
 
 /// The attribute's value in lower case.
 fn word(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
-    let value = attributes::get(mem, r, QName::plain(store.name(name)))?;
+    let value = said(store, mem, r, name)?;
     let text = text::whole(store, mem, value).to_string();
     Some(text.trim_ascii().to_ascii_lowercase())
 }
@@ -150,7 +198,7 @@ fn word(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
 /// Whether the `media` of a link or a style element holds.
 pub fn applies(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     let store = interpreter.store;
-    let Some(media) = attributes::get(mem, r, QName::plain(store.name("media"))) else {
+    let Some(media) = said(store, mem, r, "media") else {
         return true;
     };
     let text = text::whole(store, mem, media);
@@ -206,7 +254,7 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
         return;
     }
     let store: &Store = interpreter.store;
-    let href = attributes::get(mem, r, QName::plain(store.name("href")));
+    let href = said(store, mem, r, "href");
     let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
     let blocks = by_parser && applies(interpreter, mem, r);
     let purpose = purpose(interpreter, mem, blocks);
@@ -338,7 +386,7 @@ pub fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
         QName::svg(Name::STYLE),
         QName::html(Name::LINK),
     ];
-    node.is_a(Kind::Element) && names.contains(&node.name())
+    node.is_a(Kind::Element) && names.contains(&node.name()) || is_instruction(mem, r)
 }
 
 /// The elements of a document or a shadow root that have or may have a sheet, in the order of the tree.

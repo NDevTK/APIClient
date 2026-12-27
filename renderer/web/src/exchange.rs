@@ -18,12 +18,12 @@ use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::headers::{Guard, Headers, is_token};
 use crate::member::{Built, NEW, attribute, does, steps, web};
-use crate::mime::Mime;
 use crate::platform;
 use crate::request::{self, How, Request, Use};
 use crate::target;
 use crate::tasks;
 use crate::window;
+use mime_sniff::MimeType;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -944,12 +944,12 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §3.6.6 "get a response MIME type" and "get a final MIME type", whose override is given first.
-fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<Mime>; 2] {
+fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<MimeType>; 2] {
     let of = mem.get(r);
     let (given, reply) = (of.mime, of.reply());
-    let read = |mem: &Mem, v: Value| Mime::parse(&text::whole(store, mem, v).to_string());
+    let read = |mem: &Mem, v: Value| MimeType::parse(&text::whole(store, mem, v).to_string());
     let given = (given != Value::HOLE).then(|| {
-        let otherwise = || Mime::parse("application/octet-stream").expect("a type");
+        let otherwise = || MimeType::parse("application/octet-stream").expect("a type");
         read(mem, given).unwrap_or_else(otherwise)
     });
     let headers = reply.map(|reply| body::headers(mem, reply));
@@ -982,7 +982,7 @@ fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value
         return Ok(empty());
     };
     let mimes = mimes(store, mem, r);
-    let said = |mime: &Option<Mime>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
+    let said = |mime: &Option<MimeType>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
     let label = mimes.iter().find_map(said);
     let name = label.and_then(|label| encoding::named(&label));
     let is_utf_8 = matches!(name, None | Some("utf-8"));
@@ -1085,7 +1085,7 @@ fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
                 Ok(text) => text,
                 Err(gap) => return Next::Gap(gap),
             };
-            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence);
+            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence());
             let kind = Value::name(store.name(&kind).0);
             let address = body::address(store, s.mem, reply);
             let given = [text, address, kind, Value::TRUE];

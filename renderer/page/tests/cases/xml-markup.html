@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<body><script>/*print*/
+const say = (what, value) => print(what, value);
+const tries = (what, does) => {
+  try { say(what, does()); } catch (e) { say(what, e.name + ': ' + e.message); }
+};
+const HTML = 'http://www.w3.org/1999/xhtml', SVG = 'http://www.w3.org/2000/svg';
+const XMLNS = 'http://www.w3.org/2000/xmlns/', XLINK = 'http://www.w3.org/1999/xlink';
+const S = new XMLSerializer();
+const read = (text, type = 'application/xml') => new DOMParser().parseFromString(text, type);
+const both = (what, text) => tries(what, () => S.serializeToString(read(text)));
+
+// What is read and written again.
+both('names', '<a xmlns="u:1" xmlns:p="u:2"><p:b p:c="1" d="2"/><e xmlns="u:3"/><f xmlns=""><g/></f></a>');
+both('two prefixes', '<a xmlns:p="u" xmlns:q="u"><p:b/><q:b q:c="1"/><q:d p:e="1"/></a>');
+both('inner prefix', '<p:a xmlns:p="u"><p:b xmlns:p="v" xmlns:q="u"><p:c/><q:d/></p:b></p:a>');
+both('same again', '<a xmlns="u"><b xmlns="u"><c xmlns="u"/></b></a>');
+both('escapes', '<a b="&lt;&gt;&amp;&quot;&apos;&#9;&#10;&#13;&#160;">&lt;&gt;&amp;"\'&#9;&#13;&#160;]]&gt;</a>');
+both('kinds', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!DOCTYPE a PUBLIC "p" "s"><?x y z?><!--c--><a><![CDATA[<&]]><?q?><!-- - --></a><!--end-->');
+both('declaration', '<?xml version="1.0"?><a/>');
+both('eleven', '<?xml version="1.1" standalone="no"?><a/>');
+both('system', '<!DOCTYPE a SYSTEM "s"><a/>');
+both('plain type', '<!DOCTYPE a><a/>');
+both('html names', `<html xmlns="${HTML}"><head><title/><meta a="1"/></head><body><br/><p/><img></img><script>1 &lt; 2<\/script><style>a &gt; b</style><input>x</input><template><i/></template></body></html>`);
+both('svg', `<svg xmlns="${SVG}" xmlns:xlink="${XLINK}"><use xlink:href="#a"/><g></g><foreignObject><p xmlns="${HTML}">a</p></foreignObject></svg>`);
+both('xml space', '<a xml:lang="en" xml:space="preserve"/>');
+both('default and prefix', '<a xmlns:p="u"><b xmlns="u"/><p:c xmlns="u"/></a>');
+both('public', '<!DOCTYPE a PUBLIC "p" ""><a/>');
+both('wrong', '<a><b></a>');
+
+// Nodes that a script made.
+const doc = document.implementation.createDocument(null, '', null);
+const made = (what, does) => tries(what, () => S.serializeToString(does()));
+made('empty document', () => doc);
+made('no space', () => doc.createElement('a'));
+made('space', () => doc.createElementNS('u', 'a'));
+made('prefix', () => doc.createElementNS('u', 'p:a'));
+made('nested', () => {
+  const a = doc.createElementNS('u', 'p:a');
+  a.append(doc.createElementNS('u', 'b'), doc.createElementNS('u', 'q:c'), doc.createElementNS('v', 'p:d'), doc.createElementNS(null, 'e'));
+  return a;
+});
+made('default and null', () => {
+  const a = doc.createElementNS('u', 'a');
+  a.append(doc.createElementNS('', 'b'), doc.createElementNS('v', 'c'));
+  a.firstChild.append(doc.createElementNS('u', 'd'));
+  return a;
+});
+made('attributes', () => {
+  const a = doc.createElementNS('u', 'a');
+  a.setAttributeNS('v', 'b', '1');
+  a.setAttributeNS('w', 'c', '2');
+  a.setAttributeNS('v', 'q:d', '3');
+  a.setAttributeNS('x', 'q:d', '4');
+  a.setAttributeNS(XLINK, 'xlink:href', '5');
+  a.setAttributeNS(XLINK, 'title', '6');
+  return a;
+});
+made('declared elsewhere', () => {
+  const a = doc.createElementNS('u', 'a');
+  a.setAttributeNS(XMLNS, 'xmlns', 'other');
+  return a;
+});
+made('declared none', () => {
+  const a = doc.createElementNS(null, 'a');
+  a.setAttributeNS(XMLNS, 'xmlns', 'other');
+  a.append(doc.createElementNS('other', 'b'));
+  return a;
+});
+made('declared prefix', () => {
+  const a = doc.createElementNS('u', 'p:a');
+  a.setAttributeNS(XMLNS, 'xmlns:p', 'other');
+  a.append(doc.createElementNS('other', 'b'));
+  return a;
+});
+made('empty declared', () => {
+  const a = doc.createElementNS('u', 'a');
+  a.setAttributeNS(XMLNS, 'xmlns:p', 'v');
+  a.setAttributeNS(XMLNS, 'xmlns:q', '');
+  const b = doc.createElementNS('v', 'b');
+  b.setAttributeNS(XMLNS, 'xmlns', '');
+  a.append(b);
+  return a;
+});
+made('xml prefix', () => doc.createElementNS('http://www.w3.org/XML/1998/namespace', 'xml:a'));
+made('ns1 taken', () => {
+  const a = doc.createElementNS('u', 'ns1:a');
+  a.setAttributeNS('v', 'b', '');
+  a.append(doc.createElementNS('v', 'c'));
+  return a;
+});
+made('fragment', () => {
+  const f = doc.createDocumentFragment();
+  f.append('a<', doc.createElementNS('u', 'b'), doc.createComment('--'), doc.createProcessingInstruction('x', ''));
+  return f;
+});
+made('text', () => doc.createTextNode('a&b'));
+made('attr', () => {
+  const of = doc.createAttribute('a');
+  of.value = '1<';
+  return of;
+});
+made('type', () => document.implementation.createDocumentType('a', '', 'it"s'));
+made('no xml', () => doc.createComment('a--b'));
+made('html element', () => {
+  const div = document.createElement('div');
+  div.innerHTML = '<br>a&nbsp;<svg viewBox="0"><path/></svg><p></p><input disabled>';
+  return div;
+});
+made('html document', () => new DOMParser().parseFromString('<!doctype html><p title=a>b', 'text/html'));
+tries('no node', () => S.serializeToString({}));
+tries('none', () => S.serializeToString());
+
+// The members of elements.
+const page = read(`<html xmlns="${HTML}" xmlns:p="u:p"><body><div id="d"><p:x/><br/></div></body></html>`, 'application/xhtml+xml');
+const lone = doc.createElementNS('u', 'a');
+const known = read(`<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" ""><html xmlns="${HTML}"><body/></html>`, 'application/xhtml+xml');
+const div = page.getElementById('d');
+say('inner', div.innerHTML);
+say('outer', div.outerHTML);
+const sets = (what, text, on = div) => tries(what, () => { on.innerHTML = text; return on.innerHTML; });
+const names = of => [...of.childNodes].map(n => `${n.nodeName}|${n.namespaceURI}|${n.prefix}`).join(' ');
+sets('set', 'a<b>c</b><p:y/>');
+say('names', names(div));
+sets('set open', '<b>');
+sets('set closed', '</div><div>');
+sets('set prefix', '<q:a/>');
+tries('unbound', () => { div.innerHTML = '<q:a><b/></q:a>'; const a = div.firstChild; return [a.namespaceURI, a.prefix, a.localName, a.nodeName, a.firstChild.namespaceURI].join(); });
+sets('unbound attribute', '<b q:c="1"/>');
+sets('unbound and open', '<b q:c="1">');
+sets('unbound in document', '<b q:c="1"/>', lone);
+sets('set entity', '&nbsp;');
+sets('set own entity', '&nbsp;', known.body);
+sets('set space', ' <a b="1" b="2"/>');
+sets('set default', '<xml:a xml:b="1" xmlns:xlink="y" xlink:href="x"/>');
+sets('set xmlns', '<xmlns:a/>');
+sets('set lt', '&lt;');
+sets('set cdata', '<![CDATA[a]]>b<!--c--><?d e?>');
+sets('set type', '<!DOCTYPE a>');
+sets('set xml', '<?xml version="1.0"?>');
+sets('set empty', '');
+tries('set outer', () => { div.innerHTML = '<i/>'; div.firstChild.outerHTML = '<u/>x<u/>'; return div.innerHTML; });
+tries('adjacent', () => { div.insertAdjacentHTML('beforeend', '<s/>'); return div.innerHTML; });
+tries('adjacent wrong', () => { div.insertAdjacentHTML('beforeend', '<s>'); return div.innerHTML; });
+tries('range', () => {
+  const range = page.createRange();
+  range.selectNodeContents(div);
+  return S.serializeToString(range.createContextualFragment('<k/><script/>'));
+});
+const loose = page.createElementNS('u', 'z:a');
+sets('loose', '<b/><z:c/>', loose);
+sets('loose plain', '<b/>', loose);
+say('names', names(loose));
+sets('lone', '<b/>', lone);
+say('names', names(lone));
+const wide = read('<a xmlns="u" xmlns:p="v"><b xmlns:p="w"/></a>').documentElement;
+sets('scoped', '<p:c/><d/>', wide.firstChild);
+say('names', names(wide.firstChild));
+const template = page.createElementNS(HTML, 'template');
+sets('template', '<b/>', template);
+say('contents', `${template.childNodes.length} ${template.content.childNodes.length}`);
+</script>

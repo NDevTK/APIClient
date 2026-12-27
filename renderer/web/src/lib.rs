@@ -72,13 +72,13 @@ pub mod keyboard;
 mod keys;
 pub mod layout_map;
 pub mod links;
+pub mod loading;
 pub mod locks;
 pub mod markup;
 pub mod matrix;
 pub mod media;
 mod media_session;
 pub mod member;
-pub mod mime;
 pub mod module;
 pub mod moment;
 pub mod mouse;
@@ -91,6 +91,7 @@ pub mod own_page;
 pub mod parent;
 pub mod performance;
 pub mod person;
+pub mod picture_document;
 pub mod platform;
 mod player;
 pub mod plugins;
@@ -125,6 +126,7 @@ pub mod stylesheet;
 pub mod submission;
 mod subtle;
 pub mod svg;
+pub mod svg_load;
 pub mod tables;
 pub mod target;
 pub mod tasks;
@@ -143,6 +145,7 @@ pub mod view;
 pub mod visit;
 pub mod web_socket;
 pub mod window;
+pub mod xml_markup;
 pub mod xpath;
 
 pub use member::tables;
@@ -654,6 +657,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::XMLHttpRequest, &[exchange::MEMBERS]),
     (Home::XMLHttpRequestEventTarget, &[]),
     (Home::XMLHttpRequestUpload, &[]),
+    (Home::XMLSerializer, &[xml_markup::SERIALIZES]),
     (Home::XPathEvaluator, &[xpath::EVALUATOR, xpath::BASE]),
     (Home::XPathExpression, &[xpath::EXPRESSION]),
     (Home::XPathResult, &[xpath::RESULT]),

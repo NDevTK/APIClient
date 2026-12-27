@@ -11,6 +11,7 @@ use crate::exception;
 use crate::focus;
 use crate::frames;
 use crate::given::{Given, GivenText};
+use crate::loading;
 use crate::member::{Act, Built, NEW, attribute, does, steps};
 use crate::node::{clone, document_element, name_of};
 use crate::platform;
@@ -28,6 +29,7 @@ use renderer_js::date;
 use renderer_js::machine::{B, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue};
+use renderer_js::property;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -69,12 +71,13 @@ pub const MEMBERS: &[Built] = &[
     does("inputEncoding", |call| Ok(encoding(call))),
     does("contentType", |call| {
         let this = call.this_node();
-        if node::is_html_document(call.mem, this) {
-            return Ok(name(call, "text/html"));
-        }
+        let otherwise = match node::is_html_document(call.mem, this) {
+            true => loading::HTML,
+            false => "application/xml",
+        };
         let key = platform::own_name(call.store(), "type");
         let kept = call.interpreter.own_name(call.mem, this, key);
-        Ok(kept.map_or_else(|| name(call, "application/xml"), |kept| kept.value))
+        Ok(kept.map_or_else(|| name(call, otherwise), |kept| kept.value))
     }),
     // Residual: the time that the reply says the page was changed at. The visit's messages bring it; until then every page is as old as its
     // visit, as one without that header is.
@@ -163,7 +166,13 @@ pub const MEMBERS: &[Built] = &[
         let name = if node::is_html_document(call.mem, this) {
             QName::html(lowered(store, name))
         } else {
-            QName::plain(name)
+            let key = platform::own_name(store, "type");
+            let kind = property::kept(store, call.mem, this, key);
+            let xhtml = Value::name(store.name("application/xhtml+xml").0);
+            match kind == Some(xhtml) {
+                true => QName::html(name),
+                false => QName::plain(name),
+            }
         };
         custom_elements::created(call, name, 1)
     }),
