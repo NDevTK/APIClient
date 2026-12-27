@@ -20,9 +20,15 @@ use renderer_js::realm::Intrinsic;
 use renderer_js::store::Name;
 use renderer_js::text;
 
-/// Milliseconds since the window's time began, by the clock that a script reads.
-fn now(interpreter: &Interpreter<'_>, mem: &mut Mem) -> f64 {
-    interpreter.now(mem) - tasks::origin(interpreter, mem)
+/// "Current high resolution time" in milliseconds: High Resolution Time §8.1 has it in tenths of these where the page is not isolated.
+pub fn now(interpreter: &Interpreter<'_>, mem: &mut Mem) -> f64 {
+    coarse(interpreter.clock(mem) - tasks::origin(interpreter, mem))
+}
+
+/// "Coarsen time", of milliseconds.
+pub fn coarse(time: f64) -> f64 {
+    // What the numbers lose takes no step away.
+    (time * 10.0 + 1e-4).floor() / 10.0
 }
 
 pub const PERFORMANCE: &[Built] = &[

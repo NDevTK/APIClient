@@ -126,7 +126,7 @@ impl<'s> Opened<'s> {
 
 /// Each colour is off by so much at most.
 fn check(markup: &str, expected: &str, most: u8) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut opened = Opened::new(&store, markup);
     opened.run(&store);
     for quantum in [1 << 20, 1] {
@@ -165,7 +165,7 @@ fn a_focus_that_moves_draws_two_rings_again() {
     let markup = "<!doctype html><style>body { margin: 0; font: 10px/1 Ahem } button { position: absolute; width: 40px; height: 20px; border: 0 }</style>
         <p>xxxx xxxx xxxx</p><button id=a style='left: 41px; top: 41px'>a</button><button id=b style='left: 141px; top: 161px'>b</button>
         <script>a.focus({ focusVisible: true }); setTimeout(() => b.focus({ focusVisible: true }), 50)</script>";
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut opened = Opened::new(&store, markup);
     opened.run(&store);
     let old = opened.painted(1 << 20);
@@ -241,6 +241,13 @@ fn a_fieldset_has_its_legend_in_its_border() {
     let markup = include_str!("pictures/fieldsets.html");
     // Two corners where sides of two shades meet.
     check(markup, include_str!("pictures/fieldsets.txt"), 20);
+}
+
+#[test]
+fn a_font_without_a_bold_or_slanted_face_gets_one() {
+    let markup = include_str!("pictures/made-faces.html");
+    // The ends of one that is slanted.
+    check(markup, include_str!("pictures/made-faces.txt"), 7);
 }
 
 #[test]

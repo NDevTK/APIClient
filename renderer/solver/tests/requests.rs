@@ -41,7 +41,7 @@ struct Run {
 
 /// `late`: requests are answered the last first, and only once nothing else is to be done.
 fn run(source: &str, server: Server, late: bool, ceiling: usize) -> Run {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><script>{source}</script>");
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(&visit));
@@ -192,7 +192,7 @@ fn header_names_are_sent_as_they_were_written() {
 /// What a page does on the visit's own path is said once, and nothing of what it does on the others.
 #[test]
 fn the_visit_alone_says_what_it_does() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = "<title>t</title><script>if (name === 'admin') { localStorage.admin = 1; document.cookie = 'admin=1'; location = 'admin'; }
         for (var i = 0; i < 300; i++) { localStorage.i = i; } if (name.length > 3) { localStorage.long = 1; } location = 'next';</script>";
     let visit = [("location.href", ADDRESS), ("window.name", "")];
@@ -233,7 +233,7 @@ fn the_visit_alone_says_what_it_does() {
 /// A proof that no text leads somewhere is asked of the page itself, from a read before its load. What the page does there is no visit's.
 #[test]
 fn what_a_proof_runs_is_not_the_visit() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = "<script>var h = location.hash, n = 0; onload = () => setTimeout(() => {
         if (h.length > 5) { if (h === '#a') { n = 1; } } var t = setInterval(() => { if (++n > 300) clearInterval(t); }, 1); }, 1);</script>";
     let visit = [("location.href", ADDRESS), ("window.name", "")];
@@ -250,7 +250,7 @@ fn what_a_proof_runs_is_not_the_visit() {
 /// that has gone by, so the answer comes where it would have come.
 #[test]
 fn a_request_without_an_answer_holds_nothing() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = "<!doctype html><button onclick=\"print('click')\">b</button><script>
         fetch('long').then(() => print('answer'));
         for (const at of [20, 400, 900]) setTimeout(print, at, at);</script>";
@@ -290,7 +290,7 @@ fn a_request_without_an_answer_holds_nothing() {
 /// opens another has none, and what it would have sent is not known.
 #[test]
 fn a_socket_of_the_visit_is_every_path_s() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = "<!doctype html><script>
         const s = new WebSocket('/live');
         s.onopen = () => { print('open'); s.send(JSON.stringify({ join: name })); };
@@ -367,7 +367,7 @@ fn a_socket_of_the_visit_is_every_path_s() {
 /// looks into it. One that a path closes is waited for no more.
 #[test]
 fn an_event_stream_of_the_visit_is_every_path_s() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = "<!doctype html><script>
         const s = new EventSource('/events');
         s.onopen = () => print('open');
@@ -425,7 +425,7 @@ fn an_event_stream_of_the_visit_is_every_path_s() {
 /// they read of it whole is a source.
 #[test]
 fn a_reply_in_pieces_holds_the_clock_until_it_came() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = "<!doctype html><script>
         setTimeout(print, 25, 'timer');
         setTimeout(print, 300, 'late');

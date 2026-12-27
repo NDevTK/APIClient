@@ -76,7 +76,11 @@ await classic("from another", "/moves?to=" + away + "muted", {});
 await classic("from another with CORS", away + "cors", { crossorigin: "" });
 await classic("from another with credentials", away + "with", { crossorigin: "use-credentials" });
 await classic("evaluates", "/dir/evaluates.js", {});
-await new Promise(done => { window.imported = (...of) => { said.push(["a timer", of]); done(); }; setTimeout("import('./dependency.js?timer').then(() => imported('came'))"); });
+const texts = async (name, does) => { await new Promise(done => { window.imported = (...of) => { said.push([name, of]); done(); }; does(); }); };
+const imports = what => "import('./dependency.js?" + what + "').then(() => imported('came'))";
+await texts("a timer", () => { setTimeout(imports("timer")); });
+await texts("a handler's attribute", () => { const b = document.createElement("b"); b.setAttribute("onclick", imports("handler")); b.click(); });
+await texts("a javascript: address", () => { location.href = "javascript:void " + imports("javascript"); });
 /* It imports while a module of its address is on its way. */
 window.isRun = () => document.body.append(Object.assign(document.createElement("script"), { type: "module", src: "/dir/twice.js" }));
 await classic("of one address", "/dir/twice.js", { crossorigin: "" });
