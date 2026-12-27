@@ -222,11 +222,13 @@ fn is_third_party(f: &Fetch, current: &Url) -> bool {
         return false;
     };
     let is_other = |site: String| site != *top_level;
+    // The document that has a frame go somewhere need not be one that the frame is in: testing/wire_frame_goes_native.mjs.
+    let is_frames = f.r.destination.is_navigation();
     f.r.credentials == Credentials::Include
         && f.r.destination != Destination::Document
         && (client.is_cross_site
             || is_other(site_of_url(current))
-            || is_other(site_of_origin(&client.origin)))
+            || !is_frames && is_other(site_of_origin(&client.origin)))
 }
 
 /// Isomorphic decode (Infra §4.6 Strings), the text form a header's bytes cross as.
@@ -759,6 +761,8 @@ struct Fetch {
     body_class: Body,
     page: Vec<(Vec<u8>, Vec<u8>, Bytes)>,
     policy: ReferrerPolicy,
+    /// "Request's referrer": of the hop before, whose own is what this one's is made of, so what a redirect cut stays cut.
+    referrer: Option<String>,
     tainting: Tainting,
     /// `sent` once a hop of it left for another party, `answered-locally` while every hop was answered from
     /// the HTTP cache or an observed answer's record.
@@ -829,6 +833,7 @@ impl Fetch {
             body_class: r.body_class,
             page: r.page_headers.clone(),
             policy: r.referrer_policy,
+            referrer: r.referrer.clone(),
             tainting: Tainting::Basic,
             hop: None,
             stream: None,
@@ -2189,7 +2194,7 @@ impl ZoneFetch {
         let referer = match &r.client {
             // Referrer Policy §8.3: "If document's origin is an opaque origin, return no referrer."
             Some(client) if matches!(client.origin, Origin::Opaque(_)) => None,
-            Some(_) => r
+            Some(_) => f
                 .referrer
                 .as_ref()
                 .and_then(|from| request_referrer(from, f.policy, current.as_str())),
@@ -2213,7 +2218,8 @@ impl ZoneFetch {
                     Some(t) if !top_level_navigation => t.clone(),
                     _ => site_of_origin(&c.origin),
                 };
-                f.url_list.iter().all(|u| site_of_url(u) == reference)
+                site_of_origin(&c.origin) == reference
+                    && f.url_list.iter().all(|u| site_of_url(u) == reference)
             }
         };
         let safe_method = method_is_safe(&f.method);
@@ -2302,6 +2308,7 @@ impl ZoneFetch {
             None if f.method == "POST" || f.method == "PUT" => Some(0),
             None => None,
         };
+        f.referrer.clone_from(&referer);
         Ok((
             Hop {
                 index,
@@ -2716,6 +2723,7 @@ pub(crate) mod tests {
             body_class: Body::None,
             page: Vec::new(),
             policy: r.referrer_policy,
+            referrer: r.referrer.clone(),
             tainting: Tainting::Basic,
             hop: None,
             stream: None,

@@ -356,7 +356,7 @@ fn method(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     match name_of(call, key) {
         Some("replace") => {
             let to = call.given(0);
-            goes(call, to)?;
+            goes(call, to, "execute 'replace' on 'Location'")?;
         }
         Some("postMessage") => {
             let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
@@ -379,15 +379,15 @@ fn set(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     match (name_of(call, call.given(1)), is_location) {
         (Some("location"), false) | (Some("href"), true) => {
             let to = call.given(2);
-            goes(call, to)?;
+            goes(call, to, "set a named property 'href' on 'Location'")?;
             Ok(Value::TRUE)
         }
         _ => Err(refused(call, "set", "on")),
     }
 }
 
-/// The frame navigates to the address, against the base of the document that asks.
-fn goes(call: &mut Call<'_, '_>, to: Value) -> Result<(), Stop> {
+/// The frame navigates to the address, against the base of the document that asks. `did`: what a script did for that, for the message.
+fn goes(call: &mut Call<'_, '_>, to: Value, did: &str) -> Result<(), Stop> {
     let frame = frames::at(part(call, FRAME));
     let to = match text::is_text(to) {
         true => to,
@@ -403,6 +403,15 @@ fn goes(call: &mut Call<'_, '_>, to: Value) -> Result<(), Stop> {
         return Err(Stop::Throw(Value::object(error)));
     };
     if frames::is_alive(call.mem, frame) {
+        if !frames::may_go(call.interpreter, call.mem, frame, to) {
+            let store = call.interpreter.store;
+            let to = text::whole(store, call.mem, to);
+            let why = format!(
+                "Failed to {did}: The current window does not have permission to navigate the target frame to '{to}'."
+            );
+            let error = exception::object(call.interpreter, call.mem, "SecurityError", &why);
+            return Err(Stop::Throw(Value::object(error)));
+        }
         let r = history::request(call.interpreter, call.mem, to, &Aim::default());
         frames::navigate(call.interpreter, call.mem, frame, r);
     }

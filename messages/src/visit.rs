@@ -3,7 +3,7 @@
 
 use crate::field::{choice, record};
 use crate::windows::{Change, Navigable, Post};
-use crate::{Bytes, Field, List, Piece, Str, Wrong};
+use crate::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
 
 /// The most bytes of one thing that a page did, and so of a text in it: an item that fills Chrome's quota of 5 Mi units
 /// (renderer/web/src/storage.rs), three bytes each.
@@ -69,6 +69,8 @@ record! {
         pub sandbox: Option<Str<1024>>,
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
         pub is_cross_site: bool,
+        /// The site of the page, as a scheme and a host.
+        pub site: Str<1024>,
         /// "Fallback base URL", for a document whose address is none that others are resolved by, or empty.
         pub base: Text,
         /// The origin that 'self' is in the policies that the document has from the one around it, or empty where it has its own.
@@ -192,6 +194,11 @@ choice! {
         Windows { change: Change, } = 5,
         /// So many bytes of the messages that the page posted to other renderers went on, so it may say as many more.
         PostsTaken { bytes: u32, } = 6,
+        /// A document of another renderer has a window go somewhere whose container is in this one, which asks for it as a frame's document, with
+        /// this number. `referrer`: `document.referrer` of the document that comes.
+        FrameGoes { window: Navigable, number: u32, referrer: Str<8192>, } = 7,
+        /// A document of another renderer has the page go to this address, which is its own but for the fragment.
+        Moves { address: Str<{ ToRenderer::ADDRESS }>, replaces: bool, } = 8,
     }
 }
 
@@ -353,6 +360,8 @@ record! {
         pub policy: Str<64>,
         /// HTML §4.6.6 Downloading resources: the document is to be kept as a file.
         pub is_download: bool,
+        /// The window that gets the document, where that is not the page's own and its container is in another renderer.
+        pub other: Option<Navigable>,
     }
 }
 

@@ -27,6 +27,7 @@ use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
 use crate::worker;
+use csp::sandbox::Flags;
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
@@ -456,6 +457,9 @@ pub struct Aim {
     pub policy: String,
     /// HTML §4.6.6 Downloading resources: the document is kept as a file, of this name if it is one.
     pub download: Option<String>,
+    /// The number of the window that gets the document, where its container is in another renderer (`others`), and else 0. Of what a frame asks for
+    /// it is `FrameOf::goes`.
+    pub other: u32,
 }
 
 impl Aim {
@@ -467,6 +471,7 @@ impl Aim {
             Value::boolean(self.is_alone),
             text(&self.policy),
             self.download.as_deref().map_or(Value::NULL, text),
+            Value::number(self.other.into()),
         ];
         let cells = List::default().extend(mem, cells);
         let aim = Row::value(Row::of(mem, cells));
@@ -483,6 +488,7 @@ impl Aim {
             is_alone: at(2) == Value::TRUE,
             policy: text(at(3)),
             download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
+            other: at(5).as_number().expect("the number of a window") as u32,
         };
         referrer::of_aim(mem, r, aim)
     }
@@ -1383,9 +1389,9 @@ pub struct FrameOf {
     /// The attributes `sandbox`, if it has one, and `allow`.
     pub sandbox: Option<String>,
     pub allow: String,
-    /// The referrer policy that the element or the link states, or nothing.
-    pub policy: String,
     pub replaces: bool,
+    /// The number by which who runs the page has the navigation, where one of another renderer began it, and else 0: see `frames::goes`.
+    pub goes: u32,
 }
 
 impl FrameOf {
@@ -1402,8 +1408,8 @@ impl FrameOf {
             name: aim.window,
             sandbox: attribute("sandbox"),
             allow: attribute("allow").unwrap_or_default(),
-            policy: aim.policy,
             replaces: aim.replaces,
+            goes: aim.other,
         }
     }
 }
@@ -1445,9 +1451,7 @@ impl Sent {
             Some(url.origin().to_string()).filter(|origin| origin != "null")
         };
         let own = origin(&self.address);
-        sandbox.is_some_and(|of| !frames::allows(of, "allow-same-origin"))
-            || own.is_none()
-            || own != origin(page)
+        Flags::of(sandbox).is_alone() || own.is_none() || own != origin(page)
     }
 
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Sent {

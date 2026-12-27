@@ -465,8 +465,8 @@ fn asking(
                 None => None,
             },
             allow: Str::new(&of.allow[..])?,
-            policy: Str::new(&of.policy[..])?,
             replaces: of.replaces,
+            goes: of.goes,
         }),
         None => None,
     };

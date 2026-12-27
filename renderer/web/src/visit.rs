@@ -290,6 +290,17 @@ pub enum Changed<'a> {
     },
     /// Another renderer of the page has another window, or one of its windows is gone or has another name.
     Windows(&'a Became),
+    /// A document of another renderer has the window of this number go somewhere: see `frames::goes`.
+    FrameGoes {
+        window: u32,
+        number: u32,
+        referrer: &'a str,
+    },
+    /// A document of another renderer has the page's own go to this address, which is its own but for the fragment.
+    Moves {
+        address: &'a str,
+        replaces: bool,
+    },
     /// So many bytes of the messages went on that `Happened::Posts` had.
     PostsTaken(u32),
     /// A message from a document of this origin, from the first of these windows to the second.
@@ -321,6 +332,12 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             by,
         } => storage::changed(interpreter, mem, kind, [key, value, by]),
         Changed::Windows(what) => others::changed(interpreter, mem, what),
+        Changed::FrameGoes {
+            window,
+            number,
+            referrer,
+        } => frames::goes(interpreter, mem, window, number, referrer),
+        Changed::Moves { address, replaces } => refresh::moves(interpreter, mem, address, replaces),
         Changed::PostsTaken(bytes) => others::taken(interpreter, mem, bytes),
         Changed::Posted {
             windows,

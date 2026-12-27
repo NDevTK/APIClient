@@ -394,7 +394,7 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
     if is_dangling || lowered == "_blank" {
         "_blank".clone_into(&mut window);
     } else if lowered == "_self"
-        || frames::is_top(s.interpreter, s.mem) && ["_parent", "_top"].contains(&&lowered[..])
+        || frames::is_outermost(s.interpreter, s.mem) && ["_parent", "_top"].contains(&&lowered[..])
         || window == window::target_name(s.interpreter, s.mem)
     {
         window.clear();
@@ -411,5 +411,6 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
         window,
         policy,
         download: get(r, "download"),
+        other: 0,
     }
 }

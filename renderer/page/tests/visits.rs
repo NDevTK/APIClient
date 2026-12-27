@@ -577,6 +577,7 @@ fn a_framed_page_finds_what_is_around_it() {
         base: "",
         own: "",
         is_cross_site: true,
+        site: "https://top.test",
     };
     let sources = [("location.href", ADDRESS)];
     let visit = |sandbox| Visit {
@@ -668,6 +669,7 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
         base: "",
         own: "",
         is_cross_site: true,
+        site: "https://top.test",
     };
     let sources = [("location.href", ADDRESS)];
     let visit = Visit {

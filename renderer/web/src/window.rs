@@ -70,7 +70,7 @@ record! {
         pub policy: u32,
         /// Its "policy container", or none before a policy or a response stated something of it.
         pub container: Ref<Container>,
-        /// HTML §7.4.1 "session history entries".
+        /// HTML §7.3.1.1 "session history entries".
         pub past: Ref<Past>,
         /// The body element whose event handlers for the window it has.
         pub body: Ref<Node>,
@@ -197,6 +197,12 @@ pub fn holds(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 
 pub fn is_touched(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(site(interpreter, mem)).touched != 0
+}
+
+/// §6.4.1 "transient activation", which Chrome 159 lets last for five seconds.
+pub fn is_active(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let site = mem.get(site(interpreter, mem));
+    site.touched != 0 && tasks::now(interpreter, mem) - site.touched_at < 5000.0
 }
 
 /// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address. The
@@ -519,7 +525,7 @@ pub fn begin_worker(
     }
 }
 
-/// HTML §7.4.5 "create and initialize a Document object", step 2 of its window: the interpreter's window shows no more than its
+/// HTML §7.5.1 "create and initialize a Document object", step 2 of its window: the interpreter's window shows no more than its
 /// initial `about:blank`, so it stays for the document at the address.
 pub fn begin_again(
     interpreter: &mut Interpreter<'_>,
@@ -587,7 +593,7 @@ fn placed(
     List::default().extend(mem, texts.into_iter().chain(texts))
 }
 
-/// HTML §7.4.1.2 "determine the origin": whose origin the document at the address in a frame of `above` has, or none where the address
+/// HTML §7.3.2.1 "determine the origin": whose origin the document at the address in a frame of `above` has, or none where the address
 /// says it.
 fn creator(
     interpreter: &Interpreter<'_>,
@@ -603,7 +609,7 @@ fn creator(
     }
 }
 
-/// HTML §7.1.7 "determine navigation params policy container", and §10.2.4 "initialize a worker global scope's policy container": that of a
+/// HTML §7.1.7 "determine navigation params policy container", and §7.1.7 "initialize a worker global scope's policy container": that of a
 /// document or a worker at an address, as far as it has it from the window around it.
 fn container_of(
     interpreter: &Interpreter<'_>,
@@ -749,6 +755,27 @@ pub fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
     let held = mem.get(window).held;
     let place = place.expect("one of the sources") as u32;
     held.get(mem, place).expect("a text for each source")
+}
+
+/// `document.referrer` of a document that this window has another one go to, or that comes to the window that runs: its address without the
+/// fragment, where that is one that a server has.
+pub fn referrer_by(interpreter: &Interpreter<'_>, mem: &Mem, window: Ref<Window>) -> Value {
+    let store = interpreter.store;
+    let address = text::whole(store, mem, held_by(mem, window, "location.href")).to_string();
+    let bare = address
+        .split('#')
+        .next()
+        .filter(|of| of.starts_with("http"));
+    Value::name(store.name(bare.unwrap_or_default()).0)
+}
+
+pub fn set_referrer(interpreter: &Interpreter<'_>, mem: &mut Mem, referrer: Value) {
+    let place = SOURCES.iter().position(|of| of.0 == "document.referrer");
+    let place = place.expect("one of the sources");
+    let held = mem.get(window(interpreter, mem)).held;
+    for at in [place, SOURCES.len() + place] {
+        held.set(mem, at as u32, referrer);
+    }
 }
 
 /// HTML §7.3.1 a navigable's "target name" as it is now, whoever gave it.
