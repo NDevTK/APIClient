@@ -1444,3 +1444,13 @@ fn columns_in_columns_break_where_they_do_in_chrome() {
 fn an_item_fits_in_its_line_as_in_chrome() {
     check("flex-lines");
 }
+
+#[test]
+fn a_table_between_insets_is_as_large_as_in_chrome() {
+    check("tables-away");
+}
+
+#[test]
+fn a_clip_leaves_what_it_does_in_chrome() {
+    check("clip");
+}

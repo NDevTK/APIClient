@@ -69,6 +69,7 @@ cases! {
     border_sides within 1,
     backdrops within 4,
     backdrops_mixed within 3,
+    clip within 0,
     clip_paths within 2,
     colors within 1,
     columns,
