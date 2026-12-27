@@ -323,6 +323,12 @@ fn the_parts_of_controls_are_drawn_in_both_schemes() {
 }
 
 #[test]
+fn dates_and_times_have_their_fields() {
+    let markup = include_str!("pictures/dates.html");
+    check(markup, include_str!("pictures/dates.txt"), 14);
+}
+
+#[test]
 fn ranges_and_progresses_are_drawn_in_both_schemes() {
     let markup = include_str!("pictures/gauges.html");
     // Their round ends.

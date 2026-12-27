@@ -270,8 +270,17 @@ pub trait Source {
     fn has_letter(&mut self, element: Ref<Node>) -> bool;
     /// The style of that, whose text is in an element that has the other style.
     fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style>;
-    /// The style of a part of a control, by the name of its pseudo-element, in a box that has the other style.
-    fn part(&mut self, element: Ref<Node>, name: PartName, around: &Arc<Style>) -> Arc<Style>;
+    /// The style of a part of a control, by the name of its pseudo-element and its number, in a box that has the other style.
+    fn part(
+        &mut self,
+        element: Ref<Node>,
+        name: (PartName, u32),
+        around: &Arc<Style>,
+    ) -> Arc<Style>;
+    /// What is in the box of a control that is `Control::Parts`.
+    fn holds(&mut self, _: Ref<Node>) -> Vec<Held> {
+        Vec::new()
+    }
     /// The size of what an element that is replaced shows.
     fn natural(&mut self, element: Ref<Node>) -> Natural;
     /// None for an element that shows an image or waits for one, or is no `img`.
@@ -297,6 +306,8 @@ pub struct Shown {
     pub kids: Vec<Option<ShownId>>,
     /// What the part of a control is drawn as, where that is not what the element is.
     pub drawn: Option<Drawn>,
+    /// See `Part::number`.
+    pub number: u32,
 }
 
 /// The name of a `Shown`: an element, and which of those that are made with its box, its own the first.
@@ -1130,6 +1141,7 @@ impl Builder {
             of,
             kids: Vec::new(),
             drawn: None,
+            number: 0,
         });
         ShownId {
             of,
@@ -1142,9 +1154,10 @@ impl Builder {
         Arc::make_mut(&mut row.shown)[shown.part as usize].kids = kids;
     }
 
-    fn set_drawn(&mut self, shown: ShownId, drawn: Option<Drawn>) {
+    fn is_part(&mut self, shown: ShownId, drawn: Option<Drawn>, number: u32) {
         let row = self.boxes.rows.entry(shown.of, Row::default);
-        Arc::make_mut(&mut row.shown)[shown.part as usize].drawn = drawn;
+        let own = &mut Arc::make_mut(&mut row.shown)[shown.part as usize];
+        (own.drawn, own.number) = (drawn, number);
     }
 
     /// Whether it is the body that says how the window scrolls: the first of the root.
@@ -1332,6 +1345,12 @@ impl Builder {
                         self.file((source, contents), of, (button, names));
                         return Poll::Ready(());
                     }
+                    Some(Control::Parts) => {
+                        let held = source.holds(r);
+                        contents.styles.block(&mut styled);
+                        self.parts((source, contents), (r, &style, &styled), held);
+                        return Poll::Ready(());
+                    }
                     Some(Control::Choice(all)) => {
                         self.choice(contents, (r, &style, &styled), all);
                         return Poll::Ready(());
@@ -1384,11 +1403,7 @@ impl Builder {
         if name.is_html() && tag == "optgroup" {
             let label = fields::attribute(source.store(), source.mem(), r, "label");
             let label = Held::Text(label.unwrap_or_default().encode_utf16().collect());
-            let label = ControlPart {
-                name: (Pseudo::OptgroupLabel, ""),
-                drawn: None,
-                holds: vec![label],
-            };
+            let label = ControlPart::new((Pseudo::OptgroupLabel, ""), vec![label]);
             self.hold((source, contents), vec![Held::Part(label)]);
         }
         Poll::Ready(())

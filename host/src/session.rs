@@ -1063,7 +1063,7 @@ impl Session {
     fn picks(&mut self, of: solving::Root, asked: &Picks) {
         // No other thing of the page's opens over a dialog.
         let front = &self.tabs[self.tabs.active()];
-        let shown = Some(front.window).filter(|_| front.dialog.is_none());
+        let shown = front.dialog.is_none().then_some(front.window);
         let is_seen = shown.is_some() && self.solving.tab_of(of) == shown;
         let offer = self.solving.picks(of, asked);
         match (&self.view, offer) {

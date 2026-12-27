@@ -285,7 +285,14 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, found: &[String],
         let cookie = text::of_str(mem, cookie);
         came.extend(received(interpreter, mem, cookie, true));
     }
-    wrote.retain(|row| is_later(row) || !came.iter().any(|new| new.is_same(row)));
+    let same = |row: &Row| came.iter().find(|new| new.is_same(row));
+    wrote.retain(|row| is_later(row) || same(row).is_none());
+    // Behind those that were there before them.
+    for row in wrote.iter_mut().filter(|row| is_later(row)) {
+        let of = mem.edit(r);
+        of.count += 1;
+        row.order = same(row).map_or(of.count, |of| of.order);
+    }
     stays.extend(came.iter().copied());
     for (list, rows) in [(0, stays), (1, wrote)] {
         let list_of = List::default().extend(mem, rows.into_iter().flat_map(Row::cells));

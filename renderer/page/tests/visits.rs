@@ -426,7 +426,7 @@ fn a_page_hears_what_changed_outside() {
         }
     }
     let expected = [
-        "a=1; b=2 3",
+        "a=1; b=2; d=4 3",
         "k v new https://a.test/other true true 0",
         "gone x null https://a.test/other true true 0",
         "null null null https://a.test/last true true 0",

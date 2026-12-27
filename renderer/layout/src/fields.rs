@@ -1,8 +1,8 @@
 //! HTML §15.5 Widgets: what stands in the box of a field, and how large that is where the style does not say.
 //!
-//! Residual. Not covered: a field of a date or a colour, a meter, the options of a list box beyond their text, `field-sizing`, and a text that
-//! is longer than its field, which shows its beginning wherever the caret is. The next diffs build: the parts of a date, of a colour and of a
-//! meter; and the text as what its field scrolls. Absence shows as: a field of a date that is not there, and a caret that is out of sight.
+//! Residual. Not covered: a field of a colour, a meter, the options of a list box beyond their text, `field-sizing`, and a text that
+//! is longer than its field, which shows its beginning wherever the caret is. The next diffs build: the parts of a colour and of a
+//! meter; and the text as what its field scrolls. Absence shows as: a field of a colour that is not there, and a caret that is out of sight.
 
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Collapse, Length, Overflow, TextStyle, word};
@@ -16,6 +16,7 @@ use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
+use std::sync::Arc;
 
 /// How large the inside of a field is by itself. A box of it is a block with this one box in it, which has the text, and that of a `button`
 /// has what is in the element.
@@ -28,7 +29,7 @@ pub struct Field {
 }
 
 /// How wide the inside of a field is by itself.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
 pub enum Wide {
     /// As its text.
     #[default]
@@ -43,6 +44,8 @@ pub enum Wide {
         label: BoxId,
         button: Option<BoxId>,
     },
+    /// As all of these beside each other, and so many pixels, a whole number of them: DateTimeEditElement::CustomStyleForLayoutObject.
+    Row(Arc<[BoxId]>, u32),
 }
 
 /// How high it is by itself.
@@ -69,6 +72,9 @@ pub enum Drawn {
     Radio,
     Range,
     Progress,
+    /// The signs of a date and of a time.
+    Calendar,
+    Clock,
 }
 
 /// GetWebThemeState: what the control's colours go by.
@@ -101,8 +107,25 @@ pub type PartName = (Pseudo, &'static str);
 pub struct Part {
     /// That of the pseudo-element whose style it has.
     pub name: PartName,
+    /// Which one of the control's it is, for who asks what is at a point and in which state it is. 0 for one that nobody asks for.
+    pub number: u32,
     pub drawn: Option<Drawn>,
+    /// See `Wide::Row`: each of these is as wide as the widest of its texts.
+    pub wide: Option<(Vec<Vec<Vec<u16>>>, u32)>,
     pub holds: Vec<Held>,
+}
+
+impl Part {
+    /// One that holds these.
+    pub fn new(name: PartName, holds: Vec<Held>) -> Part {
+        Part {
+            name,
+            number: 0,
+            drawn: None,
+            wide: None,
+            holds,
+        }
+    }
 }
 
 pub enum Held {
@@ -118,6 +141,8 @@ pub enum Control {
     Choice(Vec<Vec<u16>>),
     /// A button and what stands behind it.
     File { button: Part, names: Vec<u16> },
+    /// Boxes of the browser's: see `Source::holds`.
+    Parts,
     /// Something that no box is made of yet.
     Other(Natural),
 }
@@ -174,16 +199,17 @@ pub fn control(
                 };
                 Control::File {
                     button: Part {
-                        name: (Pseudo::FileSelectorButton, ""),
+                        number: 1,
                         drawn: Some(Drawn::Button),
-                        holds: vec![Held::Text(label.encode_utf16().collect())],
+                        ..Part::new(
+                            (Pseudo::FileSelectorButton, ""),
+                            vec![Held::Text(label.encode_utf16().collect())],
+                        )
                     },
                     names: value(),
                 }
             }
-            "date" | "datetime-local" | "month" | "time" | "week" => {
-                Control::Other(Natural::of([Some(LayoutUnit::ZERO); 2]))
-            }
+            "date" | "datetime-local" | "month" | "time" | "week" => Control::Parts,
             "submit" | "reset" | "button" => {
                 let said = attribute(store, mem, r, "value");
                 let label = said.unwrap_or_else(|| {

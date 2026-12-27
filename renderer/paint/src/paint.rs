@@ -582,8 +582,10 @@ fn is_bare(laid: Laid<'_>, unit: Unit) -> bool {
             && border::widths(style) == [0.0; 4]
             && NONE.iter().all(|name| is(style.named(name), "none"))
     };
-    let style = unit.shown(laid).style.as_deref();
+    let shown = unit.shown(laid);
+    let style = shown.style.as_deref();
     style.is_none_or(|style| style.facts.ask(stacking::fact::BARE, || find(style)))
+        && shown.drawn.is_none()
         && unit.fragment(laid).bars == [LayoutUnit::ZERO; 2]
         && unit.style(laid).columns.is_none()
 }
@@ -986,6 +988,18 @@ impl Eye for Hand<'_> {
 }
 
 impl Drawing {
+    /// What the browser draws for a control or a part of one, where the page leaves it its look.
+    fn look(&mut self, page: Page<'_>, shown: &Shown, style: &Style) -> Option<Look> {
+        // Chrome has the signs of these as images, which `appearance` does not take away.
+        let is_sign = matches!(shown.drawn, Some(Drawn::Calendar | Drawn::Clock));
+        if !is_sign && is(style.named("appearance"), "none") {
+            return None;
+        }
+        let look = (page.look)(shown.of, shown.drawn);
+        self.part_goes_by(|beside| beside.looks.push((shown.of, shown.drawn, look)));
+        look
+    }
+
     /// The space that a stacking context is painted in: css-transforms-2 §3, and css-color-4 §12 Transparency. None for one that shows
     /// nothing.
     fn enter(&mut self, page: Page<'_>, unit: Unit) -> Option<Unit> {
@@ -1146,14 +1160,7 @@ impl Drawing {
         let shown = laid.boxes.shown(outline.of.shown(laid));
         let style = shown.style.as_deref();
         let style = style.expect("what has an outline has a style");
-        let look = match is(style.named("appearance"), "none") {
-            true => None,
-            false => {
-                let look = (page.look)(shown.of, shown.drawn);
-                self.part_goes_by(|beside| beside.looks.push((shown.of, shown.drawn, look)));
-                look
-            }
-        };
+        let look = self.look(page, shown, style);
         match outline.step(laid, (style, look), work) {
             Some(drawn) => {
                 let unit = outline.of.unit;
@@ -1592,14 +1599,7 @@ impl Drawing {
             }
             None => (area, place_in),
         };
-        let look = match is(style.named("appearance"), "none") {
-            true => None,
-            false => {
-                let look = (page.look)(shown.of, shown.drawn);
-                self.part_goes_by(|beside| beside.looks.push((shown.of, shown.drawn, look)));
-                look
-            }
-        };
+        let look = self.look(page, shown, style);
         let drawn = look.map(|look| {
             let inset = |side: usize| own.border[side] + fragment.padding[side];
             let [left, top] = [inset(LEFT), inset(TOP)];

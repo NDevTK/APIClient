@@ -265,17 +265,17 @@ impl Resolver {
     ) -> Arc<Style> {
         let around = self.entries.get(element);
         let around = &around.expect("the element's style is made first").style;
-        self.pseudo_in(maker, rules, of, (element, around), name)
+        self.pseudo_in(maker, rules, of, (element, around), (name, 0))
     }
 
-    /// The same of one that inherits from another style than the element's, as `::first-letter` from where its text is.
+    /// The same of one in these of `pseudo::state` that inherits from another style than the element's, as `::first-letter` from where its text is.
     pub fn pseudo_in(
         &self,
         maker: &mut Maker,
         rules: &Scopes,
         of: Matching<'_>,
         (element, around): (Ref<Node>, &Arc<Style>),
-        name: (Element, u32),
+        (name, states): ((Element, u32), u8),
     ) -> Arc<Style> {
         let entry = self
             .entries
@@ -284,7 +284,7 @@ impl Resolver {
             .clone();
         let all = entry.pseudo.iter().flat_map(|all| all.iter());
         let mut own: Vec<Found> = all
-            .filter(|found| found.pseudo == Some(name))
+            .filter(|found| found.pseudo == Some(name) && found.states & !states == 0)
             .copied()
             .collect();
         rules.sort(&mut own);
