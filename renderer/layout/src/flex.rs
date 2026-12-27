@@ -674,7 +674,7 @@ impl Layouter {
                 beside: BesideId::NONE,
                 taken: LayoutUnit::ZERO,
                 above: LayoutUnit::ZERO,
-                more: LayoutUnit::ZERO,
+                more: [LayoutUnit::ZERO; 2],
                 page: None,
                 is_item: true,
                 sets: [Set::To(width), Set::Own],

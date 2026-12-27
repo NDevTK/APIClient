@@ -1,0 +1,9 @@
+<!doctype html><style>
+* { margin: 0 } body { font: 10px/1 Ahem; overflow: hidden; position: relative } fieldset { position: absolute; width: 84px; height: 34px; box-sizing: border-box; padding: 0 4px; border-color: #357 } legend { padding: 0; width: 20px; height: 10px } legend:empty { background: #0a08 }
+</style><body><script>
+const cases = ["border-width:2px", "border:4px solid #357", "border:16px double #357", "border:3px solid;border-radius:12px;background:#fdb", "background:linear-gradient(red, blue);border-width:4px;box-shadow:2px 3px 1px #888, inset 0 0 0 2px #0f0",
+  "overflow:hidden;border:4px solid;border-radius:14px;padding:0", "border:4px solid;overflow:scroll hidden;height:39px;width:92px", "border:4px solid #a00;columns:2;column-rule:2px solid lime;column-gap:10px", "border:4px solid;outline:2px solid orange;outline-offset:-1px", "border:4px solid #357c;opacity:.6;direction:rtl", "border:6px ridge;mask:linear-gradient(#000, #0004)", "border:4px solid;color:#357"];
+const inside = [,,,,,"<i style='display:block;height:40px;background:#8ac'></i>", "<i style='display:block;height:40px;background:#8ac'></i>", "<span>aa bb cc</span>"];
+cases.forEach((css, i) => { const f = document.createElement("fieldset"); f.style.cssText = css + ";left:" + (i % 2 * 98 + 4) + "px;top:" + ((i >> 1) * 39 + 3) + "px"; f.innerHTML = "<legend></legend>" + (inside[i] ?? ""); document.body.append(f); });
+const l = document.querySelectorAll("legend"); l[2].style.height = "4px"; l[4].style.cssText = "position:relative;left:12px"; l[8].style.cssText = "margin-left:-6px;height:15px"; l[11].outerHTML = "<legend style='margin:0 2px 0 6px;width:auto;text-decoration:underline'>ab</legend>";
+</script>
