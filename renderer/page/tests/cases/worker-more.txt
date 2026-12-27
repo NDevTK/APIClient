@@ -1,0 +1,27 @@
+# Google Chrome for Testing 159.0.8154.112
+
+window.onerror Uncaught SyntaxError: Unexpected token ';',blob,2,9,SyntaxError: Unexpected token ';'
+said names,
+said text,aäb
+said latin,aÃ¤b
+said binary,4
+said data,data:text/plain;base64,YcOkYg==
+said buffer,97,195,164,98
+said none,TypeError,Failed to execute 'readAsText' on 'FileReaderSync': parameter 1 is not of type 'Blob'.
+said frame,true,true
+said frame,true,true
+said frame,true,true
+said onerror,Uncaught Error: handled,worker_more.js,14,22,Error: handled
+said onerror,Uncaught Error: again,worker_more.js,15,22,Error: again
+worker.onerror Uncaught Error: again,worker_more.js,15,22,null
+window.onerror Uncaught Error: again,worker_more.js,15,22,null
+worker.onerror Uncaught Error: in the handler,worker_more.js,13,139,null
+window.onerror Uncaught Error: in the handler,worker_more.js,13,139,null
+said onerror,Uncaught a text,worker_more.js,16,22,a text
+worker.onerror Uncaught a text,worker_more.js,16,22,null
+window.onerror Uncaught a text,worker_more.js,16,22,null
+said onerror,Uncaught SyntaxError: Failed to execute 'importScripts' on 'WorkerGlobalScope': Unexpected token ';',blob,2,9,SyntaxError: Failed to execute 'importScripts' on 'WorkerGlobalScope': Unexpected token ';'
+worker.onerror Uncaught SyntaxError: Failed to execute 'importScripts' on 'WorkerGlobalScope': Unexpected token ';',blob,2,9,null
+window.onerror Uncaught SyntaxError: Failed to execute 'importScripts' on 'WorkerGlobalScope': Unexpected token ';',blob,2,9,null
+wrong Uncaught SyntaxError: Unexpected token ';',blob,2,9,null
+end

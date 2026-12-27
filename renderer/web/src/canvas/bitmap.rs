@@ -23,9 +23,6 @@ use renderer_js::object::{Object, ObjectValue, Row};
 const PICTURE: u32 = 0;
 const IS_TAINTED: u32 = 1;
 
-/// The words for one that has no picture any more, where it is copied or goes to somewhere else.
-pub const GONE: &str = "An ImageBitmap is detached and could not be cloned.";
-
 pub fn make(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,

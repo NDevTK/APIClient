@@ -149,6 +149,10 @@ impl Conversation {
                 assert_eq!(is_one, open.comes.is_some(), "{message:?}");
                 return;
             }
+            ToRenderer::Violates { request, .. } => {
+                assert!(self.open.contains_key(request), "it has its answer");
+                return;
+            }
             ToRenderer::FrameIs { request, document } => {
                 let is_known = self.documents.contains_key(document);
                 assert!(
@@ -362,7 +366,9 @@ impl Conversation {
                     self.open.insert(request, open);
                     Half::Asking(Box::new(Asking::new(message)?))
                 }
-                ToHost::AskHeader { request, .. } | ToHost::AskBytes { request, .. } => {
+                ToHost::AskGuard { request, .. }
+                | ToHost::AskHeader { request, .. }
+                | ToHost::AskBytes { request, .. } => {
                     return Err(Broken::Request(request));
                 }
                 ToHost::Crashed { .. } => return Ok(Some(Heard::Said(Box::new(message)))),
@@ -610,6 +616,7 @@ mod tests {
             is_prefetch: false,
             frame: None,
             integrity: Str::new("").unwrap(),
+            guards: 0,
             headers,
             bytes,
             wants: Wants::Whole,
@@ -630,6 +637,7 @@ mod tests {
             redirect,
             is_prefetch,
             integrity,
+            guards,
             headers,
             bytes,
             wants,
@@ -663,6 +671,7 @@ mod tests {
                 replaces: true,
             }),
             integrity,
+            guards,
             headers,
             bytes,
             wants,
@@ -719,6 +728,8 @@ mod tests {
             down: 0,
             holds: List::new(Vec::new()).expect("it is short"),
             ground: 0,
+            thumb: 0,
+            track: 0,
             stills: 0,
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
@@ -738,6 +749,19 @@ mod tests {
             memory: 0,
             done: 0,
         }
+    }
+
+    fn moves(document: u32) -> ToHost {
+        let document = Document(document);
+        ToHost::Moves { document, at: 0 }
+    }
+
+    /// A visit says at work and at rest that something of it moves.
+    #[test]
+    fn a_page_at_rest_moves() {
+        let said = [moves(1), resting(1), moves(1)];
+        let (heard, result) = hear(&said);
+        assert_eq!((heard.len(), result), (3, Ok(())));
     }
 
     /// What is heard of these messages, however the stream is cut.
@@ -891,6 +915,7 @@ mod tests {
                 is_prefetch,
                 frame,
                 integrity,
+                guards,
                 headers,
                 bytes,
                 wants,
@@ -913,6 +938,7 @@ mod tests {
                 is_prefetch,
                 frame,
                 integrity,
+                guards,
                 headers,
                 bytes,
                 wants,
@@ -990,6 +1016,8 @@ mod tests {
                 Broken::Order(Document(1)),
             ),
             (vec![resting(1), threw(1)], Broken::Order(Document(1))),
+            (vec![moves(2)], Broken::Paths(Document(2))),
+            (vec![moves(3)], Broken::Unknown(Document(3))),
             // A frame has the next number and a place that there is, and two wait at most.
             (vec![drawn(3, 1, 0)], Broken::Unknown(Document(3))),
             (vec![drawn(2, 1, 0)], Broken::Order(Document(2))),
@@ -1196,6 +1224,7 @@ mod tests {
                 status_text: Vec::new(),
                 headers: vec![("x-a".to_owned(), vec![b'a'; header])],
                 body: vec![b'b'; body],
+                violates: vec![2],
             })
         };
         let end = |messages: &[ToRenderer]| match messages.last() {
@@ -1203,7 +1232,7 @@ mod tests {
             last => panic!("{last:?}"),
         };
         let whole = messages(Request(1), reply(1, 2 * ToRenderer::BODY + 1), 3);
-        assert_eq!((whole.len(), end(&whole)), (6, End::Whole));
+        assert_eq!((whole.len(), end(&whole)), (7, End::Whole));
         let long = messages(Request(1), reply(ToRenderer::HEADER_VALUE + 1, 1), 3);
         assert_eq!((long.len(), end(&long)), (1, End::Failed));
         assert_eq!(end(&messages(Request(1), Answer::Failed, 3)), End::Failed);

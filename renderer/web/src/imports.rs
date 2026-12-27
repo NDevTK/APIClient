@@ -10,6 +10,8 @@
 
 use crate::member::thread;
 use crate::request::{self, How, Request, Use, request};
+use crate::script;
+use crate::security_policy;
 use crate::{media, sheets, stylesheet, tasks, window};
 use renderer_base::Text;
 use renderer_css::cascade::Origin;
@@ -311,6 +313,9 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by
     }
     let is_ours = mem.get(r).owner() == window::document(interpreter, mem);
     let is_there = is_ours && crate::tree::is_connected(mem, r);
+    if is_there && security_policy::blocks_style(interpreter, mem, r, by_parser) {
+        return script::fail(interpreter, mem, r);
+    }
     if is_there && sheets::own(interpreter, mem, r).is_some() {
         let new = loads(interpreter, mem, r, by_parser);
         crate::platform::keep(interpreter, mem, r, key, request::value(new));

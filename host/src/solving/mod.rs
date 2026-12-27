@@ -1294,6 +1294,7 @@ impl Visited {
             *fate = match &answer {
                 Answer::Reply(_) => "had a reply",
                 Answer::Failed => "failed",
+                Answer::Forbidden(_) => "was forbidden behind a redirect",
                 Answer::Unsent => "was not sent",
                 Answer::Elsewhere => "is elsewhere",
             };

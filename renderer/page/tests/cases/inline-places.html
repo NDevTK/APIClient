@@ -1,0 +1,25 @@
+<!-- header Content-Security-Policy: script-src 'unsafe-inline' 'self' -->
+<!doctype html>
+<body>
+<script>/*print*/</script>
+<script>
+  // Where what an inline script does stands in its document: the line and the column of errors, of violations and of what is evaluated.
+  // `first`: the line of this script, which the program that prints moves.
+  const first = +/:(\d+):\d+/.exec(new Error().stack)[1];
+  const at = e => e.stack.split("\n").slice(1, 3).map(line => line.replace(/^.*?(\w+\.\w+)?(:\d+:\d+)?\)?$/, "$1$2")).join(" ").replace(/html:(\d+)/g, (_, line) => "html:" + (line - first));
+  onerror = (message, address, line, column) => { print("error", message, address.split("/").pop(), line - first, column); return true; };
+  document.addEventListener("securitypolicyviolation", e => { const said = ["violation", e.sourceFile.split("/").pop(), e.lineNumber - first, e.columnNumber, e.target.nodeName]; addEventListener("load", () => print(...said)); });
+  print("first", at(new Error()));
+</script><script>print("the same line", at(new Error()));
+print("its second", at(new Error()));</script>  <script>  throw new Error("thrown");</script>
+<p><script id=long
+  data-x="
+  ">print("behind a tag of three lines", at(new Error())); function named() { return new Error(); }
+</script><script>print("behind a carriage return", at(new Error()), at(named()));</script>
+<script>
+print("behind both", at(new Error()));</script>
+<script>try { eval("1"); } catch (e) { print("eval", at(e)); }</script>
+<script>document.write("<script>print('written', at(new Error()));\nprint('its second', at(new Error()));<\/script>"); print("behind it", at(new Error()));</script>
+<script>const s = document.createElement("script"); s.text = "print('made', at(new Error()))"; document.body.append(s);</script>
+<svg><script>print("in a drawing", at(new Error()));</script></svg>
+<script type=module>print("a module", at(new Error()));</script>

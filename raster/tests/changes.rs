@@ -7,6 +7,7 @@ use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Area, Rect};
 use raster::pattern::Pattern;
+use raster::shared::Shared;
 
 const AREA: Area = Area {
     left: 0,
@@ -84,8 +85,8 @@ fn page() -> List {
                 ..group(1.0)
             },
         ],
-        items: Vec::new(),
-        swatches: Vec::new(),
+        items: Shared::default(),
+        swatches: Shared::default(),
     };
     for at in 0..12_u8 {
         let [x, y] = [at % 4, at / 4].map(|at| f32::from(at) * 45.0);
@@ -241,7 +242,7 @@ fn a_pattern_changes_with_what_it_repeats() {
                 }],
                 clips: Vec::new(),
                 groups: Vec::new(),
-                items: vec![own],
+                items: vec![own].into(),
             });
             list.items[6].paint = Paint::Pattern(Box::new(Pattern {
                 swatch: 0,

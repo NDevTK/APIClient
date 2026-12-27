@@ -263,7 +263,7 @@ fn solves(
                 for (number, of) in &mut documents {
                     let picture = of.paint(QUANTUM, &mut |said| say(&said.of(*number)));
                     if let Some((at, picture)) = picture {
-                        let told = Draws::Page(*number, at, picture);
+                        let told = Draws::Looks(*number, at, picture);
                         let draw = draw.expect("a visit is given memory to draw in");
                         draw.send(told)
                             .expect("the drawing thread never ends first");

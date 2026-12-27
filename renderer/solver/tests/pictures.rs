@@ -1,7 +1,7 @@
 //! The visit has its picture while its scripts run, between two of its tasks.
 
 use renderer_faces::{Ask, FaceTable, Font, Shared};
-use renderer_solver::{Explorer, Visit, Waits};
+use renderer_solver::{Explorer, Shown, Visit, Waits};
 
 /// It makes one box higher in each of so many tasks, none of which waits for another.
 const PAGE: &str = "<!doctype html><div id=box style='background: red'></div><script>
@@ -42,7 +42,7 @@ fn answers(faces: &Shared) {
 
 #[test]
 fn a_page_that_never_rests_is_painted_between_its_tasks() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let sources = [("location.href", "https://a.test/"), ("window.name", "")];
     // Enough of a page that its picture costs as much as several of the tasks.
     let page = PAGE.to_owned() + &"<p>A text in lines.".repeat(1000);
@@ -62,7 +62,7 @@ fn a_page_that_never_rests_is_painted_between_its_tasks() {
 /// A picture rests while it is made, and a font that it saw missing in its first text comes before it has looked at the last one.
 #[test]
 fn a_font_that_comes_while_a_picture_is_made_is_not_missed() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let page = "<!doctype html>".to_owned()
         + &"<p>A text in lines.".repeat(1000)
         + "<script>const p = document.createElement('p');
@@ -74,7 +74,7 @@ p.style.cssText = 'font-family: Other; height: 77777px'; p.append('new'); docume
     let mut height = 0;
     loop {
         let waits = page.turn(10_000);
-        if let Some((_, picture)) = page.paint(100) {
+        if let Some((_, Shown::Page(picture))) = page.paint(100) {
             height = picture.size[1];
         }
         let asks = faces.table().asks();

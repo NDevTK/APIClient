@@ -1,0 +1,63 @@
+# Google Chrome for Testing 159.0.8154.112
+-- default-src 'none'; script-src 'nonce-a'; base-uri 'none'; form-action 'none' 
+script error SCRIPT; script-src-elem http://HOST/ran.js "" #document
+script with a nonce load SCRIPT; ran
+script of data error SCRIPT; script-src-elem data "" #document
+module error SCRIPT; script-src-elem http://HOST/ran.js "" #document
+image error IMG; img-src http://HOST/wide.png "" #document
+image of data error IMG; img-src data "" #document
+style error LINK; style-src-elem http://HOST/one.css "" #document
+style inline error STYLE; rgb(0, 0, 0); style-src-elem inline "" STYLE
+style with a nonce error STYLE; rgb(0, 0, 0); style-src-elem inline "" STYLE
+style attribute rgb(0, 0, 0) color: red; style-src-attr inline "" P
+backdrop style-src-attr inline "" P
+frame frame-src http://HOST/child.html "" #document; load IFRAME
+frame of data frame-src  "" #document; load IFRAME
+frame of nothing load IFRAME
+audio error AUDIO; media-src http://HOST/silent.wav "" #document
+preload error LINK; script-src-elem http://HOST/ran.js "" #document
+prefetch default-src http://HOST/ran.js "" #document; error LINK
+module preload error LINK; script-src-elem http://HOST/ran.js "" #document
+base base-uri http://b.test/ "" #document; http://HOST/policies-requests.html
+fetch TypeError: Failed to fetch; connect-src http://HOST/data.json "" #document
+fetch of data TypeError: Failed to fetch; connect-src data "" #document
+fetch elsewhere TypeError: Failed to fetch; connect-src http://b.test:1/x?y "" #document
+fetch of a blob TypeError: Failed to fetch; connect-src blob "" #document
+XMLHttpRequest 0; connect-src http://HOST/data.json "" #document; error
+XMLHttpRequest in place NetworkError: Failed to execute 'send' on 'XMLHttpRequest': Failed to load 'http://HOST/data.json'.; connect-src http://HOST/data.json "" #document
+beacon connect-src http://HOST/data.json "" #document; true
+WebSocket connect-src ws://b.test:1/ "" #document; error; made 3
+EventSource connect-src http://b.test:1/ "" #document; error 2; made 0
+Worker error; made; worker-src http://HOST/ran.js "" #document
+script made error; error SCRIPT; script-src-elem http://HOST/ran.js "" #document
+script written error SCRIPT; script-src-elem http://HOST/ran.js "" #document
+script of an attacker error; error SCRIPT; script-src-elem http://b.test:1/x "" #document
+image made error; img-src http://HOST/wide.png "" #document
+import imported; ran
+style set color: blue;; style-src-attr inline "" #document; top: 1px;
+style copied <b style="color: red"></b> ; style-src-attr inline "" #document
+style made error STYLE; rgb(0, 0, 0) null; style-src-elem inline "" STYLE
+sheet made rgb(255, 0, 0)
+base made base-uri http://b.test/ "" #document; http://b.test/ http://HOST/policies-requests.html
+font NetworkError: A network error occurred.; font-src http://HOST/ahem.ttf "" #document
+WebAssembly CompileError: WebAssembly.Module(): Compiling or instantiating WebAssembly module violates the following Content Security policy directive because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive: "script-src 'nonce-a'".; CompileError: WebAssembly.compile(): Compiling or instantiating WebAssembly module violates the following Content Security policy directive because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive: "script-src 'nonce-a'".; script-src wasm-eval "" #document; script-src wasm-eval "" #document
+-- default-src 'self'; script-src 'nonce-a' 'strict-dynamic'; base-uri 'self'; form-action 'self' 
+script error SCRIPT; script-src-elem http://HOST/ran.js "" #document
+script with a nonce load SCRIPT; ran
+image load IMG
+image of data error IMG; img-src data "" #document
+preload error LINK; script-src-elem http://HOST/ran.js "" #document
+module preload load LINK
+Worker made
+script made load; load SCRIPT; ran
+script written error SCRIPT; script-src-elem http://HOST/ran.js "" #document
+-- script-src 'self' 'nonce-a'; style-src 'nonce-a' http://b.test; img-src data:; connect-src data: blob: ws:; frame-src data: 
+script load SCRIPT; ran
+script of data error SCRIPT; script-src-elem data "" #document
+style with a nonce load STYLE; rgb(255, 0, 0)
+frame of data load IFRAME
+base http://b.test/
+fetch of data 200
+fetch of a blob 200
+style made error STYLE; rgb(0, 0, 0) null; style-src-elem inline "" STYLE
+base made http://b.test/ http://b.test/

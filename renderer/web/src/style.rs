@@ -269,7 +269,7 @@ fn block(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Arc<Bl
         Owner::Element(element) => element,
         Owner::Rule(rule) => return Arc::new(stylesheet::block(interpreter, mem, rule)),
     };
-    let Some(value) = attributes::get(mem, element, name(store)) else {
+    let Some(value) = attributes::style(store, mem, element) else {
         return Arc::default();
     };
     let text = exactly(store, mem, element).unwrap_or_else(|| text::whole(store, mem, value));
@@ -336,7 +336,7 @@ fn write(
         cells = cells.extend(mem, [Value::HOLE, text, exact]);
     }
     mem.edit(state).cells = cells;
-    element::change_of(interpreter, mem, element, name(store), Some(text));
+    element::declares(interpreter, mem, element, text);
     Ok(())
 }
 

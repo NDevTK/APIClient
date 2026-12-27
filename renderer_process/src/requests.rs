@@ -26,8 +26,9 @@ struct Open {
     image: Option<String>,
     is_frames: bool,
     is_media: bool,
-    /// The answer as far as it came.
+    /// The answer as far as it came, and what `Violates` said of it.
     reply: Reply,
+    violates: Vec<u32>,
 }
 
 pub struct Requests {
@@ -121,6 +122,7 @@ impl Requests {
             is_frames: ask.sent.destination == For::Frame,
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
             reply: Reply::default(),
+            violates: Vec::new(),
         };
         self.open.insert(request, open);
         if ask.sent.destination == For::Socket {
@@ -221,8 +223,17 @@ impl Requests {
             let open = self.open.get_mut(&request).expect("it was asked for");
             let (document, number) = (open.document, open.number);
             let comes = match comes {
-                Told::Head => Comes::Head(std::mem::take(&mut open.reply)),
+                Told::Head => {
+                    let violates = std::mem::take(&mut open.violates);
+                    let reply = std::mem::take(&mut open.reply);
+                    Comes::Head(Reply { violates, ..reply })
+                }
                 Told::Bytes { bytes } => Comes::Bytes(bytes.to_vec()),
+                Told::Ends { .. } if !open.violates.is_empty() => {
+                    let violates = std::mem::take(&mut open.violates);
+                    self.open.remove(&request);
+                    Comes::Forbidden(violates)
+                }
                 Told::Ends { how } => {
                     self.open.remove(&request);
                     Comes::Ends(match how {
@@ -304,6 +315,11 @@ impl Requests {
                 reply.headers.push((name.to_string(), units(&value)));
                 None
             }
+            ToRenderer::Violates { request, guard } => {
+                let open = self.open.get_mut(&request).expect(OPEN);
+                open.violates.push(guard);
+                None
+            }
             ToRenderer::AnswerBytes { request, bytes } => {
                 let reply = &mut self.open.get_mut(&request).expect(OPEN).reply;
                 reply.body.extend_from_slice(&bytes);
@@ -339,6 +355,7 @@ impl Requests {
                         Answer::Elsewhere
                     }
                     End::Unsent => return Some((open.document, open.number, Came::Unsent)),
+                    End::Failed if !open.violates.is_empty() => Answer::Forbidden(open.violates),
                     End::Failed => Answer::Failed,
                     End::Whole if let Some(fragment) = &open.image => {
                         let drawn = open.reply.is_drawing().then_some(&**fragment);
@@ -346,7 +363,10 @@ impl Requests {
                         file.map_or(Answer::Failed, Answer::Image)
                     }
                     End::Whole if open.is_media => played(&open.reply),
-                    End::Whole => Answer::Reply(open.reply),
+                    End::Whole => Answer::Reply(Reply {
+                        violates: open.violates,
+                        ..open.reply
+                    }),
                 };
                 let took = took.into();
                 Some((open.document, open.number, Came::Answer { answer, took }))
@@ -362,6 +382,7 @@ fn names(message: &ToRenderer) -> Option<(Request, bool)> {
         ToRenderer::Answered { request, .. }
         | ToRenderer::AnswerHeader { request, .. }
         | ToRenderer::AnswerBytes { request, .. }
+        | ToRenderer::Violates { request, .. }
         | ToRenderer::FrameIs { request, .. } => Some((*request, false)),
         ToRenderer::Ended { request, .. } => Some((*request, true)),
         ToRenderer::Stream { request, comes, .. } => {
@@ -407,6 +428,7 @@ fn asking(
         cache,
         redirect,
         integrity,
+        guards,
         destination,
         by: _,
         policy,
@@ -437,7 +459,13 @@ fn asking(
     let headers: Vec<_> = headers.iter().map(|of| (&of.0, bytes(&of.1))).collect();
     let size: usize = headers.iter().map(|of| of.0.len() + of.1.len()).sum();
     let count = body.as_ref().map_or(0, Vec::len);
-    if size > Request::HEADERS || count > Request::BODY {
+    let words = |words: &String| words.split_ascii_whitespace().count();
+    let words: usize = guards.iter().map(|of| words(&of.words)).sum();
+    if size > Request::HEADERS
+        || count > Request::BODY
+        || guards.len() > Request::GUARDS as usize
+        || words > Request::SOURCES
+    {
         return None;
     }
     let mut messages = vec![ToHost::Ask {
@@ -494,6 +522,7 @@ fn asking(
             For::Socket => Destination::Socket,
             For::Events => Destination::Events,
             For::Worker => Destination::Worker,
+            For::Report => Destination::Report,
             For::Document => unreachable!("a page leaves for a document"),
         },
         by,
@@ -512,6 +541,7 @@ fn asking(
         is_prefetch: *is_prefetch,
         frame,
         integrity: Str::new(integrity)?,
+        guards: guards.len() as u32,
         headers: u32::try_from(headers.len()).ok()?,
         bytes: body.as_ref().map(|_| count as u32),
         wants: match wants {
@@ -520,6 +550,14 @@ fn asking(
             Wants::Sniffed => How::Sniffed,
         },
     }];
+    for guard in guards {
+        messages.push(ToHost::AskGuard {
+            request,
+            is_enforced: guard.is_enforced,
+            own: Str::new(&guard.own[..])?,
+            words: Str::new(&guard.words[..])?,
+        });
+    }
     for (name, value) in headers {
         messages.push(ToHost::AskHeader {
             request,

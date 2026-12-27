@@ -5,7 +5,7 @@ use crate::explorer::Explorer;
 use renderer_base::Work;
 use renderer_faces::Shared;
 use renderer_heap::Root;
-use renderer_page::picture::{Painting, Picture, Shows};
+use renderer_page::picture::{Motion, Moves, Painting, Picture, Shows};
 use std::task::Poll;
 
 /// How much more work than a picture took the page does before it has another while it does not rest: a load is made a fifth longer by its
@@ -40,12 +40,35 @@ pub(crate) struct Pictures {
     looks: bool,
     /// When the page shows something else by its animations alone, in milliseconds since it began: known once it is painted.
     moves: Option<f64>,
+    /// What its next pictures are made of as long as nothing else changes it, and the last of these, which nobody has yet.
+    motion: Option<Motion>,
+    moved: Option<(f64, Moves)>,
+}
+
+/// What the visit shows now.
+pub enum Shown {
+    Page(Box<Picture>),
+    /// The picture before with these in it.
+    Moves(Moves),
+}
+
+/// The first frame that is no sooner than so many milliseconds after that moment, and behind it.
+fn frame_at(at: f64, later: f64) -> f64 {
+    let next = (at / FRAME + 0.01).floor() * FRAME + FRAME;
+    (at + later).max(next)
 }
 
 impl Pictures {
     /// Lets the worlds go that are kept for what is not painted yet.
     pub fn let_go(&mut self) {
         (self.now, self.next, self.seen) = (None, None, None);
+        self.motion = None;
+    }
+
+    /// When what moves in the picture that the window has last has a frame, as long as the window takes any.
+    pub(crate) fn moves_at(&self) -> Option<f64> {
+        let is_free = self.looks && self.now.is_none();
+        self.moves.filter(|_| is_free)
     }
 }
 
@@ -63,6 +86,8 @@ impl Explorer<'_> {
             spent: 0,
             looks: true,
             moves: None,
+            motion: None,
+            moved: None,
         });
     }
 
@@ -73,27 +98,32 @@ impl Explorer<'_> {
         }
     }
 
-    /// When the visit, which rests, has a frame for its animations alone, if the person sees one move.
-    pub fn moves_at(&self) -> Option<f64> {
-        let pictures = self.pictures.as_ref()?;
-        let is_free = pictures.looks && pictures.now.is_none();
-        pictures.moves.filter(|_| is_free)
-    }
-
     /// The visit is at a moment that its animations have a frame at.
     pub(crate) fn moved(&mut self) {
-        self.pages.moves(&mut self.world);
+        let (is_as_seen, motion) = match &mut self.pictures {
+            Some(of) => (of.seen == self.pages.shows(&self.world), of.motion.take()),
+            None => return,
+        };
+        let own = motion.as_ref().filter(|_| is_as_seen);
+        let moves = self.pages.moves(&mut self.world, own);
         let (shows, at) = (self.pages.shows(&self.world), self.since());
-        if let Some(pictures) = &mut self.pictures {
-            // Where nothing came of it no picture says when the next one is.
-            pictures.moves = (shows == pictures.seen).then_some(at + FRAME);
+        let pictures = self.pictures.as_mut().expect("just seen");
+        let Some((moves, next)) = moves else {
+            // The next picture says when something moves, be the page the same or not.
+            (pictures.moves, pictures.seen) = (None, None);
+            return;
+        };
+        pictures.seen = shows;
+        (pictures.motion, pictures.moves) = (motion, next.map(|later| frame_at(at, later)));
+        if moves != Moves::default() {
+            pictures.moved = Some((at, moves));
         }
     }
 
     /// Whether [`Explorer::paint`] has something to do.
     pub fn is_painting(&self) -> bool {
         let pictures = self.pictures.as_ref();
-        pictures.is_some_and(|of| of.now.is_some() && !of.waits)
+        pictures.is_some_and(|of| of.moved.is_some() || of.now.is_some() && !of.waits)
     }
 
     /// Whether the visit, which did so much work, has another picture before it rests.
@@ -119,6 +149,7 @@ impl Explorer<'_> {
         if pictures.seen.replace(shows) == Some(shows) {
             return;
         }
+        (pictures.motion, pictures.moved) = (None, None);
         let moment = Moment {
             at,
             root: self.world.fork(),
@@ -137,7 +168,10 @@ impl Explorer<'_> {
 
     /// Goes on with the next picture by so much work, which is none of the solver's. The picture once it is whole, and when the page
     /// was so.
-    pub fn paint(&mut self, quantum: u32) -> Option<(f64, Picture)> {
+    pub fn paint(&mut self, quantum: u32) -> Option<(f64, Shown)> {
+        if let Some((at, moves)) = self.pictures.as_mut()?.moved.take() {
+            return Some((at, Shown::Moves(moves)));
+        }
         let pictures = self.pictures.as_mut().filter(|of| !of.waits)?;
         let faces = pictures.faces.clone();
         let (Moment { at, root }, mut painting) = pictures.now.take()?;
@@ -153,10 +187,10 @@ impl Explorer<'_> {
             Poll::Ready(Some(picture)) => {
                 let next = pictures.next.take();
                 pictures.now = next.map(|next| (next, Painting::default()));
-                let next =
-                    |later: f64| (at + later).max((at / FRAME + 0.01).floor() * FRAME + FRAME);
-                pictures.moves = picture.moves.map(next);
-                Some((at, picture))
+                let (later, motion) = painting.moves().unzip();
+                pictures.moves = later.map(|later| frame_at(at, later));
+                pictures.motion = motion.flatten().filter(|_| pictures.now.is_none());
+                Some((at, Shown::Page(Box::new(picture))))
             }
             step => {
                 // It rested since it saw what it needs, which may have come by now.

@@ -16,8 +16,9 @@ use raster::image::Album;
 use raster::list::{Below, List as Items, Picture};
 use raster::matrix::Matrix;
 use raster::path::Area as Part;
+use raster::scroll_bar::Colors;
 use raster::{Pixel, Tile};
-use renderer_solver::Picture as Page;
+use renderer_solver::{Moves, Picture as Page, Shown as New};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -29,17 +30,20 @@ const WAITING: usize = 8;
 /// What the thread is told.
 pub enum Told {
     /// The document looks so at this moment of its own clock, in milliseconds.
-    Page(Document, u32, Box<Page>),
+    Looks(Document, u32, New),
     /// The window shows this frame of it, and is to have this part.
     Shown(Document, u32, Wanted),
 }
+
+/// Hears that the window takes another picture of a document, or no more until it is told that it does.
+pub type Looks<'a> = dyn Fn(Document, bool) + 'a;
 
 /// The layer of a tile, and its column and its row on the page.
 type At = [u32; 3];
 
 #[derive(Default)]
 struct Drawing {
-    waiting: VecDeque<(u32, Box<Page>)>,
+    waiting: VecDeque<(u32, New)>,
     /// What is drawn now, and the place of each of its tiles that are, or none where a layer has nothing there.
     now: Option<Arc<Now>>,
     tiles: BTreeMap<At, Option<u32>>,
@@ -61,6 +65,9 @@ struct Now {
     window: [u32; 2],
     scrolled: [u32; 2],
     bars: [u32; 2],
+    bar_colors: Colors,
+    /// What is below all of it.
+    ground: u32,
     wheels: u32,
     holds: Vec<Area>,
     layers: Layers,
@@ -129,6 +136,15 @@ fn number(v: f32) -> Number {
     })
 }
 
+/// Red, green and blue as a message has them, over white.
+fn packed([red, green, blue, alpha]: [u8; 4]) -> u32 {
+    let of = |part: u8| {
+        let sum = u32::from(part) * u32::from(alpha) + 255 * (255 - u32::from(alpha));
+        ((sum + 127) / 255) as u8
+    };
+    u32::from_be_bytes([0, of(red), of(green), of(blue)])
+}
+
 impl Now {
     fn of((at, page): (u32, Box<Page>), art: &mut Art) -> Now {
         let Page {
@@ -137,10 +153,12 @@ impl Now {
             window,
             scrolled,
             bars,
+            bar_colors,
             wheels,
             holds,
             ..
         } = *page;
+        let ground = painted.ground.map_or(0x00FF_FFFF, packed);
         let area = |[left, top, right, bottom]: [u32; 4]| Area {
             left,
             top,
@@ -180,12 +198,30 @@ impl Now {
             window,
             scrolled,
             bars,
+            bar_colors,
+            ground,
             wheels,
             holds,
             layers,
             picture,
             list,
             below,
+        }
+    }
+
+    /// The same picture with these in it.
+    fn moved(&self, at: u32, moves: &Moves) -> Now {
+        let list = Arc::new(moves.of(&self.list));
+        let picture = Arc::new(self.picture.moved(list.clone(), moves));
+        let below = Kept::of(&self.layers, &picture);
+        Now {
+            at,
+            holds: self.holds.clone(),
+            layers: self.layers.clone(),
+            picture,
+            list,
+            below,
+            ..*self
         }
     }
 
@@ -394,11 +430,18 @@ impl Drawing {
         self.last - self.shown < UNSHOWN
     }
 
-    fn told(&mut self, page: Box<Page>, at: u32) {
-        if self.waiting.len() == WAITING {
+    fn told(&mut self, new: New, at: u32) {
+        let new = match (new, self.waiting.back_mut()) {
+            (New::Moves(new), Some((was, New::Moves(moves)))) => {
+                *was = at;
+                return moves.follow(new);
+            }
+            (new, _) => new,
+        };
+        if self.waiting.len() == WAITING && matches!(new, New::Page(_)) {
             self.waiting.pop_back();
         }
-        self.waiting.push_back((at, page));
+        self.waiting.push_back((at, new));
     }
 
     /// The next frame, where there is something new to be seen.
@@ -410,8 +453,15 @@ impl Drawing {
         art: &mut Art,
     ) -> Option<Frame> {
         if self.now.is_none() || !self.waiting.is_empty() && !self.is_new {
-            let mut new = Now::of(self.waiting.pop_front()?, art);
             let old = self.now.take();
+            let mut new = match (self.waiting.pop_front(), &old) {
+                (Some((at, New::Page(page))), _) => Now::of((at, page), art),
+                (Some((at, New::Moves(moves))), Some(old)) => old.moved(at, &moves),
+                (None | Some((_, New::Moves(_))), _) => {
+                    self.now = old;
+                    return None;
+                }
+            };
             match old.as_ref().filter(|old| new.is_drawn_as(old)) {
                 // With what was made for the tiles that are still to come.
                 Some(old) => {
@@ -507,8 +557,10 @@ impl Drawing {
             wheels: now.wheels,
             across: now.bars[0],
             down: now.bars[1],
+            thumb: packed(now.bar_colors.thumb),
+            track: packed(now.bar_colors.track),
             holds: List::new(now.holds.clone()).expect("no more than that"),
-            ground: 0x00FF_FFFF,
+            ground: now.ground,
             stills: (0..).zip(&now.layers.all).map(still).sum(),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
             backdrops: List::new(backdrops).expect("no more than there are layers"),
@@ -588,7 +640,7 @@ pub fn run(
     memory: &Arc<Region>,
     hands: &Hands,
     files: Arc<Files>,
-    (say, looks): (&dyn Fn(&ToHost), &dyn Fn(Document, bool)),
+    (say, looks): (&dyn Fn(&ToHost), &Looks<'_>),
 ) {
     let of = files.clone();
     let mut art = Art {
@@ -609,8 +661,8 @@ pub fn run(
         };
         for told in first.into_iter().chain(from.try_iter()) {
             match told {
-                Told::Page(document, at, page) => {
-                    documents.entry(document).or_default().told(page, at);
+                Told::Looks(document, at, new) => {
+                    documents.entry(document).or_default().told(new, at);
                 }
                 Told::Shown(document, frame, wants) => {
                     let of = documents.entry(document).or_default();

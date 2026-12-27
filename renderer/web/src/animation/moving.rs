@@ -33,13 +33,7 @@ const IN_PLACE: [&str; 5] = [
     "backdrop-filter",
 ];
 /// Those that map it elsewhere.
-const MAPPED: [&str; 5] = [
-    "transform",
-    "translate",
-    "rotate",
-    "scale",
-    "transform-origin",
-];
+const MAPPED: [&str; 4] = ["transform", "translate", "rotate", "scale"];
 
 fn is_in_place(name: &str) -> bool {
     let of = [
@@ -55,14 +49,41 @@ fn is_in_place(name: &str) -> bool {
     IN_PLACE.contains(&name) || is_color || of.iter().any(|of| name.starts_with(of))
 }
 
-/// How many milliseconds from now on the document shows something else by an animation of it that is seen. None where nothing moves, or
-/// nobody sees it. Its boxes are made.
+/// Whether the animations of an element change nothing but its map and its opacity, and which of the two.
+pub fn changing(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<[bool; 2]> {
+    let mut changes = [false; 2];
+    for animation in super::all_of(store, mem, r) {
+        for name in keyframes::names(store, mem, cell(mem, animation, of::EFFECT)) {
+            match name.as_str() {
+                "opacity" => changes[1] = true,
+                name if MAPPED.contains(&name) => changes[0] = true,
+                _ => return None,
+            }
+        }
+    }
+    (changes != [false; 2]).then_some(changes)
+}
+
+/// Whether one of these animations is of this element.
+pub fn has(mem: &Mem, all: &[Value], r: Ref<Node>) -> bool {
+    all.iter().any(|of| target(mem, *of) == Some(r))
+}
+
+/// The next moment of `next` for animations that were seen, as long as nothing else changes, in milliseconds from now on.
+pub fn goes_on(interpreter: &Interpreter<'_>, mem: &Mem, seen: &[Value]) -> Option<f64> {
+    let all = seen.iter();
+    let all = all.filter_map(|of| changes(interpreter, mem, *of));
+    all.map(|(next, _)| next).min_by(f64::total_cmp)
+}
+
+/// How many milliseconds from now on the document shows something else by an animation of it that is seen, and all of these. None where
+/// nothing moves, or nobody sees it. Its boxes are made.
 pub fn next(
     interpreter: &mut Interpreter<'_>,
     mem: &Mem,
     styled: &Styled,
     faces: &mut dyn Faces,
-) -> Option<f64> {
+) -> Option<(f64, Vec<Value>)> {
     let store = interpreter.store;
     let document = window::document(interpreter, mem);
     let mut all = Vec::new();
@@ -74,14 +95,14 @@ pub fn next(
     if all.is_empty() {
         return None;
     }
-    all.sort_by(|a, b| a.0.total_cmp(&b.0));
     boxes::view(interpreter, mem, styled, |view| {
         let view = view?;
-        let mut all = all.into_iter();
-        let seen = all.find(|(_, target, animation)| {
+        all.retain(|(_, target, animation)| {
             is_seen(store, mem, (&view, styled), (*target, *animation), faces)
         });
-        seen.map(|(next, ..)| next)
+        let next = all.iter().map(|(next, ..)| *next);
+        let next = next.min_by(f64::total_cmp)?;
+        Some((next, all.into_iter().map(|(.., of)| of).collect()))
     })
 }
 

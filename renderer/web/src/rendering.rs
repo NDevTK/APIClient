@@ -14,6 +14,7 @@ use crate::request::{self, Request};
 use crate::shown;
 use crate::tasks::{self, FRAME};
 use crate::window;
+use crate::worker;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Changes, Node};
@@ -123,6 +124,11 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     ask_at(interpreter, mem, 0.0);
 }
 
+/// The frame that was asked for is there.
+pub fn has_come(mem: &mut Mem, r: Ref<Frames>) {
+    mem.edit(r).is_framed = 0;
+}
+
 /// Has the first frame come that is no sooner than a time of the page.
 pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
     let r = of(interpreter, mem);
@@ -143,7 +149,11 @@ pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
         delay > FRAME * 0.005,
         "a frame comes behind what asks for it"
     );
-    let machine = web(interpreter.store).frame;
+    // A worker draws nothing of its own.
+    let machine = match worker::of_realm(mem, interpreter.realm) {
+        Some(_) => web(interpreter.store).callbacks,
+        None => web(interpreter.store).frame,
+    };
     let waits = tasks::queue_later(interpreter, mem, machine, [], delay);
     let of = mem.edit(r);
     (of.is_framed, of.waits, of.due) = (1, waits, due);
@@ -180,18 +190,19 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 }
 
 /// Brings the animations of a document to its time for who looks at it. The page has no frame for that, unless something of it watches what
-/// moves.
-pub fn moves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+/// moves. The elements whose styles are others by that.
+pub fn moves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>> {
     let (r, document) = (of(interpreter, mem), window::document(interpreter, mem));
     let is_seen = Changes::count(mem, document) == mem.get(r).seen;
     animation::begins(interpreter, mem);
-    animation::tick(interpreter, mem);
+    let changed = animation::ticked(interpreter, mem);
     let of = mem.get(r);
     let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
     let count = Changes::count(mem, document);
     if is_seen && !is_watched && of.seen != count {
         mem.edit(r).seen = count;
     }
+    changed
 }
 
 /// Has the next frame fire `close` at a dialog.

@@ -35,6 +35,8 @@ record! {
         /// Its address, for `import.meta`, and [[HostDefined]].
         script: Value,
         host: Value,
+        /// See `Interpreter::root`.
+        shown: Value,
         /// The frame of its body while it rests in front of the first statement.
         frame: Value,
         environment: Value,
@@ -115,6 +117,11 @@ impl<'s> Interpreter<'s> {
         self.make_module(mem, code, [script, host], requests)
     }
 
+    /// Has the stack of an error say this of the module in the place of its address: see `root`.
+    pub fn show_module(&self, mem: &mut Mem, module: Value, shown: Value) {
+        mem.edit(module_of(module)).shown = shown;
+    }
+
     /// The synthetic module whose `default` is this value: §16.2.1.8.1 CreateDefaultExportSyntheticModule ( defaultExport ).
     pub fn new_value_module(&self, mem: &mut Mem, value: Value) -> Value {
         let requests = Row::of(mem, List::default());
@@ -138,6 +145,7 @@ impl<'s> Interpreter<'s> {
         let parents = Row::of(mem, List::default());
         let (r, new) = mem.make::<Module>(0);
         (new.code, new.script, new.host) = (code, script, host);
+        new.shown = script;
         (new.requests, new.parents) = (requests, parents);
         for cell in [&mut new.frame, &mut new.environment, &mut new.error] {
             *cell = Value::HOLE;
@@ -457,8 +465,8 @@ impl<'s> Interpreter<'s> {
     }
 
     /// The environment that every function of a text stands in at last: it has the [[HostDefined]] of the text, and of a module
-    /// which it is. `shown`: what the stack of an error says that it comes from, a text, or a `Row` of the call that evaluated it, or
-    /// undefined. The last cell is the realm of those functions.
+    /// which it is. `shown`: what the stack of an error says that it comes from, a text, or a `Row` of the call that evaluated it, or one of
+    /// a text and the line and the column there that it begins at, or undefined. The last cell is the realm of those functions.
     pub fn root(
         &self,
         mem: &mut Mem,
@@ -689,8 +697,8 @@ pub fn link(s: &mut Step<'_, '_>) -> Next {
                 return s.to(5);
             };
             let module = s.mem.get(of);
-            let (code, script, host) = (module.code, module.script, module.host);
-            let root = s.interpreter.root(s.mem, host, handle(of), script);
+            let (code, shown, host) = (module.code, module.shown, module.host);
+            let root = s.interpreter.root(s.mem, host, handle(of), shown);
             let function = s.interpreter.closure(s.mem, code, root, Form::Plain);
             s.call(Value::object(function), Value::UNDEFINED, &[], NOW, 4)
         }

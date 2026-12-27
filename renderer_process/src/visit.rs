@@ -92,6 +92,7 @@ impl<'a> Found<'a> {
             window: sizes(&self.of.window),
             time: Some(self.of.time as f64),
             refresh: &self.of.refresh,
+            status: self.of.status,
             policies: &self.policies,
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
@@ -111,6 +112,8 @@ fn sizes(of: &Sizes) -> Window {
         view: size(&of.page),
         outer: size(&of.whole),
         screen: size(&of.screen),
+        // The window is light until there is a setting.
+        prefers_dark: false,
     }
 }
 

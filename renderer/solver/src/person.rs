@@ -131,33 +131,34 @@ impl Explorer<'_> {
     pub(crate) fn goes_on_alone(&mut self, here: &mut Here, passes: Option<f64>) -> bool {
         let now = self.since();
         let answer = self.next_answer(here);
-        let moves = self.moves_at();
         let person = self.person.as_mut().expect("the visit is alone");
         let start = self.pages.interpreter.start;
         let answer = answer.map(|given| (given.at - start, Next::Answer(given)));
         let input = person.inputs.front().map(|(at, _)| (*at, Next::Input));
         let page = passes.map(|passes| (now + passes, Next::Page));
-        let moves = moves.map(|at| (at, Next::Moves));
-        let all = [answer, input, page, moves].into_iter().flatten();
+        let all = [answer, input, page].into_iter().flatten();
         let all = all.map(|(at, next)| (at.max(now), next));
-        let first = all.clone().min_by(|a, b| a.0.total_cmp(&b.0));
-        person.due = first.map(|(at, _)| at);
+        let own = all.min_by(|a, b| a.0.total_cmp(&b.0));
+        let due = own.map(|(at, _)| at);
+        person.due = due;
+        let moves = self.moves_at().map(|at| (at, Next::Moves));
+        let first = moves.or(own);
         let Some((at, next)) = first.filter(|(at, _)| *at <= self.gone) else {
-            self.visit_at = person.due.map_or(self.gone, |due| due.min(self.gone));
+            self.visit_at = due.map_or(self.gone, |due| due.min(self.gone));
             return false;
         };
         match next {
             Next::Page => {}
             Next::Moves => {
                 // It shows what is so now: what lay between was not to be seen in time.
-                let others = all.filter(|(_, next)| !matches!(next, Next::Moves));
-                let until = others.map(|(at, _)| at).fold(self.gone, f64::min);
+                let until = due.map_or(self.gone, |due| due.min(self.gone));
                 self.pages.pass(&mut self.world, until.max(now) - now);
                 self.pages.waits_again(&mut self.world);
                 self.moved();
             }
             Next::Answer(given) => self.give_answer(here, given),
             Next::Input => {
+                let person = self.person.as_mut().expect("just seen");
                 let (_, input) = person.inputs.pop_front().expect("one was looked at");
                 self.pages.pass(&mut self.world, at - now);
                 match input.changes() {
@@ -167,6 +168,14 @@ impl Explorer<'_> {
             }
         }
         true
+    }
+
+    /// When the visit, which rests, has a frame for its animations alone, if the person sees one move. At one moment the page's own frame comes
+    /// first, which shows what moves as well: two clocks that count from other moments round it by less than a millisecond.
+    pub fn moves_at(&self) -> Option<f64> {
+        let due = self.person.as_ref()?.due;
+        let at = self.pictures.as_ref()?.moves_at()?;
+        due.is_none_or(|due| at + 1.0 < due).then_some(at)
     }
 
     /// The visit rests until something comes.

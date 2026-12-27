@@ -758,7 +758,7 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     if !is_proven {
         l.field(
             "why not",
-            "nothing applied the page's Content Security Policy, so Chrome may block this",
+            "a part of the page's Content Security Policy is not applied here, so Chrome may block this",
         );
     }
     for policy in &f.policies {

@@ -38,7 +38,9 @@ pub struct Visit<'a> {
     pub entry: Entry<'a>,
     /// The value of the header `Refresh`, or nothing.
     pub refresh: &'a str,
-    /// See `security_policy::state`.
+    /// The status of its response, or 0 for one that none brought.
+    pub status: u32,
+    /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: &'a [(bool, &'a str)],
     pub browser: Browser<'a>,
     pub window: Window,
@@ -125,6 +127,8 @@ pub struct Window {
     pub view: [u32; 2],
     pub outer: [u32; 2],
     pub screen: [u32; 2],
+    /// mediaqueries-5 §11.5: the person asks for the dark scheme.
+    pub prefers_dark: bool,
 }
 
 impl Default for Window {
@@ -133,6 +137,7 @@ impl Default for Window {
             view: [1280, 720],
             outer: [1280, 807],
             screen: [1920, 1080],
+            prefers_dark: false,
         }
     }
 }
@@ -342,7 +347,7 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);
     node::set_encoding(mem, document, visit.encoding);
-    security_policy::state(interpreter, mem, visit.policies);
+    security_policy::begin(interpreter, mem, visit.policies, visit.status);
     refresh::plan(interpreter, mem, visit.refresh);
     document
 }

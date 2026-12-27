@@ -9,7 +9,7 @@ use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Record, Sighting};
-use renderer_solver::{Ask, Came, Explorer, Picture};
+use renderer_solver::{Ask, Came, Explorer, Shown};
 use renderer_solver::{Comes, Finding};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -209,21 +209,19 @@ impl<'s> Document<'s> {
     }
 
     /// Goes on with the picture of the visit. The next one once it is whole, with what was left out of it said, and when the page was so.
-    pub fn paint(
-        &mut self,
-        quantum: u32,
-        say: &mut dyn FnMut(Said),
-    ) -> Option<(u32, Box<Picture>)> {
+    pub fn paint(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Option<(u32, Shown)> {
         let State::Solving(explorer) = &mut self.state else {
             return None;
         };
-        let (at, picture) = explorer.paint(quantum)?;
-        for what in &picture.painted.gaps {
-            if let Some((what, on)) = self.gaps.of(what, true) {
-                say(Said::Gap(what, on));
+        let (at, shown) = explorer.paint(quantum)?;
+        if let Shown::Page(picture) = &shown {
+            for what in &picture.painted.gaps {
+                if let Some((what, on)) = self.gaps.of(what, true) {
+                    say(Said::Gap(what, on));
+                }
             }
         }
-        Some((at as u32, Box::new(picture)))
+        Some((at as u32, shown))
     }
 
     /// The document at rest goes on for as much work, so many milliseconds after the page began.

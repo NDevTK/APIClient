@@ -144,7 +144,7 @@ impl<'s> Calls<'s> {
 
 /// What the page said last, whether that is that all were made, and why it broke.
 fn from(first: usize, strays: Option<u64>) -> (String, bool, Option<String>) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut calls = Calls::new(&store, first, strays);
     let ended = catch_unwind(AssertUnwindSafe(|| calls.run()));
     let printed = std::mem::take(&mut calls.pages.interpreter.printed);

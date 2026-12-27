@@ -77,6 +77,7 @@ dependencies = [
  "apiclient-zone",
  "cookie_jar",
  "crypto",
+ "csp",
  "fetch_metadata",
  "fonts",
  "http_cache",
@@ -1380,6 +1381,7 @@ dependencies = [
 name = "renderer-page"
 version = "0.0.0"
 dependencies = [
+ "csp",
  "encoding",
  "fonts",
  "media",
@@ -1433,6 +1435,7 @@ name = "renderer-solver"
 version = "0.0.0"
 dependencies = [
  "fonts",
+ "raster",
  "renderer-base",
  "renderer-compile",
  "renderer-content",

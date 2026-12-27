@@ -60,6 +60,7 @@ fn sent_outcome(o: &Outcome) -> Sent {
         Outcome::Declined(why) | Outcome::NetworkError { why } | Outcome::Lost { why } => {
             Sent::Failed(why.clone())
         }
+        Outcome::Forbidden(_) => unreachable!("nothing guards what the person sends"),
         Outcome::Redirect(p) => Sent::Redirected {
             reply: reply(&p.response),
             target: p.target.clone(),

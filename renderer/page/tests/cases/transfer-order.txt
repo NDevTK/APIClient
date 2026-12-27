@@ -1,0 +1,96 @@
+# Google Chrome for Testing 159.0.8154.112
+buffer twice, a getter that throws: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 1 is a duplicate of an earlier ArrayBuffer.
+buffer, a getter that throws: Error: the getter's
+buffer: done
+buffer again: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is already detached.
+buffer again, a getter that throws: Error: the getter's
+buffer again, in the value: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is already detached.
+buffer, a getter that sends it: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is already detached.
+buffer, sent before it is met: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is already detached.
+memory twice, a getter that throws: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 1 is a duplicate of an earlier ArrayBuffer.
+memory, a getter that throws: Error: the getter's
+memory: TypeError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is not detachable and could not be transferred.
+memory again: TypeError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is not detachable and could not be transferred.
+memory again, a getter that throws: Error: the getter's
+memory again, in the value: TypeError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is not detachable and could not be transferred.
+memory, a getter that sends it: TypeError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is not detachable and could not be transferred.
+memory, sent before it is met: TypeError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is not detachable and could not be transferred.
+port twice, a getter that throws: DataCloneError: Failed to execute 'postMessage' on 'Window': Message port at index 1 is a duplicate of an earlier port.
+port, a getter that throws: Error: the getter's
+port: done
+port again: DataCloneError: Failed to execute 'postMessage' on 'Window': Port at index 0 is already neutered.
+port again, a getter that throws: Error: the getter's
+port again, in the value: DataCloneError: Failed to execute 'postMessage' on 'Window': Port at index 0 is already neutered.
+port, a getter that sends it: DataCloneError: Failed to execute 'postMessage' on 'Window': Port at index 0 is already neutered.
+port, sent before it is met: DataCloneError: Failed to execute 'postMessage' on 'Window': Port at index 0 is already neutered.
+bitmap twice, a getter that throws: DataCloneError: Failed to execute 'postMessage' on 'Window': ImageBitmap at index 1 is a duplicate of an earlier ImageBitmap.
+bitmap, a getter that throws: Error: the getter's
+bitmap: done
+bitmap again: DataCloneError: Failed to execute 'postMessage' on 'Window': ImageBitmap at index 0 is already detached.
+bitmap again, a getter that throws: Error: the getter's
+bitmap again, in the value: DataCloneError: Failed to execute 'postMessage' on 'Window': An ImageBitmap is detached and could not be cloned.
+bitmap, a getter that sends it: DataCloneError: Failed to execute 'postMessage' on 'Window': ImageBitmap at index 0 is already detached.
+bitmap, sent before it is met: DataCloneError: Failed to execute 'postMessage' on 'Window': An ImageBitmap is detached and could not be cloned.
+offscreen twice, a getter that throws: DataCloneError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 1 is a duplicate of an earlier OffscreenCanvas.
+offscreen, a getter that throws: Error: the getter's
+offscreen: done
+offscreen again: DataCloneError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 0 is already detached.
+offscreen again, a getter that throws: Error: the getter's
+offscreen again, in the value: DataCloneError: Failed to execute 'postMessage' on 'Window': An OffscreenCanvas could not be transferred because it was detached.
+offscreen, a getter that sends it: DataCloneError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 0 is already detached.
+offscreen, sent before it is met: DataCloneError: Failed to execute 'postMessage' on 'Window': An OffscreenCanvas could not be transferred because it was detached.
+drawn twice, a getter that throws: DataCloneError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 1 is a duplicate of an earlier OffscreenCanvas.
+drawn, a getter that throws: Error: the getter's
+drawn: InvalidStateError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 0 has an associated context.
+drawn again: InvalidStateError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 0 has an associated context.
+drawn again, a getter that throws: Error: the getter's
+drawn again, in the value: InvalidStateError: Failed to execute 'postMessage' on 'Window': An OffscreenCanvas could not be transferred because it had a rendering context.
+drawn, a getter that sends it: InvalidStateError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 0 has an associated context.
+drawn, sent before it is met: InvalidStateError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 0 has an associated context.
+other twice, a getter that throws: DataCloneError: Failed to execute 'postMessage' on 'Window': Value at index 0 does not have a transferable type.
+other, a getter that throws: DataCloneError: Failed to execute 'postMessage' on 'Window': Value at index 0 does not have a transferable type.
+other: DataCloneError: Failed to execute 'postMessage' on 'Window': Value at index 0 does not have a transferable type.
+other again: DataCloneError: Failed to execute 'postMessage' on 'Window': Value at index 0 does not have a transferable type.
+other again, a getter that throws: DataCloneError: Failed to execute 'postMessage' on 'Window': Value at index 0 does not have a transferable type.
+other again, in the value: DataCloneError: Failed to execute 'postMessage' on 'Window': Value at index 0 does not have a transferable type.
+other, a getter that sends it: DataCloneError: Failed to execute 'postMessage' on 'Window': Value at index 0 does not have a transferable type.
+other, sent before it is met: DataCloneError: Failed to execute 'postMessage' on 'Window': Value at index 0 does not have a transferable type.
+all and a gone port: DataCloneError: Failed to execute 'postMessage' on 'Window': Port at index 2 is already neutered.
+  left: 0 0 0 0
+  and with one twice: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 6 is a duplicate of an earlier ArrayBuffer.
+all and a gone buffer: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 2 is already detached.
+  left: 8 2 3 9
+  and with one twice: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 6 is a duplicate of an earlier ArrayBuffer.
+all and a gone bitmap: DataCloneError: Failed to execute 'postMessage' on 'Window': ImageBitmap at index 1 is already detached.
+  left: 0 2 3 0
+  and with one twice: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 6 is a duplicate of an earlier ArrayBuffer.
+all and a gone offscreen: DataCloneError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 1 is already detached.
+  left: 0 0 0 0
+  and with one twice: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 6 is a duplicate of an earlier ArrayBuffer.
+all and a gone drawn: InvalidStateError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 1 has an associated context.
+  left: 0 0 0 0
+  and with one twice: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 6 is a duplicate of an earlier ArrayBuffer.
+all and a gone other: DataCloneError: Failed to execute 'postMessage' on 'Window': Value at index 6 does not have a transferable type.
+  left: 8 2 3 9
+  and with one twice: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 6 is a duplicate of an earlier ArrayBuffer.
+all and a gone memory: TypeError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 2 is not detachable and could not be transferred.
+  left: 0 2 3 0
+  and with one twice: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 6 is a duplicate of an earlier ArrayBuffer.
+gone port, buffer: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is already detached.
+gone buffer, port: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is already detached.
+gone bitmap, buffer: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is already detached.
+gone port, bitmap: DataCloneError: Failed to execute 'postMessage' on 'Window': ImageBitmap at index 0 is already detached.
+gone offscreen, port: DataCloneError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 0 is already detached.
+gone offscreen, bitmap: DataCloneError: Failed to execute 'postMessage' on 'Window': ImageBitmap at index 0 is already detached.
+gone drawn, port: InvalidStateError: Failed to execute 'postMessage' on 'Window': OffscreenCanvas at index 0 has an associated context.
+gone drawn, buffer: DataCloneError: Failed to execute 'postMessage' on 'Window': ArrayBuffer at index 0 is already detached.
+gone drawn, bitmap: DataCloneError: Failed to execute 'postMessage' on 'Window': ImageBitmap at index 0 is already detached.
+a port by itself: Error: the getter's
+a port by itself, no getter: DataCloneError: Failed to execute 'postMessage' on 'MessagePort': Port at index 0 contains the source port.
+a port by itself and a gone one: DataCloneError: Failed to execute 'postMessage' on 'MessagePort': Port at index 0 contains the source port.
+clone of a gone buffer: DataCloneError: Failed to execute 'structuredClone' on 'Window': ArrayBuffer at index 0 is already detached.
+clone of a gone port: DataCloneError: Failed to execute 'structuredClone' on 'Window': Port at index 0 is already neutered.
+  left: 0 0 0 0
+all came 2 false
+port2 has before it goes
+port2 has it is alive

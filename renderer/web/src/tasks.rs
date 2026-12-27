@@ -4,6 +4,7 @@
 //!
 //! Time is the path's own: it stands still while nothing asks for it, and goes on to the next task when no other is left.
 
+use crate::animation;
 use crate::document;
 use crate::event;
 use crate::fonts;
@@ -12,13 +13,16 @@ use crate::frames;
 use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
+use crate::performance;
 use crate::platform;
 use crate::refresh;
 use crate::rendering::{self, Frames};
 use crate::request::{self, Request, Use};
+use crate::security_policy;
 use crate::shown;
 use crate::visit::{self, Happened};
 use crate::window;
+use crate::worker;
 use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -68,7 +72,8 @@ record! {
         idles: List<Value>,
         /// HTML §3.1.3 "load timing info": when the steps of the load came, as `STEPS` has them, or holes.
         times: List<Value>,
-        /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one.
+        /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one, and
+        /// what `module::runs` notes of classic ones.
         pub modules: Ref<Map>,
         /// HTML §8.1.5.3 "import map", once there is one or a specifier was resolved.
         pub import_map: Ref<ImportMap>,
@@ -508,6 +513,35 @@ pub fn next(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<(Machine, Op
     Some((Machine::of(machine), given))
 }
 
+/// HTML §8.10 Animation frames, which a window has and a dedicated worker.
+pub const FRAMES: &[Built] = &[
+    does("requestAnimationFrame", |call| {
+        let callback = call.given(0);
+        let r = rendering::of(call.interpreter, call.mem);
+        let id = call.mem.get(r).last + 1;
+        let pair = [Value::number(f64::from(id)), callback];
+        let frames = call.mem.get(r).callbacks.extend(call.mem, pair);
+        let all = call.mem.edit(r);
+        (all.last, all.callbacks) = (id, frames);
+        rendering::ask(call.interpreter, call.mem);
+        Ok(Value::number(f64::from(id)))
+    }),
+    does("cancelAnimationFrame", |call| {
+        let id = call.given(0);
+        let frames = call
+            .mem
+            .get(rendering::of(call.interpreter, call.mem))
+            .callbacks;
+        let found = (0..frames.len())
+            .step_by(2)
+            .find(|i| frames.get(call.mem, *i) == Some(id));
+        if let Some(found) = found {
+            frames.set(call.mem, found + 1, Value::HOLE);
+        }
+        Ok(Value::UNDEFINED)
+    }),
+];
+
 pub const TIMERS: &[Built] = &[
     does("setTimeout", |call| start(call, false)),
     does("setInterval", |call| start(call, true)),
@@ -521,17 +555,6 @@ pub const TIMERS: &[Built] = &[
     does("reportError", |call| {
         let given = operands([call.given(0)]);
         Err(Stop::Run(web(call.interpreter.store).report, given))
-    }),
-    does("requestAnimationFrame", |call| {
-        let callback = call.given(0);
-        let r = rendering::of(call.interpreter, call.mem);
-        let id = call.mem.get(r).last + 1;
-        let pair = [Value::number(f64::from(id)), callback];
-        let frames = call.mem.get(r).callbacks.extend(call.mem, pair);
-        let all = call.mem.edit(r);
-        (all.last, all.callbacks) = (id, frames);
-        rendering::ask(call.interpreter, call.mem);
-        Ok(Value::number(f64::from(id)))
     }),
     does("requestIdleCallback", |call| {
         let callback = call.given(0);
@@ -552,20 +575,6 @@ pub const TIMERS: &[Built] = &[
             && let Some(found) = idles.get(call.mem, id as u32 - 1)
         {
             call.mem.edit(task(found)).machine = Value::HOLE;
-        }
-        Ok(Value::UNDEFINED)
-    }),
-    does("cancelAnimationFrame", |call| {
-        let id = call.given(0);
-        let frames = call
-            .mem
-            .get(rendering::of(call.interpreter, call.mem))
-            .callbacks;
-        let found = (0..frames.len())
-            .step_by(2)
-            .find(|i| frames.get(call.mem, *i) == Some(id));
-        if let Some(found) = found {
-            frames.set(call.mem, found + 1, Value::HOLE);
         }
         Ok(Value::UNDEFINED)
     }),
@@ -615,6 +624,11 @@ pub const IDLE: &[Built] = &[
 /// HTML §8.7 "timer initialization steps".
 fn start(call: &mut Call<'_, '_>, repeats: bool) -> Result<Value, Stop> {
     let handler = call.given(0);
+    if text::is_text(handler)
+        && security_policy::blocks_eval(call.interpreter, call.mem, handler).is_some()
+    {
+        return Ok(Value::int(0));
+    }
     let delay = call.given(1).as_number().expect("a number was made of it");
     let global = call.interpreter.intrinsic(call.mem, Intrinsic::Global);
     let rest: Vec<Value> = call.arguments.iter().skip(2).copied().collect();
@@ -675,7 +689,8 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
             s.catch_at(THREW);
             let (handler, window) = (s.at(B), s.at(renderer_js::machine::D));
             if text::is_text(handler) {
-                return s.run(Machine::Evaluate, [handler], GOT, RETURNED);
+                let given = [handler, Value::TRUE];
+                return s.run(Machine::Evaluate, given, GOT, RETURNED);
             }
             let given = s.mem.get(s.row(renderer_js::machine::C)).cells;
             let given: Vec<Value> = (0..given.len())
@@ -719,11 +734,17 @@ pub fn callbacks(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             let r = rendering::of(s.interpreter, s.mem);
+            let now = match worker::of_realm(s.mem, s.interpreter.realm) {
+                Some(_) => {
+                    rendering::has_come(s.mem, r);
+                    performance::now(s.interpreter, s.mem)
+                }
+                None => animation::told(s.interpreter, s.mem),
+            };
             let frames = std::mem::take(&mut s.mem.edit(r).callbacks);
             let all = Row::value(Row::of(s.mem, frames));
             s.set(ALL, all);
             s.set_number(DONE, 0.0);
-            let now = now(s.interpreter, s.mem);
             s.set_number(NOW, now);
             s.to(TURN)
         }

@@ -1,0 +1,10 @@
+<!doctype html><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="1px"><meta name="Color-Scheme" content=" dark only"><meta name="color-scheme" content="light"><style>
+* { margin: 0 } html { overflow: hidden } body { font: 10px/1 Ahem } iframe { border: 0; width: 60px; height: 24px; float: left; margin: 3px } div { clear: both; height: 1px } p { width: 90px; height: 90px; overflow: scroll; float: left; margin: 4px } b { display: block; height: 190px; width: 190px } s { text-decoration: none }
+</style><body>xxx <span style="color-scheme: light">x <s style="color: CanvasText">x</s></span> <u style="background: Canvas; color: LinkText">xx</u><div></div>
+<script>
+const box = "<style>*{margin:0;overflow:hidden}p{width:20px;height:10px;background:currentColor;border:3px solid Canvas}@media(prefers-color-scheme:dark){p{color:red}}</style><p></p>";
+for (const [own, inner] of [["", ""], ["", "dark"], ["light", ""], ["light", "light dark"], ["dark", ""], ["light dark", "dark light"], ["only dark", "light"], ["normal", "light dark"], ["light", "dark"]]) {
+  const frame = document.createElement("iframe"); frame.style.colorScheme = own; frame.srcdoc = (inner && "<meta name=color-scheme content='" + inner + "'>") + box; document.body.append(frame);
+}
+document.body.insertAdjacentHTML("beforeend", "<div></div><p><b></b></p><p style='scrollbar-color: #c00 #0c08'><b></b></p>");
+</script>

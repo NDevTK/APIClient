@@ -110,6 +110,7 @@ pub mod request;
 pub mod resize;
 pub mod scan;
 pub mod scheduler;
+pub mod scheme;
 pub mod script;
 pub mod search_params;
 pub mod security_policy;
@@ -142,6 +143,7 @@ pub mod tokens;
 mod touch;
 pub mod traversal;
 pub mod tree;
+mod trusted_types;
 mod typing;
 pub mod uncalled;
 pub mod unload;
@@ -211,6 +213,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<security_policy::Policy>(),
+    Kind::of::<security_policy::Container>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
@@ -314,6 +317,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CookieStore, &[cookie_store::STORE]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
+    (Home::TrustedHTML, &[trusted_types::VALUE]),
+    (Home::TrustedScript, &[trusted_types::VALUE]),
+    (Home::TrustedScriptURL, &[trusted_types::VALUE]),
+    (Home::TrustedTypePolicy, &[trusted_types::POLICY]),
+    (Home::TrustedTypePolicyFactory, &[trusted_types::FACTORY]),
     (Home::CryptoKey, &[subtle::KEY]),
     (Home::CSSConditionRule, &[stylesheet::CONDITION]),
     (Home::CSSContainerRule, &[stylesheet::CONTAINER]),
@@ -366,7 +374,10 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SpeechSynthesisVoice, &[]),
     (Home::StyleMedia, &[browser::STYLE_MEDIA]),
     (Home::SubtleCrypto, &[subtle::MEMBERS]),
-    (Home::DedicatedWorkerGlobalScope, &[worker::DEDICATED]),
+    (
+        Home::DedicatedWorkerGlobalScope,
+        &[worker::DEDICATED, tasks::FRAMES],
+    ),
     (Home::Worker, &[worker::WORKER]),
     (Home::WorkerGlobalScope, &[worker::GLOBAL, fonts::SOURCE]),
     (Home::WorkerLocation, &[]),
@@ -461,6 +472,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::File, &[blob::FILE]),
     (Home::FileList, &[blob::LIST]),
     (Home::FileReader, &[file_reader::MEMBERS]),
+    (Home::FileReaderSync, &[file_reader::SYNC]),
     (Home::FontFace, &[fonts::FACE, fonts::DESCRIPTORS]),
     (Home::FontFaceSet, &[fonts::SET]),
     (Home::FontFaceSetLoadEvent, &[event::NEW_ONE]),
@@ -650,8 +662,10 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         storage::WINDOW,
         fetch::WINDOW,
         tasks::TIMERS,
+        tasks::FRAMES,
         canvas::CREATES,
         crypto::WINDOW,
+        trusted_types::WINDOW,
         indexed_db::members::WINDOW,
         caches::WINDOW,
         cookie_store::WINDOW,

@@ -20,7 +20,7 @@ use crate::style::Style;
 use crate::styles::{Kind as ElementKind, Near, On, Styles};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
-use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, node, shadow};
+use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, attributes, node, shadow};
 use renderer_heap::{Derived, Heap, Mem, Ref};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
@@ -116,7 +116,6 @@ pub struct Maker {
     shared: HashMap<Key, Shared, Seeded>,
     /// The blocks of `style` attributes and of hints, by their texts.
     blocks: HashMap<Text, Arc<Block>, Seeded>,
-    own: QName,
     /// Styles that were made, for measurements.
     pub made: u32,
 }
@@ -366,6 +365,41 @@ impl Resolver {
         Some(maker.made_over(&subject, &over, How::Once).0)
     }
 
+    /// The style of an element with what its animations make of it now, once it has its own.
+    pub fn moved(
+        &self,
+        maker: &mut Maker,
+        rules: &Scopes,
+        of: Matching<'_>,
+        element: Ref<Node>,
+    ) -> Option<Arc<Style>> {
+        let entry = self.entries.get(element)?;
+        let around = shadow::around(of.store, of.mem, element);
+        let around = around.and_then(|r| self.entries.get(r));
+        let root = self.root_style(of.mem, element);
+        let subject = Subject {
+            rules,
+            of,
+            element,
+            around: around.map(|entry| &entry.style),
+            root: root.as_ref(),
+            found: &self.holding(
+                maker,
+                rules,
+                of,
+                (element, false),
+                &entry.rules,
+                &Cell::new(false),
+            ),
+            containers: &|| self.sizes(of, element, false),
+        };
+        let layers = of.elements.effects(element, None);
+        Some(match layers.is_empty() {
+            true => entry.plain.clone(),
+            false => maker.moved(&subject, &entry.plain, &layers),
+        })
+    }
+
     /// The style that a child of an element would have by these declarations alone, once the element has its own; or what they are to an
     /// element that is around nothing.
     pub fn within(
@@ -433,7 +467,7 @@ impl Resolver {
     ) -> Option<Vec<Frame>> {
         let entry = self.entries.get(element)?;
         let says = |all: &[Declaration]| all.iter().any(|one| motion::is_name(one.of));
-        let own = attribute(store, mem, element, QName::plain(store.name("style")));
+        let own = style_of(store, mem, element);
         let own = own.filter(|text| says(&block::read(store, text, false).declarations));
         let by_rule = || {
             let mut found = entry.rules.iter().rev();
@@ -475,7 +509,6 @@ impl Maker {
             styles: Styles::new(store, environment, rules.registered.clone()),
             shared: HashMap::default(),
             blocks: HashMap::default(),
-            own: QName::plain(store.name("style")),
             made: 0,
         }
     }
@@ -604,7 +637,7 @@ impl Maker {
         let hints = hints(store, mem, element);
         let hints =
             (!hints.is_empty()).then(|| self.block(store, Text::from(hints.as_str()), false));
-        let own = attribute(store, mem, element, self.own)
+        let own = style_of(store, mem, element)
             .map(|text| of.elements.exact_style(element).unwrap_or(text));
         let own = own.map(|text| self.block(store, text, of.quirks));
         let is_svg = |r: Ref<Node>| mem.get(r).name().space() == Space::Svg;
@@ -732,6 +765,12 @@ fn declared<'a>(rules: &'a Scopes, found: &[Found]) -> Vec<Declared<'a>> {
         Declared::of_rule(used, at.rule, (found.context, at.layer))
     };
     found.iter().map(one).collect()
+}
+
+/// The text of the attribute `style`, unless a policy refuses it.
+fn style_of(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<Text> {
+    let value = attributes::style(store, mem, element)?;
+    Some(text::whole(store, mem, value))
 }
 
 fn attribute(store: &Store, mem: &Mem, element: Ref<Node>, name: QName) -> Option<Text> {

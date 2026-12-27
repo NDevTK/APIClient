@@ -27,6 +27,8 @@ use crate::member::{Built, attribute, does, web};
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
+use crate::scheme;
+use crate::script;
 use crate::security_policy;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
@@ -49,6 +51,7 @@ use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_xml::Parser as Xml;
+use url::Url;
 
 record! {
     /// HTML §7.3.1 "navigable".
@@ -79,8 +82,8 @@ record! {
         pub xml: Ref<Xml>,
         /// The essence of the type of the document that it shows, or that comes with the next task. A hole for `text/html`.
         kind: Value,
-        /// Those of the reply that brought it, or none.
-        headers: Ref<Headers>,
+        /// The reply that brought it, or none.
+        reply: Ref<body::Response>,
         /// HTML §4.12.1.1 "pending parsing-blocking script".
         pub blocks: Ref<Request>,
         /// The script element whose end tag the parser met, while the microtasks before it run.
@@ -419,7 +422,7 @@ fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Fram
 }
 
 /// Nobody waits any more for what a realm asked for.
-pub(crate) fn drop_requests(interpreter: &Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
+pub(crate) fn drop_requests(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
     let requests = mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
@@ -469,7 +472,7 @@ fn leaves_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame
 }
 
 /// Its navigation that is under way ends.
-fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     if let Some(r) = std::mem::take(&mut mem.edit(frame).request).some() {
         request::cancel(interpreter, mem, r);
     }
@@ -625,7 +628,10 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
             let aim = aim_of(interpreter, mem, element);
             let r = history::request(interpreter, mem, to, &aim);
             if image::is_lazy(interpreter, mem, element) {
-                mem.edit(r).element = element;
+                // What its container says by now is what it is asked for with, whenever that is.
+                let policy = script::policy_attribute(interpreter, mem, element);
+                let of = mem.edit(r);
+                (of.element, of.policy) = (element, policy);
                 is_there(interpreter, mem, frame);
                 cancel(interpreter, mem, frame);
                 mem.edit(frame).request = r;
@@ -752,7 +758,7 @@ fn show(
 ) {
     let of = mem.edit(frame);
     (of.comes, of.is_far) = (number, of.is_far & !COMES);
-    (of.kind, of.headers) = (Value::HOLE, Ref::NONE);
+    (of.kind, of.reply) = (Value::HOLE, Ref::NONE);
     let machine = web(interpreter.store).frame_shows;
     let encoding = Value::int(encoding.number().into());
     tasks::queue(
@@ -815,6 +821,10 @@ pub fn navigate(
             );
         }
         if whole.starts_with("javascript:") {
+            let element = mem.get(frame).element;
+            if security_policy::blocks_navigation(interpreter, mem, element, to) {
+                return;
+            }
             // It runs in the window that it goes to, which this makes.
             let realm = self::realm(interpreter, mem, frame);
             within(interpreter, mem, realm, |interpreter, mem| {
@@ -888,6 +898,53 @@ fn is_elsewhere(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>,
     tasks::queue(interpreter, mem, web(interpreter.store).frame_shows, given);
 }
 
+/// Content Security Policy §6.4.2.1 "frame-ancestors Navigation Response Check", or, where no policy has that directive, HTML §7.4.4 The
+/// `X-Frame-Options` header, for a document whose ancestors are all of its origin.
+fn refuses(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    frame: Ref<Frame>,
+    r: Ref<body::Response>,
+) -> bool {
+    let store: &Store = interpreter.store;
+    let headers = body::headers(mem, r);
+    let mut get = |name| {
+        let value = Headers::get(store, mem, headers, name)?;
+        Some(text::whole(store, mem, value).to_string())
+    };
+    let mut all = Vec::new();
+    for (name, is_enforced) in security_policy::HEADERS {
+        let header = get(name).unwrap_or_default();
+        let of = csp::split(&header).map(|text| (text.to_owned(), csp::Policy::parse(text)));
+        let of = of.filter_map(|(text, policy)| Some((is_enforced, text, policy?)));
+        all.extend(of.filter(|of| of.2.directive("frame-ancestors").is_some()));
+    }
+    let options = get("x-frame-options").unwrap_or_default();
+    if !all.iter().any(|of| of.0) {
+        let options = options.to_ascii_lowercase();
+        if options.split(',').any(|of| of.trim() == "deny") {
+            return true;
+        }
+    }
+    let above = std::iter::successors(above(mem, frame), |at| above(mem, *at));
+    let origin = |at: Ref<Frame>| {
+        let realm = mem.get(at).realm.some()?;
+        let origin = window::origin_of(mem, window::of_realm(mem, realm));
+        Url::parse(&text::whole(store, mem, origin).to_string(), None)
+    };
+    let around: Vec<Option<Url>> = above.map(origin).collect();
+    let (own, status, _) = body::parts(mem, r);
+    let own = text::whole(store, mem, own).to_string();
+    let own = Url::parse(&own, None);
+    all.retain(|(_, _, policy)| policy.blocks_ancestors(&around, own.as_ref()));
+    if let Some(own) = &own {
+        for violated in &all {
+            security_policy::reports_frame(interpreter, mem, violated, own, status);
+        }
+    }
+    all.iter().any(|of| of.0)
+}
+
 /// §7.4.6 "load a document" of what came, in the realm around the frame.
 ///
 /// Residual. Not covered: pictures, sound and video, which leave an empty document here. The next diff builds: the documents that §7.5.6
@@ -906,7 +963,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     if answer == Value::TRUE {
         return is_elsewhere(interpreter, mem, frame, number);
     }
-    if answer == Value::NULL || body::refuses_frames(store, mem, body::of(answer)) {
+    if answer == Value::NULL || refuses(interpreter, mem, frame, body::of(answer)) {
         return is_elsewhere(interpreter, mem, frame, 0);
     }
     let reply = body::of(answer);
@@ -942,7 +999,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     let to = body::shown_address(store, mem, reply, mem.get(r).address);
     show(interpreter, mem, frame, (to, text, encoding), number);
     set_kind(store, mem, frame, kind);
-    mem.edit(frame).headers = body::headers(mem, reply);
+    mem.edit(frame).reply = reply;
 }
 
 /// Another document takes the place of the one that the frame shows, with this text for its parser.
@@ -954,7 +1011,7 @@ pub fn commit(
     text: Value,
 ) {
     let of = mem.edit(frame);
-    (of.kind, of.headers) = (Value::HOLE, Ref::NONE);
+    (of.kind, of.reply) = (Value::HOLE, Ref::NONE);
     comes_in(interpreter, mem, frame, (address, Encoding::UTF_8));
     loading::takes(interpreter, mem, frame, text);
 }
@@ -984,8 +1041,8 @@ fn comes_in(
     within(interpreter, mem, realm, |interpreter, mem| {
         let document = window::document(interpreter, mem);
         node::set_encoding(mem, document, encoding);
-        if let Some(headers) = mem.get(frame).headers.some() {
-            security_policy::of_reply(interpreter, mem, headers);
+        if let Some(reply) = mem.get(frame).reply.some() {
+            security_policy::of_reply(interpreter, mem, reply);
         }
         loading::begin(interpreter, mem, frame);
         let of = mem.edit(frame);
@@ -1049,19 +1106,28 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
         let element = s.mem.get(frame).element;
         let found = boxes::ready_as_is(s).map(|styled| {
             let size = |view: Option<View<'_>>| {
+                let shows = view.as_ref().map_or(0, |view| {
+                    scheme::within(&view.style(element), styled.schemes)
+                });
                 let own = view.and_then(|view| view.own(element).map(|own| content_size(&own)));
-                own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32))
+                let size = own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32));
+                (size, shows)
             };
             boxes::view(s.interpreter, s.mem, &styled, size)
         });
         s.interpreter.enter_realm(s.mem, home);
-        let size = found?;
-        if s.mem.edit(extent).measure(size, count) {
+        let (size, shows) = found?;
+        if s.mem.edit(extent).measure(size, shows, count) {
             let realm = s.mem.get(frame).realm;
             within(s.interpreter, s.mem, realm, window::is_resized);
         }
     }
     Ok(())
+}
+
+/// HTML §7.3.1.1: the document of the frame whose realm runs is the "initial about:blank" that it began with.
+pub fn is_initial(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(current(interpreter, mem)).is_initial != 0
 }
 
 /// The documents of the page's frames that this renderer has, each with how often something in it was scrolled, how often something was
@@ -1084,13 +1150,14 @@ pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u
         .collect()
 }
 
-/// The document that a container shows in its box of this size, for a picture of it in a world of its own. None for one of another
+/// The document that a container shows in its box of this size, with these bits of `scheme`, for a picture of it in a world of its own. None for one of another
 /// renderer.
 pub fn pictured(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     element: Ref<Node>,
     size: [u32; 2],
+    shows: u16,
 ) -> Option<Ref<Node>> {
     let frame = of_element(interpreter, mem, element)?;
     let Frame { realm, is_far, .. } = *mem.get(frame);
@@ -1100,7 +1167,7 @@ pub fn pictured(
     let window = window::of_realm(mem, realm);
     let extent = mem.get(window).extent;
     let count = mem.get(extent).measured;
-    mem.edit(extent).measure(Some(size), count);
+    mem.edit(extent).measure(Some(size), shows, count);
     Some(mem.get(window).document)
 }
 

@@ -119,6 +119,33 @@ fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
     }
 }
 
+/// The headers that the lines say which a file begins with.
+fn headers_of(file: &[u8]) -> Vec<(String, String)> {
+    let text = String::from_utf8_lossy(file);
+    let lines = text.lines().map_while(|line| {
+        let line = line
+            .strip_prefix("<!-- header ")
+            .or(line.strip_prefix("// header "))?;
+        let (name, value) = line.split_once(": ")?;
+        Some((name.to_owned(), value.trim_end_matches(" -->").to_owned()))
+    });
+    lines.collect()
+}
+
+/// What comes of a request whose answer is a redirect to the address: which of its guards that does not match, and whether one of these is
+/// enforced.
+fn redirected(sent: &Sent, to: &str) -> (Vec<u32>, bool) {
+    let to = url::Url::parse(to, None).expect("an address");
+    let (mut violates, mut is_forbidden) = (Vec::new(), false);
+    for (place, of) in (0..).zip(&sent.guards) {
+        if !csp::Guard::new(&of.words, &of.own).allows(&to, 1) {
+            violates.push(place);
+            is_forbidden |= of.is_enforced;
+        }
+    }
+    (violates, is_forbidden)
+}
+
 /// The key of this name, as chrome.mjs presses it.
 fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
     let one = name.chars().next().expect("a key");
@@ -280,7 +307,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let (units, encoding) = encoding::text(&bytes, Kind::Html, None, None);
     let markup = String::from_utf16(&units).expect("whole characters");
     let mut acts = acts(&markup).into_iter();
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
@@ -288,8 +315,15 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
+    let headers = headers_of(&bytes);
+    let policies: Vec<(bool, &str)> = headers
+        .iter()
+        .map(|(name, value)| (!name.ends_with("-Only"), &value[..]))
+        .collect();
     let visit = Visit {
         encoding,
+        status: 200,
+        policies: &policies,
         ..Visit::of(&sources)
     };
     pages.open(&mut world, &visit);
@@ -416,10 +450,27 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         .next()
                         .expect("a first part")
                         .to_owned();
+                    let led = address.strip_prefix("to?").map(|to| {
+                        let to = url::percent::decode(to.as_bytes(), false);
+                        let to = String::from_utf8(to).expect("a text");
+                        match to.contains("://") {
+                            true => to,
+                            false => format!("{origin}/{to}"),
+                        }
+                    });
+                    let (violates, is_forbidden) = led
+                        .as_ref()
+                        .map_or((Vec::new(), false), |to| redirected(&sent, to));
+                    let address = led.as_deref().map_or(address, |to| {
+                        let path = to.strip_prefix(origin);
+                        path.map_or("of another server", |path| &path[1..])
+                            .to_owned()
+                    });
                     let is_image = sent.destination == Destination::Image;
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
+                        _ if is_forbidden => Answer::Forbidden(violates),
                         _ if sent.loads != 0 => Answer::Elsewhere,
                         _ if sent.frame.is_some() && sent.is_far(origin) => Answer::Elsewhere,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
@@ -452,7 +503,11 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         Ok(body) if asked.purpose == Use::Media => media(&body),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
-                            Answer::Reply(good(url, &kind_of(&address), source))
+                            let headers = headers_of(&source);
+                            let mut reply = good(url, &kind_of(&address), source);
+                            reply.headers.extend(headers);
+                            (reply.violates, reply.redirected) = (violates, led.is_some());
+                            Answer::Reply(reply)
                         }
                     };
                     pages.passes_to(&mut world, asked.id, at);
@@ -533,7 +588,7 @@ fn at_once(address: &str, query: &str) -> Reply {
         match comes {
             Comes::Head(head) => whole = head,
             Comes::Bytes(bytes) => body.extend(bytes),
-            Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) => {}
+            Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {}
         }
     }
     Reply { body, ..whole }
@@ -655,10 +710,21 @@ impl Sockets {
     }
 }
 
+const MODES: [(u32, bool); 4] = [(1 << 20, false), (1 << 20, true), (100, false), (100, true)];
+
 fn check(name: &str) {
+    check_in(name, &MODES);
+}
+
+/// `check` of a page with many documents, whose world is large at each of its rests: whole, and in pieces that are parked.
+fn check_large(name: &str) {
+    check_in(name, &[MODES[0], MODES[3]]);
+}
+
+fn check_in(name: &str, modes: &[(u32, bool)]) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
-    for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
+    for &(quantum, parks) in modes {
         // What is made of the page's address prints as one from outside.
         let found = run(name, quantum, parks).into_iter();
         let found: Vec<_> = found.map(|line| line.replace("unknown() ", "")).collect();
@@ -715,6 +781,7 @@ fn a_request_says_its_referrer_as_in_chrome() {
 fn a_worker_runs_beside_the_page_as_in_chrome() {
     check("worker");
     check("worker_module");
+    check("worker-more");
 }
 
 #[test]
@@ -765,6 +832,21 @@ fn a_fragment_is_scrolled_to_and_a_place_given_back() {
 #[test]
 fn a_document_that_loads_with_a_fragment_stays_at_its_target() {
     check("fragment-loads");
+}
+
+#[test]
+fn errors_and_pictures_are_cloned_as_in_chrome() {
+    check("clone-more");
+}
+
+#[test]
+fn what_is_transferred_goes_once_the_value_is_copied() {
+    check("transfer-order");
+}
+
+#[test]
+fn a_fragment_scrolls_no_picture_in_a_frame() {
+    check("fragment-svg");
 }
 
 #[test]
@@ -971,6 +1053,36 @@ fn navigations_tell_and_keep_what_they_do_in_chrome() {
 #[test]
 fn a_script_intercepts_a_navigation_as_in_chrome() {
     check("intercepts");
+}
+
+#[test]
+fn a_policy_forbids_what_is_inline_as_in_chrome() {
+    check_large("policies-inline");
+}
+
+#[test]
+fn a_policy_forbids_requests_as_in_chrome() {
+    check_large("policies-requests");
+}
+
+#[test]
+fn the_policies_of_headers_hold_as_in_chrome() {
+    check("policies-headers");
+}
+
+#[test]
+fn an_inline_script_stands_in_its_document_as_in_chrome() {
+    check("inline-places");
+}
+
+#[test]
+fn what_takes_a_trusted_value_is_as_in_chrome() {
+    check("trusted-types");
+}
+
+#[test]
+fn a_script_counts_as_trusted_as_in_chrome() {
+    check("trusted-scripts");
 }
 
 #[test]
@@ -1506,6 +1618,11 @@ fn the_units_of_a_font_come_to_what_they_do_in_chrome() {
 #[test]
 fn an_outline_changes_no_layout() {
     check("outlines");
+}
+
+#[test]
+fn colours_are_those_of_the_scheme_as_in_chrome() {
+    check("color-schemes");
 }
 
 #[test]

@@ -7,20 +7,25 @@
 //! much text that answers late, an empty box where an advertisement stands, and a frame that scrolls without a bar.
 
 use crate::{Pages, tasks};
+pub use raster::list::Moves;
 use raster::path::Rect;
+use raster::scroll_bar::Colors;
 use renderer_base::Work;
 use renderer_dom::{Changes, Node};
 use renderer_faces::Shared;
-use renderer_heap::{Mem, Ref, World};
+use renderer_heap::{Mem, Ref, Value, World};
 use renderer_js::interpret::Interpreter;
 use renderer_layout::lines::There;
 use renderer_layout::place::Laid;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
-use renderer_paint::{Caret, Hole, Page, Painted, Painter, Seen};
+use renderer_paint::{Caret, Changing, Hole, Moving, Page, Painted, Painter, Seen, bar_colors};
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
-use renderer_web::{canvas, document, frames, member, rendering, sheets, window};
+use renderer_web::select::Answers;
+use renderer_web::sheets::Styled;
+use renderer_web::{canvas, document, frames, member, node, rendering, scheme, sheets, window};
+use std::sync::Arc;
 use std::task::Poll;
 
 /// What a page shows.
@@ -33,14 +38,23 @@ pub struct Picture {
     pub scrolled: [u32; 2],
     /// How wide the window's scroll bar at its right is, and how high the one below.
     pub bars: [u32; 2],
+    pub bar_colors: Colors,
     /// The same for a window that is a frame in another.
     seen: Seen,
     /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
     /// window: left, top, right and bottom of each part.
     pub wheels: u32,
     pub holds: Vec<[u32; 4]>,
-    /// How many milliseconds later something in it that is seen is another by an animation alone.
-    pub moves: Option<f64>,
+    /// Of each hole the scheme that what it shows has around it.
+    schemes: Vec<u16>,
+}
+
+/// What the next pictures of a page are made of while nothing but animations change it.
+pub struct Motion {
+    styled: Arc<Styled>,
+    /// The animations of the page's own document that are seen, and the boxes that they change without another painting.
+    seen: Vec<Value>,
+    moving: Vec<Moving>,
 }
 
 /// What a picture is of: another one is needed where one of these is another. How often the documents of the page and its frames changed,
@@ -55,6 +69,9 @@ pub struct Painting {
     all: Vec<One>,
     /// How many of them are painted.
     done: usize,
+    /// See `One`: of the first of all.
+    next: Option<f64>,
+    motion: Option<Motion>,
 }
 
 struct One {
@@ -66,6 +83,9 @@ struct One {
     is_begun: bool,
     /// What it shows.
     shows: Option<Picture>,
+    /// How many milliseconds later something in it that is seen is another by an animation alone.
+    next: Option<f64>,
+    motion: Option<Motion>,
 }
 
 impl One {
@@ -77,6 +97,8 @@ impl One {
             canvases: canvas::Shown::default(),
             is_begun: false,
             shows: None,
+            next: None,
+            motion: None,
         }
     }
 
@@ -106,6 +128,10 @@ impl One {
         let store = interpreter.store;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
         let images = boxes::images(interpreter, mem);
+        // Not the empty one that a frame begins with.
+        let is_around =
+            || !frames::is_initial(interpreter, mem) && scheme::is_around(interpreter, mem);
+        let around = self.within.is_some().then(is_around);
         let step = boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
                 return Poll::Ready(There::Yes);
@@ -115,16 +141,19 @@ impl One {
             let [first, _] = window.ends();
             let base = first.map(|side| LayoutUnit::ZERO - side);
             let size = window.whole().map(whole);
+            let root = node::document_element(mem, self.document).some();
             let seen = Seen {
                 port: [window.start, window.size],
                 whole: window.whole(),
                 at: [0, 1].map(|axis: usize| window.at[axis] - first[axis]),
                 bars: view.laid().run.bars(),
                 is_left: window.start[0] != LayoutUnit::ZERO,
+                colors: root.map_or(Colors::LIGHT, |root| bar_colors(&view.style(root))),
             };
             let corner = window.start.map(|side| whole(side) as f32);
             let caret = boxes::caret(store, mem, self.document);
             let page = Page {
+                around,
                 caret: caret.map(|(of, at)| Caret { of, at }),
                 image: &|address: &str, by_cors| {
                     boxes::image(store, mem, images, (address, by_cors))
@@ -143,6 +172,13 @@ impl One {
                     corner[1] + size[1] as f32,
                 ),
                 canvases: &self.canvases,
+                moves: &|r| {
+                    let [is_mapped, is_faded] = moving::changing(store, mem, r)?;
+                    Some(Changing {
+                        is_mapped,
+                        is_faded,
+                    })
+                },
             };
             let painter = self.painter.get_or_insert_with(|| Painter::new(page));
             painter.step(page, &mut faces.table(), work).map(|painted| {
@@ -150,7 +186,10 @@ impl One {
                     0 => holding(&view, &painted, size),
                     _ => vec![[0, 0, size[0], size[1]]],
                 };
+                let around = |hole: &Hole| scheme::within(&view.style(hole.of), styled.schemes);
+                let schemes = painted.holes.iter().map(around).collect();
                 self.shows = Some(Picture {
+                    schemes,
                     wheels: frames.wheels,
                     holds,
                     painted,
@@ -158,15 +197,22 @@ impl One {
                     window: window.size.map(whole),
                     scrolled: seen.at.map(whole),
                     bars: seen.bars.map(whole),
+                    bar_colors: seen.colors,
                     seen,
-                    moves: None,
                 });
                 There::Yes
             })
         });
         member::thread(interpreter).images = reads;
-        if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
-            shows.moves = moving::next(interpreter, mem, &styled, &mut faces.clone());
+        if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready())
+            && let Some((next, seen)) = moving::next(interpreter, mem, &styled, &mut faces.clone())
+        {
+            self.next = Some(next);
+            self.motion = Some(Motion {
+                styled,
+                seen,
+                moving: std::mem::take(&mut shows.painted.moving),
+            });
         }
         step
     }
@@ -203,19 +249,44 @@ fn cut(at: Rect, size: [u32; 2]) -> [u32; 4] {
 }
 
 impl Pages<'_> {
-    /// Brings the animations of the page and its frames to its time without a frame that they hear of, for who looks at it.
-    pub fn moves(&mut self, world: &mut World) {
+    /// Brings the animations of the page and its frames to its time without a frame that they hear of, for who looks at it. What of the last
+    /// picture is another by that, where the next one is no more than that, and how many milliseconds later something is again.
+    pub fn moves(
+        &mut self,
+        world: &mut World,
+        motion: Option<&Motion>,
+    ) -> Option<(Moves, Option<f64>)> {
         let interpreter = &mut self.interpreter;
         interpreter.stand(&world.mem, Self::path(world));
         let document = world.mem.get(world.anchor::<crate::Page>()).document;
         let mem = &mut world.mem;
-        let inner = frames::documents(interpreter, mem).into_iter();
-        let all: Vec<_> = [document].into_iter().chain(inner.map(|of| of.0)).collect();
-        for document in all {
-            frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
-                rendering::moves(interpreter, mem);
-            });
+        let mut is_other = false;
+        for (document, _) in frames::documents(interpreter, mem) {
+            let changed = frames::within_that_of(interpreter, mem, document, rendering::moves);
+            is_other |= !changed.is_empty();
         }
+        let changed = frames::within_that_of(interpreter, mem, document, rendering::moves);
+        let motion = motion.filter(|_| !is_other)?;
+        let mut moves = Moves::default();
+        let answers = Answers::new(interpreter.store, mem);
+        for r in changed {
+            let Some(own) = motion.moving.iter().find(|own| own.of == r) else {
+                if moving::has(mem, &motion.seen, r) {
+                    return None;
+                }
+                continue;
+            };
+            let style = motion.styled.moved(&answers, r)?;
+            if !own.follows(&style, &mut moves) {
+                return None;
+            }
+        }
+        answers.settled().ok()?;
+        let goes_on = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
+            moving::goes_on(interpreter, mem, &motion.seen)
+        };
+        let next = frames::within_that_of(interpreter, mem, document, goes_on);
+        Some((moves, next))
     }
 
     /// What a picture of the page would be of, or none while it is render-blocked.
@@ -280,10 +351,20 @@ impl Pages<'_> {
                 Poll::Ready(There::Comes | There::Never) => return Poll::Ready(None),
             }
             let shows = one.shows.as_mut();
-            for hole in shows.map_or(Vec::new(), |of| std::mem::take(&mut of.painted.holes)) {
-                let shown = frames::pictured(interpreter, mem, hole.of, hole.size());
+            let holes = shows.map(|of| {
+                let holes = std::mem::take(&mut of.painted.holes);
+                holes.into_iter().zip(std::mem::take(&mut of.schemes))
+            });
+            for (hole, scheme) in holes.into_iter().flatten() {
+                let shown = frames::pictured(interpreter, mem, hole.of, hole.size(), scheme);
                 let inner = shown.map(|document| One::new(document, Some((own, hole))));
                 painting.all.extend(inner);
+            }
+            let one = &mut painting.all[own];
+            let all = painting.next.into_iter().chain(one.next);
+            painting.next = all.min_by(f64::total_cmp);
+            if own == 0 {
+                painting.motion = one.motion.take();
             }
             painting.done += 1;
         }
@@ -292,6 +373,12 @@ impl Pages<'_> {
 }
 
 impl Painting {
+    /// How many milliseconds after what it shows something of that is another by an animation alone, and what the pictures up to another
+    /// change are made of.
+    pub fn moves(&mut self) -> Option<(f64, Option<Motion>)> {
+        Some((self.next?, self.motion.take()))
+    }
+
     /// The picture of the page with those of its frames in it.
     fn whole(&mut self) -> Option<Picture> {
         // Each stands behind the one that it is laid into, so the last goes first.
@@ -303,8 +390,6 @@ impl Painting {
             filled.reverse();
             let shows = shows.map(|mut of| {
                 let filled = filled.into_iter().map(|(hole, inner)| {
-                    let both = of.moves.into_iter().chain(inner.moves);
-                    of.moves = both.min_by(f64::total_cmp);
                     let is_larger = (0..2).any(|axis| inner.size[axis] > hole.size()[axis]);
                     if is_larger || !inner.holds.is_empty() {
                         of.holds.push(cut(hole.area, of.size));

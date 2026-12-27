@@ -28,6 +28,8 @@ record! {
         pub message: Value,
         /// What `stack` is once someone asked for it or wrote it, and before that a hole.
         pub shown: Value,
+        /// Of the SyntaxError of a script or a module a `Row` of its [[HostDefined]], its address and the line and the column, or else a hole.
+        place: Value,
     }
 }
 
@@ -118,7 +120,7 @@ impl Interpreter<'_> {
             }
         }
         let (trace, new) = mem.make::<Trace>(0);
-        (new.message, new.shown) = (message, Value::HOLE);
+        (new.message, new.shown, new.place) = (message, Value::HOLE, Value::HOLE);
         let trace = Value::handle::<{ tag::STATE }, _>(trace);
         self.set_field(mem, r, Name::TRACE, trace);
     }
@@ -159,8 +161,34 @@ impl Interpreter<'_> {
         }
     }
 
-    /// Where a value was thrown, if it was the last one that was.
-    pub fn thrown_place(&self, mem: &Mem, thrown: Value) -> Option<Place> {
+    /// Says where in a text the SyntaxError is.
+    pub fn place(&mut self, mem: &mut Mem, error: Value, place: Value) {
+        let trace = error.as_object().and_then(|r| Trace::of(self, mem, r));
+        let trace = trace.expect("an error of the engine's own has one");
+        mem.edit(trace).place = place;
+    }
+
+    /// Where a value was thrown, if it was the last one that was, or where the text is wrong that it is the SyntaxError of, and the
+    /// [[HostDefined]] of that text.
+    pub fn thrown_place(&mut self, mem: &mut Mem, thrown: Value) -> Option<(Place, Value)> {
+        let trace = thrown.as_object().and_then(|r| Trace::of(self, mem, r));
+        let place = trace.map_or(Value::HOLE, |trace| mem.get(trace).place);
+        if place != Value::HOLE {
+            let cells = mem.get(Row::at(place)).cells;
+            let [host, shown, line, column] =
+                [0, 1, 2, 3].map(|i| cells.get(mem, i).expect("each part of a place"));
+            let number = |of: Value| of.as_int().expect("a line or a column") as u32;
+            let shown = Shown::of(mem, shown);
+            let address = shown.address().map(|of| self.address_text(mem, of));
+            let (line, column) = shown.shift((number(line), number(column)));
+            let place = Place {
+                address,
+                line,
+                column,
+                ..Place::default()
+            };
+            return Some((place, host));
+        }
         let path = mem.get(self.path);
         let next = path.thrown_at.as_int().filter(|_| path.thrown == thrown)?;
         let call = Call {
@@ -169,7 +197,8 @@ impl Interpreter<'_> {
             op: Some(next.saturating_sub(1) as u32),
             constructs: false,
         };
-        self.place_in_trace(mem, call)
+        let host = self.host_of(mem, call.callee);
+        Some((self.place_in_trace(mem, call)?, host))
     }
 
     /// Gives a trace the calls that stand on the stack, `Error.stackTraceLimit` of them, below the last one of `below` where that is a
@@ -286,8 +315,9 @@ impl Interpreter<'_> {
             (FunctionKind::Statics, _) => Some("<static_initializer>".to_owned()),
             // The text that a timer is given is a script of its own to V8.
             (FunctionKind::Eval, Entry::Eval(around)) => {
+                let shown = self.shown_as(mem, call.callee);
                 let is_evaluated =
-                    around.site.is_some() || row_of(self.shown_as(mem, call.callee)).is_some();
+                    around.site.is_some() || matches!(Shown::of(mem, shown), Shown::By(_));
                 is_evaluated.then(|| "eval".to_owned())
             }
             // ECMAScript §20.2.1.1.1 CreateDynamicFunction names it so.
@@ -457,7 +487,8 @@ impl Interpreter<'_> {
         let number = number_of(mem, call.callee);
         let (source, _) = self.store.source_of(number);
         let at = self.store.code(number).place(op);
-        let (mut line, column) = source.position(at);
+        let shown = Shown::of(mem, self.shown_as(mem, call.callee));
+        let (mut line, column) = shown.shift(source.position(at));
         if let Entry::Function { .. } = source.entry
             && self.store.name("anonymous") != source.tree.functions[1].name
         {
@@ -475,13 +506,9 @@ impl Interpreter<'_> {
         {
             place.origin = Some(self.evaluated_at(mem, call.callee, site));
         } else {
-            let root = self.shown_as(mem, call.callee);
-            match row_of(root) {
-                Some(row) => {
-                    let caller = Call::at(mem, mem.get(row).cells, 0).expect("the call");
-                    place.origin = Some(self.evaluated_by(mem, caller));
-                }
-                None => place.address = Some(self.address_text(mem, root)),
+            match shown {
+                Shown::By(caller) => place.origin = Some(self.evaluated_by(mem, caller)),
+                Shown::At(address, _) => place.address = Some(self.address_text(mem, address)),
             }
         }
         if let Some(said) = source.said() {
@@ -502,7 +529,8 @@ impl Interpreter<'_> {
     pub fn function_in_trace(&self, mem: &Mem, call: Call) -> Option<(u32, u32)> {
         call.op?;
         let (source, number) = self.source_at(mem, call.callee);
-        Some(source.position(source.tree.functions[number as usize].from))
+        let shown = Shown::of(mem, self.shown_as(mem, call.callee));
+        Some(shown.shift(source.position(source.tree.functions[number as usize].from)))
     }
 
     /// What says where the text of a direct `eval` comes from: the call, and where that is evaluated itself the one around it.
@@ -532,8 +560,10 @@ impl Interpreter<'_> {
             {
                 at = around.site;
             } else {
-                let root = self.shown_as(mem, callee);
-                out += &placed(&self.address_text(mem, root), source.position(place));
+                let shown = Shown::of(mem, self.shown_as(mem, callee));
+                let address = shown.address().unwrap_or(Value::HOLE);
+                let place = shown.shift(source.position(place));
+                out += &placed(&self.address_text(mem, address), place);
             }
         }
         out + &")".repeat(ends)
@@ -554,13 +584,16 @@ impl Interpreter<'_> {
             ends += 1;
             let op = caller.op.expect("a call of the page's own");
             let place = source.position(self.store.code(number).place(op));
-            let root = self.shown_as(mem, caller.callee);
+            let shown = Shown::of(mem, self.shown_as(mem, caller.callee));
             if let Some(said) = source.said() {
                 out += &placed(said, place);
-            } else if let Some(row) = row_of(root) {
-                at = Call::at(mem, mem.get(row).cells, 0);
             } else {
-                out += &placed(&self.address_text(mem, root), place);
+                match shown {
+                    Shown::By(caller) => at = Some(caller),
+                    Shown::At(address, _) => {
+                        out += &placed(&self.address_text(mem, address), shown.shift(place));
+                    }
+                }
             }
         }
         out + &")".repeat(ends)
@@ -577,6 +610,26 @@ impl Interpreter<'_> {
             }
         }
         None
+    }
+
+    /// The `Row` that asked for it gets the address of the script that called what runs, the line and the column, unless it has another
+    /// already. It stays empty where no script of the page did.
+    #[cold]
+    pub fn place_of_step(&mut self, mem: &mut Mem, stack: &Stack) {
+        let Some(row) = self.wants_place.replace(Ref::NONE).some() else {
+            return;
+        };
+        if !mem.get(row).cells.is_empty() {
+            return;
+        }
+        let call = self.caller(mem, stack);
+        let Some(place) = call.and_then(|call| self.place_in_trace(mem, call)) else {
+            return;
+        };
+        let address = text::of_str(mem, &place.address.unwrap_or_default());
+        let [line, column] = [place.line, place.column].map(|of| Value::number(of.into()));
+        let cells = List::default().extend(mem, [address, line, column]);
+        mem.edit(row).cells = cells;
     }
 
     /// The line of a call in a trace: V8's `SerializeCallSiteInfo`.
@@ -639,8 +692,44 @@ const ERRORS: [Intrinsic; 10] = [
     Intrinsic::ProxyConstructor,
 ];
 
-fn row_of(v: Value) -> Option<Ref<Row>> {
-    (v.tag() == tag::STATE).then(|| Row::at(v))
+/// What `Interpreter::root` keeps of where a text comes from.
+#[derive(Clone, Copy)]
+enum Shown {
+    /// The call that evaluated it.
+    By(Call),
+    /// Its address, or what stands for one that has none, and the line and the column of that document that it begins at.
+    At(Value, (u32, u32)),
+}
+
+impl Shown {
+    fn of(mem: &Mem, v: Value) -> Shown {
+        if v.tag() != tag::STATE {
+            return Shown::At(v, (1, 1));
+        }
+        let cells = mem.get(Row::at(v)).cells;
+        if let Some(call) = Call::at(mem, cells, 0) {
+            return Shown::By(call);
+        }
+        let number = |i| cells.get(mem, i).and_then(Value::as_int);
+        let [line, column] = [1, 2].map(|i| number(i).expect("a line and a column") as u32);
+        Shown::At(cells.get(mem, 0).expect("an address"), (line, column))
+    }
+
+    fn address(self) -> Option<Value> {
+        match self {
+            Shown::By(_) => None,
+            Shown::At(address, _) => Some(address),
+        }
+    }
+
+    /// A place in the text as one in its document.
+    fn shift(self, (line, column): (u32, u32)) -> (u32, u32) {
+        let Shown::At(_, (first, from)) = self else {
+            return (line, column);
+        };
+        let column = if line == 1 { column + from - 1 } else { column };
+        (line + first - 1, column)
+    }
 }
 
 fn number_of(mem: &Mem, callee: Value) -> u32 {

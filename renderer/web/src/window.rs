@@ -17,6 +17,8 @@ use crate::member::{Act, Built, does, web};
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
+use crate::scheme;
+use crate::security_policy::Container;
 use crate::storage::Area;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
@@ -34,6 +36,7 @@ use renderer_js::machine::{A, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row, tag};
+use renderer_js::property::Key;
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -64,8 +67,8 @@ record! {
         pub senses: u32,
         /// What a script of its document stated for it: see `referrer`.
         pub policy: u32,
-        /// Those of `security_policy`, in the order in which they came.
-        pub policies: List<Value>,
+        /// Its "policy container", or none before a policy or a response stated something of it.
+        pub container: Ref<Container>,
         /// HTML §7.4.1 "session history entries".
         pub past: Ref<Past>,
         /// The body element whose event handlers for the window it has.
@@ -149,7 +152,8 @@ record! {
     /// How large a window is now: what shows the page, the browser's window around it and the screen, as in `visit::Window`. One in a
     /// frame has the last two from the page's own.
     pub struct Extent = 127 {
-        gap: u16,
+        /// The bits of `scheme`.
+        scheme: u16,
         /// Of one in a frame one more than the number of changes that the document around it had when it was looked at: see
         /// `frames::measures`. 0 before.
         pub measured: u32,
@@ -397,14 +401,14 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let of = mem.get(old);
     let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
-    let policies = of.policies;
+    let container = of.container;
     let sizes = mem.get(extent).sizes();
     let tasks = tasks::new(interpreter, mem);
     let new = make(interpreter, mem, document, held, (tasks, past, site));
     let extent = Extent::new(mem, sizes);
     let new = mem.edit(new);
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
-    (new.extent, new.policies) = (extent, policies);
+    (new.extent, new.container) = (extent, container);
     mem.edit(frame).realm = interpreter.realm;
     frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
@@ -433,7 +437,7 @@ pub fn begin(
     let of = mem.get(above);
     let (browser, hints) = (of.browser, of.hints);
     let creator = creator(interpreter, mem, above, address);
-    let policies = policies_of(mem, creator);
+    let container = container_of(interpreter, mem, above, address);
     let extent = Extent::new(
         mem,
         Sizes {
@@ -443,7 +447,7 @@ pub fn begin(
     );
     let of = mem.edit(new);
     (of.browser, of.hints, of.frame) = (browser, hints, frame);
-    (of.creator, of.extent, of.policies) = (creator, extent, policies);
+    (of.creator, of.extent, of.container) = (creator, extent, container);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
     }
@@ -482,7 +486,9 @@ pub fn begin_worker(
     (new.storages, new.refresh) = ([Value::HOLE; 2], Value::HOLE);
     let of = mem.get(above);
     let (browser, hints, site, extent) = (of.browser, of.hints, of.site, of.extent);
+    let container = container_of(interpreter, mem, above, address);
     let new = mem.edit(state);
+    new.container = container;
     (new.browser, new.hints, new.site, new.extent) = (browser, hints, site, extent);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     let value = Value::handle::<{ tag::STATE }, _>(state);
@@ -492,6 +498,11 @@ pub fn begin_worker(
     node::set_address(mem, document, address);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
+    }
+    // These are a window's.
+    for name in ["print", "unknown"] {
+        let key = Key::Name(interpreter.store.name(name));
+        interpreter.delete(mem, global, key);
     }
     if !is_secure(interpreter, mem) {
         crate::member::hide_secure(interpreter, mem);
@@ -517,11 +528,11 @@ pub fn begin_again(
     let agent = mem.get(mem.get(window).site).agent;
     shows(interpreter, mem, document, kept, agent);
     let creator = creator(interpreter, mem, above, address);
-    let policies = policies_of(mem, creator);
+    let container = container_of(interpreter, mem, above, address);
     let of = mem.edit(window);
     (of.document, of.held, of.past) = (document, held, past);
     (of.address, of.refresh, of.body) = (Value::HOLE, Value::HOLE, Ref::NONE);
-    (of.creator, of.fonts, of.policies) = (creator, Ref::NONE, policies);
+    (of.creator, of.fonts, of.container) = (creator, Ref::NONE, container);
     let tasks = of.tasks;
     tasks::begins_again(mem, tasks);
     if text::has_parts(interpreter.store, mem, address) {
@@ -582,10 +593,22 @@ fn creator(
     }
 }
 
-/// HTML §7.1.7 "determining navigation params policy container", as far as the document has the one of its creator.
-fn policies_of(mem: &Mem, creator: Ref<Window>) -> List<Value> {
-    let creator = creator.some();
-    creator.map_or(List::default(), |creator| mem.get(creator).policies)
+/// HTML §7.1.7 "determine navigation params policy container", and §10.2.4 "initialize a worker global scope's policy container": that of a
+/// document or a worker at an address, as far as it has it from the window around it.
+fn container_of(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    above: Ref<Window>,
+    address: Value,
+) -> Ref<Container> {
+    let address = text::whole(interpreter.store, mem, address).to_string();
+    let is_local = ["about:", "blob:", "data:"]
+        .iter()
+        .any(|scheme| address.starts_with(scheme));
+    match mem.get(above).container.some().filter(|_| is_local) {
+        Some(container) => Container::copy(mem, container),
+        None => Ref::NONE,
+    }
 }
 
 fn make(
@@ -693,10 +716,10 @@ pub fn visited(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> String {
 }
 
 /// The document's address as the stack of an error says it.
-pub fn shown(s: &mut Step<'_, '_>) -> Value {
-    let address = visited(s.interpreter, s.mem, "location.href");
+pub fn shown(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Value {
+    let address = visited(interpreter, mem, "location.href");
     let whole = address.split('#').next().expect("one part at least");
-    text::of_str(s.mem, whole)
+    text::of_str(mem, whole)
 }
 
 /// The same as the value that it is.
@@ -790,22 +813,27 @@ impl Extent {
             view: self.view,
             outer: self.outer,
             screen: self.screen,
+            prefers_dark: self.scheme & scheme::ASKED != 0,
         }
     }
 
     fn set(&mut self, of: Sizes) {
         (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
+        self.scheme &= !scheme::ASKED;
+        self.scheme |= u16::from(of.prefers_dark) * scheme::ASKED;
     }
 
-    /// The window of a frame, whose container was looked at with this count, is so large inside. Whether it was looked at before and had
-    /// another size, which a frame of its own tells it.
-    pub fn measure(&mut self, view: Option<[u32; 2]>, count: u32) -> bool {
+    /// The window of a frame, whose container was looked at with this count, is so large inside, and its document is of an element of this
+    /// scheme. Whether it was looked at before and had another size or scheme, which a frame of its own tells it.
+    pub fn measure(&mut self, view: Option<[u32; 2]>, scheme: u16, count: u32) -> bool {
         let (is_first, was) = (self.measured == 0, self.view);
+        let is_other = self.scheme != scheme;
         (self.view, self.measured) = (view.unwrap_or(was), count);
+        self.scheme = scheme;
         if is_first {
             self.framed = self.view;
         }
-        !is_first && self.view != was
+        !is_first && (self.view != was || is_other)
     }
 }
 
@@ -818,9 +846,15 @@ pub fn sizes(interpreter: &Interpreter<'_>, mem: &Mem) -> Sizes {
         true => sizes,
         false => Sizes {
             view: sizes.view,
+            prefers_dark: sizes.prefers_dark,
             ..mem.get(mem.get(of_realm(mem, top.realm)).extent).sizes()
         },
     }
+}
+
+/// What the document of the realm that runs has from the element that shows it: the bits of `scheme`.
+pub fn scheme(interpreter: &Interpreter<'_>, mem: &Mem) -> u16 {
+    mem.get(mem.get(window(interpreter, mem)).extent).scheme
 }
 
 /// The task of a window that has other sizes from now on, which stand in `A` as numbers. The styles and the boxes are made again where
@@ -829,13 +863,14 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
     let cells = s.mem.get(s.row(A)).cells;
     let side = |i| cells.get(s.mem, i).and_then(Value::as_number);
     let pair = |i| [i, i + 1].map(|i| side(i).expect("a number for each side") as u32);
+    let extent = s.mem.get(window(s.interpreter, s.mem)).extent;
+    let was = s.mem.get(extent).sizes();
     let new = Sizes {
         view: pair(0),
         outer: pair(2),
         screen: pair(4),
+        ..was
     };
-    let extent = s.mem.get(window(s.interpreter, s.mem)).extent;
-    let was = s.mem.get(extent).sizes();
     s.mem.edit(extent).set(new);
     if (was.view, was.screen) != (new.view, new.screen) {
         is_resized(s.interpreter, s.mem);

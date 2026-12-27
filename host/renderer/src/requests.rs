@@ -31,6 +31,8 @@ pub struct Asked {
     /// Of a request for a frame's document alone, which has the mode "navigate".
     pub frame: Option<FrameOf>,
     pub integrity: String,
+    /// Each with whether it is enforced, its origin and its words.
+    pub guards: Vec<(bool, String, String)>,
     pub headers: Vec<(String, Vec<u8>)>,
     pub body: Option<Vec<u8>>,
     pub wants: Wants,
@@ -44,7 +46,8 @@ pub fn is_first_of_worker(destination: &Destination, mode: &Mode) -> bool {
 /// One whose messages are not all there.
 pub(crate) struct Asking {
     asked: Asked,
-    /// How many of its headers and how many bytes of its body are to come.
+    /// How many of its guards, of its headers and how many bytes of its body are to come.
+    guards: u32,
     headers: u32,
     bytes: usize,
     /// The bytes of the headers that came.
@@ -72,6 +75,7 @@ impl Asking {
             is_prefetch,
             frame,
             integrity,
+            guards,
             headers,
             bytes,
             wants,
@@ -90,7 +94,7 @@ impl Asking {
                 Destination::Events => wants == Wants::Pieces,
                 _ => wants == Wants::Whole,
             };
-        if count > Request::BODY || !is_one {
+        if count > Request::BODY || guards > Request::GUARDS || !is_one {
             return Err(Broken::Request(request));
         }
         Ok(Asking {
@@ -112,10 +116,12 @@ impl Asking {
                 is_prefetch,
                 frame,
                 integrity: integrity.to_string(),
+                guards: Vec::new(),
                 headers: Vec::new(),
                 body: bytes.map(|_| Vec::new()),
                 wants,
             },
+            guards,
             headers,
             bytes: count,
             size: 0,
@@ -126,11 +132,22 @@ impl Asking {
     pub fn hear(&mut self, message: &ToHost) -> Result<(), Broken> {
         let wrong = Broken::Request(self.asked.request);
         match message {
+            ToHost::AskGuard {
+                request,
+                is_enforced,
+                own,
+                words,
+            } if *request == self.asked.request && self.guards > 0 => {
+                self.guards -= 1;
+                let guard = (*is_enforced, own.to_string(), words.to_string());
+                self.asked.guards.push(guard);
+                Ok(())
+            }
             ToHost::AskHeader {
                 request,
                 name,
                 value,
-            } if *request == self.asked.request && self.headers > 0 => {
+            } if *request == self.asked.request && self.guards == 0 && self.headers > 0 => {
                 self.headers -= 1;
                 self.size += name.len() + value.len();
                 if self.size > Request::HEADERS {
@@ -141,7 +158,9 @@ impl Asking {
                 Ok(())
             }
             ToHost::AskBytes { request, bytes }
-                if *request == self.asked.request && self.headers == 0 && !bytes.is_empty() =>
+                if *request == self.asked.request
+                    && (self.guards, self.headers) == (0, 0)
+                    && !bytes.is_empty() =>
             {
                 self.bytes = self.bytes.checked_sub(bytes.len()).ok_or(wrong)?;
                 let body = self.asked.body.as_mut();
@@ -153,7 +172,7 @@ impl Asking {
     }
 
     pub fn is_whole(&self) -> bool {
-        self.headers == 0 && self.bytes == 0
+        (self.guards, self.headers, self.bytes) == (0, 0, 0)
     }
 
     pub fn whole(self) -> Asked {
@@ -166,6 +185,8 @@ impl Asking {
 pub enum Answer {
     Reply(Reply),
     Failed,
+    /// It failed since an address behind a redirect did not match these of its guards, of which one is enforced.
+    Forbidden(Vec<u32>),
     Unsent,
     /// The document of a frame is in another renderer.
     Elsewhere,
@@ -181,6 +202,8 @@ pub struct Reply {
     pub status_text: Vec<u8>,
     pub headers: Vec<(String, Vec<u8>)>,
     pub body: Vec<u8>,
+    /// Those of its guards that an address behind a redirect did not match.
+    pub violates: Vec<u32>,
 }
 
 /// The messages of an answer that took so many milliseconds. One that no message holds, by an address, a status text or a header
@@ -191,6 +214,11 @@ pub struct Reply {
 pub(crate) fn messages(request: Request, answer: Answer, took: u32) -> Vec<ToRenderer> {
     let end = match answer {
         Answer::Failed => End::Failed,
+        Answer::Forbidden(which) => {
+            let mut messages: Vec<ToRenderer> = violates(request, which).collect();
+            messages.push(ended(request, End::Failed, took));
+            return messages;
+        }
         Answer::Unsent => End::Unsent,
         Answer::Elsewhere => End::Elsewhere,
         Answer::Reply(reply) => match told(request, reply) {
@@ -211,6 +239,8 @@ pub enum Comes {
     Head(Reply),
     Bytes(Bytes<{ ToRenderer::BODY }>),
     Ends(Ends),
+    /// See [`Answer::Forbidden`].
+    Forbidden(Vec<u32>),
 }
 
 impl Comes {
@@ -238,6 +268,10 @@ impl Comes {
             }
             Comes::Bytes(bytes) => (Vec::new(), Said::Bytes { bytes }),
             Comes::Ends(how) => (Vec::new(), Said::Ends { how }),
+            Comes::Forbidden(which) => (
+                violates(request, which).collect(),
+                Said::Ends { how: Ends::Refused },
+            ),
         };
         messages.push(ToRenderer::Stream {
             request,
@@ -248,12 +282,19 @@ impl Comes {
     }
 }
 
+fn violates(request: Request, which: Vec<u32>) -> impl Iterator<Item = ToRenderer> {
+    which
+        .into_iter()
+        .map(move |guard| ToRenderer::Violates { request, guard })
+}
+
 fn ended(request: Request, end: End, took: u32) -> ToRenderer {
     ToRenderer::Ended { request, end, took }
 }
 
 fn told(request: Request, reply: Reply) -> Option<Vec<ToRenderer>> {
-    let mut messages = vec![ToRenderer::Answered {
+    let mut messages: Vec<ToRenderer> = violates(request, reply.violates).collect();
+    messages.push(ToRenderer::Answered {
         request,
         address: Str::new(reply.address)?,
         redirected: reply.redirected,
@@ -261,7 +302,7 @@ fn told(request: Request, reply: Reply) -> Option<Vec<ToRenderer>> {
         status: reply.status.into(),
         status_text: Bytes::new(reply.status_text)?,
         headers: u32::try_from(reply.headers.len()).ok()?,
-    }];
+    });
     for (name, value) in reply.headers {
         messages.push(ToRenderer::AnswerHeader {
             request,
