@@ -160,16 +160,22 @@ impl Made {
         let around = |area: Area, blur: &[Blur; 2]| {
             let [x, y] = [blur[0].reach(), blur[1].reach()];
             Area {
-                left: area.left - x,
-                top: area.top - y,
-                right: area.right + x,
-                bottom: area.bottom + y,
+                left: area.left.saturating_sub(x),
+                top: area.top.saturating_sub(y),
+                right: area.right.saturating_add(x),
+                bottom: area.bottom.saturating_add(y),
             }
+        };
+        let beside = |area: Area, [x, y]: [i32; 2]| Area {
+            left: area.left.saturating_sub(x),
+            top: area.top.saturating_sub(y),
+            right: area.right.saturating_sub(x),
+            bottom: area.bottom.saturating_sub(y),
         };
         self.0.iter().rev().fold(area, |area, step| match step {
             Step::Colors(_) => area,
             Step::Blur(blur) => around(area, blur),
-            Step::Shadow([x, y], blur, _) => area.with(around(area.shifted(-x, -y), blur)),
+            Step::Shadow(by, blur, _) => area.with(around(beside(area, *by), blur)),
         })
     }
 
@@ -212,6 +218,24 @@ impl Made {
                 *pixel = colors.lay(*own, *pixel);
             }
         }
+    }
+
+    /// How much work `behind` is for an area: its pixels with those that a blur or a shadow reaches, once for each step. A long blur is slower,
+    /// since its sums are, and a shadow is one with a picture more.
+    pub fn cost(&self, area: Area) -> u64 {
+        let all = self.needs(area);
+        let side = |from: i32, to: i32| u64::try_from(i64::from(to) - i64::from(from)).unwrap_or(0);
+        let pixels = side(all.left, all.right).saturating_mul(side(all.top, all.bottom));
+        let long = |of: &[Blur; 2]| {
+            let is_long = |of: &Blur| of.0.as_ref().is_some_and(gauss::is_long);
+            if of.iter().any(is_long) { 3 } else { 1 }
+        };
+        let steps = self.0.iter().map(|step| match step {
+            Step::Colors(_) => 1,
+            Step::Blur(of) => long(of),
+            Step::Shadow(_, of, _) => 1 + long(of),
+        });
+        pixels.saturating_mul(steps.sum::<u64>().max(1))
     }
 
     /// Which part of what is below is needed for what a backdrop shows in an area: the bounds of its shape are a mirror to each side.

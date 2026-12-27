@@ -104,7 +104,7 @@ fn draw_in_tiles(list: &List, area: Area, size: i32, text: &str) {
                 bottom: top + size,
             };
             let part = part.meet(area);
-            let mut tile = Tile::new(picture.drawn_for(part));
+            let mut tile = Tile::new(picture.drawn_for(&(0..list.items.len()), part));
             picture.draw(&mut tile);
             let tile = tile.part(part);
             for (y, row) in (part.top..).zip(tile.pixels.chunks(part.width() as usize)) {

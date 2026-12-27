@@ -260,6 +260,8 @@ struct Behind {
     matrix: Matrix,
     /// The whole pixels around its shape that are in the picture.
     bounds: Area,
+    /// The first item of the group.
+    first: usize,
 }
 
 /// What is made once for an item and the scale it is drawn in.
@@ -290,7 +292,8 @@ impl<L: Deref<Target = List>> Picture<L> {
             true => list.groups.iter().map(made).collect(),
             false => Vec::new(),
         };
-        let made = |group: &Group| {
+        let first = list.first_items();
+        let made = |(number, group): (usize, &Group)| {
             let own = group.backdrop.as_ref()?;
             let matrix = list.matrix(own.filters.transform);
             let (path, _) = own.shape.on_screen(&matrix);
@@ -298,10 +301,11 @@ impl<L: Deref<Target = List>> Picture<L> {
                 made: filter::Made::new(&own.filters.steps, &matrix),
                 matrix,
                 bounds: path.bounds()?.outside().meet(area),
+                first: first[number]?,
             })
         };
         let backdrops = match list.groups.iter().any(|group| group.backdrop.is_some()) {
-            true => list.groups.iter().map(made).collect(),
+            true => list.groups.iter().enumerate().map(made).collect(),
             false => Vec::new(),
         };
         Picture {
@@ -330,15 +334,42 @@ impl<L: Deref<Target = List>> Picture<L> {
         self.draw_parts(items, tile, true);
     }
 
-    /// The whole pixels around the backdrop of a group.
-    pub fn backdrop_bounds(&self, group: u32) -> Option<Area> {
-        Some(self.backdrops.get(group as usize)?.as_ref()?.bounds)
+    /// Whether something below is seen through filters among these items.
+    pub fn has_backdrop(&self, items: &Range<usize>) -> bool {
+        let mut all = self.backdrops.iter().flatten();
+        all.any(|of| items.contains(&of.first))
     }
 
-    /// Which area has to be drawn for a part of the picture to be right, since a backdrop has something of what is beside that in it.
-    pub fn drawn_for(&self, area: Area) -> Area {
+    /// The whole pixels around the backdrop of a group.
+    pub fn backdrop_bounds(&self, group: u32) -> Option<Area> {
+        Some(self.behind(group)?.bounds)
+    }
+
+    /// `filter::Made::cost` of as much of the backdrop of a group as a window of this size has at once.
+    pub fn backdrop_cost(&self, group: u32, [width, height]: [i32; 2]) -> u64 {
+        let cost = |of: &Behind| {
+            let Area { left, top, .. } = of.bounds;
+            let window = Area {
+                left,
+                top,
+                right: left.saturating_add(width),
+                bottom: top.saturating_add(height),
+            };
+            of.made.cost(of.bounds.meet(window))
+        };
+        self.behind(group).map_or(0, cost)
+    }
+
+    fn behind(&self, group: u32) -> Option<&Behind> {
+        self.backdrops.get(group as usize)?.as_ref()
+    }
+
+    /// Which area has to be drawn for a part of the picture to be right, since a backdrop among the items has something of what is beside
+    /// that in it.
+    pub fn drawn_for(&self, items: &Range<usize>, area: Area) -> Area {
         let all = self.backdrops.iter().enumerate().rev();
         let all = all.filter_map(|(at, of)| Some((at, of.as_ref()?)));
+        let all = all.filter(|(_, of)| items.contains(&of.first));
         all.fold(area, |area, (at, of)| {
             let own = self.needed(Some(at as u32), area);
             match of.made.needs_below(own, of.bounds) {
@@ -370,8 +401,7 @@ impl<L: Deref<Target = List>> Picture<L> {
         if self.filters.is_empty() {
             return area;
         }
-        let chain = std::iter::successors(group, |at| self.list.groups[*at as usize].parent);
-        let chain: Vec<u32> = chain.collect();
+        let chain: Vec<u32> = self.list.chain(group).collect();
         let made = chain
             .iter()
             .rev()
@@ -566,10 +596,28 @@ impl<L: Deref<Target = List>> Picture<L> {
 }
 
 impl List {
+    /// A group and those around it.
+    fn chain(&self, group: Node) -> impl Iterator<Item = u32> + '_ {
+        std::iter::successors(group, |at| self.groups[*at as usize].parent)
+    }
+
+    /// The first item of each group, or of one in it.
+    fn first_items(&self) -> Vec<Option<usize>> {
+        let mut first = vec![None; self.groups.len()];
+        for (number, item) in self.items.iter().enumerate() {
+            let mut group = item.group;
+            while let Some(at) = group.filter(|at| first[*at as usize].is_none()) {
+                first[at as usize] = Some(number);
+                group = self.groups[at as usize].parent;
+            }
+        }
+        first
+    }
+
     /// Whether what a group is laid on changes where nothing of the group is.
     fn reaches_outside(&self, group: Node) -> bool {
-        let mut chain = std::iter::successors(group, |at| self.groups[*at as usize].parent);
-        chain.any(|at| self.groups[at as usize].mode.reaches_outside())
+        self.chain(group)
+            .any(|at| self.groups[at as usize].mode.reaches_outside())
     }
 
     /// What a group as a whole is cut to.

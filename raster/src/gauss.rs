@@ -104,13 +104,16 @@ fn strip<S: Sum>(
     }
 }
 
+/// Whether the sums of bytes are more than 32 bits hold.
+pub(crate) fn is_long(boxes: &Boxes) -> bool {
+    boxes.lengths()[0] > 255
+}
+
 /// Down the columns of a picture that is `width` wide, above and below which there is nothing.
 pub(crate) fn down(boxes: &Boxes, pixels: &mut [Pixel], width: usize) {
-    /// The longest box whose sums of bytes 32 bits hold.
-    const SHORT: usize = 255;
-    let strip = match boxes.lengths()[0] <= SHORT {
-        true => strip::<u32>,
-        false => strip::<u64>,
+    let strip = match is_long(boxes) {
+        true => strip::<u64>,
+        false => strip::<u32>,
     };
     for left in (0..width).step_by(COLUMNS) {
         strip(boxes, pixels, width, left..(left + COLUMNS).min(width));
