@@ -1,5 +1,8 @@
 //! PaintLayer::LocalBoundingBoxIncludingSelfPaintingDescendants: the box that the areas of an element's filter are shares of. It is around all
 //! that is in the element, so it is known once all of that was met, and the steps are made again by it then.
+//!
+//! Residual. Not covered: what an outline, a text that is larger than its line or a filter in the element adds to that. The next diff builds:
+//! each where it is painted. Absence shows as: the area of such a filter a few pixels too small.
 
 use crate::filter;
 use crate::paint::{Drawing, Page, pixels};

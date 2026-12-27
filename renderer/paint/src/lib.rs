@@ -17,6 +17,7 @@ mod gradient;
 mod image;
 mod line;
 mod marks;
+mod outline;
 mod paint;
 mod reach;
 mod server;
