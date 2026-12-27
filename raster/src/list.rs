@@ -270,7 +270,7 @@ pub(crate) enum Plain<'a> {
 }
 
 /// The picture is drawn in squares of this size, so that every coordinate in one has the bits that Skia's numbers have.
-const SQUARE: i32 = 1 << 14;
+pub(crate) const SQUARE: i32 = 1 << 14;
 
 /// A list with the area that it is drawn on. Any number of threads may draw tiles of it. What a pixel becomes depends on the area
 /// of the picture, and not on that of a tile.
@@ -335,7 +335,7 @@ impl<L: Deref<Target = List>> Picture<L> {
     pub(crate) fn of_swatch(list: L, area: Area, album: Arc<Album>, drawn: Drawn) -> Picture<L> {
         let bounds = moves::all_bounds(&list);
         Picture {
-            filters: Self::filters_of(&list),
+            filters: Self::filters_of(&list, area),
             backdrops: Self::behind_all(&list, area),
             extents: list.extents(&bounds),
             bounds,
@@ -350,10 +350,14 @@ impl<L: Deref<Target = List>> Picture<L> {
     }
 
     /// What each group's picture goes through, or nothing where none has a filter.
-    fn filters_of(list: &List) -> Vec<Option<filter::Made>> {
+    fn filters_of(list: &List, area: Area) -> Vec<Option<filter::Made>> {
         let made = |group: &Group| {
             let own = group.filters.as_ref()?;
-            Some(filter::Made::new(&own.steps, &list.matrix(own.transform)))
+            Some(filter::Made::of(
+                &own.steps,
+                &list.matrix(own.transform),
+                area,
+            ))
         };
         match list.groups.iter().any(|group| group.filters.is_some()) {
             true => list.groups.iter().map(made).collect(),
@@ -369,7 +373,7 @@ impl<L: Deref<Target = List>> Picture<L> {
             let matrix = list.matrix(own.filters.transform);
             let (path, _) = own.shape.on_screen(&matrix);
             Some(Behind {
-                made: filter::Made::new(&own.filters.steps, &matrix),
+                made: filter::Made::of(&own.filters.steps, &matrix, area),
                 matrix,
                 bounds: path.bounds()?.outside().meet(area),
                 first: first[number]?,
@@ -1111,7 +1115,13 @@ pub(crate) fn draw_alone(
     }
 }
 
-fn draw_shape(shape: &Shape, matrix: &Matrix, area: Area, sums: bool, sink: &mut dyn Sink) {
+pub(crate) fn draw_shape(
+    shape: &Shape,
+    matrix: &Matrix,
+    area: Area,
+    sums: bool,
+    sink: &mut dyn Sink,
+) {
     match shape {
         Shape::Whole(of) => {
             middle::fill(of.corners(matrix), area, sink);
