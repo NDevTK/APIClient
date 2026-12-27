@@ -63,6 +63,10 @@ cases! {
     // Chrome 159 blends one of them, `color-burn`, in floating point, and steps stand for the curves of its gradients here.
     blends within 1,
     borders,
+    // A dash that ends in a round corner has pixels of its own there in Chrome, by how its two clips are made.
+    border_curves within 36,
+    border_lines,
+    border_sides within 1,
     backdrops within 4,
     backdrops_mixed within 3,
     clip_paths within 2,
@@ -84,6 +88,7 @@ cases! {
     placed,
     shadows,
     svg,
+    svg_dashes within 5,
     tables,
     text,
     triangles,

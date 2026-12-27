@@ -1234,6 +1234,11 @@ fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
 }
 
 #[test]
+fn documents_without_a_window_are_as_in_chrome() {
+    check("unshown-documents");
+}
+
+#[test]
 fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
     check("prefixed");
 }
@@ -1413,4 +1418,14 @@ fn a_box_before_the_content_is_laid_out_as_in_chrome() {
 #[test]
 fn a_canvas_that_is_no_element_does_what_it_does_in_chrome() {
     check("offscreen");
+}
+
+#[test]
+fn a_canvas_shows_what_is_drawn_elsewhere_as_in_chrome() {
+    check("offscreen-control");
+}
+
+#[test]
+fn the_first_letter_of_a_text_is_that_of_chrome() {
+    check("first-letter");
 }

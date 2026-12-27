@@ -8,7 +8,7 @@ use crate::fragment::{Away, Extent, Fragment, Parts, Piece, Point, Shows};
 use crate::lines::Units;
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
-use crate::tree::{self, Boxes, Content, Inline, InnerSize, Item, Path};
+use crate::tree::{self, Boxes, Content, Inline, InnerSize, Item, Path, letter};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
@@ -55,6 +55,7 @@ pub struct Laid<'a> {
 /// An element's own box.
 #[derive(Clone, Copy)]
 pub struct Own<'a> {
+    pub id: BoxId,
     pub area: Area,
     pub style: &'a BoxStyle,
     pub fragment: &'a Fragment,
@@ -215,12 +216,15 @@ enum Inside {
     Own(Ref<Node>, (u32, u32)),
 }
 
-/// The text that a node in lines is of, its items there, and the pieces whose areas were found.
+/// The text that a node in lines is of, its items there without a first letter that floats, and the pieces whose areas were found.
 struct Texts<'a> {
     of: &'a Inline,
     items: (u32, u32),
     pieces: Vec<&'a Piece>,
 }
+
+/// A text with its areas and what moves them, and its `text_places`.
+type Placed<'a> = (Vec<Area>, Vec<Stage>, Texts<'a>, Vec<u32>);
 
 /// How many units stand in the lines before each unit of a node's text, and behind its last, by its items there. None where it has none.
 pub fn text_places(
@@ -230,6 +234,38 @@ pub fn text_places(
     items: Range<u32>,
 ) -> Option<Vec<u32>> {
     let items = &inline.items[items.start as usize..items.end as usize];
+    let is_text = |item: &&Item| matches!(item, Item::Text(..));
+    let Some(Item::Text(.., style)) = items.iter().find(is_text) else {
+        return None;
+    };
+    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
+    let count = letter::count(items, &units, style);
+    let (letter, rest) = match count {
+        0 => (&[][..], items),
+        _ => {
+            let end = items
+                .iter()
+                .position(|of| matches!(of, Item::Close | Item::Aside(_)));
+            items.split_at(end.expect("a first letter is in a box") + 1)
+        }
+    };
+    let (own, behind) = (
+        places(letter, &units[..count]),
+        places(rest, &units[count..]),
+    );
+    let mut own = own.unwrap_or_else(|| vec![behind.as_ref().map_or(0, |all| all[0]); count + 1]);
+    match behind {
+        Some(behind) => {
+            own.truncate(count);
+            own.extend(behind);
+        }
+        None => own.extend(vec![own[count]; units.len() - count]),
+    }
+    Some(own)
+}
+
+/// The same of a part of the text whose items are these.
+fn places(items: &[Item], units: &[u16]) -> Option<Vec<u32>> {
     let texts = items.iter().filter_map(|item| match item {
         Item::Text(start, end, style) => Some((*start, *end, style)),
         _ => None,
@@ -238,10 +274,9 @@ pub fn text_places(
     let is_break = |item: &&Item| matches!(item, Item::Break(_));
     let breaks = items.iter().filter(is_break).count() as u32;
     let count = texts.map(|(start, end, _)| end - start).sum::<u32>() + breaks;
-    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
     // Those before its first text are breaks.
     let begins = first - items.iter().take_while(is_break).count() as u32;
-    let places = tree::places(&units, style, count).into_iter();
+    let places = tree::places(units, style, count).into_iter();
     Some(places.map(|at| begins + at).collect())
 }
 
@@ -371,13 +406,17 @@ impl<'a> Laid<'a> {
         advances: Advances<'_>,
     ) -> Vec<Rect> {
         let (mut full, mut touched) = (Vec::new(), Vec::new());
-        for found in self.finds(r, None) {
+        // Behind the letter a range does not touch it.
+        let own = self.floating_letter(r);
+        let own = own.filter(|(.., places)| from < to && (from as usize) + 1 < places.len());
+        let finds = self.finds(r, None).map_while(|found| {
             let Found::Inline(areas, stages, texts) = found else {
-                return Vec::new();
+                return None;
             };
-            let Some(places) = text_places(self, r, texts.of, texts.items.0..texts.items.1) else {
-                return Vec::new();
-            };
+            let places = text_places(self, r, texts.of, self.boxes.items(r)?)?;
+            Some((areas, stages, texts, places))
+        });
+        for (areas, stages, texts, places) in own.into_iter().chain(finds) {
             let place = |at: u32| places[(at as usize).min(places.len() - 1)];
             let (from, to) = (place(from), place(to));
             let rect = |area: Area| match stages.is_empty() || self.is_resting {
@@ -432,6 +471,39 @@ impl<'a> Laid<'a> {
             true => touched,
             false => full,
         }
+    }
+
+    /// The first letter of a text where that floats, as `Found::Inline` and `text_places` have what is in the lines.
+    fn floating_letter(self, r: Ref<Node>) -> Option<Placed<'a>> {
+        let first = self.boxes.items(r).map(|items| items.start);
+        let found = self.finds(r, first.map(|at| (at, at + 1))).next()?;
+        let Found::Box(own, stages) = found else {
+            return None;
+        };
+        let units = text::units(self.store, self.mem, self.mem.get(r).data());
+        // Of a text of punctuation alone it is all.
+        let count = match letter::begins(&units, false) {
+            letter::Begins::Letter(count) => count,
+            _ => units.len(),
+        };
+        let content = self.content(own.id, own.fragment);
+        let (Parts::Lines(lines), Content::Lines(of)) = (&own.fragment.parts, content) else {
+            unreachable!("the box of a letter has lines");
+        };
+        let pieces: Vec<&Piece> = lines.iter().flat_map(|line| &line.pieces).collect();
+        let areas = pieces.iter();
+        let areas = areas.map(|piece| [moved(own.area[0], piece.at), piece.size]);
+        let texts = Texts {
+            of,
+            items: (0, of.items.len() as u32),
+            pieces: pieces.clone(),
+        };
+        Some((
+            areas.collect(),
+            stages,
+            texts,
+            places(&of.items, &units[..count])?,
+        ))
     }
 
     /// What an inline box has in its lines, in their order.
@@ -530,6 +602,7 @@ impl<'a> Laid<'a> {
         let corner = self.window(away, document);
         let fragment = self.layouter.get(away.fragment);
         Some(Own {
+            id: away.id,
             area: [moved(corner, away.at), fragment.size],
             style: &self.contents.get(away.id).style,
             fragment,
@@ -625,13 +698,17 @@ impl<'a> Laid<'a> {
             let Some((first, last)) = place.items else {
                 continue;
             };
-            let (first, last) = own.filter(|_| left == 0).unwrap_or((first, last));
             let (Parts::Lines(lines), Content::Lines(inline)) = (
                 &stand.fragment.parts,
                 self.content(stand.id, stand.fragment),
             ) else {
                 unreachable!("an item is of lines");
             };
+            // A text is where its lines are, and not where its first letter floats.
+            let has_letter = matches!(inline.items[first as usize], Item::Aside(_));
+            let is_text = left == 0 && self.mem.get(r).is_a(Kind::Text);
+            let first = first + u32::from(has_letter && is_text);
+            let (first, last) = own.filter(|_| left == 0).unwrap_or((first, last));
             let pieces = lines.iter().flat_map(|line| &line.pieces);
             let mut pieces = pieces
                 .filter(|piece| (first..last).contains(&piece.item))
@@ -676,6 +753,7 @@ impl<'a> Laid<'a> {
         }
         stages.truncate(stand.depth);
         let own = Own {
+            id: stand.id,
             area: [stand.at, stand.fragment.size],
             style: &self.contents.get(stand.id).style,
             fragment: stand.fragment,

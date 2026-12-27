@@ -1,0 +1,22 @@
+# Google Chrome for Testing 159.0.8154.112
+control [object OffscreenCanvas] 4x2 false
+again InvalidStateError: Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas for more than one time.
+one with a context InvalidStateError: Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas that has a rendering context.
+a context of it InvalidStateError: Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.
+another side InvalidStateError: Failed to set the 'width' property on 'HTMLCanvasElement': Cannot resize canvas after call to transferControlToOffscreen().
+another attribute 9
+a clone of it [0,0,4,9]
+its pixels 00000000 00000000 00000000 00000000 / 00000000 00000000 00000000 00000000
+drawn, at once 00000000 00000000 00000000 00000000 / 00000000 00000000 00000000 00000000
+drawn, behind a job 00000000 00000000 00000000 00000000 / 00000000 00000000 00000000 00000000
+drawn, behind a frame ff0000ff ff0000ff 00000000 00000000 / 00000000 00000000 00000000 00000000 true 4,2,4,2
+more ff0000ff ff0000ff 00000000 00000000 / 00000000 00000000 00000000 00000000
+more, behind a frame ff0000ff 0000ffff 0000ffff 00000000 / 00000000 0000ffff 0000ffff 00000000
+larger [4,2,4,2]
+larger, behind a frame 6,3,6,3 00ff00ff 00ff00ff 00ff00ff 00ff00ff 00ff00ff 00ff00ff 00000000 / 00000000 00000000 00000000 00000000 00000000 00000000 00000000 / 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+taken as a bitmap 00ff00ff 00ff00ff 00ff00ff 00ff00ff 00ff00ff 00ff00ff / 00000000 00000000 00000000 00000000 00000000 00000000 / 00000000 00000000 00000000 00000000 00000000 00000000
+worker: drawn 3
+by the worker ff0000ff ff0000ff 00000000
+worker: cleared
+by the worker then 00000000 ff0000ff 00000000
+done

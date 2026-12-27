@@ -516,6 +516,9 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
 /// `clone_one`, and what the new element does for its attributes.
 pub fn cloned(s: &mut Step<'_, '_>, of: Ref<Node>, document: Ref<Node>) -> Ref<Node> {
     let new = clone_one(s.interpreter.store, s.mem, of, document);
+    if s.mem.get(new).is_a(Kind::Document) {
+        crate::platform::unforgeable(s.interpreter, s.mem, new, crate::Home::Document);
+    }
     element::made(s.interpreter, s.mem, new);
     if s.mem.get(of).is_a(Kind::Element) {
         html_element::clone_nonce(s.interpreter, s.mem, of, new);
