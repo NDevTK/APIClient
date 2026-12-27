@@ -44,3 +44,5 @@ stroke-dashoffset: 0 10 1px
 50
 0%
 0%
+1.25ex,20
+1.25ex,10
