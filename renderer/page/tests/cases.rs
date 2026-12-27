@@ -930,6 +930,11 @@ fn a_digest_is_that_of_chrome() {
 }
 
 #[test]
+fn what_is_in_a_block_goes_down_in_it_as_in_chrome() {
+    check("align-blocks");
+}
+
+#[test]
 fn any_value_is_told_from_none_as_in_chrome() {
     check("any-values");
 }
