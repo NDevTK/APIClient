@@ -164,9 +164,13 @@ fn styles_follow_changes() {
             let changes: Vec<String> = (0..random.of(&[1, 1, 1, 2, 4]))
                 .map(|_| change(&mut page, &mut random, &mut outside))
                 .collect();
-            let nodes = Changes::since(&page.world.mem, page.document, seen);
+            let nodes = Changes::told(&page.world.mem, page.document, seen);
             seen = Changes::count(&page.world.mem, page.document);
-            resolver.changed(nodes.expect("few enough"));
+            let asks = rules.asks(page.store.name("style"));
+            let nodes = nodes.expect("few enough").into_iter();
+            let (own, others): (Vec<_>, Vec<_>) = nodes.partition(|(_, is_own)| *is_own && !asks);
+            resolver.changed(others.into_iter().map(|(r, _)| r));
+            resolver.restyled(own.into_iter().map(|(r, _)| r));
             let mut elements = page.elements();
             if random.below(3) == 0 {
                 // The page asks one alone, and changes more before it goes on.

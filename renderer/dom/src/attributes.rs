@@ -1,7 +1,7 @@
 //! DOM §4.9.1 Interface NamedNodeMap: an element's attribute list, as one record of names and values.
 
 use crate::name::QName;
-use crate::node::{self, Node, Tree};
+use crate::node::{self, Changes, Node, Tree};
 use crate::observe;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::object::ObjectValue;
@@ -155,6 +155,9 @@ pub fn set(store: &Store, mem: &mut Mem, element: Ref<Node>, name: QName, value:
         None => Attributes::with(mem, old, name, value),
     };
     node::set_attributes(mem, element, new);
+    if name == QName::plain(store.name("style")) {
+        Changes::is_of_style(mem, element);
+    }
 }
 
 /// DOM §4.9 "remove an attribute by namespace and local name": what it was, if the element had it.
