@@ -1468,6 +1468,7 @@ dependencies = [
  "renderer-heap",
  "renderer-js",
  "renderer-layout",
+ "unicode",
 ]
 
 [[package]]
