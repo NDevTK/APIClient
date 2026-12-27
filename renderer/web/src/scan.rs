@@ -12,6 +12,7 @@ use crate::address::{self, Resolved};
 use crate::links;
 use crate::request::{self, How, Use};
 use crate::script::{self, Sort};
+use crate::security_policy;
 use crate::sheets;
 use crate::source_set;
 use crate::tasks;
@@ -82,7 +83,9 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             let integrity = QName::plain(interpreter.store.name("integrity"));
             let integrity = attributes::get(mem, r, integrity).filter(|_| purpose != Use::Image);
             let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
-            request::ask_ahead(interpreter, mem, purpose, to, how, integrity);
+            let nonce = security_policy::nonce_of(interpreter, mem, r).unwrap_or(Value::HOLE);
+            let given = ([integrity, nonce], true);
+            request::ask_ahead(interpreter, mem, purpose, to, how, given);
         }
     }
 }
@@ -103,7 +106,8 @@ fn imported(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, give
         let base = (given, Encoding::UTF_8);
         if let Resolved::Is(to) = address::resolve_with(interpreter, mem, base, address) {
             let how = How::of_element(None);
-            request::ask_ahead(interpreter, mem, Use::Import, to, how, empty);
+            let given = ([empty, Value::HOLE], true);
+            request::ask_ahead(interpreter, mem, Use::Import, to, how, given);
         }
     }
 }

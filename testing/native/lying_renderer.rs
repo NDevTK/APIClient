@@ -62,6 +62,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         is_prefetch: false,
         frame: None,
         integrity: Str::new("").expect("short"),
+        guards: 0,
         headers: 0,
         bytes: None,
         wants: Wants::Whole,
@@ -120,6 +121,24 @@ fn for_script(message: ToHost) -> ToHost {
             *wants = Wants::Pieces;
         }
     })
+}
+
+/// With so many guards, of which it says these.
+fn guarded(message: ToHost, count: u32, says: &[&str]) -> Vec<Act> {
+    let message = with(message, |message| {
+        if let ToHost::Ask { guards, .. } = message {
+            *guards = count;
+        }
+    });
+    let guards = says.iter().map(|words| {
+        asks(ToHost::AskGuard {
+            request: Request(1),
+            is_enforced: true,
+            own: Str::new("null").expect("short"),
+            words: Str::new(*words).expect("short"),
+        })
+    });
+    std::iter::once(asks(message)).chain(guards).collect()
 }
 
 fn cancel(request: u32) -> Act {
@@ -261,6 +280,29 @@ fn lies(own: &str) -> Vec<Lie> {
             "asks for what no server has",
             false,
             vec![asks(ask(1, "ftp://a.test/")), asks(ask(2, &own("behind")))],
+        ),
+        (
+            "guards a request with words that say nothing",
+            true,
+            guarded(ask(1, &own("a")), 2, &["", "\u{e9} 'nonce- ://:x"])
+                .into_iter()
+                .chain([Hears(1)])
+                .collect(),
+        ),
+        (
+            "has more guards than there may be",
+            false,
+            guarded(ask(1, &own("behind")), 65, &[]),
+        ),
+        (
+            "has more guards than it said",
+            false,
+            guarded(ask(1, &own("behind")), 1, &["*", "*"]),
+        ),
+        (
+            "has more words in its guards than there may be",
+            false,
+            guarded(ask(1, &own("behind")), 1, &[&"* ".repeat(5000)]),
         ),
         (
             "asks a host with an escape in its name",

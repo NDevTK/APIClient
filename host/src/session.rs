@@ -492,6 +492,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            status: document.status.into(),
             policies: List::new(policies.collect::<Option<_>>()?)?,
             charset: charset(&document.computed_type),
             apart: document.is_apart,

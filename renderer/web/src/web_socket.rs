@@ -17,6 +17,7 @@ use crate::headers::Headers;
 use crate::member::{Built, NEW, attribute, does, web};
 use crate::platform;
 use crate::request::{self, How, Request, Says, Use};
+use crate::security_policy;
 use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::window;
@@ -193,6 +194,8 @@ fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         let why = format!("The subprotocol '{}' is duplicated.", spelled(&names[at]));
         return Err(wrong(call, why));
     }
+    let upgraded = security_policy::upgraded(call.interpreter, call.mem, address, Use::Socket);
+    let address = upgraded.unwrap_or(address);
     let whole = text::whole(store, call.mem, address).to_string();
     if whole.starts_with("ws:")
         && window::is_of_https(call.interpreter, call.mem)
@@ -228,7 +231,15 @@ fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let of = call.mem.edit(r);
     of.set_purpose(Use::Socket);
     of.promise = Value::object(me);
-    request::ask(call.interpreter, call.mem, r);
+    // Chrome 159 closes it at once, and tells of an error alone.
+    if security_policy::blocks(call.interpreter, call.mem, r) {
+        call.mem.edit(socket).state = CLOSED;
+        let error = Value::name(store.name("error").0);
+        let fire = web(store).fire;
+        tasks::queue(call.interpreter, call.mem, fire, [Value::object(me), error]);
+        return platform::made(call, me);
+    }
+    request::send(call.interpreter, call.mem, r, false);
     platform::made(call, me)
 }
 

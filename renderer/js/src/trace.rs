@@ -579,6 +579,23 @@ impl Interpreter<'_> {
         None
     }
 
+    /// The `Row` that asked for it gets the address of the script that called what runs, the line and the column. It stays empty where no
+    /// script of the page did.
+    #[cold]
+    pub fn place_of_step(&mut self, mem: &mut Mem, stack: &Stack) {
+        let Some(row) = self.wants_place.replace(Ref::NONE).some() else {
+            return;
+        };
+        let call = self.caller(mem, stack);
+        let Some(place) = call.and_then(|call| self.place_in_trace(mem, call)) else {
+            return;
+        };
+        let address = text::of_str(mem, &place.address.unwrap_or_default());
+        let [line, column] = [place.line, place.column].map(|of| Value::number(of.into()));
+        let cells = List::default().extend(mem, [address, line, column]);
+        mem.edit(row).cells = cells;
+    }
+
     /// The line of a call in a trace: V8's `SerializeCallSiteInfo`.
     pub fn line_in_trace(&mut self, mem: &mut Mem, call: Call) -> String {
         let place = match self.place_in_trace(mem, call) {

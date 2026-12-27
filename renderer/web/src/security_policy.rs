@@ -1,20 +1,45 @@
 //! Content Security Policy Level 3 §2.2 "Policies" of a document: the policies of its `policy container` (HTML §7.1.7), which its response,
 //! a `meta` element and the document that it comes from state. What they say is `csp`'s to read.
 //!
-//! Residual. Not covered: that a policy blocks anything, so a finding says which there were. The next diff builds: the checks of §4 where a
-//! script, a style, an address or a request is about to be used, and the violations. Absence shows as: a script that runs in spite of a policy
-//! with `script-src 'none'`.
+//! Residual. Not covered: `sandbox`, the reports that `report-to` names and `ReportingObserver`, and the place of a violation that a parser
+//! came to. The next diff builds: the flags of HTML §7.1.5 from `sandbox`, by which the zone gives the document an origin of its own. Absence
+//! shows as: a page whose policy has `sandbox` alone and whose scripts run.
 
+use crate::address::{self, Resolved};
+use crate::base64;
+use crate::body::{self, Response};
+use crate::cookie;
+use crate::event::{self, flag};
+use crate::frames;
+use crate::handler;
 use crate::headers::Headers;
-use crate::window;
-use csp::Policy as Parsed;
-use renderer_dom::node::Node;
-use renderer_dom::{QName, Tree, attributes};
-use renderer_heap::{Mem, Ref, Value, record};
+use crate::html_element;
+use crate::member::{Thread, web};
+use crate::request::{self, How, Request, SourceGuard, Use};
+use crate::script;
+use crate::tasks;
+use crate::tree::is_connected;
+use crate::window::{self, Window};
+use crypto::digest::EvpMd;
+use csp::{Algorithm, Inline, Load, Policy as Parsed};
+use encoding::Encoding;
+use renderer_base::Text;
+use renderer_dom::attributes::Attributes;
+use renderer_dom::node::{self, Node};
+use renderer_dom::{Kind, QName, Tree, attributes};
+use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_idl::Home;
+use renderer_js::assumed::Assumed;
+use renderer_js::builtins::function_::Compiles;
+use renderer_js::builtins::json;
 use renderer_js::interpret::Interpreter;
-use renderer_js::object::tag;
-use renderer_js::store::Store;
+use renderer_js::machine::{A, B, Next, OWN, Step};
+use renderer_js::object::{Object, ObjectValue, Row, tag};
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use std::sync::Arc;
+use url::Url;
 
 record! {
     /// §2.2 "content security policy object".
@@ -30,6 +55,48 @@ record! {
     }
 }
 
+record! {
+    /// HTML §7.1.7 "policy container".
+    pub struct Container = 151 {
+        gap: u16,
+        /// The status of the response that the document came with, and 0 for one that none brought.
+        status: u32,
+        /// Its "CSP list".
+        policies: List<Value>,
+        /// The reports of violations that were sent, each once.
+        reported: List<Value>,
+    }
+}
+
+impl Container {
+    /// "Clone a policy container".
+    pub fn copy(mem: &mut Mem, of: Ref<Container>) -> Ref<Container> {
+        let all: Vec<Value> = mem.get(of).policies.iter(mem).collect();
+        let policies = List::default().extend(mem, all);
+        let (r, new) = mem.make::<Container>(0);
+        new.policies = policies;
+        r
+    }
+}
+
+/// That of the window, which is made if it has none.
+fn container(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Container> {
+    let window = window::window(interpreter, mem);
+    mem.get(window).container.some().unwrap_or_else(|| {
+        let r = mem.make::<Container>(0).0;
+        mem.edit(window).container = r;
+        r
+    })
+}
+
+/// The policies of the window's document.
+fn list(interpreter: &Interpreter<'_>, mem: &Mem) -> List<Value> {
+    let container = mem.get(window::window(interpreter, mem)).container;
+    container
+        .some()
+        .map_or(List::default(), |of| mem.get(of).policies)
+}
+
 /// The names of the headers, each with whether what it states is enforced, in the order of §2.2.2 "Parse a response's CSPs".
 pub const HEADERS: [(&str, bool); 2] = [
     ("content-security-policy", true),
@@ -41,8 +108,15 @@ fn at(v: Value) -> Ref<Policy> {
         .expect("a list of policies")
 }
 
+/// The page's document came with these headers and this status.
+pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, headers: &[(bool, &str)], status: u32) {
+    let container = container(interpreter, mem);
+    mem.edit(container).status = status;
+    state(interpreter, mem, headers);
+}
+
 /// The window's document has these too, one header after the other.
-pub fn state(interpreter: &Interpreter<'_>, mem: &mut Mem, headers: &[(bool, &str)]) {
+fn state(interpreter: &Interpreter<'_>, mem: &mut Mem, headers: &[(bool, &str)]) {
     for (is_enforced, header) in headers {
         let all = csp::split(header).filter(|text| Parsed::parse(text).is_some());
         for text in all {
@@ -51,8 +125,11 @@ pub fn state(interpreter: &Interpreter<'_>, mem: &mut Mem, headers: &[(bool, &st
     }
 }
 
-/// The same of a response's.
-pub fn of_reply(interpreter: &Interpreter<'_>, mem: &mut Mem, headers: Ref<Headers>) {
+/// The same of the response that brought it, whose status it is told of.
+pub fn of_reply(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) {
+    let (headers, status) = (body::headers(mem, r), body::parts(mem, r).1);
+    let container = container(interpreter, mem);
+    mem.edit(container).status = status.into();
     for (name, is_enforced) in HEADERS {
         if let Some(value) = Headers::get(interpreter.store, mem, headers, name) {
             let value = text::whole(interpreter.store, mem, value).to_string();
@@ -72,10 +149,10 @@ fn add(
     (new.is_enforced, new.is_meta) = (is_enforced.into(), is_meta.into());
     new.text = Value::name(interpreter.store.name(text).0);
     new.own = own;
-    let window = window::window(interpreter, mem);
-    let all = mem.get(window).policies;
-    let all = all.extend(mem, [Value::handle::<{ tag::STATE }, _>(r)]);
-    mem.edit(window).policies = all;
+    let container = container(interpreter, mem);
+    let all = mem.get(container).policies;
+    let all = all.push(mem, Value::handle::<{ tag::STATE }, _>(r));
+    mem.edit(container).policies = all;
 }
 
 /// HTML §4.2.5.3 Pragma directives, the "Content security policy state": a meta element came into the window's document, or an attribute of
@@ -102,18 +179,841 @@ fn is_in_head(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     std::iter::successors(Some(r), |r| mem.get(*r).parent().some()).any(|r| r == head)
 }
 
-/// The texts of the window's policies that are enforced and forbid something that a document does.
-pub fn narrowing(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<String> {
-    let all = mem.get(window::window(interpreter, mem)).policies;
-    let all = all.iter(mem).map(|v| mem.get(at(v)));
-    let of = all.filter(|of| of.is_enforced != 0).map(|of| {
-        let text = text::whole(interpreter.store, mem, of.text).to_string();
+/// The policies of the window's document, each with what it says.
+fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Policy>, Arc<Parsed>)> {
+    let all = list(interpreter, mem);
+    let all = all.iter(mem).map(at);
+    all.map(|r| (r, parsed(interpreter, mem, r))).collect()
+}
+
+fn parsed(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Policy>) -> Arc<Parsed> {
+    let of = mem.get(r);
+    let name = Name(of.text.as_name().expect("it was made one"));
+    let thread = interpreter.thread.downcast_ref::<Thread>();
+    let known = &thread.expect("a thread with this crate's tables").policies;
+    let mut known = known.borrow_mut();
+    let parsed = known.entry((name, of.is_meta != 0)).or_insert_with(|| {
+        let text = interpreter.store.text(name).to_string();
         let parsed = match of.is_meta {
             0 => Parsed::parse(&text),
             _ => Parsed::of_meta(&text),
         };
-        (text, parsed.expect("it was one as it was stated"))
+        Arc::new(parsed.expect("it was one as it was stated"))
     });
-    let of = of.filter(|(_, parsed)| parsed.restricts());
-    of.map(|(text, _)| text).collect()
+    parsed.clone()
+}
+
+/// The texts of the window's policies that are enforced and say more than is applied here.
+pub fn narrowing(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<String> {
+    let all = all(interpreter, mem).into_iter();
+    let all = all.filter(|(r, parsed)| mem.get(*r).is_enforced != 0 && parsed.is_ahead());
+    let text = |r: Ref<Policy>| text::whole(interpreter.store, mem, mem.get(r).text).to_string();
+    all.map(|(r, _)| text(r)).collect()
+}
+
+/// §2.4 "Violations", as far as the act that violates says it.
+struct Act {
+    directive: &'static str,
+    /// Its "resource", as `blockedURI` has it.
+    resource: String,
+    /// Its "element", or none.
+    element: Ref<Node>,
+    /// The source, of which a policy with 'report-sample' tells a part.
+    source: Option<Text>,
+}
+
+/// Asks each policy whether it blocks the act, and reports each that does. The text of the first directive that is enforced and does.
+fn judge(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    act: &Act,
+    blocks: &mut dyn FnMut(&Parsed, Option<&Url>) -> bool,
+) -> Option<String> {
+    let mut refused = None;
+    for (r, parsed) in all(interpreter, mem) {
+        let own = text::whole(interpreter.store, mem, mem.get(r).own).to_string();
+        if !blocks(&parsed, Url::parse(&own, None).as_ref()) {
+            continue;
+        }
+        violates(interpreter, mem, (r, &parsed), act);
+        if mem.get(r).is_enforced != 0 && refused.is_none() {
+            let of = parsed
+                .governs(act.directive)
+                .or(parsed.directive(act.directive));
+            refused = Some(of.map_or(String::new(), ToString::to_string));
+        }
+    }
+    refused
+}
+
+fn has_none(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    list(interpreter, mem).is_empty()
+}
+
+const POLICY: u32 = 0;
+const DIRECTIVE: u32 = 1;
+const RESOURCE: u32 = 2;
+const ELEMENT: u32 = 3;
+const SAMPLE: u32 = 4;
+/// A `Row` of the script's address, the line and the column, which is empty where no script did it.
+const PLACE: u32 = 5;
+
+/// §5.5 "Report a violation", whose task `report` is.
+fn violates(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    (r, parsed): (Ref<Policy>, &Parsed),
+    act: &Act,
+) {
+    let place = interpreter.wants_place.get().some().unwrap_or_else(|| {
+        let row = Row::of(mem, List::default());
+        interpreter.wants_place.set(row);
+        row
+    });
+    let sample = act
+        .source
+        .as_ref()
+        .filter(|_| parsed.samples(act.directive));
+    let sample = sample.map_or(Vec::new(), |text| text.units().take(40).collect());
+    let name = |text: &str| Value::name(interpreter.store.name(text).0);
+    let cells = [
+        Value::handle::<{ tag::STATE }, _>(r),
+        name(act.directive),
+        name(&act.resource),
+        node::value(act.element),
+        text::of_units(mem, &sample),
+        Row::value(place),
+    ];
+    let cells = List::default().extend(mem, cells);
+    let violation = Row::value(Row::of(mem, cells));
+    let machine = web(interpreter.store).violation;
+    tasks::queue(interpreter, mem, machine, [violation]);
+}
+
+/// §5.4 "Strip URL for use in reports", where Chrome 159 keeps the address of a socket as well.
+fn stripped(address: &str) -> String {
+    let Some(url) = Url::parse(address, None) else {
+        return address.to_owned();
+    };
+    if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
+        return url.scheme().to_owned();
+    }
+    let whole = url.to_string();
+    let whole = whole.split('#').next().expect("a first part");
+    match whole.split_once('@') {
+        Some((before, rest)) if !url.username().is_empty() || !url.password().is_empty() => {
+            let scheme = before.split("//").next().expect("a first part");
+            format!("{scheme}//{rest}")
+        }
+        _ => whole.to_owned(),
+    }
+}
+
+/// The task of a violation, the `Row` in `A`: the event, and what is sent to the addresses of `report-uri`.
+pub fn report(s: &mut Step<'_, '_>) -> Next {
+    let cells = s.mem.get(s.row(A)).cells;
+    let at = |i| cells.get(s.mem, i).expect("each part of a violation");
+    let policy = self::at(at(POLICY));
+    if s.stage() != 0 {
+        sends(s, policy);
+        return Next::Return(Value::UNDEFINED);
+    }
+    let window = window::window(s.interpreter, s.mem);
+    let document = window::document(s.interpreter, s.mem);
+    let element = node::of_value(at(ELEMENT));
+    let is_its = |r: &Ref<Node>| is_connected(s.mem, *r) && s.mem.get(*r).owner() == document;
+    let target = match element.some().filter(is_its) {
+        Some(element) => element,
+        None if !s.mem.get(window).worker.is_none() => {
+            s.interpreter.intrinsic(s.mem, Intrinsic::Global)
+        }
+        None => document,
+    };
+    let fields = fields(s, policy);
+    let mut given: Vec<(&str, Value)> = Vec::new();
+    for (name, value) in &fields.texts {
+        given.push((name, text::of_str(s.mem, value)));
+    }
+    given.push(("sample", fields.sample));
+    let numbers = fields.numbers.map(|(name, value)| {
+        let value = Value::number(value.unwrap_or(0.0));
+        (name, value)
+    });
+    given.extend(numbers);
+    let flags = flag::BUBBLES | flag::COMPOSED;
+    let (home, kind) = (
+        Home::SecurityPolicyViolationEvent,
+        "securitypolicyviolation",
+    );
+    let new = event::create(s.interpreter, s.mem, home, kind, flags, &given);
+    let given = [Value::object(new), Value::object(target), Value::int(0)];
+    s.run(web(s.interpreter.store).dispatch, given, OWN, 1)
+}
+
+/// What the event and the report say of a violation, by the names of the event's members.
+struct Fields {
+    texts: [(&'static str, String); 8],
+    sample: Value,
+    /// None for the place of what no script did.
+    numbers: [(&'static str, Option<f64>); 3],
+}
+
+fn fields(s: &mut Step<'_, '_>, policy: Ref<Policy>) -> Fields {
+    let container = container(s.interpreter, s.mem);
+    let status = s.mem.get(container).status;
+    let store: &Store = s.interpreter.store;
+    let cells = s.mem.get(s.row(A)).cells;
+    let at = |i| cells.get(s.mem, i).expect("each part of a violation");
+    let text = |v| text::whole(store, s.mem, v).to_string();
+    let visited = |name| window::visited(s.interpreter, s.mem, name);
+    let place = s.mem.get(Row::at(at(PLACE))).cells;
+    let number = |i| place.get(s.mem, i).and_then(Value::as_number);
+    let source = place.get(s.mem, 0).map_or(String::new(), text);
+    let referrer = visited("document.referrer");
+    let directive = text(at(DIRECTIVE));
+    let is_enforced = s.mem.get(policy).is_enforced != 0;
+    let reports = |address: String| match address.is_empty() {
+        true => address,
+        false => stripped(&address),
+    };
+    Fields {
+        texts: [
+            ("documentURI", stripped(&visited("location.href"))),
+            ("referrer", reports(referrer)),
+            ("blockedURI", text(at(RESOURCE))),
+            ("violatedDirective", directive.clone()),
+            ("effectiveDirective", directive),
+            ("originalPolicy", text(s.mem.get(policy).text)),
+            (
+                "disposition",
+                if is_enforced { "enforce" } else { "report" }.to_owned(),
+            ),
+            ("sourceFile", reports(source)),
+        ],
+        sample: at(SAMPLE),
+        numbers: [
+            ("statusCode", Some(status.into())),
+            ("lineNumber", number(1)),
+            ("columnNumber", number(2)),
+        ],
+    }
+}
+
+/// §5.5, its last steps: a request to each address of `report-uri`, unless `report-to` stands beside it. Chrome 159 sends one report once.
+fn sends(s: &mut Step<'_, '_>, policy: Ref<Policy>) {
+    let parsed = parsed(s.interpreter, s.mem, policy);
+    let Some(to) = parsed
+        .directive("report-uri")
+        .filter(|_| parsed.directive("report-to").is_none())
+    else {
+        return;
+    };
+    let store: &Store = s.interpreter.store;
+    let fields = fields(s, policy);
+    let body = body_of(&fields, &text::whole(store, s.mem, fields.sample));
+    let container = container(s.interpreter, s.mem);
+    let sent = s.mem.get(container).reported;
+    let body = store.name(&body);
+    let is_known = sent.iter(s.mem).any(|v| v == Value::name(body.0));
+    if is_known {
+        return;
+    }
+    let sent = sent.push(s.mem, Value::name(body.0));
+    s.mem.edit(container).reported = sent;
+    let base = window::visited(s.interpreter, s.mem, "location.href");
+    let base = Url::parse(&base, None);
+    for word in &to.value {
+        let Some(url) = Url::parse(word, base.as_ref()) else {
+            continue;
+        };
+        if !matches!(url.scheme(), "http" | "https") {
+            continue;
+        }
+        let how = How {
+            mode: How::NO_CORS,
+            redirect: 1,
+            ..How::FETCH
+        };
+        let to = Value::name(store.name(&url.to_string()).0);
+        let r = Request::new(s.interpreter, s.mem, to, how);
+        let headers = s.mem.get(r).headers;
+        body::typed(store, s.mem, headers, "application/csp-report");
+        let text = store.text(body).to_string();
+        let bytes: Vec<u16> = text.bytes().map(u16::from).collect();
+        let bytes = text::of_units(s.mem, &bytes);
+        let new = s.mem.edit(r);
+        (new.method, new.body) = (Value::name(store.name("POST").0), bytes);
+        new.keepalive = 1;
+        new.set_purpose(Use::Report);
+        request::ask(s.interpreter, s.mem, r);
+    }
+}
+
+fn quoted(text: &Text) -> String {
+    let mut out = Vec::new();
+    json::quote(&text.units().collect::<Vec<u16>>(), &mut out);
+    Text::from_units(&out).to_string()
+}
+
+/// §5.3 "Obtain the deprecated serialization of violation", in Chrome's order.
+fn body_of(fields: &Fields, sample: &Text) -> String {
+    let mut out = String::from("{\"csp-report\":{");
+    let of = |name: &str| {
+        let mut all = fields.texts.iter();
+        let found = all.find(|(of, _)| *of == name);
+        &found.expect("one of the texts").1[..]
+    };
+    let mut add = |name: &str, value: &str| {
+        if !out.ends_with('{') {
+            out.push(',');
+        }
+        out += &format!("\"{name}\":{value}");
+    };
+    let quoted = |text: &str| quoted(&Text::from(text));
+    for (name, member) in [
+        ("document-uri", "documentURI"),
+        ("referrer", "referrer"),
+        ("violated-directive", "violatedDirective"),
+        ("effective-directive", "effectiveDirective"),
+        ("original-policy", "originalPolicy"),
+        ("disposition", "disposition"),
+        ("blocked-uri", "blockedURI"),
+    ] {
+        add(name, &quoted(of(member)));
+    }
+    let [status, line, column] = fields.numbers.map(|(_, number)| number);
+    if let (Some(line), Some(column)) = (line, column) {
+        add("line-number", &line.to_string());
+        add("column-number", &column.to_string());
+        add("source-file", &quoted(of("sourceFile")));
+    }
+    add("status-code", &status.unwrap_or(0.0).to_string());
+    let sample = self::quoted(sample);
+    add("script-sample", &sample);
+    out + "}}"
+}
+
+/// §6.8.1 "Get the effective directive for request": those that judge it, one after the other. Chrome 159 judges what an object or an embed
+/// element shows as a frame as well.
+fn directives(mem: &Mem, r: Ref<Request>) -> &'static [&'static str] {
+    use Use::{
+        Async, Backdrop, Beacon, BlockingStyle, Blocks, Deferred, Events, Exchange, Fetch, Font,
+        Frame, FrameLoads, Image, Import, Imported, JsonModule, LazyImage, Media, Module,
+        Navigation, Ordered, Pauses, Prefetch, RenderBlockingStyle, Report, Says, Shown, Socket,
+        Style, TextModule, Track, Worker,
+    };
+    let of = mem.get(r);
+    match of.purpose() {
+        Module if of.is_of_a_worker() => &["worker-src"],
+        Blocks | Deferred | Async | Ordered | Module | Imported => &["script-src-elem"],
+        Image | LazyImage | Backdrop => &["img-src"],
+        Style | BlockingStyle | RenderBlockingStyle | Import => &["style-src-elem"],
+        Fetch | Exchange | Pauses | Beacon | Socket | Events | JsonModule | TextModule => {
+            &["connect-src"]
+        }
+        Font => &["font-src"],
+        Track | Media => &["media-src"],
+        Worker => &["worker-src"],
+        Prefetch => &["default-src"],
+        Frame if is_plugin(mem, of.element) => &["object-src", "frame-src"],
+        Frame => &["frame-src"],
+        Navigation | FrameLoads | Shown | Says | Report => &[],
+    }
+}
+
+fn is_plugin(mem: &Mem, element: Ref<Node>) -> bool {
+    let names = [QName::html(Name::OBJECT), QName::html(Name::EMBED)];
+    element
+        .some()
+        .is_some_and(|element| names.contains(&mem.get(element).name()))
+}
+
+/// What of a request the policies look at, as texts.
+struct Asked {
+    address: String,
+    url: Option<Url>,
+    nonce: String,
+    integrity: String,
+    is_parsers: bool,
+    directives: &'static [&'static str],
+}
+
+impl Asked {
+    fn of(store: &Store, mem: &Mem, r: Ref<Request>) -> Asked {
+        let of = mem.get(r);
+        let whole = |v| text::whole(store, mem, v).to_string();
+        let address = whole(of.address);
+        Asked {
+            url: Url::parse(&address, None),
+            address,
+            nonce: Some(of.nonce)
+                .filter(|v| *v != Value::HOLE)
+                .map_or(String::new(), whole),
+            integrity: whole(of.integrity),
+            is_parsers: of.is_parsers != 0,
+            directives: directives(mem, r),
+        }
+    }
+
+    fn load(&self, directive: &'static str) -> Option<Load<'_>> {
+        Some(Load {
+            directive,
+            url: self.url.as_ref()?,
+            redirects: 0,
+            nonce: &self.nonce,
+            integrity: &self.integrity,
+            is_parsers: self.is_parsers,
+        })
+    }
+
+    fn act(&self, directive: &'static str) -> Act {
+        let is_served = self.address.starts_with("http");
+        Act {
+            directive,
+            resource: match directive {
+                // Chrome 159 says nothing of the address of a frame that no server is asked for.
+                "frame-src" if !is_served => String::new(),
+                _ => stripped(&self.address),
+            },
+            element: Ref::NONE,
+            source: None,
+        }
+    }
+}
+
+/// Upgrade Insecure Requests §4.1 "Upgrade request to a potentially trustworthy URL, if appropriate": a request goes to `https:` where a policy
+/// of its document has the directive, or one of a document around that. A navigation of the page does only to the host that it is at, which
+/// is its "upgrade insecure navigations set".
+pub fn upgrade(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let of = mem.get(r);
+    if let Some(to) = upgraded(interpreter, mem, of.address, of.purpose()) {
+        mem.edit(r).address = to;
+    }
+}
+
+/// The address that a request for this one goes to in its place.
+pub fn upgraded(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    given: Value,
+    purpose: Use,
+) -> Option<Value> {
+    if matches!(purpose, Use::FrameLoads | Use::Shown | Use::Says) {
+        return None;
+    }
+    let around = std::iter::successors(Some(frames::current(interpreter, mem)), |frame| {
+        frames::above(mem, *frame)
+    });
+    let mut windows = around
+        .filter_map(|frame| mem.get(frame).realm.some())
+        .map(|realm| window::of_realm(mem, realm));
+    let upgrades = |window: Ref<Window>| {
+        let container = mem.get(window).container.some();
+        container.is_some_and(|of| {
+            let mut all = mem.get(of).policies.iter(mem).map(at);
+            all.any(|r| {
+                mem.get(r).is_enforced != 0
+                    && parsed(interpreter, mem, r)
+                        .directive("upgrade-insecure-requests")
+                        .is_some()
+            })
+        })
+    };
+    if !windows.any(upgrades) {
+        return None;
+    }
+    let store: &Store = interpreter.store;
+    let whole = text::whole(store, mem, given).to_string();
+    let url = Url::parse(&whole, None).filter(|url| matches!(url.scheme(), "http" | "ws"))?;
+    let host = url.host_str().unwrap_or("");
+    let is_elsewhere = || host != window::visited(interpreter, mem, "location.hostname");
+    if cookie::is_local(host) || purpose == Use::Navigation && is_elsewhere() {
+        return None;
+    }
+    let before = url.scheme().len() as u32;
+    let rest = text::cut(
+        store,
+        mem,
+        given,
+        before,
+        text::len(store, mem, given) - before,
+    );
+    let scheme = Value::name(store.name(&format!("{}s", url.scheme())).0);
+    text::join(store, mem, scheme, rest).ok()
+}
+
+/// §4.1.2 "Should request be blocked by Content Security Policy?", where nothing followed a redirect yet.
+pub fn blocks(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> bool {
+    if has_none(interpreter, mem) {
+        return false;
+    }
+    let asked = Asked::of(interpreter.store, mem, r);
+    let is_blocked = asked.directives.iter().any(|directive| {
+        let Some(load) = asked.load(directive) else {
+            return false;
+        };
+        let act = asked.act(directive);
+        let refused = judge(interpreter, mem, &act, &mut |policy, own| {
+            policy.blocks_load(&load, own)
+        });
+        refused.is_some()
+    });
+    let given = mem.get(r).address;
+    if is_blocked && text::has_parts(interpreter.store, mem, given) {
+        Assumed::Policy.mark(mem, interpreter.path);
+    }
+    is_blocked
+}
+
+/// Whether a policy would block what is asked for ahead of its element, of which nobody is told: the element's own request is judged.
+pub fn blocks_ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let asked = Asked::of(interpreter.store, mem, r);
+    let blocks = |directive: &&'static str| {
+        let Some(load) = asked.load(directive) else {
+            return false;
+        };
+        let mut all = all(interpreter, mem).into_iter();
+        all.any(|(r, parsed)| {
+            let own = text::whole(interpreter.store, mem, mem.get(r).own).to_string();
+            let own = Url::parse(&own, None);
+            mem.get(r).is_enforced != 0 && parsed.blocks_load(&load, own.as_ref())
+        })
+    };
+    asked.directives.iter().any(blocks)
+}
+
+/// The policies whose directive for the request goes by the address, each with that. Those that a script adds stand behind the others.
+fn guarding(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    asked: &Asked,
+) -> Vec<(Ref<Policy>, Arc<Parsed>, &'static str)> {
+    let mut found = Vec::new();
+    for (r, parsed) in all(interpreter, mem) {
+        for directive in asked.directives {
+            let load = asked.load(directive);
+            if load.is_some_and(|load| parsed.guard(&load).is_some()) {
+                found.push((r, parsed.clone(), *directive));
+            }
+        }
+    }
+    found
+}
+
+/// [`Sent::guards`](crate::request::Sent::guards).
+pub fn guards(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Vec<SourceGuard> {
+    if has_none(interpreter, mem) {
+        return Vec::new();
+    }
+    let asked = Asked::of(interpreter.store, mem, r);
+    let all = guarding(interpreter, mem, &asked).into_iter();
+    let all = all.map(|(r, parsed, directive)| {
+        let load = asked.load(directive).expect("it has an address");
+        let of = parsed.guard(&load).expect("it guards the request");
+        SourceGuard {
+            is_enforced: mem.get(r).is_enforced != 0,
+            words: of.value.join(" "),
+            own: text::whole(interpreter.store, mem, mem.get(r).own).to_string(),
+        }
+    });
+    all.collect()
+}
+
+/// An address that a redirect led the request to did not match these of its guards. §2.4.2: the violation names the address that the page
+/// asked for, and never the other, which the page is not to learn.
+pub fn violated(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, which: &[u32]) {
+    if which.is_empty() {
+        return;
+    }
+    let asked = Asked::of(interpreter.store, mem, r);
+    let all = guarding(interpreter, mem, &asked);
+    for which in which {
+        let (policy, parsed, directive) = &all[*which as usize];
+        violates(interpreter, mem, (*policy, parsed), &asked.act(directive));
+    }
+}
+
+/// §4.2.3 "Should element's inline type behavior be blocked by Content Security Policy?", and for a `javascript:` address what §4.2.4 asks.
+pub fn blocks_inline(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (element, is_parsers): (Ref<Node>, bool),
+    kind: Inline,
+    source: Value,
+) -> bool {
+    if has_none(interpreter, mem) {
+        return false;
+    }
+    let nonce = element
+        .some()
+        .and_then(|element| nonce_of(interpreter, mem, element));
+    let store: &Store = interpreter.store;
+    let nonce = nonce.map(|v| text::whole(store, mem, v).to_string());
+    let source = text::whole(store, mem, source);
+    let mut digest = |algorithm: Algorithm| {
+        let of = match algorithm {
+            Algorithm::Sha256 => EvpMd::Sha256,
+            Algorithm::Sha384 => EvpMd::Sha384,
+            Algorithm::Sha512 => EvpMd::Sha512,
+        };
+        base64::encoded(&of.digest(source.to_string().as_bytes()))
+    };
+    let act = Act {
+        directive: kind.directive(),
+        resource: "inline".to_owned(),
+        element,
+        source: Some(source.clone()),
+    };
+    judge(interpreter, mem, &act, &mut |policy, _| {
+        policy.blocks_inline(kind, nonce.as_deref(), is_parsers, &mut digest)
+    })
+    .is_some()
+}
+
+/// The window that says what policies a node of the document has: that which shows it, or else the one that runs.
+fn within<R>(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    run: impl FnOnce(&mut Interpreter<'_>, &mut Mem) -> R,
+) -> R {
+    let shown = window::showing(mem, document).and(node::realm_of(mem, document));
+    match shown.filter(|realm| *realm != interpreter.realm) {
+        Some(realm) => frames::within(interpreter, mem, realm, run),
+        None => run(interpreter, mem),
+    }
+}
+
+/// The element has these attributes from its parser, or a script gave it this one: the handlers and the declarations among them are judged.
+/// A handler in a document that no window shows Chrome 159 judges where it is about to run: `blocks_late`.
+pub fn attributes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+    only: Option<QName>,
+) {
+    if !mem.get(r).is_a(Kind::Element) {
+        return;
+    }
+    let document = mem.get(r).owner();
+    let is_shown = window::showing(mem, document).is_some();
+    within(interpreter, mem, document, |interpreter, mem| {
+        if is_shown && has_none(interpreter, mem) {
+            return;
+        }
+        let style = QName::plain(interpreter.store.name("style"));
+        let all = Attributes::all(mem, node::attributes(mem, r));
+        let all = all.filter(|(name, _)| only.is_none_or(|only| *name == only));
+        for (name, value) in all.collect::<Vec<_>>() {
+            let kind = match name {
+                _ if name == style => Inline::StyleAttribute,
+                _ if handler::is_name(interpreter, name) => Inline::ScriptAttribute,
+                _ => continue,
+            };
+            let said = match kind {
+                Inline::ScriptAttribute if !is_shown => Some(Value::HOLE),
+                _ => blocks_inline(interpreter, mem, (r, false), kind, value).then_some(value),
+            };
+            node::refuse(mem, r, name.local(), said);
+        }
+    });
+}
+
+/// Whether a policy refuses the handler in this attribute of the target, of which none was asked before.
+pub fn blocks_late(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    target: Ref<Object>,
+    name: Name,
+    value: Value,
+) -> bool {
+    let of = mem.get(target);
+    let is_element = of.is_node() && of.is_a(Kind::Element);
+    if !is_element || !node::is_refused(mem, target, name, Value::HOLE) {
+        return false;
+    }
+    let kind = Inline::ScriptAttribute;
+    let is_blocked = blocks_inline(interpreter, mem, (target, false), kind, value);
+    node::refuse(mem, target, name, is_blocked.then_some(value));
+    is_blocked
+}
+
+/// HTML §4.2.6 "update a style block", step 6: whether a policy refuses what the element holds, which it then keeps as no sheet.
+pub fn blocks_style(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+    by_parser: bool,
+) -> bool {
+    if has_none(interpreter, mem) {
+        return false;
+    }
+    let Ok(text) = script::child_text(interpreter.store, mem, r) else {
+        return false;
+    };
+    let is_blocked = text::len(interpreter.store, mem, text) > 0
+        && blocks_inline(interpreter, mem, (r, by_parser), Inline::Style, text);
+    node::refuse(mem, r, Name::EMPTY, is_blocked.then_some(Value::TRUE));
+    is_blocked
+}
+
+/// HTML §4.2.3 "set the frozen base URL", step 3, of a base element of the window's document. The first that names an address counts.
+pub fn base(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let document = mem.get(r).owner();
+    let is_one = mem.get(r).name() == QName::html(Name::BASE);
+    if !is_one || document != window::document(interpreter, mem) || has_none(interpreter, mem) {
+        return;
+    }
+    let href = QName::plain(interpreter.store.name("href"));
+    let next = |at: &Ref<Node>| Some(node::after(mem, document, *at)?.0);
+    let mut all = std::iter::successors(Some(document), next);
+    let names = |at: &Ref<Node>| {
+        mem.get(*at).name() == QName::html(Name::BASE) && attributes::get(mem, *at, href).is_some()
+    };
+    if all.find(names) != Some(r) {
+        return;
+    }
+    let value = attributes::get(mem, r, href).expect("it names one");
+    let own = address::fallback(interpreter, mem, document);
+    let found = address::resolve_with(interpreter, mem, (own, Encoding::UTF_8), value);
+    if let Resolved::Is(found) = found {
+        let is_blocked = blocks_address(interpreter, mem, "base-uri", found);
+        node::refuse(mem, r, href.local(), is_blocked.then_some(value));
+    }
+}
+
+/// An element came into the window's document: a base element, and HTML §3.2.3 "whenever an element including HTMLOrSVGElement becomes
+/// browsing-context connected", its nonce, where a header states a policy.
+pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    if !mem.get(r).is_a(Kind::Element) || has_none(interpreter, mem) {
+        return;
+    }
+    base(interpreter, mem, r);
+    let all = list(interpreter, mem);
+    if all.iter(mem).any(|v| mem.get(at(v)).is_meta == 0) {
+        html_element::hide_nonce(interpreter, mem, r);
+    }
+}
+
+/// The nonce of an element that §6.7.3.1 "Is element nonceable?" finds one: HTML §3.2.3 "[[CryptographicNonce]]".
+///
+/// Residual. Not covered: a start tag with an attribute twice. The next diff builds: a flag that the tokenizer sets. Absence shows as: a
+/// script that runs by a nonce behind such an attribute.
+pub fn nonce_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+) -> Option<Value> {
+    let nonce = html_element::nonce(interpreter, mem, element)?;
+    let store: &Store = interpreter.store;
+    if script::is_script(mem, element) {
+        let is_hanging = |text: String| {
+            let text = text.to_ascii_lowercase();
+            ["<link", "<script", "<style"]
+                .iter()
+                .any(|of| text.contains(of))
+        };
+        let all = node::attributes(mem, element);
+        let mut all = Attributes::all(mem, all);
+        let is_one = |(name, value): (QName, Value)| {
+            is_hanging(store.text(name.qualified(store)).to_string())
+                || is_hanging(text::whole(store, mem, value).to_string())
+        };
+        if all.any(is_one) {
+            return None;
+        }
+    }
+    Some(nonce)
+}
+
+/// §4.2.4 "Should navigation request of type be blocked by Content Security Policy?" of a `javascript:` address. `element`: the container
+/// that it is for, or none.
+pub fn blocks_navigation(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+    address: Value,
+) -> bool {
+    let of = (element, false);
+    blocks_inline(interpreter, mem, of, Inline::Navigation, address)
+}
+
+/// §6.3.1.1 "Is base allowed for document?" and §6.4.1.1 "form-action Pre-Navigation Check": whether the directive refuses the address.
+pub fn blocks_address(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    directive: &'static str,
+    address: Value,
+) -> bool {
+    if has_none(interpreter, mem) {
+        return false;
+    }
+    let whole = text::whole(interpreter.store, mem, address).to_string();
+    let Some(url) = Url::parse(&whole, None) else {
+        return false;
+    };
+    let act = Act {
+        directive,
+        resource: stripped(&whole),
+        element: Ref::NONE,
+        source: None,
+    };
+    let refused = judge(interpreter, mem, &act, &mut |policy, own| {
+        policy.blocks_address(directive, &url, own, 0)
+    });
+    if refused.is_some() && text::has_parts(interpreter.store, mem, address) {
+        Assumed::Policy.mark(mem, interpreter.path);
+    }
+    refused.is_some()
+}
+
+/// §4.4.1 "EnsureCSPDoesNotBlockStringCompilation" of a text: the directive that blocks it.
+pub fn blocks_eval(interpreter: &Interpreter<'_>, mem: &mut Mem, source: Value) -> Option<String> {
+    if has_none(interpreter, mem) {
+        return None;
+    }
+    let source = text::whole(interpreter.store, mem, source);
+    let act = Act {
+        directive: "script-src",
+        resource: "eval".to_owned(),
+        element: Ref::NONE,
+        source: Some(source.clone()),
+    };
+    judge(interpreter, mem, &act, &mut |policy, _| {
+        policy.blocks_eval(false)
+    })
+}
+
+/// §4.5.1 "EnsureCSPDoesNotBlockWasmByteCompilation": the directive that blocks it.
+pub fn blocks_wasm(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<String> {
+    if has_none(interpreter, mem) {
+        return None;
+    }
+    let act = Act {
+        directive: "script-src",
+        resource: "wasm-eval".to_owned(),
+        element: Ref::NONE,
+        source: None,
+    };
+    judge(interpreter, mem, &act, &mut |policy, _| {
+        policy.blocks_wasm()
+    })
+}
+
+/// `Tables::may_compile`.
+pub fn may_compile(s: &mut Step<'_, '_>) -> Next {
+    let text = s.at(A);
+    if s.at(B) == Value::int(Compiles::Wasm as i32) {
+        let directive = blocks_wasm(s.interpreter, s.mem);
+        let said = directive.map(|of| text::of_str(s.mem, &of));
+        return Next::Return(said.unwrap_or(Value::UNDEFINED));
+    }
+    let Some(directive) = blocks_eval(s.interpreter, s.mem, text) else {
+        return Next::Return(text);
+    };
+    let why = format!(
+        "Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed \
+         source of script: {directive}\".\n"
+    );
+    s.error(Intrinsic::EvalErrorPrototype, &why)
 }

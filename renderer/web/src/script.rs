@@ -13,10 +13,12 @@ use crate::member::{Act, Built, attribute, does, web};
 use crate::module;
 use crate::player;
 use crate::request::{self, How, Request, Use, request};
+use crate::security_policy;
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
 use crate::window;
 use crate::{sheets, stylesheet};
+use csp::Inline;
 use renderer_dom::node::{self, Node, flag as node_flag};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -108,7 +110,7 @@ pub fn changed(
 
 /// "Prepare the script element", which is connected. `by_parser`: its parser document is not null.
 ///
-/// Residual: speculation rules, which only say what may be loaded ahead, are passed over. CSP §4.2.3 "should element's inline behavior be blocked" comes with the policies of a document.
+/// Residual: speculation rules, which only say what may be loaded ahead, are passed over.
 pub fn prepare(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -149,6 +151,13 @@ pub fn prepare(
         return Prepared::Nothing;
     }
     let is_module = kind == Sort::Module;
+    let is_told = is_classic || is_module || kind == Sort::ImportMap;
+    if src.is_none() && is_told {
+        let of = (r, by_parser);
+        if security_policy::blocks_inline(interpreter, mem, of, Inline::Script, source) {
+            return Prepared::Nothing;
+        }
+    }
     if kind == Sort::ImportMap {
         // One from outside is not built by anybody: the standard fires `error` for it.
         if src.is_some() {
@@ -185,7 +194,7 @@ pub fn prepare(
     let Some(src) = src else {
         if is_module {
             let how = how_of_module(interpreter, mem, r);
-            let request = stands_for(interpreter, mem, purpose, r, Value::HOLE, how);
+            let request = stands_for(interpreter, mem, (purpose, by_parser), r, Value::HOLE, how);
             module::load_text(interpreter, mem, source, request);
             return Prepared::Nothing;
         }
@@ -196,10 +205,10 @@ pub fn prepare(
         return Prepared::Nothing;
     }
     if is_module {
-        load_module(interpreter, mem, purpose, r, src);
+        load_module(interpreter, mem, (purpose, by_parser), r, src);
         return Prepared::Nothing;
     }
-    match ask(interpreter, mem, purpose, r, src) {
+    match ask(interpreter, mem, (purpose, by_parser), r, src) {
         Some(request) if purpose == Use::Blocks => Prepared::Blocks(request),
         _ => Prepared::Nothing,
     }
@@ -253,7 +262,7 @@ pub fn sort_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Sort {
 fn load_module(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    purpose: Use,
+    purpose: (Use, bool),
     element: Ref<Node>,
     src: Value,
 ) {
@@ -284,16 +293,18 @@ fn how_of_module(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -
 /// A request that is not sent, for a module script to wait among the others: its answer is what became of the graph. An inline one
 /// has no address.
 fn stands_for(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    purpose: Use,
+    (purpose, by_parser): (Use, bool),
     element: Ref<Node>,
     address: Value,
     how: How,
 ) -> Ref<Request> {
     let r = Request::new(interpreter, mem, address, how);
+    let nonce = security_policy::nonce_of(interpreter, mem, element);
     let new = mem.edit(r);
     new.set_purpose(purpose);
+    (new.nonce, new.is_parsers) = (nonce.unwrap_or(Value::HOLE), by_parser.into());
     new.element = element;
     waits(interpreter, mem, purpose, r);
     r
@@ -306,21 +317,23 @@ pub fn fail(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     tasks::queue(interpreter, mem, fire, [Value::object(r), error]);
 }
 
-/// Asks for what an element names, or tells it that the address is none.
+/// Asks for what an element names, or tells it that the address is none. `by_parser`: its parser asks for its script.
 pub fn ask(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    purpose: Use,
+    (purpose, by_parser): (Use, bool),
     element: Ref<Node>,
     address: Value,
 ) -> Option<Ref<Request>> {
     let crossorigin = attribute_of(interpreter, mem, element, "crossorigin");
     let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
     let how = How::of_element(crossorigin.as_deref());
-    let Some(r) = request::ask_for(interpreter, mem, purpose, element, address, how) else {
+    let Some(r) = request::of_element(interpreter, mem, purpose, element, address, how) else {
         fail(interpreter, mem, element);
         return None;
     };
+    mem.edit(r).is_parsers = by_parser.into();
+    request::ask(interpreter, mem, r);
     waits(interpreter, mem, purpose, r);
     Some(r)
 }
@@ -485,6 +498,8 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
                         s.catch_at(THREW);
                         return s.run(web(s.interpreter.store).import_map, [source], GOT, RAN);
                     }
+                    let brought = is_outside.then(|| request(s.at(C)));
+                    module::runs(s.interpreter, s.mem, s.object(A), brought);
                     return s.read_script(source, GOT, READ);
                 };
                 at = above;

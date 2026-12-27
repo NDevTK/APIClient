@@ -262,7 +262,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 | Family | To the renderer | To the host |
 |---|---|---|
 | Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
-| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, how the answer is wanted, whether a worker of the document asks, the referrer policy that the page states, and the request of the style sheet or the script that names it; `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
+| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Violates`; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, how the answer is wanted, whether a worker of the document asks, the referrer policy that the page states, and the request of the style sheet or the script that names it; `AskGuard`, `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
@@ -275,6 +275,10 @@ The messages start from what a page, egress and the window need, divided as Chro
 Three have their place and are built with the feature: a WebSocket and a stream are a request whose bytes go both ways, in pieces each
 side makes room for; a download is a request whose answer the zone keeps for the person and only names to the renderer.
 
+- **A document's Content Security Policies are the renderer's to apply**, since a `meta` element may state one on one path alone: `Commit`
+  brings the headers, the window's record has all of them, and the crate `csp` reads them. What a redirect leads to only the zone sees. So a
+  request says in an `AskGuard` for each policy which sources still judge its address, the zone asks no address that an enforced one does not
+  match, and `Violates` tells which did not by its number alone: the address stays the zone's. A guard only narrows.
 - **Cookies and storage are read without waiting.** A document has its cookie text and its areas at `Commit` and by `Changed`. A write
   takes effect in the renderer at once and is sent; the zone's jar has the last word, and a write it refuses or changes comes back as
   `Changed`.

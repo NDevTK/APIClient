@@ -209,6 +209,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<security_policy::Policy>(),
+    Kind::of::<security_policy::Container>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),

@@ -2,7 +2,7 @@
 //! and §19.2.1.1 PerformEval ( x, strictCaller, direct ) of a direct one.
 
 use crate::assumed::Assumed;
-use crate::builtins::function_::read;
+use crate::builtins::function_::{Compiles, ask_host, read};
 use crate::builtins::tail;
 use crate::call::Args;
 use crate::interpret::{Interpreter, environment_of};
@@ -69,11 +69,15 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
         let Some(text) = need!(evaluated(s, text)) else {
             return Next::Return(text);
         };
+        return ask_host(s, text, Compiles::Eval, A, 1);
+    }
+    if s.stage() == 1 {
+        let text = s.at(A);
         let number = |s: &Step<'_, '_>, cell: usize| s.at(cell).as_int().expect("a number") as u32;
         let store = s.interpreter.store;
         let source = store.source_number(number(s, C));
         let around = Around::of(store, source, number(s, D));
-        return read(s, text, Entry::Eval(around), OWN, 1);
+        return read(s, text, Entry::Eval(around), OWN, 2);
     }
     let code = match s.code_read(OWN) {
         Ok(code) => code,

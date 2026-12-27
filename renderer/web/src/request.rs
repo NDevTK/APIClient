@@ -20,6 +20,7 @@ use crate::picture_document;
 use crate::player;
 use crate::referrer;
 use crate::script;
+use crate::security_policy;
 use crate::sheets;
 use crate::tasks;
 use crate::web_socket::{self, Heard};
@@ -101,6 +102,11 @@ record! {
         is_owners: u16,
         /// 1 for an image that nobody waits for any more: its answer is for others that ask for the same.
         is_left: u32,
+        /// 1 for a script that a parser put in the document: "parser metadata" is "parser-inserted".
+        pub is_parsers: u32,
+        gap: u32,
+        /// "Cryptographic nonce metadata", or a hole.
+        pub nonce: Value,
         pub integrity: Value,
         pub signal: Value,
         /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
@@ -153,6 +159,8 @@ pub enum Use {
     Pauses,
     /// Beacon §3.1 sendBeacon(), whose answer nobody hears of.
     Beacon,
+    /// The same of a violation: Content Security Policy §5.5.
+    Report,
     /// HTML §4.6.7.17 Link type "prefetch", for the browser's cache.
     Prefetch,
     /// What only a preload asks for as yet.
@@ -222,7 +230,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 31] = [
+const USES: [Use; 32] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -242,6 +250,7 @@ const USES: [Use; 31] = [
     Use::Exchange,
     Use::Pauses,
     Use::Beacon,
+    Use::Report,
     Use::Prefetch,
     Use::Font,
     Use::Track,
@@ -393,6 +402,11 @@ impl Request {
         (!is_own).then_some(self.out)
     }
 
+    /// Whether it is the script of a module worker, or one that this imports before it runs.
+    pub fn is_of_a_worker(&self) -> bool {
+        self.is_owners != 0
+    }
+
     pub fn set_purpose(&mut self, purpose: Use) {
         self.purpose = purpose as u16;
     }
@@ -412,6 +426,7 @@ impl Request {
         (new.headers, new.headers_object, new.body) = (headers, Value::HOLE, Value::NULL);
         (new.promise, new.answer, new.signal) = (Value::HOLE, Value::HOLE, Value::NULL);
         (new.module, new.aim, new.written) = (Value::HOLE, Value::HOLE, Value::HOLE);
+        new.nonce = Value::HOLE;
         new.method = Value::name(interpreter.store.name("GET").0);
         (new.integrity, new.policy, new.referrer) = (empty, Value::HOLE, Value::HOLE);
         new.realm = interpreter.realm;
@@ -481,6 +496,8 @@ pub struct Reply {
     /// Whether a redirect led there.
     pub redirected: bool,
     pub kind: Filter,
+    /// Which of [`Sent::guards`] an address behind a redirect did not match.
+    pub violates: Vec<u32>,
     /// Nobody sent it: a path has it to see what the page does with one.
     pub is_made: bool,
 }
@@ -528,6 +545,8 @@ pub enum Comes {
     Head(Reply),
     Bytes(Vec<u8>),
     Ends(Ends),
+    /// It is a network error since an address behind a redirect did not match these of [`Sent::guards`].
+    Forbidden(Vec<u32>),
 }
 
 impl Comes {
@@ -535,7 +554,7 @@ impl Comes {
     pub fn is_last(&self) -> bool {
         match self {
             Comes::Socket(heard) => heard.is_last(),
-            Comes::Ends(_) => true,
+            Comes::Ends(_) | Comes::Forbidden(_) => true,
             Comes::Head(_) | Comes::Bytes(_) => false,
         }
     }
@@ -599,22 +618,26 @@ pub fn of_element(
     // A processing instruction that names a sheet has none.
     let is_checked = is_checked && mem.get(element).is_a(renderer_dom::Kind::Element);
     let integrity = is_checked.then(|| attributes::get(mem, element, integrity));
+    let has_nonce = is_checked && !matches!(purpose, Use::Media | Use::Frame | Use::Shown);
+    let nonce = has_nonce.then(|| security_policy::nonce_of(interpreter, mem, element));
     let new = mem.edit(r);
     (new.purpose, new.element) = (purpose as u16, element);
     new.integrity = integrity.flatten().unwrap_or(new.integrity);
     new.written = written.unwrap_or(Value::HOLE);
+    new.nonce = nonce.flatten().unwrap_or(Value::HOLE);
     Some(r)
 }
 
 /// Asks for what will be needed, unless that is out already: HTML §13.2.8 "list of speculative fetch URLs" and §4.6.7.20 "map of
-/// preloaded resources". None for an address that no server is asked for.
+/// preloaded resources". None for an address that no server is asked for. `is_scanned`: no element asks as yet, so that no violation is
+/// reported, and what a policy blocks is not asked for.
 pub fn ask_ahead(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     address: Value,
     how: How,
-    integrity: Value,
+    ([integrity, nonce], is_scanned): ([Value; 2], bool),
 ) -> Option<Ref<Request>> {
     let whole = text::whole(interpreter.store, mem, address).to_string();
     if !whole.starts_with("http:") && !whole.starts_with("https:") {
@@ -623,12 +646,18 @@ pub fn ask_ahead(
     let r = Request::new(interpreter, mem, address, how);
     let new = mem.edit(r);
     (new.purpose, new.integrity) = (purpose as u16, integrity);
+    (new.nonce, new.is_parsers) = (nonce, 1);
+    security_policy::upgrade(interpreter, mem, r);
     let all = tasks::of(interpreter, mem);
     if let Some(place) = place_ahead(interpreter, mem, r) {
         return mem.get(all).ahead.get(mem, place).map(request);
     }
     mem.edit(r).is_ahead = 1;
-    ask(interpreter, mem, r);
+    match is_scanned {
+        true if security_policy::blocks_ahead(interpreter, mem, r) => return None,
+        true => send(interpreter, mem, r, false),
+        false => ask(interpreter, mem, r),
+    }
     let ahead = mem.get(all).ahead.push(mem, value(r));
     mem.edit(all).ahead = ahead;
     Some(r)
@@ -678,8 +707,15 @@ fn is_image(purpose: Use) -> bool {
     purpose.gets() == Gets::Image
 }
 
-/// Sends the request.
+/// Sends the request, unless a policy of its document blocks it, which is a network error.
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    security_policy::upgrade(interpreter, mem, r);
+    let is_blocked = security_policy::blocks(interpreter, mem, r);
+    send(interpreter, mem, r, is_blocked);
+}
+
+/// `is_blocked`: it is not sent, and its answer is a network error.
+pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_blocked: bool) {
     let site = window::site(interpreter, mem);
     let requests = mem.get(site).requests;
 
@@ -688,8 +724,9 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let me = value(r);
     let requests = requests.push(mem, me);
     let is_image = is_image(mem.get(r).purpose());
-    let out = joins(interpreter, mem, r);
-    let out = out.or_else(|| is_image.then(|| image::asked_by(interpreter, mem, r))?);
+    let out = (!is_blocked).then(|| joins(interpreter, mem, r)).flatten();
+    let is_shared = is_image && !is_blocked;
+    let out = out.or_else(|| is_shared.then(|| image::asked_by(interpreter, mem, r))?);
     if is_image {
         image::begins(interpreter, mem, r, out.is_none());
     }
@@ -707,9 +744,13 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
             answer if is_image => Some(image::part(interpreter, mem, (r, out), answer)),
             answer => Some(answer),
         },
+        None if is_blocked => Some(Value::NULL),
         None => here(interpreter, mem, r),
     };
-    let stands_still = matches!(mem.get(r).purpose(), Use::Pauses | Use::Imported);
+    let purpose = mem.get(r).purpose();
+    // Chrome 159 rejects a `fetch()` that a policy blocks at once.
+    let is_refused = is_blocked && purpose == Use::Fetch;
+    let stands_still = is_refused || matches!(purpose, Use::Pauses | Use::Imported);
     if let Some(answer) = answer.filter(|_| stands_still) {
         // No task runs before its script goes on.
         let of = mem.edit(r);
@@ -743,7 +784,7 @@ pub fn is_of_owner(mem: &mut Mem, r: Ref<Request>, document: u32) {
 fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
     !matches!(
         mem.get(r).purpose(),
-        Use::Navigation | Use::Beacon | Use::Says
+        Use::Navigation | Use::Beacon | Use::Report | Use::Says
     )
 }
 
@@ -969,6 +1010,15 @@ pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer:
     interpreter.enter_realm(mem, home);
 }
 
+/// Which of [`Sent::guards`] the request of this number violated behind a redirect: said before its answer.
+pub fn violated(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, which: &[u32]) {
+    let r = by_number(interpreter, mem, id);
+    let (home, realm) = (interpreter.realm, mem.get(r).realm);
+    interpreter.enter_realm(mem, realm);
+    security_policy::violated(interpreter, mem, r, which);
+    interpreter.enter_realm(mem, home);
+}
+
 /// This comes of the request of this number, which has more than one answer.
 pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &Comes) {
     let r = by_number(interpreter, mem, id);
@@ -977,6 +1027,18 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
     }
     let (home, realm) = (interpreter.realm, mem.get(r).realm);
     interpreter.enter_realm(mem, realm);
+    let refused = Comes::Ends(Ends::Refused);
+    let comes = match comes {
+        Comes::Forbidden(which) => {
+            security_policy::violated(interpreter, mem, r, which);
+            &refused
+        }
+        Comes::Head(reply) => {
+            security_policy::violated(interpreter, mem, r, &reply.violates);
+            comes
+        }
+        comes => comes,
+    };
     match comes {
         Comes::Socket(heard) => web_socket::hears(interpreter, mem, r, heard),
         comes if mem.get(r).purpose() != Use::Events => {
@@ -988,6 +1050,7 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
         Comes::Head(reply) => event_source::begins(interpreter, mem, r, reply),
         Comes::Bytes(bytes) => event_source::goes_on(interpreter, mem, r, bytes),
         Comes::Ends(how) => event_source::ends(interpreter, mem, r, *how),
+        Comes::Forbidden(_) => unreachable!("told as what it ends with"),
     }
     if comes.is_last() {
         mem.edit(r).answer = Value::TRUE;
@@ -1003,7 +1066,7 @@ fn reads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, come
     let is_exchange = mem.get(r).purpose() == Use::Exchange;
     let body = mem.get(r).coming.some();
     match comes {
-        Comes::Socket(_) => unreachable!("no socket is asked for"),
+        Comes::Socket(_) | Comes::Forbidden(_) => unreachable!("not what comes of a reply"),
         Comes::Head(head) => {
             let response = body::begins(interpreter, mem, head, r);
             if is_exchange {
@@ -1081,7 +1144,7 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me, answer]);
         }
-        Use::Navigation | Use::Beacon | Use::Shown | Use::Says | Use::Socket => {
+        Use::Navigation | Use::Beacon | Use::Report | Use::Shown | Use::Says | Use::Socket => {
             unreachable!("nothing waits for its answer")
         }
         Use::Events => {
@@ -1210,6 +1273,7 @@ pub enum Destination {
     /// The empty one, of an EventSource.
     Events,
     Worker,
+    Report,
 }
 
 /// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
@@ -1224,6 +1288,14 @@ pub enum Client {
     Data,
 }
 
+/// The words of a directive that judges an address behind a redirect: see `csp::Guard`.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct SourceGuard {
+    pub is_enforced: bool,
+    pub words: String,
+    pub own: String,
+}
+
 /// The parts of a request as who sends it reads them.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Sent {
@@ -1236,6 +1308,8 @@ pub struct Sent {
     pub cache: &'static str,
     pub redirect: &'static str,
     pub integrity: String,
+    /// What the policies of who asks still have to say of the addresses that redirects lead to.
+    pub guards: Vec<SourceGuard>,
     pub destination: Destination,
     /// The number of the request that brought the style sheet or the module script that names this one: its address is the referrer.
     pub by: Option<u32>,
@@ -1343,6 +1417,7 @@ impl Sent {
             },
             says: Says::of(of.says).map(|says| (mem.get(of.by).id, says)),
             is_prefetch: of.purpose() == Use::Prefetch,
+            guards: security_policy::guards(interpreter, mem, r),
             wants: match of.purpose() {
                 Use::Events => Wants::Pieces,
                 _ if of.is_ahead != 0 => Wants::Whole,
@@ -1355,6 +1430,7 @@ impl Sent {
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
                     Destination::None
                 }
+                Use::Report => Destination::Report,
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
                 Use::Worker => Destination::Worker,

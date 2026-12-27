@@ -56,6 +56,9 @@ record! {
         raised: Ref<Raised>,
         /// HTML §2.6.1 "explicitly set attr-element": by turns the name of an attribute and the element that a script gave for it.
         named: List<Value>,
+        /// Content Security Policy §4.2.3: by turns the name of an attribute and the value of it that a policy refused, or a hole for one of
+        /// which no policy was asked yet. The empty name stands for what the element holds. See [`refuse`].
+        refused: List<Value>,
     }
 }
 
@@ -1015,6 +1018,46 @@ pub fn custom_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Custom {
         custom
     });
     mem.edit(custom)
+}
+
+/// What a policy says of an attribute of the element, or under the empty name of what it holds, as long as that is this value: a hole for
+/// what no policy was asked about. None: it is allowed.
+pub fn refuse(mem: &mut Mem, r: Ref<Node>, name: Name, value: Option<Value>) {
+    let all = extra(mem, r).map_or(List::default(), |extra| extra.refused);
+    if all.is_empty() && value.is_none() {
+        return;
+    }
+    let cells: Vec<Value> = all.iter(mem).collect();
+    let others = cells
+        .chunks(2)
+        .filter(|pair| pair[0] != Value::name(name.0));
+    let mut rest: Vec<Value> = others.flatten().copied().collect();
+    rest.extend(value.into_iter().flat_map(|v| [Value::name(name.0), v]));
+    let rest = List::default().extend(mem, rest);
+    extra_mut(mem, r).refused = rest;
+}
+
+/// What [`refuse`] was told of this name.
+pub fn refused(mem: &Mem, r: Ref<Node>, name: Name) -> Option<Value> {
+    let cells: Vec<Value> = extra(mem, r)?.refused.iter(mem).collect();
+    let found = cells
+        .chunks(2)
+        .find(|pair| pair[0] == Value::name(name.0))?;
+    Some(found[1])
+}
+
+pub fn is_refused(mem: &Mem, r: Ref<Node>, name: Name, value: Value) -> bool {
+    refused(mem, r, name) == Some(value)
+}
+
+/// A clone has what its attributes say, and no policy is asked again.
+pub fn copy_refused(mem: &mut Mem, from: Ref<Node>, to: Ref<Node>) {
+    let refused = extra(mem, from).map_or(List::default(), |extra| extra.refused);
+    if !refused.is_empty() {
+        let cells: Vec<Value> = refused.iter(mem).collect();
+        let copy = List::default().extend(mem, cells);
+        extra_mut(mem, to).refused = copy;
+    }
 }
 
 /// What the element has as a slot, once something of it was asked for.
