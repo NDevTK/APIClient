@@ -173,7 +173,7 @@ impl Explorer<'_> {
     fn taken(&mut self, here: &Here) -> Vec<(Does, Arm)> {
         let mut all = Vec::new();
         let round = here.way.rounds;
-        if self.pages.hears_messages(&mut self.world) {
+        if !self.is_apart && self.pages.hears_messages(&mut self.world) {
             let acts = here.way.acts.iter();
             let posts = acts.filter(|act| matches!(act.does, Does::Post(_)));
             let arm = self.queue.arm(To::Message(round));
