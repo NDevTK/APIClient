@@ -670,6 +670,13 @@ impl Styles {
         of.own = self.boxes.put(own);
     }
 
+    /// For what is no part of a table though its style says so, as a picture: in Chrome 159 it is a block in a cell of its own.
+    pub fn no_part(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        (own.outer, own.inner) = (Outer::Block, Inner::FlowRoot);
+        of.own = self.boxes.put(own);
+    }
+
     /// Quirks Mode §3.6 and §3.7, for the root and its body.
     pub fn filling(&mut self, of: &mut Styled) {
         let own = &of.own;

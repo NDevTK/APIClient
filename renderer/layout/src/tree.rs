@@ -1041,7 +1041,7 @@ impl Builder {
             return Poll::Pending;
         };
         let is_top = raised::is_on_top(source.mem(), r);
-        let styled = match self.boxes.containers.get(r).filter(|_| is_itself) {
+        let mut styled = match self.boxes.containers.get(r).filter(|_| is_itself) {
             Some(own) => own.styled.clone(),
             None => {
                 self.boxes.clear(r);
@@ -1059,6 +1059,9 @@ impl Builder {
             return Poll::Ready(());
         }
         let is_replaced = is_replaced(name, &tag) && styled.own.outer != Outer::Contents;
+        if is_replaced && styled.own.part().is_some() {
+            contents.styles.no_part(&mut styled);
+        }
         let is_break = name.is_html() && tag == "br";
         let (level, begun) = (self.depth(), self.counters.begin());
         let is_later = !is_itself && !is_replaced && styled.own.container[0];
@@ -1075,6 +1078,8 @@ impl Builder {
             return Poll::Ready(());
         }
         let how = match styled.own.outer {
+            // The root has no lines around it that it could end.
+            _ if is_break && self.stack.is_empty() => return Poll::Ready(()),
             _ if is_break => {
                 let shown = self.show(Some(&style), r);
                 let clear = styled.own.clear;
@@ -1326,6 +1331,8 @@ impl Builder {
             (own.size, own.ratio) = ([Size::Auto, Size::Auto], None);
         }
         own.inner = Inner::FlowRoot;
+        // The box itself is the first that the element shows, by which it is found again.
+        let shown = self.show(Some(style), r);
         let mut run = Run::default();
         if has_sign && let Some(style) = source.pseudo(r, Pseudo::BrokenImage) {
             let is_rtl = styled.text.is_rtl;
@@ -1345,8 +1352,8 @@ impl Builder {
                 field: None,
                 span: None,
             });
-            let shown = self.show(Some(&style), r);
-            run.put(Item::Aside(sign), Some(shown), Ref::NONE);
+            let sign_shown = self.show(Some(&style), r);
+            run.put(Item::Aside(sign), Some(sign_shown), Ref::NONE);
         }
         let units = transformed(&of.text.unwrap_or_default(), &styled.text);
         self.boxes.wants.text(&styled.text, &units);
@@ -1354,7 +1361,6 @@ impl Builder {
             own: contents.styles.own(own),
             ..styled.clone()
         };
-        let shown = self.show(Some(style), r);
         run.put_text(&units, &styled.text, shown);
         let items = std::mem::take(&mut run.shown);
         let mut content = self.lines(run.lines);

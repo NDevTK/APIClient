@@ -4,11 +4,11 @@
 
 use crate::attributes::Attributes;
 use crate::control::Control;
-use crate::custom::{Custom, Registry};
+use crate::custom::{self, Agent, Custom, Registry};
 use crate::focus::Focus;
 use crate::interface::element_interface;
 use crate::iterators;
-use crate::name::QName;
+use crate::name::{QName, Space};
 use crate::observe::{self, Watch};
 use crate::pointed::Pointed;
 use crate::raised::{Layers, Raised};
@@ -477,6 +477,16 @@ pub fn set_attribute_value(mem: &mut Mem, r: Ref<Node>, value: Value) {
     mem.edit(r).set_own_cell(cell::VALUE, value);
 }
 
+/// Blink's SVGSVGElement::IsOutermostSVGSVGElement, of an svg element: whether no other is around it as SVG.
+pub fn is_outer_svg(mem: &Mem, r: Ref<Node>) -> bool {
+    let parent = mem.get(r).parent();
+    if parent.is_none() || !mem.get(parent).is_a(Kind::Element) {
+        return true;
+    }
+    let name = mem.get(parent).name();
+    name.space() != Space::Svg || name == QName::svg(Name::FOREIGN_OBJECT)
+}
+
 /// The nodes that stand for attributes of an element.
 pub(crate) fn attribute_nodes(mem: &Mem, r: Ref<Node>) -> List<Value> {
     extra(mem, r).map_or(List::default(), |extra| extra.nodes)
@@ -543,8 +553,8 @@ pub fn shadow_root(mem: &mut Mem, host: Ref<Node>, flags: u16) -> Ref<Node> {
     new.set_own_cell(cell::HOST, Value::object(host));
     new.set_own_cell(cell::ROOT, Value::handle::<{ tag::STATE }, _>(state));
     note_shadows(mem, document, false, true);
-    if let Some(registry) = customs(mem, document).some() {
-        Registry::begins(mem, registry);
+    if let Some(agent) = custom::agent(mem, document) {
+        Agent::begins(mem, agent);
     }
     set_shadow(mem, host, r);
     r

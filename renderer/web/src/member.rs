@@ -16,7 +16,7 @@ use raster::image::Pixels;
 use renderer_base::Text;
 use renderer_base::hash::Seeded;
 use renderer_css::easing::Curve;
-use renderer_dom::custom::Registry;
+use renderer_dom::custom::Agent;
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
@@ -172,6 +172,7 @@ pub struct Web {
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
+    pub svg_loads: Machine,
     pub content_loaded: Machine,
     pub shows: Machine,
     pub execute: Machine,
@@ -225,6 +226,7 @@ pub struct Web {
     pub turn_audio: Machine,
     /// `caches::came`.
     pub cache_came: Machine,
+    pub cache_put: Machine,
     /// `cookie::read`.
     pub cookies_read: Machine,
     /// `sensors::tells`.
@@ -315,6 +317,8 @@ pub struct Web {
     pub extract: Machine,
     pub parse_document: Machine,
     pub parse_xml: Machine,
+    pub parse_xml_fragment: Machine,
+    pub serialize_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
     /// `history::traverse` and `history::tells`, and those of `navigation`.
@@ -711,7 +715,7 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
     let queue = (bound.flags & flag::REACTIONS != 0 && bound.side != Side::Get)
         .then(|| custom_elements::active(call.interpreter, call.mem))
         .flatten()
-        .map(|registry| (registry, Registry::push(call.mem, registry)));
+        .map(|agent| (agent, Agent::push(call.mem, agent)));
     let gives = match bound.does {
         Does::Built(Act::Now(run)) => run(&mut call),
         Does::Built(Act::Steps(..)) => unreachable!("a machine has a number"),
@@ -751,7 +755,7 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
         Does::Refuses => unreachable!("refused before its arguments were looked at"),
     };
     let gives = match queue {
-        Some((registry, from)) => custom_elements::behind(&mut call, registry, from, gives),
+        Some((agent, from)) => custom_elements::behind(&mut call, agent, from, gives),
         None => gives,
     };
     let gives = if bound.flags & flag::REACTIONS != 0 && bound.side != Side::Get {
@@ -899,6 +903,12 @@ pub fn tables() -> Tables {
     );
     let fire = machine(&mut tables, "fire", 0, tasks::fire);
     let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
+    let svg_loads = machine(
+        &mut tables,
+        "svg_loads",
+        crate::svg_load::CELLS,
+        crate::svg_load::loads,
+    );
     let content_loaded = machine(&mut tables, "content_loaded", 1, tasks::content_loaded);
     let shows = machine(&mut tables, "shows", 0, tasks::shows);
     let execute = machine(&mut tables, "execute", 2, script::execute);
@@ -929,6 +939,13 @@ pub fn tables() -> Tables {
         crate::markup::parse_document,
     );
     let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
+    let parse_xml_fragment = machine(&mut tables, "parse_xml", 1, crate::xml_markup::parse);
+    let serialize_xml = machine(
+        &mut tables,
+        "serialize_xml",
+        crate::xml_markup::CELLS,
+        crate::xml_markup::serialize,
+    );
     let serialize = machine(&mut tables, "serialize", 6, |s| {
         crate::markup::serialize(s, crate::markup::Of::Inside)
     });
@@ -1025,6 +1042,7 @@ pub fn tables() -> Tables {
     );
     let turn_audio = machine(&mut tables, "turn_audio", 0, crate::audio::context::turns);
     let cache_came = machine(&mut tables, "cache_came", 0, crate::caches::came);
+    let cache_put = machine(&mut tables, "cache_put", 0, crate::caches::puts);
     let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
     let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
     let to_key = machine(&mut tables, "to_key", 2, crate::indexed_db::key::convert);
@@ -1139,6 +1157,7 @@ pub fn tables() -> Tables {
         reads: named::reads,
         writes: named::writes,
         calls: collection::calls,
+        keeps: named::keeps,
         deletes: named::deletes,
     };
     // A machine of a member has a number of its own beside that of the function that begins it.
@@ -1178,6 +1197,7 @@ pub fn tables() -> Tables {
         tells,
         fire,
         becomes,
+        svg_loads,
         content_loaded,
         shows,
         execute,
@@ -1225,6 +1245,7 @@ pub fn tables() -> Tables {
         render_audio,
         turn_audio,
         cache_came,
+        cache_put,
         cookies_read,
         senses,
         calls_back,
@@ -1284,6 +1305,8 @@ pub fn tables() -> Tables {
         extract,
         parse_document,
         parse_xml,
+        parse_xml_fragment,
+        serialize_xml,
         serialize,
         rejects,
         traverse,

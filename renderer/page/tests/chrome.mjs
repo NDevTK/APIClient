@@ -24,7 +24,7 @@ const PRINT = milliseconds => `const kept = sessionStorage.getItem("printed"), l
 // The tests' font is one of the machine's for this Chrome, so a page has it from its first line on.
 const FONTS = `<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${
   fileURLToPath(new URL("../../layout/tests/", import.meta.url))}</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>`;
-const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", png: "image/png", svg: "image/svg+xml", wav: "audio/wav", webm: "video/webm" };
+const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", png: "image/png", svg: "image/svg+xml", wav: "audio/wav", webm: "video/webm", txt: "text/plain", xhtml: "application/xhtml+xml", xml: "text/xml" };
 
 // Does the acts to the page by Chrome's DevTools protocol over two pipes: messages that end in a zero byte.
 async function act(browser, acts) {
@@ -124,6 +124,20 @@ async function streams(request, response, search) {
   if (!("stays" in given)) response.end();
 }
 
+// Sends the head of an answer, and each of its pieces so many milliseconds behind the one before, as
+// `/pieces?gap=…&type=…&status=…&length=…&store=…&ends=…&parts=…|…` names them: it ends with the last, or is `cut`, or `stays`.
+async function comes(response, search) {
+  const given = Object.fromEntries(search.slice(1).split("&").map(of => [of.split("=")[0], of.slice(of.indexOf("=") + 1)]));
+  response.writeHead(+(given.status ?? 200), { "content-type": given.type ?? "application/x-a", ...given.length && { "content-length": given.length }, ...given.store && { "cache-control": given.store } });
+  response.flushHeaders();
+  for (const part of given.parts?.split("|") ?? []) {
+    await new Promise(done => setTimeout(done, +(given.gap ?? 100)));
+    response.write(Buffer.from(unescape(part), "latin1"));
+  }
+  if (given.ends === "cut") setTimeout(() => response.destroy(), 20);
+  else if (given.ends !== "stays") response.end();
+}
+
 async function load(name) {
   const named = /<!-- person ([^>]*) -->/.exec(readFileSync(join(cases, `${name}.html`), "utf8"));
   const acts = named?.[1].split(/;\s*/).map(act => act.trim().split(/\s+/));
@@ -145,6 +159,7 @@ async function load(name) {
         response.end(JSON.stringify({ method: request.method, url: request.url, headers, body: Buffer.concat(parts).toString() }));
       }, parseInt(search.slice(1)) || 0));
     }
+    if (pathname === "/pieces") return comes(response, search);
     if (pathname === "/events") return streams(request, response, search);
     if (pathname === "/print.js") { response.setHeader("content-type", TYPES.js); return response.end(`{${print}}`); }
     const file = join(cases, pathname.slice(1));

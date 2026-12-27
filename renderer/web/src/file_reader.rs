@@ -8,9 +8,9 @@ use crate::event;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, NEW, does, steps, web};
-use crate::mime::Mime;
 use crate::platform;
 use crate::tasks;
+use mime_sniff::MimeType;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -158,7 +158,7 @@ fn made(s: &mut Step<'_, '_>, blob: Ref<blob::Blob>) -> Value {
                 (label != Value::NULL).then(|| text::whole(store, s.mem, label).to_string());
             let named = label.and_then(|label| encoding::named(&label));
             let of_type = || {
-                let kind = Mime::parse(&kind)?;
+                let kind = MimeType::parse(&kind)?;
                 encoding::named(kind.parameter("charset")?)
             };
             // Chrome 159 asks the type only where no label was given at all.

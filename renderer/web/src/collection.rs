@@ -458,7 +458,8 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
             };
             let kinds = [Name::EMBED, Name::FORM, Name::IMG, Name::OBJECT];
             let has_name = name.is_html() && kinds.contains(&name.local());
-            name.is_in_html(store) && of(Name::ID) || has_name && of(Name::NAME)
+            // The standard has the `id` of elements of HTML alone, and Chrome 159 that of any.
+            of(Name::ID) || has_name && of(Name::NAME)
         }
         Filter::Options => States { store, mem }.select_of(r) == Some(of.root),
         Filter::Selected => {
@@ -679,6 +680,13 @@ pub fn own(
             place: Place::Computed,
         });
     }
+    // "Named property visibility": but for [LegacyOverrideBuiltIns] a property that a page gave the object hides the name.
+    if let Key::Name(name) = key
+        && home != Home::HTMLFormElement
+        && interpreter.own_name(mem, r, name).is_some()
+    {
+        return None;
+    }
     let named_of = match home {
         Home::HTMLFormElement => Some((r, true)),
         Home::HTMLFormControlsCollection => Some((root_of(mem, r), false)),
@@ -788,6 +796,30 @@ pub const CONTROLS: &[Built] = &[does("namedItem", |call| {
     let found = forms::named(call.interpreter, call.mem, form, name, false);
     Ok(found.unwrap_or(Value::NULL))
 })];
+
+/// Whether an interface "supports indexed properties": those that `indices` counts.
+pub fn has_indices(home: Home) -> bool {
+    is_collection(home)
+        || plugins::is_list(home)
+        || svg::is_list(home)
+        || matches!(
+            home,
+            Home::HTMLAllCollection
+                | Home::HTMLSelectElement
+                | Home::HTMLFormElement
+                | Home::Window
+                | Home::DOMTokenList
+                | Home::NamedNodeMap
+                | Home::FileList
+                | Home::DOMRectList
+                | Home::DOMStringList
+                | Home::TouchList
+                | Home::DataTransferItemList
+                | Home::CSSStyleDeclaration
+                | Home::CSSRuleList
+                | Home::StyleSheetList
+        )
+}
 
 /// How many indices an object of the web has beside its properties.
 pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> u32 {

@@ -12,6 +12,7 @@ use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::history::{self, Past};
 use crate::indexed_db::Factory;
+use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::platform;
 use crate::rendering;
@@ -19,6 +20,7 @@ use crate::storage::Area;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visit::{Browser, Window as Sizes};
+use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
 use renderer_dom::observe::Watch;
 use renderer_dom::raised;
@@ -100,6 +102,8 @@ record! {
         /// Of each `storage::Kind`.
         pub areas: [Ref<Area>; 2],
         pub cookies: Ref<Cookies>,
+        /// See `custom_elements`.
+        pub agent: Ref<Agent>,
         /// File API §8 "blob URL store": see `blob`.
         pub blobs: Ref<Map>,
         /// HTML §4.8.4.3.3 "list of available images": see `image::listed`.
@@ -321,7 +325,7 @@ pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop
         .expect("a text for each source"))
 }
 
-/// Makes the interpreter's realm, which was just made, one of a Window with a new HTML document. `sources`: what is held outside,
+/// Makes the interpreter's realm, which was just made, one of a Window with a new document of a type. `sources`: what is held outside,
 /// by the names of `SOURCES`.
 pub fn open(
     interpreter: &mut Interpreter<'_>,
@@ -329,8 +333,9 @@ pub fn open(
     sources: &[(&str, &str)],
     of: &Browser<'_>,
     sizes: Sizes,
+    kind: &str,
 ) -> Ref<Node> {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, kind);
     for (name, _) in sources {
         assert!(
             SOURCES.iter().any(|of| of.0 == *name),
@@ -358,7 +363,10 @@ pub fn open(
     let (frame, _) = mem.make::<Frame>(0);
     let (site, new) = mem.make::<Site>(0);
     new.top = frame;
+    let agent = custom_elements::agent(interpreter, mem);
+    mem.edit(site).agent = agent;
     mem.edit(frame).realm = interpreter.realm;
+    frames::set_kind(interpreter.store, mem, frame, kind);
     let window = make(interpreter, mem, document, held, (tasks, past, site));
     mem.edit(window).frame = frame;
     let languages = of.languages.join(" ");
@@ -374,7 +382,7 @@ pub fn open(
 
 /// The same with what the window `old` of another realm has that is not of its document.
 pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>) -> Ref<Node> {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, loading::HTML);
     let of = mem.get(old);
     let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
@@ -386,23 +394,24 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
     new.extent = extent;
     mem.edit(frame).realm = interpreter.realm;
+    frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
 }
 
 /// How large one in a frame is before its container has a box.
 const FRAME: [u32; 2] = [300, 150];
 
-/// Makes the interpreter's realm, which was just made, one of a Window in a frame of the window `above`, with a new HTML document at
-/// the address. No source is asked for what it reads: that is what the page itself gave it.
+/// Makes the interpreter's realm, which was just made, one of a Window in a frame of the window `above`, with a new document of a
+/// type at the address. No source is asked for what it reads: that is what the page itself gave it.
 pub fn begin(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     above: Ref<Window>,
     frame: Ref<Frame>,
-    name: Value,
-    address: Value,
+    (name, address): (Value, Value),
+    kind: &str,
 ) -> Ref<Node> {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, kind);
     let held = placed(interpreter, mem, above, name, address);
     let tasks = tasks::new(interpreter, mem);
     let kept = held.get(mem, 1).expect("a text for each source");
@@ -435,15 +444,17 @@ pub fn begin_again(
     mem: &mut Mem,
     above: Ref<Window>,
     address: Value,
+    kind: &str,
 ) -> Ref<Node> {
     let window = window(interpreter, mem);
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, kind);
     let name = mem.get(window).held.get(mem, SOURCES.len() as u32);
     let name = name.expect("a place for each source");
     let held = placed(interpreter, mem, above, name, address);
     let kept = held.get(mem, 1).expect("a text for each source");
     let past = history::new(mem, kept);
-    shows(interpreter, mem, document, kept);
+    let agent = mem.get(mem.get(window).site).agent;
+    shows(interpreter, mem, document, kept, agent);
     let creator = creator(interpreter, mem, above, address);
     let of = mem.edit(window);
     (of.document, of.held, of.past) = (document, held, past);
@@ -517,7 +528,8 @@ fn make(
     (tasks, past, site): (Ref<Loop>, Ref<Past>, Ref<Site>),
 ) -> Ref<Window> {
     let address = held.get(mem, 1).expect("a text for each source");
-    shows(interpreter, mem, document, address);
+    let agent = mem.get(site).agent;
+    shows(interpreter, mem, document, address, agent);
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
     let (state, new) = mem.make::<Window>(0);
     (new.tasks, new.past, new.site) = (tasks, past, site);
@@ -539,9 +551,15 @@ fn make(
 }
 
 /// The document gets what the interpreter's realm has for the one that its window shows.
-fn shows(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>, address: Value) {
+fn shows(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    address: Value,
+    agent: Ref<Agent>,
+) {
     node::set_address(mem, document, address);
-    custom_elements::begin(interpreter, mem, document);
+    custom_elements::begin(mem, document, agent);
     let names = platform::names_of_window(interpreter, mem, document);
     let prototype = Realm::home(mem, interpreter.realm, prototype_home(Home::Window));
     mem.edit(prototype).prototype = names;

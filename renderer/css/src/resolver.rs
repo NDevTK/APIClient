@@ -559,20 +559,29 @@ impl Maker {
         let is_svg = |r: Ref<Node>| mem.get(r).name().space() == Space::Svg;
         let parent = mem.get(element).parent().some();
         let parent = parent.filter(|r| mem.get(*r).is_a(Kind::Element));
-        let is_mark = || {
-            let name = mem.get(element).name();
+        let of_input = || {
             let kind = attribute(store, mem, element, QName::plain(store.name("type")));
-            let kind = kind.map(|kind| kind.to_string().to_ascii_lowercase());
-            name.is_html()
-                && store.text(name.local()).to_string() == "input"
-                && matches!(kind.as_deref(), Some("checkbox" | "radio"))
+            kind.map(|kind| kind.to_string().to_ascii_lowercase())
+        };
+        let of_html = || match mem.get(element).name() {
+            name if !name.is_html() => ElementKind::Plain,
+            name => match &store.text(name.local()).to_string()[..] {
+                "input" => match of_input().as_deref() {
+                    Some("checkbox" | "radio") => ElementKind::Mark,
+                    Some("image") => ElementKind::Replaced,
+                    _ => ElementKind::Control,
+                },
+                "textarea" | "select" | "meter" | "progress" => ElementKind::Control,
+                "button" => ElementKind::Button,
+                "audio" | "br" | "canvas" | "embed" | "iframe" | "img" | "object" | "video"
+                | "wbr" => ElementKind::Replaced,
+                _ => ElementKind::Plain,
+            },
         };
         let kind = if is_svg(element) && parent.is_some_and(|r| !is_svg(r)) {
             ElementKind::Svg
-        } else if is_mark() {
-            ElementKind::Mark
         } else {
-            ElementKind::Plain
+            of_html()
         };
         let place =
             |block: &Option<Arc<Block>>| block.as_ref().map_or(0, |b| Arc::as_ptr(b) as usize);

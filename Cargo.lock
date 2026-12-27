@@ -1443,6 +1443,7 @@ dependencies = [
  "crypto",
  "fonts",
  "math",
+ "mime_sniff",
  "raster",
  "renderer-base",
  "renderer-canvas",

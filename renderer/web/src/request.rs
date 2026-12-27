@@ -5,6 +5,7 @@ use crate::address::{self, Resolved};
 use crate::base64;
 use crate::blob;
 use crate::body;
+use crate::coming::{self, Coming};
 use crate::event_source;
 use crate::exchange;
 use crate::fonts;
@@ -14,7 +15,6 @@ use crate::image;
 use crate::imports;
 use crate::links;
 use crate::member::{Played, Thread, web};
-use crate::mime::Mime;
 use crate::module;
 use crate::player;
 use crate::script;
@@ -22,6 +22,7 @@ use crate::sheets;
 use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
+use mime_sniff::MimeType;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Record, Ref, Value, record};
@@ -93,6 +94,8 @@ record! {
         /// The answer: a hole before it, null for a failure, else the `Row` of an image (`image`) or a `Reply`. True for
         /// a document that is not in this renderer, and for one there that is loaded. False: nobody waits for it any more.
         pub answer: Value,
+        /// The body of its answer, where the head came before the rest.
+        pub coming: Ref<Coming>,
     }
 }
 
@@ -235,7 +238,7 @@ const USES: [Use; 29] = [
 
 /// What record answers a request.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Wants {
+enum Gets {
     /// The `Response` of `body`.
     Reply,
     /// The `Row` of `image`.
@@ -245,11 +248,11 @@ enum Wants {
 }
 
 impl Use {
-    fn wants(self) -> Wants {
+    fn gets(self) -> Gets {
         match self {
-            Use::Image | Use::LazyImage | Use::Backdrop => Wants::Image,
-            Use::Media => Wants::Media,
-            _ => Wants::Reply,
+            Use::Image | Use::LazyImage | Use::Backdrop => Gets::Image,
+            Use::Media => Gets::Media,
+            _ => Gets::Reply,
         }
     }
 
@@ -469,9 +472,19 @@ impl Reply {
 
     /// Whether its body is an SVG file where an image was asked for, which Chrome 159 goes by the type alone for.
     pub fn is_drawing(&self) -> bool {
-        let kind = Mime::parse(&self.kind_of_content());
-        kind.is_some_and(|kind| kind.essence == "image/svg+xml")
+        let kind = MimeType::parse(&self.kind_of_content());
+        kind.is_some_and(|kind| kind.essence() == "image/svg+xml")
     }
+}
+
+/// How a page wants the answer to a request.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Wants {
+    Whole,
+    /// The head once it is there, and what comes behind it.
+    Pieces,
+    /// The same, where Chrome looks into the body for its type before it tells the head.
+    Sniffed,
 }
 
 /// How an answer in pieces ended.
@@ -560,10 +573,12 @@ pub fn of_element(
     let r = Request::new(interpreter, mem, address, how);
     let is_checked = !matches!(purpose, Use::Image | Use::LazyImage);
     let integrity = QName::plain(interpreter.store.name("integrity"));
-    let integrity = attributes::get(mem, element, integrity).filter(|_| is_checked);
+    // A processing instruction that names a sheet has none.
+    let is_checked = is_checked && mem.get(element).is_a(renderer_dom::Kind::Element);
+    let integrity = is_checked.then(|| attributes::get(mem, element, integrity));
     let new = mem.edit(r);
     (new.purpose, new.element) = (purpose as u16, element);
-    new.integrity = integrity.unwrap_or(new.integrity);
+    new.integrity = integrity.flatten().unwrap_or(new.integrity);
     new.written = written.unwrap_or(Value::HOLE);
     Some(r)
 }
@@ -637,7 +652,7 @@ pub fn is_known(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bo
 }
 
 fn is_image(purpose: Use) -> bool {
-    purpose.wants() == Wants::Image
+    purpose.gets() == Gets::Image
 }
 
 /// Sends the request.
@@ -733,14 +748,14 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let reads = reads.and_then(|thread| thread.images.as_ref());
     Some(match reply {
         None => Value::NULL,
-        Some(reply) if purpose.wants() == Wants::Image => {
+        Some(reply) if purpose.gets() == Gets::Image => {
             let drawn = reply.is_drawing().then(|| fragment_of(&address));
             let file = reads.and_then(|reads| reads.read(reply.body, drawn));
             file.map_or(Value::NULL, |file| image(mem, &file))
         }
         // Chrome 159 has no words of a decoder for a file of no bytes.
-        Some(reply) if purpose.wants() == Wants::Media && reply.body.is_empty() => Value::NULL,
-        Some(reply) if purpose.wants() == Wants::Media => {
+        Some(reply) if purpose.gets() == Gets::Media && reply.body.is_empty() => Value::NULL,
+        Some(reply) if purpose.gets() == Gets::Media => {
             let facts = reads.and_then(|reads| reads.played(&reply.body));
             media(mem, facts)
         }
@@ -771,7 +786,7 @@ fn of_data(address: &str) -> Option<Reply> {
         true => format!("text/plain{kind}"),
         false => kind.to_owned(),
     };
-    let kind = match Mime::parse(&whole) {
+    let kind = match MimeType::parse(&whole) {
         Some(_) => whole,
         None => "text/plain;charset=US-ASCII".to_owned(),
     };
@@ -877,7 +892,7 @@ pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
     match mem.get(r).purpose() {
         _ if answer == Value::NULL => false,
         Use::Fetch => true,
-        purpose if purpose.wants() != Wants::Reply => true,
+        purpose if purpose.gets() != Gets::Reply => true,
         _ => body::is_ok(mem, body::of(answer)),
     }
 }
@@ -915,6 +930,12 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
     interpreter.enter_realm(mem, realm);
     match comes {
         Comes::Socket(heard) => web_socket::hears(interpreter, mem, r, heard),
+        comes if mem.get(r).purpose() != Use::Events => {
+            if !reads(interpreter, mem, r, comes) {
+                take(interpreter, mem, value(r), Value::NULL);
+                return interpreter.enter_realm(mem, home);
+            }
+        }
         Comes::Head(reply) => event_source::begins(interpreter, mem, r, reply),
         Comes::Bytes(bytes) => event_source::goes_on(interpreter, mem, r, bytes),
         Comes::Ends(how) => event_source::ends(interpreter, mem, r, *how),
@@ -927,6 +948,46 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
     interpreter.enter_realm(mem, home);
 }
 
+/// The same of one of `fetch()` or of an XMLHttpRequest. Whether it has an answer: a request that ends without a head failed, and so did an
+/// XMLHttpRequest whose reply was cut off.
+fn reads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, comes: &Comes) -> bool {
+    let is_exchange = mem.get(r).purpose() == Use::Exchange;
+    let body = mem.get(r).coming.some();
+    match comes {
+        Comes::Socket(_) => unreachable!("no socket is asked for"),
+        Comes::Head(head) => {
+            let response = body::begins(interpreter, mem, head, r);
+            if is_exchange {
+                exchange::begins(interpreter, mem, r, response);
+            } else {
+                let fetched = web(interpreter.store).fetched;
+                tasks::queue(interpreter, mem, fetched, [value(r), response]);
+            }
+        }
+        Comes::Bytes(bytes) => {
+            let body = body.expect("no byte is told of a reply that no script may read");
+            coming::goes_on(interpreter, mem, body, bytes);
+            if is_exchange {
+                let to = mem.get(body).length;
+                coming::takes(interpreter, mem, body, to);
+                exchange::goes_on(interpreter, mem, r);
+            }
+        }
+        Comes::Ends(how) => {
+            if let Some(body) = body {
+                coming::ends(interpreter, mem, body, *how);
+            }
+            if *how != Ends::Whole && (is_exchange || body.is_none()) {
+                return false;
+            }
+            if is_exchange {
+                exchange::ends(interpreter, mem, r);
+            }
+        }
+    }
+    true
+}
+
 /// The same in the realm that asked.
 fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Value) {
     let (site, r) = (window::site(interpreter, mem), request(me));
@@ -936,9 +997,9 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
     if let Some(record) = answer.as_handle::<{ tag::STATE }, Row>() {
         let (is_row, purpose) = (mem.kind_of(record) == Row::KIND, mem.get(r).purpose());
         assert!(
-            is_row == (purpose.wants() != Wants::Reply),
+            is_row == (purpose.gets() != Gets::Reply),
             "a request for {purpose:?} wants {:?} and has another record",
-            purpose.wants()
+            purpose.gets()
         );
     }
     if !is_heard(mem, r) {
@@ -969,7 +1030,7 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         Use::Fetch => {
             mem.edit(r).answer = answer;
             let fetched = web(interpreter.store).fetched;
-            tasks::queue(interpreter, mem, fetched, [me]);
+            tasks::queue(interpreter, mem, fetched, [me, answer]);
         }
         Use::Navigation | Use::Beacon | Use::Shown | Use::Says | Use::Socket => {
             unreachable!("nothing waits for its answer")
@@ -1105,6 +1166,7 @@ pub struct Sent {
     pub loads: u32,
     /// Of what the page does with a socket or another request, the number of that by the page's own count, and what it is.
     pub says: Option<(u32, Says)>,
+    pub wants: Wants,
 }
 
 /// What the container of a frame and its navigation say of the document that comes: HTML §7.4.2.2 "navigate".
@@ -1178,6 +1240,14 @@ impl Sent {
             },
             says: Says::of(of.says).map(|says| (mem.get(of.sheet).id, says)),
             is_prefetch: of.purpose() == Use::Prefetch,
+            wants: match of.purpose() {
+                Use::Events => Wants::Pieces,
+                _ if of.is_ahead != 0 => Wants::Whole,
+                // Fetch §4.1 Main fetch: a body whose integrity is checked is read whole before anybody hears of the head.
+                Use::Fetch if text::len(store, mem, of.integrity) == 0 => Wants::Pieces,
+                Use::Exchange => Wants::Sniffed,
+                _ => Wants::Whole,
+            },
             destination: match of.purpose() {
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
                     Destination::None

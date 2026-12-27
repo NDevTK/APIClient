@@ -51,6 +51,7 @@ impl<'a> Found<'a> {
     pub fn visit(&'a self, is_plain: bool) -> Visit<'a> {
         Visit {
             sources: &self.sources,
+            kind: &self.of.kind,
             cookies: &self.cookies,
             local: &self.local,
             session: &self.session,
@@ -173,6 +174,8 @@ pub enum Told {
         says: Says,
         bytes: Vec<u8>,
     },
+    /// It read so many more bytes of the answer to the request of this number.
+    Took { number: u32, bytes: u32 },
 }
 
 /// What the page did at this moment.
@@ -190,6 +193,7 @@ pub fn did((at, did): (f64, Done)) -> Told {
             };
             (document, left(of))
         }
+        Done::Took { number, bytes } => return Told::Took { number, bytes },
         Done::Says {
             number,
             says,
@@ -246,7 +250,9 @@ fn happened(of: Happened) -> Option<Did> {
             key: maybe(key)?,
             value: maybe(value)?,
         },
-        Happened::FrameGone(_) => unreachable!("it has a message of its own"),
+        Happened::FrameGone(_) | Happened::Took { .. } => {
+            unreachable!("it has a message of its own")
+        }
     })
 }
 

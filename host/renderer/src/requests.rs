@@ -2,7 +2,7 @@
 //! answer is divided into messages. Nothing here decides whether a request leaves.
 
 use crate::Broken;
-use apiclient_messages::streams::{Comes as Said, Ends};
+use apiclient_messages::streams::{Comes as Said, Ends, Wants};
 use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
     Request, Str, ToHost, ToRenderer, Way,
@@ -31,6 +31,7 @@ pub struct Asked {
     pub integrity: String,
     pub headers: Vec<(String, Vec<u8>)>,
     pub body: Option<Vec<u8>>,
+    pub wants: Wants,
 }
 
 /// One whose messages are not all there.
@@ -64,6 +65,7 @@ impl Asking {
             integrity,
             headers,
             bytes,
+            wants,
         } = message
         else {
             unreachable!("only an Ask begins a request");
@@ -72,7 +74,12 @@ impl Asking {
         let is_frames = destination == Destination::Frame;
         let is_one = is_frames == frame.is_some()
             && is_frames == (mode == Mode::Navigate)
-            && (destination == Destination::Socket) == (mode == Mode::WebSocket);
+            && (destination == Destination::Socket) == (mode == Mode::WebSocket)
+            && match destination {
+                Destination::None => true,
+                Destination::Events => wants == Wants::Pieces,
+                _ => wants == Wants::Whole,
+            };
         if count > Request::BODY || !is_one {
             return Err(Broken::Request(request));
         }
@@ -95,6 +102,7 @@ impl Asking {
                 integrity: integrity.to_string(),
                 headers: Vec::new(),
                 body: bytes.map(|_| Vec::new()),
+                wants,
             },
             headers,
             bytes: count,

@@ -8,7 +8,7 @@ use crate::requests::{
     Cache, Credentials, Destination, End, Filter, FrameOf, Mode, Redirect, Request, Way,
 };
 use crate::sockets::{Hears, Says};
-use crate::streams::Comes;
+use crate::streams::{Comes, Wants};
 use crate::visit::Input;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
@@ -205,6 +205,7 @@ choice! {
             headers: u32,
             /// None for a request without a body.
             bytes: Option<u32>,
+            wants: Wants,
         } = 5,
         AskHeader {
             request: Request,

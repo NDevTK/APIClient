@@ -1,18 +1,18 @@
 //! A window with no screen, for a test: `run`'s place taken at the `Shell` boundary by a script of what a person does.
-//! It is opened, handed input and asked to paint as by a platform's window, so what an act may do is what the person's may.
-//! Only who starts the process names a script: one act a line, blank lines and lines that begin with `#` aside:
+//! What an act may do is what the person's may. Only who starts the process names a script: one act a line, but for blank lines and those
+//! that begin with `#`:
 //!   wait <milliseconds>
 //!   resize <width> <height>              the window's inner area, in pixels
 //!   move <x> <y>                         the pointer, in window pixels
-//!   press | release                      the primary button
+//!   press | release [secondary | auxiliary]   a button of the pointer, the primary one where none is named
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
-//!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter
+//!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter and `\s` for a space
+//!   down | up <key> <code> <keyCode> [text]   one half of that; a Shift, Control, Alt or Meta that is down is so for each later act
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   close                                as the window's close button asks
-//! The window stands after the last line until the host closes it. Each cursor the pointer takes is written on stderr as
-//! a platform's window would show it: `[window] @CURSOR <css name>`, `hidden`, or `image <width>x<height> at <x>,<y>`; and
-//! each painting that changed the pixels looked at, as `[window] @CHANGED <how many> of <how many>`.
+//! The window stands after the last line until the host closes it. On stderr stands each cursor that the pointer takes (`[window] @CURSOR`),
+//! and each painting that changed the pixels looked at (`[window] @CHANGED <how many> of <how many>`).
 
 use std::collections::VecDeque;
 use std::io::BufRead;
@@ -46,10 +46,18 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
         }
         let f: Vec<&str> = line.split_whitespace().collect();
         let n = |k: usize| f[k].parse::<u32>().map_err(|_| line.to_owned());
-        let button = |pressed| Input::PointerButton {
-            button: Button::Primary,
-            pressed,
-            modifiers: Modifiers::default(),
+        let button = |pressed| {
+            let button = match f.get(1).copied() {
+                None => Button::Primary,
+                Some("secondary") => Button::Secondary,
+                Some("auxiliary") => Button::Auxiliary,
+                Some(_) => return Err(line.to_owned()),
+            };
+            Ok(Act::Input(Input::PointerButton {
+                button,
+                pressed,
+                modifiers: Modifiers::default(),
+            }))
         };
         match (f[0], f.len()) {
             ("wait", 2) => acts.push(Act::Wait(Duration::from_millis(n(1)?.into()))),
@@ -61,7 +69,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 y: n(2)?.into(),
                 modifiers: Modifiers::default(),
             })),
-            ("press", 1) => acts.push(Act::Input(button(true))),
+            ("press", 1 | 2) => acts.push(button(true)?),
             ("wheel", 3) => {
                 let d = |k: usize| f[k].parse::<i32>().map_err(|_| line.to_owned());
                 acts.push(Act::Input(Input::Wheel {
@@ -69,23 +77,25 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                     modifiers: Modifiers::default(),
                 }));
             }
-            ("release", 1) => acts.push(Act::Input(button(false))),
-            ("key", 4 | 5) => {
+            ("release", 1 | 2) => acts.push(button(false)?),
+            (kind @ ("key" | "down" | "up"), 4 | 5) => {
+                let text = |of: &str| of.replace("\\r", "\r").replace("\\s", " ");
                 let key = |pressed: bool| Key {
                     pressed,
-                    key: f[1].to_owned(),
+                    key: text(f[1]),
                     code: f[2].to_owned(),
                     location: 0,
                     repeat: false,
                     modifiers: Modifiers::default(),
                     key_code: 0,
-                    text: f
-                        .get(4)
-                        .filter(|_| pressed)
-                        .unwrap_or(&"")
-                        .replace("\\r", "\r"),
+                    text: text(f.get(4).filter(|_| pressed).unwrap_or(&"")),
                 };
-                for pressed in [true, false] {
+                let halves: &[bool] = match kind {
+                    "key" => &[true, false],
+                    "down" => &[true],
+                    _ => &[false],
+                };
+                for &pressed in halves {
                     acts.push(Act::Input(Input::Key(Key {
                         key_code: n(3)?,
                         ..key(pressed)
@@ -105,6 +115,27 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
         }
     }
     Ok(acts)
+}
+
+/// The input with the modifier keys that are down, which a modifier key's own press or release changes first.
+fn modified(mut input: Input, down: &mut Modifiers) -> Input {
+    if let Input::Key(key) = &input {
+        match &key.key[..] {
+            "Shift" => down.shift = key.pressed,
+            "Control" => down.control = key.pressed,
+            "Alt" => down.alt = key.pressed,
+            "Meta" => down.meta = key.pressed,
+            _ => {}
+        }
+    }
+    match &mut input {
+        Input::PointerMoved { modifiers, .. }
+        | Input::PointerLeft { modifiers }
+        | Input::PointerButton { modifiers, .. }
+        | Input::Wheel { modifiers, .. } => *modifiers = *down,
+        Input::Key(key) => key.modifiers = *down,
+    }
+    input
 }
 
 /// The display of a window with that inner area, alone on a monitor of its size, at one device pixel per CSS pixel.
@@ -156,6 +187,7 @@ pub fn run_scripted<S: Shell>(
     });
     let mut size = OPENED;
     let mut look = Look::default();
+    let mut down = Modifiers::default();
     shell.opened(display(size.0, size.1));
     paint(&mut shell, size, &mut look);
     let mut acts = VecDeque::new();
@@ -180,7 +212,7 @@ pub fn run_scripted<S: Shell>(
                         shell.resized(display(width, height));
                         true
                     }
-                    Act::Input(input) => shell.input(input),
+                    Act::Input(input) => shell.input(modified(input, &mut down)),
                     Act::Look(at) => {
                         look = at;
                         true
@@ -274,9 +306,12 @@ mod tests {
     impl Shell for Seen {
         fn input(&mut self, input: Input) -> bool {
             self.0.push(match input {
+                Input::Key(k) if k.modifiers.shift => format!("shift {:?} {}", k.text, k.pressed),
                 Input::Key(k) => format!("key {} {} {}", k.key, k.key_code, k.pressed),
                 Input::PointerMoved { x, y, .. } => format!("move {x} {y}"),
-                Input::PointerButton { pressed, .. } => format!("button {pressed}"),
+                Input::PointerButton {
+                    button, pressed, ..
+                } => format!("{button:?} {pressed}"),
                 Input::Wheel { delta, .. } => format!("wheel {} {}", delta.0, delta.1),
                 _ => "another".to_owned(),
             });
@@ -308,9 +343,14 @@ mod tests {
                     "key F12 123 false",
                     "resized 800x600",
                     "move 5 6",
-                    "button true",
-                    "button false",
+                    "Primary true",
+                    "Primary false",
+                    "Secondary true",
                     "wheel 0 -120",
+                    "shift \"\" true",
+                    "shift \" \" true",
+                    "shift \"\" false",
+                    "key Shift 16 false",
                     "closed"
                 ]
             );
@@ -320,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_scripts_acts_reach_the_shell_in_order() {
-        let script = "# the panel\nkey F12 F12 123\n\nresize 800 600\nmove 5 6\npress\nrelease\nwheel 0 -120\nwait 1\nclose\n";
+        let script = "# the panel\nkey F12 F12 123\n\nresize 800 600\nmove 5 6\npress\nrelease\npress secondary\nwheel 0 -120\ndown Shift ShiftLeft 16\nkey \\s Space 32 \\s\nup Shift ShiftLeft 16\nwait 1\nclose\n";
         // It returns, so the shell's close reached it: the script's last act was seen.
         run_scripted(script.as_bytes(), |w| Seen(Vec::new(), Some(w)));
     }
@@ -333,6 +373,7 @@ mod tests {
             "resize 0 5",
             "key F12",
             "press hard",
+            "down Shift",
             "wheel 5",
             "look 1 2 3",
             "dance",

@@ -15,6 +15,8 @@ record! {
     pub struct Opens {
         /// As URL §4.5 "URL serializing" writes it, with its fragment.
         pub address: Text,
+        /// The essence of its type, which has a document by `mime_sniff::Comes`.
+        pub kind: Str<256>,
         /// HTML §7.3.1: the target name of the navigable that shows it.
         pub name: Text,
         /// `document.referrer`, empty without one.
@@ -321,6 +323,7 @@ impl Opens {
         let empty = || List::new(Vec::new()).expect("it is short");
         Some(Opens {
             address: Str::new(address)?,
+            kind: Str::new("text/html")?,
             name: none(),
             referrer: none(),
             cookies: List::new(Vec::new())?,

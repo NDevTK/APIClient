@@ -11,12 +11,13 @@ use crate::exception;
 use crate::given::Given;
 use crate::headers::Headers;
 use crate::member::{Built, NEW, does, web};
-use crate::mime::Mime;
 use crate::platform;
 use crate::request::{self, Ends, How, Reply, Request, Use};
 use crate::target::OUTSIDE;
 use crate::tasks;
+use crate::visit::{self, Happened};
 use crate::window;
+use mime_sniff::MimeType;
 use renderer_base::Text;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -180,9 +181,9 @@ fn head(
 ) {
     let (status, kind) = of;
     let is_stream = status == 200
-        && Mime::parse(kind).is_some_and(|kind| {
+        && MimeType::parse(kind).is_some_and(|kind| {
             let charset = kind.parameter("charset");
-            kind.essence == "text/event-stream"
+            kind.essence() == "text/event-stream"
                 && charset.is_none_or(|of| of.is_empty() || of.eq_ignore_ascii_case("utf-8"))
         });
     let given = [Value::int(HEAD), url, Value::boolean(is_stream)];
@@ -197,7 +198,12 @@ pub fn begins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, rep
 }
 
 /// The next bytes of the stream, which all paths that they come to share.
-pub fn goes_on(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, bytes: &[u8]) {
+pub fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, bytes: &[u8]) {
+    let (request, count) = (mem.get(r).id, bytes.len() as u32);
+    visit::happened(interpreter, mem, || Happened::Took {
+        request,
+        bytes: count,
+    });
     let bytes = interpreter.store.intern(Text::Latin1(bytes.into()));
     let given = [Value::int(PIECE), Value::name(bytes.0), Value::HOLE];
     queue(interpreter, mem, r, given);

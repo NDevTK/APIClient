@@ -1,30 +1,34 @@
 //! XMLHttpRequest §3 Interface XMLHttpRequest, on the one way that requests go out (`request`).
 //!
-//! What came is there as a whole, so there is one turn for all that it brings: each event with its jobs behind it, as Chrome 159
-//! fires them for a body in one piece. A synchronous one rests where it is until its answer is there (`paused`), and no task runs.
+//! The head, each piece of the body that is there (`coming`), and the end are a task each, whose events have their jobs behind them, as Chrome
+//! 159 fires them. What the browser has itself is all of these in one. A synchronous one rests where it is until its answer is there
+//! (`paused`), and no task runs.
 //!
-//! Residual: a response type of `blob`. The diff that builds the Blob class brings it; until then a path that reads one ends by that name.
+//! Residual. Not covered: the text that a page reads before the end is what came on the visit and no source, as that at the end is. The next
+//! diff builds: a source of each piece, as an event stream has. Absence shows as: a page that acts on what it reads of a long reply while that
+//! comes, and has no path for other data.
 
 use crate::address::{self, Resolved};
 use crate::blob;
 use crate::body::{self, Response, extracted};
+use crate::coming;
 use crate::encoding;
 use crate::event;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::headers::{Guard, Headers, is_token};
 use crate::member::{Built, NEW, attribute, does, steps, web};
-use crate::mime::Mime;
 use crate::platform;
 use crate::request::{self, How, Request, Use};
 use crate::target;
 use crate::tasks;
 use crate::window;
+use mime_sniff::MimeType;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Early, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, D, Early, Machine, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::store::{Name, Store};
@@ -37,6 +41,12 @@ record! {
         state: u16,
         /// The bits of `flag`.
         flags: u32,
+        /// How many bytes of the reply its events told of, how many the progress event tells of that waits, and how many of them `text`
+        /// spells.
+        loaded: u32,
+        waiting: u32,
+        read: u32,
+        gap: u32,
         timeout: f64,
         /// When its request was sent, by the path's clock.
         begun: f64,
@@ -57,6 +67,10 @@ record! {
         mime: Value,
         /// The request that it waits for or has the answer of, or none.
         request: Ref<Request>,
+        /// "Received bytes" as far as they are read as UTF-8, before the end.
+        text: Value,
+        /// The task before which no more progress events are fired, or a hole: the timer of Chrome's `XMLHttpRequestProgressEventThrottle`.
+        timer: Value,
     }
 }
 
@@ -69,6 +83,11 @@ mod flag {
     /// "Upload complete" and "upload listener".
     pub const UPLOADED: u32 = 1 << 3;
     pub const HEARD: u32 = 1 << 4;
+    /// A progress event waits for the timer, and one was fired since the last `readystatechange`.
+    pub const WAITS: u32 = 1 << 5;
+    pub const TOLD: u32 = 1 << 6;
+    /// A task is queued that tells of the bytes that came.
+    pub const COMES: u32 = 1 << 7;
 }
 
 const OPENED: u16 = 1;
@@ -123,6 +142,7 @@ pub const MEMBERS: &[Built] = &[
         (new.method, new.address) = (Value::HOLE, Value::HOLE);
         (new.reply, new.kind) = (Value::NULL, empty());
         (new.kept, new.mime, new.written) = (Value::HOLE, Value::HOLE, Value::HOLE);
+        (new.text, new.timer) = (empty(), Value::HOLE);
         let state = Value::handle::<{ tag::STATE }, _>(r);
         let r = platform::make(call.interpreter, call.mem, Home::XMLHttpRequest, state);
         platform::made(call, r)
@@ -360,7 +380,9 @@ fn open(s: &mut Step<'_, '_>) -> Next {
     (of.method, of.address, of.headers) = (method, address, headers);
     of.written = given;
     (of.reply, of.kept) = (Value::NULL, Value::HOLE);
+    (of.loaded, of.read, of.text) = (0, 0, empty());
     of.set(flag::SENT | flag::HEARD, false);
+    of.set(flag::COMES, false);
     of.set(flag::SYNCHRONOUS, is_synchronous);
     if of.state == OPENED {
         return Next::Return(Value::UNDEFINED);
@@ -375,6 +397,17 @@ fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Exchange>) {
     if let Some(old) = std::mem::take(&mut mem.edit(r).request).some() {
         request::cancel(interpreter, mem, old);
     }
+    is_hushed(mem, r);
+}
+
+/// No progress event waits any more. Whether one did.
+fn is_hushed(mem: &mut Mem, r: Ref<Exchange>) -> bool {
+    let of = mem.edit(r);
+    let timer = std::mem::replace(&mut of.timer, Value::HOLE);
+    let waited = of.has(flag::WAITS);
+    of.set(flag::WAITS | flag::TOLD, false);
+    tasks::cancel(mem, timer, 0);
+    waited
 }
 
 /// Fires `readystatechange`. `outside`: that of `target`, for a task.
@@ -411,23 +444,29 @@ fn progress(
     s.run(dispatch, given, into, then)
 }
 
-/// How many bytes came and how many the reply says there are.
-fn came(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [f64; 2] {
-    let of = mem.get(r);
-    let Some(reply) = of.reply().filter(|_| of.state >= LOADING) else {
+/// How many bytes came, and how many the reply says there are, or 0 where Chrome does not count by that: more came.
+fn came(store: &Store, mem: &mut Mem, r: Ref<Exchange>, loaded: u32) -> [f64; 2] {
+    let Some(reply) = mem.get(r).reply() else {
         return [0.0; 2];
     };
-    let (body, headers) = (mem.get(reply).body, body::headers(mem, reply));
-    let loaded = if body == Value::NULL {
-        0
-    } else {
-        text::len(store, mem, body)
-    };
+    let headers = body::headers(mem, reply);
     // Fetch §2.2.2 "extract a length".
     let total = Headers::get(store, mem, headers, "content-length");
     let total = total.map(|total| text::whole(store, mem, total).to_string());
     let total = total.and_then(|total| total.parse::<u64>().ok());
+    let total = total.filter(|total| u64::from(loaded) <= *total);
     [f64::from(loaded), total.unwrap_or(0) as f64]
+}
+
+/// How many bytes of the body are there.
+fn there(store: &Store, mem: &Mem, r: Ref<Exchange>) -> u32 {
+    let reply = mem.get(r).reply();
+    let body = reply.map_or(Value::NULL, |reply| mem.get(reply).body);
+    match coming::of(mem, body) {
+        Some(coming) => mem.get(coming).length,
+        None if body == Value::NULL => 0,
+        None => text::len(store, mem, body),
+    }
 }
 
 fn sent(store: &Store, mem: &Mem, r: Ref<Exchange>) -> f64 {
@@ -637,42 +676,86 @@ fn abort(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// What the machine `proceed` tells of.
+/// What the machine `proceed` tells of: a whole answer, or a failure.
 const ANSWERED: i32 = 0;
 const TIMED_OUT: i32 = 1;
 const ABORTED: i32 = 2;
 /// A synchronous one goes on.
 const PAUSED: i32 = 3;
 
+/// The head of a reply, what came behind it, its end, and the timer of the progress events.
+const BEGINS: i32 = 4;
+const COMES: i32 = 5;
+const ENDS: i32 = 6;
+const BEATS: i32 = 7;
+
+/// How many milliseconds are between two progress events at least: `kMinimumProgressEventDispatchingInterval`.
+const BEAT: f64 = 50.0;
+
 /// The request of this object was answered: the task that tells its listeners.
 pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    let given = [mem.get(r).promise, request::value(r), Value::int(ANSWERED)];
+    queue(interpreter, mem, r, ANSWERED, Value::HOLE);
+}
+
+fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, what: i32, with: Value) {
+    let given = [
+        mem.get(r).promise,
+        request::value(r),
+        Value::int(what),
+        with,
+    ];
     tasks::queue(interpreter, mem, web(interpreter.store).exchange, given);
 }
 
+/// The head of its reply came, a `Response` whose body comes.
+pub fn begins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, reply: Value) {
+    queue(interpreter, mem, r, BEGINS, reply);
+}
+
+/// More bytes came, of which one task tells however many did until it runs.
+pub fn goes_on(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let me = mem.get(r).promise.as_object();
+    let of = of(mem, me.expect("the XMLHttpRequest that sent it"));
+    if mem.get(of).request == r && !mem.get(of).has(flag::COMES) {
+        mem.edit(of).set(flag::COMES, true);
+        queue(interpreter, mem, r, COMES, Value::HOLE);
+    }
+}
+
+/// All of it came.
+pub fn ends(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    queue(interpreter, mem, r, ENDS, Value::HOLE);
+}
+
 /// §3.5.6 "processResponse", "handle response end-of-body" and "request error steps", for the object in `A` and what became of its
-/// request in `B`, by the number in `C`.
+/// request in `B`, by the number in `C`, with the head's response in `D`.
+///
+/// Its progress events and each `readystatechange` before them are those of Chrome's `XMLHttpRequestProgressEventThrottle`, where the
+/// standard has a task for each 50 ms.
 pub fn proceed(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const UPLOADS: i32 = 1;
     const UPLOADED: i32 = 2;
     const UPLOAD_ENDS: i32 = 3;
-    const BEGINS: i32 = 4;
+    const HEAD: i32 = 4;
     const LOADS: i32 = 5;
     const PROGRESSES: i32 = 6;
-    const ENDS: i32 = 7;
-    const LOADED: i32 = 8;
-    const LAST: i32 = 9;
-    const FAILED: i32 = 10;
-    const UPLOAD_LAST: i32 = 11;
-    const FAILS: i32 = 12;
-    const OVER: i32 = 13;
+    const TELLS: i32 = 7;
+    const BEHIND: i32 = 8;
+    const DONES: i32 = 9;
+    const FLUSHED: i32 = 10;
+    const LOADED: i32 = 11;
+    const LAST: i32 = 12;
+    const FAILED: i32 = 13;
+    const UPLOAD_LAST: i32 = 14;
+    const FAILS: i32 = 15;
+    const OVER: i32 = 16;
     let (store, me, what) = (s.interpreter.store, s.at(A), s.at(C));
     let r = of(s.mem, s.object(A));
     let what = what.as_int().expect("what became of it");
     let outside = match what {
-        ANSWERED | TIMED_OUT => target::OUTSIDE,
-        _ => 0,
+        ABORTED | PAUSED => 0,
+        _ => target::OUTSIDE,
     };
     let is_mine = |s: &Step<'_, '_>, state: u16| {
         let of = s.mem.get(r);
@@ -690,23 +773,43 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
                 return Next::Return(Value::UNDEFINED);
             }
             let request = of.request;
-            if what == TIMED_OUT {
-                let passed = s.mem.get(s.interpreter.path).time - of.begun;
-                if !of.is_waiting() || of.timeout == 0.0 || passed < of.timeout {
-                    return Next::Return(Value::UNDEFINED);
+            match what {
+                TIMED_OUT => {
+                    let passed = s.mem.get(s.interpreter.path).time - of.begun;
+                    if !of.is_waiting() || of.timeout == 0.0 || passed < of.timeout {
+                        return Next::Return(Value::UNDEFINED);
+                    }
                 }
-            }
-            if what != TIMED_OUT && what != ABORTED {
-                let answer = s.mem.get(request).answer;
-                s.mem.edit(r).reply = answer;
-                if answer != Value::NULL {
-                    return s.to(if what == PAUSED { ENDS } else { UPLOADS });
+                ABORTED => {}
+                BEGINS => {
+                    let reply = s.at(D);
+                    s.mem.edit(r).reply = reply;
+                    return s.to(UPLOADS);
+                }
+                COMES => {
+                    s.mem.edit(r).set(flag::COMES, false);
+                    return s.to(LOADS);
+                }
+                ENDS => return s.to(DONES),
+                BEATS => {
+                    let of = s.mem.edit(r);
+                    of.timer = Value::HOLE;
+                    let waits = of.has(flag::WAITS);
+                    return s.to(if waits { PROGRESSES } else { OVER });
+                }
+                _ => {
+                    let answer = s.mem.get(request).answer;
+                    if answer != Value::NULL {
+                        s.mem.edit(r).reply = answer;
+                        return s.to(if what == PAUSED { DONES } else { UPLOADS });
+                    }
                 }
             }
             request::cancel(s.interpreter, s.mem, request);
             let of = s.mem.edit(r);
-            (of.state, of.reply) = (DONE, Value::NULL);
+            (of.state, of.reply, of.loaded) = (DONE, Value::NULL, 0);
             of.set(flag::SENT, false);
+            is_hushed(s.mem, r);
             changed(s, me, outside, GOT, FAILED)
         }
         UPLOADS | UPLOADED | UPLOAD_ENDS => {
@@ -714,56 +817,111 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
             let hears = !of.has(flag::UPLOADED) && of.has(flag::HEARD) && is_mine(s, OPENED);
             let kind = ["progress", "load", "loadend"][(s.stage() - UPLOADS) as usize];
             if !hears {
-                return s.to(BEGINS);
+                return s.to(HEAD);
             }
             let (upload, count, then) = (of.upload, sent(store, s.mem, r), s.stage() + 1);
             progress(s, upload, kind, [count; 2], outside, GOT, then)
         }
-        BEGINS => {
+        HEAD => {
             if !is_mine(s, OPENED) {
                 return Next::Return(Value::UNDEFINED);
             }
             let of = s.mem.edit(r);
             of.set(flag::UPLOADED, true);
             of.state = HEADERS;
-            changed(s, me, outside, GOT, LOADS)
+            let then = if what == ANSWERED { LOADS } else { OVER };
+            changed(s, me, outside, GOT, then)
         }
         LOADS => {
-            if !is_mine(s, HEADERS) {
+            if !is_mine(s, HEADERS) && !is_mine(s, LOADING) {
                 return Next::Return(Value::UNDEFINED);
             }
-            s.mem.edit(r).state = LOADING;
-            if came(store, s.mem, r)[0] == 0.0 {
-                return s.to(ENDS);
+            let there = there(store, s.mem, r);
+            let of = s.mem.edit(r);
+            if there == of.loaded {
+                return s.to(BEHIND);
             }
+            let is_timed = of.timer != Value::HOLE;
+            (of.loaded, of.waiting) = (there, there);
+            of.set(flag::WAITS, true);
+            if of.state == LOADING {
+                return s.to(if is_timed { BEHIND } else { PROGRESSES });
+            }
+            of.state = LOADING;
+            of.set(flag::TOLD, false);
             changed(s, me, outside, GOT, PROGRESSES)
         }
+        // A progress event that waits is fired, behind a `readystatechange` where it is not the first since one.
         PROGRESSES => {
             if !is_mine(s, LOADING) {
                 return Next::Return(Value::UNDEFINED);
             }
-            let came = came(store, s.mem, r);
-            progress(s, me, "progress", came, outside, GOT, ENDS)
+            if s.mem.get(r).timer != Value::HOLE {
+                return s.to(BEHIND);
+            }
+            if s.mem.get(r).has(flag::TOLD) {
+                return changed(s, me, outside, GOT, TELLS);
+            }
+            s.to(TELLS)
         }
-        ENDS => {
-            if !is_mine(s, if what == PAUSED { OPENED } else { LOADING }) {
+        TELLS => {
+            if !is_mine(s, LOADING) {
                 return Next::Return(Value::UNDEFINED);
             }
+            let machine = web(store).exchange;
+            let given = [me, s.at(B), Value::int(BEATS)];
+            let timer = tasks::queue_later(s.interpreter, s.mem, machine, given, BEAT);
             let of = s.mem.edit(r);
-            of.state = DONE;
+            of.timer = timer;
+            of.set(flag::TOLD, true);
+            of.set(flag::WAITS, false);
+            let waiting = of.waiting;
+            let came = came(store, s.mem, r, waiting);
+            progress(s, me, "progress", came, outside, GOT, BEHIND)
+        }
+        // What stands behind the bytes of a whole answer is its end.
+        BEHIND => match what {
+            ANSWERED => s.to(DONES),
+            _ => Next::Return(Value::UNDEFINED),
+        },
+        DONES => {
+            let is_waiting = [OPENED, HEADERS, LOADING].map(|state| is_mine(s, state));
+            if is_waiting == [false; 3] {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let there = there(store, s.mem, r);
+            if let Some(reply) = s.mem.get(r).reply() {
+                let bytes = body::bytes_of(store, s.mem, reply);
+                s.mem.edit(reply).body = bytes;
+            }
+            let of = s.mem.edit(r);
+            (of.state, of.loaded) = (DONE, there);
+            let waiting = of.waiting;
             of.set(flag::SENT, false);
+            if is_hushed(s.mem, r) {
+                let came = came(store, s.mem, r, waiting);
+                return progress(s, me, "progress", came, outside, GOT, FLUSHED);
+            }
+            s.to(FLUSHED)
+        }
+        FLUSHED => {
+            if !is_mine(s, DONE) {
+                return Next::Return(Value::UNDEFINED);
+            }
             changed(s, me, outside, GOT, LOADED)
         }
         LOADED => {
             if !is_mine(s, DONE) {
                 return Next::Return(Value::UNDEFINED);
             }
-            let came = came(store, s.mem, r);
+            let loaded = s.mem.get(r).loaded;
+            let came = came(store, s.mem, r, loaded);
             progress(s, me, "load", came, outside, GOT, LAST)
         }
         // What a listener of `load` did to the object does not take this one away: Chrome 159 says what is so now.
         LAST => {
-            let came = came(store, s.mem, r);
+            let loaded = s.mem.get(r).loaded;
+            let came = came(store, s.mem, r, loaded);
             progress(s, me, "loadend", came, outside, GOT, OVER)
         }
         FAILED | UPLOAD_LAST => {
@@ -785,12 +943,12 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §3.6.6 "get a response MIME type" and "get a final MIME type", whose override is given first.
-fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<Mime>; 2] {
+fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<MimeType>; 2] {
     let of = mem.get(r);
     let (given, reply) = (of.mime, of.reply());
-    let read = |mem: &Mem, v: Value| Mime::parse(&text::whole(store, mem, v).to_string());
+    let read = |mem: &Mem, v: Value| MimeType::parse(&text::whole(store, mem, v).to_string());
     let given = (given != Value::HOLE).then(|| {
-        let otherwise = || Mime::parse("application/octet-stream").expect("a type");
+        let otherwise = || MimeType::parse("application/octet-stream").expect("a type");
         read(mem, given).unwrap_or_else(otherwise)
     });
     let headers = reply.map(|reply| body::headers(mem, reply));
@@ -822,14 +980,23 @@ fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value
     let Some(reply) = of.reply().filter(|_| of.state >= LOADING) else {
         return Ok(empty());
     };
-    let body = mem.get(reply).body;
-    if body == Value::NULL {
-        return Ok(empty());
-    }
     let mimes = mimes(store, mem, r);
-    let said = |mime: &Option<Mime>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
+    let said = |mime: &Option<MimeType>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
     let label = mimes.iter().find_map(said);
-    match label.and_then(|label| encoding::named(&label)) {
+    let name = label.and_then(|label| encoding::named(&label));
+    let is_utf_8 = matches!(name, None | Some("utf-8"));
+    let of = mem.get(r);
+    let body = if of.state == DONE {
+        body::bytes_of(store, mem, reply)
+    } else if is_utf_8 {
+        return so_far(store, mem, r).ok_or("a reply of more units than a text has");
+    } else {
+        let (body, loaded) = (mem.get(reply).body, of.loaded);
+        let coming = coming::of(mem, body);
+        coming.map_or(body, |coming| coming::cut(store, mem, coming, 0, loaded))
+    };
+    match name {
+        _ if body == Value::NULL => Ok(empty()),
         None | Some("utf-8") => Ok(body::decoded(store, mem, body)),
         Some(name) => {
             let bytes = body::bytes(store, mem, body);
@@ -838,6 +1005,47 @@ fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value
             Ok(text::of_units(mem, &units))
         }
     }
+}
+
+/// The text of the bytes that came, of which those are read that were not before, up to a character that is not there whole. None for more
+/// than a text holds.
+fn so_far(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Option<Value> {
+    let of = mem.get(r);
+    let (loaded, read, before) = (of.loaded, of.read, of.text);
+    let body = mem.get(of.reply()?).body;
+    let new = match coming::of(mem, body) {
+        Some(coming) => coming::cut(store, mem, coming, read, loaded),
+        None => text::cut(store, mem, body, read, loaded - read),
+    };
+    let count = loaded - read - cut_off(&body::bytes(store, mem, new));
+    // Chrome 159 reads nothing before it has as many bytes as a byte order mark.
+    if count == 0 || loaded < 3 {
+        return Some(before);
+    }
+    let new = text::cut(store, mem, new, 0, count);
+    let new = match read {
+        0 => body::decoded(store, mem, new),
+        _ => body::spelled(store, mem, new),
+    };
+    let whole = text::join(store, mem, before, new).ok()?;
+    let of = mem.edit(r);
+    (of.text, of.read) = (whole, read + count);
+    Some(whole)
+}
+
+/// How many bytes at the end begin a character of UTF-8 that wants more: Encoding §8.1.1 UTF-8 decoder, "UTF-8 bytes needed".
+fn cut_off(bytes: &[u8]) -> u32 {
+    let is_lead = |byte: &u8| byte & 0xC0 != 0x80;
+    let Some(back) = bytes.iter().rev().take(3).position(is_lead) else {
+        return 0;
+    };
+    let needed = match bytes[bytes.len() - 1 - back] {
+        0xC2..=0xDF => 1,
+        0xE0..=0xEF => 2,
+        0xF0..=0xF4 => 3,
+        _ => 0,
+    };
+    if back < needed { back as u32 + 1 } else { 0 }
 }
 
 /// "Set a document response", and what is there then.
@@ -856,7 +1064,7 @@ fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
     let [given, own] = mimes(store, s.mem, r);
     let is_plain = s.mem.get(r).kind == empty();
     let mime = given.or(own);
-    if s.mem.get(reply).body == Value::NULL {
+    if body::bytes_of(store, s.mem, reply) == Value::NULL {
         return Next::Return(Value::NULL);
     }
     match mime {
@@ -869,14 +1077,14 @@ fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
             s.run(web(store).parse_document, [text, address], OWN, 1)
         }
         Some(mime) if !mime.is_xml() => Next::Return(Value::NULL),
-        _ if came(store, s.mem, r)[0] == 0.0 => Next::Return(Value::NULL),
+        _ if s.mem.get(r).loaded == 0 => Next::Return(Value::NULL),
         // One that says nothing of its type is `text/xml`: §3.6.6 Response MIME type.
         mime => {
             let text = match text_response(store, s.mem, r) {
                 Ok(text) => text,
                 Err(gap) => return Next::Gap(gap),
             };
-            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence);
+            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence());
             let kind = Value::name(store.name(&kind).0);
             let address = body::address(store, s.mem, reply);
             let given = [text, address, kind, Value::TRUE];
@@ -910,7 +1118,7 @@ fn response(s: &mut Step<'_, '_>) -> Next {
     let Some(reply) = of.reply().filter(|_| of.state == DONE) else {
         return Next::Return(Value::NULL);
     };
-    let body = s.mem.get(reply).body;
+    let body = body::bytes_of(store, s.mem, reply);
     match (&kind[..], s.stage()) {
         ("document", _) => document(s, r),
         // The standard keeps the value; Chrome 159 reads the text again for each who asks.

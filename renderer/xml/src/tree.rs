@@ -1,10 +1,12 @@
 //! HTML §14.2 Parsing XML documents: what of a text comes into the document, and the page that Chrome 159 puts in front of what is not well
 //! formed, which neither XML nor HTML says anything of.
 
+use crate::Rest;
 use crate::lexer::{Position, Token, Wrong};
 use crate::reader::{Reader, State, Took, XMLNS};
 use renderer_base::Text;
 use renderer_dom::attributes::{self, Attributes};
+use renderer_dom::custom;
 use renderer_dom::node::flag as node_flag;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree};
@@ -30,12 +32,25 @@ const XHTML: [&str; 11] = [
     "-//WAPFORUM//DTD XHTML Mobile 1.2//EN",
 ];
 
+fn is_script(name: QName) -> bool {
+    [QName::html(Name::SCRIPT), QName::svg(Name::SCRIPT)].contains(&name)
+}
+
+fn is_style(name: QName) -> bool {
+    [QName::html(Name::STYLE), QName::svg(Name::STYLE)].contains(&name)
+}
+
 impl Reader<'_> {
     fn name(&self, uri: Value, prefix: Value, local: Value) -> QName {
         let text = |of: Value| self.store.text(Name(of.as_name().expect("a name")));
         let given = |of: Value| (of != Value::name(Name::EMPTY.0)).then(|| text(of));
         let (uri, prefix) = (given(uri), given(prefix));
         QName::written(self.store, uri, prefix, text(local))
+    }
+
+    /// DOM §4.4 Interface Node, "node document" of what is made here: that of a template's contents is another.
+    fn owner(&self) -> Ref<Node> {
+        self.mem.get(self.current).owner()
     }
 
     fn append(&mut self, new: Ref<Node>) {
@@ -53,7 +68,7 @@ impl Reader<'_> {
     pub fn characters(&mut self, data: Value) {
         if self.leaf.is_none() {
             let nothing = Value::name(Name::EMPTY.0);
-            self.leaf = node::text(self.mem, self.document, nothing);
+            self.leaf = node::text(self.mem, self.owner(), nothing);
             self.leaf_text = data;
             return self.append(self.leaf);
         }
@@ -63,21 +78,26 @@ impl Reader<'_> {
 
     pub fn comment(&mut self, data: Value) {
         self.settles();
-        let new = node::comment(self.mem, self.document, data);
+        let new = node::comment(self.mem, self.owner(), data);
         self.append(new);
     }
 
     pub fn cdata(&mut self, data: Value) {
         self.settles();
-        let new = node::cdata_section(self.mem, self.document, data);
+        let new = node::cdata_section(self.mem, self.owner(), data);
         self.append(new);
     }
 
     pub fn instruction(&mut self, target: &str, data: Value) {
         self.settles();
         let target = self.store.intern(Text::from(target));
-        let new = node::instruction(self.mem, self.document, target, data);
+        let new = node::instruction(self.mem, self.owner(), target, data);
         self.append(new);
+        // It may name a style sheet.
+        if self.is_shown && self.current == self.document {
+            self.made = self.made.push(self.mem, node::value(new));
+            self.stopped = Some(Rest::Quantum);
+        }
     }
 
     pub fn doctype_ends(&mut self) -> Took {
@@ -121,16 +141,23 @@ impl Reader<'_> {
             pairs.extend([self.name(*uri, *prefix, *local).value(), *value]);
         }
         let name = self.name(uri, prefix, local);
-        let is_script = [QName::html(Name::SCRIPT), QName::svg(Name::SCRIPT)].contains(&name);
-        // Nothing runs a script here, now or later: HTML §8.5.1 parseFromString().
-        let flags = match is_script {
-            true => node_flag::NOT_ASYNC | node_flag::STARTED,
-            false => 0,
+        let flags = match (is_script(name), self.is_shown) {
+            (true, true) => node_flag::NOT_ASYNC,
+            // Nothing runs it, now or later: HTML §8.5.1 parseFromString().
+            (true, false) => node_flag::NOT_ASYNC | node_flag::STARTED,
+            (false, _) => 0,
         };
         self.walked += 1 + pairs.len() as u64;
         let own = Attributes::of(self.mem, &pairs, List::default(), false);
-        let new = node::element(self.store, self.mem, self.document, name, own, flags);
-        self.append(new);
+        let document = self.owner();
+        let new = node::element(self.store, self.mem, document, name, own, flags);
+        if self.waits_for(new, name) {
+            (self.held, self.held_into) = (new, self.current);
+            self.stopped = Some(Rest::Custom);
+        } else {
+            self.append(new);
+            self.tells(new, name, !pairs.is_empty());
+        }
         self.current = match name == QName::html(Name::TEMPLATE) {
             true => node::contents(self.mem, new).some().unwrap_or(new),
             false => new,
@@ -141,9 +168,61 @@ impl Reader<'_> {
         Ok(())
     }
 
+    /// Whether a script defined an element of the name, whose constructor makes it: HTML §13.2.6.1 "create an element for a token". Those
+    /// of a fragment are upgraded once they stand in a document.
+    fn waits_for(&mut self, new: Ref<Node>, name: QName) -> bool {
+        let is = QName::plain(self.store.name("is"));
+        let is = Attributes::find(self.mem, node::attributes(self.mem, new), is);
+        let is = is.filter(|_| name.is_html());
+        let is = is.map_or(Value::HOLE, |value| match value.as_name() {
+            Some(_) => value,
+            None => self.intern(&self.string(Some(value))),
+        });
+        if is != Value::HOLE {
+            custom::set_is(self.mem, new, is);
+        }
+        let document = self.owner();
+        let Some(of) = custom::definition(self.store, self.mem, document, name, is) else {
+            return false;
+        };
+        if !self.is_shown {
+            let registry = custom::of(self.mem, new).expect("the definition's");
+            custom::upgrades(self.mem, registry, new, of);
+        }
+        self.is_shown
+    }
+
+    /// Notes an element for `Parser::take_made`, which is asked before anything else is read where it brings a document or a sheet.
+    fn tells(&mut self, new: Ref<Node>, name: QName, has_attributes: bool) {
+        let is_container = [Name::IFRAME, Name::FRAME].map(QName::html).contains(&name);
+        if is_container || has_attributes && !is_style(name) {
+            self.made = self.made.push(self.mem, node::value(new));
+        }
+        if is_container || name == QName::html(Name::LINK) {
+            self.stopped = Some(Rest::Quantum);
+        }
+    }
+
     /// An element ends that stands in the node `around`. `spaces`: how many namespaces there are without its own.
     pub fn close_element(&mut self, around: Value, spaces: u32) {
         self.settles();
+        let own = self.current;
+        let is_svg = self.mem.get(own).is_a(renderer_dom::Kind::Element)
+            && self.mem.get(own).name() == QName::svg(Name::SVG);
+        if is_svg && !node::is_outer_svg(self.mem, own) {
+            self.ended = self.ended.push(self.mem, node::value(own));
+            self.stopped = Some(Rest::Quantum);
+        }
+        if self.is_shown && self.held.is_none() {
+            match self.mem.get(own).name() {
+                name if is_script(name) => self.stopped = Some(Rest::Script(own)),
+                name if is_style(name) => {
+                    self.made = self.made.push(self.mem, node::value(own));
+                    self.stopped = Some(Rest::Quantum);
+                }
+                _ => {}
+            }
+        }
         self.current = node::of_value(around);
         self.forget_spaces(spaces);
     }
@@ -151,6 +230,9 @@ impl Reader<'_> {
     /// XMLErrors::InsertErrorMessageBlock.
     pub fn says(&mut self, wrong: &Wrong) {
         self.is_wrong = true;
+        if self.is_fragment {
+            return;
+        }
         let html = |name: &str| QName::html(self.store.intern(Text::from(name)));
         let names = ["html", "body", "head", "style", "parsererror", "h3", "div"].map(html);
         let [html, body, head, style, error, heading, words] = names;

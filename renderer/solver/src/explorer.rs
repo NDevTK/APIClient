@@ -21,7 +21,6 @@ use crate::trail::{self, Trail};
 use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
-use renderer_html::Parser;
 use renderer_js::assumed::words;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
@@ -331,6 +330,11 @@ pub enum Did {
         says: Says,
         bytes: Vec<u8>,
     },
+    /// It read so many more bytes of the answer to the request of this number.
+    Took {
+        number: u32,
+        bytes: u32,
+    },
 }
 
 /// What came of the other answers.
@@ -464,10 +468,8 @@ impl<'s> Explorer<'s> {
         let mut world = World::new(&heap);
         let empty = world.fork();
         pages.open(&mut world, visit);
-        let parser = Pages::parser(&world);
         let markup = Value::name(store.name(markup).0);
-        Parser::feed(&mut world.mem, parser, markup);
-        Parser::close(&mut world.mem, parser);
+        pages.feed(&mut world, markup);
         let kept = world.fork();
         let root = world.switch(empty);
         let address = visit.sources.iter().find(|of| of.0 == "location.href");
@@ -1148,10 +1150,7 @@ impl<'s> Explorer<'s> {
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
-                let at = self.since();
-                let all = self.pages.happened(&mut self.world);
-                self.did
-                    .extend(all.into_iter().map(|of| (at, Did::Here(of))));
+                self.happened(&here);
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();

@@ -19,8 +19,9 @@ use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
     Act, Answer, Asked, Changed, Comes, Destination, Ends, Heard, ImageFile, Images, Key, Keys,
-    Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Window,
+    Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Wants, Window,
 };
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -37,6 +38,9 @@ fn kind_of(name: &str) -> String {
         "js" => "text/javascript",
         "json" => "application/json",
         "svg" => "image/svg+xml",
+        "txt" => "text/plain",
+        "xhtml" => "application/xhtml+xml",
+        "xml" => "text/xml",
         _ => "text/html",
     };
     kind.to_owned()
@@ -284,6 +288,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     Parser::close(&mut world.mem, parser);
     let mut open: Vec<(f64, Asked, Sent)> = Vec::new();
     let mut sockets = Sockets::default();
+    let mut pieces: Vec<(f64, u32, Comes)> = Vec::new();
+    let mut coming: HashSet<u32> = HashSet::new();
     loop {
         match pages.run(&mut world, &mut Work::new(quantum)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
@@ -307,9 +313,19 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let sent = pages.sent(&world, asked);
                 if let Some((id, Says::Drops)) = sent.says {
                     open.retain(|open| open.1.id != id);
+                    pieces.retain(|(_, of, _)| *of != id);
+                    coming.remove(&id);
                 }
                 if matches!(sent.destination, Destination::Socket | Destination::Events) {
                     sockets.asks(asked.id, &sent);
+                    continue;
+                }
+                if sent.wants != Wants::Whole
+                    && let Some((_, query)) = sent.address.split_once("/pieces?")
+                {
+                    coming.insert(asked.id);
+                    let all = in_pieces(&sent.address, query).into_iter();
+                    pieces.extend(all.map(|(delay, comes)| (delay, asked.id, comes)));
                     continue;
                 }
                 let query = sent.address.split(['?', '#']).nth(1).unwrap_or("");
@@ -327,7 +343,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             Rest::Waits { requests, time } => {
                 // An image that asked anew does not wait for what it asked before.
                 assert!(
-                    requests as usize <= open.len() + sockets.open.len(),
+                    requests as usize <= open.len() + sockets.open.len() + coming.len(),
                     "requests nobody was told of"
                 );
                 if !sockets.comes.is_empty() {
@@ -335,6 +351,21 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     if comes.is_last() {
                         sockets.open.retain(|open| *open != id);
                     }
+                    pages.hears(&mut world, id, &comes);
+                    continue;
+                }
+                pieces.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some(next) = pieces.first().map(|of| of.0)
+                    && open.iter().all(|open| open.0 > next)
+                    && time.is_none_or(|time| next <= time)
+                {
+                    let (passes, id, comes) = pieces.remove(0);
+                    pieces.iter_mut().for_each(|of| of.0 -= passes);
+                    open.iter_mut().for_each(|open| open.0 -= passes);
+                    if comes.is_last() {
+                        coming.remove(&id);
+                    }
+                    pages.pass(&mut world, passes);
                     pages.hears(&mut world, id, &comes);
                     continue;
                 }
@@ -346,11 +377,15 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let first = open.first().map(|first| first.0);
                 let passes = match (first, time) {
                     (Some(first), Some(time)) if time < first => time,
-                    (None, Some(_)) => continue,
+                    (None, Some(time)) => {
+                        pieces.iter_mut().for_each(|of| of.0 -= time);
+                        continue;
+                    }
                     (Some(first), _) => first,
                     (None, None) => unreachable!("it waits for nothing"),
                 };
                 open.iter_mut().for_each(|open| open.0 -= passes);
+                pieces.iter_mut().for_each(|of| of.0 -= passes);
                 if first == Some(passes) {
                     let (_, asked, sent) = open.remove(0);
                     // No other server answers: its addresses are the names of no file.
@@ -430,6 +465,38 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
         }
         world.collect_all();
     }
+}
+
+/// What `comes` in chrome.mjs sends for this query, each with its moment behind the asking.
+fn in_pieces(address: &str, query: &str) -> Vec<(f64, Comes)> {
+    let given = |name: &str| query.split('&').find_map(|of| of.strip_prefix(name));
+    let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    let mut headers = vec![header(
+        "content-type",
+        given("type=").unwrap_or("application/x-a"),
+    )];
+    headers.extend(given("store=").map(|store| header("cache-control", store)));
+    headers.extend(given("length=").map(|length| header("content-length", length)));
+    let status = given("status=").map_or(200, |of| of.parse().expect("a status"));
+    let head = Reply {
+        url: address.to_owned(),
+        status,
+        headers,
+        ..Reply::default()
+    };
+    let gap: f64 = given("gap=").map_or(100.0, |of| of.parse().expect("a time"));
+    let (mut all, mut at) = (vec![(0.0, Comes::Head(head))], 0.0);
+    for part in given("parts=").into_iter().flat_map(|of| of.split('|')) {
+        at += gap;
+        let bytes = url::percent::decode(part.as_bytes(), false);
+        all.push((at, Comes::Bytes(bytes)));
+    }
+    match given("ends=") {
+        None => all.push((at, Comes::Ends(Ends::Whole))),
+        Some("cut") => all.push((at + 20.0, Comes::Ends(Ends::Failed))),
+        Some(_) => {}
+    }
+    all
 }
 
 /// The server of `speak` and `streams` in chrome.mjs, as the one that says what comes of the page's sockets and event streams.
@@ -576,6 +643,12 @@ fn the_pointer_does_to_a_page_what_it_does_in_chrome() {
 #[test]
 fn the_keys_do_to_a_page_what_they_do_in_chrome() {
     check("keys");
+}
+
+#[test]
+fn replies_are_read_as_they_come_as_in_chrome() {
+    check("pieces");
+    check("xhr_pieces");
 }
 
 #[test]
@@ -975,6 +1048,11 @@ fn a_page_that_loads_keeps_no_entry_as_in_chrome() {
 }
 
 #[test]
+fn windows_share_an_agent_as_in_chrome() {
+    check("windows-share");
+}
+
+#[test]
 fn a_beacon_is_sent_as_in_chrome() {
     check("beacon");
 }
@@ -1085,6 +1163,21 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 #[test]
 fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
     check("clip-paths");
+}
+
+#[test]
+fn markup_of_xml_is_read_and_written_as_in_chrome() {
+    check("xml-markup");
+}
+
+#[test]
+fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
+    check("svg-load");
+}
+
+#[test]
+fn documents_that_are_no_html_are_as_in_chrome() {
+    check("documents");
 }
 
 #[test]
@@ -1232,4 +1325,14 @@ fn a_canvas_has_the_state_that_it_has_in_chrome() {
 #[test]
 fn matrices_are_those_of_chrome() {
     check("matrix");
+}
+
+#[test]
+fn what_takes_no_part_in_a_table_is_a_box_as_in_chrome() {
+    check("odd-boxes");
+}
+
+#[test]
+fn a_value_at_the_edge_of_what_is_read_is_that_of_chrome() {
+    check("odd-values");
 }
