@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<svg id="s" width="200" height="200" viewBox="0 0 200 200">
+  <defs><linearGradient id="grad"><stop id="stop" offset="0"><animate attributeName="offset" values="0;1" dur="4s" /></stop></linearGradient><path id="way" d="M0 0H100V100" /></defs>
+  <rect id="r" x="10" y="10" width="20" height="20" rx="2" fill="red" opacity=".5">
+    <animate attributeName="x" from="10" to="50" dur="4s" /><animate attributeName="width" values="20;40;30" dur="4s" /><animate attributeName="height" values="20;40;30;25" keyTimes="0;.2;.5;1" dur="4s" fill="freeze" />
+    <animate attributeName="fill" from="red" to="blue" dur="4s" fill="freeze" /><animate attributeName="opacity" to="1" dur="4s" /><animate attributeName="stroke-width" by="4" dur="4s" />
+    <animate attributeName="ry" values="1;9;3" calcMode="discrete" dur="4s" /><animate id="named" attributeName="y" values="0;10;40" calcMode="paced" dur="4s" additive="sum" />
+    <set attributeName="stroke" to="lime" begin="1s" dur="1s" /><set attributeName="class" to="on" begin="2s" /></rect>
+  <circle id="c" cx="5" cy="5" r="5"><animate attributeName="cx" values="0;10;20" calcMode="spline" keyTimes="0;.5;1" keySplines=".5 0 .5 1;0 0 1 1" dur="4s" /><animate attributeName="r" from="5" to="10" dur="1s" repeatCount="3" accumulate="sum" /><animate attributeName="cy" from="1" by="4" dur="1s" repeatDur="2.5s" fill="freeze" /></circle>
+  <g id="g" transform="translate(5 5)"><animateTransform attributeName="transform" type="rotate" from="0 10 10" to="90 10 10" dur="4s" additive="sum" /><animateTransform attributeName="transform" type="scale" values="1;2" dur="4s" additive="sum" /><rect id="in" width="10" height="10" /></g>
+  <g id="t"><animateTransform attributeName="transform" type="translate" from="0" to="40 20" dur="2s" repeatCount="indefinite" /><rect width="10" height="10" /></g>
+  <g id="m"><animateMotion path="M0 0H100V100" dur="4s" rotate="auto" /><rect id="on" width="10" height="4" /></g>
+  <g id="n"><animateMotion dur="4s" keyPoints="0;.25;1" keyTimes="0;.5;1" calcMode="linear"><mpath href="#way" /></animateMotion><rect id="along" width="10" height="4" /></g>
+  <g id="o"><animateMotion dur="4s" values="0,0;30,0;30,60" /><rect id="listed" width="10" height="4" /></g>
+  <path id="p" d="M0 0L10 0L10 10Z"><animate attributeName="d" values="M0 0L10 0L10 10Z;M0 0L20 10L10 30Z" dur="4s" /></path>
+  <polygon id="q" points="0,0 10,0 10,10"><animate attributeName="points" to="0,0 20,0 20,20" dur="4s" /></polygon>
+  <text id="w" x="10" y="20">ab<animate attributeName="x" values="10;30" dur="4s" /></text>
+  <a id="a" href="#one"><animate attributeName="href" values="#two;#three" dur="4s" /><text>a</text></a>
+</svg>
+<svg id="v" width="100" height="50" viewBox="0 0 10 10"><animate attributeName="viewBox" to="0 0 30 50" dur="4s" /><rect id="far"><animate href="#far" attributeName="width" from="1" to="5" dur="4s" /></rect></svg>
+<script>
+  const by = id => document.getElementById(id);
+  const n = v => Math.round(v * 1000) / 1000, box = id => { const b = by(id).getBoundingClientRect(); return [b.x - by("s").getBoundingClientRect().x, b.y - by("s").getBoundingClientRect().y, b.width, b.height].map(n).join(" "); };
+  const style = (id, ...names) => names.map(name => getComputedStyle(by(id))[name]).join(" ");
+  const list = t => [...t].map(t => [t.type, n(t.angle), t.matrix.a, t.matrix.b, t.matrix.c, t.matrix.d, t.matrix.e, t.matrix.f].map(n).join(",")).join(" | ");
+  const tell = at => {
+    const r = by("r");
+    print(at, "rect", ["x", "y", "width", "height", "rx", "ry"].map(name => n(r[name].animVal.value) + "/" + n(r[name].baseVal.value)).join(" "), style("r", "x", "width", "height", "fill", "opacity", "strokeWidth", "stroke"), r.className.animVal, r.className.baseVal, r.getAttribute("class"));
+    print(at, "circle", n(by("c").cx.animVal.value), n(by("c").r.animVal.value), n(by("c").cy.animVal.value), "stop", n(by("stop").offset.animVal));
+    print(at, "transform", list(by("g").transform.animVal), "of", list(by("g").transform.baseVal), style("g", "transform"), box("in"));
+    print(at, "translate", list(by("t").transform.animVal), style("t", "transform"));
+    print(at, "motion", box("on"), "|", box("along"), "|", box("listed"), style("m", "transform", "translate"));
+    print(at, "path", style("p", "d"), box("p"), "points", [...by("q").animatedPoints].map(p => n(p.x) + "," + n(p.y)).join(" "), [...by("q").points].length);
+    print(at, "text", [...by("w").x.animVal].map(l => n(l.value)).join(), box("w").split(" ")[0], "link", by("a").href.animVal, by("a").href.baseVal);
+    const view = by("v").viewBox.animVal; print(at, "view", n(view.x), n(view.y), n(view.width), n(view.height), n(by("far").width.animVal.value));
+  };
+  print(by("named").targetElement === by("r"), by("named").getCurrentTime(), by("named").getStartTime(), by("named").getSimpleDuration(), by("s").getCurrentTime(), by("s").animationsPaused());
+  by("s").pauseAnimations(); by("v").pauseAnimations();
+  window.onload = () => setTimeout(() => {
+    print(by("s").animationsPaused(), by("s").getCurrentTime());
+    for (const at of [0, 1, 1.5, 2.5, 3, 4, 5, .5]) { by("s").setCurrentTime(at); by("v").setCurrentTime(at); tell(at); }
+    const none = document.createElementNS("http://www.w3.org/2000/svg", "animate");
+    for (const run of [() => none.targetElement, () => none.getStartTime(), () => none.getSimpleDuration(), () => none.getCurrentTime(), () => none.beginElement()]) try { print(run()); } catch (e) { print(e.name, e.message); }
+  }, 0);
+</script>

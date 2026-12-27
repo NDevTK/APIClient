@@ -269,6 +269,9 @@ choice! {
         Cancel { request: Request, } = 14,
         /// The visit has taken so many more bytes of what came of the request by `ToRenderer::Stream`.
         Taken { request: Request, bytes: u32, } = 15,
+        /// Something that the person sees of the visit is another at this moment, in milliseconds since the page began, by itself. One that
+        /// rests until later goes on then. Where that is late its clock does not stand for it.
+        Moves { document: Document, at: u32, } = 18,
     }
 }
 

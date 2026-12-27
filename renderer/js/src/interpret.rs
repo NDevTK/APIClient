@@ -635,9 +635,17 @@ impl<'s> Interpreter<'s> {
     /// What a call throws where the stack is deep.
     #[cold]
     #[inline(never)]
-    fn too_deep(&mut self, mem: &mut Mem) -> Value {
+    pub fn too_deep(&mut self, mem: &mut Mem) -> Value {
         let text = "Maximum call stack size exceeded";
-        self.error(mem, Intrinsic::RangeErrorPrototype, text)
+        self.error_of_wasm(mem, Intrinsic::RangeErrorPrototype, text)
+    }
+
+    /// WebAssembly §4.2.13 "Exception Instances" are none of these: an error that no `catch_all` has, by whomever it is thrown again.
+    pub fn error_of_wasm(&mut self, mem: &mut Mem, of: Intrinsic, text: &str) -> Value {
+        let error = self.error(mem, of, text);
+        let r = error.as_object().expect("just made");
+        self.set_field(mem, r, Name::UNCAUGHT, Value::TRUE);
+        error
     }
 
     /// ECMAScript §6.2.4 The Completion Record Specification Type: looks for the handler of a throw, frame by frame.

@@ -3,7 +3,7 @@
 //! An operand has a register of its own by its height, which it only takes where it has to: one that is a local or a constant is read
 //! from there. Whatever two ways of the code come to has every operand in its register.
 
-use crate::module::Function;
+use crate::module::{Catch, Caught, Function, Handler};
 use crate::op::{Op, Row, What};
 use crate::types::Type;
 
@@ -30,6 +30,8 @@ struct Operand {
 pub(crate) enum Fix {
     Op(usize),
     Table(usize, usize),
+    /// One of the catches of a handler.
+    Catch(usize, usize),
 }
 
 /// A place that branches go to: with so many operands below it, and so many that a branch brings.
@@ -49,6 +51,7 @@ pub(crate) struct TooMany;
 pub(crate) struct Emitter {
     ops: Vec<Op>,
     tables: Vec<Box<[u32]>>,
+    handlers: Vec<Handler>,
     stack: Vec<Operand>,
     /// The operands below this one are in their registers.
     settled: usize,
@@ -82,6 +85,7 @@ impl Emitter {
         let mut emitter = Emitter {
             ops: Vec::new(),
             tables: Vec::new(),
+            handlers: Vec::new(),
             stack: Vec::new(),
             settled: 0,
             free: [0; 2],
@@ -322,6 +326,105 @@ impl Emitter {
         self.put(what, [to, first, second], asked.into());
     }
 
+    /// `throw`, whose values stand in their registers.
+    pub fn throw(&mut self, tag: u32, params: usize) {
+        let [numbers, references] = self.arguments(params);
+        self.put(What::Throw, [numbers, 0, references], tag.into());
+    }
+
+    /// `rethrow` of the exception in this register, and `throw_ref`.
+    pub fn throw_again(&mut self, exception: Option<u16>) {
+        let from = exception.unwrap_or_else(|| self.read());
+        self.put(What::ThrowReference, [0, from, 0], 0);
+    }
+
+    /// What is thrown from here on is this handler's, which stands in so many blocks: its number.
+    pub fn guard(&mut self, depth: u32) -> usize {
+        let from = self.here();
+        self.handlers.push(Handler {
+            from,
+            to: u32::MAX,
+            depth,
+            catches: Vec::new(),
+        });
+        self.handlers.len() - 1
+    }
+
+    /// The handler guards nothing from here on, if it did so far.
+    pub fn guards_no_more(&mut self, handler: usize) {
+        let here = self.here();
+        let to = &mut self.handlers[handler].to;
+        *to = (*to).min(here);
+    }
+
+    /// `catch` and `catch_all` of the block with the label, the values on the stack behind the exception, whose register it gives. `runs`: the
+    /// part before comes to its end.
+    pub fn catches(
+        &mut self,
+        label: &mut Label,
+        handler: usize,
+        (of, values): (Caught, &[Type]),
+        runs: bool,
+    ) -> u16 {
+        if runs {
+            self.jump(label);
+        }
+        self.guards_no_more(handler);
+        let to = self.here();
+        self.stands(label, &[]);
+        let exception = self.result(Type::EXN);
+        let at = self.free.map(|free| free as u16);
+        values.iter().for_each(|of| {
+            self.result(*of);
+        });
+        self.settled = self.stack.len();
+        self.handlers[handler].catches.push(Catch {
+            of,
+            to,
+            at,
+            exception: Some(exception),
+        });
+        exception
+    }
+
+    /// `delegate`, behind which its block ends.
+    pub fn delegates(&mut self, handler: usize, depth: u32) {
+        self.handlers[handler].catches.push(Catch {
+            of: Caught::Outside(depth),
+            to: 0,
+            at: [0; 2],
+            exception: None,
+        });
+    }
+
+    /// A catch of `try_table`, which goes to the label with the values, and with `keeps` with the exception behind them.
+    pub fn catches_to(
+        &mut self,
+        label: &mut Label,
+        handler: usize,
+        (of, values): (Caught, &[Type]),
+        keeps: bool,
+    ) {
+        let at = self.frees(label.height).map(|free| free as u16);
+        let references = values.iter().filter(|of| of.is_reference()).count();
+        let exception = keeps.then_some(at[1] + references as u16);
+        // A frame has room for them, whatever the label's own code takes.
+        let numbers = values.iter().filter(|of| !of.is_reference());
+        let numbers = numbers.map(|of| of.width()).sum::<u32>();
+        let ends = [numbers, references as u32 + u32::from(keeps)];
+        for ((most, at), end) in self.most.iter_mut().zip(at).zip(ends) {
+            *most = (*most).max(u32::from(at) + end);
+        }
+        self.handlers[handler].catches.push(Catch {
+            of,
+            to: 0,
+            at,
+            exception,
+        });
+        let nth = self.handlers[handler].catches.len() - 1;
+        self.goes(label, Fix::Catch(handler, nth));
+    }
+
     pub fn trap(&mut self) {
         self.put(What::Trap, [0; 3], 0);
     }
@@ -378,6 +481,7 @@ impl Emitter {
                 *k = *k & !u64::from(u32::MAX) | u64::from(to);
             }
             Fix::Table(table, entry) => self.tables[table][entry] = to,
+            Fix::Catch(handler, at) => self.handlers[handler].catches[at].to = to,
         }
     }
 
@@ -615,6 +719,7 @@ impl Emitter {
         Ok(Function {
             ops: self.ops.into(),
             tables: self.tables.into(),
+            handlers: self.handlers.into(),
             params: self.params,
             locals,
             registers: [numbers, references],

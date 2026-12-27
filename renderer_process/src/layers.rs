@@ -148,7 +148,8 @@ mod tests {
                 item(Some(2), None),
                 item(Some(1), Some(1)),
                 item(None, Some(0)),
-            ],
+            ]
+            .into(),
             ..List::default()
         };
         let all = layers(&list, Some(0), |_| 1);
@@ -222,7 +223,7 @@ mod tests {
         let list = List {
             transforms: vec![transform],
             groups: vec![group; 5],
-            items,
+            items: items.into(),
             ..List::default()
         };
         let seen = |cost: u64| {

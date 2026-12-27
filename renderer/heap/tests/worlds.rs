@@ -481,13 +481,13 @@ fields! {
 
 /// Lists against vectors, in two worlds that change them in turn, through traces and forks.
 fn lists_equal_vectors<T: Field>(seed: u64) {
-    lists_equal_vectors_with::<T>(seed, |_, list, _| (list, 0));
+    lists_equal_vectors_with::<T>(seed, |_, list, _, _| list);
 }
 
-/// Lets go of some of the first items, and says of how many.
-type Shift<T> = fn(&mut Mem, List<T>, &mut Random) -> (List<T>, usize);
+/// Lets go of some of the first items, or has others before them, in the list and in the vector.
+type Shift<T> = fn(&mut Mem, List<T>, &mut Random, &mut Vec<T>) -> List<T>;
 
-/// The same, with a change of its own that lets go of so many of the first items.
+/// The same, with a change of its own at the front.
 fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
     let heap = Heap::new(&[Kind::of::<Lists>()], 1 << 32);
     let mut random = Random(seed);
@@ -517,9 +517,7 @@ fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
             }
             35 => world.collect_all(),
             40 => {
-                let count;
-                (list, count) = shift(mem, list, &mut random);
-                plain.drain(..count);
+                list = shift(mem, list, &mut random, &mut plain);
             }
             36 => {
                 let more: Vec<T> = (0..random.below(100))
@@ -585,11 +583,25 @@ fn a_list_is_opened_and_closed() {
     }
 }
 
-/// A list that is a queue: its first values go one by one or many at once.
+/// A list that is a queue at both ends: its first values go one by one or many at once, and others come before them.
 #[test]
-fn a_list_lets_go_of_its_first_values() {
+fn a_list_changes_at_its_front() {
     for seed in 0..sized(200, 2) as u64 {
-        lists_equal_vectors_with::<Value>(seed, |mem, list, random| {
+        lists_equal_vectors_with::<Value>(seed, |mem, list, random, plain| {
+            if random.below(2) == 0 {
+                // Others go in at the front, or some way behind it.
+                let count = random.below(40);
+                let at = random.below(plain.len().min(9) + 1);
+                let list = list.opened(mem, at as u32, count as u32);
+                let new = (0..count)
+                    .map(|_| <Value as Field>::of(random.next()))
+                    .collect::<Vec<_>>();
+                for (i, v) in (at as u32..).zip(&new) {
+                    list.set(mem, i, *v);
+                }
+                plain.splice(at..at, new);
+                return list;
+            }
             let most = list.len() as usize + 1;
             let most = if random.below(3) == 0 {
                 most
@@ -597,7 +609,8 @@ fn a_list_lets_go_of_its_first_values() {
                 most.min(40)
             };
             let count = random.below(most);
-            (list.without_first(mem, count as u32), count)
+            plain.drain(..count);
+            list.without_first(mem, count as u32)
         });
     }
 }
@@ -630,6 +643,22 @@ fn a_queue_keeps_the_room_that_it_needs() {
         }
     }
     assert!(held[held.len() - 1] <= held[1] * 2, "{held:?}");
+}
+
+/// A list that grows at its front keeps the places that it was given, and moves seldom.
+#[test]
+fn a_list_grows_at_its_front() {
+    let heap = Heap::new(&[Kind::of::<Lists>()], 1 << 32);
+    let mut world = World::new(&heap);
+    let count = sized(200_000, 2_000) as i32;
+    let mut list = List::default();
+    for i in 0..count {
+        list = list.opened(&mut world.mem, 0, 1);
+        list.set(&mut world.mem, 0, Value::int(i));
+    }
+    assert!(list.iter(&world.mem).eq((0..count).rev().map(Value::int)));
+    // Eight bytes each, in blocks written for the list and for those before it, each of which was half as long.
+    assert!(heap.held() < count as usize * 8 * 5, "{}", heap.held());
 }
 
 /// A block that is copied and then dies leaves nothing in the table for the next fork to share: the other side, whose

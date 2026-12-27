@@ -1273,9 +1273,8 @@ fn replaced_at_once(
         list.set(s.mem, i, *item);
     }
     let moved = match count.cmp(&gone) {
-        Ordering::Less => start.min(behind),
         Ordering::Equal => 0,
-        Ordering::Greater => behind,
+        _ => start.min(behind),
     };
     s.work
         .charge(1 + u64::from(moved + gone) / 8 + u64::from(count));
