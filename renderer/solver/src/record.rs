@@ -146,6 +146,8 @@ pub struct Record {
     /// The requests, by method and address, that the path was given a reply to which no server sent, the last first and so many at the most
     /// as `recorder::MADE_SAID`.
     pub made_up: Vec<String>,
+    /// The function of the page whose call the path began with, where nothing in the page was seen to call it: its name and its place.
+    pub uncalled: Option<String>,
 }
 
 /// The same record with other texts, one of which a comparison of the page asked for.

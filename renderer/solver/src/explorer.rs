@@ -18,6 +18,7 @@ use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
 use crate::trail::{self, Trail};
+use crate::uncalled::{Uncalled, is_arguments};
 use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
@@ -31,7 +32,7 @@ use renderer_page::{Faces, Noted, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -196,6 +197,8 @@ pub(crate) enum Item {
     Seek(Box<Seek>),
     /// Its next text is to be sought.
     Attack(Box<Attack>),
+    /// The next of them is to be called.
+    Uncalled(Box<Uncalled>),
 }
 
 impl Item {
@@ -205,6 +208,17 @@ impl Item {
             Item::World(path) => path.stand.way.count_steps(),
             Item::Seek(seek) => seek.of.count_steps(),
             Item::Attack(attack) => attack.count_acts(),
+            Item::Uncalled(all) => all.steps(),
+        }
+    }
+
+    /// Whether its path has a call that nothing in the page was seen to do.
+    pub fn is_uncalled(&self) -> bool {
+        match self {
+            Item::World(path) => path.stand.way.called().is_some(),
+            Item::Seek(seek) => seek.of.called().is_some(),
+            Item::Attack(_) => false,
+            Item::Uncalled(_) => true,
         }
     }
 
@@ -214,6 +228,7 @@ impl Item {
             Item::World(path) => path.aim.as_ref(),
             Item::Seek(seek) => Some(&seek.aim),
             Item::Attack(_) => return true,
+            Item::Uncalled(_) => return false,
         };
         aim.is_some_and(|aim| aim.attack.is_some())
     }
@@ -223,6 +238,7 @@ impl Item {
             Item::World(path) => &path.rank,
             Item::Seek(seek) => &seek.aim.rank,
             Item::Attack(attack) => &attack.rank,
+            Item::Uncalled(all) => &all.rank,
         }
     }
 
@@ -231,6 +247,7 @@ impl Item {
             Item::World(path) => &mut path.rank,
             Item::Seek(seek) => &mut seek.aim.rank,
             Item::Attack(attack) => &mut attack.rank,
+            Item::Uncalled(all) => &mut all.rank,
         }
     }
 }
@@ -397,7 +414,7 @@ pub struct Explorer<'s> {
     pub(crate) has_stood: bool,
     spent: u64,
     /// The work of all turns, and how far trails were walked in them.
-    worked: u64,
+    pub(crate) worked: u64,
     walked: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
@@ -418,8 +435,16 @@ pub struct Explorer<'s> {
     heard: u32,
     pub ended: Vec<End>,
     pub counts: Counts,
-    /// How many functions of the page some path called.
-    pub called: u32,
+    /// The functions of the page that some path called, by the numbers of their codes.
+    pub called: HashSet<u32>,
+    /// Those of which a world was seen to have them, uncalled, and for each script the functions that ask a server by themselves: see
+    /// `uncalled`.
+    pub(crate) uncalled: HashSet<u32>,
+    /// Whether it calls such ones, which who drives it may do without.
+    pub calls_uncalled: bool,
+    pub(crate) asking: HashMap<u32, HashMap<u32, u32>>,
+    /// When a world is looked through for more, by `worked`.
+    pub(crate) walks_at: u64,
     pub findings: Vec<Finding>,
     /// How many attacks were made, whose programs call `alert` with their numbers.
     pub attacks: i32,
@@ -514,7 +539,11 @@ impl<'s> Explorer<'s> {
             heard: 0,
             ended: Vec::new(),
             counts: Counts::default(),
-            called: 0,
+            called: HashSet::new(),
+            uncalled: HashSet::new(),
+            calls_uncalled: true,
+            asking: HashMap::new(),
+            walks_at: 0,
             findings: Vec::new(),
             attacks: 0,
             sites: Sites::default(),
@@ -668,6 +697,11 @@ impl<'s> Explorer<'s> {
             Some(Item::World(waiting)) => self.run(waiting, &mut work),
             Some(Item::Seek(seek)) => self.search(seek, &mut work),
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
+            Some(Item::Uncalled(all)) => {
+                if let Some(path) = self.calls_next(*all) {
+                    self.run(path, &mut work);
+                }
+            }
         }
         self.spent = work.charged();
         self.checks_walks();
@@ -868,6 +902,22 @@ impl<'s> Explorer<'s> {
             rank: aim.rank.clone(),
             aim: Some(aim),
         })));
+    }
+
+    /// Another path that goes on from where this one stands.
+    pub(crate) fn beside(&mut self, stand: &mut Stand) -> Stand {
+        let root = stand.root.take().map(|root| {
+            self.enter(root);
+            let other = self.world.fork();
+            stand.root = Some(self.leave());
+            other
+        });
+        Stand {
+            root,
+            way: stand.way.clone(),
+            replay: stand.replay.clone(),
+            owed: stand.owed,
+        }
     }
 
     /// The path `of` as it stands at its read of the source, where it finds this text.
@@ -1084,6 +1134,7 @@ impl<'s> Explorer<'s> {
     }
 
     fn rested(root: Root, here: Here, work: &Work) -> Box<Waiting> {
+        let is_to_ask = here.is_to_ask();
         let Here {
             way,
             replay,
@@ -1095,7 +1146,7 @@ impl<'s> Explorer<'s> {
             brings,
             ..
         } = here;
-        rank.brought = brings;
+        rank.brought = brings || is_to_ask;
         // One that is led to an arm is there for that until it came.
         if aim.is_none() {
             rank.asked = way.questions();
@@ -1157,6 +1208,8 @@ impl<'s> Explorer<'s> {
         let mut gap = None;
         let mut counted = 0;
         let mut asked = HashSet::new();
+        // The first turn of a call of a function is as long as any: it is there for what the function asks for.
+        let is_call = here.way.called().is_some() && here.way.acts.is_empty();
         let thrown = loop {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
@@ -1201,7 +1254,8 @@ impl<'s> Explorer<'s> {
                 }
                 Rest::Script(Script::Missing(code)) => {
                     here.brings = true;
-                    self.called += 1;
+                    here.way.is_new = true;
+                    self.called.insert(code);
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
                     if let Err(what) = renderer_js::make(self.store, code, u32::MAX >> 1) {
@@ -1213,6 +1267,7 @@ impl<'s> Explorer<'s> {
                     renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
                 }
                 Rest::Script(Script::Read { text, entry, given }) => {
+                    here.way.is_new = true;
                     self.compiles(&here, &entry, &text, given);
                     let quantum = u32::MAX >> 1;
                     let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
@@ -1236,7 +1291,7 @@ impl<'s> Explorer<'s> {
                         Forked::Settled => {}
                         // The next round of a loop. What it asked in this turn already it asks behind the arms that it left there: a loop
                         // over what nobody knows leaves one with each round, and would take the memory that all others need.
-                        Forked::Parted if !asked.insert(self.calls()) => {
+                        Forked::Parted if !asked.insert(self.calls()) && !is_call => {
                             here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
                             let root = self.leave();
                             return self.rest(root, here, work);
@@ -1388,7 +1443,7 @@ impl<'s> Explorer<'s> {
 
     /// Lets the path rest until the request at this place is answered, or until that moment: see [`Then::Rests`].
     fn pause(&mut self, mut here: Here, entry: u32, until: Option<f64>) {
-        here.rank.brought = here.brings;
+        here.rank.brought = here.brings || here.is_to_ask();
         self.assumes(&mut here);
         let thrown = Pages::thrown(&self.world);
         self.pages.waits_again(&mut self.world);
@@ -1492,7 +1547,7 @@ impl<'s> Explorer<'s> {
     fn is_made(&self, way: &mut Way, source: Name) -> bool {
         let name = self.store.text(source).to_string();
         let Some((id, to)) = replied_to(&name).filter(|_| !name.starts_with(STATUS)) else {
-            return false;
+            return is_arguments(&name);
         };
         if way.made.iter().any(|made| made.id == id) {
             return true;
