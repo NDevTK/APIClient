@@ -958,6 +958,11 @@ fn cycles_and_cut_shorthands_are_those_of_chrome() {
 }
 
 #[test]
+fn lines_are_cut_as_in_chrome() {
+    check("cut-lines");
+}
+
+#[test]
 fn any_value_is_told_from_none_as_in_chrome() {
     check("any-values");
 }

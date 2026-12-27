@@ -38,12 +38,14 @@ use renderer_layout::fields::Look;
 use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
-use renderer_layout::order::{Clip, ClipTo, Eye, Found, Order, PieceOf, Ringed, Space, Unit};
+use renderer_layout::order::{
+    Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Unit,
+};
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{self, is, is_visible, opacity};
 use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP};
-use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured, Shown};
+use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured, Shown, ShownId};
 use renderer_layout::unit::LayoutUnit;
 use renderer_svg::figure::shape_of;
 use renderer_svg::tree::Tree;
@@ -812,6 +814,11 @@ impl Eye for Hand<'_> {
     fn piece(&mut self, _: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
         self.drawing
             .paint_piece(self.page, found, of, self.faces, work);
+    }
+
+    fn ellipsis(&mut self, _: Laid<'_>, found: &Found, own: &Lines, line: &Line) {
+        self.drawing
+            .paint_ellipsis(self.page, found, own, line, self.faces);
     }
 
     fn outline(&mut self, laid: Laid<'_>, of: Ringed, work: &mut Work) {
@@ -1682,6 +1689,110 @@ impl Drawing {
         all.fold(within, |within, shape| self.clipped(space, within, shape))
     }
 
+    /// The glyphs of a text, with its shadows and the lines of all decorations that it is in. `along`: its corner, how wide it is, and how
+    /// far down its baseline.
+    fn paint_glyphs(
+        &mut self,
+        laid: Laid<'_>,
+        found: &Found,
+        own: &Lines,
+        (style, mut decoration): (&Style, Option<u32>),
+        glyphs: Glyphs,
+        (at, width, ascent): (Point, LayoutUnit, LayoutUnit),
+    ) {
+        let place_in = (own.unit.space, own.unit.clip);
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let Glyphs {
+            outlines,
+            is_masked,
+            pictures,
+        } = glyphs;
+        let (mut under, mut over) = (Vec::new(), Vec::new());
+        while let Some(of) = decoration {
+            let of = found.decorations[of as usize];
+            let own = laid.boxes.shown(of.shown).style.as_deref();
+            let own = own.expect("a box with a decoration has a style");
+            let along = decoration::Along {
+                at: [at[0].float(), at[1].float()],
+                width: width.float(),
+                ascent: ascent.float(),
+                glyphs: &outlines,
+            };
+            let [below, above] = along.lines(own, &mut self.painted.gaps);
+            // Those of the boxes around come first.
+            under.splice(0..0, below);
+            over.splice(0..0, above);
+            decoration = of.parent;
+        }
+        for (shape, paint) in shadow::of_text(style, &outlines, current) {
+            self.put_with(place_in, shape, paint);
+        }
+        if !pictures.is_empty() && !is(style.named("text-shadow"), "none") {
+            self.painted.gaps.insert("the shadow of a glyph in colours");
+        }
+        under
+            .into_iter()
+            .for_each(|(line, color)| self.put(place_in, line, color));
+        if let Some(color) = color(style, "color").filter(|color| color[3] > 0) {
+            // A text with an alpha for itself would have it where glyphs overlap as well.
+            self.holds(own.unit.space.group, Has::More);
+            self.has_text |= !(outlines.is_empty() && pictures.is_empty());
+            for glyph in outlines {
+                let paint = match is_masked {
+                    true => Paint::Text(color),
+                    false => Paint::Color(color),
+                };
+                let shape = Shape::Path(glyph, Rule::NonZero);
+                self.put_with(place_in, shape, paint);
+            }
+            for (to, picture) in pictures {
+                let picture = Paint::Image(Box::new(picture));
+                self.put_with(place_in, Shape::Whole(to), picture);
+            }
+        }
+        over.into_iter()
+            .for_each(|(line, color)| self.put(place_in, line, color));
+    }
+
+    /// The sign at the end of a line that is cut has the style of the box whose line it is.
+    fn paint_ellipsis(
+        &mut self,
+        page: Page<'_>,
+        found: &Found,
+        own: &Lines,
+        line: &Line,
+        faces: &mut FaceTable,
+    ) {
+        let (laid, unit) = (page.laid, own.unit);
+        let Some(ellipsis) = &line.ellipsis else {
+            return;
+        };
+        // An anonymous box is of the element around it.
+        let shown = unit.shown(laid);
+        let around = || {
+            laid.boxes.shown(ShownId {
+                of: shown.of,
+                part: 0,
+            })
+        };
+        let style = shown.style.as_deref().or_else(|| around().style.as_deref());
+        let Some(style) = style.filter(|style| is_visible(style)) else {
+            return;
+        };
+        let text = &laid.contents.get(unit.of).text;
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let ascent = faces.metrics(text).ascent;
+        let at = [
+            unit.at[0] + ellipsis.left,
+            unit.at[1] + line.baseline - ascent,
+        ];
+        let from = [at[0].float(), (at[1] + ascent).float()];
+        let (drawn, _) = faces.line(text, &ellipsis.text);
+        let glyphs = glyphs::placed(drawn, text, page.pictures, from, current[3]);
+        let along = (at, ellipsis.width, ascent);
+        self.paint_glyphs(laid, found, own, (style, unit.decoration), glyphs, along);
+    }
+
     fn paint_piece(
         &mut self,
         page: Page<'_>,
@@ -1742,57 +1853,17 @@ impl Drawing {
                 let place = [at[0].float(), (at[1] + ascent).float()];
                 let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
                 let of = (faces, page.pictures);
-                let Glyphs {
-                    outlines,
-                    is_masked,
-                    pictures,
-                } = glyphs::drawn(of, text, &inline.units, piece.units(), place, current[3]);
-                let mut decoration = own.decoration(piece.item);
-                let (mut under, mut over) = (Vec::new(), Vec::new());
-                while let Some(of) = decoration {
-                    let of = found.decorations[of as usize];
-                    let own = laid.boxes.shown(of.shown).style.as_deref();
-                    let own = own.expect("a box with a decoration has a style");
-                    let along = decoration::Along {
-                        at: [at[0].float(), at[1].float()],
-                        width: piece.size[0].float(),
-                        ascent: ascent.float(),
-                        glyphs: &outlines,
-                    };
-                    let [below, above] = along.lines(own, &mut self.painted.gaps);
-                    // Those of the boxes around come first.
-                    under.splice(0..0, below);
-                    over.splice(0..0, above);
-                    decoration = of.parent;
-                }
-                for (shape, paint) in shadow::of_text(style, &outlines, current) {
-                    self.put_with(place_in, shape, paint);
-                }
-                if !pictures.is_empty() && !is(style.named("text-shadow"), "none") {
-                    self.painted.gaps.insert("the shadow of a glyph in colours");
-                }
-                under
-                    .into_iter()
-                    .for_each(|(line, color)| self.put(place_in, line, color));
-                if let Some(color) = color(style, "color").filter(|color| color[3] > 0) {
-                    // A text with an alpha for itself would have it where glyphs overlap as well.
-                    self.holds(unit.space.group, Has::More);
-                    self.has_text |= !(outlines.is_empty() && pictures.is_empty());
-                    for glyph in outlines {
-                        let paint = match is_masked {
-                            true => Paint::Text(color),
-                            false => Paint::Color(color),
-                        };
-                        let shape = Shape::Path(glyph, Rule::NonZero);
-                        self.put_with(place_in, shape, paint);
-                    }
-                    for (to, picture) in pictures {
-                        let picture = Paint::Image(Box::new(picture));
-                        self.put_with(place_in, Shape::Whole(to), picture);
-                    }
-                }
-                over.into_iter()
-                    .for_each(|(line, color)| self.put(place_in, line, color));
+                let glyphs =
+                    glyphs::drawn(of, text, &inline.units, piece.units(), place, current[3]);
+                let along = ([at[0], at[1]], piece.size[0], ascent);
+                self.paint_glyphs(
+                    laid,
+                    found,
+                    own,
+                    (style, own.decoration(piece.item)),
+                    glyphs,
+                    along,
+                );
             }
             // The part of a line that ends there.
             (Shows::Text(..), OfText::Break(_)) => {}

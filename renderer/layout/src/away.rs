@@ -382,6 +382,7 @@ impl Layouter {
             above: LayoutUnit::ZERO,
             more: [LayoutUnit::ZERO; 2],
             page: None,
+            clamp: None,
             is_item: false,
             justify: None,
             sets: [Set::Own; 2],
