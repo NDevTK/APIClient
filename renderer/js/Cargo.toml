@@ -15,6 +15,7 @@ renderer-compile.workspace = true
 renderer-content.workspace = true
 renderer-heap.workspace = true
 renderer-locale.workspace = true
+renderer-temporal.workspace = true
 renderer-regexp.workspace = true
 renderer-wasm.workspace = true
 unicode.workspace = true

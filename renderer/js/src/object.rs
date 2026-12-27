@@ -198,6 +198,15 @@ classes! {
     WasmGlobal = 1,
     WasmTag = 1,
     WasmException = 1,
+    /// Temporal: what `temporal::state::Is` is made of.
+    TemporalInstant = 2,
+    TemporalDate = 2,
+    TemporalTime = 1,
+    TemporalDateTime = 3,
+    TemporalZonedDateTime = 4,
+    TemporalDuration = 10,
+    TemporalYearMonth = 2,
+    TemporalMonthDay = 2,
     FinalizationRegistry = 2,
     /// ECMAScript §27.1.6.1 Async-from-Sync Iterator Objects: the iterator and its `next`.
     AsyncFromSync = 2,
