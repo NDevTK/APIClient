@@ -34,7 +34,7 @@ pub const CHANNEL: &[Built] = &[
         platform::made(call, r)
     }),
     does("name", |call| Ok(cell(call.mem, call.this_node(), NAME))),
-    steps("postMessage", 2, post),
+    steps("postMessage", 3, post),
     does("close", |call| {
         let this = call.this_node();
         let cells = call.mem.get(Row::at(platform::state(call.mem, this))).cells;
