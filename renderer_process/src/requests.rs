@@ -31,6 +31,8 @@ struct Open {
     /// The answer as far as it came, and what `Violates` said of it.
     reply: Reply,
     violates: Vec<u32>,
+    /// What `FrameIs` said.
+    referrer: Option<String>,
 }
 
 pub struct Requests {
@@ -125,6 +127,7 @@ impl Requests {
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
             reply: Reply::default(),
             violates: Vec::new(),
+            referrer: None,
         };
         self.open.insert(request, open);
         if ask.sent.destination == For::Socket {
@@ -338,8 +341,13 @@ impl Requests {
                 reply.body.extend_from_slice(&bytes);
                 None
             }
-            ToRenderer::FrameIs { request, document } => {
-                let open = self.open.get(&request).expect(OPEN);
+            ToRenderer::FrameIs {
+                request,
+                document,
+                referrer,
+            } => {
+                let open = self.open.get_mut(&request).expect(OPEN);
+                open.referrer = Some(referrer.to_string());
                 let number = (open.document, open.number + 1);
                 self.frames.insert(number, document);
                 None
@@ -378,6 +386,7 @@ impl Requests {
                     End::Whole if open.is_media => played(&open.reply),
                     End::Whole => Answer::Reply(Reply {
                         violates: open.violates,
+                        referrer: open.referrer,
                         ..open.reply
                     }),
                 };

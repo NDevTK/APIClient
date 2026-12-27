@@ -1164,7 +1164,7 @@ fn navigate(s: &mut Step<'_, '_>) -> Next {
                     replaces: word == "replace" || is_early,
                     ..Aim::default()
                 };
-                let going = Going::by(s, to, aim);
+                let going = Going::by(s, to, aim, s.interpreter.realm);
                 match &word[..] {
                     "push" => going.pushes(s),
                     _ => going,

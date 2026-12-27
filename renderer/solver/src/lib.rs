@@ -30,8 +30,8 @@ pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
-pub use pictures::Shown;
 pub use person::{Input, Sender, Typed};
+pub use pictures::Shown;
 pub use renderer_heap::{Counting, taken};
 pub use renderer_page::picture::{Moves, Picture};
 pub use renderer_page::{

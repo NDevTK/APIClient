@@ -49,6 +49,8 @@ struct Channel {
     news: BTreeSet<Id>,
     /// Messages for its documents, each with who sent it and how many bytes that one said.
     posts: VecDeque<Delivery>,
+    /// The window that has the focus, until the renderer is told of it, as `Goes::Focus` has it.
+    focus: Option<(Id, bool)>,
 }
 
 /// A message that goes to a renderer once that reads what it was sent before.
@@ -65,6 +67,8 @@ pub enum Goes {
     Window(Change),
     Message(Posted),
     PortCloses(Port),
+    /// This window has the focus, and whether what had it is to have it no more.
+    Focus(Navigable, bool),
 }
 
 /// How many windows a tab may have: beyond that no renderer of ours says one.
@@ -75,6 +79,8 @@ pub struct Windows {
     all: BTreeMap<Id, Window>,
     channels: BTreeMap<PageId, Channel>,
     last: u64,
+    /// HTML §6.6.2: the window that has the focus among those in an outermost one, which has it itself where nothing is said.
+    focused: BTreeMap<Id, Id>,
     pub ports: Ports,
 }
 
@@ -108,6 +114,7 @@ impl Windows {
             last: 0,
             news: BTreeSet::new(),
             posts: VecDeque::new(),
+            focus: None,
         };
         self.channels.insert(page, channel);
         self.all.get_mut(&id).expect("a window that is there").shown = page;
@@ -158,6 +165,8 @@ impl Windows {
         let channel = self.channels.get_mut(&page).expect("it was just made");
         let numbers = around.iter().map(|id| channel.number(*id)).collect();
         channel.news.extend(all.into_iter().filter(|of| *of != id));
+        let focus = self.focused.get(&top).copied().unwrap_or(top);
+        channel.focus = Some((focus, false)).filter(|(focus, _)| *focus != id);
         numbers
     }
 
@@ -181,6 +190,7 @@ impl Windows {
         if let Some(id) = self.of(page, Navigable::OWN) {
             self.empties(id);
             self.all.remove(&id);
+            self.focused.remove(&id);
         }
         self.forgets(page);
     }
@@ -341,7 +351,8 @@ impl Windows {
     /// The pages that are to hear something.
     pub fn waiting(&self) -> Vec<PageId> {
         let has = |(page, channel): (&PageId, &Channel)| {
-            (!channel.news.is_empty() || !channel.posts.is_empty()).then_some(*page)
+            let is_told = channel.news.is_empty() && channel.posts.is_empty();
+            (!is_told || channel.focus.is_some()).then_some(*page)
         };
         let all = self.channels.iter().filter_map(has);
         let all: BTreeSet<PageId> = all.chain(self.ports.waiting()).collect();
@@ -359,6 +370,11 @@ impl Windows {
             return Some(Goes::Window(change));
         }
         let channel = self.channels.get_mut(&page)?;
+        if let Some((focus, is_left)) = channel.focus.take()
+            && let Some(window) = channel.numbers.get(&focus)
+        {
+            return Some(Goes::Focus(*window, is_left));
+        }
         let Some(delivery) = channel.posts.pop_front() else {
             return self.next_of_port(page);
         };
@@ -454,6 +470,40 @@ impl Windows {
             }
             channel.news.remove(&id);
         }
+    }
+
+    /// A document of the page has this window have the focus.
+    pub fn focuses(&mut self, page: PageId, window: Navigable, is_left: bool) {
+        let Some(id) = self.of(page, window).filter(|id| self.all.contains_key(id)) else {
+            return;
+        };
+        let top = self.outermost(id);
+        self.focused.insert(top, id);
+        let all = self.below(top);
+        let pages: BTreeSet<PageId> = all.iter().map(|id| self.all[id].shown).collect();
+        for of in pages {
+            let channel = self.channels.get_mut(&of).expect("a page that shows one");
+            // Who says it hears of none that was before. What another lost by one that nobody told it of yet it lost all the same.
+            let is_left = is_left || channel.focus.is_some_and(|(_, is_left)| is_left);
+            channel.focus = (of != page).then_some((id, is_left));
+        }
+    }
+
+    /// The page whose renderer has the document that has the focus, in the tab of this one.
+    pub fn focused(&self, page: PageId) -> Option<PageId> {
+        let top = self.outermost(self.of(page, Navigable::OWN)?);
+        let focus = self.focused.get(&top).copied();
+        let focus = focus.filter(|id| self.all.contains_key(id)).unwrap_or(top);
+        Some(self.all[&focus].shown)
+    }
+
+    /// The page that has the container of this one's window, and its number there.
+    pub fn container(&self, page: PageId) -> Option<(PageId, Navigable)> {
+        let id = self.of(page, Navigable::OWN)?;
+        let around = self.all[&id].around?;
+        let container = self.all[&around].shown;
+        let number = self.channels.get(&container)?.numbers.get(&id)?;
+        Some((container, *number))
     }
 
     /// The page whose own document the window shows, as this page names it.
@@ -604,6 +654,10 @@ mod tests {
         assert_eq!(windows.news(pages[2]).len(), 8);
         assert_eq!(windows.news(pages[0]), [shows(other(0), "null")]);
         assert_eq!(windows.news(pages[1]), [shows(Navigable(1), "null")]);
+        for (page, top) in [(1, 0), (2, 1)] {
+            let focus = windows.next(pages[page]);
+            assert!(matches!(focus, Some(Goes::Focus(of, false)) if of == other(top)));
+        }
         (windows, pages)
     }
 
@@ -737,5 +791,32 @@ mod tests {
         };
         assert_eq!(leads(1, other(0), by), Some((pages[0], None)));
         assert_eq!(leads(1, other(1), by), None);
+    }
+
+    #[test]
+    fn one_window_of_a_tab_has_the_focus() {
+        let (mut windows, pages) = tab();
+        for page in pages {
+            assert_eq!(windows.focused(page), Some(pages[0]));
+        }
+        let has = |windows: &mut Windows, page: usize| match windows.next(pages[page]) {
+            Some(Goes::Focus(window, is_left)) => Some((window, is_left)),
+            None => None,
+            _ => panic!("nothing else is new"),
+        };
+        assert_eq!(windows.container(pages[2]), Some((pages[1], Navigable(1))));
+        // Those that began hear who has it, and the last word is all that they hear.
+        windows.focuses(pages[0], Navigable(1), true);
+        windows.focuses(pages[2], Navigable::OWN, false);
+        assert_eq!(has(&mut windows, 0), Some((other(0), false)));
+        assert_eq!(has(&mut windows, 1), Some((Navigable(1), true)));
+        assert_eq!(has(&mut windows, 2), None);
+        assert_eq!(windows.focused(pages[0]), Some(pages[2]));
+        windows.focuses(pages[2], Navigable(9), false);
+        // The outermost has it where the window that had it is gone.
+        let window = Navigable(3);
+        windows.changes(pages[0], Change::Leaves { window });
+        assert_eq!(windows.focused(pages[0]), Some(pages[0]));
+        assert_eq!(windows.container(pages[0]), None);
     }
 }

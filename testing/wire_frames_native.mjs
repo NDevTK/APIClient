@@ -42,7 +42,8 @@ for (const n of [1, 2, 3]) top.postMessage({ who: own + " to top", n }, top_);
 top.postMessage({ who: own + " to nobody" }, "http://wrong.test");
 top.postMessage({ who: own + " to its own" });
 addEventListener("load", () => setTimeout(() => { says("loaded", () => [document.readyState, innerWidth, innerHeight, matchMedia("(max-width: 320px)").matches, document.documentElement.clientWidth]);
-  said.push(["hears", ...heard.sort()]);
+  // What is said again until it is loaded counts once.
+  said.push(["hears", ...new Set(heard.sort())]);
   new Image().src = top_ + "/said?" + encodeURIComponent(JSON.stringify([own, said])); }, 1000));`;
 const tells = (name) => `<script data-name="${name}" src="http://127.0.0.1:PORT/tells.js"></script>`;
 
@@ -83,7 +84,7 @@ first.onerror = () => {
   document.querySelector("div").innerHTML = FRAMES;
   const all = [...document.querySelectorAll("iframe")];
   all.forEach((f, i) => f.addEventListener("load", () => heard.push(i)));
-  setTimeout(() => all[4].contentWindow[0].postMessage("from above", "*"), 2700);
+  setInterval(() => all[4].contentWindow[0]?.postMessage("from above", "*"), 200);
   setTimeout(() => {
   const seen = all.map((f) => { try { return [f.contentDocument === null, f.contentWindow.closed, f.contentWindow.length].join(); } catch (e) { return e.name; } });
   fetch("/said?" + encodeURIComponent(JSON.stringify(["the page", [["heard load", heard.sort((a, b) => a - b)], ["hears", ...told.filter((of) => !of.includes("to top")).sort()], ["hears in order", ...told.filter((of) => of.includes("to top")).sort((a, b) => a.split(",")[0] < b.split(",")[0] ? -1 : a.split(",")[0] > b.split(",")[0] ? 1 : 0)], ["sees", seen], ["ancestors", location.ancestorOrigins.length]]])));

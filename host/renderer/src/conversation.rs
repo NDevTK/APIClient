@@ -157,7 +157,9 @@ impl Conversation {
                 assert!(self.open.contains_key(request), "it has its answer");
                 return;
             }
-            ToRenderer::FrameIs { request, document } => {
+            ToRenderer::FrameIs {
+                request, document, ..
+            } => {
                 let is_known = self.documents.contains_key(document);
                 assert!(
                     !is_known && !self.pages.contains_key(document),
@@ -1188,6 +1190,7 @@ mod tests {
         let is = |request| ToRenderer::FrameIs {
             request: Request(request),
             document: Document(3),
+            referrer: Str::new("").expect("it is short"),
         };
         let asks = |request, is| {
             let mut message = ask(1, request, 0, None);
@@ -1218,6 +1221,7 @@ mod tests {
         let is = ToRenderer::FrameIs {
             request: Request(1),
             document: Document(3),
+            referrer: Str::new("").expect("it is short"),
         };
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
         conversation.say(&is);
@@ -1305,6 +1309,7 @@ mod tests {
                 headers: vec![("x-a".to_owned(), vec![b'a'; header])],
                 body: vec![b'b'; body],
                 violates: vec![2],
+                referrer: String::new(),
             })
         };
         let end = |messages: &[ToRenderer]| match messages.last() {

@@ -1,11 +1,11 @@
 //! What the person does with the pointer, as events of the page: Pointer Events 4 §11.3 "Mouse Event Order" and §4.2 "Pointer Event
 //! types" and §11 "Compatibility Mapping with Mouse Events". The orders are Chrome 159's.
 //!
-//! Residual. Not covered: an image in `cursor`; a frame of the page, whose document has the events in Chrome where here its element has them; what comes under a
+//! Residual. Not covered: an image in `cursor`; a frame that is transformed, whose document has the pointer at another place; what comes under a
 //! pointer that stands still, as the page changes; setPointerCapture(); a drag, and the text that a press selects. The next diffs
-//! build: the way down through the frames by the same search for what is on top; the look again with the frame that the page draws; a
-//! target of the pointer that a script sets; and the selection as something that is drawn. Absence shows as: a button in a frame that does
-//! nothing, a page's own image as the cursor that is an arrow, a menu that stays open under a pointer that nothing is under any more, and a slider that stops at its edge.
+//! build: the place in the box of the container that the search for what is on top found; the look again with the frame that the page draws; a
+//! target of the pointer that a script sets; and the selection as something that is drawn. Absence shows as: a button in a frame that is
+//! turned that does nothing, a page's own image as the cursor that is an arrow, a menu that stays open under a pointer that nothing is under any more, and a slider that stops at its edge.
 
 use crate::event;
 use crate::focus;
@@ -14,7 +14,7 @@ use crate::state::{States, is_disabled_control};
 use crate::target::{self, OUTSIDE};
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
-use crate::{rendering, tasks, window};
+use crate::{frames, others, rendering, tasks, window};
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
@@ -24,14 +24,20 @@ use renderer_dom::{Kind, Tree, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, Early, Machine, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::Store;
 
 /// Has the page do what an act of the person's leads to, in a task of its own.
 pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Pointer) {
+    let given = held(mem, what);
+    tasks::queue(interpreter, mem, web(interpreter.store).points, [given]);
+}
+
+/// The `Row` that `act` reads.
+fn held(mem: &mut Mem, what: &Pointer) -> Value {
     let (act, of) = match what.act {
         Act::Move => (0, [0.0; 2]),
         Act::Leave => (1, [0.0; 2]),
@@ -51,8 +57,26 @@ pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Pointer) {
     let keys = [alt, control, meta, shift].map(Value::boolean);
     let cells: Vec<Value> = numbers.chain(keys).collect();
     let cells = List::default().extend(mem, cells);
-    let given = Row::value(Row::of(mem, cells));
-    tasks::queue(interpreter, mem, web(interpreter.store).points, [given]);
+    Row::value(Row::of(mem, cells))
+}
+
+/// The frame of this container and its realm, where what it shows is in this renderer.
+fn inside(s: &Step<'_, '_>, r: Option<Ref<Node>>) -> Option<Ref<Realm>> {
+    let frame = frames::of_element(s.interpreter, s.mem, r?)?;
+    frames::realm_here(s.mem, frame)
+}
+
+/// Where a point of the window is in the document that the container shows.
+fn at_in(s: &mut Step<'_, '_>, container: Ref<Node>, at: [f64; 2]) -> Early<[f64; 2]> {
+    let corner = view::content_corner(s, container)?.unwrap_or_default();
+    Ok([0, 1].map(|axis| at[axis] - corner[axis]))
+}
+
+/// The same act, for the document in this realm.
+fn goes_in(s: &mut Step<'_, '_>, realm: Ref<Realm>, act: &Pointer, into: usize, then: i32) -> Next {
+    let points = Value::int(web(s.interpreter.store).points.number());
+    let given = [realm_value(realm), points, held(s.mem, act)];
+    s.run(Machine::InRealm, given, into, then)
 }
 
 /// The act that a task has.
@@ -215,24 +239,40 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     const TAKES: i32 = 3;
     const TAKEN: i32 = 4;
     const SCROLLS: i32 = 5;
+    const LEFT: i32 = 6;
+    const ENTERS: i32 = 7;
+    const BARE: i32 = 8;
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
     match s.stage() {
-        0 => {
+        0 | LEFT => {
             let found = match act.act {
                 Act::Leave => None,
                 _ => need!(view::on_top(s, act.at)),
             };
-            if let Some((_, cursor)) = found {
+            let old = pointed::over(s.mem, document);
+            let cursor = found.map(|found| found.1);
+            let found = found.map(|found| found.0);
+            // The document of a frame hears first that the pointer left it.
+            let left = inside(s, old).filter(|_| s.stage() == 0 && old != found);
+            if let Some(left) = left {
+                let at = need!(at_in(s, old.expect("a container"), act.at));
+                let leaves = Pointer {
+                    act: Act::Leave,
+                    at,
+                    ..act
+                };
+                return goes_in(s, left, &leaves, GOT, LEFT);
+            }
+            let inner = inside(s, found);
+            if let Some(cursor) = cursor.filter(|_| inner.is_none()) {
                 happened(s.interpreter, s.mem, || Happened::Cursor(cursor));
             }
-            let found = found.map(|found| found.0);
             let mut plan = Plan {
                 store,
                 cells: Vec::new(),
             };
-            let old = pointed::over(s.mem, document);
             plan.goes(s.mem, old, found);
             if old != found {
                 pointed::set_over(store, s.mem, document, found);
@@ -240,6 +280,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let is_off = |s: &Step<'_, '_>, r| is_disabled_control(store, s.mem, r);
             match (act.act, found) {
                 (Act::Leave, _) | (_, None) => {}
+                // All else is what the document in there hears.
+                _ if inner.is_some() => {}
                 (Act::Move, Some(r)) => {
                     plan.has("pointermove", r, None);
                     plan.has("mousemove", r, None);
@@ -289,6 +331,17 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 if matches!(act.act, Act::Wheel(_)) {
                     let frames = rendering::of(s.interpreter, s.mem);
                     s.mem.edit(frames).wheels += 1;
+                }
+                let over = pointed::over(s.mem, document);
+                if act.act != Act::Leave
+                    && let Some(inner) = inside(s, over)
+                {
+                    let over = over.expect("a container");
+                    let at = need!(at_in(s, over, act.at));
+                    let shown = s.mem.get(window::of_realm(s.mem, inner)).document;
+                    let is_new = pointed::over(s.mem, shown).is_none();
+                    let moved = if is_new { [0.0; 2] } else { act.moved };
+                    return goes_in(s, inner, &Pointer { at, moved, ..act }, GOT, ENTERS);
                 }
                 return Next::Return(Value::UNDEFINED);
             };
@@ -346,6 +399,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             }
             s.to(TELLS)
         }
+        ENTERS => Next::Return(Value::UNDEFINED),
         // §6.6.2 "click focusable": the nearest that takes the focus, or nothing has it from now on.
         TAKES => {
             let states = States { store, mem: s.mem };
@@ -359,9 +413,13 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     s.set(LOOKS, Value::object(r));
                     s.run(web(store).area, [Value::object(r)], GOT, TAKEN)
                 }
-                None => s.run(web(store).refocus, [Value::HOLE, Value::int(0)], GOT, TELLS),
+                None => {
+                    let own = frames::value(frames::current(s.interpreter, s.mem));
+                    s.run(web(store).attends, [own, Value::TRUE], GOT, BARE)
+                }
             }
         }
+        BARE => s.run(web(store).refocus, [Value::HOLE, Value::int(0)], GOT, TELLS),
         TAKEN => {
             let found = s.at(GOT);
             if found == Value::NULL {
@@ -385,10 +443,61 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 .get(s.row(PLAN))
                 .cells
                 .get(s.mem, s.number(DONE) as u32 * 3 - 2);
-            need!(view::turn(s, node::of_value(at.expect("a target")), delta));
+            let at = at.expect("a target");
+            let is_taken = need!(view::turn(s, node::of_value(at), delta));
+            if !is_taken {
+                turns_around(s, delta);
+            }
             s.to(TELLS)
         }
     }
+}
+
+/// What a document has no use for of a turn of the wheel is for the one around it, in a task of that.
+pub fn turns_around(s: &mut Step<'_, '_>, delta: [f64; 2]) {
+    let own = frames::current(s.interpreter, s.mem);
+    let Some(container) = s.mem.get(own).element.some() else {
+        return happened(s.interpreter, s.mem, || Happened::Turns(delta));
+    };
+    turns_over(s.interpreter, s.mem, container, delta);
+}
+
+fn turns_over(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    container: Ref<Node>,
+    delta: [f64; 2],
+) {
+    let around = mem.get(container).owner();
+    let realm = node::realm_of(mem, around).expect("a frame is in a window");
+    let turns = web(interpreter.store).turns;
+    let delta = delta.map(Value::number);
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        tasks::queue(
+            interpreter,
+            mem,
+            turns,
+            [Value::object(container), delta[0], delta[1]],
+        );
+    });
+}
+
+/// The same, of a document of another renderer: the container of this window is what the wheel was turned over.
+pub fn turned(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, delta: [f64; 2]) {
+    let frame = others::find(interpreter, mem, window);
+    if let Some(container) = frame.and_then(|frame| mem.get(frame).element.some()) {
+        turns_over(interpreter, mem, container, delta);
+    }
+}
+
+/// The task that has the wheel turned over the container in `A`, by the sides in `B` and `C`, by a document that has no use for it.
+pub fn turns(s: &mut Step<'_, '_>) -> Next {
+    let delta = [s.number(B), s.number(C)];
+    let at = s.object(A);
+    if !need!(view::turn(s, at, delta)) {
+        turns_around(s, delta);
+    }
+    Next::Return(Value::UNDEFINED)
 }
 
 /// Whether the element or something around it listens for the event: Chrome 159 fires one that does not bubble at no other.

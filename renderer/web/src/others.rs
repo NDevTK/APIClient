@@ -81,7 +81,7 @@ pub enum Does {
 
 record! {
     /// What the page has to say to other renderers.
-    pub struct Posting = 156 {
+    pub struct Posting = 158 {
         gap: u16,
         /// How many of the page's ports were given numbers.
         pub numbered: u32,
@@ -123,7 +123,7 @@ pub fn count(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
 }
 
 /// The window of this number, if it is there.
-fn find(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Option<Ref<Frame>> {
+pub fn find(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Option<Ref<Frame>> {
     let all = match number {
         0 => vec![frames::top(interpreter, mem)],
         OTHERS.. => all(interpreter, mem),
@@ -423,9 +423,12 @@ pub fn posted(
     let from = find(interpreter, mem, from);
     let source = from.map_or(Value::NULL, |from| frames::global(interpreter, mem, from));
     let origin = Value::name(interpreter.store.name(origin).0);
-    // Its window is made if nobody asked for it.
+    // Its window is made if nobody asked for it. The document that hears went to another renderer meanwhile where there is none.
     frames::global(interpreter, mem, to);
-    frames::inside(interpreter, mem, to, |interpreter, mem| {
+    let Some(realm) = frames::realm_here(mem, to) else {
+        return;
+    };
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
         // One that says no value is an event of its own.
         let (data, ports) = channel::read(interpreter, mem, value, ports);
         let global = Value::object(interpreter.intrinsic(mem, Intrinsic::Global));

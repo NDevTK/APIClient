@@ -444,7 +444,7 @@ fn go(
     Ok(ports.collect())
 }
 
-/// §9.4.3 "transfer steps" and "transfer-receiving steps" of a port: the new one takes the place of the old one, with the messages that wait.
+/// §9.4.4 "Message ports", "transfer steps" and "transfer-receiving steps" of a port: the new one takes the place of the old one, with the messages that wait.
 fn takes_over(interpreter: &Interpreter<'_>, mem: &mut Mem, old: Ref<Object>, new: Ref<Object>) {
     let (from, to) = (of(mem, old), of(mem, new));
     let (number, heard) = (mem.get(from).number, mem.get(from).heard);

@@ -617,8 +617,8 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<(Ref<Node>,
 }
 
 /// The person turned the wheel by so many pixels over this element: the nearest box around it that a person can scroll moves, if it can go
-/// on that way, or else the window.
-pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<()> {
+/// on that way, or else the window. Whether anything did.
+pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<bool> {
     const WAYS: [&str; 2] = ["overflow-x", "overflow-y"];
     let document = window::document(s.interpreter, s.mem);
     let found = asked(s, document, |view| {
@@ -660,10 +660,10 @@ pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<()> {
         })
     })?;
     let Some((r, by)) = found.flatten() else {
-        return Ok(());
+        return Ok(false);
     };
     let goal = |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis]));
-    scroll(s, r, goal, "instant").map(drop)
+    scroll(s, r, goal, "instant").map(|_| true)
 }
 
 /// §5 elementsFromPoint ( x, y ) of a document or a shadow root: what the point lies in, as it is seen from there, the one on top first.
@@ -999,6 +999,18 @@ pub fn image_at<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
         let first = view.resting_rects(r).first().copied();
         LayoutUnit::of(first.unwrap_or_default()[AXIS] as f32).floor()
     })
+}
+
+/// The corner of an element's content box in the window.
+pub fn content_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 2]>> {
+    let found = asked(s, r, |view| {
+        let own = view.own(r)?;
+        let (at, border) = (view.rect(r), corner(own.style));
+        let [top, _, _, left] = own.fragment.padding;
+        let inner = [border[0] + left, border[1] + top];
+        Some([0, 1].map(|axis| at[axis] + inner[axis].pixels()))
+    })?;
+    Ok(found.flatten())
 }
 
 /// The corner of an element's padding box in the window, or of the box around the line that an element without one is in.

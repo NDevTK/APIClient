@@ -685,6 +685,9 @@ impl Session {
         let did = match did {
             Did::Posts { post } => return self.solving.posts(page, post),
             Did::Ports { does } => return self.solving.port_does(page, &does),
+            Did::Focuses { window, is_left } => return self.solving.focuses(page, window, is_left),
+            Did::Tabs { window, is_on } => return self.solving.tabs(page, window, is_on),
+            Did::Turns { by } => return self.solving.turns(page, by),
             Did::Leaves { to } => return self.leaves(page, to, document, false),
             did => did,
         };
@@ -747,9 +750,13 @@ impl Session {
                     self.load(entry, CacheMode::NoCache, navigation, false, None);
                 }
             }
-            Did::Windows { .. } | Did::Posts { .. } | Did::Ports { .. } | Did::Leaves { .. } => {
-                unreachable!("they were taken before")
-            }
+            Did::Windows { .. }
+            | Did::Posts { .. }
+            | Did::Ports { .. }
+            | Did::Leaves { .. }
+            | Did::Focuses { .. }
+            | Did::Tabs { .. }
+            | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 if let Some((navigation, entry)) = self.history.traverse_by_delta(delta.0, false) {
                     self.load(entry, CacheMode::Default, navigation, true, None);

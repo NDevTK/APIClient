@@ -3,10 +3,10 @@
 //! primitives and bytes, and `read` makes the value of what `bytes` wrote of that.
 //!
 //! Residual. Not covered: a CryptoKey, an ImageBitmap, a FileList, a module of WebAssembly and the `stack` of an error. The next diff builds:
-//! `Mark`s for them. Absence shows as: `history.state` that lacks what the page gave it.
+//! `Mark`s for them. Absence shows as: `history.state` that is null, and a `messageerror` for what the page posted.
 
 use crate::platform;
-use crate::{blob, canvas, exception};
+use crate::{blob, boxes, canvas, exception};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::bigint::{self, BigInt};
@@ -61,9 +61,11 @@ enum Mark {
     Image,
     /// The place of a MessagePort among those that the value takes along.
     Port,
+    /// Something that is not covered: nothing is read of the whole.
+    Lacks,
 }
 
-const MARKS: [Mark; 17] = [
+const MARKS: [Mark; 18] = [
     Mark::Again,
     Mark::End,
     Mark::Plain,
@@ -81,6 +83,7 @@ const MARKS: [Mark; 17] = [
     Mark::Blob,
     Mark::Image,
     Mark::Port,
+    Mark::Lacks,
 ];
 
 impl Mark {
@@ -298,6 +301,13 @@ fn begin(s: &mut Step<'_, '_>, [out, seen, open]: [usize; 3], v: Value) {
             let place = place.expect("a value with a port that does not go along is no copy");
             parts.push(Value::int(place as i32));
             Mark::Port
+        }
+        Class::Platform if !platform::is_made_as(s.mem, r, Home::DOMException) => {
+            boxes::missed(
+                s.interpreter,
+                "a value of the web that is kept or posted as bytes",
+            );
+            Mark::Lacks
         }
         Class::Platform => {
             // Its name and its message.
@@ -689,9 +699,13 @@ fn begun(
             let modified = modified.as_number()?;
             return Some(blob::make(interpreter, mem, [bytes, kind, name], modified));
         }
-        Mark::Again | Mark::End | Mark::Elements | Mark::View | Mark::Image | Mark::Port => {
-            return None;
-        }
+        Mark::Again
+        | Mark::End
+        | Mark::Elements
+        | Mark::View
+        | Mark::Image
+        | Mark::Port
+        | Mark::Lacks => return None,
     };
     let above = interpreter.intrinsic(mem, above);
     Some(interpreter.object_of(mem, class, above, own.as_slice()))
