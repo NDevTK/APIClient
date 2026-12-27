@@ -129,7 +129,8 @@ for (const [i, [name]] of STEPS.entries()) {
   const bytes = readFileSync(file(i)), head = /^P6\s(\d+)\s(\d+)\s255\s/.exec(bytes.subarray(0, 40).toString('latin1'));
   const own = bytes.subarray(head[0].length + SIZE[0] * TOP * 3), want = chrome.get(name);
   let differs = 0, most = 0, first = null;
-  for (let p = 0; p < SIZE[0] * SIZE[1]; p++) {
+  // Chrome's toolbar has a shadow over the first rows.
+  for (let p = SIZE[0] * 8; p < SIZE[0] * SIZE[1]; p++) {
     const by = Math.max(...[0, 1, 2].map((k) => Math.abs(own[p * 3 + k] - want[p * 3 + k])));
     if (by > 5) { differs++; first ??= [p % SIZE[0], Math.floor(p / SIZE[0])]; }
     most = Math.max(most, by);

@@ -50,7 +50,7 @@ keydown told   0 a false true KeyboardEvent true true true true 0
 keypress told   0 a false true KeyboardEvent true true true true 0     
 input told  2 t false true Event true true false true      
 change told  2 t false true Event true true false false      
-click told  2 t false true PointerEvent true true true true 0 124 12 0  -1
+click told  2 t false true PointerEvent true true true true 0 200 12 0  -1
 keyup told Enter 2 t false true KeyboardEvent true true true true 0     
 keydown told Tab 2 t false true KeyboardEvent true true true true 0     
 blur told  2 t false true FocusEvent true false false true 0     
@@ -60,7 +60,7 @@ keydown script   0 x false true KeyboardEvent true true true true 0
 keypress script   0 x false true KeyboardEvent true true true true 0     
 input script  1 y false true Event true true false true      
 change script  1 y false true Event true true false false      
-click script  1 y false true PointerEvent true true true true 0 180 12 0  -1
+click script  1 y false true PointerEvent true true true true 0 300 12 0  -1
 keyup script Enter 1 y false true KeyboardEvent true true true true 0     
 keydown script a 1 y false true KeyboardEvent true true true true 0     
 keypress script a 1 y false true KeyboardEvent true true true true 0     
@@ -68,7 +68,5 @@ keyup script a 1 y false true KeyboardEvent true true true true 0
 InvalidStateError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() cannot be used on immutable controls. / NotSupportedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires the select is rendered. / shown / true false / NotAllowedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires user activation.
 blur script  1 y false false FocusEvent true false false true 0     
 false
-false
 InvalidStateError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() cannot be used on immutable controls. / NotSupportedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires the select is rendered. / NotSupportedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires the select is rendered. / false true / NotSupportedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires the select is rendered.
-false
 false

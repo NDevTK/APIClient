@@ -58,6 +58,7 @@ impl Solving {
         ]
         .map(|at| side(at.into()));
         Some(Offer {
+            top: self.top_of(page),
             of: root,
             number: asked.number,
             field: Area {

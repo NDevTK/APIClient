@@ -500,8 +500,7 @@ impl Explorer<'_> {
     pub(crate) fn is_given(&self, question: Question) -> Option<bool> {
         let (store, mem) = (self.store, &self.world.mem);
         let is_open = |v: Value| {
-            let spot = spot::of(mem, v)
-                .filter(|_| matches!(unknown::example(mem, v), None | Some(Value::UNDEFINED)));
+            let spot = spot::of(mem, v);
             // A list has one element, an object no member more than the page asks for and no function, and none is inside of another of its name.
             let is_more = |spot: &Ref<Spot>| {
                 let key = mem.get(*spot).key;
@@ -549,14 +548,13 @@ impl Explorer<'_> {
         place.is_some_and(|place| !matches!(self.uncalled.all[&place], Of::Asked))
     }
 
-    /// The path calls it. What the page does with that is of a forced path. Whether it is there: a world that was made again has it at the same
-    /// place.
+    /// The path calls it. What the page does with that is of a forced path. Whether it is there: a world that was made again has functions of its
+    /// own.
     pub(crate) fn call(&mut self, here: &mut Here, called: &Called) -> bool {
-        let of = &called.closure;
-        if !of.is_in(&self.world.mem) {
+        let Some(of) = called.closure.found_in(&self.world) else {
             return false;
-        }
-        self.pages.call(&mut self.world, of, called.source);
+        };
+        self.pages.call(&mut self.world, &of, called.source);
         here.way.requests.sets_aside();
         here.way.force();
         true

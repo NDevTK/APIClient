@@ -17,7 +17,8 @@ use crate::solving::{PageId, Root};
 /// A picker that a page asks for.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Offer {
-    /// The document that is in the page's window or in that of a frame, with its field.
+    /// The page of the tab, and its document that is in the tab's window or in that of a frame, with the field.
+    pub top: PageId,
     pub of: Root,
     /// By this that page knows it.
     pub number: u32,
@@ -150,6 +151,7 @@ mod tests {
 
     fn offer(size: [u32; 2], is_rtl: bool) -> Offer {
         Offer {
+            top: PageId::for_test(1),
             of: (PageId::for_test(1), Document(1)),
             number: 1,
             field: area([0; 4]),

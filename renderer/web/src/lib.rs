@@ -157,6 +157,7 @@ pub mod url;
 pub mod url_record;
 pub mod validity;
 pub mod view;
+mod visibility;
 pub mod visit;
 pub mod wasm;
 pub mod web_socket;
@@ -218,6 +219,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<worker::Worker>(),
     Kind::of::<root::Root>(),
     Kind::of::<root::Partition>(),
+    Kind::of::<picker::Picker>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),

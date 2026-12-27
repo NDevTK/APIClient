@@ -27,15 +27,29 @@ impl Closure {
         }
     }
 
-    /// Whether the function stands there in this world.
-    pub fn is_in(&self, mem: &Mem) -> bool {
-        mem.stands(self.function) && {
-            let object = mem.get(self.function);
-            let code = object
-                .is(Class::Function)
-                .then(|| object.own_cell(function::CODE));
-            code == Some(Value::int(self.code as i32))
+    /// The same in a world that may have made its records itself, if a function of the code stands there. One that ran as the other did has
+    /// them at the same places in a release build, and only what it did since may be another; else they are looked for.
+    pub fn found_in(&self, world: &World) -> Option<Closure> {
+        if self.is_in(&world.mem) {
+            return Some(self.clone());
         }
+        let (all, _) = closures(world, |code| code == self.code);
+        all.into_iter().next()
+    }
+
+    /// Whether the function stands there in this world, and its `this` as `closures` finds one.
+    fn is_in(&self, mem: &Mem) -> bool {
+        let function = Value::object(self.function);
+        let is_it = mem.begins(self.function) && {
+            let object = mem.get(self.function);
+            object.is(Class::Function)
+                && object.own_cell(function::CODE) == Value::int(self.code as i32)
+        };
+        let holds = |r: Ref<Object>| mem.get(r).values(mem).any(|v| v == function);
+        let is_its = |r: Ref<Object>| {
+            mem.begins(r) && (holds(r) || mem.get(r).prototype.some().is_some_and(holds))
+        };
+        is_it && self.this.as_object().is_none_or(is_its)
     }
 }
 

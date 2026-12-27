@@ -231,25 +231,17 @@ pub struct TabView {
 }
 
 impl TabView {
-    /// Another picture, of the page or of a document in a frame, or none of the page.
-    pub fn show(&mut self, new: Option<Picture>) {
-        match new {
-            Some(picture) if picture.is_picker => {
+    /// Another picture, of the page, of a document in a frame or of the picker.
+    pub fn show(&mut self, new: Picture) {
+        match new.within {
+            _ if new.is_picker => {
                 if let Some(picker) = &mut self.picker {
-                    picker.show(picture);
+                    picker.show(new);
                 }
                 return;
             }
-            Some(picture) if picture.within.is_some() => {
-                let key = picture.within.expect("just seen");
-                self.embeds.show(key, picture);
-            }
-            new => {
-                let was = self.page.root();
-                self.page.show(new);
-                // The picker of a page goes with it.
-                self.picker = self.picker.take().filter(|_| self.page.root() == was);
-            }
+            Some(key) => self.embeds.show(key, new),
+            None => self.page.show(Some(new)),
         }
         self.embeds.settle(&self.page);
     }
@@ -401,6 +393,7 @@ mod tests {
         };
         Picture {
             of: (PageId::for_test(8), Document(1)),
+            top: PageId::for_test(7),
             within: Some((PageId::for_test(7), Navigable(4))),
             frame: Arc::new(frame),
             ..own
@@ -429,11 +422,11 @@ mod tests {
     fn a_frame_shows_the_picture_of_its_document() {
         let mut tab = tab();
         let mut target = vec![0; 300 * 100];
-        tab.show(Some(around(1, embed([10.0, 20.0], [15, 0, 300, 100]), 1.0)));
+        tab.show(around(1, embed([10.0, 20.0], [15, 0, 300, 100]), 1.0));
         assert_eq!(tab.sees().len(), 1);
         tab.paint(&mut target, 300, false);
         assert_eq!(at(&target, [20, 30]), GROUND);
-        tab.show(Some(within(1, Vec::new())));
+        tab.show(within(1, Vec::new()));
         assert_eq!(tab.sees().len(), 1);
         // Nothing but its place is drawn for it, less what cuts it off.
         let place = Area {
@@ -460,8 +453,8 @@ mod tests {
     fn a_frame_far_away_gives_its_tiles_back() {
         let mut tab = tab();
         let mut target = vec![0; 300 * 100];
-        tab.show(Some(around(1, embed([10.0, 20.0], [0, 0, 300, 100]), 1.0)));
-        tab.show(Some(within(1, Vec::new())));
+        tab.show(around(1, embed([10.0, 20.0], [0, 0, 300, 100]), 1.0));
+        tab.show(within(1, Vec::new()));
         assert_eq!(tab.sees().len(), 2);
         tab.turn((200.0, 50.0), (0.0, 500.0));
         let of = |all: Vec<Sees>| {
@@ -474,7 +467,7 @@ mod tests {
         assert_eq!(of(tab.sees()), Some((1, TILE)));
         tab.paint(&mut target, 300, false);
         assert_eq!(at(&target, [20, 30]), GROUND);
-        tab.show(Some(within(2, Vec::new())));
+        tab.show(within(2, Vec::new()));
         assert_eq!(of(tab.sees()), Some((2, TILE)));
         tab.paint(&mut target, 300, true);
         assert_eq!(at(&target, [20, 30]), BLUE);
@@ -495,8 +488,8 @@ mod tests {
                 .map(|at| [0, 0, 0, if at % TILE < 30 { 255 } else { 0 }])
                 .collect();
             page.memory.write(8 * TILE_BYTES, &half);
-            tab.show(Some(page));
-            tab.show(Some(within(1, Vec::new())));
+            tab.show(page);
+            tab.show(within(1, Vec::new()));
             tab.paint(&mut target, 300, false);
             let faint = mixed(BLUE, GROUND, 102);
             let right = if is_masked { GROUND } else { faint };
@@ -514,15 +507,15 @@ mod tests {
             window: Navigable(9),
             ..embed([5.0, 5.0], [0, 0, 300, 100])
         };
-        tab.show(Some(around(1, embed([10.0, 20.0], [0, 0, 300, 100]), 1.0)));
+        tab.show(around(1, embed([10.0, 20.0], [0, 0, 300, 100]), 1.0));
         let own = within(1, vec![inner]);
         let again = Picture {
             within: Some((PageId::for_test(8), Navigable(9))),
             of: (PageId::for_test(8), Document(2)),
             ..own.clone()
         };
-        tab.show(Some(own));
-        tab.show(Some(again));
+        tab.show(own);
+        tab.show(again);
         tab.paint(&mut target, 300, false);
         assert_eq!(tab.sees().len(), 3);
         // The second one shows its own below, once.

@@ -735,6 +735,7 @@ fn a_visit_finds_what_another_left() {
         window: text(""),
         policy: Str::new("").expect("short"),
         is_download: false,
+        is_behind: false,
         other: None,
     };
     let expected = [
@@ -781,6 +782,7 @@ fn a_visit_finds_what_another_left() {
             whole: size(710, 600),
             screen: size(1600, 900),
             owner: Owner::NONE,
+            is_hidden: false,
         },
         referrer: text("https://b.test/"),
         cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),

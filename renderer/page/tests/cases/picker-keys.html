@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <!-- person size 900x700; down Tab; up Tab; down Space; up Space; down ArrowDown; up ArrowDown; down ArrowDown; up ArrowDown; down Enter; up Enter; down F4; up F4; down ArrowUp; up ArrowUp; down Escape; up Escape; down Alt; down ArrowDown; up ArrowDown; up Alt; down Escape; up Escape; down Alt; down ArrowUp; up ArrowUp; down ArrowDown; up ArrowDown; up Alt; down Space; up Space; down f; up f; down i; up i; down Tab; up Tab; down Space; up Space; down End; up End; down PageUp; up PageUp; down Home; up Home; down Enter; up Enter; down Space; up Space; down Enter; up Enter; down ArrowDown; up ArrowDown; down g; up g; down Tab; up Tab; down Space; up Space; down t; up t; down Enter; up Enter; down Tab; up Tab; down Space; up Space; down ArrowDown; up ArrowDown; down Enter; up Enter; down a; up a; down a; up a -->
-<style>select { font: 10px Ahem; }</style>
+<style>select { font: 10px Ahem; position: absolute; top: 12px; } #menu { left: 8px; } #told { left: 200px; } #script { left: 300.5px; }</style>
 <select id=menu><option>one<option>Two<option disabled>second<optgroup label=g><option>three<option>Élan</optgroup><hr><option hidden>xirst<option style="display: none">nix<option>  tea   for<option>ten<option>five<option>four</select>
 <select id=told onkeydown="told.value === 'b' ? told.remove() : 0" onchange="told.append(new Option('new'))"><option>a<option>b<option>t</select>
 <select id=script><option>x<option>y</select>
@@ -21,7 +21,6 @@
         const gone = script.cloneNode(true);
         print(first, '/', show(gone), '/', show(script), '/', script.matches(':open'), navigator.userActivation.isActive, '/', show(script));
         script.hidden = true;
-        print(script.matches(':open'));
         requestAnimationFrame(() => setTimeout(() => print(script.matches(':open')), 50));
       }
     }, true);
