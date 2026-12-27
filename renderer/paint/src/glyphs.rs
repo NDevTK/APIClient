@@ -1,23 +1,70 @@
 //! The glyphs of a text as paths, or as the pictures that a font has of them.
 
 use crate::paint::Pictures;
+use crate::style::Color;
 use fonts::Picture;
 use raster::image::{Source, Stretched};
+use raster::list::{Paint, Shape};
 use raster::matrix::Matrix;
-use raster::path::{Path, Rect};
+use raster::path::{Path, Rect, Rule};
+use raster::stroke::{Cap, Join, Pen};
 use renderer_canvas::text::{Glyph, Set};
 use renderer_faces::FaceTable;
 use renderer_layout::lines::{self, Faces, Units};
 use renderer_layout::style::TextStyle;
 
 /// The glyphs of a range of a text.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Glyphs {
     pub outlines: Vec<Path>,
     /// Whether each of them is drawn as a mask.
     pub is_masked: bool,
     /// Each over this rectangle.
     pub pictures: Vec<(Rect, Stretched)>,
+}
+
+impl Glyphs {
+    /// What is drawn of them: each filled, and each with a line around it that is so wide, and is below what fills the others as well where
+    /// it comes first.
+    pub fn shapes(
+        self,
+        fill: Option<Color>,
+        line: Option<(Color, f32)>,
+        is_line_first: bool,
+    ) -> Vec<(Shape, Paint)> {
+        let ink = |color| match self.is_masked {
+            true => Paint::Text(color),
+            false => Paint::Color(color),
+        };
+        let shape = |path| Shape::Path(path, Rule::NonZero);
+        let lines = line.into_iter().flat_map(|(color, width)| {
+            // The line that Skia draws where nothing is said but its width.
+            let pen = Pen {
+                width,
+                cap: Cap::Butt,
+                join: Join::Miter,
+                limit: 4.0,
+            };
+            let all = self.outlines.iter();
+            all.map(move |path| (shape(path.stroked(&pen, 1.0)), ink(color)))
+        });
+        let lines: Vec<(Shape, Paint)> = lines.collect();
+        let mut all = Vec::new();
+        if let Some(color) = fill {
+            let pictures = self.pictures.into_iter();
+            all.extend(
+                self.outlines
+                    .into_iter()
+                    .map(|path| (shape(path), ink(color))),
+            );
+            all.extend(
+                pictures.map(|(to, picture)| (Shape::Whole(to), Paint::Image(Box::new(picture)))),
+            );
+        }
+        let at = if is_line_first { 0 } else { all.len() };
+        all.splice(at..at, lines);
+        all
+    }
 }
 
 /// Those that these units of a text have, from the left end of its baseline on. `alpha`: that of the text's colour.
