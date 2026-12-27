@@ -36,18 +36,31 @@ It made no difference on linear.app (326, 326, 334 addresses, 360 at 120M) nor o
 
 **A function that no path called is called by us.** (`renderer/solver/src/uncalled.rs`.) Once a page stands, the functions that its world can reach and that nobody called are looked for, the first closure of each, and again where a path ran code that was new, as soon as others did twice the work that the last look took. Each is called in the world where it was found, by a path of its own, with arguments of which nothing is known: a JSON text with nothing in it, sought by what the function asks of it as a reply is. `this` is the object that holds the function, or one that inherits it from that. Such paths have lanes beside those of the page, each with the share that its acts and made up replies give it, the call counted as an act.
 
-Of a function nothing is known before its first call, so the order of first calls goes by its text: those come before all else in the lane that have `fetch(`, `import(` or another word for a request in them with at most one function around it, and the others when their turn comes by age. The first turn of a call is not cut short at a question that is asked again. Where such a function asked for nothing yet, its path goes on before the others for 256 turns; the 256 is a placeholder, more than the hundred that the loaders of Open WebUI's pages take.
+What the page was about to do itself waits while a call goes on, since a path of a call is there for what comes of that alone: on Directus each call paid 30 to 60 turns of the page's own timers. A call that asked for nothing and owes a promise at its end has them go on, once.
 
-Evidence: Open WebUI 0.14.3, whose server refuses all but its files (`testing/apps.mjs`, one run each, 2026-12-27), by the 452 endpoints that its scripts spell. Without the calls 4 are named after 20M units of work, and of the others none stood in a function that a path had called. With them:
+Which function is next, and how long one goes on that asked for nothing yet, is said by what the calls brought so far (`tally.rs`), and by no word of its text, which would fit the apps that it was found on:
 
-| | 10M | 20M | 40M |
-|---|---|---|---|
-| calls by age alone, the first turn cut short | 49 | 294 | 361 |
-| the first turn whole | 85 | 398 | |
-| those with a word for a request before all else | 403 | 404 | 405 |
-| the same, the app's further files not given to forced paths | 404 | 404 | |
+1. The first turns are spread: of each script the function in the middle, then those in the middle of the halves, and so on, all scripts by turns.
+2. One that asked for something has those beside it in the script called next, on both sides, and beyond one that asked for nothing the next, up to 16. Those that were called already and asked for nothing yet go on for the same reason.
+3. A function is one item with all its paths. One path goes on to its end or its request before those that were led to one arm more, since a request by axios takes 29 turns, and four paths half way there have brought nothing. After 64 turns, a placeholder, the next has its turns.
+4. The next turn goes to the kind (called for itself, near one that asked, farther from one) and the stage (its first turn, up to 3, 15, 63 and so on) that brought most requests for the work of that stage or on the way to a later one. One request more than came is counted for the turns of one call, so what was not tried is tried, and stages of which nothing is known get the same work each.
 
-The app is loaded after 6.8M. Four other orders of the paths without the calls named none more at 30M (work counted for turns, turns counted since an arm brought something new, the least work since something new, a visit's share that falls faster): a path that comes to a view by itself does the 6M of the start again behind a dozen answers, where a call takes some thousands.
+A call that asked goes on in the lane of what came of calls, beside that of the calls.
+
+**A lane that brings more has more.** The requests by scripts that no path had made are counted for the work of each lane, the last two million units for the most. A lane that brings more for its work than all together has up to four times its share; the four is a placeholder. The lane of the calls begins as one that brings 700 for two million units, which is what Open WebUI's first two million gave. A request that differs in its query alone from one that was made is new the first time and then each time that there are twice as many: a poll with the time in its address is not news each minute.
+
+**A visit whose page waits for its own clock alone is a lane like the others**, until it brings something new again. NocoDB's page wakes each second for a poll in the hour, and had two thirds of all work for it.
+
+Evidence: published apps whose server refuses all but its files (`testing/apps.mjs`, one run each, 2026-12-27), by the endpoints that the scripts spell. Airflow, Directus and NocoDB were looked at while this was built, and none of them by words of its code. How many are named after so many million units of work:
+
+| app, functions | loaded after | endpoints | no calls, 20M | words, 10M, 20M | what the calls brought, 10M, 20M, 30M, 40M |
+|---|---|---|---|---|---|
+| Open WebUI 0.14.3, 8,700 | 6.8M | 452 | 4 | 403, 404 | 412, 415, 417, 417 |
+| Airflow 3.4.1, 10,400 | 16M | 144 | 0 | 0, 3 | 0, 20, 143, 143 |
+| Directus 19.3.0, 22,000 | 24.5M | 41 | 0 | 0, 0 | 0, 0, 2, 2 |
+| NocoDB 0.301.3, 11,000 | 9M | 272 | | | 2, 3, 3, 63 |
+
+Orders between these: by neighbours alone, a call for 64 turns at the most, Open WebUI has 279 at 10M and Airflow 134 at 40M; with each path of a function by itself Airflow has 33 at 40M; with eight kinds and sixteen stages 143 at 30M, and NocoDB 3 at 40M. Of Directus's 24.5M units 14M are 32,000 calls of the `cloneDeep` that it does before it shows anything, as many as in Chrome 159.
 
 **What had the fewest turns comes first in a lane.** An answer at a place in the page's code is an arm, and so is a click on an element of a kind (its name and its classes) and a message to the page. What waits is there for an arm: a search for its text, the path that was led to it, and what goes on from there. Its place is
 

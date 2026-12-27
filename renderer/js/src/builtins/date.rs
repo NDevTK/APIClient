@@ -266,8 +266,10 @@ pub fn number_of(s: &mut Step<'_, '_>, cell: usize, then: i32) -> Next {
     if unknown::known(s.mem, v).is_some() || unknown::sort(s.mem, v).is_none() {
         return s.convert(Unary::Number, cell, then);
     }
-    let example = unknown::example(s.mem, v).unwrap_or_default();
-    let number = convert::at_once(s.interpreter.store, s.mem, Unary::Number, example);
+    let example = unknown::example(s.mem, v);
+    let number = example.and_then(|example| {
+        convert::at_once(s.interpreter.store, s.mem, Unary::Number, example).ok()
+    });
     let made = unknown::derived(s.mem, &[v], number.unwrap_or(Value::HOLE));
     unknown::always(s.mem, made, Sort::Number);
     s.give(cell, made, then)
