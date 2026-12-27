@@ -3,6 +3,7 @@
 
 use crate::channel;
 use crate::cookie;
+use crate::editing::clipboard;
 use crate::frames::{self, Frame};
 use crate::history;
 use crate::kept;
@@ -280,6 +281,9 @@ pub enum Happened {
     Loaded,
     /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`. Said at each act of it.
     Cursor(&'static str),
+    /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
+    /// page just now.
+    Copies(String),
     /// A script set a cookie by this set-cookie-string.
     Cookie(String),
     /// A script stands still for the person's answer to a dialog with this text, and of a prompt with what is written there at first.
@@ -356,6 +360,8 @@ pub struct Noted {
 /// What changed outside of the page.
 #[derive(Clone, Copy, Debug)]
 pub enum Changed<'a> {
+    /// The person pastes this text.
+    Pastes(&'a str),
     /// The cookies that a script may see are these from now on, as [`Visit::cookies`] has them, whatever the page wrote.
     Cookies(&'a [&'a str]),
     /// An item has this value now, or is gone, or all are where there is no key. `by`: the address of the other document that did
@@ -470,6 +476,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             pointer::queue(interpreter, mem, &what);
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
+        Changed::Pastes(text) => clipboard::queue_paste(interpreter, mem, text),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);
         }),

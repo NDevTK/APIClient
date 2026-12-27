@@ -134,6 +134,8 @@ pub struct Document<'s> {
     threw: Known,
     /// So many bytes of the next `Content` or `Posted` came: none of one stands between those of another.
     content: Vec<u8>,
+    /// And of a text that the person pastes.
+    pasted: Vec<u8>,
     /// How many inputs it was given.
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
@@ -201,6 +203,7 @@ impl<'s> Document<'s> {
             texts: Texts::default(),
             threw: Known::default(),
             content: Vec::new(),
+            pasted: Vec::new(),
             inputs: 0,
             runs: false,
             moves: None,
@@ -388,6 +391,16 @@ impl<'s> Document<'s> {
             let bytes = std::mem::take(&mut self.content);
             let message = Posted::of(&bytes).expect("the zone says what it brings");
             self.does(at, posted(message));
+        }
+    }
+
+    /// The next bytes of a text that the person pastes.
+    pub fn pasted(&mut self, at: u32, bytes: &[u8], last: bool) {
+        self.pasted.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.pasted);
+            let text = String::from_utf8(bytes).expect("the zone brings a text");
+            self.does(at, Input::Pastes(text));
         }
     }
 

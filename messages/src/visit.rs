@@ -10,6 +10,9 @@ use crate::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
 /// (renderer/web/src/storage.rs), three bytes each.
 pub const LONGEST: usize = 16 * 1024 * 1024;
 
+/// The most bytes of a text that a page puts on the system's clipboard or gets from there.
+pub const CLIPBOARD: usize = 1 << 20;
+
 type Text = Str<LONGEST>;
 
 record! {
@@ -394,6 +397,8 @@ choice! {
         /// HTML §8.9.1 Simple dialogs: a script of the document stands still until the dialog of this number is answered. `said` is its text, and `first`
         /// what is in the field of a prompt at first.
         Asks { number: u32, kind: Dialog, said: Str<{ DIALOG }>, first: Str<{ DIALOG }>, } = 21,
+        /// A text is to go to the system's clipboard, which it does for something that the person did in the page just now.
+        Copies { text: Str<CLIPBOARD>, } = 43,
     }
 }
 

@@ -155,6 +155,14 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 19,
+        /// The next bytes of a text that the person pastes into the document, and whether they are the last. Nothing else brings a page what is on
+        /// the system's clipboard.
+        Pasted {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 23,
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,

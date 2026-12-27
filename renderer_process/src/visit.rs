@@ -425,6 +425,9 @@ fn happened(of: Happened) -> Option<Did> {
             said: shown(said),
             first: shown(first),
         },
+        Happened::Copies(text) => Did::Copies {
+            text: Str::new(text)?,
+        },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,
         },

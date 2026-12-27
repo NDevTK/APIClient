@@ -144,7 +144,7 @@ pub enum Input {
 }
 
 /// A key the person pressed or released, in the terms UI Events §3.5.1 Interface KeyboardEvent states it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Key {
     pub pressed: bool,
     /// The key value (UI Events KeyboardEvent key Values), with the modifiers applied.

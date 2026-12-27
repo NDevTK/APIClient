@@ -366,7 +366,9 @@ fn scrolls(s: &mut Step<'_, '_>, from: Ref<Node>) -> Early<Ref<Node>> {
         let (store, mem) = (view.laid().store, view.mem());
         let mut around = std::iter::successors(Some(from), |r| shadow::flat_parent(store, mem, *r));
         around.find(|r| {
-            let goes = view.scroller(*r).map(|port| port.goes());
+            let is_element = mem.get(*r).is_a(renderer_dom::Kind::Element);
+            let port = is_element.then(|| view.scroller(*r)).flatten();
+            let goes = port.map(|port| port.goes());
             goes.is_some_and(|goes| {
                 let style = view.style(*r);
                 let is_open = |axis| !matches!(word(&style, axis), "hidden" | "clip");
