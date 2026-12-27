@@ -4,6 +4,7 @@
 //! or a box that is painted as if it made a context, with what is positioned in it left to the real one. A context among them is walked
 //! when its turn comes, so a page is walked once, and no walk is deeper in this machine's own stack than another.
 
+use crate::apart::{self, Apart};
 use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
 use crate::place::{Laid, Within};
 use crate::stacking::{is_decorated, is_out, stacks};
@@ -33,6 +34,15 @@ pub struct Unit {
     pub space: Space,
     /// What it is in, for a box that sticks.
     pub within: Within,
+    /// It is not the box itself but an inline box in its lines, whose corner and clip are those of what is in the box.
+    pub part: Option<Inner>,
+}
+
+/// An inline box that is painted by itself, by its number among those of the lines: see `apart`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Inner {
+    number: u32,
+    shown: ShownId,
 }
 
 /// The transform and the group of the picture's list that a stacking context is painted in.
@@ -67,6 +77,8 @@ pub struct Found {
     pub still: Option<u32>,
     pub clips: Vec<Clip>,
     pub decorations: Vec<Decoration>,
+    /// Of each box with such lines what in them is painted by itself.
+    apart: HashMap<ShownId, Rc<Apart>, Seeded>,
     /// Where the boxes are that are out of the flow, found with what holds them, which is around them. The walk meets each later, where
     /// it is in the tree.
     away: HashMap<ShownId, Placed, Seeded>,
@@ -107,7 +119,21 @@ pub struct Lines {
     /// How each box in them is painted, by its item.
     pub atomics: Vec<(u32, Atomic)>,
     /// The decoration of each item's text, or none at all where all have that of the unit.
-    pub decorations: Vec<Option<u32>>,
+    decorations: Vec<Option<u32>>,
+    /// Where something in them is painted by itself, what is not or one that is.
+    of: Option<(Rc<Apart>, u32)>,
+}
+
+impl Lines {
+    /// That of the text of an item.
+    pub fn decoration(&self, item: u32) -> Option<u32> {
+        let all = match &self.of {
+            Some((apart, _)) => &apart.decorations,
+            None => &self.decorations,
+        };
+        let own = all.get(item as usize).copied();
+        own.unwrap_or(self.unit.decoration)
+    }
 }
 
 /// What is painted of a box among the blocks.
@@ -171,6 +197,8 @@ enum Of {
     Flexed(u32),
     /// A table, behind what is in it: its collapsed borders lie on the backgrounds of its cells.
     Rules(u32),
+    /// An inline box that is painted by itself.
+    Part,
 }
 
 impl Unit {
@@ -180,6 +208,12 @@ impl Unit {
 
     pub fn shown(self, laid: Laid<'_>) -> &Shown {
         laid.boxes.shown(self.shown)
+    }
+
+    /// What makes the context that the unit is of.
+    pub fn own_shown(self, laid: Laid<'_>) -> &Shown {
+        laid.boxes
+            .shown(self.part.map_or(self.shown, |part| part.shown))
     }
 
     pub fn style(self, laid: Laid<'_>) -> &BoxStyle {
@@ -223,6 +257,14 @@ impl Walk {
             blocks.push(Block::Rules(unit));
             return None;
         }
+        if let Of::Part = of {
+            self.part(laid, found, unit);
+            return None;
+        }
+        if unit.part.is_some() {
+            self.lines(laid, found, unit, 0);
+            return None;
+        }
         let group = self.group(laid, unit, of)?;
         let blocks = &mut self.context.groups[group as usize].blocks;
         blocks.push(Block::Own(unit));
@@ -258,40 +300,14 @@ impl Walk {
             |_| (origin, false),
             (clip, within),
         );
-        let inside =
-            |found: &Found, of: BoxId, fragment: Option<FragmentId>, kid: usize, by: Point| {
-                let shown = kids[kid].expect("a box says what it shows");
-                let placed = match fragment {
-                    Some(fragment) => Placed {
-                        fragment,
-                        at: {
-                            let size = laid.layouter.get(fragment).size;
-                            let style = &laid.contents.get(of).style;
-                            within.stuck(style, size, moved(origin, by))
-                        },
-                        clip,
-                        within,
-                        is_still: false,
-                    },
-                    None => found.away[&shown],
-                };
-                Unit {
-                    of,
-                    fragment: placed.fragment,
-                    shown,
-                    at: placed.at,
-                    clip: placed.clip,
-                    decoration: None,
-                    space: Space {
-                        transform: match placed.is_still {
-                            true => found.still,
-                            false => unit.space.transform,
-                        },
-                        ..unit.space
-                    },
-                    within: placed.within,
-                }
-            };
+        // For what is in it.
+        let around = Unit {
+            at: origin,
+            clip,
+            decoration,
+            within,
+            ..unit
+        };
         match (laid.content(unit.of, fragment), &fragment.parts) {
             (
                 content @ (Content::Blocks(_) | Content::Table(_) | Content::Part(_)),
@@ -305,7 +321,7 @@ impl Walk {
                 let start = self.open.len();
                 let kids = boxes.iter().zip(parts).enumerate();
                 self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
-                    let kid = inside(found, *of, *fragment, kid, *by);
+                    let kid = found.kid(laid, &around, (*of, *fragment, kid), *by);
                     let style = kid.style(laid);
                     // Not to what floats or is out of the flow.
                     let is_in_flow =
@@ -320,7 +336,7 @@ impl Walk {
                 let start = self.open.len();
                 let kids = boxes.iter().zip(parts).enumerate();
                 self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
-                    let kid = inside(found, *of, *fragment, kid, *by);
+                    let kid = found.kid(laid, &around, (*of, *fragment, kid), *by);
                     let is_in_flow = !kid.style(laid).is_out_of_flow();
                     let decoration = decoration.filter(|_| is_in_flow);
                     (Unit { decoration, ..kid }, Of::Flexed(group))
@@ -339,38 +355,119 @@ impl Walk {
             }
             (Content::Lines(inline), Parts::Lines(lines)) => {
                 let decorations = found.decorate_items(laid, inline, kids, decoration);
-                let of_group = &mut self.context.groups[group as usize].contents;
-                let own = of_group.len() as u32;
-                of_group.push(Contents::Lines(Lines {
-                    unit: Unit {
-                        at: origin,
-                        clip,
-                        decoration,
-                        ..unit
-                    },
-                    atomics: Vec::new(),
-                    decorations,
-                }));
-                let start = self.open.len();
-                for piece in lines.iter().flat_map(|line| &line.pieces) {
-                    let fragment = match piece.shows {
-                        Shows::Box(fragment) => Some(fragment),
-                        Shows::Away => None,
-                        Shows::Text(..) | Shows::Inline => continue,
-                    };
-                    let item = &inline.items[piece.item as usize];
-                    let (Item::Atomic(of) | Item::Aside(of) | Item::Block(of)) = item else {
-                        unreachable!("a box in a line is of an item that is one");
-                    };
-                    let kid = inside(found, *of, fragment, piece.item as usize, piece.at);
-                    self.open.push((kid, Of::Item(group, own, piece.item)));
+                match apart::divided(laid, inline, kids, lines) {
+                    None => {
+                        let contents = &mut self.context.groups[group as usize].contents;
+                        contents.push(Contents::Lines(Lines {
+                            unit: around,
+                            atomics: Vec::new(),
+                            decorations,
+                            of: None,
+                        }));
+                        let pieces = lines.iter().flat_map(|line| &line.pieces);
+                        self.boxes(laid, found, &around, group, pieces);
+                    }
+                    Some(all) => {
+                        let apart = Apart { all, decorations };
+                        found.apart.insert(unit.shown, Rc::new(apart));
+                        self.lines(laid, found, around, group);
+                    }
                 }
-                self.open[start..].reverse();
             }
             // One without anything in it, or a picture.
             _ => {}
         }
         None
+    }
+
+    /// The lines of a box as far as they are of its part, or of none.
+    fn lines(&mut self, laid: Laid<'_>, found: &Found, unit: Unit, group: u32) {
+        let number = unit.part.map_or(0, |part| part.number);
+        let apart = found.apart[&unit.shown].clone();
+        let own = &apart.all[number as usize];
+        self.context.groups[group as usize]
+            .contents
+            .push(Contents::Lines(Lines {
+                unit,
+                atomics: Vec::new(),
+                decorations: Vec::new(),
+                of: Some((apart.clone(), number)),
+            }));
+        let Parts::Lines(lines) = &unit.fragment(laid).parts else {
+            unreachable!("a box with a text has lines");
+        };
+        let start = self.open.len();
+        let piece = |[line, piece]: &[u32; 2]| &lines[*line as usize].pieces[*piece as usize];
+        self.boxes(laid, found, &unit, group, own.pieces.iter().map(piece));
+        let kids = &unit.shown(laid).kids;
+        self.open.extend(own.within.iter().map(|number| {
+            let item = apart.all[*number as usize].item;
+            let part = Inner {
+                number: *number,
+                shown: kids[item as usize].expect("an inline box shows something"),
+            };
+            let part = Some(part);
+            (Unit { part, ..unit }, Of::Part)
+        }));
+        // In the order of the document, the last one first.
+        self.open[start..].sort_by_key(|(unit, of)| {
+            let item = match (of, unit.part) {
+                (Of::Item(.., item), _) => *item,
+                (_, Some(part)) => apart.all[part.number as usize].item,
+                _ => unreachable!("each is of an item"),
+            };
+            std::cmp::Reverse(item)
+        });
+    }
+
+    /// Opens those of the pieces of the lines that were put into the group last that are boxes.
+    fn boxes<'a>(
+        &mut self,
+        laid: Laid<'_>,
+        found: &Found,
+        unit: &Unit,
+        group: u32,
+        pieces: impl Iterator<Item = &'a Piece>,
+    ) {
+        let inline = unit.inline(laid);
+        let own = self.context.groups[group as usize].contents.len() as u32 - 1;
+        let start = self.open.len();
+        for piece in pieces {
+            let fragment = match piece.shows {
+                Shows::Box(fragment) => Some(fragment),
+                Shows::Away => None,
+                Shows::Text(..) | Shows::Inline => continue,
+            };
+            let item = &inline.items[piece.item as usize];
+            let (Item::Atomic(of) | Item::Aside(of) | Item::Block(of)) = item else {
+                unreachable!("a box in a line is of an item that is one");
+            };
+            let kid = found.kid(laid, unit, (*of, fragment, piece.item as usize), piece.at);
+            self.open.push((kid, Of::Item(group, own, piece.item)));
+        }
+        self.open[start..].reverse();
+    }
+
+    /// An inline box that is painted by itself, with all that is positioned or as a context of its own.
+    fn part(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) {
+        let part = unit.part.expect("it is one");
+        let item = found.apart[&unit.shown].all[part.number as usize].item;
+        let Item::Open(own, _) = &unit.inline(laid).items[item as usize] else {
+            unreachable!("an inline box begins there");
+        };
+        let is_positioned = own.position != Position::Static;
+        let style = unit.own_shown(laid).style.as_deref();
+        let style = style.expect("an inline box has a style");
+        let of = match stacks(laid.store, style, is_positioned, is_out(own.position)) {
+            Some(level) => (level, Positioned::Context(unit)),
+            None => {
+                let new = self.context.groups.len() as u32;
+                self.context.groups.push(Group::default());
+                self.lines(laid, found, unit, new);
+                (0, Positioned::Group(new))
+            }
+        };
+        self.context.positioned.push(of);
     }
 
     /// The group that a box is painted in, or none where it makes a context.
@@ -379,7 +476,10 @@ impl Walk {
         | Of::Child(group)
         | Of::Item(group, ..)
         | Of::Flexed(group)
-        | Of::Rules(group)) = of;
+        | Of::Rules(group)) = of
+        else {
+            unreachable!("an inline box is no box of its own");
+        };
         if matches!(of, Of::Own(_)) {
             return Some(group);
         }
@@ -433,6 +533,48 @@ impl Walk {
 }
 
 impl Found {
+    /// A box in another, or in the lines of that. `around` stands where what is in it does, with the clip for that.
+    fn kid(
+        &self,
+        laid: Laid<'_>,
+        around: &Unit,
+        (of, fragment, kid): (BoxId, Option<FragmentId>, usize),
+        by: Point,
+    ) -> Unit {
+        let shown = around.shown(laid).kids[kid].expect("a box says what it shows");
+        let placed = match fragment {
+            Some(fragment) => Placed {
+                fragment,
+                at: {
+                    let size = laid.layouter.get(fragment).size;
+                    let style = &laid.contents.get(of).style;
+                    around.within.stuck(style, size, moved(around.at, by))
+                },
+                clip: around.clip,
+                within: around.within,
+                is_still: false,
+            },
+            None => self.away[&shown],
+        };
+        Unit {
+            of,
+            fragment: placed.fragment,
+            shown,
+            at: placed.at,
+            clip: placed.clip,
+            decoration: None,
+            space: Space {
+                transform: match placed.is_still {
+                    true => self.still,
+                    false => around.space.transform,
+                },
+                ..around.space
+            },
+            within: placed.within,
+            part: None,
+        }
+    }
+
     /// Notes those that a box holds, or the window by the root, each from a corner of its own and with whether it stands still.
     pub fn hold(
         &mut self,
@@ -522,6 +664,9 @@ pub trait Eye {
     /// The collapsed borders of a table, behind its cells.
     fn rules(&mut self, _laid: Laid<'_>, _unit: Unit) {}
 
+    /// A line, below what stands in it.
+    fn line(&mut self, _laid: Laid<'_>, _unit: Unit, _line: &Line) {}
+
     /// A piece of a line that is no box of its own.
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
 }
@@ -570,6 +715,7 @@ pub fn root(laid: Laid<'_>) -> Option<Unit> {
         decoration: None,
         space: Space::default(),
         within: laid.outside(laid.document()),
+        part: None,
     })
 }
 
@@ -609,6 +755,7 @@ impl Order {
                             group: None,
                         },
                         within: placed.within,
+                        part: None,
                     }));
                 }
             }
@@ -688,32 +835,66 @@ impl Order {
                 let Parts::Lines(all) = &own.unit.fragment(laid).parts else {
                     unreachable!("a box with a text has lines");
                 };
+                let is_first = [line, piece] == [0; 2] && own.unit.part.is_none();
+                // Those of a box that is painted by itself are no more than the box, which Chrome 159 hits last of all.
+                let is_apart = || {
+                    let first = context.groups[0].blocks.first();
+                    let of = |block: &Block| matches!(block, Block::Own(of) if of.shown == own.unit.shown);
+                    own.unit.style(laid).position != Position::Static || first.is_some_and(of)
+                };
+                if is_first && !is_apart() {
+                    work.charge(all.len() as u64);
+                    all.iter().for_each(|line| eye.line(laid, own.unit, line));
+                }
+                if let Some((apart, number)) = &own.of {
+                    // Those of a part stand in one row.
+                    let pieces = &apart.all[*number as usize].pieces;
+                    let of = pieces.get(piece).copied();
+                    let next = of.map_or([lines + 1, 0, 0], |_| [lines, 0, piece + 1]);
+                    self.tasks.push(Task::Lines(context.clone(), group, next));
+                    if let Some(of) = of {
+                        let at = of.map(|of| of as usize);
+                        self.piece(laid, (&context, own, all), at, eye, work);
+                    }
+                    return;
+                }
                 let next = match all.get(line) {
                     None => [lines + 1, 0, 0],
                     Some(of) if piece >= of.pieces.len() => [lines, line + 1, 0],
                     Some(_) => [lines, line, piece + 1],
                 };
                 self.tasks.push(Task::Lines(context.clone(), group, next));
-                let Some(of) = all.get(line).and_then(|line| line.pieces.get(piece)) else {
-                    return;
-                };
-                if let Shows::Box(_) | Shows::Away = of.shows {
-                    let atomic = own.atomics.iter().find(|(item, _)| *item == of.item);
-                    match atomic.expect("a box in a line was walked over").1 {
-                        Atomic::Group(group) => self.group(context, group),
-                        Atomic::Elsewhere => {}
-                    }
-                    return;
+                if all.get(line).is_some_and(|line| piece < line.pieces.len()) {
+                    self.piece(laid, (&context, own, all), [line, piece], eye, work);
                 }
-                let of = PieceOf {
-                    own,
-                    lines: all,
-                    line,
-                    piece: of,
-                };
-                eye.piece(laid, &self.found, of, work);
             }
         }
+    }
+
+    fn piece(
+        &mut self,
+        laid: Laid<'_>,
+        (context, own, lines): (&Rc<Context>, &Lines, &[Line]),
+        [line, piece]: [usize; 2],
+        eye: &mut impl Eye,
+        work: &mut Work,
+    ) {
+        let piece = &lines[line].pieces[piece];
+        if let Shows::Box(_) | Shows::Away = piece.shows {
+            let atomic = own.atomics.iter().find(|(item, _)| *item == piece.item);
+            match atomic.expect("a box in a line was walked over").1 {
+                Atomic::Group(group) => self.group(context.clone(), group),
+                Atomic::Elsewhere => {}
+            }
+            return;
+        }
+        let of = PieceOf {
+            own,
+            lines,
+            line,
+            piece,
+        };
+        eye.piece(laid, &self.found, of, work);
     }
 
     /// Appendix E.2: the context's own box, what is below it, its blocks, floats and lines, and what is above.
@@ -726,7 +907,8 @@ impl Order {
             Task::Floats(context.clone(), 0, 0),
             Task::Blocks(context.clone(), 0, 1..blocks),
             Task::Positioned(context.clone(), 0..below),
-            Task::Blocks(context, 0, 0..1),
+            // An inline box has none.
+            Task::Blocks(context, 0, 0..blocks.min(1)),
         ]);
     }
 
@@ -742,6 +924,9 @@ impl Order {
     /// css-transforms-2 §3: a context stands in the space of its own transform. There its box begins at a whole pixel, as
     /// PaintPropertyTreeBuilder has it (CanPropagateSubpixelAccumulation), unless the transform only moves it.
     fn enter(&mut self, laid: Laid<'_>, mut unit: Unit, eye: &mut impl Eye) -> Option<Unit> {
+        if unit.part.is_some() {
+            return eye.enter(laid, &self.found, unit);
+        }
         let shown = unit.shown(laid).style.as_deref();
         let style = shown.expect("a box that makes a context has a style");
         let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
