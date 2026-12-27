@@ -8,7 +8,6 @@ use crate::kept;
 use crate::keys;
 use crate::loading;
 use crate::member::thread;
-use crate::others::{self, Became, Post};
 use crate::outside::{self, Around};
 use crate::own_page;
 use crate::pointer;
@@ -257,10 +256,6 @@ pub enum Happened {
     FrameGone(u32),
     /// The frame that shows it has a content box of this size from now on: first as it begins to.
     FrameSized(u32, [u32; 2]),
-    /// A window of a frame is there, or gone, or a window of the page has another name.
-    Windows(Became),
-    /// A message goes to a window of another renderer.
-    Posts(Post),
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -288,27 +283,6 @@ pub enum Changed<'a> {
         value: Option<&'a str>,
         by: Option<&'a str>,
     },
-    /// Another renderer of the page has another window, or one of its windows is gone or has another name.
-    Windows(&'a Became),
-    /// A document of another renderer has the window of this number go somewhere: see `frames::goes`.
-    FrameGoes {
-        window: u32,
-        number: u32,
-        referrer: &'a str,
-    },
-    /// A document of another renderer has the page's own go to this address, which is its own but for the fragment.
-    Moves {
-        address: &'a str,
-        replaces: bool,
-    },
-    /// So many bytes of the messages went on that `Happened::Posts` had.
-    PostsTaken(u32),
-    /// A message from a document of this origin, from the first of these windows to the second.
-    Posted {
-        windows: [u32; 2],
-        origin: &'a str,
-        value: &'a [u8],
-    },
     /// The person did something with the pointer, or with a key.
     Pointer(Pointer),
     Key(Key<'a>),
@@ -331,19 +305,6 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             value,
             by,
         } => storage::changed(interpreter, mem, kind, [key, value, by]),
-        Changed::Windows(what) => others::changed(interpreter, mem, what),
-        Changed::FrameGoes {
-            window,
-            number,
-            referrer,
-        } => frames::goes(interpreter, mem, window, number, referrer),
-        Changed::Moves { address, replaces } => refresh::moves(interpreter, mem, address, replaces),
-        Changed::PostsTaken(bytes) => others::taken(interpreter, mem, bytes),
-        Changed::Posted {
-            windows,
-            origin,
-            value,
-        } => others::posted(interpreter, mem, windows, origin, value),
         Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Window(sizes) => window::resize(interpreter, mem, sizes),

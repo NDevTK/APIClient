@@ -239,11 +239,6 @@ impl Conversation {
                 document,
                 last: true,
                 ..
-            }
-            | ToRenderer::Posted {
-                document,
-                last: true,
-                ..
             } => {
                 let state = self.documents.get(document);
                 let stands = matches!(state, Some(State::Solving | State::Resting));
@@ -252,7 +247,7 @@ impl Conversation {
                 *self.inputs.entry(*document).or_default() += 1;
                 return;
             }
-            ToRenderer::Content { .. } | ToRenderer::Posted { .. } => return,
+            ToRenderer::Content { .. } => return,
             ToRenderer::Commit {
                 document, paths, ..
             } => {
@@ -657,6 +652,7 @@ mod tests {
         else {
             unreachable!("it is one");
         };
+        let empty = Str::new("").unwrap();
         ToHost::Ask {
             document,
             client,
@@ -674,12 +670,11 @@ mod tests {
             policy: Policy::Unstated,
             is_prefetch,
             frame: Some(FrameOf {
-                window: apiclient_messages::windows::Navigable(1),
                 name: Str::new("").unwrap(),
                 sandbox: None,
                 allow: Str::new("").unwrap(),
+                policy: empty,
                 replaces: true,
-                goes: 0,
             }),
             integrity,
             guards,

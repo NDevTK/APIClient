@@ -1,25 +1,23 @@
 //! What a page that a frame of another renderer shows knows of the documents around it: their windows, by HTML §7.2.1.3 "cross-origin
 //! objects", their origins, and what HTML §7.1.5 Sandboxing leaves it.
+//!
+//! Residual. Not covered: the words of a sandbox but `allow-same-origin` and `allow-scripts`, so a form and a dialog are not kept from it.
+//! The next diff builds: the others where a frame navigates and opens windows. Absence shows as: `alert()` in a sandboxed frame that
+//! returns as if somebody had seen it.
 
 use crate::frames::{self, Frame};
-use crate::others::{self, Became};
 use crate::window;
-use csp::sandbox::Flags;
+use renderer_dom::node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::Row;
 use renderer_js::text;
-use url::Url;
 
 /// The same as who gives the page to the renderer says it.
 #[derive(Clone, Copy, Debug)]
 pub struct Around<'a> {
     /// The origins of the documents around it, the innermost first.
     pub origins: &'a [&'a str],
-    /// The numbers of their windows, in the same order: see `others`.
-    pub windows: &'a [u32],
-    /// The other windows of the page, each as it is there.
-    pub others: &'a [Became],
     /// The words that all sandboxes around it allow, or none where it is in none.
     pub sandbox: Option<&'a str>,
     /// "Fallback base URL", or nothing where that is the document's address.
@@ -28,12 +26,10 @@ pub struct Around<'a> {
     pub own: &'a str,
     /// Whether it, or a document around it, is of another site than the outermost.
     pub is_cross_site: bool,
-    /// The site of the outermost, as a scheme and a host.
-    pub site: &'a str,
 }
 
 record! {
-    pub struct Outside = 153 {
+    pub struct Outside = 157 {
         /// 1 where its origin is no one else's by a sandbox.
         is_alone: u16,
         is_cross_site: u32,
@@ -44,35 +40,39 @@ record! {
         /// How an origin that is no one else's is written, and the base URL or a hole.
         null: Value,
         base: Value,
-        /// `Around::site`.
-        site: Value,
     }
 }
 
 /// Says what is around the page. Before anything of it runs.
-pub fn begin(interpreter: &mut Interpreter<'_>, mem: &mut Mem, around: &Around<'_>) {
+pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: &Around<'_>) {
     let store = interpreter.store;
     let origins = around.origins.iter();
     let origins: Vec<Value> = origins.map(|of| Value::name(store.name(of).0)).collect();
-    let frame = others::begin(interpreter, mem, around.windows);
+    let mut frame = Ref::NONE;
+    for _ in &origins {
+        frame = frames::outer(mem, frame);
+    }
     let origins = List::default().extend(mem, origins);
     let origins = Row::of(mem, origins);
-    let flags = Flags::of(around.sandbox);
+    let allows = |word| {
+        around
+            .sandbox
+            .is_none_or(|words| frames::allows(words, word))
+    };
     let (r, new) = mem.make::<Outside>(0);
-    new.is_alone = flags.is_alone().into();
+    new.is_alone = (!allows("allow-same-origin")).into();
     (new.is_cross_site, new.frame) = (around.is_cross_site.into(), frame);
     (new.origins, new.null) = (origins, Value::name(store.name("null").0));
     new.base = match around.base {
         "" => Value::HOLE,
         base => Value::name(store.name(base).0),
     };
-    new.site = Value::name(store.name(around.site).0);
     let site = window::site(interpreter, mem);
     mem.edit(site).outside = r;
-    for of in around.others {
-        others::changed(interpreter, mem, of);
+    if !allows("allow-scripts") {
+        let document = window::document(interpreter, mem);
+        mem.edit(document).raise(node::flag::NO_SCRIPTS);
     }
-    frames::keeps(interpreter, mem, flags);
 }
 
 fn of<'m>(interpreter: &Interpreter<'_>, mem: &'m Mem) -> Option<&'m Outside> {
@@ -98,22 +98,6 @@ pub fn base(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Value> {
 
 pub fn is_cross_site(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     of(interpreter, mem).is_some_and(|of| of.is_cross_site != 0)
-}
-
-/// Whether the address is of the site of the outermost document, where another renderer has that. Of a site that is a public suffix itself more
-/// is said to be than is: who runs the page judges it again.
-pub fn is_of_site(interpreter: &Interpreter<'_>, mem: &Mem, address: &str) -> bool {
-    let Some(of) = of(interpreter, mem) else {
-        return false;
-    };
-    let site = text::whole(interpreter.store, mem, of.site).to_string();
-    let (Some(url), Some((scheme, host))) = (Url::parse(address, None), site.split_once("://"))
-    else {
-        return false;
-    };
-    let below = |own: &str| own.strip_suffix(host).is_some_and(|own| own.ends_with('.'));
-    let is_its = |own: &str| own == host || below(own);
-    url.scheme() == scheme && url.host_str().is_some_and(is_its)
 }
 
 /// §7.2.4 `location.ancestorOrigins` of the page's own document.

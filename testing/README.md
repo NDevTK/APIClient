@@ -34,16 +34,15 @@ sheets that they import, faces and images, with what Chrome does. `testing/solvi
 on a visit, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
 Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
-Ten more read what a server is asked by a session without a window, each run as
+Nine more read what a server is asked by a session without a window, each run as
 `node testing/<name>.mjs --host <apiclient-host>`, all but the first two with `--chrome <binary>` too.
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's
 requests. `connections_native` compares over how many connections they go. `wire_websocket_native` compares a page's WebSockets over either,
 `wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of itself and of
-replies as they come, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
-other origins in its frames find and ask for, and `wire_frame_goes_native` where such documents go and have others go.
-`testing/ci/wire_beside_chrome.sh` runs these nine, as each night does in
+replies as they come, `wire_scripts_native` what its modules and its workers ask for and see, and `wire_frames_native` what documents of
+other origins in its frames find and ask for. `testing/ci/wire_beside_chrome.sh` runs these eight, as each night does in
 `.github/workflows/wpt.yml`.
 
 ## The host against who it cannot trust

@@ -126,11 +126,6 @@ impl Bytes {
         self.length
     }
 
-    /// The most that a resizable one may have.
-    pub fn most(&self) -> u32 {
-        self.most
-    }
-
     /// ECMAScript §25.1.3.5 DetachArrayBuffer ( arrayBuffer [ , key ] ).
     pub fn detach(mem: &mut Mem, r: Ref<Bytes>) {
         let bytes = mem.edit(r);

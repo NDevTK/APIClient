@@ -13,7 +13,7 @@ use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, Next, Step};
+use renderer_js::machine::{A, Next, Step};
 use renderer_js::object::Row;
 use renderer_js::store::Name;
 use renderer_js::text;
@@ -128,26 +128,14 @@ pub fn loaded(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let (delay, address) = (get(0).as_number().expect("milliseconds"), get(1));
     mem.edit(window).refresh = Value::TRUE;
     let machine = web(interpreter.store).refresh;
-    tasks::queue_later(interpreter, mem, machine, [address, Value::TRUE], delay);
+    tasks::queue_later(interpreter, mem, machine, [address], delay);
 }
 
-/// A document of another renderer has the page's own go to a fragment of itself.
-pub fn moves(interpreter: &Interpreter<'_>, mem: &mut Mem, address: &str, replaces: bool) {
-    let address = Value::name(interpreter.store.name(address).0);
-    let machine = web(interpreter.store).refresh;
-    tasks::queue(
-        interpreter,
-        mem,
-        machine,
-        [address, Value::boolean(replaces)],
-    );
-}
-
-/// The refresh "has come due", to the address in `A`, or what `moves` was told. `B`: whether the entry takes the place of the one that is.
+/// The refresh "has come due", to the address in `A`.
 pub fn refresh(s: &mut Step<'_, '_>) -> Next {
     let to = s.at(A);
     let aim = Aim {
-        replaces: s.at(B) == Value::TRUE,
+        replaces: true,
         ..Aim::default()
     };
     history::follow(s, to, aim, (Value::NULL, false))

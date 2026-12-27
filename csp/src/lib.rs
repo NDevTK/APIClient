@@ -2,7 +2,6 @@
 //! keeps the list, reports what is violated, and blocks where the policy is enforced.
 
 mod framing;
-pub mod sandbox;
 mod source;
 
 pub use framing::{Framing, Stated, Violated};
