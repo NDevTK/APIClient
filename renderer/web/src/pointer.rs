@@ -290,9 +290,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
     match s.stage() {
-        0 if picker::is_own(s.interpreter, s.mem) && !matches!(act.act, Act::Wheel(_)) => {
-            picker::points(s, &act)
-        }
+        0 if picker::takes(s, &act.act) => picker::points(s, &act),
         0 | LEFT => {
             if !was_held(&act)
                 && pointed::of(s.mem, document).is_some_and(|of| of.keeps.some().is_some())

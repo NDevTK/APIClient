@@ -385,7 +385,7 @@ impl States<'_> {
     }
 
     /// Whether the person may write into it.
-    fn is_written(self, r: Ref<Node>) -> bool {
+    pub fn is_written(self, r: Ref<Node>) -> bool {
         !self.is_disabled(r) && !self.has(r, "readonly")
     }
 
@@ -398,6 +398,18 @@ impl States<'_> {
             0 => FIRST,
             part => part,
         }
+    }
+
+    /// Whether it has fields for seconds and for thousandths of one.
+    pub fn has_parts_of_minute(self, r: Ref<Node>) -> [bool; 2] {
+        let kind = self.temporal(r).unwrap_or("date");
+        let fields = self.fields(r, kind);
+        [Kind::Second, Kind::Milli].map(|kind| fields.iter().any(|field| field.kind == kind))
+    }
+
+    /// Which of its fields has the focus, from 0 on.
+    pub fn field_with_focus(self, r: Ref<Node>) -> Option<u32> {
+        self.part(r).checked_sub(FIRST)
     }
 
     /// In which of `pseudo::state` the part of this number of a control is.
@@ -664,7 +676,9 @@ pub fn keydown(s: &mut Step<'_, '_>, r: Ref<Node>, key: &str, keys: Keys) -> Opt
     let states = States { store, mem: s.mem };
     let kind = states.temporal(r)?;
     let is_written = states.is_written(r);
-    if is_written && (key == "ArrowDown" && keys.alt || matches!(key, "F4" | " ")) {
+    let is_at_sign = states.part(r) == SIGN;
+    let opens = key == "ArrowDown" && keys.alt || matches!(key, "F4" | " ");
+    if is_written && opens && !is_at_sign {
         return Some(Does::Opens);
     }
     if let "ArrowLeft" | "ArrowRight" = key {
@@ -712,9 +726,11 @@ pub fn keypress(s: &mut Step<'_, '_>, r: Ref<Node>, typed: &str) -> Option<Does>
     let states = States { store, mem: s.mem };
     let kind = states.temporal(r)?;
     let (at, is_written) = (states.part(r), states.is_written(r));
+    if at == SIGN && is_written && matches!(typed, "\r" | " ") {
+        return Some(Does::Opens);
+    }
     if typed == "\r" {
-        let opens = at == SIGN && is_written;
-        return Some(if opens { Does::Opens } else { Does::Submits });
+        return Some(Does::Submits);
     }
     let at = at.checked_sub(FIRST).filter(|_| is_written)?;
     let field = *states.fields(r, kind).get(at as usize)?;
