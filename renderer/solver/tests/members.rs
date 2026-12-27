@@ -16,12 +16,25 @@ const VISIT: [(&str, &str); 1] = [("location.href", "https://a.test/")];
 /// The page: it says each call before it makes it, and begins with the one that `FIRST` is.
 const PAGE: &str = include_str!("members.js");
 
+/// Marsaglia's xorshift, by which a run is the same each time.
+struct Random(u64);
+
+impl Random {
+    fn flips(&mut self) -> bool {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 >> 40 & 1 == 1
+    }
+}
+
 /// The page as it makes its calls.
 struct Calls<'s> {
     pages: Pages<'s>,
     world: World,
-    /// Whether each second question is answered otherwise than its example has it, as on a path that was given an answer.
-    strays: bool,
+    /// By which numbers it is drawn whether a question is answered otherwise than its example has it, as on a path that was given an answer:
+    /// none are with none.
+    strays: Option<Random>,
     asked: u32,
     /// How many turns of the quantum the call had.
     turns: u32,
@@ -30,7 +43,7 @@ struct Calls<'s> {
 }
 
 impl<'s> Calls<'s> {
-    fn new(store: &'s Store, first: usize, strays: bool) -> Calls<'s> {
+    fn new(store: &'s Store, first: usize, strays: Option<u64>) -> Calls<'s> {
         let mut world = World::new(&renderer_page::heap(1 << 30));
         let mut pages = Pages::new(store);
         (pages.interpreter.asks_sources, pages.asks_writes) = (true, true);
@@ -44,7 +57,7 @@ impl<'s> Calls<'s> {
         Calls {
             pages,
             world,
-            strays,
+            strays: strays.map(Random),
             asked,
             turns,
             left,
@@ -56,10 +69,10 @@ impl<'s> Calls<'s> {
         let store = self.pages.store;
         let mut before = None;
         loop {
-            match self.pages.run(&mut self.world, &mut Work::new(1 << 20)) {
+            match self.pages.run(&mut self.world, &mut Work::new(1 << 14)) {
                 Rest::Quantum | Rest::Script(Script::Quantum) => {
                     self.turns += 1;
-                    if self.turns > 16 && before.is_some() {
+                    if self.turns > 32 && before.is_some() {
                         before = self.leaves(before, "it goes on and on".to_owned());
                     }
                 }
@@ -87,8 +100,14 @@ impl<'s> Calls<'s> {
                 }
                 Rest::Script(Script::Fork { likely, .. }) => {
                     self.asked += 1;
+                    if self.asked > 5000 {
+                        before = self.leaves(before, "it asks on and on".to_owned());
+                        continue;
+                    }
                     // A text of ever more units would have no end.
-                    let turns = self.strays && self.asked.is_multiple_of(2) && self.asked < 1000;
+                    // The first is whether the call is to be left out.
+                    let turns = (2..1000).contains(&self.asked)
+                        && self.strays.as_mut().is_some_and(Random::flips);
                     let path = Pages::path(&self.world);
                     let answer = likely.unwrap_or(true) ^ turns;
                     self.world.mem.edit(path).answer(answer);
@@ -123,7 +142,7 @@ impl<'s> Calls<'s> {
 }
 
 /// What the page said last, whether that is that all were made, and why it broke.
-fn from(first: usize, strays: bool) -> (String, bool, Option<String>) {
+fn from(first: usize, strays: Option<u64>) -> (String, bool, Option<String>) {
     let store = renderer_page::store();
     let mut calls = Calls::new(&store, first, strays);
     let ended = catch_unwind(AssertUnwindSafe(|| calls.run()));
@@ -132,7 +151,13 @@ fn from(first: usize, strays: bool) -> (String, bool, Option<String>) {
         .iter()
         .rev()
         .find_map(|line| line.strip_prefix("at "));
-    let is_whole = printed.last().is_some_and(|line| line == "all");
+    let made = printed.last().and_then(|line| line.strip_prefix("made "));
+    let made: Option<u32> = made.map(|made| made.parse().expect("how many calls"));
+    let is_whole = made.is_some();
+    assert!(
+        first > 0 || made.is_none_or(|made| made > 100_000),
+        "{made:?} calls"
+    );
     let broke = ended.err().map(|why| {
         let text = why.downcast_ref::<String>().cloned();
         let text = text.or_else(|| why.downcast_ref::<&str>().map(|why| why.to_string()));
@@ -142,7 +167,7 @@ fn from(first: usize, strays: bool) -> (String, bool, Option<String>) {
     (said.unwrap_or("0").to_owned(), is_whole, broke)
 }
 
-fn all(strays: bool) {
+fn all(strays: Option<u64>) {
     let (mut next, mut failed) = (0, Vec::new());
     loop {
         let (last, is_whole, broke) = from(next, strays);
@@ -159,10 +184,12 @@ fn all(strays: bool) {
 
 #[test]
 fn each_member_is_given_what_is_unknown() {
-    all(false);
+    all(None);
 }
 
 #[test]
 fn each_member_is_given_what_is_unknown_and_answered_otherwise() {
-    all(true);
+    for seed in [1, 2] {
+        all(Some(seed));
+    }
 }

@@ -163,7 +163,10 @@ impl Item<'_> {
 
     /// What it is laid out in, where its area is so wide, and so high if that is known.
     fn space(&self, around: Space, width: LayoutUnit, height: Option<LayoutUnit>) -> Space {
-        let stretches = self.stretches(0);
+        // With a ratio and a known height that is asked for, it is as wide as that says.
+        let is_told =
+            self.style.ratio.is_some() && height.is_some() && self.stretches(1) == Some(true);
+        let stretches = self.stretches(0).filter(|is_asked| *is_asked || !is_told);
         let own = Space {
             width,
             height,

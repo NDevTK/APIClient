@@ -41,7 +41,8 @@ fn request_info(request: &Request, privacy_mode: PrivacyMode) -> HttpRequestInfo
     }
 }
 
-/// Starts send `id` of `request` in `partition` at `privacy_mode`, its connections through `proxy`, on `pool`.
+/// Starts send `id` of `request` in `partition` at `privacy_mode`, its connections through `proxy`, on `pool`. `supports_spdy`: whether its
+/// server is known to speak HTTP/2.
 pub fn start(
     pool: &Rc<Pool>,
     id: u64,
@@ -49,6 +50,7 @@ pub fn start(
     privacy_mode: PrivacyMode,
     request: &Request,
     proxy: Option<&str>,
+    supports_spdy: bool,
 ) -> UrlRequestHttpJob {
     UrlRequestHttpJob::start(
         pool,
@@ -56,6 +58,7 @@ pub fn start(
         partition,
         request_info(request, privacy_mode),
         request.priority,
+        supports_spdy,
         apiclient_net::proxy::proxy_chain(proxy),
     )
 }

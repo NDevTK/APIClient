@@ -18,12 +18,13 @@ pub mod host_resolver_system_task;
 pub mod protocol;
 pub mod proxy;
 pub mod proxy_auth;
+mod server_properties;
 mod tcp_socket_options;
 pub mod tls_sessions;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use apiclient_sandbox::pump::{Next, Peer, PeerEvent, Pump};
@@ -111,7 +112,7 @@ pub enum SendError {
     /// MAX_URL_CHARS, a header that is not a Fetch header, or a body on GET or HEAD. Nothing was sent.
     Refused(String),
     /// The connection, the TLS handshake or the server's reply failed, or the network process broke the
-    /// protocol or ended, after which this client sends nothing more.
+    /// protocol or ended.
     Network(String),
 }
 
@@ -165,11 +166,47 @@ struct Job {
 /// servers and 256 to each proxy.
 const MOST_JOBS: usize = 2048;
 
-/// The running network process, held in the zone's pump. Sends are issued without waiting: each is answered
-/// once, in whatever order its transfer ends, through an event the zone's pump reports for this process's peer
-/// (`take`), so a server holding one reply open holds no other send and no other peer.
+/// How the network process is started, each time that there is none.
+struct Program {
+    binary: PathBuf,
+    /// Behind its name.
+    args: Vec<OsString>,
+    additional_trust_anchors: Vec<Vec<u8>>,
+}
+
+impl Program {
+    /// A sealed process, which was told its settings.
+    fn start(&self, pump: &Pump) -> Result<Peer, Refused> {
+        let (chan, child_end) = apiclient_sandbox::channel();
+        let args = self.args.iter().map(OsString::as_os_str);
+        let args: Vec<&OsStr> = [self.binary.as_os_str()].into_iter().chain(args).collect();
+        let child = Sandboxed::spawn(Spec {
+            role: Role::Network,
+            program: &self.binary,
+            args: &args,
+            env: &[],
+            read: &[],
+            channel: child_end,
+            region: None,
+            priority: Priority::UserBlocking,
+        })?;
+        let peer = pump.add(child, chan);
+        let configure = ToProcess::Configure {
+            additional_trust_anchors: self.additional_trust_anchors.clone(),
+        };
+        peer.send(configure.encode());
+        Ok(peer)
+    }
+}
+
+/// The running network process, held in the zone's pump. One that broke or ended fails the sends that were out, and the next send
+/// starts another (content's network_service_instance_impl.cc, GetNetworkService), with the TLS sessions, the proxy credentials and
+/// what is known of the servers kept here. Sends are issued without waiting: each is answered once, in whatever order its transfer
+/// ends, through an event the zone's pump reports for this process's peer (`take`), so a server holding one reply open holds no other
+/// send and no other peer.
 pub struct NetProcess {
-    /// The process and its channel; None once it broke or ended.
+    program: Program,
+    /// The process and its channel; None once it broke or ended, until the next send.
     peer: Option<Peer>,
     messages: protocol::MessageBuffer,
     next_id: u64,
@@ -177,6 +214,8 @@ pub struct NetProcess {
     out: BTreeMap<u64, Out>,
     /// The TLS session cache and what it keeps of each TLS connection handed to the process.
     tls_sessions: tls_sessions::TlsSessions,
+    /// What the zone knows of the servers.
+    servers: server_properties::ServerProperties,
     /// The proxy authentication cache and each tunnelling send's controller.
     proxy_auth: proxy_auth::ProxyAuth,
     /// Test only: the person's answer to every prompt, in place of the panel's.
@@ -192,8 +231,6 @@ pub struct NetProcess {
     pump: Pump,
     /// Whether the process has answered once, after which its pid is in its sandbox's list.
     answered: bool,
-    /// Why the process is no longer trusted to answer, once it broke the protocol or ended.
-    broken: Option<String>,
     /// Which proxy each send's connections go through, decided here from this process's environment.
     proxies: proxy::ProxyConfig,
     /// The longest chunk of a body one UploadChunk message carries.
@@ -269,32 +306,19 @@ impl NetProcess {
     ) -> Result<NetProcess, Refused> {
         let proxies = proxy::ProxyConfig::from_env(|n| std::env::var(n).ok())
             .map_err(|why| Refused(format!("the proxy configuration: {why}")))?;
-        let (chan, child_end) = apiclient_sandbox::channel();
-        let mut args = vec![binary.as_os_str()];
-        args.extend_from_slice(extra);
-        let child = Sandboxed::spawn(Spec {
-            role: Role::Network,
-            program: binary,
-            args: &args,
-            env: &[],
-            read: &[],
-            channel: child_end,
-            region: None,
-            priority: Priority::UserBlocking,
-        })?;
-        let peer = pump.add(child, chan);
-        peer.send(
-            protocol::ToProcess::Configure {
-                additional_trust_anchors: additional_trust_anchors.to_vec(),
-            }
-            .encode(),
-        );
+        let program = Program {
+            binary: binary.to_owned(),
+            args: extra.iter().map(|arg| (*arg).to_owned()).collect(),
+            additional_trust_anchors: additional_trust_anchors.to_vec(),
+        };
         Ok(NetProcess {
-            peer: Some(peer),
+            peer: Some(program.start(pump)?),
+            program,
             messages: protocol::messages(),
             next_id: 1,
             out: BTreeMap::new(),
             tls_sessions: tls_sessions::TlsSessions::default(),
+            servers: server_properties::ServerProperties::default(),
             proxy_auth: proxy_auth::ProxyAuth::default(),
             prompt_answer_for_test: None,
             written: BTreeSet::new(),
@@ -303,7 +327,6 @@ impl NetProcess {
             last_job: 0,
             pump: pump.clone(),
             answered: false,
-            broken: None,
             proxies,
             upload_chunk: protocol::MAX_UPLOAD_CHUNK,
         })
@@ -337,17 +360,14 @@ impl NetProcess {
         );
         match self.peer.take() {
             Some(p) => p.end_and_reap(END_GRACE),
-            None => panic!(
-                "the network process broke ({:?}) and was ended",
-                self.broken
-            ),
+            None => panic!("the network process broke and was ended"),
         }
     }
 
     /// Sends `request` in the network partition `partition` (Fetch §2.7 Network partition keys: here the
     /// top-level site) at `privacy_mode`, whose connections and TLS sessions no other partition or privacy mode
     /// shares, carrying the person's proxy credentials only where `credentials` says, and answers the id its
-    /// answer carries; Err at once when the process broke earlier.
+    /// answer carries; Err at once where there is no process and the system starts none.
     ///
     /// Named residual. Not covered: an end for a wire that stays silent, and a reply's body before its end; the
     /// zone is answered once the whole reply arrived. Next diff streams the reply's body as it arrives
@@ -367,9 +387,7 @@ impl NetProcess {
                 request.url.len()
             )));
         }
-        if let Some(why) = &self.broken {
-            return Err(SendError::Network(why.clone()));
-        }
+        self.start_again().map_err(SendError::Network)?;
         let id = self.next_id;
         self.next_id += 1;
         let proxy = match self.proxies.route(&request.url) {
@@ -384,6 +402,7 @@ impl NetProcess {
             request: protocol::RequestHead::of(request),
             body_length: request.body.as_ref().map(|b| b.len() as u64),
             proxy: proxy.clone(),
+            supports_spdy: self.servers.supports_spdy(&request.url, partition),
         };
         let channel = self.peer.as_ref().expect("a live process has its peer");
         channel.send(m.encode());
@@ -434,8 +453,8 @@ impl NetProcess {
     }
 
     /// The answers one event of this process's peer completes (`Pump::next_any` reported it under `peer_id`),
-    /// each checked as input. A frame that breaks the protocol, or the channel's end, breaks the process for
-    /// good and answers every send still out with why.
+    /// each checked as input. A frame that breaks the protocol, or the channel's end, ends the process
+    /// and answers every send still out with why.
     pub fn take(&mut self, ev: PeerEvent) -> Vec<(u64, Answer)> {
         let mut done = Vec::new();
         match ev {
@@ -449,7 +468,7 @@ impl NetProcess {
                     PeerEvent::Ended(exit) => {
                         drop(self.peer.take());
                         let why = format!("{why} (the network process ended: {exit:?})");
-                        self.set_broken(&why);
+                        record_gone(&why);
                         why
                     }
                     _ => self.break_with(why, END_GRACE),
@@ -503,7 +522,13 @@ impl NetProcess {
         let a = FromProcess::decode(payload)
             .map_err(|e| format!("the network process broke the protocol: {}", e.0))?;
         let (id, answer) = match a {
-            FromProcess::Reply { id, reply } => (id, Ok(reply)),
+            FromProcess::Reply { id, reply } => {
+                if let (Protocol::H2, Some(out)) = (reply.protocol, self.out.get(&id)) {
+                    let route = &out.route;
+                    self.servers.set_supports_spdy(&route.url, &route.partition);
+                }
+                (id, Ok(reply))
+            }
             FromProcess::Error { id, error } => (id, Err(error)),
             FromProcess::Written { id } => {
                 if !self.out.contains_key(&id) {
@@ -777,6 +802,20 @@ impl NetProcess {
         self.prompt_answer_for_test = Some(credentials);
     }
 
+    /// Starts another process where the last one is gone. It knows no connection and no job of that.
+    fn start_again(&mut self) -> Result<(), String> {
+        if self.peer.is_some() {
+            return Ok(());
+        }
+        let peer = self.program.start(&self.pump);
+        let peer = peer.map_err(|refused| format!("no network process starts: {}", refused.0))?;
+        self.peer = Some(peer);
+        self.messages = protocol::messages();
+        self.last_job = 0;
+        self.answered = false;
+        Ok(())
+    }
+
     /// The process's record, once its first answer shows its program has run.
     fn record_once(&mut self) {
         if self.answered {
@@ -796,6 +835,7 @@ impl NetProcess {
             self.proxy_auth.end_job(job);
         }
         self.written.clear();
+        self.tls_sessions.forget_connections();
         for (id, out) in std::mem::take(&mut self.out) {
             self.proxy_auth.end(id);
             if !out.cancelled {
@@ -804,8 +844,7 @@ impl NetProcess {
         }
     }
 
-    /// Stops trusting the process: it has `grace` to end itself, is then killed and reaped, and every later
-    /// send answers `why` with how it ended.
+    /// Stops trusting the process: it has `grace` to end itself, and is then killed and reaped. `why`, with how it ended.
     fn break_with(&mut self, why: String, grace: Duration) -> String {
         let exit = self
             .peer
@@ -813,18 +852,8 @@ impl NetProcess {
             .expect("the process is held until it breaks")
             .end_and_reap(grace);
         let why = format!("{why} (the network process ended: {exit:?})");
-        self.set_broken(&why);
+        record_gone(&why);
         why
-    }
-
-    /// Residual. Not covered: another network process in its place, as Chrome starts one (NetworkService's restart): every later
-    /// send fails. The next diff starts one for the next send. Absence shows as a page that loads nothing behind an @NETWORKGONE.
-    fn set_broken(&mut self, why: &str) {
-        eprintln!(
-            "[host] @NETWORKGONE {}",
-            apiclient_net_stack::json_object!("why": why)
-        );
-        self.broken = Some(why.to_owned());
     }
 
     /// Test endpoints only: resolves `host:port:address` (Chromium's `--host-resolver-rules`-style triple) in `partition`, in
@@ -846,6 +875,14 @@ impl NetProcess {
             .endpoints
             .insert((partition.to_owned(), peer), address);
     }
+}
+
+/// That the network process is gone, for who reads the host's output: a browser of ours is not to lose one.
+fn record_gone(why: &str) {
+    eprintln!(
+        "[host] @NETWORKGONE {}",
+        apiclient_net_stack::json_object!("why": why)
+    );
 }
 
 /// A send's record of a CONNECT that carried a `Proxy-Authorization` field: the identity it came from, never the

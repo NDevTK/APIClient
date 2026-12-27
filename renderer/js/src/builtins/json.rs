@@ -852,8 +852,11 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             let v = s.at(VALUE);
             if spot::of(s.mem, v).is_some() && unknown::example(s.mem, v).is_none() {
                 need!(s.ask_sort(v));
-                let v = unknown::known(s.mem, v).unwrap_or(v);
-                return s.give(VALUE, v, 10);
+                return match unknown::known(s.mem, v) {
+                    Some(known) => s.give(VALUE, known, 10),
+                    // One of a primitive sort, which has no `toJSON`.
+                    None => s.to(12),
+                };
             }
             match operate::kind(v) {
                 Kind::Object(_) | Kind::BigInt(_) => s.get_name(v, Name::TO_JSON, NOW, 11),

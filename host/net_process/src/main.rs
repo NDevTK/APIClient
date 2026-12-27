@@ -199,6 +199,7 @@ struct Send {
     privacy_mode: PrivacyMode,
     request: Request,
     proxy: Option<String>,
+    supports_spdy: bool,
 }
 
 /// The stack's loop: the zone's Configure sets the verifier's additional trust anchors, then the pump runs `Serve`
@@ -282,12 +283,14 @@ impl Serve<'_> {
                     request,
                     body_length,
                     proxy,
+                    supports_spdy,
                 })) => {
                     let send = Send {
                         partition,
                         privacy_mode,
                         request: request.with_body(None),
                         proxy,
+                        supports_spdy,
                     };
                     match body_length {
                         None => (id, send),
@@ -355,6 +358,7 @@ impl Serve<'_> {
                 send.privacy_mode,
                 &send.request,
                 send.proxy.as_deref(),
+                send.supports_spdy,
             );
             self.jobs.borrow_mut().insert(id, (job, false));
         }
@@ -363,6 +367,8 @@ impl Serve<'_> {
 
 impl Delegate for Serve<'_> {
     fn do_work(&self) -> NextWorkInfo {
+        // The stack's due tasks, and its clock before all else: a timer that a message starts counts from now.
+        self.clock.run_due_tasks(std::time::Instant::now());
         if !self.start_messages() {
             self.pump.quit();
             return NextWorkInfo {
@@ -370,9 +376,7 @@ impl Delegate for Serve<'_> {
                 recent_now: std::time::Instant::now(),
             };
         }
-        // The stack's due tasks, then the pool's connections: what the zone says of them, then what the pool can serve,
-        // then the next Connects.
-        self.clock.run_due_tasks(std::time::Instant::now());
+        // The pool's connections: what the zone says of them, then what the pool can serve, then the next Connects.
         while let Some((job, step)) = self.broker.take() {
             match step {
                 broker::Step::Resolved => self.pool.on_resolved(job),

@@ -91,7 +91,8 @@ pub enum ToProcess {
     /// Sends `request` in the partition `partition` (the top-level site its connections belong to) at
     /// `privacy_mode`, which with the partition keys the connections and TLS sessions it may share, its
     /// connections made through `proxy` (`http://host:port` or `socks5h://host:port`) or straight to the URL's
-    /// host; the zone's broker decides the peer each Connect reaches. `body_length` is None for a request with no
+    /// host; the zone's broker decides the peer each Connect reaches. `supports_spdy`: whether the server spoke HTTP/2 in this partition
+    /// before (GetSupportsSpdy). `body_length` is None for a request with no
     /// body, else the length of its body, whose bytes follow in UploadChunk messages.
     Send {
         id: u64,
@@ -100,6 +101,7 @@ pub enum ToProcess {
         request: RequestHead,
         body_length: Option<u64>,
         proxy: Option<String>,
+        supports_spdy: bool,
     },
     /// The next bytes of send `id`'s body; `last` on the body's last chunk, which only that one may leave empty.
     UploadChunk { id: u64, bytes: Vec<u8>, last: bool },
@@ -539,6 +541,7 @@ impl ToProcess {
                 request: r,
                 body_length,
                 proxy,
+                supports_spdy,
             } => {
                 let mut w = Writer::new(SEND);
                 w.u64(*id);
@@ -561,6 +564,7 @@ impl ToProcess {
                     }
                     None => w.u8(NO_BODY),
                 }
+                w.u8(u8::from(*supports_spdy));
                 w.u8(r.priority as u8);
                 w.u8(u8::from(r.priority_incremental));
                 w.frame()
@@ -670,6 +674,11 @@ impl ToProcess {
                     SIZED_BODY => Some(r.u64()?),
                     b => return Err(Malformed(format!("a body kind of {b}"))),
                 };
+                let supports_spdy = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    b => return Err(Malformed(format!("an HTTP/2 flag of {b}"))),
+                };
                 let priority = match RequestPriority::ALL.get(usize::from(r.u8()?)) {
                     Some(&p) => p,
                     None => return Err(Malformed("a request priority past HIGHEST".to_owned())),
@@ -692,6 +701,7 @@ impl ToProcess {
                     },
                     body_length,
                     proxy,
+                    supports_spdy,
                 }
             }
             UPLOAD_CHUNK => {
@@ -984,6 +994,7 @@ mod tests {
                 },
                 body_length: Some(5),
                 proxy: Some("http://127.0.0.1:3128".into()),
+                supports_spdy: false,
             },
             ToProcess::Send {
                 id: 6,
@@ -998,6 +1009,7 @@ mod tests {
                 },
                 body_length: None,
                 proxy: None,
+                supports_spdy: false,
             },
             ToProcess::Configure {
                 additional_trust_anchors: vec![vec![0x30, 0x82], vec![]],
@@ -1228,6 +1240,7 @@ mod tests {
             },
             body_length: None,
             proxy: None,
+            supports_spdy: false,
         };
         let p = payload(&m.encode()).to_vec();
         let n = p.len();

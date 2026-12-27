@@ -32,6 +32,7 @@ t(c(3), i("min-width:70px") + i("max-width:20px") + i("width:50%;padding:10%;bor
 const img = (css, a = "width=20 height=10") => `<img ${a} style="${css}">`;
 t(c(3) + "grid-template-rows:40px", img("") + img("justify-self:stretch") + img("place-self:stretch") + img("width:100%") + img("width:auto;height:auto;align-self:stretch") + img("max-width:100%;height:auto", "width=100 height=30")); t("width:100px;grid-template-columns:auto auto", img("", "width=80 height=8") + img("max-width:100%", "width=80 height=8")); t("width:100px;grid-template-columns:1fr 1fr", img("max-width:100%", "width=80 height=8") + img("min-width:0", "width=80 height=8"));
 t(c(3) + "grid-template-rows:40px", i("aspect-ratio:1") + i("aspect-ratio:1;justify-self:stretch") + i("aspect-ratio:2;align-self:stretch;height:20px") + i("aspect-ratio:2;width:30px"));
+t(c(3) + "grid-template-rows:30px", i("aspect-ratio:2;align-self:stretch") + i("aspect-ratio:2") + i("aspect-ratio:2;place-self:stretch"));
 // Boxes in it.
 t(c(2), '<div style="display:grid;grid-template-columns:1fr 2fr">' + x(3) + "</div>" + x(1)); t("grid-template-columns:auto 1fr", "text" + x(1) + " more " + "<b>b</b>"); t("overflow:auto;height:30px;padding:5px;" + c(2), i("height:50px") + i("width:400px;margin:5px")); t("padding:3px 5px;border:2px solid;" + c(2), x(2)); t(c(1), i("overflow:hidden;min-width:0", "xxxxxxxxxx") + i("", "xxxxxxxxxx")); t("grid-template-columns:auto;width:30px", i("overflow:hidden", "xxxxxxxxxx") + i("", "xxxxxxxxxx"));
 const abs = (css) => i("position:absolute;" + css);

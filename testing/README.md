@@ -39,7 +39,7 @@ Four more read what a server is asked by a session without a window, each run as
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's
-requests.
+requests. `connections_native` compares over how many connections they go.
 
 ## Real sites
 

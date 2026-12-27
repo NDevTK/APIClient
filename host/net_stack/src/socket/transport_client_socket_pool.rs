@@ -6,10 +6,6 @@
 //! group's handshakes. A stream is HttpBasicStream, or SpdyHttpStream on the HTTP/2 session of a connection that negotiated h2
 //! (net_stack's spdy/spdy_session_pool.rs), as HttpStreamFactory::Job chooses. Each connection's pump watcher (net_stack's
 //! socket/tcp_client_socket.rs) reports its readiness here, which reaches its user through the TLS layer if any.
-//!
-//! Residual. Not covered: HttpStreamFactory::Job::ShouldThrottleConnectForSpdy, by which a second connection to a host that spoke
-//! HTTP/2 before waits 300 ms for the first one's session. The next diff builds: that knowledge (HttpServerProperties) and the wait.
-//! Absence shows as: up to six connections to such a host at once, all but one closed as they stand.
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
@@ -76,6 +72,8 @@ const K_SOCKET_SOFT_CAP: usize = 256;
 const K_MAX_SOCKETS_PER_PROXY_CHAIN: usize = 128;
 /// ClientSocketPool::kMaxConnectRetryIntervalMs, behind which a job without a connection has another beside it.
 const K_CONNECT_RETRY_INTERVAL: TimeDelta = TimeDelta::from_milliseconds(250);
+/// HttpStreamFactory::Job::kHTTP2ThrottleMs, for which a request to a host that speaks HTTP/2 waits for another's session.
+const K_HTTP2_THROTTLE: TimeDelta = TimeDelta::from_milliseconds(300);
 /// ClientSocketPool::used_idle_socket_timeout.
 const K_USED_IDLE_SOCKET_TIMEOUT: Duration = Duration::from_secs(300);
 /// ClientSocketPoolManager::unused_idle_socket_timeout (kPreconnectIntervalSec).
@@ -324,6 +322,8 @@ struct Request {
     group: GroupId,
     request_info: Rc<HttpRequestInfo>,
     priority: RequestPriority,
+    /// GetSupportsSpdy of its server, by the zone's HttpServerProperties.
+    supports_spdy: bool,
     delegate: Weak<HttpNetworkTransaction>,
     /// The transaction dropped its HttpStreamRequest.
     cancelled: Rc<Cell<bool>>,
@@ -374,6 +374,10 @@ struct Group {
     /// The requests that no job is bound to, the highest priority first, and of one priority the oldest.
     pending: VecDeque<Rc<Request>>,
     backup_job_timer: Option<OneShotTimer>,
+    /// SpdySessionPool's blocking request of the group's key: the one whose session the others wait for.
+    blocking: Option<Rc<Request>>,
+    /// The requests that wait for its session before they ask for a socket, each no longer than its timer.
+    throttled: Vec<(Rc<Request>, OneShotTimer)>,
 }
 
 impl Group {
@@ -386,6 +390,8 @@ impl Group {
             bound: Vec::new(),
             pending: VecDeque::new(),
             backup_job_timer: None,
+            blocking: None,
+            throttled: Vec::new(),
         }
     }
 
@@ -404,7 +410,13 @@ impl Group {
     }
 
     fn is_empty(&self) -> bool {
-        self.socket_slots() == 0 && self.pending.is_empty()
+        self.socket_slots() == 0 && self.pending.is_empty() && self.throttled.is_empty()
+    }
+
+    /// Whether the blocking request still waits for its connection. One that is bound to a challenged tunnel waits for the person.
+    fn is_blocked(&self) -> bool {
+        let blocking = self.blocking.as_ref();
+        blocking.is_some_and(|of| self.pending.iter().any(|r| Rc::ptr_eq(r, of)))
     }
 
     /// InsertUnboundRequest.
@@ -547,6 +559,7 @@ pub struct SendStreamFactory {
     pub pool: Rc<Pool>,
     pub send: u64,
     pub group: GroupId,
+    pub supports_spdy: bool,
 }
 
 impl HttpStreamFactory for SendStreamFactory {
@@ -565,6 +578,7 @@ impl HttpStreamFactory for SendStreamFactory {
             group: self.group.clone(),
             request_info: request_info.clone(),
             priority,
+            supports_spdy: self.supports_spdy,
             delegate,
             cancelled: cancelled.clone(),
             negotiated_protocol: negotiated_protocol.clone(),
@@ -615,6 +629,52 @@ impl Pool {
         if let Some(session) = self.available_session(&group) {
             return self.serve_over(request, &session);
         }
+        if group.destination.0 == "https" {
+            let is_blocked = self.with_group(&group, |g| g.is_blocked());
+            if is_blocked && request.supports_spdy {
+                return self.throttle(request);
+            }
+            if !is_blocked {
+                self.with_group(&group, |g| g.blocking = Some(request.clone()));
+            }
+        }
+        self.request_socket_internal(request);
+    }
+
+    /// HttpStreamFactory::Job::DoInitConnectionImpl's wait for the session of the blocking request.
+    fn throttle(&self, request: Rc<Request>) {
+        let timer = OneShotTimer::new(&self.task_runner);
+        let (pool, waits) = (self.this.clone(), Rc::downgrade(&request));
+        timer.start(
+            from_here!(),
+            K_HTTP2_THROTTLE,
+            Box::new(move || {
+                if let (Some(pool), Some(request)) = (pool.upgrade(), waits.upgrade()) {
+                    let resumed = |of: &mut (Rc<Request>, _)| Rc::ptr_eq(&of.0, &request);
+                    pool.resume(&request.group, resumed);
+                }
+            }),
+        );
+        let group = request.group.clone();
+        self.with_group(&group, |g| g.throttled.push((request, timer)));
+    }
+
+    /// ResumeInitConnection of these throttled requests.
+    fn resume(
+        &self,
+        group: &GroupId,
+        is_one: impl FnMut(&mut (Rc<Request>, OneShotTimer)) -> bool,
+    ) {
+        let resumed: Vec<_> =
+            self.with_group(group, |g| g.throttled.extract_if(.., is_one).collect());
+        for (request, _) in resumed {
+            self.request_socket_internal(request);
+        }
+    }
+
+    /// RequestSocketInternal, and the wait for what comes of it.
+    fn request_socket_internal(&self, request: Rc<Request>) {
+        let group = request.group.clone();
         if let Some((idle, reuse_type)) = self.assign_idle_socket(&group) {
             return self.hand_out_socket(request, idle.socket, idle.connection, reuse_type);
         }
@@ -851,8 +911,9 @@ impl Pool {
     pub fn holds(&self, send: u64) -> bool {
         let groups = self.groups.borrow();
         groups.values().any(|g| {
-            let bound = g.bound.iter().map(|(_, r)| r);
-            g.pending.iter().chain(bound).any(|r| r.send == send)
+            let others = g.throttled.iter().map(|(r, _)| r);
+            let others = others.chain(g.bound.iter().map(|(_, r)| r));
+            g.pending.iter().chain(others).any(|r| r.send == send)
         })
     }
 
@@ -1563,10 +1624,10 @@ impl Pool {
 
     /// SpdySessionPool::UpdatePendingRequests: each request waiting in a group whose key has an available session takes a stream on it
     /// (Job::OnSpdySessionAvailable), and its ResetAndCloseSocket gives up the oldest of the group's jobs with it, unless there are
-    /// no more jobs than requests left.
+    /// no more jobs than requests left. One whose tunnel was challenged waits for that alone (OnNeedsProxyAuthCallback).
     fn serve_from_available_sessions(&self) {
         let waits = |(id, group): (&GroupId, &Group)| {
-            let is_waited_for = !group.pending.is_empty() || !group.bound.is_empty();
+            let is_waited_for = !group.pending.is_empty() || !group.throttled.is_empty();
             is_waited_for.then(|| (group.sequence, id.clone()))
         };
         let mut groups: Vec<_> = self.groups.borrow().iter().filter_map(waits).collect();
@@ -1580,8 +1641,7 @@ impl Pool {
                     let is_over = g.jobs.len() > g.pending.len();
                     return Some((request, is_over.then(|| g.jobs[0].clone())));
                 }
-                let (job, request) = g.bound.pop()?;
-                Some((request, Some(job)))
+                Some((g.throttled.pop()?.0, None))
             }) {
                 if let Some(job) = given_up {
                     self.cancel_connect_job(&job);
@@ -1599,6 +1659,7 @@ impl Pool {
         for (id, group) in self.groups.borrow_mut().iter_mut() {
             let count = group.pending.len();
             group.pending.retain(|r| !r.cancelled.get());
+            group.throttled.retain(|(r, _)| !r.cancelled.get());
             group.settle_backup_job_timer();
             let is_over = |of: &mut (Rc<ConnectJob>, Rc<Request>)| of.1.cancelled.get();
             let bound: Vec<_> = group.bound.extract_if(.., is_over).collect();
@@ -1623,6 +1684,19 @@ impl Pool {
             if surplus.is_some() || !jobs.is_empty() {
                 self.on_socket_released(&group);
             }
+        }
+    }
+
+    /// Lets the throttled requests go on whose blocking request came to its end without a session, or to a challenge.
+    fn resume_unblocked(&self) {
+        let waits = |(id, group): (&GroupId, &Group)| {
+            let is_free = !group.throttled.is_empty() && !group.is_blocked();
+            is_free.then(|| (group.sequence, id.clone()))
+        };
+        let mut groups: Vec<_> = self.groups.borrow().iter().filter_map(waits).collect();
+        groups.sort_by_key(|(sequence, _)| *sequence);
+        for (_, group) in groups {
+            self.resume(&group, |_| true);
         }
     }
 
@@ -1720,6 +1794,7 @@ impl Pool {
     pub fn run(&self) -> bool {
         self.drop_cancelled_requests();
         self.serve_from_available_sessions();
+        self.resume_unblocked();
         let mut progressed = self.run_posted_tasks();
         self.flush_records();
         loop {
@@ -2043,6 +2118,7 @@ mod tests {
                 privacy_mode: PrivacyMode::Disabled,
             }),
             priority: RequestPriority::Medium,
+            supports_spdy: false,
             delegate: Weak::new(),
             cancelled: Rc::new(Cell::new(false)),
             negotiated_protocol: Rc::default(),
@@ -2229,6 +2305,7 @@ mod tests {
             group,
             request_info: of.request_info.clone(),
             priority,
+            supports_spdy: false,
             delegate: Weak::new(),
             cancelled: Rc::default(),
             negotiated_protocol: Rc::default(),
@@ -2309,6 +2386,56 @@ mod tests {
         pool.request_socket(request_of("a.test", 2, RequestPriority::Medium));
         assert_eq!(asks(&pool), [], "the other one serves the next request");
         assert_eq!(served(&pool).len(), 1);
+    }
+
+    /// HttpStreamFactoryTest's RequestHttp2Stream rows of the throttle: to a host that is known to speak HTTP/2 one connection is made,
+    /// and the others wait for its session, for 300 ms, or until it fails.
+    #[test]
+    fn a_host_of_http2_has_one_connection_first() {
+        let known = |send| {
+            let of = https_request(send);
+            Rc::new(Request {
+                send,
+                group: of.group.clone(),
+                request_info: of.request_info.clone(),
+                priority: RequestPriority::Medium,
+                supports_spdy: true,
+                delegate: Weak::new(),
+                cancelled: Rc::default(),
+                negotiated_protocol: Rc::default(),
+            })
+        };
+        let pool = pool();
+        for send in 1..=3 {
+            pool.request_socket(known(send));
+        }
+        pool.run();
+        assert_eq!(asks(&pool), [(1, 1)]);
+        let passes = |ms| {
+            pool.task_runner
+                .fast_forward_by(TimeDelta::from_milliseconds(ms));
+        };
+        passes(299);
+        assert_eq!(asks(&pool), []);
+        passes(1);
+        assert_eq!(asks(&pool), [(2, 2), (3, 3)]);
+
+        let pool = self::pool();
+        for send in 1..=3 {
+            pool.request_socket(known(send));
+        }
+        assert_eq!(asks(&pool), [(1, 1)]);
+        let refused = NoConnection {
+            error: ERR_CONNECTION_REFUSED,
+            why: "refused".to_owned(),
+        };
+        pool.on_connected(1, Err(refused));
+        pool.run();
+        assert_eq!(asks(&pool), [(2, 2), (3, 3)]);
+        pool.request_socket(known(4));
+        assert_eq!(asks(&pool), [(4, 4)], "nobody blocks it");
+        pool.request_socket(known(5));
+        assert_eq!(asks(&pool), [], "the last one does");
     }
 
     /// A job whose request is gone runs on where its Connect is out, and is none where it is not.
@@ -2445,6 +2572,7 @@ mod tests {
             "https://example.test",
             get(url),
             RequestPriority::Medium,
+            false,
             ProxyChain::direct(),
         )
     }
@@ -2976,6 +3104,7 @@ mod tests {
             "https://example.test",
             get("https://example.test/a"),
             RequestPriority::Medium,
+            false,
             ProxyChain::single(crate::base::proxy_server::ProxyServer::new(
                 crate::base::proxy_server::Scheme::Http,
                 HostPortPair::new("proxy.test", 3128),
