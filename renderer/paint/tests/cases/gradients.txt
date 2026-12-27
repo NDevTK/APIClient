@@ -224,18 +224,18 @@ ffffff*200
 ffffff*200
 ffffff*200
 ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
-ffffff*200
+ff0000*15 0000ff*15 ffffff*40 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*9 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*8 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*7 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff*6 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*40 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*9 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*8 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*7 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff*6 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*40 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*4 ff0000 ffffff*9 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*3 ff0000*2 ffffff*8 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*2 ff0000*3 ffffff*7 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
+ff0000*15 0000ff*15 ffffff*5 ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff ff0000*4 ffffff*6 0000ff*15 ff0000*15 ffffff*5 0000ff*30 ffffff*5 0000ff*25 ffffff*5 ff0000*30
