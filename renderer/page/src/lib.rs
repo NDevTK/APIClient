@@ -503,7 +503,7 @@ impl<'s> Pages<'s> {
     /// the entry of another document, and nothing where there is none.
     pub fn go(&mut self, world: &mut World, delta: i32) {
         self.at_top(world, |interpreter, mem| {
-            history::go_on(interpreter, mem, delta.into());
+            history::go_on(interpreter, mem, delta.into(), true);
         });
         self.waits_again(world);
     }

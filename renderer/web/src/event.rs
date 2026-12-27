@@ -318,6 +318,36 @@ pub fn set_member(mem: &mut Mem, r: Ref<Object>, home: Home, name: &str, value: 
     cells.set(mem, place, value);
 }
 
+/// Keeps something of an event behind the members of its dictionary: `behind`.
+pub fn put_behind(mem: &mut Mem, r: Ref<Object>, home: Home, value: Value) {
+    let row = mem.get(of(mem, r)).fields;
+    let cells = mem.get(row).cells;
+    debug_assert_eq!(
+        cells.len() as usize,
+        convert::fields(made_of(home)).count(),
+        "it stands behind the members"
+    );
+    mem.edit(row).cells = cells.push(mem, value);
+}
+
+pub fn behind(mem: &Mem, r: Ref<Object>, home: Home) -> Value {
+    let cells = mem.get(mem.get(of(mem, r)).fields).cells;
+    let value = cells.get(mem, convert::fields(made_of(home)).count() as u32);
+    value.expect("it was put there")
+}
+
+pub fn flags(mem: &Mem, r: Ref<Object>) -> u16 {
+    mem.get(of(mem, r)).flags
+}
+
+/// Sets the canceled flag of an event that is being dispatched, whatever it was made with.
+pub fn stops(mem: &mut Mem, r: Ref<Object>) {
+    let r = of(mem, r);
+    if mem.get(r).flags & flag::DISPATCHED != 0 {
+        mem.edit(r).flags |= flag::CANCELED;
+    }
+}
+
 /// DOM §2.5 "create an event", with its type, the flags and the members that are not as the dictionary has them.
 pub fn create(
     interpreter: &mut Interpreter<'_>,
