@@ -5,8 +5,8 @@ use super::playback::{
     Refused, cancel, finish, is_ready_now, make, pause, play, seek, set_effect, update,
 };
 use super::{
-    NOTHING, State, all_of, apply_rate, cell, clock, css, effective_rate, end, is_relevant, number,
-    of, rate, relist, resolved, row, set, state, target, time, timeline_time, unheld_time,
+    NOTHING, State, all_of, apply_rate, cell, css, effective_rate, end, is_relevant, number, of,
+    rate, relist, resolved, row, set, state, target, time, timeline_time, told, unheld_time,
 };
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, steps, type_error};
@@ -282,7 +282,7 @@ pub const ANIMATION: &[Built] = &[
 pub const TIMELINE: &[Built] = &[
     does("currentTime", |call| {
         let origin = number(call.mem, call.this, 0).unwrap_or_default();
-        Ok(Value::number(clock(call.interpreter, call.mem) - origin))
+        Ok(Value::number(told(call.interpreter, call.mem) - origin))
     }),
     does("duration", |_| Ok(Value::NULL)),
 ];

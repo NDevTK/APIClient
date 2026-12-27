@@ -1,9 +1,10 @@
 //! HTML §2.7 Safe passing of structured data. A value goes from a script to the same world, so what StructuredSerialize reads is
 //! made at once: the two halves see the same objects in the same order, and nothing runs between them that could tell.
 
+use crate::canvas::{self, Stays};
 use crate::member::web;
 use crate::platform;
-use crate::{blob, canvas, exception};
+use crate::{blob, exception};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::bytes::{Bytes, Window};
@@ -198,7 +199,10 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
         .as_handle::<{ tag::STATE }, Map>()
         .expect("a map");
     if let Some(known) = Map::get(store, s.mem, seen, v) {
-        return Ok(known.value);
+        return match canvas_stays(s, r, known.value) {
+            Some(next) => Err(next),
+            None => Ok(known.value),
+        };
     }
     let class = s.mem.get(r).class();
     let intrinsic = |s: &Step<'_, '_>, of| s.interpreter.intrinsic(s.mem, of);
@@ -331,7 +335,7 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
         }
         Class::Platform if platform::interface_of(store, s.mem, r) == Some(Home::ImageBitmap) => {
             let Some(new) = canvas::same_bitmap(s.interpreter, s.mem, r) else {
-                return Err(refuse_by(s, canvas::GONE));
+                return Err(refuse_by(s, CLOSED));
             };
             (new, None, Value::HOLE)
         }
@@ -399,6 +403,35 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
     }
     s.work.charge(4);
     Ok(new)
+}
+
+/// The words for an ImageBitmap that has no picture any more.
+const CLOSED: &str = "An ImageBitmap is detached and could not be cloned.";
+
+/// Refuses an ImageBitmap or an OffscreenCanvas that is transferred and cannot be, where the value has it. What stands for one has
+/// nothing until it goes.
+fn canvas_stays(s: &mut Step<'_, '_>, r: Ref<Object>, new: Value) -> Option<Next> {
+    let is = |home| platform::is_made_as(s.mem, r, home);
+    let is_bitmap = is(Home::ImageBitmap);
+    if !is_bitmap && !is(Home::OffscreenCanvas) {
+        return None;
+    }
+    let new = new.as_object().expect("a copy is an object");
+    let is_copied = is_bitmap && canvas::stays(s.interpreter, s.mem, new).is_none();
+    let stays = canvas::stays(s.interpreter, s.mem, r).filter(|_| !is_copied)?;
+    let (error, why) = match (is_bitmap, stays) {
+        (true, _) => ("DataCloneError", CLOSED),
+        (false, Stays::Detached) => (
+            "DataCloneError",
+            "An OffscreenCanvas could not be transferred because it was detached.",
+        ),
+        (false, Stays::HasContext) => (
+            "InvalidStateError",
+            "An OffscreenCanvas could not be transferred because it had a rendering context.",
+        ),
+    };
+    let context = s.at(B).as_int().expect("the member's context");
+    Some(exception::next_of(s, context, error, why))
 }
 
 /// A Blob or a File with the same bytes.
