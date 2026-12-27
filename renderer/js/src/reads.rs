@@ -3,7 +3,7 @@
 
 use crate::assumed::Assumed;
 use crate::builtins::map::among_numbers;
-use crate::convert::integer;
+use crate::convert::{Unary, integer};
 use crate::keys::TEXTS;
 use crate::machine::{A, B, C, D, E, Early, Machine, Next, OWN, Operands, Step, operands};
 use crate::measure::{self, Negative};
@@ -361,6 +361,9 @@ pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
 /// Which of the texts `names` an unknown text is on this path, or none of them. Some of those may be unknown themselves.
 pub(crate) fn among(step: &mut Step<'_, '_>, v: Value, names: &[Value]) -> Early<Option<Value>> {
     let store = step.interpreter.store;
+    if let Some(number) = unknown::number_of(step.mem, v).filter(|_| known(step.mem, v).is_none()) {
+        return among_said(step, (v, number), names);
+    }
     let (open, names): (Vec<Value>, Vec<Value>) =
         names.iter().partition(|name| as_unknown(**name).is_some());
     for name in open {
@@ -396,6 +399,27 @@ pub(crate) fn among(step: &mut Step<'_, '_>, v: Value, names: &[Value]) -> Early
     Ok(None)
 }
 
+/// The same of the text of an unknown number: which of the numbers that the texts say.
+fn among_said(
+    step: &mut Step<'_, '_>,
+    (text, number): (Value, Value),
+    names: &[Value],
+) -> Early<Option<Value>> {
+    let store = step.interpreter.store;
+    let mut numbers = Vec::new();
+    for name in names {
+        if as_unknown(*name).is_none() {
+            numbers.extend(unknown::canonical(store, step.mem, *name));
+        } else if step.ask_whether(Question::Compare(Compare::StrictEqual, text, *name))? {
+            return Ok(Some(*name));
+        }
+    }
+    step.work.charge(names.len() as u64);
+    let found = among_numbers(step, number, numbers)?;
+    let found = found.map(|v| operate::text_of(step.mem, v));
+    Ok(found.map(|text| text.expect("a number has a text")))
+}
+
 /// `object[key]` where the key is an unknown text, as pages look up a route or an action: whether the object, or one above it, has
 /// such a property is asked of the path, and only then which one it is. An unknown number is asked for among the elements. The object and the
 /// key, and then the cells of `named`.
@@ -414,6 +438,13 @@ pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
                 Some(index) => Next::Become(Machine::GetValue, operands([from, index])),
                 None => Next::Return(Value::UNDEFINED),
             };
+        }
+        if sort == Some(Sort::Number) {
+            // Only its names are left, and the number as a text.
+            match step.interpreter.unary(step.mem, Unary::Text, key) {
+                Ok(text) => step.set(B, text),
+                Err(fault) => return step.fault(fault),
+            }
         }
     }
     match need!(named(step, false)) {
