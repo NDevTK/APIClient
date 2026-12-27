@@ -4,6 +4,7 @@ use crate::address::{self, Resolved};
 use crate::convert;
 use crate::tasks;
 use crate::window;
+use encoding::Encoding;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
@@ -192,7 +193,7 @@ fn plain(
         .iter()
         .any(|start| given.starts_with(start));
     let base = if is_relative { base } else { Value::HOLE };
-    match address::resolve_with(interpreter, mem, base, specifier) {
+    match address::resolve_with(interpreter, mem, (base, Encoding::UTF_8), specifier) {
         Resolved::Is(address) => Ok(address),
         Resolved::Bad if is_relative => {
             Err("Invalid relative url or base scheme isn't hierarchical.".to_owned())

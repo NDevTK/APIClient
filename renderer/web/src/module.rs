@@ -211,8 +211,9 @@ fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wanted: K
         Kind::Json => kind == "application/json" || kind == "text/json" || kind.ends_with("+json"),
         Kind::Text => true,
     };
-    if fits {
-        body::script_of(interpreter, mem, reply)
+    if fits && body::is_taken(mem, reply) {
+        // "UTF-8 decode", whatever its type says.
+        body::decoded(store, mem, body::parts(mem, reply).2)
     } else {
         Value::NULL
     }

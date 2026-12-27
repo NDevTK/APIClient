@@ -16,11 +16,12 @@ use crate::tasks;
 use crate::tree::is_connected;
 use crate::url_record;
 use crate::window;
+use encoding::Encoding;
 use renderer_content::code::Compare;
 use renderer_dom::control::flag;
-use renderer_dom::node;
+use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
-use renderer_heap::Value;
+use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::machine::{A, B, C, Next, OWN, Step};
 use renderer_js::need;
@@ -63,6 +64,8 @@ pub fn submit(s: &mut Step<'_, '_>) -> Next {
     /// The address that the form goes to.
     const TO: usize = OWN + 1;
     const LIST: usize = OWN + 2;
+    /// The number of the encoding that it is sent in.
+    const ENCODING: usize = OWN + 3;
     const VALID: i32 = 1;
     const ASKED: i32 = 2;
     const GOES: i32 = 3;
@@ -125,7 +128,9 @@ pub fn submit(s: &mut Step<'_, '_>) -> Next {
             return s.run_last(web(store).raised.close_dialog, given);
         }
         GOES => {
-            let given = [Value::object(form), s.at(B)];
+            let encoding = Value::int(encoding_of(store, s.mem, form).number().into());
+            s.set(ENCODING, encoding);
+            let given = [Value::object(form), s.at(B), encoding];
             return s.run(web(store).collect, given, LIST, COLLECTED);
         }
         COLLECTED if s.at(LIST) == Value::NULL || !is_connected(s.mem, form) => {}
@@ -158,12 +163,13 @@ pub fn submit(s: &mut Step<'_, '_>) -> Next {
             s.set(TO, to);
             if !is_posted(s) || is_kind(s, "") {
                 let row = form_data::fields_of(store, s.mem, s.object(LIST));
-                return s.run(web(store).write_form, [row], GOT, WRITTEN);
+                let given = [row, s.at(ENCODING)];
+                return s.run(web(store).write_form, given, GOT, WRITTEN);
             }
             return s.to(WRITTEN);
         }
         _ => {
-            if let Err(gap) = plan(s, TO, LIST, GOT) {
+            if let Err(gap) = plan(s, [TO, LIST, GOT, ENCODING]) {
                 return Next::Gap(gap);
             }
         }
@@ -204,15 +210,34 @@ fn is_kind(s: &Step<'_, '_>, kind: &str) -> bool {
     }
 }
 
-/// "Plan to navigate": the request with the address of the cell `to` and with the list or its text, and the task that sends it in the
-/// place of one that the form asked for before.
-fn plan(s: &mut Step<'_, '_>, to: usize, list: usize, written: usize) -> Result<(), &'static str> {
+/// §4.10.22.3 "pick an encoding for the form".
+fn encoding_of(store: &Store, mem: &Mem, form: Ref<Node>) -> Encoding {
+    let accepts = attributes::get(mem, form, QName::plain(store.name("accept-charset")));
+    let accepts = accepts.map_or(String::new(), |v| text::whole(store, mem, v).to_string());
+    // Chrome 159 divides at commas too, and calls one that has no encoder of its own by its own name.
+    let mut labels = accepts.split(|c: char| c == ',' || c.is_ascii_whitespace());
+    let of = labels.find_map(Encoding::of_label);
+    let of = of.unwrap_or_else(|| node::encoding(mem, mem.get(form).owner()));
+    match of {
+        Encoding::REPLACEMENT => of,
+        of => of.output(),
+    }
+}
+
+/// "Plan to navigate": the request with the address of the first cell and with the list or its text, which is written in the encoding of the
+/// last, and the task that sends it in the place of one that the form asked for before.
+fn plan(
+    s: &mut Step<'_, '_>,
+    [to, list, written, encoding]: [usize; 4],
+) -> Result<(), &'static str> {
     const FULL: &str = "a form of more units than a text has";
     let store: &Store = s.interpreter.store;
     let (form, mut address, list) = (s.object(A), s.at(to), s.object(list));
     let scheme = text::whole(store, s.mem, address).to_string();
     let scheme = scheme.split(':').next().expect("a first part").to_owned();
     let takes = matches!(&scheme[..], "http" | "https" | "file" | "data" | "mailto");
+    let encoding = s.at(encoding).as_int().expect("its number") as u8;
+    let encoding = Encoding::of_number(encoding).output();
     let mut body = None;
     if !is_posted(s) {
         if takes {
@@ -220,10 +245,11 @@ fn plan(s: &mut Step<'_, '_>, to: usize, list: usize, written: usize) -> Result<
         }
     } else if matches!(&scheme[..], "http" | "https") {
         body = Some(if is_kind(s, "multipart/form-data") {
-            let made = form_data::multipart(s.interpreter, s.mem, list).map_err(|_| FULL)?;
+            let made =
+                form_data::multipart(s.interpreter, s.mem, list, encoding).map_err(|_| FULL)?;
             (made.0, format!("multipart/form-data; boundary={}", made.1))
         } else if is_kind(s, "text/plain") {
-            let made = form_data::plain(store, s.mem, list).map_err(|_| FULL)?;
+            let made = form_data::plain(store, s.mem, list, encoding).map_err(|_| FULL)?;
             (made, "text/plain".to_owned())
         } else {
             let kind = "application/x-www-form-urlencoded".to_owned();

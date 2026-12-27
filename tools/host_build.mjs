@@ -19,7 +19,7 @@ const exe = (name) => (process.platform === "win32" ? name + ".exe" : name);
 export const OUT = join(ROOT, "out");
 
 /* What a compile of the programs reads. */
-const SCOPE = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "host", "renderer_process", "renderer", "messages", "mime_sniff", "cookies", "url", "unicode",
+const SCOPE = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "host", "renderer_process", "renderer", "messages", "mime_sniff", "encoding", "cookies", "url", "unicode",
                "audio", "crypto", "math", "media", "raster", "fonts", "testing/findings", "tools/followed_chromium.json"];
 
 /* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at SCOPE and

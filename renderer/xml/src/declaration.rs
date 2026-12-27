@@ -1,8 +1,10 @@
 //! XML §2.8 Prolog and Document Type Declaration, `XMLDecl`: what a document says of itself first.
 //!
-//! Residual. Not covered: `encoding`, since the text comes decoded, and `xmlVersion`, `xmlEncoding` and `xmlStandalone` of the document, which
-//! DOM no longer has and Chrome does. The next diff builds: the decoders of a response, which look here. Absence shows as: a response in
-//! another encoding than UTF-8 with U+FFFD in it.
+//! `encoding` is no matter here: `renderer_html::encoding` looked at it, and the text comes decoded.
+//!
+//! Residual. Not covered: `xmlVersion`, `xmlEncoding` and `xmlStandalone` of the document, which DOM no longer has and Chrome does, and the error
+//! that Chrome makes of bytes that are no characters. The next diff builds: the document's own cells for the three, and a parser that is
+//! told whether its text was whole. Absence shows as: a document in the wrong encoding that is shown with U+FFFD in it.
 
 use crate::lexer::{Token, is_space};
 use crate::reader::{Reader, Seen, State, Took};

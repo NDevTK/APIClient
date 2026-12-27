@@ -160,6 +160,15 @@ impl View {
     }
 }
 
+/// The parameter `charset` of a type, or an empty text for none and for one that is longer than any label.
+fn charset(computed_type: &str) -> Str<64> {
+    let kind = mime_sniff::MimeType::parse(computed_type);
+    let parameters = kind.map(|kind| kind.parameters).unwrap_or_default();
+    let charset = parameters.into_iter().find(|(name, _)| name == "charset");
+    let charset = charset.and_then(|of| Str::new(of.1));
+    charset.unwrap_or_else(|| Str::new("").expect("it is short"))
+}
+
 /// An attack as a test reads it off the host's output: each of the attacker's steps with its bytes, and a person's with its sentence.
 fn stated(attack: &[Step]) -> Value {
     let mut acts = 0u32;
@@ -474,6 +483,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            charset: charset(&document.computed_type),
             apart: document.is_apart,
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),

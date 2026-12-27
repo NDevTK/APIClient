@@ -36,6 +36,8 @@ record! {
         pub time: u64,
         /// The value of the response's header `Refresh`, or empty.
         pub refresh: Text,
+        /// The parameter `charset` of its Content-Type, or empty.
+        pub charset: Str<64>,
         /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
         pub apart: bool,
         /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
@@ -353,6 +355,7 @@ impl Opens {
             },
             window: Window::COMMON,
             refresh: none(),
+            charset: Str::new("")?,
             apart: false,
             seed: 0,
             secret: [0; 4],
