@@ -6,6 +6,8 @@
 
 use crate::lexer::{Token, is_space};
 use crate::reader::{Reader, Seen, State, Took};
+use renderer_heap::Value;
+use renderer_js::text;
 
 impl Reader<'_> {
     pub fn in_declaration(&mut self, token: Token) -> Took {
@@ -83,21 +85,35 @@ impl Reader<'_> {
                     return Err(self.wrong(format!("Invalid XML version: {value}")));
                 }
                 self.is_eleven = minor == "1";
+                // XMLDocumentParserRs: whatever the version, the document has this one.
+                self.declares_itself("<?xml version=\"1.0\"");
                 self.to(State::BehindVersionValue)
             }
-            State::EncodingValue => self.to(State::BehindEncodingValue),
+            State::EncodingValue => {
+                self.declares_itself(&format!(" encoding=\"{value}\""));
+                self.to(State::BehindEncodingValue)
+            }
             _ => {
                 if !matches!(value, "yes" | "no") {
                     let what = format!("Invalid standalone declaration value: {value}");
                     return Err(self.wrong(what));
                 }
                 self.is_alone = value == "yes";
+                self.declares_itself(&format!(" standalone=\"{value}\""));
                 self.to(State::BehindStandaloneValue)
             }
         }
     }
 
+    fn declares_itself(&mut self, words: &str) {
+        let (before, words) = (self.declaration, self.text(words));
+        let before = Some(before).filter(|before| *before != Value::HOLE);
+        let whole = before.map(|before| text::join(self.store, self.mem, before, words));
+        self.declaration = whole.and_then(Result::ok).unwrap_or(words);
+    }
+
     fn declared_itself(&mut self) -> Took {
+        self.declares_itself("?>");
         self.seen = Seen::Declaration;
         self.to(State::Content)
     }

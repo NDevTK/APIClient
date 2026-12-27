@@ -38,6 +38,9 @@ fn kind_of(name: &str) -> String {
         "js" => "text/javascript",
         "json" => "application/json",
         "svg" => "image/svg+xml",
+        "txt" => "text/plain",
+        "xhtml" => "application/xhtml+xml",
+        "xml" => "text/xml",
         _ => "text/html",
     };
     kind.to_owned()
@@ -1160,6 +1163,21 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 #[test]
 fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
     check("clip-paths");
+}
+
+#[test]
+fn markup_of_xml_is_read_and_written_as_in_chrome() {
+    check("xml-markup");
+}
+
+#[test]
+fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
+    check("svg-load");
+}
+
+#[test]
+fn documents_that_are_no_html_are_as_in_chrome() {
+    check("documents");
 }
 
 #[test]

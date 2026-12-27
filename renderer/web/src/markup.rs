@@ -1,19 +1,23 @@
 //! HTML §8.5.5 The innerHTML property, §8.5.6 The outerHTML property and §8.5.7 The insertAdjacentHTML() method: the parser and
 //! the serializer as machines that script waits for.
 //!
-//! Residual: the markup of a part of an XML document, read or written. The diffs that bring HTML §14.4 Parsing XML fragments and §8.5.9 The
-//! XMLSerializer interface build it; until then a path that asks for it ends by that name.
+//! Residual: the host is not asked of what script gives the parser of an XML document (`tell_host`), so what of such markup is an
+//! unknown's is read as the text that it held. The diff in which `renderer_xml::Parser` cuts its texts from the source asks it. Absence
+//! shows as no finding for an attacker's text in `innerHTML` of an XHTML document.
 
 use crate::convert::given_back;
 use crate::custom_elements;
 use crate::element;
 use crate::exception;
 use crate::given::Given;
+use crate::loading::Reads;
 use crate::member::{Act, Built, NEW, does, steps, thread, web};
 use crate::platform;
 use crate::shadow;
+use crate::svg_load;
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
+use crate::xml_markup;
 use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
@@ -28,8 +32,6 @@ use renderer_js::object::{Class, ObjectValue, Row, tag};
 use renderer_js::store::Store;
 use renderer_js::text::{self, Flat};
 use renderer_xml::Parser as Xml;
-
-pub const XML: &str = "the markup of an XML document";
 
 /// Residual: HTML §8.6 HTML sanitization. A path that names a sanitizer ends by this name; the diff that builds the Sanitizer interface
 /// and setHTML() asks it.
@@ -180,6 +182,10 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
     for new in Parser::take_made(s.mem, parser) {
         element::made(s.interpreter, s.mem, new);
     }
+    let ended = svg_load::ended(s.interpreter, s.mem, Reads::Html(parser), rest);
+    if ended != Value::HOLE {
+        return s.run(web(store).svg_loads, [ended, Value::TRUE], E, 2);
+    }
     match rest {
         Rest::Done => Next::Return(Value::object(Parser::root(s.mem, parser))),
         // A script of a fragment is "already started", so to prepare it does nothing.
@@ -263,7 +269,7 @@ pub fn parse_xml(s: &mut Step<'_, '_>) -> Next {
         node::set_address(s.mem, document, s.at(B));
         let kind = platform::own_name(store, "type");
         platform::keep(s.interpreter, s.mem, document, kind, s.at(C));
-        let (parser, text) = (Xml::new(s.mem, document), s.at(A));
+        let (parser, text) = (Xml::new(s.mem, document, false), s.at(A));
         Xml::feed(s.mem, parser, text);
         Xml::close(s.mem, parser);
         s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
@@ -271,13 +277,23 @@ pub fn parse_xml(s: &mut Step<'_, '_>) -> Next {
     }
     let parser = s.at(PARSER).as_handle::<{ tag::STATE }, Xml>();
     let parser = parser.expect("made in the first stage");
-    match Xml::parse(store, s.mem, parser, s.work) {
+    let rest = Xml::parse(store, s.mem, parser, s.work);
+    // Nobody shows the document.
+    drop(Xml::take_made(s.mem, parser));
+    match rest {
         renderer_xml::Rest::Done if s.at(D) == Value::TRUE && Xml::is_wrong(s.mem, parser) => {
             Next::Return(Value::NULL)
         }
-        renderer_xml::Rest::Done => Next::Return(Value::object(Xml::document(s.mem, parser))),
+        renderer_xml::Rest::Done => {
+            let document = Xml::document(s.mem, parser);
+            xml_markup::declares(s.interpreter, s.mem, document, parser);
+            Next::Return(Value::object(document))
+        }
         renderer_xml::Rest::Quantum | renderer_xml::Rest::Full => Next::More,
         renderer_xml::Rest::Input => unreachable!("the input is closed"),
+        renderer_xml::Rest::Script(_) | renderer_xml::Rest::Custom => {
+            unreachable!("no script runs in it")
+        }
     }
 }
 
@@ -290,10 +306,17 @@ fn fragment(
     into: usize,
     shadow_roots: bool,
 ) -> Next {
-    if !node::is_html_document(s.mem, s.mem.get(context).owner()) {
-        return Next::Gap(XML);
-    }
     let store: &Store = s.interpreter.store;
+    if !node::is_html_document(s.mem, s.mem.get(context).owner()) {
+        let member = web(store).context_of(store, s.mem, s.object(A));
+        let given = [
+            Value::object(context),
+            Value::object(target),
+            s.given(given),
+            Value::int(member),
+        ];
+        return s.run(web(store).parse_xml_fragment, given, into, 1);
+    }
     let given = [
         Value::object(context),
         Value::object(target),
@@ -328,7 +351,7 @@ fn body(s: &mut Step<'_, '_>) -> Ref<Node> {
 }
 
 /// HTML §8.5.4 "target for HTML insertion": the contents of a template, or the node itself.
-fn target(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
+pub fn target(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
     let is_element = mem.get(r).is_a(Kind::Element);
     let contents = if is_element {
         node::contents(mem, r)
@@ -480,7 +503,7 @@ fn insert_adjacent(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// HTML §13.3 "serializes as void".
-fn is_void(name: QName) -> bool {
+pub fn is_void(name: QName) -> bool {
     use Name as N;
     #[rustfmt::skip]
     const VOID: [Name; 18] = [
@@ -531,16 +554,42 @@ fn attribute_name(store: &Store, name: QName) -> Name {
     name.qualified(store)
 }
 
-/// What a unit of an escaped text is written as, if not as itself.
-fn escaped(unit: u16, in_attribute: bool) -> Option<&'static str> {
+/// How a text is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Escapes {
+    /// As it is.
+    Nothing,
+    Text,
+    Attribute,
+    XmlText,
+    XmlAttribute,
+}
+
+/// What a unit of a text is written as, if not as itself.
+fn escaped(unit: u16, by: Escapes) -> Option<&'static str> {
+    let is_xml = matches!(by, Escapes::XmlText | Escapes::XmlAttribute);
+    let in_attribute = matches!(by, Escapes::Attribute | Escapes::XmlAttribute);
     Some(match unit {
+        _ if by == Escapes::Nothing => return None,
         0x26 => "&amp;",
-        0xA0 => "&nbsp;",
+        0xA0 if !is_xml => "&nbsp;",
         0x3C => "&lt;",
         0x3E => "&gt;",
         0x22 if in_attribute => "&quot;",
+        // Chrome 159 keeps what the normalization of an attribute's value would lose.
+        0x9 if by == Escapes::XmlAttribute => "&#9;",
+        0xA if by == Escapes::XmlAttribute => "&#10;",
+        0xD if by == Escapes::XmlAttribute => "&#13;",
         _ => return None,
     })
+}
+
+/// The units that one is written as.
+pub fn written(unit: u16, by: Escapes) -> impl Iterator<Item = u16> {
+    let own = escaped(unit, by);
+    let itself = own.is_none().then_some(unit);
+    let own = own.unwrap_or_default().bytes().map(u16::from);
+    own.chain(itself)
 }
 
 /// How a step of `serialize` goes on, as its stage: with a node, with its attributes, with the text in the cell `TEXT`, behind
@@ -570,14 +619,14 @@ pub enum Of {
 const AT: usize = OWN;
 const INDEX: usize = OWN + 1;
 /// The text that is being written, and up to where it is.
-const TEXT: usize = OWN + 2;
-const FROM: usize = OWN + 3;
+pub const TEXT: usize = OWN + 2;
+pub const FROM: usize = OWN + 3;
 /// What is written: a text, or a hole, and the `Flat` behind it.
-const DONE: usize = OWN + 4;
-const FLAT: usize = OWN + 5;
+pub const DONE: usize = OWN + 4;
+pub const FLAT: usize = OWN + 5;
 
 /// Units a step writes, about.
-const UNITS: usize = 1024;
+pub const UNITS: usize = 1024;
 
 /// HTML §13.3 Serializing HTML fragments, of the node `this`.
 pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
@@ -592,8 +641,10 @@ pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
         })
     };
     if s.stage() == 0 {
-        if !node::is_html_document(s.mem, s.mem.get(this).owner()) {
-            return Next::Gap(XML);
+        let is_html = node::is_html_document(s.mem, s.mem.get(this).owner());
+        if !is_html && what != Of::WithRoots {
+            let given = [Value::object(this), Value::boolean(outer)];
+            return s.run_last(web(store).serialize_xml, given);
         }
         let node = s.mem.get(this);
         let has_root =
@@ -715,12 +766,12 @@ pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
                     s.set(AT, Value::object(at));
                     return s.run(Machine::LayFlat, [s.at(TEXT)], TEXT, WRITE);
                 }
-                let is_raw = match kind {
-                    Kind::Element => false,
-                    Kind::Text | Kind::CDataSection => is_raw(s, node.parent()),
-                    _ => true,
+                let by = match kind {
+                    Kind::Element => Escapes::Attribute,
+                    Kind::Text | Kind::CDataSection if !is_raw(s, node.parent()) => Escapes::Text,
+                    _ => Escapes::Nothing,
                 };
-                if !need!(write(s, &mut out, is_raw, kind == Kind::Element)) {
+                if !need!(write(s, &mut out, by)) {
                     continue;
                 }
                 stage = BEHIND;
@@ -774,7 +825,7 @@ pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
 }
 
 /// Puts the units into the world; at the end the whole is one text in the cell `DONE`.
-fn settle(s: &mut Step<'_, '_>, out: &[u16], is_end: bool) -> Result<(), Next> {
+pub fn settle(s: &mut Step<'_, '_>, out: &[u16], is_end: bool) -> Result<(), Next> {
     let flat = s.at(FLAT).as_handle::<{ tag::STATE }, Flat>();
     let flat = flat.expect("made in the first stage");
     Flat::write(s.mem, flat, out);
@@ -792,12 +843,7 @@ fn settle(s: &mut Step<'_, '_>, out: &[u16], is_end: bool) -> Result<(), Next> {
 }
 
 /// Writes the next units of the text in `TEXT`. Whether it is done. What an unknown gave of it stays the unknown's.
-fn write(
-    s: &mut Step<'_, '_>,
-    out: &mut Vec<u16>,
-    is_raw: bool,
-    in_attribute: bool,
-) -> Result<bool, Next> {
+pub fn write(s: &mut Step<'_, '_>, out: &mut Vec<u16>, by: Escapes) -> Result<bool, Next> {
     let store: &Store = s.interpreter.store;
     let (of, from) = (s.at(TEXT), s.number(FROM) as u32);
     let len = text::len(store, s.mem, of);
@@ -810,13 +856,13 @@ fn write(
         let units = &mut units[..text::PIECE.min((len - at) as usize)];
         text::read(store, s.mem, of, at, units);
         if marked {
-            let escapes = |unit: &u16| !is_raw && escaped(*unit, in_attribute).is_some();
+            let escapes = |unit: &u16| escaped(*unit, by).is_some();
             let found = units.iter().position(escapes);
             at += found.unwrap_or(units.len()) as u32;
-            instead = found.and_then(|found| escaped(units[found], in_attribute));
+            instead = found.and_then(|found| escaped(units[found], by));
         } else {
             for unit in &*units {
-                match escaped(*unit, in_attribute).filter(|_| !is_raw) {
+                match escaped(*unit, by) {
                     Some(text) => out.extend(text.bytes().map(u16::from)),
                     None => out.push(*unit),
                 }

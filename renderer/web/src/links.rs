@@ -71,7 +71,7 @@ fn preload(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option
     };
     let (purpose, is_used) = match &word[..] {
         "fetch" => (Use::Fetch, true),
-        "script" => (Use::Async, script::is_javascript(&kind)),
+        "script" => (Use::Async, mime_sniff::javascript_essence(&kind)),
         "style" => (Use::Style, kind == "text/css"),
         "image" => (Use::Image, source_set::is_supported(&kind)),
         "font" => (

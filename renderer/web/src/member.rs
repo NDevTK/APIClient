@@ -172,6 +172,7 @@ pub struct Web {
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
+    pub svg_loads: Machine,
     pub content_loaded: Machine,
     pub shows: Machine,
     pub execute: Machine,
@@ -316,6 +317,8 @@ pub struct Web {
     pub extract: Machine,
     pub parse_document: Machine,
     pub parse_xml: Machine,
+    pub parse_xml_fragment: Machine,
+    pub serialize_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
     /// `history::traverse` and `history::tells`, and those of `navigation`.
@@ -900,6 +903,12 @@ pub fn tables() -> Tables {
     );
     let fire = machine(&mut tables, "fire", 0, tasks::fire);
     let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
+    let svg_loads = machine(
+        &mut tables,
+        "svg_loads",
+        crate::svg_load::CELLS,
+        crate::svg_load::loads,
+    );
     let content_loaded = machine(&mut tables, "content_loaded", 1, tasks::content_loaded);
     let shows = machine(&mut tables, "shows", 0, tasks::shows);
     let execute = machine(&mut tables, "execute", 2, script::execute);
@@ -930,6 +939,13 @@ pub fn tables() -> Tables {
         crate::markup::parse_document,
     );
     let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
+    let parse_xml_fragment = machine(&mut tables, "parse_xml", 1, crate::xml_markup::parse);
+    let serialize_xml = machine(
+        &mut tables,
+        "serialize_xml",
+        crate::xml_markup::CELLS,
+        crate::xml_markup::serialize,
+    );
     let serialize = machine(&mut tables, "serialize", 6, |s| {
         crate::markup::serialize(s, crate::markup::Of::Inside)
     });
@@ -1181,6 +1197,7 @@ pub fn tables() -> Tables {
         tells,
         fire,
         becomes,
+        svg_loads,
         content_loaded,
         shows,
         execute,
@@ -1288,6 +1305,8 @@ pub fn tables() -> Tables {
         extract,
         parse_document,
         parse_xml,
+        parse_xml_fragment,
+        serialize_xml,
         serialize,
         rejects,
         traverse,

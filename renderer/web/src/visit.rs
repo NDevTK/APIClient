@@ -6,6 +6,7 @@ use crate::frames;
 use crate::history;
 use crate::kept;
 use crate::keys;
+use crate::loading;
 use crate::member::thread;
 use crate::own_page;
 use crate::pointer;
@@ -23,6 +24,8 @@ pub struct Visit<'a> {
     /// What `window.name`, `document.referrer` and `location` with its parts hold, by these names. Parts that are not given are
     /// those of `location.href`.
     pub sources: &'a [(&'a str, &'a str)],
+    /// The essence of the type that its bytes are of, one that `loading::Comes` has a document for, or nothing for `text/html`.
+    pub kind: &'a str,
     /// A set-cookie-string for each cookie that a script may see, the first created first.
     pub cookies: &'a [&'a str],
     /// The items of `localStorage` and of `sessionStorage`.
@@ -303,7 +306,7 @@ pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce(
     }
 }
 
-/// Makes the interpreter's realm, which was just made, one of a Window with a new HTML document, which finds what the visit has.
+/// Makes the interpreter's realm, which was just made, one of a Window with a new document, which finds what the visit has.
 pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>) -> Ref<Node> {
     let path = interpreter.path;
     let of = mem.edit(path);
@@ -319,6 +322,10 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
         visit.sources,
         &visit.browser,
         visit.window,
+        match visit.kind {
+            "" => loading::HTML,
+            kind => kind,
+        },
     );
     cookie::fill(interpreter, mem, visit.cookies);
     storage::fill(interpreter, mem, Kind::Local, visit.local);
