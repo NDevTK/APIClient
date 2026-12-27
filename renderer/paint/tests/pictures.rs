@@ -66,6 +66,7 @@ cases! {
     layers,
     lines,
     lists,
+    masks,
     order,
     placed,
     shadows,
