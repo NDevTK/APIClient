@@ -1098,31 +1098,55 @@ fn replace(call: &mut Call<'_, '_>, member: &str) -> Result<(), String> {
         }
     }
     let given = call.given(0);
+    replaced(call.interpreter, call.mem, this, given);
+    Ok(())
+}
+
+/// Has a sheet that a script made these rules, of which its imports are left out.
+fn replaced(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, given: Value) {
     for (at, v) in [
         (sheet::TEXT, given),
         (sheet::PIECES, Value::HOLE),
         (sheet::RULES, Value::HOLE),
     ] {
-        set(call.mem, this, at, v);
+        set(mem, r, at, v);
     }
-    // Its imports are left out.
-    let whole = text::whole(call.interpreter.store, call.mem, given);
-    let quirks = cell(call.mem, this, sheet::IS_QUIRKY) == Value::TRUE;
-    let read = sheets::parsed(call.interpreter, &whole, quirks);
+    let whole = text::whole(interpreter.store, mem, given);
+    let quirks = cell(mem, r, sheet::IS_QUIRKY) == Value::TRUE;
+    let read = sheets::parsed(interpreter, &whole, quirks);
     let imports: Vec<usize> = rule_text::kids(&read, None)
         .enumerate()
         .filter(|(_, at)| matches!(read.rules[*at as usize].kind, RuleKind::Import(_)))
         .map(|(nth, _)| nth)
         .collect();
     if !imports.is_empty() {
-        split(call.interpreter, call.mem, this);
-        let pieces = cell(call.mem, this, sheet::PIECES);
+        split(interpreter, mem, r);
+        let pieces = cell(mem, r, sheet::PIECES);
         for nth in imports.into_iter().rev() {
-            remove(call.mem, pieces, nth as u32);
+            remove(mem, pieces, nth as u32);
         }
     }
-    changed(call.mem, this);
-    Ok(())
+    changed(mem, r);
+}
+
+/// The sheet of a module, as a script makes one, and what its addresses are relative to.
+pub fn of_module(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    text: Value,
+    address: Value,
+) -> Ref<Object> {
+    let document = window::document(interpreter, mem);
+    let with = [
+        (sheet::CONSTRUCTOR, Value::object(document)),
+        (sheet::ADDRESS, address),
+        (sheet::OWNER, Value::NULL),
+        (sheet::TITLE, Value::NULL),
+    ];
+    let empty = Value::name(Name::EMPTY.0);
+    let r = make(interpreter, mem, empty, with);
+    replaced(interpreter, mem, r, text);
+    r
 }
 
 /// A new sheet with the text.

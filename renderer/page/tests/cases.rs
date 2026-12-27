@@ -1077,6 +1077,11 @@ fn an_inline_script_stands_in_its_document_as_in_chrome() {
 }
 
 #[test]
+fn a_sheet_is_a_module() {
+    check("css-modules");
+}
+
+#[test]
 fn an_error_is_copied_with_its_cause() {
     check("clones-of-errors");
 }

@@ -1,0 +1,4 @@
+@import "other.css";
+#a { color: rgb(1, 2, 3); background-image: url(picture.png) }
+@media print { #a { color: red } }
+} b { color: green }
