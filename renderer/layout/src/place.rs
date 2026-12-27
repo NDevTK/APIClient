@@ -31,6 +31,10 @@ pub type Rect = [f64; 4];
 /// What says the style that an element would have in one with another style.
 pub type StyleIn<'a> = dyn Fn(Ref<Node>, &Arc<Style>) -> Arc<Style> + 'a;
 
+/// What says where a `foreignObject` stands in the content box of its drawing, which is so large: `renderer-svg` does. None where nothing of
+/// it is there.
+pub type Drawn = fn(Laid<'_>, Ref<Node>, Point) -> Option<Flat>;
+
 /// The boxes of a document, laid out.
 #[derive(Clone, Copy)]
 pub struct Laid<'a> {
@@ -44,6 +48,7 @@ pub struct Laid<'a> {
     pub style: &'a dyn Fn(Ref<Node>) -> Arc<Style>,
     /// The style that an element would have in one with this style.
     pub style_in: &'a StyleIn<'a>,
+    pub drawn: Drawn,
     /// How far what is in an element's box was scrolled, asked of those that scroll.
     pub scrolled: &'a dyn Fn(Ref<Node>) -> Point,
     /// How much further right and down all of it stands than on the page: the left end of a page that goes to the left is the picture's.
@@ -334,7 +339,7 @@ impl<'a> Laid<'a> {
                 Some(found @ Found::Box(..)) => {
                     for found in [found].into_iter().chain(finds) {
                         if let Found::Box(own, mut stages) = found {
-                            let stage = self.stage(own.style, own.fragment, r, own.area[0], own.by);
+                            let stage = self.stage(&own, r);
                             stages.extend(stage);
                             all.push(rect(own.area, &stages));
                         }
@@ -358,7 +363,7 @@ impl<'a> Laid<'a> {
         let Found::Box(own, mut stages) = self.find(element)? else {
             return None;
         };
-        stages.extend(self.stage(own.style, own.fragment, element, own.area[0], own.by));
+        stages.extend(self.stage(&own, element));
         let far = |from: Point, to: Point| {
             Flat::shift([0, 1].map(|axis: usize| (from[axis] - to[axis]).pixels()))
         };
@@ -693,15 +698,18 @@ impl<'a> Laid<'a> {
             return Some(Found::Inline(areas.collect(), stages, texts));
         }
         stages.truncate(stand.depth);
-        let own = Own {
+        Some(Found::Box(self.own_of(&stand), stages))
+    }
+
+    fn own_of(self, stand: &Stand<'a>) -> Own<'a> {
+        Own {
             area: [stand.at, stand.fragment.size],
             style: &self.contents.get(stand.id).style,
             fragment: stand.fragment,
             around: stand.around,
             by: stand.by,
             port: stand.within.port[1],
-        };
-        Some(Found::Box(own, stages))
+        }
     }
 
     /// How far what is in a box that scrolls is moved: no further than there is anything, whatever a script or a person left it at.
@@ -769,21 +777,22 @@ impl<'a> Laid<'a> {
     }
 
     /// The transform of an element's own box, which stands `by` so far from what is around it. An anonymous one has none.
-    fn stage(
-        self,
-        style: &BoxStyle,
-        fragment: &Fragment,
-        of: Ref<Node>,
-        at: Point,
-        by: Point,
-    ) -> Option<Stage> {
+    fn stage(self, own: &Own<'_>, of: Ref<Node>) -> Option<Stage> {
+        let Own {
+            style, fragment, ..
+        } = own;
         if style.is_anonymous || style.holds != Holds::All || self.is_resting {
             return None;
         }
-        let own = transform::of(&(self.style)(of), fragment.size.map(LayoutUnit::pixels))?;
-        let by = by.map(LayoutUnit::pixels);
+        let map = match style.is_drawn {
+            true => (self.drawn)(self, of, own.around[1])?,
+            false => {
+                transform::of(&(self.style)(of), fragment.size.map(LayoutUnit::pixels))?.flat()
+            }
+        };
+        let (at, by) = (own.area[0], own.by.map(LayoutUnit::pixels));
         Some(Stage {
-            map: Flat::shift(by).after(&own.flat()),
+            map: Flat::shift(by).after(&map),
             at,
             around: [0, 1].map(|axis: usize| at[axis] - LayoutUnit::of(by[axis] as f32)),
         })
@@ -794,8 +803,7 @@ impl<'a> Laid<'a> {
     }
 
     fn stage_of(self, stand: &Stand<'_>, of: Ref<Node>) -> Option<Stage> {
-        let style = &self.contents.get(stand.id).style;
-        self.stage(style, stand.fragment, of, stand.at, stand.by)
+        self.stage(&self.own_of(stand), of)
     }
 
     /// Goes from a box on the way to that of the element `of` to the child of this number, or to none where another column has

@@ -9,7 +9,7 @@ use crate::given::Given;
 use crate::member::{Built, NEW, does, thread, web};
 use crate::request::{self, Use};
 use crate::style::tokenized;
-use crate::{exception, frames, geometry, platform, player, rendering, tasks};
+use crate::{exception, frames, geometry, platform, player, rendering, tasks, view};
 use renderer_base::hash::Seeded;
 use renderer_css::numeric::Unit;
 use renderer_css::token::Kind as Token;
@@ -23,6 +23,7 @@ use renderer_js::machine::{Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
+use renderer_layout::lines::Faces;
 use renderer_layout::style::Overflow;
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
@@ -406,14 +407,19 @@ struct Asks {
 }
 
 /// §3.2.7 "compute the intersection", and of §3.2.10 what follows from it.
-fn seen(view: &View<'_>, asks: &Asks, target: Ref<Node>, known: &mut Left) -> Seen {
-    if !view.is_shown(target) {
+fn seen(
+    (view, faces): (&View<'_>, &mut dyn Faces),
+    asks: &Asks,
+    target: Ref<Node>,
+    known: &mut Left,
+) -> Seen {
+    let Some(rects) = view::rects_of(view, target, faces) else {
         return Seen::default();
-    }
+    };
     let Some(left) = left_by(view, asks, view.container(target), known) else {
         return Seen::default();
     };
-    let rect = view.rect(target);
+    let rect = boxes::around(&rects);
     let of_root = match asks.root {
         Some(root) => port(view, root, None).unwrap_or_else(|| view.rect(root)),
         None => window(view),
@@ -461,7 +467,12 @@ pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
             let styled = need!(boxes::ready(s));
             s.work.charge(waits.len() as u64);
             let mut known = Left::default();
-            boxes::view(s.interpreter, s.mem, &styled, |view| {
+            let mut faces = thread(s.interpreter).faces.take();
+            let near = boxes::view(s.interpreter, s.mem, &styled, |view| {
+                let of = view.as_ref().zip(faces.as_deref_mut());
+                let Some((view, faces)) = of else {
+                    return vec![false; waits.len()];
+                };
                 let is_near = |r: &Value| {
                     let of = s.mem.get(request::request(*r));
                     let [across, along] = match of.purpose() {
@@ -476,11 +487,12 @@ pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
                         scroll_margin: margin,
                         thresholds: vec![0.0],
                     };
-                    let seen = |view| seen(view, &asks, of.element, &mut known).index != 0;
-                    view.as_ref().is_some_and(seen)
+                    seen((view, &mut *faces), &asks, of.element, &mut known).index != 0
                 };
                 waits.iter().map(is_near).collect()
-            })
+            });
+            thread(s.interpreter).faces = faces;
+            near
         }
     };
     let far = waits.iter().zip(&near).filter(|(_, near)| !**near);
@@ -534,14 +546,18 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
             rendering::ask(s.interpreter, s.mem);
         }
         s.work.charge(targets.len() as u64);
+        let mut faces = thread(s.interpreter).faces.take();
         let found: Vec<Seen> = boxes::view(s.interpreter, s.mem, &styled, |view| {
             let of = |of: &Value| {
                 let r = node::of_value(cell(s.mem, *of, TARGET));
-                view.as_ref()
-                    .map_or_else(Seen::default, |view| seen(view, &asks, r, &mut known))
+                match view.as_ref().zip(faces.as_deref_mut()) {
+                    Some((view, faces)) => seen((view, faces), &asks, r, &mut known),
+                    None => Seen::default(),
+                }
             };
             targets.iter().map(of).collect()
         });
+        thread(s.interpreter).faces = faces;
         for (of, found) in targets.into_iter().zip(found) {
             set(s.mem, of, UPDATED, Value::number(now));
             let index = Value::int(found.index as i32);

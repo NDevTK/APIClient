@@ -1,8 +1,8 @@
 //! What an `svg` in a page shows: SVG 2 §3 Rendering Model, the elements in it painted in the order of the document, as Blink's
 //! SVGRootPainter and SVGShapePainter have them.
 //!
-//! Residual. Not covered: images and foreign elements, markers, patterns, masks that are images, lines that do not
-//! scale, and clips of several shapes that leave a part of each other out. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
+//! Residual. Not covered: images, markers, patterns, masks that are images, and lines that do not
+//! scale. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
 
 use crate::background;
 use crate::filter;
@@ -25,17 +25,18 @@ use renderer_faces::FaceTable;
 use renderer_heap::Ref;
 use renderer_layout::fragment::Point;
 use renderer_layout::lines::Faces;
-use renderer_layout::order::Space as Within;
+use renderer_layout::order::{Space as Within, Unit, drawn};
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{is, is_visible, opacity};
 use renderer_layout::unit::LayoutUnit;
+use renderer_svg::clip;
 use renderer_svg::figure::{Figure, moves, shape_of};
 use renderer_svg::length::measured;
 use renderer_svg::place::{self, Around, Used, inside, is_container, scale};
 use renderer_svg::stroke::{dashes, pen, rule};
 use renderer_svg::text::Laid;
-use renderer_svg::tree::{Tree, UNSEEN};
-use renderer_svg::view::{fitted, matrix, onto, view_box};
+use renderer_svg::tree::Tree;
+use renderer_svg::view::{fitted, onto, view_box};
 use std::sync::Arc;
 
 /// What takes the pieces of a drawing.
@@ -60,6 +61,8 @@ pub trait Canvas {
         is_own: bool,
     ) -> Within;
     fn put(&mut self, within: Within, clip: Option<u32>, shape: Shape, paint: Paint);
+    /// Paints the box of a `foreignObject` with all that is in it, before anything else of the drawing.
+    fn foreign(&mut self, unit: Unit);
     fn gap(&mut self, what: &'static str);
 }
 
@@ -79,6 +82,8 @@ pub type Letters<'a> = (&'a mut FaceTable, Pictures<'a>);
 /// Goes through the elements in an `svg`, one with each step.
 pub struct Walk {
     open: Vec<Level>,
+    /// The box of the `svg`; none for what a mask shows.
+    of: Option<Unit>,
 }
 
 struct Level {
@@ -114,17 +119,16 @@ fn is_line_first(style: &Style) -> bool {
 }
 
 impl Walk {
-    /// Of an `svg` whose border box is `snapped` in whole pixels and `size` large, with its content box `inner` in it. None where nothing
-    /// of it is rendered: SVGRootPainter::TransformToPixelSnappedBorderBox.
+    /// Of the `svg` of this box, whose content box is `inner` in it. None where nothing of it is rendered:
+    /// SVGRootPainter::TransformToPixelSnappedBorderBox.
     pub fn new(
         tree: &Tree<'_>,
         element: Ref<Node>,
-        (within, clip): (Within, Option<u32>),
-        [at, size]: [Point; 2],
+        (of, clip): (Unit, Option<u32>),
         [corner, inner]: [Point; 2],
         canvas: &mut dyn Canvas,
     ) -> Option<Walk> {
-        let snapped = pixels(at, size);
+        let snapped = pixels(of.at, of.fragment(tree.laid).size);
         if snapped.is_empty() || inner.iter().any(|side| *side <= LayoutUnit::ZERO) {
             return None;
         }
@@ -139,7 +143,7 @@ impl Walk {
             map = map.after(&fitted(tree, element, view, inner.map(f64::from)));
             port = [view[2] as f32, view[3] as f32];
         }
-        let within = canvas.moved(within, map);
+        let within = canvas.moved(of.space, map);
         let first = tree.children(element).next();
         let place = Place {
             around: Around { used: None, port },
@@ -153,7 +157,8 @@ impl Walk {
             place,
             behind: None,
         }];
-        Some(Walk { open })
+        let of = Some(of);
+        Some(Walk { open, of })
     }
 
     /// Of the element that masks the box of another one, in the group of that mask.
@@ -184,7 +189,7 @@ impl Walk {
             is_light: by.is_light || by.is_own && is_light(tree, of),
         };
         let open = vec![mask.shapes(tree, canvas)];
-        Some(Walk { open })
+        Some(Walk { open, of: None })
     }
 
     /// Paints the next element. Whether there is another.
@@ -202,7 +207,7 @@ impl Walk {
         let behind = tree.laid.mem.get(r).next().some();
         level.next = behind.filter(|_| level.has_others);
         if let Some(tag) = tree.tag(r)
-            && !UNSEEN.contains(&tag.as_str())
+            && tree.is_seen(r, !level.has_others)
         {
             let style = place.around.style(tree, r);
             if !style.hides() {
@@ -223,13 +228,17 @@ impl Walk {
         mut place: Place,
         canvas: &mut dyn Canvas,
     ) -> Option<Level> {
+        if tag == "foreignObject" {
+            // What its own style does to it is done as to any box.
+            self.foreign(tree, (r, style), &place, canvas);
+            return None;
+        }
         let (faces, pictures) = letters;
         let (within, port) = (place.within, place.around.port);
         let figure = Figure::of(tree, r, style, port);
         if figure.is_none() && !is_container(tag) && tag != "text" {
             canvas.gap(match tag {
                 "image" => "`image` in an SVG",
-                "foreignObject" => "`foreignObject`",
                 _ => return None,
             });
             return None;
@@ -257,14 +266,7 @@ impl Walk {
         if let Some(map) = moves(style, port, figure.as_ref()) {
             place.within = canvas.moved(within, map);
         }
-        let named = |name: &str| match style.named(name).items() {
-            [Item::Url(at), ..] => {
-                let address = &style.named(name).values().texts[*at as usize];
-                tree.named(r, &address.to_string())
-            }
-            _ => None,
-        };
-        if let Some(of) = named("clip-path") {
+        if let Some(of) = clip::named(tree, r, style, "clip-path") {
             let is_by_size =
                 tree.attribute(of, "clipPathUnits").as_deref() == Some("objectBoundingBox");
             let bounds = figure.as_ref().map(Figure::bounds);
@@ -336,6 +338,29 @@ impl Walk {
             }
             None => mask.begin(tree, canvas),
         })
+    }
+
+    /// Has the box of a `foreignObject` painted, unless a `use` or a mask has it, where it is not rendered: SVGUseElement.
+    fn foreign(
+        &self,
+        tree: &Tree<'_>,
+        (r, style): (Ref<Node>, &Style),
+        place: &Place,
+        canvas: &mut dyn Canvas,
+    ) {
+        let port = place.around.port;
+        let Some(of) = self.of.filter(|_| place.around.used.is_none()) else {
+            return;
+        };
+        let Ok(own) = place::boxed("foreignObject", style, port) else {
+            unreachable!("one that says no size has none");
+        };
+        let map = place::own_map(tree, r, style, port);
+        let within = map.map_or(place.within, |map| canvas.moved(place.within, map));
+        let at = (place::corner(own), within, place.clip);
+        if let Some(unit) = drawn(tree.laid, of, r, at) {
+            canvas.foreign(unit);
+        }
     }
 
     /// Paints the shape of an element; what is in it, if that is to be painted.
@@ -509,7 +534,7 @@ pub fn clip_box(
     clip_of(tree, of, Some(bounds), &place, canvas)
 }
 
-/// css-masking-1 §3.5 The clipPath element, as ClipPathClipper::PathBasedClip has it: the shapes in it as one. None where nothing is left.
+/// Clips by the shapes of an element that a property names. None where nothing is left.
 fn clip_of(
     tree: &Tree<'_>,
     of: Ref<Node>,
@@ -517,57 +542,11 @@ fn clip_of(
     place: &Place,
     canvas: &mut dyn Canvas,
 ) -> Option<Option<u32>> {
-    if tree.tag(of).as_deref() != Some("clipPath") {
-        // One that names no clip is as if it were not there.
-        return Some(place.clip);
-    }
-    let own = tree.style(of);
-    let mut port = place.around.port;
-    let mut map = moves(&own, port, None).unwrap_or(Flat::IDENTITY);
-    if tree.attribute(of, "clipPathUnits").as_deref() == Some("objectBoundingBox") {
-        let bounds = bounds?;
-        port = [1.0; 2];
-        map = onto(bounds).after(&map);
-    }
-    let (mut whole, mut own_rule, mut count) = (Path::new(), Rule::NonZero, 0);
-    for child in tree.children(of) {
-        if tree.tag(child).is_none() {
-            continue;
-        }
-        let style = tree.style(child);
-        if style.hides() || !is_visible(&style) {
-            continue;
-        }
-        let Some(figure) = Figure::of(tree, child, &style, port) else {
-            if matches!(tree.tag(child).as_deref(), Some("use" | "text")) {
-                canvas.gap("`use` or text in a `clipPath`");
-            }
-            continue;
-        };
-        let map = moves(&style, port, Some(&figure)).unwrap_or(Flat::IDENTITY);
-        let path = match figure {
-            Figure::Rect(rect) => Path::rect(rect),
-            Figure::Path(path) => path,
-        };
-        whole.add(&path.mapped(&matrix(&map)));
-        (own_rule, count) = (rule(&style, "clip-rule"), count + 1);
-    }
-    if count > 1 {
-        own_rule = Rule::NonZero;
-    }
-    let shape = Shape::Path(whole.mapped(&matrix(&map)), own_rule);
-    let mut clip = canvas.clipped(place.within, place.clip, shape);
-    if let [Item::Url(at)] = own.named("clip-path").items()
-        && let Some(next) = tree.named(
-            of,
-            &own.named("clip-path").values().texts[*at as usize].to_string(),
-        )
-        && next != of
-    {
-        canvas.gap("a `clipPath` that is clipped itself");
-        clip = place.clip;
-    }
-    (count > 0).then_some(clip)
+    let port = place.around.port;
+    let all = clip::of(tree, of, (bounds, port), &mut |gap| canvas.gap(gap))?;
+    Some(all.into_iter().fold(place.clip, |clip, (path, rule)| {
+        canvas.clipped(place.within, clip, Shape::Path(path, rule))
+    }))
 }
 
 /// §13 Painting: the area and the lines of a shape.

@@ -158,6 +158,7 @@ pub fn laid_out<R>(
         run: &run,
         style: &style,
         style_in: &style_in,
+        drawn: |_, _, _| None,
         scrolled: &|_| Default::default(),
         base: Default::default(),
         is_resting: false,
