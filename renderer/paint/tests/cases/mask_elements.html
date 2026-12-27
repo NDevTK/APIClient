@@ -1,0 +1,15 @@
+<!doctype html><style>
+html { overflow: hidden } body { margin: 0; font: 16px/20px Ahem; width: 200px } div { width: 60px; height: 24px; background: #369; margin: 3px; padding: 3px; border: 2px solid #c30; float: left } svg { display: block; float: left }
+.a { mask: url(#round) } .b { mask: url(#half) content-box } .c { mask: url(#none) } .d { mask-image: linear-gradient(#a0a0a0, #a0a0a0); mask-mode: luminance } .e { mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0) }
+.f { mask: linear-gradient(#000 0 0) 6px 6px / 20px 20px no-repeat subtract, linear-gradient(#000a 0 0) } .g { mask: linear-gradient(#000 0 0) 6px 6px / 20px 20px no-repeat intersect, linear-gradient(#000a 0 0) } .h { mask: url(#round) exclude, linear-gradient(to right, #000, transparent); opacity: .7 } .i { mask: url(#light) luminance; mask-mode: alpha }
+</style><svg width=200 height=80 viewBox="0 0 100 40"><defs>
+<mask id=round style="mask-type:alpha" maskUnits=userSpaceOnUse x=4 y=2 width=40 height=20><path d="M4 2h30a6 6 0 0 1 6 6v20h-36z" fill=#123/></mask>
+<mask id=half maskContentUnits=objectBoundingBox><path d="M0 0H.5V1H0z" fill=#fff /><path d="M.5 0H1V.5H.5z" fill=#0a0 /></mask>
+<mask id=light><path d="M0 0h50v30H0z" fill=#fff /><path d="M0 0h20v10H0z" fill="#f00" opacity=.5 /></mask>
+<mask id=self><g mask=url(#self)><path d="M60 0h10v20H60z" fill=#fff /></g></mask>
+<mask id=inner><g mask=url(#round)><path d="M0 0h60v40H0z" fill=#fff /></g></mask><mask id=empty></mask></defs>
+<g mask=url(#light) opacity=.8><path d="M0 0h15v15H0z" fill=#063 /><path d="M10 5h15v15H10z" fill=#c30 /></g>
+<g mask=url(#half) transform="translate(26 1)"><path d="M0 0h10v8H0z" fill=#063 /><g transform="scale(1.5)"><path d="M8 2h6v8H8z" fill=#c30 /></g></g>
+<path d="M50 2h16v14H50z" fill=#369 mask=url(#half) /><path d="M60 2h12v14H60z" fill=#693 mask=url(#self) /><path d="M74 2h10v14H74z" fill=#936 mask=url(#none) /><path d="M86 2h10v14H86z" fill=#936 mask=url(#empty) />
+<path d="M2 22h40v14H2z" fill=#639 mask=url(#inner) /><path d="M46 22h12v14H46z" fill=#639 mask=url(#defs) /><rect x=62 y=22 width=12 height=14 fill=none stroke=#063 stroke-width=2 mask=url(#half) />
+</svg><div class=a>ab</div><div class=b>ab</div><div class=c></div><div class=d>x</div><div class=e></div><div class=f></div><div class=g></div><div class=h>x</div>

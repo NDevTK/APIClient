@@ -4,7 +4,7 @@
 //! beginning. The next diffs build: shadows and pictures behind a box. Absence shows as: a gap beside the picture, and an area that is
 //! empty.
 
-use crate::background::{self, Ground, Kind, has_mask};
+use crate::background::{self, Ground, Kind, Layer, has_mask};
 use crate::bars;
 use crate::border;
 use crate::control;
@@ -193,6 +193,10 @@ impl Canvas for Drawing {
         let within = Drawing::faded(self, within, clip, opacity);
         self.isolate(within.group);
         within
+    }
+
+    fn grouped(&mut self, within: Space, mode: Mode, is_light: bool) -> Space {
+        Drawing::grouped(self, within, mode, is_light)
     }
 
     fn put(&mut self, within: Space, clip: Option<u32>, shape: Shape, paint: Paint) {
@@ -466,11 +470,7 @@ impl Drawing {
         if !has_mask(style) {
             return;
         }
-        let space = self.faded(unit.space, unit.clip, 1.0);
-        self.isolate(space.group);
-        let group = space.group.expect("just made") as usize;
-        self.painted.list.groups[group].mode = Mode::DstIn;
-        self.held[group].has = Has::More;
+        let space = self.grouped(unit.space, Mode::DstIn, false);
         let fragment = unit.fragment(laid);
         let area = pixels(unit.at, fragment.size);
         let ground = Ground {
@@ -478,14 +478,20 @@ impl Drawing {
             border: border::widths(style),
             padding: fragment.padding.map(LayoutUnit::float),
         };
+        // §3.1: an image that is not there, for good or not yet, is transparent, and so nothing of the box is seen.
+        self.put_with((space, None), Shape::Rect(area), Paint::Color([0; 4]));
+        if background::waits(style, page.image) {
+            return;
+        }
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
         let of = (style, page.image, Kind::Mask);
         let layers = background::layers(of, ground, None, current, gaps);
-        // §3.1: an image that is not there, for good or not yet, is transparent, and so nothing of the box is seen.
-        self.put_with((space, None), Shape::Rect(area), Paint::Color([0; 4]));
-        for (shape, paint) in layers {
-            self.put_with((space, None), shape, paint);
+        self.lay((space, None), layers);
+        if let Some(of) = background::element(style, ground) {
+            debug_assert!(self.walk.is_none(), "one drawing is painted at a time");
+            let tree = &svg::Tree { laid };
+            self.walk = svg::Walk::masks(tree, unit.shown(laid).of, &of, space, self);
         }
     }
 
@@ -525,6 +531,31 @@ impl Drawing {
         }
     }
 
+    fn lay(&mut self, (space, clip): In, layers: Vec<Layer>) {
+        for layer in layers {
+            let space = match layer.is_light {
+                true => self.grouped(space, layer.mode, true),
+                false => space,
+            };
+            self.put_with((space, clip), layer.shape, layer.paint);
+            if !layer.is_light {
+                let last = self.painted.list.items.last_mut();
+                last.expect("just put").mode = layer.mode;
+            }
+        }
+    }
+
+    /// The space of a group that is laid so on what is below it, whatever is in it.
+    fn grouped(&mut self, within: Space, mode: Mode, is_light: bool) -> Space {
+        let space = self.faded(within, None, 1.0);
+        self.isolate(space.group);
+        let group = space.group.expect("just made") as usize;
+        let of = &mut self.painted.list.groups[group];
+        (of.mode, of.is_light) = (mode, is_light);
+        self.held[group].has = Has::More;
+        space
+    }
+
     /// The space of a group that is drawn as one picture once it is told so by `isolate`.
     fn faded(&mut self, mut space: Space, clip: Option<u32>, opacity: f32) -> Space {
         let parent = space.group;
@@ -535,6 +566,7 @@ impl Drawing {
             begins_below: false,
             mode: Mode::SrcOver,
             clip: None,
+            is_light: false,
         });
         space.group = Some(list.groups.len() as u32 - 1);
         let (place, has) = ((space, clip), Has::Nothing);
@@ -602,7 +634,7 @@ impl Drawing {
         let list = &mut self.painted.list;
         for group in &mut list.groups {
             // A mask is nothing where none of its layers is.
-            group.begins_below = self.has_text && group.mode == Mode::SrcOver;
+            group.begins_below = self.has_text && group.mode == Mode::SrcOver && !group.is_light;
         }
         // What is blended in a group is blended with that alone.
         for at in 0..list.groups.len() {
@@ -662,9 +694,8 @@ impl Drawing {
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
         let said = (style, page.image, Kind::Background);
-        for (shape, paint) in background::layers(said, ground, Some(page.canvas), current, gaps) {
-            self.put_with(place_in, shape, paint);
-        }
+        let layers = background::layers(said, ground, Some(page.canvas), current, gaps);
+        self.lay(place_in, layers);
         Some(of)
     }
 
@@ -783,11 +814,9 @@ impl Drawing {
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
-        for (shape, paint) in
-            background::layers((style, image, Kind::Background), whole, None, current, gaps)
-        {
-            self.put_with(place_in, shape, paint);
-        }
+        let of = (style, image, Kind::Background);
+        let layers = background::layers(of, whole, None, current, gaps);
+        self.lay(place_in, layers);
     }
 
     /// What a replaced element shows, in its content box.
@@ -867,11 +896,9 @@ impl Drawing {
         }
         if !is_canvas && !area.rect.is_empty() {
             let gaps = &mut self.painted.gaps;
-            for (shape, paint) in
-                background::layers((style, image, Kind::Background), whole, None, current, gaps)
-            {
-                self.put_with(clip, shape, paint);
-            }
+            let of = (style, image, Kind::Background);
+            let layers = background::layers(of, whole, None, current, gaps);
+            self.lay(clip, layers);
         }
         for (shape, paint) in
             shadow::shadows(style, area.inside(whole.border), [true, covers], current)
