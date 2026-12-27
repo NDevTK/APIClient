@@ -1,7 +1,7 @@
 //! A table that is given Ahem, whose letters are all as wide as the text is high, as the machine's one font.
 
 use renderer_faces::{Ask, FaceTable, Font, Question};
-use renderer_layout::lines::Faces;
+use renderer_layout::lines::{Faces, Units};
 use renderer_layout::style::{
     Collapse, Family, Float, Font as Asked, Length, LineHeight, TextAlign, TextStyle,
 };
@@ -32,6 +32,7 @@ fn style(families: &[&str]) -> TextStyle {
         align: TextAlign::Start,
         indent: Length::ZERO,
         is_rtl: false,
+        bidi: "normal",
         tab_size: LineHeight::Times(Float::of(8.0)),
         transform: Vec::new(),
         word_break: "normal",
@@ -90,7 +91,12 @@ fn a_text_waits_for_its_faces_and_then_no_more() {
     );
     assert!(table.has(&style, &text) && table.asks().is_empty());
     let mut widths = vec![5.0];
-    table.advances(&style, &text, &mut widths);
+    table.advances(
+        &style,
+        &text,
+        Units::is_from_left(0..text.len()),
+        &mut widths,
+    );
     let is_near = |(is, stated): (&f32, f32)| (is - stated).abs() < 1.0 / 1024.0;
     let mut all = widths.iter().zip([5.0, 21.0, 24.0, 21.0]);
     assert!(all.all(is_near), "{widths:?}");
@@ -127,7 +133,12 @@ fn a_machine_may_have_no_font() {
         answer(&mut table, |_| None);
     }
     let mut widths = Vec::new();
-    table.advances(&style, &text, &mut widths);
+    table.advances(
+        &style,
+        &text,
+        Units::is_from_left(0..text.len()),
+        &mut widths,
+    );
     assert_eq!(widths, [0.0]);
     let mut table = FaceTable::default();
     while !table.has(&style, &text) {
@@ -138,6 +149,11 @@ fn a_machine_may_have_no_font() {
             }
         }
     }
-    table.advances(&style, &text, &mut widths);
+    table.advances(
+        &style,
+        &text,
+        Units::is_from_left(0..text.len()),
+        &mut widths,
+    );
     assert_eq!(widths, [0.0, 0.0]);
 }

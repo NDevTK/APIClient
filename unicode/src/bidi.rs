@@ -65,7 +65,7 @@ impl Class {
 const DEEPEST: u8 = 125;
 
 /// The level of each code point of a text, whose paragraphs begin at `base` where that is given, or else at what P2 and P3 find for each.
-/// What X9 takes out has the level of what is before it. A paragraph ends with a separator (B).
+/// What X9 takes out has the level of what is behind it. A paragraph ends with a separator (B).
 pub fn levels(text: &[u32], base: Option<bool>) -> Vec<u8> {
     let classes: Vec<Class> = text.iter().map(|c| class(*c)).collect();
     let mut levels = Vec::with_capacity(text.len());
@@ -77,6 +77,11 @@ pub fn levels(text: &[u32], base: Option<bool>) -> Vec<u8> {
         paragraph(text, classes, u8::from(base), &mut levels);
     }
     levels
+}
+
+/// The direction of a paragraph by P2 and P3, or none for one without a strong character.
+pub fn base(text: &[u32]) -> Option<bool> {
+    first_strong(&text.iter().map(|c| class(*c)).collect::<Vec<_>>())
 }
 
 /// P2 and P3: whether the first strong character that is in no isolate goes from the right. For X5c the classes from the isolate's own on.
@@ -125,9 +130,9 @@ fn paragraph(text: &[u32], given: &[Class], base: u8, levels: &mut Vec<u8>) {
             levels[i] = base;
         }
     }
-    // X9: what was taken out goes with what is before it.
+    // X9: what was taken out goes with what is behind it, as ICU has it in Chrome 159.
     let mut last = base;
-    for (level, class) in levels.iter_mut().zip(given) {
+    for (level, class) in levels.iter_mut().zip(given).rev() {
         if class.is_removed() {
             *level = last;
         }

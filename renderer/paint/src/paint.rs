@@ -33,7 +33,7 @@ use renderer_dom::Node;
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
 use renderer_layout::fields::Look;
-use renderer_layout::fragment::{Fragment, Line, Point, Shows};
+use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
 use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
@@ -293,14 +293,19 @@ impl Default for Slice {
     }
 }
 
-/// How wide the parts of an item are in the lines before one, and in those behind it.
-fn widths_beside(lines: &[Line], line: usize, item: u32) -> [LayoutUnit; 2] {
-    let wide = |lines: &[Line]| {
-        let pieces = lines.iter().flat_map(|line| &line.pieces);
-        let own = pieces.filter(|piece| piece.item == item);
-        own.fold(LayoutUnit::ZERO, |sum, piece| sum + piece.size[0])
-    };
-    [wide(&lines[..line]), wide(&lines[line + 1..])]
+/// How wide the parts of an inline box are before one of them, and behind it.
+fn widths_beside(lines: &[Line], own: &Piece) -> [LayoutUnit; 2] {
+    let pieces = lines.iter().flat_map(|line| &line.pieces);
+    let parts = pieces.filter(|piece| piece.item == own.item);
+    let mut wide = [LayoutUnit::ZERO; 2];
+    let mut is_behind = false;
+    for piece in parts {
+        match std::ptr::eq(piece, own) {
+            true => is_behind = true,
+            false => wide[usize::from(is_behind)] += piece.size[0],
+        }
+    }
+    wide
 }
 
 fn background(style: &Style) -> Option<[u8; 4]> {
@@ -1127,13 +1132,14 @@ impl Drawing {
                 _ => &laid.contents.get(unit.of).text,
             };
             let mut all = Vec::new();
-            faces.advances(
-                text,
-                &inline.units[from as usize..caret.at as usize],
-                &mut all,
-            );
+            faces.advances(text, &inline.units, piece.units(), &mut all);
             let own = faces.metrics(text);
-            let across = LayoutUnit::of(all.iter().sum::<f32>());
+            let before = &all[..(caret.at - from) as usize];
+            let before = LayoutUnit::of(before.iter().sum::<f32>());
+            let across = match piece.is_rtl() {
+                true => piece.size[0] - before,
+                false => before,
+            };
             let size = [LayoutUnit::whole(1), own.ascent + own.descent];
             let color = color(style, "caret-color").or_else(|| color(style, "color"));
             if let Some(color) = color {
@@ -1145,7 +1151,6 @@ impl Drawing {
             (Shows::Text(from, to), OfText::Text(.., text)) => {
                 work.charge(u64::from(to - from));
                 let ascent = faces.metrics(text).ascent;
-                let range = from as usize..to as usize;
                 let place = [at[0].float(), (at[1] + ascent).float()];
                 let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
                 let of = (faces, page.pictures);
@@ -1153,7 +1158,7 @@ impl Drawing {
                     outlines,
                     is_masked,
                     pictures,
-                } = glyphs::drawn(of, text, &inline.units, range, place, current[3]);
+                } = glyphs::drawn(of, text, &inline.units, piece.units(), place, current[3]);
                 let mut decoration = own.decoration(piece.item);
                 let (mut under, mut over) = (Vec::new(), Vec::new());
                 while let Some(of) = decoration {
@@ -1211,7 +1216,7 @@ impl Drawing {
                     self.put(place_in, shape, color);
                 }
             }
-            (Shows::Inline, _) => {
+            (Shows::Inline(ends), _) => {
                 // CSS 2 §9.2.1.1: a block breaks the inline boxes around it, which have no part beside it.
                 let mut beside = lines[line]
                     .pieces
@@ -1220,12 +1225,6 @@ impl Drawing {
                 if beside.any(|item| matches!(item, OfText::Block(_))) {
                     return;
                 }
-                let is_in = |line: Option<&Line>| {
-                    let mut pieces = line.into_iter().flat_map(|line| &line.pieces);
-                    pieces.any(|of| of.item == piece.item)
-                };
-                let before = line.checked_sub(1).and_then(|line| lines.get(line));
-                let ends = [!is_in(before), !is_in(lines.get(line + 1))];
                 let padding = ["top", "right", "bottom", "left"].map(|side| {
                     let of = style.named(&format!("padding-{side}")).number();
                     of.map_or(0.0, |(width, _)| width as f32)
@@ -1233,7 +1232,7 @@ impl Drawing {
                 let of = (style, page.image);
                 let has_image = !is(style.named("background-image"), "none");
                 let beside = match has_image && ends != [true; 2] {
-                    true => widths_beside(lines, line, piece.item),
+                    true => widths_beside(lines, piece),
                     false => [LayoutUnit::ZERO; 2],
                 };
                 let beside = match has(style, "direction", "rtl") {
