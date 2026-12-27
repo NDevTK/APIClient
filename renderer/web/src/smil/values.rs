@@ -517,6 +517,29 @@ fn far(one: &str, other: &str, is_path: bool) -> f64 {
     all.sum::<f64>().sqrt()
 }
 
+/// How much further in one time through its values an element is when it makes something else of its target. None where it does not.
+pub fn stands(said: &Said<'_>) -> Option<f64> {
+    if said.tag == "set" {
+        return None;
+    }
+    let function = Function::of(said, said.path.is_some())?;
+    if function.mode != Mode::Discrete {
+        return Some(0.0);
+    }
+    let count = match function.how {
+        How::Values => function.values.len(),
+        _ => 2,
+    } as f64;
+    let next = match function.times.is_empty() {
+        true => ((said.share * count).floor() + 1.0) / count,
+        false => {
+            let next = function.times.iter().find(|time| **time > said.share);
+            next.copied().unwrap_or(1.0)
+        }
+    };
+    Some(next.min(1.0) - said.share)
+}
+
 /// What an element makes of its target. None where its attributes say none.
 pub fn does(said: &Said<'_>) -> Option<Does> {
     let whole = Said {

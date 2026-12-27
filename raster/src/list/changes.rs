@@ -227,9 +227,8 @@ impl Same {
         self.transform(*transform, of.transform)
             && self.clip(*clip, of.clip)
             && self.group(*group, of.group)
-            && *mode == of.mode
-            && *shape == of.shape
-            && *paint == of.paint
+            && (std::ptr::eq(own, of)
+                || *mode == of.mode && *shape == of.shape && *paint == of.paint)
             && (self.swatches || !matches!(paint, Paint::Pattern(_)))
     }
 

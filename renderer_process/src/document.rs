@@ -10,7 +10,7 @@ use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Question, Record, Sighting};
-use renderer_solver::{Ask, Came, Explorer, Picture};
+use renderer_solver::{Ask, Came, Explorer, Shown};
 use renderer_solver::{Comes, Finding};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -47,6 +47,8 @@ pub struct Document<'s> {
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
     pub runs: bool,
+    /// The moment that it said last at which something of it moves.
+    moves: Option<u32>,
     /// How much work it did.
     pub done: u64,
 }
@@ -108,6 +110,7 @@ impl<'s> Document<'s> {
             content: Vec::new(),
             inputs: 0,
             runs: false,
+            moves: None,
             done: 0,
         }
     }
@@ -210,21 +213,19 @@ impl<'s> Document<'s> {
     }
 
     /// Goes on with the picture of the visit. The next one once it is whole, with what was left out of it said, and when the page was so.
-    pub fn paint(
-        &mut self,
-        quantum: u32,
-        say: &mut dyn FnMut(Said),
-    ) -> Option<(u32, Box<Picture>)> {
+    pub fn paint(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Option<(u32, Shown)> {
         let State::Solving(explorer) = &mut self.state else {
             return None;
         };
-        let (at, picture) = explorer.paint(quantum)?;
-        for what in &picture.painted.gaps {
-            if let Some((what, on)) = self.gaps.of(what, true) {
-                say(Said::Gap(what, on));
+        let (at, shown) = explorer.paint(quantum)?;
+        if let Shown::Page(picture) = &shown {
+            for what in &picture.painted.gaps {
+                if let Some((what, on)) = self.gaps.of(what, true) {
+                    say(Said::Gap(what, on));
+                }
             }
         }
-        Some((at as u32, Box::new(picture)))
+        Some((at as u32, shown))
     }
 
     /// The document at rest goes on for as much work, so many milliseconds after the page began.
@@ -396,8 +397,26 @@ impl<'s> Document<'s> {
         let rests = !self.runs && (self.work == 0 || *waits != Waits::Answers);
         if rests {
             self.work = 0;
+            self.moves = None;
         }
         rests
+    }
+
+    /// The window takes another picture of the visit from now on, or no more until it says so.
+    pub fn looks(&mut self, is_on: bool) {
+        if let State::Solving(explorer) = &mut self.state {
+            explorer.looks(is_on);
+        }
+    }
+
+    /// When something that the person sees of the visit at rest moves, once for each such moment.
+    pub fn moves(&mut self) -> Option<u32> {
+        let State::Solving(explorer) = &self.state else {
+            return None;
+        };
+        let rests = !self.runs && self.work == 0;
+        let at = explorer.moves_at().filter(|_| rests)?.ceil() as u32;
+        (self.moves.replace(at) != Some(at)).then_some(at)
     }
 }
 

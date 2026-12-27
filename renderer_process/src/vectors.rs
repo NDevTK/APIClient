@@ -119,7 +119,7 @@ impl Vectors {
             return list;
         }
         let mut new = List {
-            items: Vec::with_capacity(list.items.len()),
+            items: Vec::with_capacity(list.items.len()).into(),
             ..list
         };
         for item in list.items {
@@ -206,7 +206,7 @@ mod tests {
             mode: Mode::SrcOver,
         };
         List {
-            items: vec![item],
+            items: vec![item].into(),
             ..List::default()
         }
     }

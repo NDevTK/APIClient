@@ -365,6 +365,41 @@ impl Resolver {
         Some(maker.made_over(&subject, &over, How::Once).0)
     }
 
+    /// The style of an element with what its animations make of it now, once it has its own.
+    pub fn moved(
+        &self,
+        maker: &mut Maker,
+        rules: &Scopes,
+        of: Matching<'_>,
+        element: Ref<Node>,
+    ) -> Option<Arc<Style>> {
+        let entry = self.entries.get(element)?;
+        let around = shadow::around(of.store, of.mem, element);
+        let around = around.and_then(|r| self.entries.get(r));
+        let root = self.root_style(of.mem, element);
+        let subject = Subject {
+            rules,
+            of,
+            element,
+            around: around.map(|entry| &entry.style),
+            root: root.as_ref(),
+            found: &self.holding(
+                maker,
+                rules,
+                of,
+                (element, false),
+                &entry.rules,
+                &Cell::new(false),
+            ),
+            containers: &|| self.sizes(of, element, false),
+        };
+        let layers = of.elements.effects(element, None);
+        Some(match layers.is_empty() {
+            true => entry.plain.clone(),
+            false => maker.moved(&subject, &entry.plain, &layers),
+        })
+    }
+
     /// The style that a child of an element would have by these declarations alone, once the element has its own; or what they are to an
     /// element that is around nothing.
     pub fn within(

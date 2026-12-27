@@ -143,13 +143,7 @@ impl Timing {
             _ => overall.floor(),
         };
         // "Directed progress".
-        let is_odd = iteration.is_finite() && iteration % 2.0 == 1.0;
-        let is_forwards = match self.direction {
-            Direction::Normal => true,
-            Direction::Reverse => false,
-            Direction::Alternate => !is_odd,
-            Direction::AlternateReverse => is_odd,
-        };
+        let is_forwards = self.is_forwards(iteration);
         let directed = if is_forwards { simple } else { 1.0 - simple };
         let is_before = match is_forwards {
             true => phase == Phase::Before,
@@ -160,6 +154,17 @@ impl Timing {
             directed: Some(directed),
             iteration: Some(iteration),
             is_before,
+        }
+    }
+
+    /// Whether an iteration goes from its beginning to its end.
+    pub fn is_forwards(&self, iteration: f64) -> bool {
+        let is_odd = iteration.is_finite() && iteration % 2.0 == 1.0;
+        match self.direction {
+            Direction::Normal => true,
+            Direction::Reverse => false,
+            Direction::Alternate => !is_odd,
+            Direction::AlternateReverse => is_odd,
         }
     }
 
