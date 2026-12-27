@@ -14,6 +14,7 @@ use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::others;
 use crate::others::Posting;
+use crate::picker::Picker;
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
@@ -142,7 +143,9 @@ record! {
         pub order: f64,
         /// How often something was drawn on a canvas.
         pub drawn: u32,
-        gap3: u32,
+        /// How many pickers were opened, and the one that is.
+        pub picked: u32,
+        pub picker: Ref<Picker>,
     }
 }
 
@@ -188,6 +191,21 @@ pub fn holds(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 
 pub fn is_touched(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(site(interpreter, mem)).touched != 0
+}
+
+/// §6.4.2 "consume user activation" of the transient one.
+pub fn is_used(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    mem.edit(site).touched_at = f64::NEG_INFINITY;
+}
+
+/// The document whose realm runs, which `begin` just gave its window, is the browser's own: the outermost of a tree of its own, and none of the
+/// policies of the page that it was made for is about it.
+pub fn is_own_document(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    root::begin(interpreter, mem, None);
+    let own = window(interpreter, mem);
+    let of = mem.edit(own);
+    (of.container, of.policy) = (Ref::NONE, 0);
 }
 
 /// §6.4.1 "transient activation", which Chrome 159 lets last for five seconds.

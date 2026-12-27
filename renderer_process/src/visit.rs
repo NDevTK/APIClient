@@ -154,6 +154,7 @@ pub fn done(own: u32, input: &Given) -> Input {
     match input {
         Given::Window { window } => Input::Window(own, sizes(window)),
         Given::Retires => Input::Retires(own),
+        Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
         Given::Windows { change } => Input::Windows(became(change)),
@@ -450,6 +451,27 @@ fn happened(of: Happened) -> Option<Did> {
                 },
             },
         },
+        Happened::Picks {
+            number,
+            field: [left, top, right, bottom],
+            size: [width, height],
+            bar,
+            is_rtl,
+        } => Did::Picks {
+            picker: told::Picks {
+                number,
+                field: told::Sides {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+                size: Size { width, height },
+                bar,
+                is_rtl,
+            },
+        },
+        Happened::PickerGone(picker) => Did::PickerGone { picker },
         Happened::ContentLoaded => Did::ContentLoaded,
         Happened::Loaded => Did::Loaded,
         Happened::Cookie(cookie) => Did::Cookie {

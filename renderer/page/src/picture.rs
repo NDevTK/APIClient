@@ -28,7 +28,9 @@ use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
-use renderer_web::{canvas, document, frames, member, node, rendering, scheme, sheets, window};
+use renderer_web::{
+    canvas, document, frames, member, node, picker, rendering, scheme, sheets, window,
+};
 use std::sync::Arc;
 use std::task::Poll;
 
@@ -373,7 +375,9 @@ impl Pages<'_> {
             shows[0] = mix(shows[0], Changes::count(mem, document));
             shows[1] = mix(shows[1], frames.scrolled);
             shows[4] = frames.wheels;
-            (!tasks::is_render_blocked(interpreter, mem)).then_some(shows)
+            let waits =
+                tasks::is_render_blocked(interpreter, mem) || picker::waits(interpreter, mem);
+            (!waits).then_some(shows)
         };
         self.at_root(world, number, shows)?
     }

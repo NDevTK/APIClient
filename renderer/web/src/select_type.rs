@@ -1,11 +1,10 @@
 //! HTML §4.10.7 The select element, what a person does to one, as SelectType of Blink has it for a drop-down box (MenuListSelectType) and
 //! for a list box (ListBoxSelectType), with TypeAhead for the letters that look for an option.
 //!
-//! Residual. Not covered: the list of a drop-down box, which no act opens; the option that the keys are at without selecting it
-//! (`:-internal-multi-select-focus`); a list box that goes to the option which the page or a script selects; and one that scrolls on while
-//! the pointer is held beyond its edge. The next diffs build: a picker as a document of its own, that mark of an option, the task of
-//! `comes_in_view` from the parser and the setters, and the scroll by the clock of the frames. Absence shows as: a drop-down box that
-//! changes by its keys alone, and a list box that begins at its first row whatever is selected.
+//! Residual. Not covered: the option that the keys are at without selecting it (`:-internal-multi-select-focus`); a list box that goes to the
+//! option which the page or a script selects; and one that scrolls on while the pointer is held beyond its edge. The next diffs build: that
+//! mark of an option, the task of `comes_in_view` from the parser and the setters, and the scroll by the clock of the frames. Absence shows
+//! as: a list box that begins at its first row whatever is selected.
 
 use crate::control::{self, hold};
 use crate::event;
@@ -46,6 +45,8 @@ pub enum Does {
     Fires(Fires),
     /// HTML §4.10.22.2 "Implicit submission".
     Submits,
+    /// Its list drops down: `picker::opens`.
+    Opens,
 }
 
 /// What of the acts on a select outlasts them.
@@ -414,6 +415,11 @@ pub fn keydown(
         meta,
         shift,
     } = keys;
+    // LayoutThemeLinux: `PopsMenuByAltDownUpOrF4Key`.
+    let is_arrow = matches!(key, "ArrowDown" | "ArrowUp");
+    if is_menu && (key == "F4" || alt && is_arrow) {
+        return Ok(Some(Does::Opens));
+    }
     if is_menu && (alt || control || meta || shift) {
         return Ok(None);
     }
@@ -522,7 +528,7 @@ pub fn keypress(
     let is_going = !kept.typed.is_empty() && now - kept.typed_at <= SESSION;
     let mut options = Options::of(s, select)?;
     if typed == ' ' && is_menu && !is_going {
-        return Ok(Some(Does::Fires(Fires::Nothing)));
+        return Ok(Some(Does::Opens));
     }
     if typed == ' ' && !is_menu && kept.is_apart {
         return toggles(s, select);

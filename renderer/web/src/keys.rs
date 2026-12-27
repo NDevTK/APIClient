@@ -13,7 +13,7 @@ use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::typing;
 use crate::visit::{Key, Keys};
-use crate::{control, document, event, frames, page_focus, pointer, tasks, view, window};
+use crate::{control, document, event, frames, page_focus, picker, pointer, tasks, view, window};
 use renderer_dom::Node;
 use renderer_dom::focus as kept;
 use renderer_heap::{List, Mem, Ref, Value};
@@ -41,8 +41,9 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let cells: Vec<Value> = texts.into_iter().chain(numbers).chain(is).collect();
     let cells = List::default().extend(mem, cells);
     let given = Row::value(Row::of(mem, cells));
-    // They go to the document that has the focus. Who runs the page knows which of its renderers has that.
-    let focused = page_focus::focused(interpreter, mem);
+    // They go to the picker that is open, or to the document that has the focus. Who runs the page knows which of its renderers has that.
+    let focused = picker::has_keys(interpreter, mem);
+    let focused = focused.or_else(|| page_focus::focused(interpreter, mem));
     let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
     let realm = realm.unwrap_or(interpreter.realm);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
@@ -191,6 +192,10 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     let by = person::key_of(states, at);
     let is_choice = select_type::is_select(states, at) && !states.is_disabled(at);
     match s.stage() {
+        0 if picker::is_own(s.interpreter, s.mem) => match of.is_down {
+            true => picker::types(s, (&of.key, &of.text), of.keys),
+            false => Next::Return(Value::UNDEFINED),
+        },
         0 => {
             // §6.4.2 "activation triggering input event".
             if of.is_down && of.key != "Escape" {
@@ -235,6 +240,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             };
             match found {
                 Some(Does::Submits) => s.to(CHANGED),
+                Some(Does::Opens) => s.run_last(web(store).picker_opens, [Value::object(at)]),
                 Some(Does::Fires(fires)) => {
                     if fires == Fires::Nothing {
                         return Next::Return(Value::UNDEFINED);

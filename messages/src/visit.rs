@@ -244,6 +244,8 @@ choice! {
         /// Whether the document that another renderer has in this window may have a use for the wheel: something in it goes, or a script of it hears
         /// of turns and may cancel them. It may until this is said.
         Holds { window: Navigable, is_held: bool, } = 15,
+        /// Nobody shows the picker of this number that the page asked for: see `Did::Picks`.
+        PickerRefused { picker: u32, } = 16,
     }
 }
 
@@ -368,6 +370,34 @@ choice! {
         /// The pointer is over a container whose document another renderer has, at this place of its content box, so that the act of this number
         /// is for that document: it comes there first, or leaves where `leaves`.
         Passes { act: u32, window: Navigable, at: Place, enters: bool, leaves: bool, } = 18,
+        /// A field opens its picker, HTML §4.10.5.4 "show the picker, if applicable", which is a document of its own that the window shows above
+        /// all others. The answer is `ToRenderer::Picker` or `Input::PickerRefused`.
+        Picks { picker: Picks, } = 19,
+        /// The picker of this number is closed. Its document stands until `Input::Retires`.
+        PickerGone { picker: u32, } = 20,
+    }
+}
+
+record! {
+    pub struct Picks {
+        /// Greater than those before it.
+        pub number: u32,
+        /// What is seen of its field, in the pixels of the window of the document that says this.
+        pub field: Sides,
+        /// How large it is as a whole, and how much wider where the window has less room below and above the field than it is high.
+        pub size: Size,
+        pub bar: u32,
+        /// It begins at the field's right side.
+        pub is_rtl: bool,
+    }
+}
+
+record! {
+    pub struct Sides {
+        pub left: u32,
+        pub top: u32,
+        pub right: u32,
+        pub bottom: u32,
     }
 }
 

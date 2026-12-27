@@ -26,6 +26,7 @@ use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
 use crate::others;
+use crate::picker;
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
@@ -1203,11 +1204,34 @@ fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: 
     request::ask(interpreter, mem, r);
 }
 
-/// Those whose containers are in other renderers, or that have none, and whose documents are here.
+/// Those whose containers are in other renderers, or that have none, and whose documents are here: that of a picker last.
 pub fn roots(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
     let mut all = others::all(interpreter, mem);
+    all.extend(picker::has_keys(interpreter, mem));
     all.retain(|frame| realm_here(mem, *frame).is_some() && is_alive(mem, *frame));
     all
+}
+
+/// The navigable of a document that no script finds, before it has one: see `picker`.
+pub fn apart(mem: &mut Mem) -> Ref<Frame> {
+    let (r, new) = mem.make::<Frame>(0);
+    (new.shown, new.number) = (u32::MAX, u32::MAX);
+    (new.name, new.kind) = (Value::name(Name::EMPTY.0), Value::HOLE);
+    (new.origin, new.referrer) = (Value::HOLE, Value::HOLE);
+    r
+}
+
+/// The realm that runs is that of such a one from now on.
+pub fn has_realm(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    mem.edit(frame).realm = interpreter.realm;
+}
+
+/// Such a one is gone for good.
+pub fn is_gone(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let of = mem.edit(frame);
+    of.is_far |= GONE;
+    let realm = of.realm;
+    drop_requests(interpreter, mem, realm);
 }
 
 /// The realm for a document of this number that comes into the navigable, whose container is in another renderer. The object that stood for its
