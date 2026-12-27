@@ -251,7 +251,10 @@ impl<'a> Laid<'a> {
             let r = match next {
                 Inside::Node(r) => r,
                 Inside::Own(r, items) => {
-                    if let Some(Found::Inline(own, stages, texts)) = self.find_in(r, Some(items)) {
+                    for found in self.finds(r, Some(items)) {
+                        let Found::Inline(own, stages, texts) = found else {
+                            continue;
+                        };
                         let is_text = |piece: &Piece| matches!(piece.shows, Shows::Text(from, to) if from < to);
                         let has_text = texts.pieces.iter().any(|piece| is_text(piece));
                         let own = own.into_iter().zip(texts.pieces);
@@ -264,14 +267,20 @@ impl<'a> Laid<'a> {
             let begins = |texts: &Texts<'_>| {
                 matches!(texts.of.items[texts.items.0 as usize], Item::Open(..))
             };
-            match self.find(r) {
+            let mut finds = self.finds(r, None);
+            let found = finds.next();
+            match found {
                 Some(Found::Inline(_, _, texts)) if begins(&texts) && !self.has_box(r) => {
                     let start = open.len();
                     open.extend(self.in_lines(r, &texts));
                     open[start..].reverse();
                 }
-                Some(Found::Inline(own, stages, _)) => {
-                    all.extend(own.into_iter().map(|area| rect(area, &stages)));
+                Some(found @ Found::Inline(..)) => {
+                    for found in [found].into_iter().chain(finds) {
+                        if let Found::Inline(own, stages, _) = found {
+                            all.extend(own.into_iter().map(|area| rect(area, &stages)));
+                        }
+                    }
                 }
                 // What is out of the lines is no part of an inline box around it.
                 Some(Found::Box(Own { style, .. }, _))
@@ -282,20 +291,25 @@ impl<'a> Laid<'a> {
                 {
                     // Both go from the first to the last.
                     let lines = lines.get_or_insert_with(|| {
-                        let lines = match self.find(element) {
-                            Some(Found::Inline(lines, ..)) => lines,
-                            _ => Vec::new(),
-                        };
-                        lines.into_iter()
+                        let lines = self.finds(element, None).flat_map(|found| match found {
+                            Found::Inline(lines, ..) => lines,
+                            Found::Box(..) => Vec::new(),
+                        });
+                        lines.collect::<Vec<Area>>().into_iter()
                     });
                     let end = |[at, size]: Area| at[1] + size[1];
                     let line = lines
                         .find(|line| end(*line) == end(own.area) && line[0][1] <= own.area[0][1]);
                     all.push(rect(line.unwrap_or(own.area), &stages));
                 }
-                Some(Found::Box(own, mut stages)) => {
-                    stages.extend(self.stage(own.style, own.fragment, r, own.area[0], own.by));
-                    all.push(rect(own.area, &stages));
+                Some(found @ Found::Box(..)) => {
+                    for found in [found].into_iter().chain(finds) {
+                        if let Found::Box(own, mut stages) = found {
+                            let stage = self.stage(own.style, own.fragment, r, own.area[0], own.by);
+                            stages.extend(stage);
+                            all.push(rect(own.area, &stages));
+                        }
+                    }
                 }
                 None => {}
             }
@@ -327,50 +341,53 @@ impl<'a> Laid<'a> {
         corner: Point,
         advances: Advances<'_>,
     ) -> Vec<Rect> {
-        let Some(Found::Inline(areas, stages, texts)) = self.find(r) else {
-            return Vec::new();
-        };
-        let Some(places) = text_places(self, r, texts.of, texts.items.0..texts.items.1) else {
-            return Vec::new();
-        };
-        let place = |at: u32| places[(at as usize).min(places.len() - 1)];
-        let (from, to) = (place(from), place(to));
-        let rect = |area: Area| match stages.is_empty() || self.is_resting {
-            true => {
-                let side = |axis: usize| (area[0][axis] - corner[axis]).pixels();
-                [side(0), side(1), area[1][0].pixels(), area[1][1].pixels()]
-            }
-            false => staged(area, &stages, corner),
-        };
         let (mut full, mut touched) = (Vec::new(), Vec::new());
-        for (piece, [at, size]) in texts.pieces.iter().zip(areas) {
-            let (start, end, style) = match (piece.shows, &texts.of.items[piece.item as usize]) {
-                (Shows::Text(start, end), Item::Text(.., style)) => (start, end, style),
-                (Shows::Text(own, _), Item::Break(_)) => {
-                    if (from..to).contains(&own) {
-                        full.push(rect([at, size]));
+        for found in self.finds(r, None) {
+            let Found::Inline(areas, stages, texts) = found else {
+                return Vec::new();
+            };
+            let Some(places) = text_places(self, r, texts.of, texts.items.0..texts.items.1) else {
+                return Vec::new();
+            };
+            let place = |at: u32| places[(at as usize).min(places.len() - 1)];
+            let (from, to) = (place(from), place(to));
+            let rect = |area: Area| match stages.is_empty() || self.is_resting {
+                true => {
+                    let side = |axis: usize| (area[0][axis] - corner[axis]).pixels();
+                    [side(0), side(1), area[1][0].pixels(), area[1][1].pixels()]
+                }
+                false => staged(area, &stages, corner),
+            };
+            for (piece, [at, size]) in texts.pieces.iter().zip(areas) {
+                let (start, end, style) = match (piece.shows, &texts.of.items[piece.item as usize])
+                {
+                    (Shows::Text(start, end), Item::Text(.., style)) => (start, end, style),
+                    (Shows::Text(own, _), Item::Break(_)) => {
+                        if (from..to).contains(&own) {
+                            full.push(rect([at, size]));
+                        }
+                        continue;
                     }
+                    _ => continue,
+                };
+                // A space that the end of a line took has no place.
+                if from > end || to < start || start == end {
                     continue;
                 }
-                _ => continue,
-            };
-            // A space that the end of a line took has no place.
-            if from > end || to < start || start == end {
-                continue;
-            }
-            let (from, to) = (from.max(start), to.min(end));
-            let units = &texts.of.units[start as usize..end as usize];
-            let widths = advances(style, units);
-            let width = |to: u32| widths[..(to - start) as usize].iter().sum::<f32>();
-            let left = LayoutUnit::floor_of(width(from));
-            let right = match to == end {
-                true => size[0],
-                false => LayoutUnit::ceil_of(width(to)),
-            };
-            let area = |right: LayoutUnit| [[at[0] + left, at[1]], [right - left, size[1]]];
-            match from < to {
-                true => full.push(rect(area(right))),
-                false => touched.push(rect(area(left))),
+                let (from, to) = (from.max(start), to.min(end));
+                let units = &texts.of.units[start as usize..end as usize];
+                let widths = advances(style, units);
+                let width = |to: u32| widths[..(to - start) as usize].iter().sum::<f32>();
+                let left = LayoutUnit::floor_of(width(from));
+                let right = match to == end {
+                    true => size[0],
+                    false => LayoutUnit::ceil_of(width(to)),
+                };
+                let area = |right: LayoutUnit| [[at[0] + left, at[1]], [right - left, size[1]]];
+                match from < to {
+                    true => full.push(rect(area(right))),
+                    false => touched.push(rect(area(left))),
+                }
             }
         }
         match full.is_empty() {
@@ -486,12 +503,62 @@ impl<'a> Laid<'a> {
         self.boxes.way(element).is_some()
     }
 
+    /// What the first column has of an element or a text that has any.
     fn find(self, r: Ref<Node>) -> Option<Found<'a>> {
-        self.find_in(r, None)
+        self.finds(r, None).next()
     }
 
-    /// The same, or of these items among the lines that the node is in.
-    fn find_in(self, r: Ref<Node>, own: Option<(u32, u32)>) -> Option<Found<'a>> {
+    /// What each column has of it, or all in one where no columns are around it. `own`: of these items among the lines that the node is in.
+    fn finds(self, r: Ref<Node>, own: Option<(u32, u32)>) -> impl Iterator<Item = Found<'a>> {
+        // The column that is next in each of the containers around, the innermost last, none where all were seen.
+        let mut next = Some(Vec::new());
+        std::iter::from_fn(move || {
+            loop {
+                let mut seen = Vec::new();
+                let found = self.find_in((r, own), &next.take()?, &mut seen);
+                while let Some((column, count)) = seen.pop() {
+                    if column + 1 < count {
+                        let mut columns: Vec<usize> =
+                            seen.iter().map(|(column, _)| *column).collect();
+                        columns.push(column + 1);
+                        next = Some(columns);
+                        break;
+                    }
+                }
+                match found {
+                    Some(found) => return Some(found),
+                    None if next.is_none() => return None,
+                    None => {}
+                }
+            }
+        })
+    }
+
+    /// The part of a box that one of its columns has, if it is a strip. `columns`: which ones, and the first of any further. `seen`: notes
+    /// them, and how many there are.
+    fn column(
+        self,
+        mut stand: Stand<'a>,
+        of: Ref<Node>,
+        columns: &[usize],
+        seen: &mut Vec<(usize, usize)>,
+    ) -> Stand<'a> {
+        while let Parts::Columns(all) = &stand.fragment.parts {
+            let column = columns.get(seen.len()).copied().unwrap_or(0);
+            seen.push((column, all.len()));
+            let (by, id) = all[column];
+            let into = (stand.id, &**self.layouter.get(id));
+            stand = self.go(stand, of, into, by, stand.depth);
+        }
+        stand
+    }
+
+    fn find_in(
+        self,
+        (r, own): (Ref<Node>, Option<(u32, u32)>),
+        columns: &[usize],
+        seen: &mut Vec<(usize, usize)>,
+    ) -> Option<Found<'a>> {
         // From its own out to that of the root, which is in none.
         let mut way = self.boxes.way(r)?;
         way.pop();
@@ -511,7 +578,8 @@ impl<'a> Laid<'a> {
         let mut path: Vec<(Stand<'a>, Ref<Node>, u32)> = Vec::new();
         for (left, place) in way.iter().enumerate().rev() {
             for kid in place.at.iter().flat_map(Path::steps).copied() {
-                stand = self.child(stand, (place.of, kid), &mut stages, &mut path);
+                stand = self.column(stand, place.of, columns, seen);
+                stand = self.child(stand, (place.of, kid), &mut stages, &mut path)?;
             }
             let Some((first, last)) = place.items else {
                 continue;
@@ -541,10 +609,11 @@ impl<'a> Laid<'a> {
                         let into = (*kid, &**self.layouter.get(into));
                         self.go(stand, place.of, into, piece.at, stages.len())
                     }
-                    _ => self.away(&path),
+                    _ => self.away(&path)?,
                 };
                 for kid in place.inner.iter().flat_map(Path::steps).copied() {
-                    stand = self.child(stand, (place.of, kid), &mut stages, &mut path);
+                    stand = self.column(stand, place.of, columns, seen);
+                    stand = self.child(stand, (place.of, kid), &mut stages, &mut path)?;
                 }
                 continue;
             }
@@ -596,8 +665,9 @@ impl<'a> Laid<'a> {
         }
     }
 
-    /// The box at the end of a path, which is out of the flow: the nearest one on it that holds it has it.
-    fn away(self, path: &[(Stand<'a>, Ref<Node>, u32)]) -> Stand<'a> {
+    /// The box at the end of a path, which is out of the flow: the nearest one on it that holds it has it. None where that has it
+    /// in another column.
+    fn away(self, path: &[(Stand<'a>, Ref<Node>, u32)]) -> Option<Stand<'a>> {
         let is_at = |from: usize| {
             move |away: &&Away| {
                 let steps = path[from..].iter().map(|(.., step)| *step);
@@ -610,14 +680,14 @@ impl<'a> Laid<'a> {
             let depth = stand.depth + usize::from(self.has_stage(stand, *of));
             Some((away, self.inside(stand, *of), depth))
         });
-        let (away, (origin, within), depth) = around.next().unwrap_or_else(|| {
-            let away = self.run.away.iter().find(is_at(0));
-            let away = away.expect("the window holds what nothing else does");
+        let in_window = || {
+            let away = self.run.away.iter().find(is_at(0))?;
             let document = self.mem.get(path[0].1).owner();
             let origin = self.window(away, document);
-            (away, (origin, self.outside(document)), 0)
-        });
-        Stand {
+            Some((away, (origin, self.outside(document)), 0))
+        };
+        let (away, (origin, within), depth) = around.next().or_else(in_window)?;
+        Some(Stand {
             id: away.id,
             fragment: self.layouter.get(away.fragment),
             at: moved(origin, away.at),
@@ -625,7 +695,7 @@ impl<'a> Laid<'a> {
             by: away.at,
             within,
             depth,
-        }
+        })
     }
 
     /// For a box that is in no other.
@@ -667,33 +737,31 @@ impl<'a> Laid<'a> {
         self.stage(style, stand.fragment, of, stand.at, stand.by)
     }
 
-    /// Goes from a box on the way to that of the element `of` to the child of this number.
+    /// Goes from a box on the way to that of the element `of` to the child of this number, or to none where another column has
+    /// that.
     fn child(
         self,
         stand: Stand<'a>,
         (of, kid): (Ref<Node>, u32),
         stages: &mut Vec<Stage>,
         path: &mut Vec<(Stand<'a>, Ref<Node>, u32)>,
-    ) -> Stand<'a> {
-        let (Parts::Blocks(kids), Some(ids)) = (
-            &stand.fragment.parts,
-            self.content(stand.id, stand.fragment).kids(),
-        ) else {
-            unreachable!("a child is among blocks");
-        };
+    ) -> Option<Stand<'a>> {
+        let ids = self.content(stand.id, stand.fragment).kids();
+        let ids = ids.expect("a child is among blocks");
+        let (by, into) = stand.fragment.kid_of(kid)?;
         self.enter(&stand, of, stages);
         path.push((stand, of, kid));
-        let (by, Some(into)) = kids[kid as usize] else {
+        let Some(into) = into else {
             return self.away(path);
         };
         let into = (ids[kid as usize], &**self.layouter.get(into));
         let drawn = stand.fragment.drawn.as_ref();
         let area = drawn.map(|drawn| drawn.areas[kid as usize]);
         let own = self.go(stand, of, into, by, stages.len());
-        Stand {
+        Some(Stand {
             around: area.unwrap_or(own.around),
             ..own
-        }
+        })
     }
 
     /// Goes into a box of the element.

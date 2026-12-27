@@ -17,7 +17,7 @@ use raster::path::{Path, Point, Rect, Rule};
 use renderer_css::style::Style;
 use std::collections::BTreeSet;
 
-const SIDES: [[&str; 3]; 4] = [
+pub const SIDES: [[&str; 3]; 4] = [
     ["border-top-width", "border-top-style", "border-top-color"],
     [
         "border-right-width",
@@ -51,6 +51,11 @@ fn side(style: &Style, [width, kind, ink]: [&str; 3]) -> Option<Side> {
     let color = color(style, ink)?;
     let is_there = line != Line::None && width > 0.0;
     is_there.then_some(Side { width, line, color })
+}
+
+/// How wide a side is that is seen.
+pub fn wide(style: &Style, names: [&str; 3]) -> Option<f32> {
+    side(style, names).map(|side| side.width)
 }
 
 /// How wide the four are, whether or not they are seen.
@@ -173,12 +178,12 @@ impl Borders {
     /// for two of the lines.
     pub fn alone(
         style: &Style,
-        from: usize,
+        names: [&str; 3],
         is_down: bool,
         width: f32,
         gaps: &mut BTreeSet<&'static str>,
     ) -> Borders {
-        let own = side(style, SIDES[from]).map(|side| Side { width, ..side });
+        let own = side(style, names).map(|side| Side { width, ..side });
         if own.is_some_and(|side| side.line == Line::Other) {
             gaps.insert("a `border-style` that is neither `solid` nor `double`");
         }
