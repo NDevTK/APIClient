@@ -1,8 +1,11 @@
 //! WebAssembly §2.5 Modules, as they are held once they are valid.
 
+use crate::body::Scope;
+use crate::defined::{Composite, Types};
 use crate::op::Op;
 use crate::types::{External, GlobalType, Limits, Signature, TableType, Type};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// What an import or an export is of.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,6 +52,16 @@ pub enum Constant {
     Global(u32),
     Null,
     Function(u32),
+    /// A structure of the type of this number in the store, of its fields or their defaults.
+    Struct(u32),
+    StructOfDefaults(u32),
+    /// An array of the type: so many of a value, or of the default, or these.
+    Array(u32),
+    ArrayOfDefaults(u32),
+    ArrayOf(u32, u32),
+    /// `ref.i31`, and `any.convert_extern` or the way back.
+    Small,
+    Internal,
     Add32,
     Sub32,
     Mul32,
@@ -149,7 +162,9 @@ pub struct Function {
 /// A valid module. Functions, tables, memories and globals are numbered with those that are imported first.
 #[derive(Debug, Default)]
 pub struct Module {
-    pub types: Vec<Signature>,
+    pub defined: Arc<Types>,
+    /// The number of each type in the store's `Types`.
+    pub types: Vec<u32>,
     pub imports: Vec<(String, String, External)>,
     pub exports: Vec<(String, Kind, u32)>,
     /// The type of each function, and the code of those that are not imported.
@@ -177,10 +192,39 @@ impl Module {
     }
 
     pub fn tag(&self, index: u32) -> &Signature {
-        &self.types[self.tags[index as usize] as usize]
+        self.defined
+            .signature(self.types[self.tags[index as usize] as usize])
     }
 
     pub fn signature(&self, function: u32) -> &Signature {
-        &self.types[self.functions[function as usize] as usize]
+        self.defined.signature(self.type_of(function))
+    }
+
+    /// The number of a function's type in the store.
+    pub fn type_of(&self, function: u32) -> u32 {
+        self.types[self.functions[function as usize] as usize]
+    }
+
+    pub(crate) fn scope(&self) -> Scope<'_> {
+        Scope {
+            numbers: &self.types,
+            group: 0,
+        }
+    }
+
+    /// The type of this number in the module, if there is one.
+    pub fn defines(&self, index: u32) -> Option<(u32, &Composite)> {
+        let number = *self.types.get(index as usize)?;
+        Some((number, self.defined.kind(number)))
+    }
+
+    /// §3.3.5 "Value Types": whether each value of the one type is one of the other.
+    pub fn is(&self, one: Type, of: Type) -> bool {
+        one.is(of, &self.defined)
+    }
+
+    /// The type as V8 writes it.
+    pub fn name(&self, of: Type) -> String {
+        of.name(&self.types)
     }
 }

@@ -4,6 +4,7 @@
 
 mod body;
 mod compiler;
+mod defined;
 mod emit;
 mod module;
 mod numeric;
@@ -13,6 +14,7 @@ pub mod simd;
 mod types;
 
 pub use compiler::{Compiler, Step};
+pub use defined::{Composite, Field, Storage, Types};
 pub use module::{
     Catch, Caught, Constant, Data, Element, Function, Handler, Init, Items, Kind, Mode, Module,
 };
