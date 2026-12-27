@@ -5,7 +5,7 @@ use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, steps, web};
 use crate::platform;
 use crate::tree::Mode;
-use crate::window;
+use crate::{stylesheet, window};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, Tree, ranges};
@@ -180,7 +180,7 @@ pub fn split(
     let rest = text::cut(store, s.mem, data, offset, length - offset);
     let kept = text::cut(store, s.mem, data, 0, offset);
     let rest = node::text(s.mem, owner, rest);
-    node::set_data(s.mem, r, kept);
+    put(store, s.mem, r, kept);
     s.set(new, Value::object(rest));
     if parent.is_none() {
         return s.to(then);
@@ -195,10 +195,16 @@ pub fn split(
     s.run(web(store).insert, given, got, then)
 }
 
+/// Gives a node of a tree other data.
+pub fn put(store: &Store, mem: &mut Mem, r: Ref<Node>, data: Value) {
+    node::set_data(mem, r, data);
+    stylesheet::child_changes(store, mem, r);
+}
+
 /// "Replace data" of the whole of a node's.
 pub fn set_whole(store: &Store, mem: &mut Mem, r: Ref<Node>, data: Value) {
     let count = text::len(store, mem, mem.get(r).data());
-    node::set_data(mem, r, data);
+    put(store, mem, r, data);
     ranges::replaced(mem, r, 0, count, text::len(store, mem, data));
 }
 
@@ -214,7 +220,7 @@ fn replace(call: &mut Call<'_, '_>, offset: f64, count: f64, by: Value) -> Resul
     let after = text::cut(store, call.mem, data, end, length - end);
     let new = call.join(before, by)?;
     let new = call.join(new, after)?;
-    node::set_data(call.mem, this, new);
+    put(store, call.mem, this, new);
     let added = text::len(store, call.mem, by);
     ranges::replaced(call.mem, this, offset, count, added);
     Ok(Value::UNDEFINED)

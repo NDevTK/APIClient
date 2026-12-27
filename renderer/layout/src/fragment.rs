@@ -377,6 +377,17 @@ pub enum Parts {
     Lines(Vec<Line>),
 }
 
+impl Parts {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Parts::Blocks(all) => all.is_empty(),
+            Parts::Some(all) => all.is_empty(),
+            Parts::Columns(all) => all.is_empty(),
+            Parts::Lines(all) => all.is_empty(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Line {
     pub top: LayoutUnit,

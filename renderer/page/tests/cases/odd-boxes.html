@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}#o{width:200px}#o *{border:0;padding:0;margin:0}</style><body><div id=o></div>
+<script>/*print*/
+// What is no box of its own, or no part of a table, whatever its `display` says.
+const all = ["inline", "block", "inline-block", "flow-root", "list-item", "inline-table", "table", "table-row", "table-row-group", "table-cell", "table-caption", "table-column", "inline-flex", "grid", "contents", "none"];
+const made = ["<input>", "<input type=checkbox>", "<input type=image alt=xx>", "<textarea></textarea>", "<select></select>", "<button>x</button>", "<meter></meter>", "<progress></progress>", "<img>", "<canvas width=20 height=10></canvas>", "<video></video>", "<iframe></iframe>", "<object></object>", "<embed>", "<svg width=20 height=10></svg>", "<br>", "<wbr>", "<fieldset></fieldset>", "<b>x</b>"];
+for (const text of made) {
+  o.innerHTML = text; const of = o.firstChild;
+  print(text, all.map(value => { of.style.display = value; return getComputedStyle(of).display; }).join(" "));
+}
+// They are laid out as such in a table and in a row.
+const at = of => { const { x, y, width, height } = of.getBoundingClientRect(); return [x, y, width, height].join(); };
+for (const around of ["table", "table-row", "table-row-group", "table-column-group", "inline-table"]) for (const part of ["table-row", "table-cell", "table-column", "table-caption", "table-header-group"]) {
+  o.innerHTML = `<div style="display:${around}"><canvas width=20 height=10 style="display:${part}"></canvas><b style="display:table-cell">xx</b><canvas width=5 height=30 style="display:${part}"></canvas></div>`;
+  const [first, cell, last] = o.firstChild.children; print(around, part, at(o.firstChild), "|", at(first), "|", at(cell), "|", at(last));
+}
+o.innerHTML = "";
+// The root may be a `br`.
+const other = document.implementation.createHTMLDocument(""); other.replaceChild(other.createElement("br"), other.documentElement); print(other.documentElement.tagName);
+const frame = document.createElement("iframe"); o.append(frame); const inner = frame.contentDocument; inner.replaceChild(inner.createElement("br"), inner.documentElement);
+print(at(inner.documentElement), inner.documentElement.getClientRects().length, inner.elementFromPoint(1, 1)?.tagName);
+// An image that is not there is found by its box again when what is around it changes.
+o.innerHTML = "<img src=none.png alt=xx style='display:block;width:60px;height:40px'><img src=none.png width=50 height=30 style='display:block'><p>x</p>";
+addEventListener("load", () => setTimeout(() => {
+  const seen = () => [15, 45, 55].map(y => document.elementFromPoint(5, y)?.tagName).join();
+  print(seen()); o.append("y"); print(seen()); o.lastElementChild.textContent = "zz"; print(seen());
+}, 50));
+</script>

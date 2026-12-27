@@ -299,6 +299,10 @@ impl<U: Unit> Written<'_, U> {
                 }
             }
             RuleKind::NestedDeclarations(_) => to.extend(self.block(at).css_text(self.store)),
+            RuleKind::FunctionDeclarations => {
+                to.extend(self.descriptors(at));
+                to.pop();
+            }
             RuleKind::Media(media) => {
                 put("@media ", to);
                 put(&self.sheet.media[*media as usize].text(), to);

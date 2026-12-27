@@ -1,0 +1,50 @@
+# Google Chrome for Testing 159.0.8154.112
+<input> inline-block block inline-block flow-root block inline-block block inline-block inline-block inline-block inline-block inline-block inline-flex grid none none
+<input type=checkbox> inline-block block inline-block flow-root block inline-block block inline-block inline-block inline-block inline-block inline-block inline-flex grid none none
+<input type=image alt=xx> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<textarea></textarea> inline-block block inline-block flow-root block inline-block block inline-block inline-block inline-block inline-block inline-block inline-flex grid none none
+<select></select> inline-block block inline-block flow-root block inline-block block inline-block inline-block inline-block inline-block inline-block inline-flex grid none none
+<button>x</button> inline-block block inline-block flow-root block inline-block block inline-block inline-block inline-block inline-block inline-block inline-flex grid contents none
+<meter></meter> inline-block block inline-block flow-root block inline-block block inline-block inline-block inline-block inline-block inline-block inline-flex grid none none
+<progress></progress> inline-block block inline-block flow-root block inline-block block inline-block inline-block inline-block inline-block inline-block inline-flex grid none none
+<img> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<canvas width=20 height=10></canvas> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<video></video> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<iframe></iframe> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<object></object> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<embed> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<svg width=20 height=10></svg> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<br> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<wbr> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid none none
+<fieldset></fieldset> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid contents none
+<b>x</b> inline block inline-block flow-root list-item inline-table table table-row table-row-group table-cell table-caption table-column inline-flex grid contents none
+table table-row 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table table-cell 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table table-column 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table table-caption 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table table-header-group 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row table-row 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row table-cell 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row table-column 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row table-caption 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row table-header-group 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row-group table-row 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row-group table-cell 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row-group table-column 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row-group table-caption 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-row-group table-header-group 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+table-column-group table-row 0,0,0,0 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+table-column-group table-cell 0,0,0,0 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+table-column-group table-column 0,0,0,0 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+table-column-group table-caption 0,0,0,0 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+table-column-group table-header-group 0,0,0,0 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+inline-table table-row 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+inline-table table-cell 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+inline-table table-column 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+inline-table table-caption 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+inline-table table-header-group 0,0,45,32 | 0,20,20,10 | 20,0,20,32 | 40,0,5,30
+BR
+0,0,0,0 0 undefined
+IMG,IMG,IMG
+IMG,IMG,IMG
+IMG,IMG,IMG

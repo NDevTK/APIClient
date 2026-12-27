@@ -145,6 +145,12 @@ pub enum Kind {
     Svg,
     /// A check box or a radio button, which has no border and no padding of its own while it looks as the system's.
     Mark,
+    /// Another control of a form, which is no part of a table and lays out what is in it by itself, whatever `display` says.
+    Control,
+    /// The same of a `button`, whose own box may be left out.
+    Button,
+    /// What shows something else than what is in it, or ends a line.
+    Replaced,
     /// `::before` or `::after`, for which `content: normal` is `none` (css-content-3 §2).
     Generated,
     /// `::backdrop`, which is in the top layer.
@@ -1000,6 +1006,19 @@ impl Making<'_> {
             if self.word(ids.display) == "contents" {
                 self.put_word(ids.display, "block");
             }
+        }
+        // css-display-3 Appendix B: Effects of display: contents on Unusual Elements, and what Chrome 159 makes of a control.
+        let is_control = matches!(kind, Kind::Mark | Kind::Control | Kind::Button);
+        match self.word(ids.display) {
+            "contents" if !matches!(kind, Kind::Plain | Kind::Generated | Kind::Button) => {
+                self.put_word(ids.display, "none");
+            }
+            "inline" | "inline-table" if is_control => self.put_word(ids.display, "inline-block"),
+            "table" | "list-item" if is_control => self.put_word(ids.display, "block"),
+            word if is_control && word.starts_with("table-") => {
+                self.put_word(ids.display, "inline-block");
+            }
+            _ => {}
         }
         // css-display-3 §2.7 Automatic Box Type Transformations, and css-position-3 §2.
         let away = matches!(self.word(ids.position), "absolute" | "fixed");

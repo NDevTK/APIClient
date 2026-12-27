@@ -350,6 +350,23 @@ pub struct Computing<'a> {
 }
 
 impl Computed {
+    /// The value where `currentcolor` is known. A mix that waited for it comes to a colour.
+    pub fn with_current(&self, current: &Computed) -> Computed {
+        let environment = Environment::default();
+        let mut computing = Computing {
+            context: &Context::outside(&environment),
+            from: self.values(),
+            to: Values::default(),
+            current: Some(current),
+            is_invalid: false,
+            base: None,
+        };
+        let items = computing.of_a_type(self.items());
+        let mut values = computing.to;
+        values.items = items;
+        Computed::of(values)
+    }
+
     /// How long a calculation is where a hundred percent are so many pixels.
     pub fn length_in(&self, whole: f64) -> f64 {
         Computed::length_of(self.values(), self.items(), whole)
