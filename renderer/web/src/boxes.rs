@@ -129,8 +129,9 @@ type Listed = (Weak<()>, Arc<Places>);
 /// How many of them stand: for the path that runs, and those that part from it.
 const RECENT: usize = 4;
 
-/// The work of one step, which the question paid for: see `Work::rest`.
-const PIECE: u32 = 1 << 15;
+/// The work of one step, which the question paid for: see `Work::rest`. It takes as long as a turn of the visit's does, by what
+/// docs/scheduler-policy.md says of a unit.
+const PIECE: u32 = 1 << 10;
 const NO_FONT: &str = "a font, without which nothing has a size";
 /// What a change costs behind which a place is asked for: the boxes that it reaches, their fragments and their lines.
 const CHANGE: u64 = 64;
