@@ -200,6 +200,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         status_text: Vec::new(),
         headers: Vec::new(),
         body,
+        violates: Vec::new(),
     }
 }
 
@@ -912,6 +913,7 @@ fn stand_in(mode: &str) -> ! {
             is_prefetch: false,
             frame: None,
             integrity: Str::new("").expect("short"),
+            guards: 0,
             headers,
             bytes,
             wants: Wants::Whole,

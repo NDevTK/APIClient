@@ -918,14 +918,14 @@ mod tests {
         }))
     }
 
-    /// One on a page whose policy nothing applied is no proof: it is listed behind those that are, and not counted among them.
+    /// One on a page whose policy is not wholly applied is no proof: it is listed behind those that are, and not counted among them.
     #[test]
     fn a_finding_under_a_policy_is_not_proven() {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
         let Row::Finding(mut under) = finding_row(1, None, false) else {
             unreachable!()
         };
-        under.policies = vec!["script-src 'self'".to_owned()];
+        under.policies = vec!["sandbox".to_owned()];
         feed.upsert(Row::Finding(under));
         feed.upsert(finding_row(2, None, false));
         l.fold(&feed);

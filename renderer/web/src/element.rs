@@ -19,6 +19,7 @@ use crate::popover;
 use crate::reflect::{is_space, lower};
 use crate::refresh;
 use crate::script;
+use crate::security_policy;
 use crate::sheets;
 use crate::shown;
 use crate::svg_files;
@@ -201,6 +202,22 @@ pub fn change_of(
     name: QName,
     value: Option<Value>,
 ) {
+    changes(interpreter, mem, element, (name, value), true);
+}
+
+/// The same of the attribute `style` as its declarations are written, on which no policy has a word.
+pub fn declares(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<Node>, text: Value) {
+    let name = QName::plain(interpreter.store.name("style"));
+    changes(interpreter, mem, element, (name, Some(text)), false);
+}
+
+fn changes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+    (name, value): (QName, Option<Value>),
+    is_judged: bool,
+) {
     let before = control::before(interpreter.store, mem, element, name);
     let was_open =
         details::is_open(interpreter, mem, element) || dialog::is_open(interpreter, mem, element);
@@ -240,12 +257,33 @@ pub fn change_of(
         animation::said(interpreter, mem, value);
         shown::said(interpreter, mem, value);
     }
+    if value.is_some() && is_judged {
+        security_policy::attributes(interpreter, mem, element, Some(name));
+    } else {
+        node::refuse(mem, element, name.local(), None);
+    }
+    if name == QName::plain(interpreter.store.name("href")) {
+        security_policy::base(interpreter, mem, element);
+    }
     let value = value.unwrap_or(Value::NULL);
     handler::changed(interpreter, mem, element, name, value);
 }
 
-/// What an element that a parser or a clone made does for the attributes that it came with, or a processing instruction for its data.
+/// What an element that a parser made does for the attributes that it came with, or a processing instruction for its data.
 pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
+    security_policy::attributes(interpreter, mem, r, None);
+    if tree::is_connected(mem, r) && mem.get(r).owner() == window::document(interpreter, mem) {
+        security_policy::enters(interpreter, mem, r);
+    }
+    begins(interpreter, mem, r)
+}
+
+/// The same of one that is a clone, whose attributes no policy is asked about again.
+pub fn begins(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+) -> Option<Ref<Frame>> {
     if sheets::is_instruction(mem, r) {
         sheets::load(interpreter, mem, r, true);
         return None;

@@ -631,6 +631,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                         Now::Is(v) => s.give(NOW, v, 4),
                         Now::Gap(gap) => Next::Gap(gap),
                         Now::Wrong(why) => match why.strip_prefix("is not of type ") {
+                            Some("'Function'.") => failed(s, "The given value is not a function."),
                             Some(which) => {
                                 failed(s, &format!("Failed to convert value to {which}"))
                             }

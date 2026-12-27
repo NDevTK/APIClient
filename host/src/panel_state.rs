@@ -60,7 +60,7 @@ pub fn section_words(s: Section) -> (&'static str, &'static str) {
         Section::Proven => ("Proven", "the solver ran each of these in this browser"),
         Section::Unproven => (
             "Under a policy",
-            "each ran here, where nothing applied the page's Content Security Policy: Chrome may block it",
+            "each ran here, where a part of the page's Content Security Policy is not applied: Chrome may block it",
         ),
         Section::Requests => ("Requests", "what the page's code asks its own site"),
         Section::Pages => ("Pages", "documents the page was or can be taken to"),

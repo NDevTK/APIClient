@@ -9,6 +9,7 @@ use crate::event;
 use crate::given::Given;
 use crate::member::{thread, web};
 use crate::platform;
+use crate::security_policy;
 use crate::state::States;
 use crate::target::{self, Listener, Listeners, flag, listeners};
 use crate::window;
@@ -102,11 +103,20 @@ fn in_attributes(
             return None;
         }
         let (kind, is_windows) = names.get(&name.local())?;
+        if node::is_refused(mem, r, name.local(), value) {
+            return None;
+        }
         (windows == (is_body && *is_windows)).then_some((*kind, value))
     };
     Attributes::all(mem, node::attributes(mem, r))
         .filter_map(of)
         .collect()
+}
+
+/// Whether an attribute of this name is a handler's.
+pub fn is_name(interpreter: &mut Interpreter<'_>, name: QName) -> bool {
+    let names = &thread(interpreter).handlers.attributes;
+    name.space() == Space::None && names.contains_key(&name.local())
 }
 
 /// Whether an attribute of the target is its handler for events of the type.
@@ -125,7 +135,10 @@ pub fn is_in_attribute(
         return false;
     }
     let name = thread(interpreter).handlers.of_kind.get(&kind);
-    name.is_some_and(|name| Attributes::find(mem, attributes, QName::plain(*name)).is_some())
+    name.is_some_and(|name| {
+        let value = Attributes::find(mem, attributes, QName::plain(*name));
+        value.is_some_and(|value| !node::is_refused(mem, r, *name, value))
+    })
 }
 
 /// Puts the handlers of the target's attributes in its new list.
@@ -179,6 +192,8 @@ pub fn changed(
     if name.space() != Space::None {
         return;
     }
+    let is_refused = node::is_refused(mem, r, name.local(), value);
+    let value = if is_refused { Value::NULL } else { value };
     let handlers = &thread(interpreter).handlers.attributes;
     let Some((kind, is_windows)) = handlers.get(&name.local()).copied() else {
         return;
@@ -283,6 +298,12 @@ pub fn compile(s: &mut Step<'_, '_>) -> Next {
             if !text::is_text(body) {
                 return Next::Return(body);
             }
+            let kind = Name(s.mem.get(r).kind.as_name().expect("a type is a name"));
+            let name = thread(s.interpreter).handlers.of_kind[&kind];
+            if security_policy::blocks_late(s.interpreter, s.mem, s.object(B), name, body) {
+                s.mem.edit(r).callback = Value::NULL;
+                return Next::Return(Value::NULL);
+            }
             match around(s, s.object(B)).len() {
                 0 => s.to(1),
                 count => s.read_scopes(count, SCOPES, 1),
@@ -306,7 +327,7 @@ pub fn compile(s: &mut Step<'_, '_>) -> Next {
             s.read_function(&name, parameters, body, scopes, CODE, 2)
         }
         2 => {
-            let (objects, shown) = (around(s, s.object(B)), window::shown(s));
+            let (objects, shown) = (around(s, s.object(B)), window::shown(s.interpreter, s.mem));
             match s.read_code(CODE, &objects, shown) {
                 Ok(function) => {
                     let function = Value::object(function);

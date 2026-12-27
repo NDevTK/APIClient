@@ -33,7 +33,8 @@ record! {
     /// What few elements have, one word for each feature, which names that feature's own record. A feature keeps nothing else
     /// here, and only this crate declares a word.
     pub struct Extra = 18 {
-        gap: u16,
+        /// See [`has_twice`].
+        has_twice: u16,
         /// DOM §4.9 Interface Element, the namespace prefix that the element's name does not say, or `Name::EMPTY`: see [`written`].
         prefix: u32,
         attributes: Ref<Attributes>,
@@ -56,6 +57,12 @@ record! {
         raised: Ref<Raised>,
         /// HTML §2.6.1 "explicitly set attr-element": by turns the name of an attribute and the element that a script gave for it.
         named: List<Value>,
+        /// Content Security Policy §4.2.3: by turns the name of an attribute and the value of it that a policy refused, or a hole for one of
+        /// which no policy was asked yet. The empty name stands for what the element holds. See [`refuse`].
+        refused: List<Value>,
+        /// See [`script_text`] and [`text_place`].
+        script_text: Value,
+        text_place: [u32; 2],
     }
 }
 
@@ -1027,6 +1034,75 @@ pub fn custom_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Custom {
         custom
     });
     mem.edit(custom)
+}
+
+/// Trusted Types §4.1.2.1 "Slots with trusted values": the script text of a script element, or a hole for the empty one. It is that of a
+/// script whose text a sink or a parser gave it and that did not run yet.
+pub fn script_text(mem: &Mem, r: Ref<Node>) -> Value {
+    extra(mem, r).map_or(Value::HOLE, |extra| extra.script_text)
+}
+
+/// Whether the start tag of a script had an attribute twice: Content Security Policy §6.7.3.1 "Is element nonceable?"
+pub fn has_twice(mem: &Mem, r: Ref<Node>) -> bool {
+    extra(mem, r).is_some_and(|extra| extra.has_twice != 0)
+}
+
+pub fn set_has_twice(mem: &mut Mem, r: Ref<Node>) {
+    extra_mut(mem, r).has_twice = 1;
+}
+
+/// The line and the column of the document's text that the text of a script or a style begins at, none for one that no parser made.
+pub fn text_place(mem: &Mem, r: Ref<Node>) -> Option<[u32; 2]> {
+    let place = extra(mem, r)?.text_place;
+    (place[0] != 0).then_some(place)
+}
+
+pub fn set_text_place(mem: &mut Mem, r: Ref<Node>, place: [u32; 2]) {
+    extra_mut(mem, r).text_place = place;
+}
+
+pub fn set_script_text(mem: &mut Mem, r: Ref<Node>, text: Value) {
+    extra_mut(mem, r).script_text = text;
+}
+
+/// What a policy says of an attribute of the element, or under the empty name of what it holds, as long as that is this value: a hole for
+/// what no policy was asked about. None: it is allowed.
+pub fn refuse(mem: &mut Mem, r: Ref<Node>, name: Name, value: Option<Value>) {
+    let all = extra(mem, r).map_or(List::default(), |extra| extra.refused);
+    if all.is_empty() && value.is_none() {
+        return;
+    }
+    let cells: Vec<Value> = all.iter(mem).collect();
+    let others = cells
+        .chunks(2)
+        .filter(|pair| pair[0] != Value::name(name.0));
+    let mut rest: Vec<Value> = others.flatten().copied().collect();
+    rest.extend(value.into_iter().flat_map(|v| [Value::name(name.0), v]));
+    let rest = List::default().extend(mem, rest);
+    extra_mut(mem, r).refused = rest;
+}
+
+/// What [`refuse`] was told of this name.
+pub fn refused(mem: &Mem, r: Ref<Node>, name: Name) -> Option<Value> {
+    let cells: Vec<Value> = extra(mem, r)?.refused.iter(mem).collect();
+    let found = cells
+        .chunks(2)
+        .find(|pair| pair[0] == Value::name(name.0))?;
+    Some(found[1])
+}
+
+pub fn is_refused(mem: &Mem, r: Ref<Node>, name: Name, value: Value) -> bool {
+    refused(mem, r, name) == Some(value)
+}
+
+/// A clone has what its attributes say, and no policy is asked again.
+pub fn copy_refused(mem: &mut Mem, from: Ref<Node>, to: Ref<Node>) {
+    let refused = extra(mem, from).map_or(List::default(), |extra| extra.refused);
+    if !refused.is_empty() {
+        let cells: Vec<Value> = refused.iter(mem).collect();
+        let copy = List::default().extend(mem, cells);
+        extra_mut(mem, to).refused = copy;
+    }
 }
 
 /// What the element has as a slot, once something of it was asked for.

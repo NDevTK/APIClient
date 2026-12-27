@@ -148,6 +148,10 @@ pub mod flag {
     pub const SHADOW_ROOTS: u32 = 1 << 14;
     /// It reads ahead of another: `Parser::looks_ahead`.
     pub const AHEAD: u32 = 1 << 15;
+    /// The text of a script or a style begins behind the tag that was just read.
+    pub const TEXT_BEGINS: u32 = 1 << 16;
+    /// The tag has an attribute twice.
+    pub const TWICE: u32 = 1 << 17;
 }
 
 record! {
@@ -190,6 +194,8 @@ record! {
     pub struct Tree = 25 {
         gap: u16,
         next: u32,
+        line: u32,
+        column: u32,
         document: Ref<Node>,
         head_element: Ref<Node>,
         form: Ref<Node>,
@@ -332,7 +338,8 @@ impl Parser {
         !mem.get(r).marks.is_empty()
     }
 
-    /// The iframe elements, and the img, link, details and meta elements with attributes, that were made since this was asked last:
+    /// The iframe elements, and of those with attributes the img, link, details, meta and base elements and any that has a style, a nonce or a
+    /// handler, which were made since this was asked last:
     /// `made` of the web's element.rs is for each. Of a parser that reads ahead the base and script elements too.
     pub fn take_made(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
         let tree = mem.get(r).tree;
@@ -417,6 +424,9 @@ pub(crate) struct Step<'a> {
     pub source: Value,
     pub base: u32,
     pub at: u32,
+    /// How many lines of the document's own text were read, and how many units of the last.
+    pub line: u32,
+    pub column: u32,
     pub laying: Value,
     /// Texts that come next, the next one last: what a script wrote, and what it stands before.
     pub ahead: List<Value>,
@@ -515,6 +525,8 @@ impl<'a> Step<'a> {
             source: parser.source,
             base: parser.base,
             at: parser.at,
+            line: tree.line,
+            column: tree.column,
             laying: parser.laying,
             ahead: parser.ahead,
             coming: parser.coming,
@@ -592,6 +604,7 @@ impl<'a> Step<'a> {
         let tree = parser.tree;
         let tree = self.mem.edit(tree);
         tree.next = self.next;
+        (tree.line, tree.column) = (self.line, self.column);
         tree.head_element = self.head;
         tree.form = self.form;
         tree.context = self.context;

@@ -39,8 +39,7 @@ fn a_policy_is_its_directives() {
     assert_eq!(Policy::of_meta("frame-ancestors *; report-uri /x"), None);
     let texts: Vec<&str> = split("img-src a.test, script-src *,").collect();
     assert_eq!(texts, ["img-src a.test", "script-src *", ""]);
-    assert!(policy("img-src *").restricts() && policy("sandbox").restricts());
-    assert!(!policy("upgrade-insecure-requests; frame-ancestors 'none'").restricts());
+    assert!(policy("sandbox").is_ahead() && !policy("img-src *; report-uri /x").is_ahead());
 }
 
 #[test]
@@ -182,4 +181,29 @@ fn trusted_types_are_named() {
     let names = of.type_names().expect("it names some");
     assert!(names.names.contains(&"b") && names.duplicates && !names.any);
     assert!(!policy("img-src *").requires_types());
+}
+
+/// Behind a redirect the address alone judges, and only where neither a nonce nor 'strict-dynamic' let the script through.
+#[test]
+fn a_guard_judges_a_redirect() {
+    let of = policy("script-src 'self' a.test/x 'nonce-abc'");
+    let address = url("https://own.test/x.js");
+    let script = load("script-src-elem", &address);
+    let guard = of.guard(&script).expect("its address decides");
+    let guard = Guard::new(&guard.value.join(" "), "https://own.test");
+    assert_eq!(guard.count(), 3);
+    assert!(
+        guard.allows(&url("https://a.test/y"), 1) && guard.allows(&url("https://own.test/"), 1)
+    );
+    assert!(!guard.allows(&url("https://b.test/x"), 1));
+    let with = Load {
+        nonce: "abc",
+        ..script
+    };
+    assert_eq!(of.guard(&with), None);
+    assert_eq!(
+        policy("script-src 'strict-dynamic' b.test").guard(&script),
+        None
+    );
+    assert_eq!(policy("img-src a.test").guard(&script), None);
 }

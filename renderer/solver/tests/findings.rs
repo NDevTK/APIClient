@@ -280,40 +280,85 @@ fn an_address_that_becomes_a_frames_document_is_a_finding() {
     assert_eq!(explore(page).0, []);
 }
 
-/// A finding says which policies are to be enforced where its program ran, since nothing applied them: those of the response, those that a
-/// `meta` element stated on this path before, and those that a frame has from the document around it.
+/// What the policies of the document let run is found, by the text that they let run, and what they block is not: those of the response, those
+/// that a `meta` element stated on this path before, and those that a frame has from the document around it.
 #[test]
-fn a_finding_names_the_policies_that_nothing_applied() {
+fn a_policy_stops_an_attack() {
     let store = renderer_page::store();
-    let writes = "<script>document.write(name)</script>";
-    let head = "<meta http-equiv=content-security-policy content=\"img-src 'self'\">";
-    let framed = "<script>var f = document.createElement('iframe'); f.srcdoc = name;
-        document.documentElement.append(f)</script>";
-    let policies = [
-        (true, "script-src 'self', frame-ancestors 'none'"),
-        (false, "default-src 'none'"),
-    ];
-    for (page, given, found) in [
-        (writes.to_owned(), &policies[1..], &[][..]),
-        (writes.to_owned(), &policies, &["script-src 'self'"]),
-        (
-            format!("{head}{writes}"),
-            &policies,
-            &["script-src 'self'", "img-src 'self'"],
-        ),
-        (format!("{writes}{head}"), &policies[..0], &[]),
-        (framed.to_owned(), &policies, &["script-src 'self'"]),
-    ] {
+    let found = |page: &str, policy: &str| {
         let visit = Visit {
-            policies: given,
+            policies: &[(true, policy)],
             ..Visit::of(VISIT)
         };
-        let mut explorer = Explorer::new(&store, &page, &visit);
+        let mut explorer = Explorer::new(&store, page, &visit);
         while explorer.turn(1000) == Waits::New {}
-        let is_one = |of: &Finding| of.policies == found;
-        let is_found = !explorer.findings.is_empty() && explorer.findings.iter().all(is_one);
-        assert!(is_found, "{page} {:?}", explorer.findings);
+        explorer.findings
+    };
+    let nonce = |program: &str| format!("<script nonce=a>{program}</script>");
+    let writes = nonce("document.write(name)");
+    let framed = nonce(
+        "var f = document.createElement('iframe'); f.srcdoc = name; document.documentElement.append(f)",
+    );
+    let evaluates = nonce("eval(name)");
+    let made =
+        nonce("var s = document.createElement('script'); s.text = name; document.head.append(s)");
+    let typed = "<script>var p = trustedTypes.createPolicy('default', { createHTML: s => s.replace('x', 'y') });
+        document.documentElement.innerHTML = name</script>"
+        .to_owned();
+    let appended = "<script>var s = document.createElement('script'); s.append(name); document.head.append(s)</script>"
+        .to_owned();
+    let goes = nonce("location = name");
+    for (page, policy, is_found) in [
+        (&writes, "img-src 'self'", true),
+        (&writes, "script-src 'unsafe-inline'", true),
+        (&writes, "script-src 'nonce-a'", false),
+        (&writes, "script-src 'nonce-a' 'strict-dynamic'", false),
+        (&writes, "default-src 'nonce-a', img-src *", false),
+        (&framed, "script-src 'nonce-a'", false),
+        (&evaluates, "script-src 'nonce-a' 'unsafe-eval'", true),
+        (&evaluates, "script-src 'nonce-a'", false),
+        (&made, "script-src 'nonce-a' 'strict-dynamic'", true),
+        (&made, "script-src 'nonce-a'", false),
+        (&goes, "img-src 'none'", true),
+        (&goes, "script-src 'nonce-a' 'strict-dynamic'", false),
+        (&writes, "require-trusted-types-for 'script'", false),
+        (&evaluates, "require-trusted-types-for 'script'", false),
+        (&goes, "require-trusted-types-for 'script'", false),
+        (&appended, "img-src *", true),
+        (&appended, "require-trusted-types-for 'script'", false),
+        (&typed, "require-trusted-types-for 'script'", true),
+        (
+            &typed,
+            "require-trusted-types-for 'script', trusted-types 'none'",
+            false,
+        ),
+    ] {
+        let found = found(page, policy);
+        assert_eq!(!found.is_empty(), is_found, "{page} {policy} {found:?}");
+        assert!(found.iter().all(|of| of.policies.is_empty()));
     }
+    let meta = "<meta http-equiv=content-security-policy content=\"script-src 'nonce-a'\">";
+    assert_eq!(found(&format!("<head>{meta}{writes}"), "img-src *"), []);
+    assert!(!found(&format!("<head>{writes}{meta}"), "img-src *").is_empty());
+}
+
+/// A finding says which policies are to be enforced where its program ran and are not wholly applied.
+#[test]
+fn a_finding_names_the_policies_that_are_not_applied() {
+    let store = renderer_page::store();
+    let policies = [
+        (true, "sandbox allow-scripts, img-src *"),
+        (false, "sandbox"),
+    ];
+    let visit = Visit {
+        policies: &policies,
+        ..Visit::of(VISIT)
+    };
+    let mut explorer = Explorer::new(&store, "<script>document.write(name)</script>", &visit);
+    while explorer.turn(1000) == Waits::New {}
+    let names = |of: &Finding| of.policies == ["sandbox allow-scripts"];
+    let is_said = !explorer.findings.is_empty() && explorer.findings.iter().all(names);
+    assert!(is_said, "{:?}", explorer.findings);
 }
 
 /// Whether a name is in a `Set` is not asked yet, only looked up for the name at hand. So nobody seeks a name that the page would

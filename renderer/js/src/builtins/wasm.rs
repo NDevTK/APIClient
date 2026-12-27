@@ -1,12 +1,9 @@
 //! WebAssembly JavaScript Interface §5 The WebAssembly Namespace, but for what is done in a task: `compile` and `instantiate` are the web's.
-//!
-//! Residual. Not covered: CSP §4.5.1 "EnsureCSPDoesNotBlockWasmByteCompilation", as nothing of a document's policies is known here, for `eval`
-//! neither. The next diff builds: the policies of a document, which its reply and its `meta` elements state. Absence shows as: a module that
-//! compiles on a page whose `script-src` has neither `'wasm-unsafe-eval'` nor `'unsafe-eval'`.
 
 use crate::bigint::{self, BigInt};
 use crate::builtins::buffer::buffer_of;
 use crate::builtins::error::construct as construct_error;
+use crate::builtins::function_::{Compiles, ask_host};
 use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps, tag};
 use crate::bytes::{Bytes, Window};
 use crate::convert::Unary;
@@ -287,18 +284,34 @@ fn is_called(s: &mut Step<'_, '_>, name: &str) -> Early<()> {
     Err(wrong(s, &format!("{name}()"), &why))
 }
 
+/// Chrome's words where a directive of a Content Security Policy forbids the member to compile.
+pub fn forbidden(member: &str, directive: &str) -> String {
+    format!(
+        "WebAssembly.{member}(): Compiling or instantiating WebAssembly module violates the following Content Security policy directive \
+         because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive: \"{directive}\"."
+    )
+}
+
 /// §5.1 Module(bytes, options).
 fn construct_module(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN + 1;
     match s.stage() {
         0 => {
             need!(is_called(s, "Module"));
+            ask_host(s, (Value::UNDEFINED, Value::HOLE), Compiles::Wasm, GOT, 1)
+        }
+        1 => {
+            if s.at(GOT) != Value::UNDEFINED {
+                let directive = s.show(s.at(GOT));
+                return s.error(WasmCompileErrorPrototype, &forbidden("Module", &directive));
+            }
             let Some(bytes) = bytes_of(s, s.at(A)) else {
                 return wrong(s, "Module()", "Argument 0 must be a buffer source");
             };
-            s.give(OWN, Value::name(bytes.0), 1)
+            s.give(OWN, Value::name(bytes.0), 2)
         }
-        1 => match need!(compiled(s, OWN)) {
-            Ok(_) => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, OWN + 1, 2),
+        2 => match need!(compiled(s, OWN)) {
+            Ok(_) => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, GOT, 3),
             Err(why) => s.error(
                 WasmCompileErrorPrototype,
                 &format!("WebAssembly.Module(): {why}"),
@@ -306,7 +319,7 @@ fn construct_module(s: &mut Step<'_, '_>) -> Next {
         },
         _ => {
             let id = need!(compiled(s, OWN)).expect("it was valid before");
-            let above = s.class_above(OWN + 1);
+            let above = s.class_above(GOT);
             Next::Return(module_under(s, id, above))
         }
     }

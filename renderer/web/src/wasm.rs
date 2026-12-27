@@ -3,10 +3,11 @@
 
 use crate::body::{self, Whose};
 use crate::member::web;
+use crate::security_policy;
 use crate::tasks;
 use renderer_heap::{List, Ref, Value};
 use renderer_js::builtins::promise::Reaction;
-use renderer_js::builtins::wasm::{bytes_of, compiled, module_of, module_under};
+use renderer_js::builtins::wasm::{bytes_of, compiled, forbidden, module_of, module_under};
 use renderer_js::builtins::{Home as Place, Native, Role, Run, Tables};
 use renderer_js::machine::native::{A as FIRST, B as SECOND, OWN as FREE};
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
@@ -26,6 +27,9 @@ pub fn members(tables: &mut Tables) {
     };
     add("compile", 0, |s| {
         const WHY: &str = "Argument 0 must be a buffer source";
+        if let Some(why) = forbids(s, "compile") {
+            return rejected(s, why);
+        }
         match bytes_of(s, s.at(FIRST)) {
             Some(bytes) => {
                 let promise = s.interpreter.new_promise(s.mem);
@@ -57,6 +61,16 @@ fn rejected(s: &mut Step<'_, '_>, reason: Value) -> Next {
     let promise = s.interpreter.new_promise(s.mem);
     s.interpreter.reject(s.mem, promise, reason);
     Next::Return(promise)
+}
+
+/// The error of a module that a policy of the document forbids to compile for this member.
+fn forbids(s: &mut Step<'_, '_>, member: &str) -> Option<Value> {
+    let directive = security_policy::blocks_wasm(s.interpreter, s.mem)?;
+    let (of, why) = (
+        Intrinsic::WasmCompileErrorPrototype,
+        forbidden(member, &directive),
+    );
+    Some(s.interpreter.error(s.mem, of, &why))
 }
 
 fn refused(s: &mut Step<'_, '_>, member: &str, why: &str) -> Next {
@@ -99,6 +113,9 @@ fn instantiate(s: &mut Step<'_, '_>) -> Next {
         s.catch_at(THREW);
         let given = instance_of(s, id, s.at(SECOND), "instantiate");
         return s.run(Machine::Instantiate, given, FREE, THREW + 1);
+    }
+    if let Some(why) = forbids(s, "instantiate") {
+        return rejected(s, why);
     }
     let Some(bytes) = bytes_of(s, given) else {
         return refused(s, NAME, "Argument 0 must be a buffer source");
@@ -199,6 +216,9 @@ fn streams(s: &mut Step<'_, '_>, member: &str) -> Next {
         if is_instance && has_no_imports(s) {
             let name = format!("WebAssembly.{member}()");
             return refused(s, &name, "Argument 1 must be an object");
+        }
+        if let Some(why) = forbids(s, member) {
+            return rejected(s, why);
         }
         let of = |of| Value::object(s.interpreter.intrinsic(s.mem, of));
         let (resolve, promise) = (

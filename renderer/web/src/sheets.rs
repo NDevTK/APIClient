@@ -418,13 +418,19 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
     let store: &Store = interpreter.store;
     if !is_link(mem, r) {
         let is_one = is_css(word(store, mem, r, "type"));
+        let is_one = is_one && node::refused(mem, r, Name::EMPTY).is_none();
         let text = is_one.then(|| script::child_text(store, mem, r).ok());
         return Some([text.flatten()?, Value::HOLE, Value::HOLE]);
     }
     let key = thread(interpreter).request;
     let kept = interpreter.own_name(mem, r, key)?;
-    let answer = mem.get(request(kept.value)).answer;
-    let sheet = answer.as_handle::<{ tag::STATE }, Row>()?;
+    let asked = mem.get(request(kept.value));
+    if asked.answer == Value::NULL {
+        // One that nobody gave, or that a policy blocked, is there for Chrome 159, and is empty.
+        let encoding = Value::int(Encoding::UTF_8.number().into());
+        return Some([Value::name(Name::EMPTY.0), asked.address, encoding]);
+    }
+    let sheet = asked.answer.as_handle::<{ tag::STATE }, Row>()?;
     let cells = mem.get(sheet).cells;
     Some([0, 1, 2].map(|i| cells.get(mem, i).expect("what `answered` put there")))
 }

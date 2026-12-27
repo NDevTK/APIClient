@@ -1,0 +1,15 @@
+<!doctype html>
+<style>body{margin:0;font:10px/1 Ahem}svg{display:block}</style>
+<svg width="200" height="240">
+<defs>
+<marker id="m" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="1.5" markerHeight="1.5" overflow="visible"><circle cx="5" cy="5" r="5" fill="#0008"/></marker>
+<linearGradient id="l"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+<pattern id="p" width="22" height="14" patternUnits="userSpaceOnUse"><text x="2" y="10" fill="green">X</text><rect x="14" y="2" width="6" height="6" stroke="red" vector-effect="non-scaling-stroke" fill="none"/></pattern>
+<path id="t" d="M4 4L30 6L18 30Z" fill="skyblue" stroke="orange" stroke-width="6" marker-start="url(#m)" marker-mid="url(#m)" marker-end="url(#m)"/>
+</defs>
+<g shape-rendering="crispEdges" fill="none" stroke="black"><path d="M5.3 5.2H60M5.5 5V40M10 38.7H60"/><path d="M12 12L55 34" stroke="red" stroke-width="2"/><circle cx="40" cy="20" r="9.3" fill="teal" stroke="none"/><path d="M15 20L22 36L30 9L35 30" stroke="blue" stroke-width="2"/><rect x="50.4" y="8.6" width="10.2" height="9.8" fill="gold" stroke="none"/><path d="M12 32H60" stroke-dasharray="5 3"/></g>
+<g transform="translate(70 5) scale(3 1.5)" fill="none" stroke-width="2"><path d="M2 2H18V20Z" stroke="purple" vector-effect="non-scaling-stroke"/><path d="M22 2Q40 10 22 20" stroke="url(#l)" vector-effect="non-scaling-stroke" stroke-dasharray="6 2"/></g>
+<use href="#t" x="5" y="50"/><use href="#t" x="55" y="50" paint-order="markers"/><use href="#t" x="105" y="50" paint-order="stroke markers"/><use href="#t" x="155" y="50" paint-order="stroke"/>
+<use href="#t" x="5" y="100" paint-order="markers stroke"/><use href="#t" x="55" y="100" paint-order="fill markers"/>
+<rect x="100" y="100" width="90" height="50" fill="url(#p)"/>
+</svg>

@@ -1,0 +1,53 @@
+<!-- header Content-Security-Policy: script-src 'self' 'nonce-a' blob:; frame-src 'self' blob: http://c.test; img-src 'self'; connect-src 'self'; form-action 'self' -->
+<!-- header Content-Security-Policy-Report-Only: script-src 'nonce-a' 'report-sample', img-src 'none' -->
+<!doctype html>
+<body>
+<script nonce=a>/*print*/</script>
+<script nonce=a id=second>
+  // Policies that headers state, for the document, for its frames and for its workers, and what they have to say behind a redirect.
+  const lines = [], say = (...given) => lines.push(given.join(" ").replaceAll(location.host, "HOST").replace(/far\.test((:|%3A)\d+)?/g, "FAR"));
+  // Of a frame behind a redirect Chrome names the origin that this led to, which the standard keeps from the page, and so do we.
+  const told = (who, e) => e.blockedURI.includes("favicon") || say(who, [e.effectiveDirective, e.disposition, e.effectiveDirective === "frame-src" ? "" : e.blockedURI, JSON.stringify(e.sample), e.originalPolicy, e.statusCode].join(" | "));
+  document.addEventListener("securitypolicyviolation", e => told(e.target.id || e.target.nodeName, e));
+  say("nonce", second.nonce, JSON.stringify(second.getAttribute("nonce")), second.cloneNode().nonce);
+</script>
+<script id=third>say("runs without a nonce")</script>
+<script nonce=a id=fourth>
+  const far = "http://far.test:" + (location.port || 80) + "/";
+  const make = (name, given) => document.body.appendChild(Object.assign(document.createElement(name), given));
+  const outcome = (name, r) => { r.onload = () => say(name, "load"); r.onerror = () => say(name, "error"); };
+  outcome("image", make("img", { src: "wide.png" }));
+  outcome("image behind a redirect", make("img", { src: "to?" + encodeURIComponent(far + "wide.png") }));
+  outcome("script behind a redirect", make("script", { src: "to?" + encodeURIComponent(far + "ran.js") }));
+  outcome("script behind a redirect to its own", make("script", { src: "to?ran.js" }));
+  fetch("to?" + encodeURIComponent(far + "data.json")).then(r => say("fetch", r.status), e => say("fetch", e));
+  fetch("to?data.json").then(r => say("fetch of its own", r.status, r.redirected), e => say("fetch of its own", e));
+  window.ran = () => say("ran");
+  const frame = (name, given, then) => {
+    const f = document.createElement("iframe");
+    f.onload = () => {
+      let of;
+      try { of = f.contentDocument?.body ? "seen" : "hidden"; } catch { of = "hidden"; }
+      say("frame", name, of);
+      then?.(f.contentWindow);
+    };
+    document.body.append(Object.assign(f, given));
+  };
+  const evaluates = (name, w) => { try { say(name, "evaluates", w.eval("1")); } catch (e) { say(name, e.name, String(e.message).trim()); } };
+  frame("with its own", { src: "policies-child.html" }, w => evaluates("with its own", w));
+  frame("of a blob", { src: URL.createObjectURL(new Blob(["x"], { type: "text/html" })) }, w => evaluates("of a blob", w));
+  frame("of nothing", { src: "about:blank" }, w => evaluates("of nothing", w));
+  frame("that no frame may show", { src: "policies-ancestors.html" });
+  frame("behind a redirect", { src: "to?" + encodeURIComponent(far + "child.html") });
+  const inner = make("iframe", { name: "inner" });
+  make("form", { action: "http://c.test/", target: "inner" }).submit();
+  make("form", { action: "policies-child.html", target: "inner" });
+  const program = 'let said = []; addEventListener("securitypolicyviolation", e => said.push([e.effectiveDirective, e.blockedURI, e.target === self].join(" ")));' +
+    'try { said.push(eval("1")); } catch (e) { said.push(e.name); } fetch("http://b.test:1/").catch(e => said.push(String(e))); setTimeout(() => postMessage(said.join("; ")), 300);';
+  for (const [name, address] of [["with its own", "policies-worker.js"], ["of a blob", URL.createObjectURL(new Blob([program], { type: "text/javascript" }))]]) {
+    const worker = new Worker(address);
+    worker.onmessage = e => say("worker", name, e.data);
+    worker.onerror = () => say("worker", name, "error");
+  }
+  setTimeout(() => lines.sort().forEach(line => print(line)), 3000);
+</script>

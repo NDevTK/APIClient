@@ -45,7 +45,10 @@ pub const NATIVES: &[Native] = &[
         let given = s.at(A);
         match need!(environment::evaluated(s, given)) {
             Some(text) => s.run_last(Machine::Evaluate, [text]),
-            None => Next::Return(given),
+            None => match (s.interpreter.store.tables.code_of)(s.mem, given) {
+                code if code == given => Next::Return(given),
+                code => s.run_last(Machine::Evaluate, [code, Value::HOLE, given]),
+            },
         }
     })
     .is(Intrinsic::Eval),
@@ -60,6 +63,32 @@ pub const NATIVES: &[Native] = &[
     })
     .role(Role::Fixed(0)),
 ];
+
+/// What asks `Tables::may_compile`: §19.2.1.2 HostEnsureCanCompileStrings has the "compilationType" of the first two.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Compiles {
+    Eval = 0,
+    Function,
+    Wasm,
+}
+
+/// Asks the host whether the text may be compiled, and the cell gets the text that is; the machine goes on at the stage. `given`: the object
+/// that it is the code of, or a hole.
+pub fn ask_host(
+    s: &mut Step<'_, '_>,
+    (text, given): (Value, Value),
+    by: Compiles,
+    into: usize,
+    then: i32,
+) -> Next {
+    match s.interpreter.store.tables.may_compile {
+        Some(machine) => {
+            let given = [text, Value::int(by as i32), given];
+            s.run(machine, given, into, then)
+        }
+        None => s.give(into, text, then),
+    }
+}
 
 /// Has the store read a text; the cell gets the number of its code and the machine goes on at the stage.
 pub fn read(s: &mut Step<'_, '_>, given: Value, entry: Entry, into: usize, then: i32) -> Next {
@@ -176,13 +205,19 @@ impl Step<'_, '_> {
     }
 }
 
+/// The text in `A`. `B`: true where the host was asked before. `C`: the object that it is the code of, or a hole.
 pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
-    use crate::machine::{A, OWN};
+    use crate::machine::{A, B, C, OWN};
     const BY: usize = OWN + 1;
     match s.stage() {
-        0 => read(s, s.frame[A], Entry::Eval(Around::default()), OWN, 1),
-        1 => {
-            s.enter(2);
+        0 if s.at(B) == Value::TRUE => s.to(1),
+        0 => {
+            let text = s.at(A);
+            ask_host(s, (text, s.at(C)), Compiles::Eval, A, 1)
+        }
+        1 => read(s, s.frame[A], Entry::Eval(Around::default()), OWN, 2),
+        2 => {
+            s.enter(3);
             Next::Caller { into: BY }
         }
         _ => {
@@ -225,6 +260,7 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
         s.set(TEXT, whole);
         Ok(())
     };
+    let code = |s: &Step<'_, '_>, i: usize| (store.tables.code_of)(s.mem, s.argument(i));
     match stage {
         0 => {
             s.set(TEXT, Value::name(Name::EMPTY.0));
@@ -234,7 +270,7 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
             if count < 2 {
                 return s.to(-2);
             }
-            s.set(NOW, s.argument(0));
+            s.set(NOW, code(s, 0));
             s.convert(Unary::Text, NOW, 1)
         }
         // The parameters, each behind a comma.
@@ -246,7 +282,7 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
                 return s.to(-2);
             }
             need!(add(s, ","));
-            s.set(NOW, s.argument(at));
+            s.set(NOW, code(s, at));
             s.convert(Unary::Text, NOW, stage + 1)
         }
         -2 => {
@@ -257,13 +293,17 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
             if count == 0 {
                 return s.give(NOW, Value::name(Name::EMPTY.0), -3);
             }
-            s.set(NOW, s.argument(count - 1));
+            s.set(NOW, code(s, count - 1));
             s.convert(Unary::Text, NOW, -3)
         }
         -3 => {
             let whole = need!(s.join(s.frame[TEXT], s.frame[NOW]));
             s.set(TEXT, whole);
             need!(add(s, "\n})"));
+            let whole = s.frame[TEXT];
+            ask_host(s, (whole, Value::HOLE), Compiles::Function, TEXT, -7)
+        }
+        -7 => {
             let parameters_end = s.at(END).as_int().expect("a place in the text") as u32;
             read(
                 s,
