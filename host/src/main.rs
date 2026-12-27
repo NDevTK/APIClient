@@ -7,13 +7,13 @@
 //! The network process and the renderer are the programs beside this one.
 
 mod answer_record;
-mod bitmap_font;
 mod confirmation;
 mod egress_list;
 mod fetch;
 mod font_service;
 mod gap_list;
 mod grant_store;
+mod lettering;
 mod navigation_controller;
 mod page_view;
 mod panel;
@@ -38,6 +38,7 @@ mod solving;
 mod tab_icon;
 mod text_edit;
 mod text_filter;
+mod toolbar;
 mod ui;
 mod visit;
 mod web_storage;

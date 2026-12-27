@@ -12,12 +12,13 @@ use apiclient_sandbox::pump::Waker;
 use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Shell};
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
+use crate::lettering::{Sheet, plain};
 use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::panel::ConfirmLink;
 use crate::panel_state::Room;
 use crate::pointer::{Area, Pointer};
 use crate::quit_watch::QuitWatch;
-use crate::screen::{Act, Grid, Page, Screen, Shown, panel_width};
+use crate::screen::{Act, Grid, MUTED, PAPER, Page, Screen, Shown, panel_width};
 use crate::solving::PageId;
 
 /// What the person did in the window.
@@ -101,9 +102,6 @@ pub struct Ui {
     origin: (f64, f64),
     confirming: Option<Confirming>,
 }
-
-/// The ink and the place of what the window says before there is anything to show.
-const SAID: u32 = 0x005f_6368;
 
 /// Both ends of a window whose event loop `window` wakes, with the panel as wide as the person made it last.
 pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, Link, ConfirmLink) {
@@ -233,13 +231,14 @@ impl Ui {
 
     fn lay_out(&mut self, width: u32, height: u32) {
         let grid = Grid::of(width, height, self.scale, self.panel_width);
+        let was = (self.grid, self.width);
         (self.width, self.height) = (width, height);
-        if grid == self.grid {
+        if (grid, width) == was {
             return self.place_page();
         }
         self.grid = grid;
         if let Some((shown, screen)) = &mut self.shown {
-            *screen = Screen::of(shown, grid);
+            *screen = Screen::of(shown, grid, width);
         }
         self.act(PersonAct::Room(grid.room()));
         self.place_page();
@@ -395,7 +394,7 @@ impl Shell for Ui {
             repaint |= !matches!(told, Told::Cursor(_));
             match told {
                 Told::Shows(shown) => {
-                    let screen = Screen::of(&shown, self.grid);
+                    let screen = Screen::of(&shown, self.grid, self.width);
                     self.shown = Some((shown, screen));
                     self.place_page();
                 }
@@ -433,18 +432,27 @@ impl Shell for Ui {
         self.lay_out(width, height);
         match &self.shown {
             Some((_, screen)) => {
-                screen.paint(target, width);
+                screen.paint(target, width, height);
                 if self.shows_page() {
                     self.page.paint(target, width);
                 }
             }
             None => {
-                target.fill(0x00ff_ffff);
-                let (cell, line) = self.grid.cell();
+                target.fill(PAPER);
+                let mut sheet = Sheet::default();
+                let own = plain((15.0 * self.scale) as f32);
                 for (k, text) in self.said.lines().enumerate() {
-                    let y = (k as u32 + 1) * line;
-                    crate::bitmap_font::draw(target, width, cell, y, 2, SAID, text);
+                    let at = [1.6 * own.size, (k as f32 + 2.0) * 1.6 * own.size];
+                    sheet.text(own, at, text, MUTED);
                 }
+                let side = |of: u32| i32::try_from(of).expect("a window's side");
+                let whole = raster::path::Area {
+                    left: 0,
+                    top: 0,
+                    right: side(width),
+                    bottom: side(height),
+                };
+                sheet.draw(target, width, whole);
             }
         }
         if let Some(asked) = &mut self.confirming {
