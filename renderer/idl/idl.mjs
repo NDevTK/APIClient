@@ -29,15 +29,27 @@ const INTERFACES = `
   AbortController
   AbortSignal
   AbstractRange
+  AnalyserNode
   Animation
   AnimationEffect
   AnimationEvent
   AnimationPlaybackEvent
   AnimationTimeline
   Attr
+  AudioBuffer
+  AudioBufferSourceNode
+  AudioContext
+  AudioDestinationNode
+  AudioListener
+  AudioNode
+  AudioParam
+  AudioProcessingEvent
+  AudioScheduledSourceNode
   BarProp
+  BaseAudioContext
   BatteryManager
   BeforeUnloadEvent
+  BiquadFilterNode
   Blob
   BroadcastChannel
   ByteLengthQueuingStrategy
@@ -48,6 +60,8 @@ const INTERFACES = `
   Cache
   CaretPosition
   CacheStorage
+  ChannelMergerNode
+  ChannelSplitterNode
   CharacterData
   ClipboardEvent
   CloseEvent
@@ -55,6 +69,8 @@ const INTERFACES = `
   CommandEvent
   Comment
   CompositionEvent
+  ConstantSourceNode
+  ConvolverNode
   CookieChangeEvent
   CookieStore
   CountQueuingStrategy
@@ -97,6 +113,7 @@ const INTERFACES = `
   DataTransfer
   DataTransferItem
   DataTransferItemList
+  DelayNode
   DeprecatedStorageQuota
   DeviceMotionEvent
   DeviceMotionEventAcceleration
@@ -120,6 +137,7 @@ const INTERFACES = `
   DOMStringList
   DOMTokenList
   DragEvent
+  DynamicsCompressorNode
   Element
   ErrorEvent
   Event
@@ -134,6 +152,7 @@ const INTERFACES = `
   FontFaceSetLoadEvent
   FormData
   FormDataEvent
+  GainNode
   HashChangeEvent
   Headers
   History
@@ -145,6 +164,7 @@ const INTERFACES = `
   HTMLOptionsCollection
   IDB*
   IdleDeadline
+  IIRFilterNode
   ImageData
   InputEvent
   IntersectionObserver
@@ -180,7 +200,11 @@ const INTERFACES = `
     NodeList
   NodeRange
   Notification
+  OfflineAudioCompletionEvent
+  OfflineAudioContext
+  OscillatorNode
   PageTransitionEvent
+  PannerNode
   Path2D
   Performance
   PerformanceEntry
@@ -190,6 +214,7 @@ const INTERFACES = `
   PerformanceObserver
   PerformanceObserverEntryList
   PerformanceTiming
+  PeriodicWave
   Permissions
   PermissionsPolicy
   PermissionStatus
@@ -216,6 +241,7 @@ const INTERFACES = `
   Scheduler
   Screen
   ScreenOrientation
+  ScriptProcessorNode
   SecurityPolicyViolationEvent
   Selection
   ShadowRoot
@@ -225,6 +251,7 @@ const INTERFACES = `
   SpeechSynthesisUtterance
   SpeechSynthesisVoice
   StaticRange
+  StereoPannerNode
   Storage
   StorageEvent
   StorageManager
@@ -260,6 +287,7 @@ const INTERFACES = `
   UserActivation
   ValidityState
   VisualViewport
+  WaveShaperNode
   WheelEvent
   Window
   WritableStream
