@@ -28,6 +28,8 @@ pub(crate) enum Does {
     Call(Rc<Called>),
     /// The page goes on with what it was about to do before that call.
     TakesUp,
+    /// What the page would do with what a function gave that was called in the place of another is left out.
+    Drops,
     /// One of these, which the page takes there, each with its arm: the one that the path's rank has come for.
     Any(Rc<[(Does, Arm)]>),
 }
@@ -76,7 +78,7 @@ impl Act {
     pub fn is_done(&self) -> bool {
         !matches!(
             self.does,
-            Does::Click(_, None) | Does::Call(_) | Does::TakesUp
+            Does::Click(_, None) | Does::Call(_) | Does::TakesUp | Does::Drops
         )
     }
 
@@ -104,7 +106,7 @@ impl Act {
                     },
                 }
             }
-            Does::Call(_) | Does::TakesUp => {
+            Does::Call(_) | Does::TakesUp | Does::Drops => {
                 unreachable!("a finding is made of what somebody can do")
             }
             Does::Any(_) => unreachable!("a path has the act that was done"),
@@ -138,7 +140,9 @@ impl Explorer<'_> {
 
     /// Has the page rest between two tasks where the next act that the path is to have is due.
     pub(crate) fn rests_where_due(&mut self, here: &Here) {
-        let due = here.way.due.first();
+        let meets = here.way.meets();
+        self.pages.interpreter.meets = meets.map_or(-1, i64::from);
+        let due = here.way.due.first().filter(|_| !here.way.is_due_inside());
         self.pages.between = due.map(|next| next.at.saturating_sub(here.way.stood));
     }
 
@@ -156,6 +160,12 @@ impl Explorer<'_> {
         let Some(next) = here.way.due.first() else {
             return Next::Nothing;
         };
+        if here.way.is_due_inside() {
+            return match is_over {
+                true => Next::Lost,
+                false => Next::Nothing,
+            };
+        }
         if !is_over && next.at > self.moment(here) {
             return Next::Nothing;
         }
@@ -186,7 +196,9 @@ impl Explorer<'_> {
                 self.pages.takes_aside(&mut self.world);
                 true
             }
-            Does::Any(_) => unreachable!("one was found for it"),
+            Does::Any(_) | Does::Drops => {
+                unreachable!("it is due elsewhere, or one was found for it")
+            }
         };
         if !is_done {
             return Next::Lost;

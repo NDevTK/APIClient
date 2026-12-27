@@ -15,6 +15,7 @@ use apiclient_view::unknown::{Unknown, spelled};
 use crate::plain_words;
 use crate::poc_page::{AttackPage, Look};
 use crate::poc_steps::{self, Actor};
+use crate::question_words;
 use crate::record_row::{self, counted};
 use crate::request_text::{Input, Mark, RequestText, unnamed_part};
 use crate::row_parts;
@@ -43,6 +44,8 @@ pub enum Act {
     Member(usize),
     /// The guess that a part of the endpoint's path, by its place, is a value split into its values, or put together again.
     Split(usize, bool),
+    /// The endpoint shown that likely lists a value of this one, by its place among `Detail::lists`.
+    List(usize),
 }
 
 /// What a line's colour says beside its words.
@@ -510,6 +513,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
         l.field("", "the page's code decides it as it runs");
     }
     reach(l, a);
+    question_words::lines(l, &a.asked, &a.partition);
     engine_record(l, a);
 }
 
@@ -752,17 +756,13 @@ pub fn finding_sentence(f: &FindingRow) -> String {
 /// A finding as a person proves and repeats it: what it is, the address that proves it, who does what, and the way
 /// from the attacker's input to the sink. The engine's own record of it is last.
 fn finding(l: &mut Lines, f: &FindingRow) {
-    let is_proven = f.policies.is_empty();
-    l.heading(if is_proven { "Proven" } else { "Not proven" });
+    l.heading("Proven");
     l.toned("", &finding_sentence(f), Tone::Attacker);
-    if !is_proven {
+    if f.is_apart {
         l.field(
-            "why not",
-            "a part of the page's Content Security Policy is not applied here, so Chrome may block this",
+            "reaches",
+            "the document alone that it runs in: a sandbox keeps the site's cookies, its storage and its other pages from it",
         );
-    }
-    for policy in &f.policies {
-        l.field("policy", policy);
     }
     l.opt("not asked", &plain_words::not_asked(&f.not_asked));
     l.field(
@@ -830,6 +830,7 @@ fn attack_page(row: &Row) -> Option<String> {
                     "Look for the request {} {} from the target's page. Your server gets it, and nothing tells this page.",
                     r.method, r.url
                 )),
+                None if f.is_silent => Look::Console,
                 None => Look::Alert,
             },
         }
@@ -922,6 +923,7 @@ pub fn tests_row() -> ApiRow {
         provenance: Provenance::Observed,
         made_up: vec![],
         uncalled: None,
+        asked: Default::default(),
         door: "fetch".to_owned(),
         attacker: None,
         credentials: vec![],

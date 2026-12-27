@@ -154,7 +154,7 @@ impl Headers {
 
     /// The same as values of the page.
     pub fn pairs(mem: &Mem, r: Ref<Headers>) -> impl Iterator<Item = (Value, Value)> {
-        let list = mem.get(r).list;
+        let list = *mem.get(r).list;
         let at = move |i| list.get(mem, i).expect("a name and its value");
         (0..list.len())
             .step_by(WIDE)
@@ -163,7 +163,7 @@ impl Headers {
 
     /// The values of a name, where they stand.
     fn of_name(mem: &Mem, r: Ref<Headers>, name: Value) -> Vec<(u32, Value)> {
-        let list = mem.get(r).list;
+        let list = *mem.get(r).list;
         (0..list.len())
             .step_by(WIDE)
             .filter(|i| list.get(mem, *i) == Some(name))
@@ -230,7 +230,7 @@ impl Headers {
         // All of one name are sent as the first was written.
         let first = first.and_then(|first| mem.get(r).list.get(mem, first + 2));
         let written = first.unwrap_or(written);
-        let list = mem.get(r).list.extend(mem, [named, value, written]);
+        let list = std::mem::take(&mut mem.edit(r).list).extend(mem, [named, value, written]);
         mem.edit(r).list = list;
         Ok(())
     }
@@ -241,7 +241,7 @@ impl Headers {
             .iter()
             .map(|of| of.0)
             .collect();
-        let list = mem.get(r).list;
+        let list = *mem.get(r).list;
         let stays = (0..list.len()).filter(|i| {
             !gone
                 .iter()
@@ -255,7 +255,7 @@ impl Headers {
 
     /// Another list of the same headers and the same guard.
     pub fn copy(mem: &mut Mem, r: Ref<Headers>) -> Ref<Headers> {
-        let (guard, list) = (mem.get(r).guard(), mem.get(r).list);
+        let (guard, list) = (mem.get(r).guard(), *mem.get(r).list);
         let all: Vec<Value> = (0..list.len()).filter_map(|i| list.get(mem, i)).collect();
         let list = List::default().extend(mem, all);
         Headers::new(mem, guard, list)
@@ -263,7 +263,7 @@ impl Headers {
 
     /// Adds the headers of another list, but for those that the guard refuses.
     pub fn take(store: &Store, mem: &mut Mem, r: Ref<Headers>, from: Ref<Headers>) {
-        let list = mem.get(from).list;
+        let list = *mem.get(from).list;
         for i in (0..list.len()).step_by(WIDE) {
             let of = |i| list.get(mem, i).expect("a name and its value");
             let (name, value) = (of(i + 2), of(i + 1));
@@ -274,12 +274,12 @@ impl Headers {
 
     /// §5.1 "fill" with what a HeadersInit was converted to: a `Row` of `Row`s of two, or one of names and values by turns.
     pub fn fill(store: &Store, mem: &mut Mem, r: Ref<Headers>, with: Value) -> Result<(), Refused> {
-        let given = mem.get(Row::at(with)).cells;
+        let given = *mem.get(Row::at(with)).cells;
         let given: Vec<Value> = (0..given.len()).filter_map(|i| given.get(mem, i)).collect();
         let is_pair = |v: &Value| v.as_handle::<{ tag::STATE }, Row>().is_some();
         if given.first().is_some_and(is_pair) {
             for pair in given {
-                let pair = mem.get(Row::at(pair)).cells;
+                let pair = *mem.get(Row::at(pair)).cells;
                 let (Some(name), Some(value), 2) = (pair.get(mem, 0), pair.get(mem, 1), pair.len())
                 else {
                     return Err("Invalid value".to_owned());
@@ -297,7 +297,7 @@ impl Headers {
     /// §2.2.2 "sort and combine", which are the value pairs to iterate over: the names in their order, `set-cookie` as often as
     /// it stands.
     fn sorted(store: &Store, mem: &mut Mem, r: Ref<Headers>) -> Vec<[Value; 2]> {
-        let list = mem.get(r).list;
+        let list = *mem.get(r).list;
         let names = (0..list.len())
             .step_by(WIDE)
             .filter_map(|i| list.get(mem, i));

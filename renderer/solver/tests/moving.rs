@@ -74,18 +74,18 @@ fn run(markup: &str, looks: bool, (steps, work): (u32, u32)) -> Run {
             answers(&faces);
             page.hears();
             match page.paint(work) {
-                Some((at, Shown::Page(picture))) => {
+                Some((_, at, Shown::Page(picture))) => {
                     run.painted += 1;
                     run.lists.push((at, picture.painted.list.clone()));
                 }
-                Some((at, Shown::Moves(further))) => {
+                Some((_, at, Shown::Moves(further))) => {
                     let (_, last) = run.lists.last().expect("one was painted before");
                     run.lists.push((at, further.moves.of(last)));
                 }
                 None => {}
             }
         }
-        page.looks(looks);
+        page.looks(0, looks);
         let waits = match waits {
             Waits::Time(at) => at.max(now + 0.001),
             _ => f64::INFINITY,

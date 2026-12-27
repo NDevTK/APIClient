@@ -341,6 +341,10 @@ pub struct BoxStyle {
     pub inside: Option<One<BoxStyle>>,
     /// It is of a `legend`: see `fieldset`.
     pub is_legend: bool,
+    /// Its text is cut in the middle and not at its end, as Chrome 159 has it for the names of files.
+    pub cuts_middle: bool,
+    /// It is an item of a list box, whose rows are as high as the highest of them.
+    pub is_row: bool,
 }
 
 /// css-align-3 §5.1.1 Block Containers (Including Table Cells): where in its height a box has what is in it.
@@ -737,6 +741,31 @@ impl Styles {
         of.own = self.boxes.put(own);
     }
 
+    /// For a control that has a block of its own in it, whatever `display` says.
+    pub fn block(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        own.inner = match own.inner {
+            Inner::Flow => Inner::Flow,
+            _ => Inner::FlowRoot,
+        };
+        (own.flex, own.grid, own.table, own.columns) = (None, None, None, None);
+        of.own = self.boxes.put(own);
+    }
+
+    /// For the names of files.
+    pub fn cut_middle(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        own.cuts_middle = true;
+        of.own = self.boxes.put(own);
+    }
+
+    /// For an item of a list box.
+    pub fn row(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        own.is_row = true;
+        of.own = self.boxes.put(own);
+    }
+
     /// For what is no part of a table though its style says so, as a picture: in Chrome 159 it is a block in a cell of its own.
     pub fn no_part(&mut self, of: &mut Styled) {
         let mut own = BoxStyle::clone(&of.own);
@@ -1019,6 +1048,8 @@ impl BoxStyle {
             justify_items: aligned(style, "justify-items").filter(|own| own.0 != Align::Normal),
             inside: None,
             is_legend: false,
+            is_row: false,
+            cuts_middle: false,
             align: vertical_align(own("vertical-align")),
             standing: standing(style, inner),
             ellipsis: ellipsis(style).filter(|_| overflow != ["visible"; 2]),
@@ -1153,6 +1184,8 @@ impl BoxStyle {
             justify_items: None,
             inside: None,
             is_legend: false,
+            is_row: false,
+            cuts_middle: false,
             align: VerticalAlign::Baseline,
             standing: None,
             ellipsis: None,

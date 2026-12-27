@@ -8,7 +8,7 @@
 //! address takes one arm alone.
 
 use crate::platform;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::assumed::Assumed;
 use renderer_js::bytes::{Bytes, Window};
@@ -38,8 +38,8 @@ fn row_of(mem: &mut Mem, sort: Sort, cells: impl IntoIterator<Item = Value>) -> 
     Row::value(Row::of(mem, list))
 }
 
-fn cells(mem: &Mem, key: Value) -> List<Value> {
-    mem.get(Row::at(key)).cells
+fn cells(mem: &Mem, key: Value) -> Cells<Value> {
+    *mem.get(Row::at(key)).cells
 }
 
 /// The key as its example is, and its type.
@@ -79,7 +79,7 @@ pub fn compare(store: &Store, mem: &Mem, a: Value, b: Value) -> Ordering {
         order.expect("no key is NaN")
     };
     // The arrays that are open, and which of their keys is next.
-    let mut open: Vec<(List<Value>, List<Value>, u32)> = Vec::new();
+    let mut open: Vec<(Cells<Value>, Cells<Value>, u32)> = Vec::new();
     let (mut a, mut b) = (a, b);
     loop {
         let ((x, is), (y, other)) = (seen(mem, a), seen(mem, b));
@@ -240,9 +240,9 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
             let (done, length, keys) = (number(DONE), number(LENGTH), cell(KEYS));
             let array = cell(ARRAY);
             if done == length {
-                let rest = open.cut(s.mem, open.len() - 1);
                 let row = s.row(OPEN);
-                s.mem.edit(row).cells = rest;
+                let rest = std::mem::take(&mut s.mem.edit(row).cells);
+                s.mem.edit(row).cells = rest.cut(s.mem, open.len() - 1);
                 Some(keys)
             } else {
                 frame.set(s.mem, DONE, Value::number(f64::from(done + 1)));
@@ -270,9 +270,9 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
         }
         // What is no key within the outermost array is passed over.
         (None, depth) if is_multi && depth > 0 => {
-            let first = open.cut(s.mem, 1);
             let row = s.row(OPEN);
-            s.mem.edit(row).cells = first;
+            let first = std::mem::take(&mut s.mem.edit(row).cells);
+            s.mem.edit(row).cells = first.cut(s.mem, 1);
             s.to(NEXT)
         }
         (None, _) => Next::Return(Value::HOLE),
@@ -298,7 +298,7 @@ pub fn keys_of(mem: &Mem, key: Value) -> Option<Vec<Value>> {
 /// §7.3 "convert a key to a value".
 pub fn value_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, key: Value) -> Value {
     // The arrays that are open: their keys, which is next, and the values made.
-    let mut open: Vec<(List<Value>, u32, Vec<Value>)> = Vec::new();
+    let mut open: Vec<(Cells<Value>, u32, Vec<Value>)> = Vec::new();
     let mut key = key;
     loop {
         let mut made = match seen(mem, key).1 {

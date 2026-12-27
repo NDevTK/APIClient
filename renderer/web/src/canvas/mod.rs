@@ -23,7 +23,7 @@ use crate::given::Given;
 use crate::member::{self, Built, does, thread, web};
 use crate::reflect::parse_integer;
 use crate::state::States;
-use crate::{base64, blob, boxes, exception, platform, tasks, window};
+use crate::{base64, blob, boxes, exception, platform, sheets, tasks, window};
 pub use acts::Act;
 pub use bitmap::{BITMAP, CREATES, RENDERER, same_bitmap};
 pub use offscreen::{OFFSCREEN, Stays, commits, moves, placeholder, stands_for, stays};
@@ -484,7 +484,7 @@ pub const ELEMENT: &[Built] = &[
 fn save(s: &mut Step<'_, '_>) -> Next {
     let r = this(s);
     let (state, _) = state::held(s.interpreter.store, s.mem, r);
-    let saved = s.mem.get(r).saved.push(s.mem, Row::value(state));
+    let saved = std::mem::take(&mut s.mem.edit(r).saved).push(s.mem, Row::value(state));
     s.mem.edit(r).saved = saved;
     s.work.charge(4);
     Next::Return(Value::UNDEFINED)
@@ -493,13 +493,13 @@ fn save(s: &mut Step<'_, '_>) -> Next {
 fn restore(s: &mut Step<'_, '_>) -> Next {
     let r = this(s);
     let of = s.mem.get(r);
-    let (saved, now) = (of.saved, of.state);
+    let (saved, now) = (*of.saved, of.state);
     let count = saved.len();
     let last = count.checked_sub(1).and_then(|at| saved.get(s.mem, at));
     let Some(last) = last else {
         return Next::Return(Value::UNDEFINED);
     };
-    let saved = saved.cut(s.mem, count - 1);
+    let saved = std::mem::take(&mut s.mem.edit(r).saved).cut(s.mem, count - 1);
     let (from, to) = (matrix::of(s.mem, now), matrix::of(s.mem, Row::at(last)));
     // What an act may have as well is copied, and its print made anew where something is drawn with it.
     let state = state::copied(s.mem, Row::at(last));
@@ -527,7 +527,7 @@ fn settings(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         "willReadFrequently",
     ];
     let settings = call.mem.get(context(call.mem, call.this_node())).settings;
-    let cells = call.mem.get(Row::at(settings)).cells;
+    let cells = *call.mem.get(Row::at(settings)).cells;
     let above = call
         .interpreter
         .intrinsic(call.mem, Intrinsic::ObjectPrototype);
@@ -596,14 +596,8 @@ pub fn for_picture(
     shown: &mut Shown,
     work: &mut renderer_base::Work,
 ) -> Poll<bool> {
-    let document = window::document(interpreter, mem);
-    let name = QName::html(interpreter.store.name("canvas"));
-    let states = States {
-        store: interpreter.store,
-        mem,
-    };
-    let all = states.tree(document);
-    let all: Vec<Ref<Node>> = all.filter(|r| mem.get(*r).name() == name).collect();
+    let styled = sheets::styled(interpreter, mem);
+    let all = styled.canvases(interpreter.store, mem).to_vec();
     for r in all {
         if shown.contains_key(&r) {
             continue;

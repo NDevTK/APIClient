@@ -28,7 +28,7 @@ use renderer_base::Work;
 use renderer_css::effects::Layer;
 use renderer_dom::node::{Changes, Node};
 use renderer_dom::{Tree, shadow};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::Store;
@@ -110,7 +110,7 @@ pub(crate) fn cell(mem: &Mem, r: Value, i: u32) -> Value {
 }
 
 pub(crate) fn item(mem: &Mem, row: Value, i: u32) -> Value {
-    let cells = mem.get(Row::at(row)).cells;
+    let cells = *mem.get(Row::at(row)).cells;
     cells.get(mem, i).expect("each of its cells")
 }
 
@@ -130,10 +130,10 @@ pub(crate) fn row(mem: &mut Mem, cells: impl IntoIterator<Item = Value>) -> Valu
 }
 
 pub(crate) fn items(mem: &Mem, row: Value) -> Vec<Value> {
-    all(mem, mem.get(Row::at(row)).cells)
+    all(mem, *mem.get(Row::at(row)).cells)
 }
 
-fn all(mem: &Mem, list: List<Value>) -> Vec<Value> {
+fn all(mem: &Mem, list: Cells<Value>) -> Vec<Value> {
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
 }
 
@@ -579,7 +579,7 @@ pub fn update_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, work: &mut W
 pub fn take_events(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Vec<Value> {
     let frames = rendering::of(interpreter, mem);
     let events = std::mem::take(&mut mem.edit(frames).events);
-    let mut events = all(mem, events);
+    let mut events = all(mem, *events);
     // Those of one time stay as they were told, but for transitions before others.
     let due = |event: &Value| {
         let due = item(mem, *event, 2).as_number();

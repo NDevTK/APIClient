@@ -1,10 +1,9 @@
 //! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
 //! painted behind that of its container and laid into its box.
 //!
-//! Residual. Not covered: a list by parts that stay over a change, so each picture is made of the whole page; the document of a frame that
-//! another renderer has; and the scroll bars of a frame. The next diffs build: the list of a fragment, found by the fragment; the box of
-//! such a frame in the list, in which who draws it lays the other renderer's picture; and the bars of a hole. Absence shows as: a page of
-//! much text that answers late, an empty box where an advertisement stands, and a frame that scrolls without a bar.
+//! Residual. Not covered: the document of a frame that another renderer has where the frame is in a transform that does more than move it, or in
+//! one group with something else, by an opacity, a filter, a mask or a blending. The next diff builds: the picture of such a frame through a
+//! matrix in the window. Absence shows as: an embedded player that is empty as its box fades in.
 
 use crate::{Pages, tasks};
 use raster::list::{Moves, Node as Space};
@@ -20,15 +19,17 @@ use renderer_layout::lines::There;
 use renderer_layout::place::Laid;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
-pub use renderer_paint::Area as ScrollArea;
+pub use renderer_paint::{Area as ScrollArea, Parts};
 use renderer_paint::{
-    Caret, Changing, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, bar_colors,
+    Caret, Changing, Filled, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, bar_colors,
 };
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
-use renderer_web::{canvas, document, frames, member, node, rendering, scheme, sheets, window};
+use renderer_web::{
+    canvas, document, frames, member, node, picker, rendering, scheme, sheets, window,
+};
 use std::sync::Arc;
 use std::task::Poll;
 
@@ -56,6 +57,8 @@ pub struct Picture {
     pub stuck: Vec<u32>,
     /// Of each hole the scheme that what it shows has around it.
     schemes: Vec<u16>,
+    /// Whether it is of a document in a frame of another renderer, through which what is below that frame is seen.
+    pub is_within: bool,
 }
 
 /// What is another in a picture that is as the one before but for some of its transforms and opacities.
@@ -111,10 +114,16 @@ pub struct Painting {
     /// See `One`: of the first of all.
     next: Option<f64>,
     motion: Option<Motion>,
+    /// What was painted of the pictures before, which it takes over what is as before from.
+    pub parts: Parts,
+    /// The holes of those whose documents other renderers have, by the places of the documents that these are in.
+    far: Vec<(usize, Hole, u32)>,
 }
 
 struct One {
     document: Ref<Node>,
+    /// See `Picture`.
+    is_within: bool,
     /// The place of the document around it, and the box there.
     within: Option<(usize, Hole)>,
     painter: Option<Painter>,
@@ -128,9 +137,10 @@ struct One {
 }
 
 impl One {
-    fn new(document: Ref<Node>, within: Option<(usize, Hole)>) -> One {
+    fn new(document: Ref<Node>, within: Option<(usize, Hole)>, is_within: bool) -> One {
         One {
             document,
+            is_within,
             within,
             painter: None,
             canvases: canvas::Shown::default(),
@@ -146,7 +156,7 @@ impl One {
         &mut self,
         interpreter: &mut Interpreter<'_>,
         mem: &mut Mem,
-        (faces, work): (&Shared, &mut Work),
+        (faces, parts, work): (&Shared, &mut Parts, &mut Work),
     ) -> Poll<There> {
         if !std::mem::replace(&mut self.is_begun, true) {
             boxes::part_for_picture(interpreter, mem);
@@ -170,7 +180,7 @@ impl One {
         // Not the empty one that a frame begins with.
         let is_around =
             || !frames::is_initial(interpreter, mem) && scheme::is_around(interpreter, mem);
-        let around = self.within.is_some().then(is_around);
+        let around = (self.within.is_some() || self.is_within).then(is_around);
         let mut ends = [Point::default(); 2];
         let step = boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
@@ -198,8 +208,9 @@ impl One {
                 image: &|address: &str, by_cors| {
                     boxes::image(store, mem, images, (address, by_cors))
                 },
+                pictured: frames.pictured,
                 pictures: &|of| reads.as_ref()?.glyph(of),
-                look: &|r| boxes::look(store, mem, r),
+                look: &|r, part| boxes::look(store, mem, r, part),
                 laid: Laid {
                     base,
                     ..view.laid()
@@ -221,32 +232,35 @@ impl One {
                 },
             };
             let painter = self.painter.get_or_insert_with(|| Painter::new(page));
-            painter.step(page, &mut faces.table(), work).map(|painted| {
-                let holds = match frames.heeds_wheels {
-                    0 => Vec::new(),
-                    _ => vec![(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32), None)],
-                };
-                let around = |hole: &Hole| scheme::within(&view.style(hole.of), styled.schemes);
-                let schemes = painted.holes.iter().map(around).collect();
-                ends = window.ends();
-                let areas = painted.areas.iter().filter(|area| is_open(&view, area.of));
-                self.shows = Some(Picture {
-                    areas: areas.cloned().collect(),
-                    moving: Vec::new(),
-                    stuck: painted.scrolls.stuck(),
-                    schemes,
-                    wheels: frames.wheels,
-                    holds,
-                    painted,
-                    size,
-                    window: window.size.map(whole),
-                    scrolled: seen.at.map(whole),
-                    bars: seen.bars.map(whole),
-                    bar_colors: seen.colors,
-                    seen,
-                });
-                There::Yes
-            })
+            painter
+                .step(page, parts, &mut faces.table(), work)
+                .map(|painted| {
+                    let holds = match frames.heeds_wheels {
+                        0 => Vec::new(),
+                        _ => vec![(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32), None)],
+                    };
+                    let around = |hole: &Hole| scheme::within(&view.style(hole.of), styled.schemes);
+                    let schemes = painted.holes.iter().map(around).collect();
+                    ends = window.ends();
+                    let areas = painted.areas.iter().filter(|area| is_open(&view, area.of));
+                    self.shows = Some(Picture {
+                        areas: areas.cloned().collect(),
+                        moving: Vec::new(),
+                        stuck: painted.scrolls.stuck(),
+                        schemes,
+                        is_within: self.is_within,
+                        wheels: frames.wheels,
+                        holds,
+                        painted,
+                        size,
+                        window: window.size.map(whole),
+                        scrolled: seen.at.map(whole),
+                        bars: seen.bars.map(whole),
+                        bar_colors: seen.colors,
+                        seen,
+                    });
+                    There::Yes
+                })
         });
         member::thread(interpreter).images = reads;
         if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
@@ -313,36 +327,96 @@ fn beside(interpreter: &Interpreter<'_>, mem: &Mem) -> Shows {
 
 impl Pages<'_> {
     /// Brings the animations of the page and its frames to its time without a frame that they hear of, for who looks at it.
-    pub fn moves(&mut self, world: &mut World) {
-        let interpreter = &mut self.interpreter;
-        interpreter.stand(&world.mem, Self::path(world));
-        let document = Self::document(world);
-        let mem = &mut world.mem;
-        for (document, _) in frames::documents(interpreter, mem) {
-            frames::within_that_of(interpreter, mem, document, rendering::moves);
-        }
-        frames::within_that_of(interpreter, mem, document, rendering::moves);
+    pub fn moves(&mut self, world: &mut World, number: u32) {
+        self.at_root(world, number, |interpreter, mem| {
+            for (document, _) in frames::documents(interpreter, mem) {
+                frames::within_that_of(interpreter, mem, document, rendering::moves);
+            }
+            rendering::moves(interpreter, mem);
+        });
     }
 
-    /// What of the last picture is another by now, where the next one is no more than that, and how many milliseconds later something is
-    /// again.
+    /// Whether the document of this number is there: see `Pages::feed`.
+    pub fn has_document(&mut self, world: &mut World, number: u32) -> bool {
+        self.at_root(world, number, |_, _| ()).is_some()
+    }
+
+    /// Does this in the window of the document of this number: see `Pages::feed`. None where that is gone.
+    fn at_root<R>(
+        &mut self,
+        world: &mut World,
+        number: u32,
+        run: impl FnOnce(&mut Interpreter<'_>, &mut Mem) -> R,
+    ) -> Option<R> {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let mut roots = frames::roots(&self.interpreter, &world.mem).into_iter();
+        let frame = roots.find(|frame| world.mem.get(*frame).shown == number)?;
+        let (interpreter, mem) = (&mut self.interpreter, &mut world.mem);
+        Some(frames::inside(interpreter, mem, frame, run))
+    }
+
+    /// What of the last picture of a document is another by now, where the next one is no more than that, and how many milliseconds later
+    /// something is again.
     pub fn follows(
         &mut self,
         world: &mut World,
+        number: u32,
         motion: &mut Motion,
         faces: &Shared,
     ) -> Option<(Option<Further>, Option<f64>)> {
-        let interpreter = &mut self.interpreter;
-        interpreter.stand(&world.mem, Self::path(world));
-        let document = Self::document(world);
-        let mem = &mut world.mem;
+        let follows = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
+            motion.goes_on(interpreter, mem, faces)
+        };
+        self.at_root(world, number, follows)?
+    }
+
+    /// What a picture of a document would be of, or none while it is render-blocked or where it is gone.
+    pub fn shows(&mut self, world: &mut World, number: u32) -> Option<Shows> {
+        let shows = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
+            let document = window::document(interpreter, mem);
+            let mut shows = beside(interpreter, mem);
+            let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
+            shows[0] = mix(shows[0], Changes::count(mem, document));
+            shows[1] = mix(shows[1], frames.scrolled);
+            shows[4] = frames.wheels;
+            let waits =
+                tasks::is_render_blocked(interpreter, mem) || picker::waits(interpreter, mem);
+            (!waits).then_some(shows)
+        };
+        self.at_root(world, number, shows)?
+    }
+
+    /// Goes on with the picture of a document. Ready with none where a font comes first, or where there is none at all.
+    pub fn paint(
+        &mut self,
+        world: &mut World,
+        number: u32,
+        painting: &mut Painting,
+        faces: &Shared,
+        work: &mut Work,
+    ) -> Poll<Option<Picture>> {
+        let paint = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
+            painting.goes_on(interpreter, mem, faces, work)
+        };
+        let painted = self.at_root(world, number, paint);
+        painted.unwrap_or(Poll::Ready(None))
+    }
+}
+
+impl Motion {
+    /// See `Pages::follows`.
+    fn goes_on(
+        &mut self,
+        interpreter: &mut Interpreter<'_>,
+        mem: &mut Mem,
+        faces: &Shared,
+    ) -> Option<(Option<Further>, Option<f64>)> {
+        let motion = self;
+        let document = window::document(interpreter, mem);
         if beside(interpreter, mem) != motion.beside {
             return None;
         }
-        let since = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
-            rendering::moved_since(interpreter, mem, motion.count)
-        };
-        let changed = frames::within_that_of(interpreter, mem, document, since)?;
+        let changed = rendering::moved_since(interpreter, mem, motion.count)?;
         motion.count = Changes::count(mem, document);
         let mut moves = Moves::default();
         let answers = Answers::new(interpreter.store, mem);
@@ -374,17 +448,16 @@ impl Pages<'_> {
                 return None;
             }
         }
-        let next = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
-            if !is_scrolled {
-                return moving::goes_on(interpreter, mem, &motion.seen);
-            }
+        let next = match is_scrolled {
+            false => moving::goes_on(interpreter, mem, &motion.seen),
             // Others are seen now.
-            let next = moving::next(interpreter, mem, &motion.styled, &mut faces.clone());
-            let (next, seen) = next.unzip();
-            motion.seen = seen.unwrap_or_default();
-            next
+            true => {
+                let next = moving::next(interpreter, mem, &motion.styled, &mut faces.clone());
+                let (next, seen) = next.unzip();
+                motion.seen = seen.unwrap_or_default();
+                next
+            }
         };
-        let next = frames::within_that_of(interpreter, mem, document, next);
         let is_same = moves == Moves::default() && last == motion.last;
         motion.last = last;
         let further = (!is_same).then_some(Further {
@@ -394,49 +467,37 @@ impl Pages<'_> {
         });
         Some((further, next))
     }
+}
 
-    /// What a picture of the page would be of, or none while it is render-blocked.
-    pub fn shows(&self, world: &World) -> Option<Shows> {
-        let mem = &world.mem;
-        let interpreter = &self.interpreter;
-        let document = Self::document(world);
-        let mut shows = beside(interpreter, mem);
-        let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
-        shows[0] = mix(shows[0], Changes::count(mem, document));
-        shows[1] = mix(shows[1], frames.scrolled);
-        shows[4] = frames.wheels;
-        (!tasks::is_render_blocked(interpreter, mem)).then_some(shows)
-    }
-
-    /// Goes on with the picture. Ready with none where a font comes first, or where there is none at all.
-    pub fn paint(
+impl Painting {
+    /// See `Pages::paint`.
+    fn goes_on(
         &mut self,
-        world: &mut World,
-        painting: &mut Painting,
+        interpreter: &mut Interpreter<'_>,
+        mem: &mut Mem,
         faces: &Shared,
         work: &mut Work,
     ) -> Poll<Option<Picture>> {
-        let interpreter = &mut self.interpreter;
-        interpreter.stand(&world.mem, Self::path(world));
+        let painting = self;
         if painting.all.is_empty() {
-            let document = Self::document(world);
-            painting.all.push(One::new(document, None));
-            painting.beside = beside(interpreter, &world.mem);
-            painting.count = Changes::count(&world.mem, document);
-            let frames = world.mem.get(tasks::of(interpreter, &world.mem)).frames;
-            painting.scrolled = world.mem.get(frames).scrolled;
+            let document = window::document(interpreter, mem);
+            let is_within = !frames::is_outermost(interpreter, mem);
+            painting.all.push(One::new(document, None, is_within));
+            painting.beside = beside(interpreter, mem);
+            painting.count = Changes::count(mem, document);
+            let frames = mem.get(tasks::of(interpreter, mem)).frames;
+            painting.scrolled = mem.get(frames).scrolled;
         }
-        let mem = &mut world.mem;
         while painting.done < painting.all.len() {
             let own = painting.done;
-            let one = &mut painting.all[own];
+            let (one, parts) = (&mut painting.all[own], &mut painting.parts);
             let step = frames::within_that_of(
                 interpreter,
                 mem,
                 one.document,
                 |interpreter, mem| match own != 0 && tasks::is_render_blocked(interpreter, mem) {
                     true => Poll::Ready(There::Yes),
-                    false => one.step(interpreter, mem, (faces, work)),
+                    false => one.step(interpreter, mem, (faces, &mut *parts, work)),
                 },
             );
             match step {
@@ -450,8 +511,18 @@ impl Pages<'_> {
                 holes.into_iter().zip(std::mem::take(&mut of.schemes))
             });
             for (hole, scheme) in holes.into_iter().flatten() {
+                if let Some(number) = frames::far_at(interpreter, mem, hole.of) {
+                    let of = painting.all[own].shows.as_mut();
+                    if !frames::is_free(interpreter, mem, hole.of) {
+                        of.expect("it has a hole")
+                            .holds
+                            .push((hole.area, hole.space()));
+                    }
+                    painting.far.push((own, hole, number));
+                    continue;
+                }
                 let shown = frames::pictured(interpreter, mem, hole.of, hole.size(), scheme);
-                let inner = shown.map(|document| One::new(document, Some((own, hole))));
+                let inner = shown.map(|document| One::new(document, Some((own, hole)), false));
                 painting.all.extend(inner);
             }
             let one = &mut painting.all[own];
@@ -471,11 +542,10 @@ impl Pages<'_> {
             }
             painting.done += 1;
         }
+        painting.parts.turn();
         Poll::Ready(painting.whole())
     }
-}
 
-impl Painting {
     /// How many milliseconds after what it shows something of that is another by an animation alone, and what the pictures up to another
     /// change are made of.
     pub fn moves(&mut self) -> (Option<f64>, Option<Motion>) {
@@ -488,18 +558,22 @@ impl Painting {
         let mut into: Vec<Vec<(Hole, Picture)>> = Vec::new();
         into.resize_with(self.all.len(), Vec::new);
         while let Some(One { within, shows, .. }) = self.all.pop() {
-            let mut filled = into.pop().expect("as many as there are");
-            // They came from the last to the first.
-            filled.reverse();
+            let filled = into.pop().expect("as many as there are");
+            let own = self.all.len();
+            let far = self.far.extract_if(.., |(at, ..)| *at == own);
+            let far: Vec<(Hole, u32)> = far.map(|(_, hole, number)| (hole, number)).collect();
             let shows = shows.map(|mut of| {
-                let filled = filled.into_iter().map(|(hole, inner)| {
+                let near = filled.into_iter().map(|(hole, inner)| {
                     let is_larger = (0..2).any(|axis| inner.size[axis] > hole.size()[axis]);
                     if is_larger || !inner.holds.is_empty() || !inner.areas.is_empty() {
                         of.holds.push((hole.area, hole.space()));
                     }
-                    (hole, inner.painted, inner.seen)
+                    (hole, Filled::Here(inner.painted.into(), inner.seen))
                 });
-                of.painted.fill(filled.collect());
+                let mut all: Vec<_> = near.collect();
+                let far = far.into_iter();
+                all.extend(far.map(|(hole, number)| (hole, Filled::Elsewhere(number))));
+                of.painted.fill(all);
                 of
             });
             match (within, shows) {

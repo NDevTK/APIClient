@@ -1,0 +1,524 @@
+//! The pictures of the documents whose containers are in other renderers, each in the box that the picture of its container has for it
+//! (docs/renderer-design.md §12). The window puts all of them together, so that no renderer has another one's pixels.
+//!
+//! Whose frame it is is the zone's word. Where it stands is that of the container's renderer, which has it no larger than its own place, and
+//! what all of them cost is counted here as the cost of a page is: see `COVERED`.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use apiclient_messages::picture::{Embed, Tile};
+use apiclient_messages::visit::Size;
+use apiclient_messages::windows::Navigable;
+use raster::path::Area;
+
+use crate::compose::{Damage, Drawing, side};
+use crate::page_view::{PageView, Picture, Place, Sees};
+use crate::picker::{Offer, Open};
+use crate::solving::{PageId, Root};
+
+/// A container's window, by the number that the container's page has for it.
+type Key = (PageId, Navigable);
+
+#[derive(Default)]
+struct One {
+    view: PageView,
+    /// Whether the picture of its container has a place for it.
+    is_placed: bool,
+    is_drawn: bool,
+}
+
+#[derive(Default)]
+pub struct Embeds {
+    all: BTreeMap<Key, One>,
+    /// Where those were that are gone since the window was drawn.
+    lost: Damage,
+}
+
+/// The pixels of a window, so many to a row, and how many may be covered for the page and for all that is in its frames.
+pub struct Onto<'a> {
+    pub target: &'a mut [u32],
+    pub width: u32,
+    pub left: [u64; 2],
+}
+
+/// The layer of a container's picture that shows another.
+pub struct Cover<'a> {
+    pub drawing: &'a Drawing<'a>,
+    pub embed: &'a Embed,
+    pub tiles: &'a [&'a Tile],
+}
+
+impl Embeds {
+    fn show(&mut self, key: Key, new: Picture) {
+        self.all.entry(key).or_default().view.show(Some(new));
+    }
+
+    /// Nobody has this document any more.
+    fn gone(&mut self, root: Root) {
+        let lost = &mut self.lost;
+        self.all.retain(|_, of| {
+            let is_it = of.view.root() == Some(root);
+            if is_it && of.is_placed {
+                lost.add(of.view.seen());
+            }
+            !is_it
+        });
+    }
+
+    /// Places each where the picture of its container has it now, one time.
+    pub fn settle(&mut self, page: &PageView) {
+        self.all.values_mut().for_each(|of| of.is_placed = false);
+        let window = page.seen();
+        let more = window.height();
+        let near = Area {
+            left: window.left.saturating_sub(more),
+            top: window.top.saturating_sub(more),
+            right: window.right.saturating_add(more),
+            bottom: window.bottom.saturating_add(more),
+        };
+        let mut places = Self::places(page);
+        while let Some((key, [place, seen])) = places.pop_front() {
+            let own = self.all.get_mut(&key).filter(|of| !of.is_placed);
+            if let Some(own) = own {
+                own.is_placed = true;
+                own.view.place_in(place, [seen, near]);
+                places.extend(Self::places(&own.view));
+            }
+        }
+    }
+
+    fn places(of: &PageView) -> VecDeque<(Key, [Area; 2])> {
+        let Some(page) = of.page() else {
+            return VecDeque::new();
+        };
+        let all = of.embeds().into_iter();
+        all.map(|(window, places)| ((page, window), places))
+            .collect()
+    }
+
+    fn sees(&mut self) -> impl Iterator<Item = Sees> + '_ {
+        let all = self.all.values_mut();
+        all.filter_map(|of| match of.is_placed && of.view.is_near() {
+            true => of.view.sees(),
+            false => of.view.lets_go(),
+        })
+    }
+
+    /// What of the window is another by their pictures: see `PageView::damage`.
+    pub fn add_damage(&mut self, width: u32, damage: &mut Damage) {
+        let lost = std::mem::take(&mut self.lost);
+        lost.areas().iter().for_each(|area| damage.add(*area));
+        for of in self.all.values_mut() {
+            of.is_drawn = false;
+            if !of.is_placed || of.view.seen().is_empty() {
+                of.view.is_unseen();
+                continue;
+            }
+            let own = of.view.damage(width).unwrap_or_default();
+            own.areas().iter().for_each(|area| damage.add(*area));
+        }
+    }
+
+    /// Draws the picture of a window where its container's has it, once. `others`: what of the window is not as it was. How much may be covered
+    /// for others yet.
+    pub fn draw(&mut self, key: Key, cover: &Cover<'_>, others: &[Area], onto: Onto<'_>) -> u64 {
+        let left = onto.left[1];
+        let own = self.all.remove(&key);
+        let Some(mut own) = own else {
+            return left;
+        };
+        let is_seen = own.is_placed && !std::mem::replace(&mut own.is_drawn, true);
+        let left = match is_seen {
+            true => self.draw_one(&mut own.view, cover, others, onto),
+            false => left,
+        };
+        self.all.insert(key, own);
+        left
+    }
+
+    fn draw_one(
+        &mut self,
+        view: &mut PageView,
+        cover: &Cover<'_>,
+        others: &[Area],
+        mut onto: Onto<'_>,
+    ) -> u64 {
+        let seen = view.seen();
+        let parts = cover.drawing.parts.iter().map(|part| part.meet(seen));
+        let parts: Vec<Area> = parts.filter(|part| !part.is_empty()).collect();
+        let Some(masks) = cover.masks(&parts) else {
+            return view.draw((&parts, others), self, onto);
+        };
+        let size: u64 = masks.iter().map(|mask| mask.len() as u64).sum();
+        let Some(left) = onto.left[1].checked_sub(size) else {
+            return onto.left[1];
+        };
+        onto.left[1] = left;
+        let width = onto.width as usize;
+        let rows = |part: Area| {
+            let of = move |y: i32| y as usize * width + part.left as usize;
+            (part.top..part.bottom).map(move |y| of(y)..of(y) + part.width() as usize)
+        };
+        let before: Vec<Vec<u32>> = parts
+            .iter()
+            .map(|part| {
+                let own = rows(*part).flat_map(|row| onto.target[row].iter().copied());
+                own.collect()
+            })
+            .collect();
+        let target = &mut *onto.target;
+        let all = Onto {
+            target,
+            width: onto.width,
+            left: onto.left,
+        };
+        let left = view.draw((&parts, others), self, all);
+        for ((part, before), mask) in parts.iter().zip(before).zip(masks) {
+            let mut below = before.into_iter().zip(mask);
+            for row in rows(*part) {
+                for (to, (below, part)) in onto.target[row].iter_mut().zip(&mut below) {
+                    *to = mixed(*to, below, part);
+                }
+            }
+        }
+        left
+    }
+}
+
+/// So much of one colour, of 255, and the rest of the other.
+fn mixed(own: u32, below: u32, part: u8) -> u32 {
+    let part = u32::from(part);
+    let [own, below] = [own, below].map(u32::to_be_bytes);
+    let mix = |at: usize| {
+        let sum = u32::from(own[at]) * part + u32::from(below[at]) * (255 - part);
+        ((sum + 127) / 255) as u8
+    };
+    u32::from_be_bytes([0, mix(1), mix(2), mix(3)])
+}
+
+impl Cover<'_> {
+    /// How much of the picture is seen in each pixel of these parts, of 255. None where it is all of it.
+    fn masks(&self, parts: &[Area]) -> Option<Vec<Vec<u8>>> {
+        let (opacity, stand) = self.drawing.of_layer(self.embed.layer);
+        if !self.embed.is_masked && opacity == 255 && !stand.has_rounds() {
+            return None;
+        }
+        let first = if self.embed.is_masked { 0 } else { 255 };
+        let mask = |part: &Area| {
+            let (wide, high) = (part.width() as usize, part.height() as usize);
+            let mut mask = vec![first; wide * high];
+            for tile in self.tiles.iter().filter(|_| self.embed.is_masked) {
+                self.drawing.alpha_of(tile, *part, &mut mask);
+            }
+            for (y, row) in (part.top..).zip(mask.chunks_exact_mut(wide)) {
+                for (x, of) in (part.left..).zip(row) {
+                    let left = stand.left(x, y) * opacity;
+                    *of = ((u32::from(*of) * left + 32_512) / 65_025) as u8;
+                }
+            }
+            mask
+        };
+        Some(parts.iter().map(mask).collect())
+    }
+}
+
+/// The page of a tab with what is in its frames.
+#[derive(Default)]
+pub struct TabView {
+    pub page: PageView,
+    embeds: Embeds,
+    pub picker: Option<Open>,
+}
+
+impl TabView {
+    /// Another picture, of the page, of a document in a frame or of the picker.
+    pub fn show(&mut self, new: Picture) {
+        match new.within {
+            _ if new.is_picker => {
+                if let Some(picker) = &mut self.picker {
+                    picker.show(new);
+                }
+                return;
+            }
+            Some(key) => self.embeds.show(key, new),
+            None => self.page.show(Some(new)),
+        }
+        self.embeds.settle(&self.page);
+    }
+
+    pub fn gone(&mut self, root: Root) {
+        self.embeds.gone(root);
+        self.picker = self.picker.take().filter(|of| of.offer.of != root);
+    }
+
+    pub fn place(&mut self, place: Place) {
+        self.page.place(place);
+        self.embeds.settle(&self.page);
+    }
+
+    /// Where a part of a document's window is in this one, whether it is seen there or not. None where the document has no place now.
+    pub fn area_of(&self, root: Root, of: Area) -> Option<Area> {
+        let frames = self.embeds.all.values().filter(|of| of.is_placed);
+        let mut all = std::iter::once(&self.page).chain(frames.map(|of| &of.view));
+        let view = all.find(|view| view.root() == Some(root))?;
+        let (x, y) = view.corner();
+        Some(of.shifted(x as i32, y as i32))
+    }
+
+    /// Shows the picker that a page asks for in place of the one before, or none. How large it is, where it has a place.
+    pub fn pick(&mut self, offer: Option<Offer>) -> Option<Size> {
+        self.picker = offer.and_then(|offer| Open::new(offer, self));
+        self.picker.as_ref().map(Open::size)
+    }
+
+    /// See `PageView::turn`.
+    pub fn turn(&mut self, over: (f64, f64), delta: (f64, f64)) -> bool {
+        let is_moved = self.page.turn(over, delta);
+        self.embeds.settle(&self.page);
+        is_moved
+    }
+
+    /// What the renderers are to be told: see `PageView::sees`.
+    pub fn sees(&mut self) -> Vec<Sees> {
+        let page = self.page.sees();
+        let picker = self.picker.as_mut().and_then(Open::sees);
+        let page = page.into_iter().chain(self.embeds.sees());
+        page.chain(picker).collect()
+    }
+
+    /// See `PageView::paint`. A picker is above all of it, and is drawn again where something below it was.
+    pub fn paint(&mut self, target: &mut [u32], width: u32, has_last: bool) -> Vec<Area> {
+        let mut parts = self
+            .page
+            .paint_with(&mut self.embeds, target, width, has_last);
+        if let Some(mut picker) = self.picker.take() {
+            picker.follows(self);
+            let is_whole = !parts.iter().any(|of| !of.meet(picker.place()).is_empty());
+            parts.extend(picker.view().paint(target, width, has_last && is_whole));
+            self.picker = Some(picker);
+        }
+        parts
+    }
+}
+
+/// Where the picture of a frame is on a ground that begins there, with no numbers beyond those that a page has.
+pub fn placed(of: &Embed, [x, y]: [i64; 2]) -> Area {
+    const MOST: i64 = 1 << 24;
+    let at = [of.at[0].0, of.at[1].0].map(|at| at as i64);
+    let left = (x + at[0]).clamp(-MOST, MOST);
+    let top = (y + at[1]).clamp(-MOST, MOST);
+    Area {
+        left: side(left),
+        top: side(top),
+        right: side(left + i64::from(of.width).min(MOST)),
+        bottom: side(top + i64::from(of.height).min(MOST)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::page_view::tests::picture;
+    use apiclient_messages::picture::{
+        Area as Part, Frame, Ground, Layer, Number, TILE, TILE_BYTES,
+    };
+    use apiclient_messages::{Document, List};
+    use std::sync::Arc;
+
+    const SIZE: [u32; 2] = [300, 100];
+
+    fn part([left, top, right, bottom]: [u32; 4]) -> Part {
+        Part {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    fn embed(at: [f32; 2], cut: [u32; 4]) -> Embed {
+        Embed {
+            layer: 1,
+            window: Navigable(4),
+            at: at.map(Number),
+            width: 50,
+            height: 40,
+            cut: part(cut),
+            is_masked: false,
+        }
+    }
+
+    /// The picture of `page_view` with one layer above it that shows another.
+    fn around(number: u32, embed: Embed, opacity: f32) -> Picture {
+        let own = picture(number, 1000, (0, 0), Vec::new());
+        let layer = |opacity| Layer {
+            on: Ground::Page,
+            opacity: Number(opacity),
+        };
+        let mask = Tile {
+            place: 8,
+            column: 0,
+            row: 0,
+            layer: 1,
+        };
+        let mut tiles = own.frame.tiles.to_vec();
+        tiles.extend(embed.is_masked.then_some(mask));
+        let frame = Frame {
+            layers: List::new(vec![layer(1.0), layer(opacity)]).expect("two"),
+            embeds: List::new(vec![embed]).expect("one"),
+            tiles: List::new(tiles).expect("two"),
+            ..Frame::clone(&own.frame)
+        };
+        Picture {
+            frame: Arc::new(frame),
+            ..own
+        }
+    }
+
+    /// One of a frame: blue where the page behind it has nothing, with `names` for what it shows itself.
+    fn within(number: u32, names: Vec<Embed>) -> Picture {
+        let own = picture(number, 40, (0, 0), Vec::new());
+        let half = vec![[0, 0, 255, 255]; (TILE * 20) as usize];
+        own.memory.write(3 * TILE_BYTES, &half);
+        own.memory
+            .write(3 * TILE_BYTES + half.len() * 4, &vec![[0; 4]; half.len()]);
+        let mut tile = own.frame.tiles[0].clone();
+        tile.row = 0;
+        let frame = Frame {
+            width: 50,
+            layers: List::new(vec![own.frame.layers[0].clone(); 2]).expect("two"),
+            tiles: List::new(vec![tile]).expect("one"),
+            embeds: List::new(names).expect("one"),
+            ..Frame::clone(&own.frame)
+        };
+        Picture {
+            of: (PageId::for_test(8), Document(1)),
+            top: PageId::for_test(7),
+            within: Some((PageId::for_test(7), Navigable(4))),
+            frame: Arc::new(frame),
+            ..own
+        }
+    }
+
+    fn tab() -> TabView {
+        let mut tab = TabView::default();
+        tab.place(Place {
+            left: 0,
+            top: 0,
+            width: SIZE[0],
+            height: SIZE[1],
+        });
+        tab
+    }
+
+    const GROUND: u32 = 0xAB_CDEF;
+    const BLUE: u32 = 0xFF;
+
+    fn at(target: &[u32], [x, y]: [usize; 2]) -> u32 {
+        target[y * SIZE[0] as usize + x]
+    }
+
+    #[test]
+    fn a_frame_shows_the_picture_of_its_document() {
+        let mut tab = tab();
+        let mut target = vec![0; 300 * 100];
+        tab.show(around(1, embed([10.0, 20.0], [15, 0, 300, 100]), 1.0));
+        assert_eq!(tab.sees().len(), 1);
+        tab.paint(&mut target, 300, false);
+        assert_eq!(at(&target, [20, 30]), GROUND);
+        tab.show(within(1, Vec::new()));
+        assert_eq!(tab.sees().len(), 1);
+        // Nothing but its place is drawn for it, less what cuts it off.
+        let place = Area {
+            left: 15,
+            top: 20,
+            right: 60,
+            bottom: 60,
+        };
+        assert_eq!(tab.paint(&mut target, 300, true), [place]);
+        let seen = [[14, 30], [15, 30], [59, 20], [60, 30], [20, 39], [20, 40]];
+        let wanted = [GROUND, BLUE, BLUE, GROUND, BLUE, GROUND];
+        assert_eq!(seen.map(|of| at(&target, of)), wanted);
+        // It goes with what is around it, to where only its last row is seen, and is gone with its document.
+        tab.turn((200.0, 50.0), (0.0, 39.0));
+        tab.paint(&mut target, 300, true);
+        assert_eq!([[20, 0], [20, 1]].map(|of| at(&target, of)), [BLUE, GROUND]);
+        tab.gone((PageId::for_test(8), Document(1)));
+        tab.paint(&mut target, 300, true);
+        assert_eq!(at(&target, [20, 0]), GROUND);
+    }
+
+    /// One that is far from what is seen has no tiles, and its next frame has them again.
+    #[test]
+    fn a_frame_far_away_gives_its_tiles_back() {
+        let mut tab = tab();
+        let mut target = vec![0; 300 * 100];
+        tab.show(around(1, embed([10.0, 20.0], [0, 0, 300, 100]), 1.0));
+        tab.show(within(1, Vec::new()));
+        assert_eq!(tab.sees().len(), 2);
+        tab.turn((200.0, 50.0), (0.0, 500.0));
+        let of = |all: Vec<Sees>| {
+            let mut own = all.into_iter().filter(|of| of.of.0 == PageId::for_test(8));
+            own.next().map(|of| (of.frame, of.wants().all.right))
+        };
+        assert_eq!(of(tab.sees()), Some((1, 0)));
+        assert_eq!(of(tab.sees()), None);
+        tab.turn((200.0, 50.0), (0.0, -500.0));
+        assert_eq!(of(tab.sees()), Some((1, TILE)));
+        tab.paint(&mut target, 300, false);
+        assert_eq!(at(&target, [20, 30]), GROUND);
+        tab.show(within(2, Vec::new()));
+        assert_eq!(of(tab.sees()), Some((2, TILE)));
+        tab.paint(&mut target, 300, true);
+        assert_eq!(at(&target, [20, 30]), BLUE);
+    }
+
+    /// As much as its container's layer is seen, by its opacity and by the alpha of its tiles.
+    #[test]
+    fn a_frame_is_seen_as_far_as_its_container_is() {
+        for is_masked in [false, true] {
+            let mut tab = tab();
+            let mut target = vec![0; 300 * 100];
+            let own = Embed {
+                is_masked,
+                ..embed([10.0, 20.0], [0, 0, 300, 100])
+            };
+            let page = around(1, own, 0.4);
+            let half: Vec<_> = (0..TILE * TILE)
+                .map(|at| [0, 0, 0, if at % TILE < 30 { 255 } else { 0 }])
+                .collect();
+            page.memory.write(8 * TILE_BYTES, &half);
+            tab.show(page);
+            tab.show(within(1, Vec::new()));
+            tab.paint(&mut target, 300, false);
+            let faint = mixed(BLUE, GROUND, 102);
+            let right = if is_masked { GROUND } else { faint };
+            let seen = [[9, 30], [29, 30], [30, 30], [20, 45]].map(|of| at(&target, of));
+            assert_eq!(seen, [GROUND, faint, right, GROUND]);
+        }
+    }
+
+    /// A renderer that says that its frames show what it is in itself.
+    #[test]
+    fn no_picture_is_drawn_twice() {
+        let mut tab = tab();
+        let mut target = vec![0; 300 * 100];
+        let inner = Embed {
+            window: Navigable(9),
+            ..embed([5.0, 5.0], [0, 0, 300, 100])
+        };
+        tab.show(around(1, embed([10.0, 20.0], [0, 0, 300, 100]), 1.0));
+        let own = within(1, vec![inner]);
+        let again = Picture {
+            within: Some((PageId::for_test(8), Navigable(9))),
+            of: (PageId::for_test(8), Document(2)),
+            ..own.clone()
+        };
+        tab.show(own);
+        tab.show(again);
+        tab.paint(&mut target, 300, false);
+        assert_eq!(tab.sees().len(), 3);
+        // The second one shows its own below, once.
+        assert_eq!(at(&target, [20, 30]), BLUE);
+    }
+}

@@ -399,24 +399,32 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
 
 **Picture, size and input.**
 
-- The container says the size of the frame's content box as it asks for the document, and again when it changes, and the zone gives it to the
-  document as its window's. The document's own size, its scroll place and what it holds stay with the zone.
-- The container's `Drawn` has a list of places: a frame's number, above which layer it is, its content box, the clip with its four radii, and the
-  opacity of its element. A place is bound to no layer of its own, so two frames beside each other cost none; what the container paints above a
-  frame is in a later layer. The zone puts the frame's own tiles there, so neither renderer has a pixel of the other's or learns that it drew.
-- The window moves pictures by whole pixels and cuts them. So the zone tells a frame's renderer the scale that it is seen in, and it draws its
-  tiles in that. It also tells it which part of it is seen, behind all clips around it: a frame that is not seen draws nothing.
-- The tiles of a frame that changed mark their own area of the window. What the window filters below a layer reads what the frames show there,
-  and is counted for the whole page.
-- The zone decides by the frame that is shown which document a press, a move or a turn of the wheel is for, with the innermost first. With each
-  place come the boxes of the container's own things above it that take the pointer. Within these the container is asked, by the number of the
-  input: its hit test answers that the frame's element is hit, and the zone sends the input on, at the place that it computes itself. So a
-  container can cover a frame, as in Chrome, and can make up no input. From a press to its release all goes to the document that had the press.
-- Nobody waits for that answer but what is behind it at the same place: the browser's own window and the page's other documents have their input
-  meanwhile. A container that does not answer within the time after which the window says that the page does not respond has the press itself.
-- A turn of the wheel that a document does not use is its container's, with a number of its own there: turns are counted by channel.
+- The container says the size of the frame's content box and its color scheme as it asks for the document, and again when they change, and the
+  zone gives them to the document as its window's.
+- The box of the frame is a layer of the container's picture (`Embed`): the window's number, where the box is, what of it is seen, and whether
+  the alpha of the layer's tiles says how much, for a round corner or a mask. What the container paints above a frame is in a later layer. The
+  zone lays the frame's own layers there, so neither renderer has a pixel of the other's or learns that it drew. Each picture is laid once.
+- The window moves pictures by whole pixels and cuts them. It tells a frame's renderer which part of it is seen, behind all clips around it: a
+  frame that is not near to what is seen draws nothing, and its animations stand still.
+- The tiles of a frame that changed mark their own area of the window. What the window filters below a layer reads what the frames show there.
+  What is in frames is counted by itself, as much for all of it as for the page.
+- An act of the pointer goes to the page of the tab, with a number. Where the hit test of a document finds the box of a frame of another
+  renderer, that document says so (`Did::Passes`), with the place in the box, and the zone sends the same act on, once into each window. So a
+  container can cover a frame, as in Chrome, and can make up no act. The place is its word, as where the box is has to be. As Chrome's browser
+  process has it, a document around a frame hears of the pointer as that comes into the frame, and no more until it goes elsewhere.
+- A turn of the wheel that a document has no use for is its container's (`Did::Turns`). The zone tells a container by the frame's picture
+  whether it may have one at all (`Input::Holds`): where not, the window and the container have the turn at once, and the frame hears of it.
+- What comes next here: with each picture the boxes of the container's own things above a frame that take the pointer, so that the zone sends an
+  act beside these to the frame itself while the container is busy; and from a press to its release all to the document that had the press.
 - One document of a page has the keys. A press gives it them, and the zone tells each ancestor that the element of the frame has the focus. What
   the person does is noted in the record of that document and its ancestors (HTML 6.4.3), and each renderer hears it for its own documents.
+
+**What a control drops down.** The renderer of a field draws its list as a document of its own beside the page, as Blink does with its page
+popup, and asks the zone to show it (`Did::Picks`, with the field's sides in its document and the size). The zone does so only for a document in
+which the person did something in the last five seconds, one in a window, and lays it below the field or above it: within the part of the
+window that pages have, over the frames of other documents, and never over the browser's own bar. While it is there it takes the pointer, and a
+press beside it, a turn of the wheel, the focus going elsewhere or the end of its document closes it. The keys stay with the field. What the
+person chose reaches the page in the field's renderer alone, and is an input of the path as every act is.
 
 **Time.**
 
@@ -456,9 +464,8 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
 
 **In which order the rest of it is built.** Each is whole for what it covers, and names at its site what the next adds.
 
-1. The picture, then the pointer and the wheel. Until then the frame runs, and its place is empty. Until a later one: an IntersectionObserver
-   sees no more than its own window; a frame that is turned or skewed, or that stands in a group with an opacity, a blending, a filter or a mask, is
-   named as a gap and is not shown wrongly.
+1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that is turned, skewed or scaled, or that stands in one
+   group with something else, by an opacity, a blending, a filter or a mask, has an empty place.
 2. Popups, whose windows are roots of the same tree with an opener, and the one session history of the page.
 3. The solver of such documents, forced worlds' messages and relays: the solver's unforced path has the visit's messages. Until then the
    results name the document as not solved.
@@ -641,9 +648,17 @@ a point, is charged by the question.
 
 **The display list** is made in the order of CSS 2 Appendix E and css-position-4 §Painting Order: rectangles, rounded rectangles,
 paths, runs of glyphs, pictures and shadows, each with a place in four trees, of transforms, clips, effects and scroll areas, as
-Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. The list of a
-fragment is found by the fragment, so an unchanged part is not painted again, and it names no record, so another thread reads it
-while the page runs on.
+Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. It names no record, so another
+thread reads it while the page runs on.
+
+The list is made of parts, each of the items of one place in the trees, as Blink's paint chunks are: a box itself, the lines of a box
+between two boxes in them, or a drawing. A part is found again by all that it was painted from: the box's style and its fragment, for
+lines and drawings the stamp of their element, which is another behind each change that reaches something in it (`Boxes::stamp`), and
+for a drawing the stamps of what it names besides. All boxes, or all lines, of a span of blocks in a row are one part as well, found
+by the span, which the walk over the boxes makes anew where the stamp of its box is another. So a hover paints the link's lines, and
+the others are put there as they are. What makes a part stale stands in one place, `renderer/paint/src/parts.rs`, and a build with
+asserts paints each part anew all the same and ends where the two differ. Two lists are compared by their parts, and of a tile that
+was drawn only the rectangle is drawn again in which something differs.
 
 **The rasterizer**, `raster/` at the top of the repository, without dependencies, takes such a list and
 draws a tile. It reads no file format: pictures come as pixels and glyphs as outlines. So the window's own drawing may use it

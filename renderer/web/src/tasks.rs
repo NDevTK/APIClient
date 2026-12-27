@@ -101,7 +101,9 @@ record! {
         /// Whether a sheet that a script of the parser waits for stands in the body, for which the parser itself waits: see `sheets::halts`.
         pub halts: u16,
         /// The referrer policy that a meta element of the document that is read ahead stated, as `referrer` numbers them, or 0.
-        pub scouted_policy: u16,
+        pub scouted_policy: u8,
+        /// Whether the timer that runs was set aside with what waited.
+        is_aside: u8,
         /// The requests of sheets by their addresses, once there is one, and those of elements whose sheets import others: see `imports`.
         pub imports: Ref<Map>,
         pub importers: List<Value>,
@@ -223,7 +225,7 @@ impl Times {
 }
 
 pub fn times(interpreter: &Interpreter<'_>, mem: &Mem) -> Times {
-    let times = mem.get(of(interpreter, mem)).times;
+    let times = *mem.get(of(interpreter, mem)).times;
     let at = |i| times.get(mem, i as u32).and_then(Value::as_number);
     Times(std::array::from_fn(at))
 }
@@ -231,7 +233,7 @@ pub fn times(interpreter: &Interpreter<'_>, mem: &Mem) -> Times {
 /// The step of the load is now.
 fn came(s: &mut Step<'_, '_>, step: u32) {
     let now = Value::number(now(s.interpreter, s.mem));
-    let times = s.mem.get(of(s.interpreter, s.mem)).times;
+    let times = *s.mem.get(of(s.interpreter, s.mem)).times;
     times.set(s.mem, step, now);
 }
 
@@ -281,7 +283,7 @@ fn is_before(mem: &Mem, a: Value, b: Value) -> bool {
 }
 
 fn push(mem: &mut Mem, r: Ref<Loop>, new: Value) {
-    let waiting = mem.get(r).waiting.push(mem, new);
+    let waiting = std::mem::take(&mut mem.edit(r).waiting).push(mem, new);
     let mut at = waiting.len() - 1;
     while at > 0 {
         let above = (at - 1) / 2;
@@ -297,12 +299,12 @@ fn push(mem: &mut Mem, r: Ref<Loop>, new: Value) {
 }
 
 fn pop(mem: &mut Mem, r: Ref<Loop>) -> Option<Value> {
-    let waiting = mem.get(r).waiting;
+    let waiting = *mem.get(r).waiting;
     let first = waiting.get(mem, 0)?;
     let count = waiting.len() - 1;
     let last = waiting.get(mem, count).expect("inside the heap");
     waiting.set(mem, 0, last);
-    let waiting = waiting.cut(mem, count);
+    let waiting = std::mem::take(&mut mem.edit(r).waiting).cut(mem, count);
     let mut at = 0;
     loop {
         let below = [2 * at + 1, 2 * at + 2];
@@ -447,7 +449,9 @@ pub fn sets_aside(interpreter: &Interpreter<'_>, mem: &mut Mem) {
         called = called.push(mem, task);
     }
     let called = Row::of(mem, called);
-    mem.edit(r).called = called;
+    let all = mem.edit(r);
+    all.called = called;
+    all.is_aside = u8::from(all.nesting > 0);
 }
 
 pub fn takes_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
@@ -456,24 +460,30 @@ pub fn takes_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     if row.is_none() {
         return;
     }
-    let called = mem.get(row).cells;
+    let called = *mem.get(row).cells;
     for at in 1..called.len() {
         let task = called.get(mem, at).expect("inside the list");
         push(mem, r, task);
     }
-    let called = called.cut(mem, 1);
+    let called = std::mem::take(&mut mem.edit(row).cells).cut(mem, 1);
     mem.edit(row).cells = called;
 }
 
 /// Such a call gave this.
 pub fn gave(interpreter: &Interpreter<'_>, mem: &mut Mem, v: Value) {
-    let called = mem.get(mem.get(of(interpreter, mem)).called).cells;
+    let called = *mem.get(mem.get(of(interpreter, mem)).called).cells;
     called.set(mem, 0, v);
+}
+
+/// What it gave, if it did.
+pub fn has_given(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Value> {
+    let called = *mem.get(mem.get(of(interpreter, mem)).called).cells;
+    called.get(mem, 0).filter(|v| *v != Value::HOLE)
 }
 
 /// Whether what it gave is a promise that is not settled.
 pub fn is_owed(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    let called = mem.get(mem.get(of(interpreter, mem)).called).cells;
+    let called = *mem.get(mem.get(of(interpreter, mem)).called).cells;
     let is_pending = |v| promise::is_promise(mem, v) && promise::is_pending(mem, v);
     called.get(mem, 0).is_some_and(is_pending)
 }
@@ -501,7 +511,7 @@ pub fn next(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<(Machine, Op
     let r = of(interpreter, mem);
     let first = task(pop(mem, r).expect("a task waits"));
     let of = mem.get(first);
-    let (machine, due, cells) = (of.machine, of.due, mem.get(of.given).cells);
+    let (machine, due, cells) = (of.machine, of.due, *mem.get(of.given).cells);
     let path = interpreter.path;
     let now = mem.get(path).time;
     mem.edit(path).time = now.max(due);
@@ -520,7 +530,7 @@ pub const FRAMES: &[Built] = &[
         let r = rendering::of(call.interpreter, call.mem);
         let id = call.mem.get(r).last + 1;
         let pair = [Value::number(f64::from(id)), callback];
-        let frames = call.mem.get(r).callbacks.extend(call.mem, pair);
+        let frames = std::mem::take(&mut call.mem.edit(r).callbacks).extend(call.mem, pair);
         let all = call.mem.edit(r);
         (all.last, all.callbacks) = (id, frames);
         rendering::ask(call.interpreter, call.mem);
@@ -528,7 +538,7 @@ pub const FRAMES: &[Built] = &[
     }),
     does("cancelAnimationFrame", |call| {
         let id = call.given(0);
-        let frames = call
+        let frames = *call
             .mem
             .get(rendering::of(call.interpreter, call.mem))
             .callbacks;
@@ -561,16 +571,17 @@ pub const TIMERS: &[Built] = &[
         let machine = web(call.interpreter.store).idle;
         let r = make(call.mem, machine, [callback]);
         let all = of(call.interpreter, call.mem);
-        let idles = call.mem.get(all).idles;
-        let idles = idles.push(call.mem, Value::handle::<{ tag::STATE }, _>(r));
+        let idles = std::mem::take(&mut call.mem.edit(all).idles)
+            .push(call.mem, Value::handle::<{ tag::STATE }, _>(r));
+        let id = f64::from(idles.len());
         call.mem.edit(all).idles = idles;
         // Behind all that is due by now, since the time stands still until that is done.
         wait_at(call.interpreter, call.mem, r, 0.0, LAST);
-        Ok(Value::number(f64::from(idles.len())))
+        Ok(Value::number(id))
     }),
     does("cancelIdleCallback", |call| {
         let id = call.given(0).as_number().expect("a number was made of it");
-        let idles = call.mem.get(of(call.interpreter, call.mem)).idles;
+        let idles = *call.mem.get(of(call.interpreter, call.mem)).idles;
         if id >= 1.0
             && let Some(found) = idles.get(call.mem, id as u32 - 1)
         {
@@ -641,15 +652,16 @@ fn start(call: &mut Call<'_, '_>, repeats: bool) -> Result<Value, Stop> {
         [Value::HOLE, handler, rest, Value::object(global)],
     );
     let me = Value::handle::<{ tag::STATE }, _>(r);
-    let given = call.mem.get(call.mem.get(r).given).cells;
+    let given = *call.mem.get(call.mem.get(r).given).cells;
     given.set(call.mem, 0, me);
     let all = of(call.interpreter, call.mem);
-    let timers = call.mem.get(all).timers.push(call.mem, me);
+    let timers = std::mem::take(&mut call.mem.edit(all).timers).push(call.mem, me);
     let nesting = call.mem.get(all).nesting;
+    let id = timers.len();
     call.mem.edit(all).timers = timers;
     let delay = held(delay.max(0.0), nesting);
     let new = call.mem.edit(r);
-    (new.id, new.nesting) = (timers.len(), nesting.saturating_add(1));
+    (new.id, new.nesting) = (id, nesting.saturating_add(1));
     new.every = if repeats { delay } else { -1.0 };
     let id = f64::from(new.id);
     wait(call.interpreter, call.mem, r, delay);
@@ -663,7 +675,7 @@ fn held(delay: f64, nesting: u16) -> f64 {
 
 fn clear(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let id = call.given(0).as_number().expect("a number was made of it");
-    let timers = call.mem.get(of(call.interpreter, call.mem)).timers;
+    let timers = *call.mem.get(of(call.interpreter, call.mem)).timers;
     if id >= 1.0
         && id <= f64::from(timers.len())
         && let Some(found) = timers.get(call.mem, id as u32 - 1)
@@ -685,14 +697,15 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             let nesting = s.mem.get(me).nesting;
-            s.mem.edit(all).nesting = nesting;
+            let running = s.mem.edit(all);
+            (running.nesting, running.is_aside) = (nesting, 0);
             s.catch_at(THREW);
             let (handler, window) = (s.at(B), s.at(renderer_js::machine::D));
             if text::is_text(handler) {
                 let given = [handler, Value::TRUE];
                 return s.run(Machine::Evaluate, given, GOT, RETURNED);
             }
-            let given = s.mem.get(s.row(renderer_js::machine::C)).cells;
+            let given = *s.mem.get(s.row(renderer_js::machine::C)).cells;
             let given: Vec<Value> = (0..given.len())
                 .filter_map(|i| given.get(s.mem, i))
                 .collect();
@@ -703,15 +716,22 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
             s.run(web(s.interpreter.store).report, [thrown], GOT, RETURNED)
         }
         _ => {
-            s.mem.edit(all).nesting = 0;
+            let running = s.mem.edit(all);
+            running.nesting = 0;
+            let is_aside = std::mem::take(&mut running.is_aside) != 0;
             let of = s.mem.get(me);
             let (id, every, nesting) = (of.id, of.every, of.nesting);
             if of.machine == Value::HOLE {
                 return Next::Return(Value::UNDEFINED);
             }
             if every < 0.0 {
-                let timers = s.mem.get(all).timers;
+                let timers = *s.mem.get(all).timers;
                 timers.set(s.mem, id - 1, Value::HOLE);
+                return Next::Return(Value::UNDEFINED);
+            }
+            if is_aside {
+                let row = s.mem.get(all).called;
+                Row::push(s.mem, row, s.at(A));
                 return Next::Return(Value::UNDEFINED);
             }
             s.mem.edit(me).nesting = nesting.saturating_add(1);
@@ -750,7 +770,7 @@ pub fn callbacks(s: &mut Step<'_, '_>) -> Next {
         }
         TURN => {
             s.catch_no_more();
-            let (all, done) = (s.mem.get(s.row(ALL)).cells, s.number(DONE) as u32);
+            let (all, done) = (*s.mem.get(s.row(ALL)).cells, s.number(DONE) as u32);
             let Some(callback) = all.get(s.mem, 2 * done + 1) else {
                 return Next::Return(Value::UNDEFINED);
             };
@@ -804,7 +824,7 @@ pub fn leave(interpreter: &mut Interpreter<'_>, mem: &mut Mem, delta: i32) {
         return;
     }
     let r = of(interpreter, mem);
-    let leaves = mem.get(r).leaves.push(mem, Value::int(delta));
+    let leaves = std::mem::take(&mut mem.edit(r).leaves).push(mem, Value::int(delta));
     mem.edit(r).leaves = leaves;
 }
 
@@ -817,7 +837,7 @@ pub fn left(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<(u32, i32)> 
         Some((shown, r, mem.get(r).leaves.get(mem, 0)?))
     });
     let (document, r, first) = found?;
-    let leaves = mem.get(r).leaves;
+    let leaves = *mem.get(r).leaves;
     let rest: Vec<Value> = (1..leaves.len())
         .filter_map(|i| leaves.get(mem, i))
         .collect();

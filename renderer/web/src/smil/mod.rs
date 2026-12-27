@@ -20,15 +20,14 @@ use renderer_css::block::Of;
 use renderer_css::effects::{Composite, Layer};
 use renderer_css::properties::Property;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Space, Tree, attributes, shadow};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_dom::{Ids, Kind, QName, Space, Tree, attributes, shadow};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::ObjectValue;
 use renderer_js::property::Key;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use std::collections::HashMap;
 use time::{Base, Condition, Time};
 use timing::{
     By, Clock, Element, Event, Interval, Link, Origin, Progress, Restart, State, Timeline, Times,
@@ -193,7 +192,7 @@ pub fn entered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         mem.edit(frames).drawings = all;
         all
     });
-    let timed = mem.get(all).timed.push(mem, own);
+    let timed = std::mem::take(&mut mem.edit(all).timed).push(mem, own);
     mem.edit(all).timed = timed;
     mark(interpreter, mem, own, dirty::ENTERED);
 }
@@ -246,34 +245,6 @@ fn conditions(store: &Store, mem: &Mem, r: Ref<Node>) -> Vec<(Condition, bool)> 
     begins.chain(ends).collect()
 }
 
-/// The first element of each id in a tree.
-#[derive(Default)]
-struct Ids(HashMap<Ref<Node>, HashMap<Text, Ref<Node>>>);
-
-impl Ids {
-    fn find(&mut self, store: &Store, mem: &Mem, near: Ref<Node>, id: &str) -> Option<Ref<Node>> {
-        let states = States { store, mem };
-        let root = states.root(near);
-        let all = self.0.entry(root).or_insert_with(|| {
-            let mut all = HashMap::new();
-            for r in states
-                .tree(root)
-                .filter(|r| mem.get(*r).is_a(Kind::Element))
-            {
-                if let Some(id) = attributes::get(mem, r, QName::plain(Name::ID)) {
-                    all.entry(text::whole(store, mem, id)).or_insert(r);
-                }
-            }
-            all
-        });
-        all.get(&Text::from(id)).copied()
-    }
-
-    fn by_href(&mut self, store: &Store, mem: &Mem, r: Ref<Node>, of: &str) -> Option<Ref<Node>> {
-        self.find(store, mem, r, of.trim().strip_prefix('#')?)
-    }
-}
-
 /// SVGSMILElement::RemovedFromTimeContainer: one that is active and goes by its clock no more has ended.
 fn leaves(interpreter: &Interpreter<'_>, mem: &mut Mem, own: Value) {
     if item(mem, own, of::STATE) == Value::int(State::Active as i32) {
@@ -296,7 +267,7 @@ fn resolve(interpreter: &Interpreter<'_>, mem: &mut Mem, own: Value, ids: &mut I
         above.find(|r| tag(store, mem, *r).as_deref() == Some("svg"))
     };
     let target = match href(store, mem, r) {
-        Some(href) => ids.by_href(store, mem, r, &href),
+        Some(href) => ids.by_href(store, mem, r, href.trim()),
         None => mem.get(r).parent().some(),
     };
     let is_svg = |r: &Ref<Node>| tag(store, mem, *r).is_some();
@@ -310,7 +281,7 @@ fn resolve(interpreter: &Interpreter<'_>, mem: &mut Mem, own: Value, ids: &mut I
     }
     let mpath = node::children(mem, r).find(|r| tag(store, mem, *r).as_deref() == Some("mpath"));
     let path = mpath.and_then(|mpath| {
-        let found = ids.by_href(store, mem, mpath, &href(store, mem, mpath)?);
+        let found = ids.by_href(store, mem, mpath, href(store, mem, mpath)?.trim());
         found.filter(|r| tag(store, mem, *r).as_deref() == Some("path"))
     });
     let value = |r: Option<Ref<Node>>| r.map_or(Value::NULL, Value::object);
@@ -415,7 +386,7 @@ impl Page {
         };
         let document = window::document(interpreter, mem);
         let count = Changes::count(mem, document);
-        let timed = mem.get(moving).timed;
+        let timed = *mem.get(moving).timed;
         let mut rows: Vec<Value> = (0..timed.len()).filter_map(|i| timed.get(mem, i)).collect();
         let own = mem.get(moving);
         if own.seen != count.wrapping_add(1).max(1) || own.is_stale != 0 {
@@ -714,7 +685,7 @@ impl Page {
             return;
         };
         let shown = self.sandwiches(store, mem);
-        let before = mem.get(moving).shown;
+        let before = *mem.get(moving).shown;
         let before: Vec<Value> = (0..before.len())
             .filter_map(|i| before.get(mem, i))
             .collect();
@@ -893,7 +864,7 @@ fn saying<T>(
 
 /// The rows of the elements.
 pub fn rows(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Value> {
-    let timed = moving(interpreter, mem).map_or(List::default(), |all| mem.get(all).timed);
+    let timed = moving(interpreter, mem).map_or(Cells::default(), |all| *mem.get(all).timed);
     (0..timed.len()).filter_map(|i| timed.get(mem, i)).collect()
 }
 
@@ -998,7 +969,7 @@ pub fn named(store: &Store, mem: &Mem, link: Ref<Node>, address: Value) -> Optio
         return None;
     }
     let address = text::whole(store, mem, address).to_string();
-    let found = Ids::default().by_href(store, mem, link, &address)?;
+    let found = Ids::default().by_href(store, mem, link, address.trim())?;
     is_one(store, mem, found).then_some(found)
 }
 

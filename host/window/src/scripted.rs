@@ -90,6 +90,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 modifiers: Modifiers::default(),
             })),
             ("press", 1 | 2) => acts.push(button(true)?),
+            ("leave", 1) => acts.push(Act::Input(Input::Left)),
             ("wheel", 3) => {
                 let d = |k: usize| f[k].parse::<i32>().map_err(|_| line.to_owned());
                 acts.push(Act::Input(Input::Wheel {
@@ -153,6 +154,7 @@ fn modified(mut input: Input, down: &mut Modifiers) -> Input {
         | Input::PointerLeft { modifiers }
         | Input::PointerButton { modifiers, .. }
         | Input::Wheel { modifiers, .. } => *modifiers = *down,
+        Input::Left => {}
         Input::Key(key) => key.modifiers = *down,
     }
     input

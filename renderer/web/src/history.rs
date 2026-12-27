@@ -209,7 +209,7 @@ pub fn place(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[f64; 2]> {
     if of.is_manual != 0 || of.place == Value::NULL {
         return None;
     }
-    let cells = mem.get(Row::at(of.place)).cells;
+    let cells = *mem.get(Row::at(of.place)).cells;
     Some([0, 1].map(|axis| {
         let side = cells.get(mem, axis).and_then(Value::as_number);
         side.expect("a number for each axis")
@@ -760,7 +760,7 @@ pub fn tell_host(s: &mut Step<'_, '_>, member: &str, text: Value, into: usize, t
 /// The address that a `Rest::Host` shows with this value, if it shows one.
 pub fn asked(mem: &Mem, value: Value) -> Option<Value> {
     let row = value.as_handle::<{ tag::STATE }, Row>()?;
-    let cells = mem.get(row).cells;
+    let cells = *mem.get(row).cells;
     cells.get(mem, 0).filter(|_| cells.len() == 1)
 }
 
@@ -835,6 +835,14 @@ pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
         Some(_) => None,
     };
     let Some(frame) = frame else {
+        let flags = frames::flags(s.interpreter, s.mem);
+        let may = match aim.download {
+            Some(_) => flags.may_download(),
+            None => aim.window.is_empty() || flags.may_open(),
+        };
+        if !may {
+            return;
+        }
         return request::ask(s.interpreter, s.mem, r);
     };
     // Chrome 159 says so on the console, and to no script.
@@ -854,7 +862,7 @@ pub fn depart(s: &mut Step<'_, '_>) -> Next {
     let r = request::request(s.at(A));
     let aim = Aim::of(s.interpreter.store, s.mem, r);
     let to = s.mem.get(r).address;
-    let cells = s.mem.get(s.row(B)).cells;
+    let cells = *s.mem.get(s.row(B)).cells;
     let [source, form] = [0, 1].map(|i| cells.get(s.mem, i).expect("both"));
     let is_forms = source != Value::NULL && s.stage() == 0;
     if is_forms && security_policy::blocks_address(s.interpreter, s.mem, "form-action", to) {

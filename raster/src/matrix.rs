@@ -66,6 +66,16 @@ impl Matrix {
         Rect::of(of(r.left, r.top), of(r.right, r.bottom))
     }
 
+    /// The rectangle around where it has one.
+    pub fn bounds(&self, r: Rect) -> Rect {
+        if self.is_straight() {
+            return self.map_rect(r);
+        }
+        let [first, others @ ..] = r.corners(self);
+        let all = Rect::of(first, first);
+        others.iter().fold(all, |all, p| all.with(Rect::of(*p, *p)))
+    }
+
     /// The map that does the other first.
     pub fn after(&self, first: &Matrix) -> Matrix {
         if *self == Matrix::IDENTITY {

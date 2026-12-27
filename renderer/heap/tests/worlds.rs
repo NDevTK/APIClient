@@ -96,7 +96,7 @@ fn begin(world: &mut World) -> Model {
 fn read(world: &World, v: Value) -> Plain {
     if let Some(r) = node(v) {
         let n = world.mem.get(r);
-        let list = n.list;
+        let list = *n.list;
         return Plain {
             count: n.count,
             cells: vec![n.left, n.right],
@@ -152,7 +152,9 @@ fn some_value(world: &mut World, model: &Model, random: &mut Random) -> Value {
     };
     for _ in 0..random.below(3) {
         if let Some(plain) = model.records.get(&v) {
-            let next = plain.cells[random.below(plain.cells.len())];
+            let i = random.below(plain.cells.len() + plain.list.len().min(3));
+            let next = plain.cells.iter().chain(&plain.list).nth(i);
+            let next = *next.expect("inside of both");
             if model.records.contains_key(&next) {
                 v = next;
             }
@@ -255,19 +257,58 @@ fn step(world: &mut World, model: &mut Model, random: &mut Random) {
         6..=7 => {
             let at = some_value(world, model, random);
             let Some(r) = node(at) else { return };
+            // A list of numbers alone would hide what a trace loses.
+            let named: Vec<Value> = (0..4).map(|_| some_value(world, model, random)).collect();
             let plain = model.records.get_mut(&at).expect("made");
+            let mem = &mut world.mem;
             for _ in 0..1 + random.below(50) {
-                let value = Value::int(random.next() as i32);
-                let list = world.mem.get(r).list;
-                if random.below(3) == 0 && !plain.list.is_empty() {
-                    let i = random.below(plain.list.len());
-                    plain.list[i] = value;
-                    list.set(&mut world.mem, i as u32, value);
-                } else {
-                    plain.list.push(value);
-                    let list = list.push(&mut world.mem, value);
-                    world.mem.edit(r).list = list;
-                }
+                let value = match random.below(8) {
+                    i if i < named.len() => named[i],
+                    _ => Value::int(random.next() as i32),
+                };
+                let list = std::mem::take(&mut mem.edit(r).list);
+                let len = plain.list.len();
+                // So many that the run lets go of a block at some, and of none at others.
+                let some = |random: &mut Random| match random.below(4) {
+                    0 => random.below(70),
+                    _ => random.below(4),
+                };
+                let list = match random.below(12) {
+                    0..=2 if len > 0 => {
+                        let i = random.below(len);
+                        plain.list[i] = value;
+                        list.set(mem, i as u32, value);
+                        list
+                    }
+                    3..=4 => {
+                        let count = some(random).min(len);
+                        plain.list.drain(..count);
+                        list.without_first(mem, count as u32)
+                    }
+                    5 => {
+                        let at = random.below(len.min(9) + 1);
+                        let count = some(random).min(len - at);
+                        plain.list.drain(at..at + count);
+                        list.closed(mem, at as u32, count as u32)
+                    }
+                    6 => {
+                        let (at, count) = (random.below(len.min(9) + 1), some(random));
+                        plain.list.splice(at..at, vec![value; count]);
+                        let list = list.opened(mem, at as u32, count as u32);
+                        (0..count).for_each(|i| list.set(mem, (at + i) as u32, value));
+                        list
+                    }
+                    7 if random.below(4) == 0 => {
+                        let len = random.below(len + 1);
+                        plain.list.truncate(len);
+                        list.cut(mem, len as u32)
+                    }
+                    _ => {
+                        plain.list.push(value);
+                        list.push(mem, value)
+                    }
+                };
+                mem.edit(r).list = list;
             }
         }
         8..=9 => {
@@ -366,9 +407,14 @@ fn run(seed: u64, steps: usize, most: usize) {
     assert_eq!(heap.held(), empty, "units left after every world is gone");
 }
 
+/// `SEEDS=60..3000` has it run others than each build does.
 #[test]
 fn random_worlds_equal_a_model_that_copies_everything() {
-    for seed in 0..sized(60, 3) {
+    let seeds = std::env::var("SEEDS").map_or(0..sized(60, 3), |of| {
+        let (from, to) = of.split_once("..").expect("a range");
+        from.parse().expect("a number")..to.parse().expect("a number")
+    });
+    for seed in seeds {
         run(seed as u64, sized(3000, 60), 1 + seed % 12);
     }
 }
@@ -498,7 +544,7 @@ fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
     let mut other: Option<(Root, Vec<T>)> = None;
     for turn in 0..sized(4000, 80) {
         let mem = &mut world.mem;
-        let mut list = *T::field(mem.edit(owner));
+        let mut list = std::mem::take(T::field(mem.edit(owner)));
         match random.below(41) {
             0..=24 => {
                 let item = T::of(random.next());
@@ -515,7 +561,6 @@ fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
                 list = list.cut(mem, len as u32);
                 plain.truncate(len);
             }
-            35 => world.collect_all(),
             40 => {
                 list = shift(mem, list, &mut random, &mut plain);
             }
@@ -526,15 +571,20 @@ fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
                 list = list.extend(mem, more.iter().copied());
                 plain.extend(more);
             }
-            37 => other = Some((world.fork(), plain.clone())),
-            _ => {
-                if let Some((root, theirs)) = other.take() {
-                    other = Some((world.switch(root), std::mem::replace(&mut plain, theirs)));
-                    continue;
-                }
-            }
+            _ => {}
         }
         *T::field(world.mem.edit(owner)) = list;
+        match random.below(40) {
+            0 => world.collect_all(),
+            1 => other = Some((world.fork(), plain.clone())),
+            2..=4 => {
+                if let Some((root, theirs)) = other.take() {
+                    other = Some((world.switch(root), std::mem::replace(&mut plain, theirs)));
+                }
+            }
+            _ => {}
+        }
+        let list = **T::field(world.mem.edit(owner));
         if turn % sized(50, 20) == 0 {
             assert_eq!(list.len() as usize, plain.len());
             assert_eq!(list.get(&world.mem, list.len()), None);
@@ -627,7 +677,7 @@ fn a_queue_keeps_the_room_that_it_needs() {
     let length = sized(100, 40);
     for i in 0..sized(200_000, 180) as i32 {
         let mem = &mut world.mem;
-        let mut list = mem.get(owner).values;
+        let mut list = std::mem::take(&mut mem.edit(owner).values);
         let (r, _) = mem.make::<Lists>(0);
         mem.edit(r).words = List::default().push(mem, i as u32);
         list = list.push(mem, Value::handle::<LISTS, _>(r));
@@ -846,6 +896,37 @@ fn each_record_that_a_world_reaches_is_shown_once() {
     assert_eq!((shown, count), (expected, 133));
 }
 
+/// Of those made since a moment also what a record of before names by now, though a world that stands beside this one shares that record.
+#[test]
+fn each_record_made_since_is_shown() {
+    let heap = Heap::new(&[Kind::of::<Node>()], 1 << 30);
+    let mut world = World::new(&heap);
+    let (old, _) = world.mem.make::<Node>(0);
+    let (top, node) = world.mem.make::<Node>(0);
+    node.left = Value::handle::<NODE, _>(old);
+    world.set_anchor(top);
+    let beside = world.fork();
+    let from = world.now();
+    for count in [1, 2, 3] {
+        let (r, node) = world.mem.make::<Node>(0);
+        node.count = count;
+        if count < 3 {
+            let to = world.mem.edit(if count == 1 { old } else { top });
+            to.right = Value::handle::<NODE, _>(r);
+        }
+    }
+    let shown = |world: &World, from| {
+        let mut shown = Vec::new();
+        world.each_since::<Node>(from, &mut |_, node| shown.push(node.count));
+        shown
+    };
+    assert_eq!(shown(&world, from), [1, 2]);
+    assert_eq!(shown(&world, 0), [0, 0, 1, 2]);
+    let mine = world.switch(beside);
+    assert_eq!(shown(&world, from), []);
+    drop(mine);
+}
+
 /// Bytes read and written through `load` and `store` beside the same through words and a plain vector, in worlds that fork.
 #[test]
 fn bytes_are_the_same_whoever_goes_over_them() {
@@ -856,6 +937,7 @@ fn bytes_are_the_same_whoever_goes_over_them() {
     let list = List::<u64>::with_room(&mut world.mem, words).lengthened(words);
     let (row, new) = world.mem.make::<Lists>(0);
     new.longs = list;
+    let list = *new.longs;
     world.set_anchor(row);
     let mut bytes = vec![0_u8; words as usize * 8];
     let mut kept: Vec<(Root, Vec<u8>)> = Vec::new();

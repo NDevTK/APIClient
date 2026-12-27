@@ -20,7 +20,7 @@ use crate::trace;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_base::Work;
 use renderer_content::code::{Code, Compare, Math, Op, cell};
-use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
+use renderer_heap::{Cells, FRAME, List, Mem, Ref, Stack, Value};
 
 /// The arguments of a call, as many as the page gives.
 #[derive(Clone, Copy)]
@@ -60,10 +60,10 @@ impl Args {
     /// Those a value names that `row` gave.
     pub fn of_row(mem: &Mem, row: Value) -> Args {
         let row = Row::at(row);
-        Args::of_list(mem, row, mem.get(row).cells)
+        Args::of_list(mem, row, *mem.get(row).cells)
     }
 
-    pub fn of_list(mem: &Mem, row: Ref<Row>, list: List) -> Args {
+    pub fn of_list(mem: &Mem, row: Ref<Row>, list: Cells) -> Args {
         let mut arguments = Args {
             count: list.len(),
             row,
@@ -88,7 +88,7 @@ impl Args {
         if (self.count as usize) <= Args::NEAR {
             return &self.near[..self.count as usize];
         }
-        let list = mem.get(self.row).cells;
+        let list = *mem.get(self.row).cells;
         buffer.extend((0..self.count).map(|i| list.get(mem, i).unwrap_or(Value::UNDEFINED)));
         buffer
     }
@@ -190,7 +190,7 @@ impl<'s> Interpreter<'s> {
                     } else if call.new_target == call.callee {
                         call.new_target = target;
                     }
-                    let bound = mem.get(Row::at(object.own_cell(2))).cells;
+                    let bound = *mem.get(Row::at(object.own_cell(2))).cells;
                     if !bound.is_empty() {
                         let mut all: Vec<_> = (0..bound.len())
                             .map(|i| bound.get(mem, i).unwrap_or(Value::UNDEFINED))
@@ -861,7 +861,7 @@ impl<'s> Interpreter<'s> {
         let sites = self.sites();
         self.store
             .made(number)
-            .filter(|code| code.last_site() <= sites)
+            .filter(|code| code.last_site() <= sites && i64::from(number) != self.meets)
     }
 }
 
@@ -980,7 +980,7 @@ pub fn call_of_page(s: &mut Step<'_, '_>) -> Next {
         }
     }
     let mut all = vec![callee, this];
-    let given = s.mem.get(Row::at(row)).cells;
+    let given = *s.mem.get(Row::at(row)).cells;
     all.extend((0..given.len()).filter_map(|i| given.get(s.mem, i)));
     Assumed::Called.mark(s.mem, s.interpreter.path);
     Next::Return(unknown::derived(s.mem, &all, Value::HOLE))

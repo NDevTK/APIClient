@@ -18,7 +18,7 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::ports::{Does, Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
-use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Place, Size, Target};
+use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Owner, Place, Size, Target};
 use apiclient_messages::windows::{self, Navigable, Post, To};
 use apiclient_messages::{Bytes, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame};
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
@@ -276,12 +276,19 @@ fn did(chance: &mut Chance) -> Did {
         11 | 12 => {
             let window = Navigable(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
             let is = chance.below(2) == 0;
-            match chance.below(3) {
+            match chance.below(4) {
                 0 => Did::Focuses {
                     window,
                     is_left: is,
                 },
                 1 => Did::Tabs { window, is_on: is },
+                2 => Did::Passes {
+                    act: chance.one(&[0, 1, 2, 9, u32::MAX]),
+                    window,
+                    at: Place(-1.0, chance.one(&[0.5, f64::MAX])),
+                    enters: is,
+                    leaves: !is,
+                },
                 _ => Did::Turns {
                     by: Place(0.0, chance.one(&[-50.0, 0.5, f64::MAX])),
                 },
@@ -299,6 +306,7 @@ fn did(chance: &mut Chance) -> Did {
                 window: Text::new(chance.one(&["", "", "_blank"])).expect("short"),
                 policy: Str::new(chance.one(&["", "a", "no-referrer"])).expect("short"),
                 is_download: chance.below(4) == 0,
+                is_behind: chance.below(2) == 0,
                 other: chance
                     .one(&[None, Some(0), Some(1), Some(1 << 31), Some((1 << 31) + 1)])
                     .map(Navigable),
@@ -419,6 +427,13 @@ fn made(last: u32, how: u64) -> ToHost {
             size: Size {
                 width: chance.one(&[0, 300, u32::MAX]),
                 height: 150,
+            },
+            owner: Owner {
+                is_dark: true,
+                asks_dark: chance.one(&[false, true]),
+                has_bars: chance.one(&[false, true]),
+                margin_width: chance.one(&[None, Some(u32::MAX)]),
+                margin_height: None,
             },
         },
         10.. => {

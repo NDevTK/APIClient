@@ -1,0 +1,59 @@
+# Google Chrome for Testing 159.0.8154.112
+pointerdown input i
+mousedown input i
+focus input i
+pointerup input i
+mouseup input i
+click input i
+pointerdown button 
+blur input i
+pointerup button 
+pointerdown input i
+mousedown input i
+focus input i
+pointerup input i
+mouseup input i
+click input i
+pointerdown input 
+blur input i
+pointerup input 
+pointerdown input i
+mousedown input i
+focus input i
+pointerup input i
+mouseup input i
+click input i
+pointerdown select 
+blur input i
+pointerup select 
+pointerdown input i
+mousedown input i
+focus input i
+pointerup input i
+mouseup input i
+click input i
+pointerdown option 
+blur input i
+pointerup option 
+pointerdown input i
+mousedown input i
+focus input i
+pointerup input i
+mouseup input i
+click input i
+pointerdown fieldset 
+mousedown fieldset 
+blur input i
+pointerup fieldset 
+mouseup fieldset 
+click fieldset 
+pointerdown input i
+mousedown input i
+focus input i
+pointerup input i
+mouseup input i
+click input i
+pointerdown button 
+blur input i
+focus div d
+pointerup button 

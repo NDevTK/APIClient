@@ -1,9 +1,9 @@
 //! Content Security Policy Level 3 §2.2 "Policies" of a document: the policies of its `policy container` (HTML §7.1.7), which its response,
 //! a `meta` element and the document that it comes from state. What they say is `csp`'s to read.
 //!
-//! Residual. Not covered: `sandbox`, the reports that `report-to` names and `ReportingObserver`, and the place of a violation by an element of the
-//! markup that is neither a script nor a style. The next diff builds: the flags of HTML §7.1.5 from `sandbox`, by which the zone gives the document an origin of its own. Absence
-//! shows as: a page whose policy has `sandbox` alone and whose scripts run.
+//! Residual. Not covered: the reports that `report-to` names and `ReportingObserver`, and the place of a violation by an element of the
+//! markup that is neither a script nor a style. The next diff builds: Reporting API §3's endpoints and its queue. Absence shows as: no request
+//! to an endpoint of `Reporting-Endpoints` where Chrome sends one.
 
 use crate::address::{self, Resolved};
 use crate::base64;
@@ -23,13 +23,14 @@ use crate::tree::is_connected;
 use crate::trusted_types;
 use crate::window::{self, Window};
 use crypto::digest::EvpMd;
+use csp::sandbox::Flags;
 use csp::{Algorithm, Inline, Load, Policy as Parsed};
 use encoding::Encoding;
 use renderer_base::Text;
 use renderer_dom::attributes::Attributes;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::assumed::Assumed;
 use renderer_js::builtins::function_::Compiles;
@@ -95,11 +96,11 @@ fn container(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Container> {
 }
 
 /// The policies of the window's document.
-fn list(mem: &Mem, window: Ref<Window>) -> List<Value> {
+fn list(mem: &Mem, window: Ref<Window>) -> Cells<Value> {
     let container = mem.get(window).container;
     container
         .some()
-        .map_or(List::default(), |of| mem.get(of).policies)
+        .map_or(Cells::default(), |of| *mem.get(of).policies)
 }
 
 /// The names of the headers, each with whether what it states is enforced, in the order of §2.2.2 "Parse a response's CSPs".
@@ -182,8 +183,8 @@ fn add(
     new.text = Value::name(interpreter.store.name(text).0);
     new.own = own;
     let container = container(interpreter, mem);
-    let all = mem.get(container).policies;
-    let all = all.push(mem, Value::handle::<{ tag::STATE }, _>(r));
+    let all = std::mem::take(&mut mem.edit(container).policies)
+        .push(mem, Value::handle::<{ tag::STATE }, _>(r));
     mem.edit(container).policies = all;
 }
 
@@ -244,12 +245,12 @@ fn parsed(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Policy>) -> Arc<Parse
     parsed.clone()
 }
 
-/// The texts of the window's policies that are enforced and say more than is applied here.
-pub fn narrowing(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<String> {
+/// §6.3.2 `sandbox`: what the window's policies that are enforced forbid by it.
+pub fn sandbox(interpreter: &Interpreter<'_>, mem: &Mem) -> Flags {
     let all = all(interpreter, mem).into_iter();
-    let all = all.filter(|(r, parsed)| mem.get(*r).is_enforced != 0 && parsed.is_ahead());
-    let text = |r: Ref<Policy>| text::whole(interpreter.store, mem, mem.get(r).text).to_string();
-    all.map(|(r, _)| text(r)).collect()
+    let enforced = all.filter(|(r, _)| mem.get(*r).is_enforced != 0);
+    let words = enforced.filter_map(|(_, parsed)| parsed.sandbox());
+    words.fold(Flags::NONE, |all, of| all.with(Flags::of(Some(&of))))
 }
 
 /// §2.4 "Violations", as far as the act that violates says it.
@@ -353,7 +354,7 @@ fn stripped(address: &str) -> String {
 
 /// The task of a violation, the `Row` in `A`: the event, and what is sent to the addresses of `report-uri`.
 pub fn report(s: &mut Step<'_, '_>) -> Next {
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let at = |i| cells.get(s.mem, i).expect("each part of a violation");
     let policy = self::at(at(POLICY));
     if s.stage() != 0 {
@@ -419,11 +420,11 @@ fn fields(s: &mut Step<'_, '_>, policy: Ref<Policy>) -> Fields {
     let container = container(s.interpreter, s.mem);
     let status = s.mem.get(container).status;
     let store: &Store = s.interpreter.store;
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let at = |i| cells.get(s.mem, i).expect("each part of a violation");
     let text = |v| text::whole(store, s.mem, v).to_string();
     let visited = |name| window::visited(s.interpreter, s.mem, name);
-    let place = s.mem.get(Row::at(at(PLACE))).cells;
+    let place = *s.mem.get(Row::at(at(PLACE))).cells;
     let number = |i| place.get(s.mem, i).and_then(Value::as_number);
     let source = place.get(s.mem, 0).map_or(String::new(), text);
     let referrer = visited("document.referrer");
@@ -466,13 +467,13 @@ fn sends(s: &mut Step<'_, '_>, policy: Ref<Policy>) {
     let fields = fields(s, policy);
     let body = body_of(&fields, &text::whole(store, s.mem, fields.sample));
     let container = container(s.interpreter, s.mem);
-    let sent = s.mem.get(container).reported;
+    let sent = *s.mem.get(container).reported;
     let body = store.name(&body);
     let is_known = sent.iter(s.mem).any(|v| v == Value::name(body.0));
     if is_known {
         return;
     }
-    let sent = sent.push(s.mem, Value::name(body.0));
+    let sent = std::mem::take(&mut s.mem.edit(container).reported).push(s.mem, Value::name(body.0));
     s.mem.edit(container).reported = sent;
     let base = window::visited(s.interpreter, s.mem, "location.href");
     let base = Url::parse(&base, None);
@@ -1237,7 +1238,7 @@ pub fn blocks_type_policy(
 /// The names of the policies that the window's factory made.
 pub fn type_policies(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<String> {
     let container = mem.get(window::window(interpreter, mem)).container;
-    let all = container.some().map(|of| mem.get(of).types);
+    let all = container.some().map(|of| *mem.get(of).types);
     let all = all.unwrap_or_default();
     let name = |v| text::whole(interpreter.store, mem, v).to_string();
     all.iter(mem).map(name).collect()
@@ -1254,7 +1255,7 @@ pub fn default_types(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
 
 pub fn keep_type_policy(interpreter: &Interpreter<'_>, mem: &mut Mem, name: Value, policy: Value) {
     let container = container(interpreter, mem);
-    let names = mem.get(container).types.push(mem, name);
+    let names = std::mem::take(&mut mem.edit(container).types).push(mem, name);
     mem.edit(container).types = names;
     if *"default" == text::whole(interpreter.store, mem, name).to_string() {
         mem.edit(container).default_types = policy;

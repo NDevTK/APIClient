@@ -1,28 +1,36 @@
 //! What differs between two pictures, so that only the tiles are drawn again that show some of it.
 
-use super::{Clip, Group, Item, List, Node, Paint, Picture, Transform, is_near};
+use super::{
+    Clip, Group, Item, List, Node, Paint, Picture, Place, Run, Transform, is_near, near_to,
+};
 use crate::filter::{Backdrop, Filters};
 use crate::path::Area;
 use std::ops::{Deref, Range};
 
-/// Items of one picture and of another, and those of each that the other has not in the same place of the order.
-pub struct Changes([(Range<usize>, Vec<usize>); 2]);
+/// Runs of one picture and of another, and what of each the other has not in the same place of the order.
+pub struct Changes([(Range<usize>, Vec<Changed>); 2]);
+
+/// Some items of a run.
+struct Changed {
+    run: usize,
+    items: Vec<usize>,
+}
 
 impl<L: Deref<Target = List>> Picture<L> {
-    /// What of some items is not as some of another picture are.
+    /// What of some runs is not as some of another picture are.
     pub fn changes(
         &self,
-        items: &Range<usize>,
+        runs: &Range<usize>,
         (other, others): (&Picture<L>, &Range<usize>),
     ) -> Changes {
-        let [own, of] = differ((&*self.list, items), (&*other.list, others));
-        Changes([(items.clone(), own), (others.clone(), of)])
+        let [own, of] = differ((&*self.list, runs), (&*other.list, others));
+        Changes([(runs.clone(), own), (others.clone(), of)])
     }
 
     /// The same for what is below a group with a backdrop, or none where that makes something else of it.
     pub fn changes_below(
         &self,
-        (group, items): (u32, &Range<usize>),
+        (group, runs): (u32, &Range<usize>),
         (other, of, others): (&Picture<L>, u32, &Range<usize>),
     ) -> Option<Changes> {
         let [own, behind] = [self.behind(group)?, other.behind(of)?];
@@ -39,7 +47,7 @@ impl<L: Deref<Target = List>> Picture<L> {
             return None;
         }
         // With the first of the group, by which its backdrop counts.
-        let ends = [items.start..own.first, others.start..behind.first];
+        let ends = [runs.start..own.first, others.start..behind.first];
         let [mine, theirs] = differ((&*self.list, &ends[0]), (&*other.list, &ends[1]));
         let [first, second] = ends.map(|of| of.start..of.end + 1);
         Some(Changes([(first, mine), (second, theirs)]))
@@ -47,58 +55,131 @@ impl<L: Deref<Target = List>> Picture<L> {
 
     /// Whether any of it may show in an area.
     pub fn is_changed(&self, other: &Picture<L>, changes: &Changes, area: Area) -> bool {
-        let Changes([own, of]) = changes;
-        self.area != other.area || self.shows(own, area) || other.shows(of, area)
+        self.changed_part(other, changes, area).is_some()
     }
 
-    fn shows(&self, (items, changed): &(Range<usize>, Vec<usize>), area: Area) -> bool {
+    /// The part of an area that all of it lies in which may show there, or none where nothing does: beside that the two are the same.
+    pub fn changed_part(&self, other: &Picture<L>, changes: &Changes, area: Area) -> Option<Area> {
+        if self.area != other.area {
+            return Some(area);
+        }
+        let Changes([own, of]) = changes;
+        let parts = [self.shows(own, area), other.shows(of, area)];
+        parts.into_iter().flatten().reduce(Area::with)
+    }
+
+    fn shows(&self, (runs, changed): &(Range<usize>, Vec<Changed>), area: Area) -> Option<Area> {
         if changed.is_empty() {
-            return false;
+            return None;
         }
         let firsts = self.backdrops.iter().flatten().map(|of| of.first);
-        let last = firsts.filter(|first| items.contains(first)).max();
-        let wide = self.drawn_for(items, area);
-        changed.iter().any(|&at| {
-            let group = self.list.items[at].group;
-            // What is below a backdrop shows beside itself.
-            let area = match last {
-                Some(last) if at < last => wide,
-                _ => area,
-            };
-            let is_in = |bounds| is_near(bounds, self.needed(group, area));
+        let last = firsts.filter(|first| runs.contains(first)).max();
+        let wide = self.drawn_for(runs, area);
+        let mut all: Option<Area> = None;
+        for Changed { run: at, items } in changed {
+            let Run { place, part } = &self.list.runs[*at];
+            let group = place.group;
+            // What is below a backdrop shows beside itself, and what goes through a filter.
+            let is_below = last.is_some_and(|last| *at < last);
+            let seen = if is_below { wide } else { area };
+            let has_filter = |of: u32| self.filters.get(of as usize).is_some_and(Option::is_some);
+            let is_plain = !is_below && !self.list.chain(group).any(has_filter);
             let mut behind = self.list.chain(group).filter_map(|of| self.behind(of));
-            self.bounds[at].is_none_or(is_in)
-                || self.list.reaches_outside(group)
-                || self.fills(group, area)
-                || behind.any(|of| !of.bounds.meet(area).is_empty())
-        })
+            if self.fills(group, seen) || behind.any(|of| !of.bounds.meet(seen).is_empty()) {
+                return Some(area);
+            }
+            // A mask changes all that its group is laid on.
+            let is_wide = |at: &u32| self.list.groups[*at as usize].mode.reaches_outside();
+            if let Some(mask) = self.list.chain(group).filter(is_wide).last() {
+                let around = self.list.groups[mask as usize].parent;
+                match around.and_then(|around| self.extents[around as usize]) {
+                    Some(own) if !is_near(own, self.needed(around, seen)) => {}
+                    Some(own) if is_plain => {
+                        let own = near_to(own).meet(area);
+                        all = Some(all.map_or(own, |all| all.with(own)));
+                    }
+                    _ => return Some(area),
+                }
+                continue;
+            }
+            let needed = self.needed(group, seen);
+            if self.bounds[*at].is_some_and(|own| !is_near(own, needed)) {
+                continue;
+            }
+            let matrix = self.list.matrix(place.transform);
+            for item in items {
+                match part.bounds(*item, &matrix) {
+                    Some(own) if !is_near(own, needed) => {}
+                    Some(own) if is_plain => {
+                        let own = near_to(own).meet(area);
+                        all = Some(all.map_or(own, |all| all.with(own)));
+                    }
+                    _ => return Some(area),
+                }
+            }
+        }
+        all.filter(|all| !all.is_empty())
     }
 }
 
-/// The items of each list that the other has not.
+/// What of the runs of each list the other has not.
 fn differ(
-    (own, items): (&List, &Range<usize>),
+    (own, runs): (&List, &Range<usize>),
     (other, others): (&List, &Range<usize>),
-) -> [Vec<usize>; 2] {
+) -> [Vec<Changed>; 2] {
     let sizes = [own, other].map(|of| [of.transforms.len(), of.clips.len(), of.groups.len()]);
     let begins = Same::new(own, other, [0; 3]);
-    if sizes[0] == sizes[1] && items.len() == others.len() {
-        let pairs = items.clone().zip(others.clone());
-        return pairs
-            .filter(|(one, two)| !begins.item(&own.items[*one], &other.items[*two]))
-            .unzip::<_, _, Vec<_>, Vec<_>>()
-            .into();
+    let is_same = |of: &Same, one: usize, two: usize| of.run(&own.runs[one], &other.runs[two]);
+    let whole = |list: &List, run: usize| Changed {
+        run,
+        items: (0..list.runs[run].part.len()).collect(),
+    };
+    if sizes[0] == sizes[1] && runs.len() == others.len() {
+        let mut all = [Vec::new(), Vec::new()];
+        for (one, two) in runs.clone().zip(others.clone()) {
+            let [first, second] = [&own.runs[one], &other.runs[two]];
+            if begins.run(first, second) {
+                continue;
+            }
+            let of = match begins.place(first.place, second.place) {
+                true => begins.items(&first.part, &second.part),
+                false => [whole(own, one), whole(other, two)].map(|of| of.items),
+            };
+            for ((all, run), items) in all.iter_mut().zip([one, two]).zip(of) {
+                all.push(Changed { run, items });
+            }
+        }
+        return all;
     }
-    let pairs = items.clone().zip(others.clone());
-    let as_before =
-        |of: &Same, (one, two): (usize, usize)| of.item(&own.items[one], &other.items[two]);
-    let first = pairs.take_while(|pair| as_before(&begins, *pair)).count();
     let shift = std::array::from_fn(|at| sizes[1][at] as i64 - sizes[0][at] as i64);
     let ends = Same::new(own, other, shift);
-    let rest = [items, others].map(|of| of.start + first..of.end);
+    let of = [runs, others].map(Range::clone);
+    let [one, two] = apart(
+        of,
+        |one, two| is_same(&begins, one, two),
+        |one, two| is_same(&ends, one, two),
+    );
+    [
+        one.map(|run| whole(own, run)).collect(),
+        two.map(|run| whole(other, run)).collect(),
+    ]
+}
+
+/// What is left of two rows without what both begin and both end with.
+fn apart(
+    all: [Range<usize>; 2],
+    begins: impl Fn(usize, usize) -> bool,
+    ends: impl Fn(usize, usize) -> bool,
+) -> [Range<usize>; 2] {
+    let [one, two] = all.clone();
+    let first = one
+        .zip(two)
+        .take_while(|(one, two)| begins(*one, *two))
+        .count();
+    let rest = all.map(|of| of.start + first..of.end);
     let pairs = rest[0].clone().rev().zip(rest[1].clone().rev());
-    let last = pairs.take_while(|pair| as_before(&ends, *pair)).count();
-    rest.map(|of| (of.start..of.end - last).collect())
+    let last = pairs.take_while(|(one, two)| ends(*one, *two)).count();
+    rest.map(|of| of.start..of.end - last)
 }
 
 /// Which nodes of a list are as those of another that stand so many places further there: transforms, clips and groups.
@@ -215,21 +296,28 @@ impl Same {
             })
     }
 
-    fn item(&self, own: &Item, of: &Item) -> bool {
-        let Item {
-            transform,
-            clip,
-            group,
-            shape,
-            paint,
-            mode,
-        } = own;
-        self.transform(*transform, of.transform)
-            && self.clip(*clip, of.clip)
-            && self.group(*group, of.group)
-            && (std::ptr::eq(own, of)
-                || *mode == of.mode && *shape == of.shape && *paint == of.paint)
-            && (self.swatches || !matches!(paint, Paint::Pattern(_)))
+    fn run(&self, own: &Run, of: &Run) -> bool {
+        self.place(own.place, of.place)
+            && own.is_drawn_as(of)
+            && (self.swatches || !own.part.names_swatches())
+    }
+
+    fn place(&self, own: Place, of: Place) -> bool {
+        self.transform(own.transform, of.transform)
+            && self.clip(own.clip, of.clip)
+            && self.group(own.group, of.group)
+    }
+
+    /// The items of each of two parts in one place that the other has not.
+    fn items(&self, own: &[Item], of: &[Item]) -> [Vec<usize>; 2] {
+        let is_same = |one: usize, two: usize| {
+            own[one] == of[two] && (self.swatches || !matches!(own[one].paint, Paint::Pattern(_)))
+        };
+        if own.len() == of.len() {
+            let others: Vec<usize> = (0..own.len()).filter(|at| !is_same(*at, *at)).collect();
+            return [others.clone(), others];
+        }
+        apart([0..own.len(), 0..of.len()], is_same, is_same).map(Iterator::collect)
     }
 
     fn transform(&self, own: Node, of: Node) -> bool {

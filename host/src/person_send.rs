@@ -121,6 +121,7 @@ mod tests {
     use super::*;
     use apiclient_zone::egress_policy::DocRecord;
     use apiclient_zone::request_referrer::ReferrerPolicy;
+    use csp::sandbox::Flags;
 
     pub fn speaker(url: &str, site: &str) -> Speaker {
         let u = url::Url::parse(url, None).expect("a URL");
@@ -137,6 +138,7 @@ mod tests {
                 },
                 is_worker: false,
                 is_cross_site: false,
+                sandbox: Flags::NONE,
             },
             top_level_site: site.to_owned(),
             place: "the page".to_owned(),

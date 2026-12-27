@@ -146,6 +146,6 @@ pub const LIST: &[Built] = &[
 
 fn kept(mem: &Mem, r: Ref<Object>, cell: u32) -> Value {
     let state = Row::at(platform::state(mem, r));
-    let cells = mem.get(state).cells;
+    let cells = *mem.get(state).cells;
     cells.get(mem, cell).expect("a text and an answer")
 }

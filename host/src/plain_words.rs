@@ -168,19 +168,23 @@ pub fn sources(names: &[String], origin: &str) -> String {
     all.join(", and ")
 }
 
+/// What was read from the source of this name, at this way into it where it is JSON.
+pub fn read(name: &str, path: &[String], how: How, origin: &str) -> String {
+    let from = source(name, origin);
+    let from = match path.is_empty() {
+        true => from,
+        false => format!("{from}, field {}", path.join(".")),
+    };
+    match how {
+        How::Same | How::Decoded => from,
+        How::Made => format!("computed from {from}"),
+    }
+}
+
 /// What an unknown was read from: a field of a reply, or what the page computed from it.
 pub fn unknown(of: &Unknown, origin: &str) -> String {
-    let each = of.reads.iter().map(|read| {
-        let from = source(&read.source, origin);
-        let from = match read.path.is_empty() {
-            true => from,
-            false => format!("{from}, field {}", read.path.join(".")),
-        };
-        match read.how {
-            How::Same | How::Decoded => from,
-            How::Made => format!("computed from {from}"),
-        }
-    });
+    let each = of.reads.iter();
+    let each = each.map(|of| read(&of.source, &of.path, of.how, origin));
     let mut all: Vec<String> = Vec::new();
     for said in each {
         if !all.contains(&said) {

@@ -3,7 +3,7 @@
 use crate::images::Files;
 use crate::sockets::Socket;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
-use apiclient_messages::visit::Size;
+use apiclient_messages::visit::{Owner, Size};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
@@ -166,13 +166,19 @@ impl Requests {
     }
 
     /// The message that the frame which shows it has a content box of this size.
-    pub fn sized(&self, page: Document, number: u32, size: Size) -> Option<ToHost> {
+    pub fn sized(
+        &self,
+        page: Document,
+        number: u32,
+        (size, owner): (Size, Owner),
+    ) -> Option<ToHost> {
         let request = self.number(page, number - 1)?;
         let document = *self.askers.get(&request)?;
         Some(ToHost::FrameSized {
             document,
             request,
             size,
+            owner,
         })
     }
 
@@ -477,10 +483,7 @@ fn asking(
         Some(of) => Some(FrameOf {
             window: Navigable(of.window),
             name: Str::new(&of.name[..])?,
-            sandbox: match &of.sandbox {
-                Some(words) => Some(Str::new(&words[..])?),
-                None => None,
-            },
+            sandbox: of.sandbox.into(),
             allow: Str::new(&of.allow[..])?,
             replaces: of.replaces,
             goes: of.goes,

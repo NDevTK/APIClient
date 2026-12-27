@@ -1,11 +1,12 @@
 //! The pictures of the visit: whenever its page shows something else, the page is painted as it stands where its path rests, and between two
-//! of its tasks while it does not.
+//! of its tasks while it does not. Each document whose container is in another renderer has its own, by the number of `Pages::feed`.
 
 use crate::explorer::Explorer;
 use renderer_base::Work;
 use renderer_faces::Shared;
 use renderer_heap::Root;
-use renderer_page::picture::{Further, Motion, Painting, Picture, Shows};
+use renderer_page::picture::{Further, Motion, Painting, Parts, Picture, Shows};
+use std::collections::BTreeMap;
 use std::task::Poll;
 
 /// How much more work than a picture took the page does before it has another while it does not rest: a load is made a fifth longer by its
@@ -23,8 +24,14 @@ struct Moment {
     root: Root,
 }
 
+#[derive(Default)]
 pub(crate) struct Pictures {
     faces: Shared,
+    of: BTreeMap<u32, Pictured>,
+}
+
+/// Those of one document.
+struct Pictured {
     now: Option<(Moment, Painting)>,
     /// The last one behind it: those between are not painted.
     next: Option<Moment>,
@@ -40,6 +47,8 @@ pub(crate) struct Pictures {
     looks: bool,
     /// When the page shows something else by its animations alone, in milliseconds since it began: known once it is painted.
     moves: Option<f64>,
+    /// What is painted of the page by parts, for the next picture.
+    parts: Parts,
     /// What its next pictures are made of as long as nothing else changes it, and the last of these, which nobody has yet.
     motion: Option<Motion>,
     moved: Option<(f64, Further)>,
@@ -58,15 +67,55 @@ fn frame_at(at: f64, later: f64) -> f64 {
     (at + later).max(next)
 }
 
+impl Default for Pictured {
+    fn default() -> Pictured {
+        Pictured {
+            now: None,
+            next: None,
+            seen: None,
+            waits: false,
+            heard: false,
+            last: 0,
+            spent: 0,
+            looks: true,
+            moves: None,
+            parts: Parts::default(),
+            motion: None,
+            moved: None,
+        }
+    }
+}
+
 impl Pictures {
     /// Lets the worlds go that are kept for what is not painted yet.
     pub fn let_go(&mut self) {
+        self.of.values_mut().for_each(Pictured::let_go);
+    }
+
+    /// When what moves in the pictures that the window has last has a frame, as long as the window takes any.
+    pub(crate) fn moves_at(&self) -> Option<f64> {
+        let all = self.of.values().filter_map(Pictured::moves_at);
+        all.min_by(f64::total_cmp)
+    }
+
+    /// Another document stands beside the first.
+    pub(crate) fn begins(&mut self, number: u32) {
+        self.of.insert(number, Pictured::default());
+    }
+
+    fn numbers(&self) -> Vec<u32> {
+        self.of.keys().copied().collect()
+    }
+}
+
+impl Pictured {
+    fn let_go(&mut self) {
         (self.now, self.next, self.seen) = (None, None, None);
         self.motion = None;
     }
 
     /// When what moves in the picture that the window has last has a frame, as long as the window takes any.
-    pub(crate) fn moves_at(&self) -> Option<f64> {
+    fn moves_at(&self) -> Option<f64> {
         let is_free = self.looks && self.now.is_none();
         self.moves.filter(|_| is_free)
     }
@@ -77,51 +126,62 @@ impl Explorer<'_> {
     pub fn paints_with(&mut self, faces: Shared) {
         self.pictures = Some(Pictures {
             faces,
-            now: None,
-            next: None,
-            seen: None,
-            waits: false,
-            heard: false,
-            last: 0,
-            spent: 0,
-            looks: true,
-            moves: None,
-            motion: None,
-            moved: None,
+            of: BTreeMap::from([(0, Pictured::default())]),
         });
     }
 
-    /// The window takes another picture from now on, or no more until it says so: while it takes none nothing moves.
-    pub fn looks(&mut self, is_on: bool) {
-        if let Some(pictures) = &mut self.pictures {
+    /// Lets those go of documents that are gone.
+    pub(crate) fn drops_gone(&mut self) {
+        let Some(pictures) = &mut self.pictures else {
+            return;
+        };
+        let (pages, world) = (&mut self.pages, &mut self.world);
+        pictures
+            .of
+            .retain(|number, _| pages.has_document(world, *number));
+    }
+
+    /// Those of a document, while it is there.
+    fn pictured(&mut self, number: u32) -> Option<&mut Pictured> {
+        self.pictures.as_mut()?.of.get_mut(&number)
+    }
+
+    /// The window takes another picture of a document from now on, or no more until it says so: while it takes none nothing moves.
+    pub fn looks(&mut self, number: u32, is_on: bool) {
+        if let Some(pictures) = self.pictured(number) {
             pictures.looks = is_on;
         }
     }
 
     /// The visit is at a moment that its animations have a frame at.
     pub(crate) fn moved(&mut self) {
-        self.pages.moves(&mut self.world);
-        if !self.follows()
-            && let Some(pictures) = &mut self.pictures
-        {
-            // The next picture says when something moves, be the page the same or not.
-            (pictures.moves, pictures.seen) = (None, None);
+        let numbers = self.pictures.as_ref().map(Pictures::numbers);
+        for number in numbers.unwrap_or_default() {
+            self.pages.moves(&mut self.world, number);
+            if !self.follows(number)
+                && let Some(pictures) = self.pictured(number)
+            {
+                // The next picture says when something moves, be the page the same or not.
+                (pictures.moves, pictures.seen) = (None, None);
+            }
         }
     }
 
     /// Has the page shown by the last picture with other maps and opacities in it, if it is no more than that.
-    fn follows(&mut self) -> bool {
-        let motion = self.pictures.as_mut().and_then(|of| of.motion.take());
+    fn follows(&mut self, number: u32) -> bool {
+        let motion = self.pictured(number).and_then(|of| of.motion.take());
         let Some(mut motion) = motion else {
             return false;
         };
         let faces = &self.pictures.as_ref().expect("just seen").faces;
-        let followed = self.pages.follows(&mut self.world, &mut motion, faces);
+        let world = &mut self.world;
+        let followed = self.pages.follows(world, number, &mut motion, faces);
         let Some((further, next)) = followed else {
             return false;
         };
-        let (shows, at) = (self.pages.shows(&self.world), self.since());
-        let pictures = self.pictures.as_mut().expect("just seen");
+        let shows = self.pages.shows(&mut self.world, number);
+        let at = self.since();
+        let pictures = self.pictured(number).expect("just seen");
         pictures.seen = shows;
         (pictures.motion, pictures.moves) = (Some(motion), next.map(|later| frame_at(at, later)));
         if let Some(further) = further {
@@ -133,35 +193,44 @@ impl Explorer<'_> {
     }
 
     /// The page went on to this while a picture of it was painted, which is the last one by now.
-    fn goes_on_with(&mut self, Moment { at, root }: Moment) {
+    fn goes_on_with(&mut self, number: u32, Moment { at, root }: Moment) {
         self.enter(root);
-        let is_followed = self.follows();
+        let is_followed = self.follows(number);
         let root = self.leave();
         if !is_followed {
-            let pictures = self.pictures.as_mut().expect("it paints");
+            let pictures = self.pictured(number).expect("it paints");
             pictures.now = Some((Moment { at, root }, Painting::default()));
         }
     }
 
     /// Whether [`Explorer::paint`] has something to do.
     pub fn is_painting(&self) -> bool {
-        let pictures = self.pictures.as_ref();
-        pictures.is_some_and(|of| of.moved.is_some() || of.now.is_some() && !of.waits)
+        let mut all = self.pictures.iter().flat_map(|of| of.of.values());
+        all.any(|of| of.moved.is_some() || of.now.is_some() && !of.waits)
     }
 
     /// Whether the visit, which did so much work, has another picture before it rests.
     pub(crate) fn shows_more(&self, work: u64) -> bool {
-        let is_due = |of: &Pictures| {
+        let is_due = |of: &Pictured| {
             let is_painted = of.now.is_none();
             is_painted && work.saturating_sub(of.last) > of.spent * BETWEEN
         };
-        self.pictures.as_ref().is_some_and(is_due)
+        let mut all = self.pictures.iter().flat_map(|of| of.of.values());
+        all.any(is_due)
     }
 
     /// The path that runs is the visit, which did so much work, and no task of it runs or it rests.
     pub(crate) fn visit_shows(&mut self, work: u64) {
-        let (shows, at) = (self.pages.shows(&self.world), self.since());
-        let Some(pictures) = &mut self.pictures else {
+        let numbers = self.pictures.as_ref().map(Pictures::numbers);
+        for number in numbers.unwrap_or_default() {
+            self.document_shows(number, work);
+        }
+    }
+
+    fn document_shows(&mut self, number: u32, work: u64) {
+        let shows = self.pages.shows(&mut self.world, number);
+        let at = self.since();
+        let Some(pictures) = self.pictured(number) else {
             return;
         };
         // It is asked again once more is done, be there a picture or none.
@@ -169,16 +238,14 @@ impl Explorer<'_> {
         let Some(shows) = shows else {
             return;
         };
-        if pictures.seen == Some(shows) || self.follows() {
+        if pictures.seen == Some(shows) || self.follows(number) {
             return;
         }
-        let pictures = self.pictures.as_mut().expect("just seen");
+        let root = self.world.fork();
+        let pictures = self.pictured(number).expect("just seen");
         pictures.seen = Some(shows);
         (pictures.motion, pictures.moved) = (None, None);
-        let moment = Moment {
-            at,
-            root: self.world.fork(),
-        };
+        let moment = Moment { at, root };
         match &pictures.now {
             None => pictures.now = Some((moment, Painting::default())),
             Some(_) => pictures.next = Some(moment),
@@ -186,35 +253,47 @@ impl Explorer<'_> {
     }
 
     pub(crate) fn picture_hears(&mut self) {
-        if let Some(pictures) = &mut self.pictures {
+        let all = self.pictures.iter_mut().flat_map(|of| of.of.values_mut());
+        for pictures in all {
             (pictures.waits, pictures.heard) = (false, true);
         }
     }
 
-    /// Goes on with the next picture by so much work, which is none of the solver's. The picture once it is whole, and when the page
-    /// was so.
-    pub fn paint(&mut self, quantum: u32) -> Option<(f64, Shown)> {
-        if let Some((at, moves)) = self.pictures.as_mut()?.moved.take() {
+    /// Goes on with the next picture of each document by so much work, which is none of the solver's. One that is whole, with the number of
+    /// its document, and when the page was so.
+    pub fn paint(&mut self, quantum: u32) -> Option<(u32, f64, Shown)> {
+        let numbers = self.pictures.as_ref()?.numbers();
+        numbers.into_iter().find_map(|number| {
+            let (at, shown) = self.paint_of(number, quantum)?;
+            Some((number, at, shown))
+        })
+    }
+
+    fn paint_of(&mut self, number: u32, quantum: u32) -> Option<(f64, Shown)> {
+        let faces = self.pictures.as_ref()?.faces.clone();
+        if let Some((at, moves)) = self.pictured(number)?.moved.take() {
             return Some((at, Shown::Moves(moves)));
         }
-        let pictures = self.pictures.as_mut().filter(|of| !of.waits)?;
-        let faces = pictures.faces.clone();
+        let pictures = self.pictured(number).filter(|of| !of.waits)?;
         let (Moment { at, root }, mut painting) = pictures.now.take()?;
+        let parts = std::mem::take(&mut pictures.parts);
         self.enter(root);
         let work = &mut Work::new(quantum);
+        painting.parts = parts;
         let step = self
             .pages
-            .paint(&mut self.world, &mut painting, &faces, work);
+            .paint(&mut self.world, number, &mut painting, &faces, work);
         let root = self.leave();
-        let pictures = self.pictures.as_mut().expect("just seen");
+        let pictures = self.pictured(number).expect("just seen");
         pictures.spent += work.charged();
+        pictures.parts = std::mem::take(&mut painting.parts);
         match step {
             Poll::Ready(Some(picture)) => {
                 let (later, motion) = painting.moves();
                 pictures.moves = later.map(|later| frame_at(at, later));
                 pictures.motion = motion;
                 if let Some(next) = pictures.next.take() {
-                    self.goes_on_with(next);
+                    self.goes_on_with(number, next);
                 }
                 Some((at, Shown::Page(Box::new(picture))))
             }

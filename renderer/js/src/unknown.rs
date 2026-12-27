@@ -833,7 +833,7 @@ fn bound(mem: &Mem, compare: Compare, other: Value) -> Option<f64> {
 /// costs their number at each. The diff that builds the heap's map looks them up; until then a `switch` of n cases
 /// over one unknown takes n^2 steps that nobody is charged for.
 fn found(mem: &Mem, unknown: Ref<Unknown>, how: u32, other: Value) -> Option<bool> {
-    let asked = mem.get(mem.get(unknown).domain.some()?).asked;
+    let asked = *mem.get(mem.get(unknown).domain.some()?).asked;
     let at = |i| asked.get(mem, i).expect("questions are kept in threes");
     let same = |i: &u32| at(*i) == Value::int(how as i32) && at(*i + 1) == other;
     let found = (0..asked.len()).step_by(3).find(same)?;
@@ -843,7 +843,7 @@ fn found(mem: &Mem, unknown: Ref<Unknown>, how: u32, other: Value) -> Option<boo
 /// Keeps the answer for `found`.
 fn keep(mem: &mut Mem, unknown: Ref<Unknown>, how: u32, other: Value, yes: bool) {
     let domain = domain(mem, unknown);
-    let mut asked = mem.get(domain).asked;
+    let mut asked = std::mem::take(&mut mem.edit(domain).asked);
     for v in [Value::int(how as i32), other, Value::boolean(yes)] {
         asked = asked.push(mem, v);
     }

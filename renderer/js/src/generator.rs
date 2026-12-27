@@ -52,7 +52,7 @@ impl Interpreter<'_> {
         value: Value,
         how: i32,
     ) -> Leave {
-        let list = mem.get(Row::at(frame)).cells;
+        let list = *mem.get(Row::at(frame)).cells;
         let size = list.len() as usize + 1;
         let function = list.get(mem, u32::from(cell::FUNCTION) - 1);
         let function = function.and_then(|v| v.as_object());
@@ -299,7 +299,7 @@ pub fn drain(s: &mut Step<'_, '_>) -> Next {
     let queue = Row::at(s.mem.get(r).own_cell(QUEUE));
     let answered = s.mem.get(r).own_cell(ANSWERED).as_int().expect("a count") as u32;
     let request = |s: &Step<'_, '_>, i: u32| {
-        let cells = s.mem.get(queue).cells;
+        let cells = *s.mem.get(queue).cells;
         cells.get(s.mem, answered * 3 + i)
     };
     match s.stage() {

@@ -442,7 +442,7 @@ impl Interpreter<'_> {
         if elements.sparse.some().is_some() {
             return false;
         }
-        let list = elements.list;
+        let list = *elements.list;
         let at = index.as_int().and_then(|at| u32::try_from(at).ok());
         let is_object = |at: u32| list.get(mem, at).is_some_and(|v| v.as_object().is_some());
         at.is_some_and(is_object) || is_object(0)

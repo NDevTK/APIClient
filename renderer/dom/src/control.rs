@@ -16,7 +16,8 @@ record! {
         pub form: Ref<Node>,
         /// "Custom validity error message", or a hole.
         pub message: Value,
-        /// HTML §4.10.20 APIs for the text control selections: where it begins and ends.
+        /// HTML §4.10.20 APIs for the text control selections: where it begins and ends. Of a select `start` is 1 more than the place of the option
+        /// that a key went to in its open picker, or 0.
         pub start: u32,
         pub end: u32,
     }
@@ -43,6 +44,8 @@ pub mod flag {
     pub const CLEANED: u16 = 1 << 10;
     /// Of a form: the parser gave it a control that does not lie in it, which stays that form's until one of them is moved.
     pub const GIVES: u16 = 1 << 11;
+    /// Of a select: its picker is open.
+    pub const OPEN: u16 = 1 << 12;
 }
 
 impl Control {

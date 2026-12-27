@@ -8,6 +8,7 @@ mod attack;
 mod breakout;
 mod explorer;
 mod fact;
+mod in_place;
 mod network;
 mod person;
 mod pictures;
@@ -36,7 +37,7 @@ pub use renderer_heap::{Counting, taken};
 pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Became, Browser, Client, Comes, Destination, Ends, Entry,
-    Filter, Happened, Heard, Hints, How, Images, Keys, Noted, Pointer, Post, Reply, Says, Sent,
-    Visit, Wants, Window, fragment_of, others,
+    Filter, Flags, Framing, Happened, Heard, Hints, How, Images, Keys, Noted, Pointer, Post, Reply,
+    Says, Sent, Visit, Wants, Window, fragment_of, others, picker,
 };
 pub use step::{Key, Step};

@@ -7,7 +7,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, NEW, does, type_error};
 use crate::platform;
 use encoding::{Decoder, Encoding};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::buffer::buffer_of;
 use renderer_js::builtins::{Call, Stop, typed_array};
@@ -175,7 +175,7 @@ fn said(store: &Store, mem: &mut Mem, given: Value) -> Option<Value> {
 }
 
 /// What a decoder makes of bytes that say it themselves, if it holds nothing back: see `said`.
-pub fn decoded(store: &Store, mem: &mut Mem, state: List<Value>, given: Value) -> Option<Value> {
+pub fn decoded(store: &Store, mem: &mut Mem, state: Cells<Value>, given: Value) -> Option<Value> {
     let decoder = decoder_of(mem, state);
     let holds = !decoder.is_between() && state.get(mem, GOES_ON) == Some(Value::TRUE);
     if holds || !keeps_ascii(decoder.encoding()) {
@@ -217,16 +217,16 @@ const GOES_ON: u32 = 4;
 const SAW_MARK: u32 = 5;
 pub const CELLS: u32 = 6;
 
-fn cells(call: &Call<'_, '_>) -> List<Value> {
+fn cells(call: &Call<'_, '_>) -> Cells<Value> {
     let this: Ref<Object> = call.this_node();
-    call.mem.get(Row::at(platform::state(call.mem, this))).cells
+    *call.mem.get(Row::at(platform::state(call.mem, this))).cells
 }
 
 fn cell(call: &Call<'_, '_>, i: u32) -> Value {
     cells(call).get(call.mem, i).expect("each of its cells")
 }
 
-fn decoder_of(mem: &Mem, state: List<Value>) -> Decoder {
+fn decoder_of(mem: &Mem, state: Cells<Value>) -> Decoder {
     let half = |i| state.get(mem, BITS + i).and_then(|v| v.as_int());
     let [low, high] = [0, 1].map(|i| half(i).expect("a half") as u32);
     Decoder::from_bits(u64::from(high) << 32 | u64::from(low))
@@ -237,7 +237,7 @@ fn halves(decoder: &Decoder) -> [Value; 2] {
     [bits as u32, (bits >> 32) as u32].map(|half| Value::int(half as i32))
 }
 
-fn keep(mem: &mut Mem, state: List<Value>, decoder: &Decoder) {
+fn keep(mem: &mut Mem, state: Cells<Value>, decoder: &Decoder) {
     for (i, half) in (BITS..).zip(halves(decoder)) {
         state.set(mem, i, half);
     }
@@ -275,7 +275,7 @@ pub fn decoder(call: &mut Call<'_, '_>) -> Result<List<Value>, Stop> {
 }
 
 /// The name of a decoder's encoding, in small letters.
-pub fn name_of(store: &Store, mem: &Mem, state: List<Value>) -> Value {
+pub fn name_of(store: &Store, mem: &Mem, state: Cells<Value>) -> Value {
     let name = decoder_of(mem, state).encoding().name();
     Value::name(store.name(&name.to_ascii_lowercase()).0)
 }
@@ -303,7 +303,7 @@ fn decode(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 /// The units of the bytes behind those that a decoder's `state` holds back, or none where some are no text and that is an error.
 /// `more`: other bytes follow.
-pub fn go_on(mem: &mut Mem, state: List<Value>, new: &[u8], more: bool) -> Option<Vec<u16>> {
+pub fn go_on(mem: &mut Mem, state: Cells<Value>, new: &[u8], more: bool) -> Option<Vec<u16>> {
     let is = |mem: &Mem, i| state.get(mem, i) == Some(Value::TRUE);
     let mut decoder = decoder_of(mem, state);
     if !is(mem, GOES_ON) {

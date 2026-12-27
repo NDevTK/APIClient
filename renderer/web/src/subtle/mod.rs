@@ -215,7 +215,7 @@ fn import_key(s: &mut Step<'_, '_>) -> Next {
         return normalized(s, s.given(2), Operation::ImportKey, PARAMS, 1);
     }
     let from = match format.as_str() {
-        "jwk" => Source::Fields(s.mem.get(s.row(DATA)).cells),
+        "jwk" => Source::Fields(*s.mem.get(s.row(DATA)).cells),
         _ => Source::Bytes(held(s.at(DATA))),
     };
     let wanted = Wanted {
@@ -345,7 +345,7 @@ fn unwrap(s: &mut Step<'_, '_>) -> Next {
         _ => {}
     }
     let from = match s.stage() {
-        READ => Source::Fields(s.mem.get(s.row(FIELDS)).cells),
+        READ => Source::Fields(*s.mem.get(s.row(FIELDS)).cells),
         _ => Source::Bytes(held(s.at(MADE))),
     };
     let wanted = Wanted {

@@ -145,7 +145,7 @@ pub const STRINGS: &[Built] = &[
         Ok(blob::file(call.mem, call.this_node(), index).unwrap_or(Value::NULL))
     }),
     does("contains", |call| {
-        let names = call
+        let names = *call
             .mem
             .get(Row::at(platform::state(call.mem, call.this_node())))
             .cells;
@@ -371,7 +371,7 @@ pub const DATABASE: &[Built] = &[
     }),
     does("objectStoreNames", |call| {
         let of = call.mem.get(this_connection(call));
-        let stores = call.mem.get(of.database).stores;
+        let stores = *call.mem.get(of.database).stores;
         let names = match of.names {
             Value::HOLE => names_of_stores(call.interpreter.store, call.mem, stores),
             names => names,
@@ -394,7 +394,7 @@ pub const DATABASE: &[Built] = &[
         let Some(of) = store_named(store, call.mem, database, call.given(0)) else {
             return Err(refuse(call, NO_STORE));
         };
-        let stores = call.mem.get(database).stores;
+        let stores = std::mem::take(&mut call.mem.edit(database).stores);
         let stores = without(call.mem, stores, value_of(of));
         call.mem.edit(database).stores = stores;
         call.mem.edit(of).flags |= flag::GONE;
@@ -447,7 +447,7 @@ fn make_transaction(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
     let r = transaction::make(interpreter, mem, this, mode, scope, durability);
     let all = factory(interpreter, mem);
-    let fresh = mem.get(all).fresh.push(mem, value_of(r));
+    let fresh = std::mem::take(&mut mem.edit(all).fresh).push(mem, value_of(r));
     mem.edit(all).fresh = fresh;
     transaction::start(interpreter, mem, database);
     Ok(mem.get(r).object)
@@ -491,7 +491,7 @@ fn make_store(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     of.flags = if counts { flag::COUNTS } else { 0 };
     (of.name, of.path, of.next) = (name, path, 1.0);
     (of.records, of.database) = (records, database);
-    let stores = call.mem.get(database).stores.push(call.mem, value_of(r));
+    let stores = std::mem::take(&mut call.mem.edit(database).stores).push(call.mem, value_of(r));
     call.mem.edit(database).stores = stores;
     note(call.mem, by, Change::MadeStore, [value_of(r)]);
     Ok(handle_of(call.interpreter, call.mem, by, r))
@@ -514,7 +514,7 @@ fn handle_of(
     (handle.name, handle.store, handle.transaction) = (name, of, by);
     let object = platform::make(interpreter, mem, Home::IDBObjectStore, value_of(r));
     mem.edit(r).object = Value::object(object);
-    let handles = mem.get(by).handles.push(mem, value_of(r));
+    let handles = std::mem::take(&mut mem.edit(by).handles).push(mem, value_of(r));
     mem.edit(by).handles = handles;
     Value::object(object)
 }
@@ -539,7 +539,7 @@ fn index_handle(
     (handle.index, handle.above) = (of, above);
     let object = platform::make(interpreter, mem, Home::IDBIndex, value_of(r));
     mem.edit(r).object = Value::object(object);
-    let handles = mem.get(above).indexes.push(mem, value_of(r));
+    let handles = std::mem::take(&mut mem.edit(above).indexes).push(mem, value_of(r));
     mem.edit(above).indexes = handles;
     Value::object(object)
 }
@@ -636,7 +636,7 @@ fn ask_range<const OP: u16, const VALUES: bool>(s: &mut Step<'_, '_>) -> Next {
             return s.give(QUERY, given, RANGED);
         }
         READ => {
-            let options = s.mem.get(s.row(OPTIONS)).cells;
+            let options = *s.mem.get(s.row(OPTIONS)).cells;
             let field = |i| options.get(s.mem, i).expect("each member of the options");
             let (count, direction, query) = (field(0), field(1), field(2));
             if count != Value::HOLE {
@@ -827,7 +827,7 @@ pub const STORE: &[Built] = &[
         let Some(index) = index_named(call.interpreter.store, call.mem, of, name) else {
             return Err(refuse(call, NO_INDEX));
         };
-        let indexes = call.mem.get(of).indexes;
+        let indexes = std::mem::take(&mut call.mem.edit(of).indexes);
         let indexes = without(call.mem, indexes, value_of(index));
         call.mem.edit(of).indexes = indexes;
         call.mem.edit(index).flags |= flag::GONE;
@@ -874,7 +874,7 @@ fn make_index(s: &mut Step<'_, '_>) -> Next {
     let (index, new) = s.mem.make::<Index>(0);
     new.flags = if is_multi { flag::MULTI } else { 0 } | if is_unique { flag::UNIQUE } else { 0 };
     (new.name, new.path, new.records, new.store) = (name, path, records, of);
-    let indexes = s.mem.get(of).indexes.push(s.mem, value_of(index));
+    let indexes = std::mem::take(&mut s.mem.edit(of).indexes).push(s.mem, value_of(index));
     s.mem.edit(of).indexes = indexes;
     note(s.mem, by, Change::MadeIndex, [value_of(index)]);
     ask_quietly(s.interpreter, s.mem, by, Op::Fill, index);
@@ -1006,7 +1006,7 @@ pub const INDEX: &[Built] = &[
 
 /// What a record's snapshot has: the value of its key, of its primary key, and its own.
 fn snapshot(call: &Call<'_, '_>, i: u32) -> Result<Value, Stop> {
-    let cells = call
+    let cells = *call
         .mem
         .get(Row::at(platform::state(call.mem, call.this_node())))
         .cells;
@@ -1053,7 +1053,7 @@ pub const TRANSACTION: &[Built] = &[
             return Err(refuse(call, ("InvalidStateError", OVER)));
         }
         let database = call.mem.get(of.connection).database;
-        let (scope, is_all) = (of.scope, of.is(Mode::Upgrade));
+        let (scope, is_all) = (*of.scope, of.is(Mode::Upgrade));
         let found = store_named(store, call.mem, database, name)
             .filter(|of| is_all || scope.iter(call.mem).any(|one| one == value_of(*of)));
         match found {

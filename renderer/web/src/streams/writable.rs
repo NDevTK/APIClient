@@ -274,11 +274,7 @@ impl Cx<'_, '_, '_> {
             let ready = self.s.mem.get(writer).ready;
             self.fulfil(ready);
         }
-        let queue = self
-            .s
-            .mem
-            .get(r)
-            .queue
+        let queue = std::mem::take(&mut self.s.mem.edit(r).queue)
             .extend(self.s.mem, [Value::HOLE, Value::int(0)]);
         self.s.mem.edit(r).queue = queue;
         self.advance(r);
@@ -455,7 +451,7 @@ impl Cx<'_, '_, '_> {
             return self.then(Do::Give, [promise]);
         }
         let promise = self.promise();
-        let requests = self.s.mem.get(r).requests.push(self.s.mem, promise);
+        let requests = std::mem::take(&mut self.s.mem.edit(r).requests).push(self.s.mem, promise);
         self.s.mem.edit(r).requests = requests;
         // §5.5.4 WritableStreamDefaultControllerWrite.
         if !(size >= 0.0 && size.is_finite()) {
@@ -463,11 +459,7 @@ impl Cx<'_, '_, '_> {
             let error = self.range_error(&format!("{who}: {NO_SIZE}"));
             self.error_sink(r, error);
         } else {
-            let queue = self
-                .s
-                .mem
-                .get(r)
-                .queue
+            let queue = std::mem::take(&mut self.s.mem.edit(r).queue)
                 .extend(self.s.mem, [chunk, Value::number(size)]);
             let of = self.s.mem.edit(r);
             (of.queue, of.total) = (queue, of.total + size);
@@ -490,7 +482,7 @@ impl Cx<'_, '_, '_> {
             return;
         };
         let (write, end, whose, controller, requests) =
-            (of.write, of.end, of.of, of.controller, of.requests);
+            (of.write, of.end, of.of, of.controller, *of.requests);
         if chunk == Value::HOLE {
             // §5.5.4 WritableStreamDefaultControllerProcessClose.
             let of = self.s.mem.edit(r);
@@ -514,7 +506,7 @@ impl Cx<'_, '_, '_> {
     }
 
     fn dequeue(&mut self, r: Ref<Writable>) {
-        let queue = self.s.mem.get(r).queue;
+        let queue = *self.s.mem.get(r).queue;
         if queue.is_empty() {
             // An error emptied it.
             return;
@@ -650,7 +642,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 0 {
         return strategy::read(s, strategy::Of::Writable, OWN, 1);
     }
-    let settings = s.mem.get(s.row(OWN)).cells;
+    let settings = *s.mem.get(s.row(OWN)).cells;
     let setting = |i| settings.get(s.mem, i).unwrap_or(Value::HOLE);
     let start = setting(strategy::START);
     let [write, close, abort] = [0, 1, 2].map(|i| setting(strategy::FIRST + i));

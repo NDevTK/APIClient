@@ -32,6 +32,9 @@ pub type Rect = [f64; 4];
 /// What says the style that an element would have in one with another style.
 pub type StyleIn<'a> = dyn Fn(Ref<Node>, &Arc<Style>) -> Arc<Style> + 'a;
 
+/// What finds the element of an id in the tree of another.
+pub type Named<'a> = dyn Fn(Ref<Node>, &str) -> Option<Ref<Node>> + 'a;
+
 /// What says where a `foreignObject` stands in the content box of its drawing, which is so large: `renderer-svg` does. None where nothing of
 /// it is there.
 pub type Drawn = fn(Laid<'_>, Ref<Node>, Point) -> Option<Flat>;
@@ -52,6 +55,8 @@ pub struct Laid<'a> {
     pub drawn: Drawn,
     /// The document of the file that a `use` names, once it is there.
     pub file: &'a dyn Fn(Ref<Node>) -> Option<Ref<Node>>,
+    /// The element of an id in the tree of another.
+    pub named: &'a Named<'a>,
     /// What an `image` in a drawing shows, once it is there.
     pub natural: &'a dyn Fn(Ref<Node>) -> Option<Natural>,
     /// How far what is in an element's box was scrolled, asked of those that scroll.

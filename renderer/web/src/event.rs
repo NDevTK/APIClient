@@ -6,7 +6,7 @@ use crate::convert;
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, web};
 use crate::platform;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::{Dictionary, Home, Interface, TYPES, Type, What};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -128,13 +128,13 @@ fn made_of(home: Home) -> &'static Dictionary {
 const RETURN_VALUE: u32 = 3;
 
 pub fn return_value(mem: &Mem, r: Ref<Object>) -> Value {
-    let cells = mem.get(mem.get(of(mem, r)).fields).cells;
+    let cells = *mem.get(mem.get(of(mem, r)).fields).cells;
     let value = cells.get(mem, RETURN_VALUE);
     value.expect("the event is a BeforeUnloadEvent")
 }
 
 pub fn set_return_value(mem: &mut Mem, r: Ref<Object>, value: Value) {
-    let cells = mem.get(mem.get(of(mem, r)).fields).cells;
+    let cells = *mem.get(mem.get(of(mem, r)).fields).cells;
     cells.set(mem, RETURN_VALUE, value);
 }
 
@@ -171,17 +171,17 @@ pub fn is_whole(home: Home) -> bool {
 }
 
 /// The list at this place of the dictionary, as the constructor was given it.
-pub fn list(call: &Call<'_, '_>, place: u32) -> List<Value> {
-    let fields = call.mem.get(call.mem.get(this(call)).fields).cells;
+pub fn list(call: &Call<'_, '_>, place: u32) -> Cells<Value> {
+    let fields = *call.mem.get(call.mem.get(this(call)).fields).cells;
     let list = fields
         .get(call.mem, place)
         .and_then(|v| v.as_handle::<{ tag::STATE }, Row>());
-    list.map_or(List::default(), |list| call.mem.get(list).cells)
+    list.map_or(Cells::default(), |list| *call.mem.get(list).cells)
 }
 
 /// The attribute at this place of the dictionary. A list becomes a frozen array when it is first asked for.
 pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
-    let fields = call.mem.get(call.mem.get(this(call)).fields).cells;
+    let fields = *call.mem.get(call.mem.get(this(call)).fields).cells;
     // A list that nobody gave is one without items.
     let is_list = || {
         let home = platform::interface_of(call.interpreter.store, call.mem, call.this_node());
@@ -198,7 +198,7 @@ pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
             let Some(list) = v.as_handle::<{ tag::STATE }, Row>() else {
                 return v;
             };
-            let list = call.mem.get(list).cells;
+            let list = *call.mem.get(list).cells;
             let all: Vec<Value> = list.iter(call.mem).collect();
             let all: Vec<Value> = all.into_iter().map(|v| shown(call, place, v)).collect();
             let list = List::default().extend(call.mem, all);
@@ -257,7 +257,7 @@ fn shown(call: &mut Call<'_, '_>, place: u32, item: Value) -> Value {
 /// Puts what an `init` method was given behind its third argument into the members of these names, but for one of no name.
 pub fn fill(call: &mut Call<'_, '_>, home: Home, names: &[&str]) -> Result<Value, Stop> {
     if initialize(call) {
-        let cells = call.mem.get(call.mem.get(this(call)).fields).cells;
+        let cells = *call.mem.get(call.mem.get(this(call)).fields).cells;
         for (i, name) in names
             .iter()
             .enumerate()
@@ -273,7 +273,7 @@ pub fn fill(call: &mut Call<'_, '_>, home: Home, names: &[&str]) -> Result<Value
 /// The value of a member by its name, of an event of this interface.
 pub fn member(mem: &Mem, r: Ref<Object>, home: Home, name: &str) -> Value {
     let place = field(home, name).expect("a member of its dictionary");
-    let fields = mem.get(mem.get(of(mem, r)).fields).cells;
+    let fields = *mem.get(mem.get(of(mem, r)).fields).cells;
     match fields.get(mem, place) {
         Some(Value::HOLE) | None => Value::UNDEFINED,
         Some(v) => v,
@@ -292,7 +292,7 @@ fn make(
     let fields = Row::at(fields);
     let mut flags = 0;
     let of = made_of(home);
-    let cells = mem.get(fields).cells;
+    let cells = *mem.get(fields).cells;
     for (place, (name, ..)) in convert::fields(of).enumerate() {
         let flag = match *name {
             "bubbles" => flag::BUBBLES,
@@ -314,24 +314,24 @@ fn make(
 /// Gives the attribute of a member of the dictionary another value.
 pub fn set_member(mem: &mut Mem, r: Ref<Object>, home: Home, name: &str, value: Value) {
     let place = field(home, name).expect("a member of its dictionary");
-    let cells = mem.get(mem.get(of(mem, r)).fields).cells;
+    let cells = *mem.get(mem.get(of(mem, r)).fields).cells;
     cells.set(mem, place, value);
 }
 
 /// Keeps something of an event behind the members of its dictionary: `behind`.
 pub fn put_behind(mem: &mut Mem, r: Ref<Object>, home: Home, value: Value) {
     let row = mem.get(of(mem, r)).fields;
-    let cells = mem.get(row).cells;
+    let cells = *mem.get(row).cells;
     debug_assert_eq!(
         cells.len() as usize,
         convert::fields(made_of(home)).count(),
         "it stands behind the members"
     );
-    mem.edit(row).cells = cells.push(mem, value);
+    mem.edit(row).cells = std::mem::take(&mut mem.edit(row).cells).push(mem, value);
 }
 
 pub fn behind(mem: &Mem, r: Ref<Object>, home: Home) -> Value {
-    let cells = mem.get(mem.get(of(mem, r)).fields).cells;
+    let cells = *mem.get(mem.get(of(mem, r)).fields).cells;
     let value = cells.get(mem, convert::fields(made_of(home)).count() as u32);
     value.expect("it was put there")
 }
@@ -446,7 +446,7 @@ fn initialize(call: &mut Call<'_, '_>) -> bool {
 
 /// DOM §2.2 composedPath(): the targets but for those in a closed shadow tree that the current one lies outside of.
 fn composed_path(mem: &Mem, event: Ref<Occurrence>) -> Vec<Value> {
-    let (path, current) = (mem.get(event).path, mem.get(event).current);
+    let (path, current) = (*mem.get(event).path, mem.get(event).current);
     let get = |i: u32, value: u32| path.get(mem, i * ITEM + value).expect("inside the path");
     let count = path.len() / ITEM;
     let Some(at) = (0..count).find(|i| get(*i, 0) == current) else {

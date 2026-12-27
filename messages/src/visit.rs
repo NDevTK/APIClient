@@ -66,8 +66,8 @@ record! {
         pub windows: List<Navigable, DEEPEST>,
         /// The other windows of the page, each as it is there.
         pub others: List<Change, DEEPEST>,
-        /// HTML §7.1.5 Sandboxing: the words that all sandboxes around it allow, or none where it is in none.
-        pub sandbox: Option<Str<1024>>,
+        /// HTML §7.1.5 Sandboxing: what the sandboxes around it forbid, as the number of `csp::sandbox::Flags`.
+        pub sandbox: u32,
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
         pub is_cross_site: bool,
         /// The site of the page, as a scheme and a host.
@@ -136,6 +136,26 @@ record! {
         /// `outerWidth` and `outerHeight`.
         pub whole: Size,
         pub screen: Size,
+        pub owner: Owner,
+        /// HTML §6.2 "Page visibility": it is in a tab behind the one that the person has before them.
+        pub is_hidden: bool,
+    }
+}
+
+record! {
+    /// What a frame's document has of its container beside its size: Blink's FrameOwnerProperties.
+    #[derive(Copy)]
+    pub struct Owner {
+        /// css-color-adjust-1 §2.3 "Effects of the used color scheme": whether that is of the dark scheme, so that a document which is not has a
+        /// ground of its own.
+        pub is_dark: bool,
+        /// Whether the document is asked for the dark one.
+        pub asks_dark: bool,
+        /// HTML §15.3.2 "The page": whether its window may have scroll bars, and the margins of its body from the edges at the left and right and
+        /// from those above and below.
+        pub has_bars: bool,
+        pub margin_width: Option<u32>,
+        pub margin_height: Option<u32>,
     }
 }
 
@@ -144,6 +164,17 @@ record! {
         pub width: u32,
         pub height: u32,
     }
+}
+
+impl Owner {
+    /// That of a page, whose window is light until there is a setting.
+    pub const NONE: Owner = Owner {
+        is_dark: false,
+        asks_dark: false,
+        has_bars: true,
+        margin_width: None,
+        margin_height: None,
+    };
 }
 
 impl Window {
@@ -161,6 +192,8 @@ impl Window {
             width: 1920,
             height: 1080,
         },
+        owner: Owner::NONE,
+        is_hidden: false,
     };
 }
 
@@ -211,17 +244,24 @@ choice! {
         Touches = 13,
         /// Another renderer has the next document of its window, or none is left there: it hears of that and is gone.
         Retires = 14,
+        /// Whether the document that another renderer has in this window may have a use for the wheel: something in it goes, or a script of it hears
+        /// of turns and may cancel them. It may until this is said.
+        Holds { window: Navigable, is_held: bool, } = 15,
+        /// Nobody shows the picker of this number that the page asked for: see `Did::Picks`.
+        PickerRefused { picker: u32, } = 16,
     }
 }
 
 record! {
     /// Pointer Events 4 §11.1 MouseEvent interface, in CSS pixels.
     pub struct Pointer {
+        /// By this the page names it: see `Did::Passes`.
+        pub number: u32,
         pub act: Act,
         /// Where it is in the page's window, and on the screen.
         pub at: Place,
         pub screen: Place,
-        /// How far it came since the act before.
+        /// How far it came since the act before, by the window's count: a page has its own.
         pub moved: Place,
         /// `buttons` behind the act.
         pub buttons: u32,
@@ -330,6 +370,37 @@ choice! {
         Tabs { window: Navigable, is_on: bool, } = 16,
         /// The wheel was turned so far, for which the page has no use: it is for the document around it.
         Turns { by: Place, } = 17,
+        /// The pointer is over a container whose document another renderer has, at this place of its content box, so that the act of this number
+        /// is for that document: it comes there first, or leaves where `leaves`.
+        Passes { act: u32, window: Navigable, at: Place, enters: bool, leaves: bool, } = 18,
+        /// A field opens its picker, HTML §4.10.5.4 "show the picker, if applicable", which is a document of its own that the window shows above
+        /// all others. The answer is `ToRenderer::Picker` or `Input::PickerRefused`.
+        Picks { picker: Picks, } = 19,
+        /// The picker of this number is closed. Its document stands until `Input::Retires`.
+        PickerGone { picker: u32, } = 20,
+    }
+}
+
+record! {
+    pub struct Picks {
+        /// Greater than those before it.
+        pub number: u32,
+        /// What is seen of its field, in the pixels of the window of the document that says this.
+        pub field: Sides,
+        /// How large it is as a whole, and how much wider where the window has less room below and above the field than it is high.
+        pub size: Size,
+        pub bar: u32,
+        /// It begins at the field's right side.
+        pub is_rtl: bool,
+    }
+}
+
+record! {
+    pub struct Sides {
+        pub left: u32,
+        pub top: u32,
+        pub right: u32,
+        pub bottom: u32,
     }
 }
 
@@ -377,6 +448,8 @@ record! {
         pub replaces: bool,
         /// The name of the navigable that gets the document, `_blank` for a new one, or empty for the page's own.
         pub window: Text,
+        /// A new one stands behind the page: the person followed a link with Ctrl, or by the button in the middle.
+        pub is_behind: bool,
         /// The referrer policy that the element states, or empty.
         pub policy: Str<64>,
         /// HTML §4.6.6 Downloading resources: the document is to be kept as a file.

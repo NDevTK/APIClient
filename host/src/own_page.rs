@@ -4,10 +4,11 @@
 use std::fmt::Write;
 
 use apiclient_messages::Str;
-use apiclient_messages::visit::{Content, Input, Opens, Size, Window};
+use apiclient_messages::visit::{Content, Input, Opens, Owner, Size, Window};
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use csp::sandbox::Flags;
 use url::Url;
 
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_origin};
@@ -134,6 +135,7 @@ impl OwnPage {
                 },
                 is_worker: false,
                 is_cross_site: false,
+                sandbox: Flags::NONE,
             },
             opens,
             from: None,
@@ -154,6 +156,8 @@ fn window([width, height]: [u32; 2]) -> Window {
         page: size.clone(),
         whole: size.clone(),
         screen: size,
+        owner: Owner::NONE,
+        is_hidden: false,
     }
 }
 

@@ -4,7 +4,7 @@
 use crate::bigint;
 use crate::object::{Class, Object, ObjectValue, tag};
 use math::power_of_two;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 
 record! {
     /// The bytes of a buffer, eight to a word.
@@ -62,9 +62,10 @@ impl Bytes {
 
     /// The same bytes with zeros behind them, which `r` has no longer.
     pub fn lengthened(mem: &mut Mem, r: Ref<Bytes>, length: u32) -> Ref<Bytes> {
-        let old = mem.get(r);
+        let old = mem.edit(r);
         debug_assert!(old.is_memory(), "only a memory has room of its own");
-        let (flags, words) = (old.flags, old.words.lengthened(length.div_ceil(8)));
+        let (flags, words) = (old.flags, std::mem::take(&mut old.words));
+        let words = words.lengthened(length.div_ceil(8));
         let (new, of) = mem.make::<Bytes>(0);
         (of.flags, of.length, of.most, of.words) = (flags, length, length, words);
         of.said = Value::HOLE;
@@ -74,7 +75,7 @@ impl Bytes {
 
     /// The same bytes with zeros behind them, in their place.
     pub fn lengthen(mem: &mut Mem, r: Ref<Bytes>, length: u32) {
-        let words = mem.get(r).words.lengthened(length.div_ceil(8));
+        let words = std::mem::take(&mut mem.edit(r).words).lengthened(length.div_ceil(8));
         let of = mem.edit(r);
         (of.words, of.length) = (words, length);
     }
@@ -93,8 +94,8 @@ impl Bytes {
     }
 
     /// Eight bytes to a word, the lowest first.
-    pub fn words(&self) -> List<u64> {
-        self.words
+    pub fn words(&self) -> Cells<u64> {
+        *self.words
     }
 
     /// The bytes of an ArrayBuffer.
@@ -141,8 +142,9 @@ impl Bytes {
 
     /// The bytes with what else holds of them, which `r` has no longer: it is detached.
     pub fn take(mem: &mut Mem, r: Ref<Bytes>) -> Ref<Bytes> {
-        let old = mem.get(r);
-        let (flags, length, most, words) = (old.flags, old.length, old.most, old.words);
+        let old = mem.edit(r);
+        let (flags, length, most) = (old.flags, old.length, old.most);
+        let words = std::mem::take(&mut old.words);
         let said = old.said;
         let (new, of) = mem.make::<Bytes>(0);
         (of.flags, of.length, of.most, of.words) = (flags & RESIZABLE, length, most, words);
@@ -153,12 +155,13 @@ impl Bytes {
 
     pub fn resize(mem: &mut Mem, r: Ref<Bytes>, length: u32) {
         let old = mem.get(r).length;
-        let mut words = mem.get(r).words;
+        let mut words = std::mem::take(&mut mem.edit(r).words);
         let count = length.div_ceil(8);
         if count < words.len() {
             words = words.cut(mem, count);
         } else {
-            words = words.extend(mem, (words.len()..count).map(|_| 0));
+            let more = words.len()..count;
+            words = words.extend(mem, more.map(|_| 0));
         }
         let bytes = mem.edit(r);
         (bytes.words, bytes.length, bytes.said) = (words, length, Value::HOLE);
@@ -170,7 +173,7 @@ impl Bytes {
 
     /// A row of them, which lies inside.
     pub fn row(mem: &Mem, r: Ref<Bytes>, from: u32, count: u32) -> Vec<u8> {
-        let words = mem.get(r).words;
+        let words = *mem.get(r).words;
         let (mut at, end) = (u64::from(from), u64::from(from) + u64::from(count));
         let mut row = Vec::with_capacity(count as usize);
         while at + 8 <= end {
@@ -186,7 +189,7 @@ impl Bytes {
         if mem.get(r).said != Value::HOLE {
             mem.edit(r).said = Value::HOLE;
         }
-        let words = mem.get(r).words;
+        let words = *mem.get(r).words;
         let mut at = u64::from(from);
         let (whole, rest) = row.as_chunks::<8>();
         for word in whole {
@@ -202,7 +205,7 @@ impl Bytes {
     /// `size` bytes, at most eight, as a number.
     #[inline]
     pub fn read(mem: &Mem, r: Ref<Bytes>, at: u32, size: u32) -> u64 {
-        let words = mem.get(r).words;
+        let words = *mem.get(r).words;
         let word = |i| words.get(mem, i).expect("inside of the bytes");
         let shift = at % 8 * 8;
         let mut bits = word(at / 8) >> shift;
@@ -218,7 +221,7 @@ impl Bytes {
 
     #[inline]
     pub fn write(mem: &mut Mem, r: Ref<Bytes>, at: u32, size: u32, bits: u64) {
-        let (words, said) = (mem.get(r).words, mem.get(r).said);
+        let (words, said) = (*mem.get(r).words, mem.get(r).said);
         if said != Value::HOLE {
             mem.edit(r).said = Value::HOLE;
         }

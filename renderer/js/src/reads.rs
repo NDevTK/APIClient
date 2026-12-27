@@ -529,7 +529,7 @@ pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
         let elements = from.as_object().and_then(|r| elements(step.mem, r));
         let elements = elements.filter(|of| step.mem.get(*of).sparse.is_none());
         if let (Some(Sort::Number), Some(elements)) = (sort, elements) {
-            let list = step.mem.get(elements).list;
+            let list = *step.mem.get(elements).list;
             let is_there = |i: &u32| list.get(step.mem, *i).is_some_and(|v| v != Value::HOLE);
             let numbers: Vec<f64> = (0..list.len()).filter(is_there).map(f64::from).collect();
             step.work.charge(numbers.len() as u64);
@@ -583,7 +583,7 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
     }
     if step.stage() == 1 {
         if step.at(E) != Value::HOLE {
-            let own = step.mem.get(step.row(E)).cells;
+            let own = *step.mem.get(step.row(E)).cells;
             for i in 0..own.len() {
                 let name = Key::from_kept(own.get(step.mem, i).expect("a key"));
                 let (names, name) = (step.row(C), name.value(step.mem));
@@ -603,7 +603,7 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
         }
         step.enter(2);
     }
-    let names = step.mem.get(step.row(C)).cells;
+    let names = *step.mem.get(step.row(C)).cells;
     let names: Vec<Value> = (0..names.len())
         .map(|i| names.get(step.mem, i).expect("a name"))
         .collect();

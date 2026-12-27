@@ -94,6 +94,7 @@ mod page_focus;
 pub mod parent;
 pub mod performance;
 pub mod person;
+pub mod picker;
 pub mod picture_document;
 pub mod platform;
 mod player;
@@ -118,6 +119,7 @@ pub mod script;
 pub mod search_params;
 pub mod security_policy;
 pub mod select;
+mod select_type;
 pub mod selection;
 mod sensors;
 pub mod shadow;
@@ -155,6 +157,7 @@ pub mod url;
 pub mod url_record;
 pub mod validity;
 pub mod view;
+mod visibility;
 pub mod visit;
 pub mod wasm;
 pub mod web_socket;
@@ -216,6 +219,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<worker::Worker>(),
     Kind::of::<root::Root>(),
     Kind::of::<root::Partition>(),
+    Kind::of::<picker::Picker>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),

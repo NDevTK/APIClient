@@ -89,7 +89,7 @@ fn for_frame(message: ToHost) -> ToHost {
             *frame = Some(FrameOf {
                 window: apiclient_messages::windows::Navigable(1),
                 name: empty(),
-                sandbox: None,
+                sandbox: 0,
                 allow: Str::new("").expect("short"),
                 replaces: true,
                 goes: 0,
@@ -519,6 +519,7 @@ fn goes_round(
                 window: short(""),
                 policy: Str::new("").expect("it is short"),
                 is_download: false,
+                is_behind: false,
                 other: None,
             },
         };

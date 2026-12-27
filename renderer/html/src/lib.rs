@@ -162,7 +162,7 @@ impl Step<'_> {
         if self.ahead.len() > behind.unwrap_or(0) {
             let last = self.ahead.len() - 1;
             self.source = self.ahead.get(self.mem, last).expect("inside the list");
-            self.ahead = self.ahead.cut(self.mem, last);
+            self.ahead = std::mem::take(&mut self.ahead).cut(self.mem, last);
             return true;
         }
         if behind.is_some() {
@@ -287,10 +287,10 @@ impl Step<'_> {
         );
         if from < length {
             let left = text::cut(self.store, self.mem, self.source, from, length - from);
-            self.ahead = self.ahead.push(self.mem, left);
+            self.ahead = std::mem::take(&mut self.ahead).push(self.mem, left);
         }
         (self.source, self.base, self.at) = (Value::HOLE, 0, 0);
-        self.marks = self.marks.push(self.mem, self.ahead.len());
+        self.marks = std::mem::take(&mut self.marks).push(self.mem, self.ahead.len());
     }
 }
 

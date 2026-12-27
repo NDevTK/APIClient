@@ -7,7 +7,7 @@ use crate::name::QName;
 use crate::node::{self, Changes, Kind, Node, Tree};
 use crate::shadow;
 use renderer_content::store::Name;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::store::Store;
 
@@ -160,7 +160,7 @@ pub fn register(mem: &mut Mem, r: Ref<Node>) {
     if attributes::get(mem, r, name).is_none() || !node::is_connected(mem, r) {
         return;
     }
-    let all = of(mem, document).map_or(List::default(), |of| of.candidates);
+    let all = of(mem, document).map_or(Cells::default(), |of| *of.candidates);
     let all: Vec<Value> = (0..all.len())
         .filter_map(|i| all.get(mem, i))
         .filter(|of| *of != Value::object(r))
@@ -182,7 +182,7 @@ pub fn has_candidates(mem: &Mem, document: Ref<Node>) -> bool {
 
 /// Takes the first of the candidates away.
 pub fn pass(mem: &mut Mem, document: Ref<Node>) {
-    let all = of(mem, document).map_or(List::default(), |of| of.candidates);
+    let all = of(mem, document).map_or(Cells::default(), |of| *of.candidates);
     let rest: Vec<Value> = (1..all.len()).filter_map(|i| all.get(mem, i)).collect();
     let rest = List::default().extend(mem, rest);
     edit(mem, document).candidates = rest;

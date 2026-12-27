@@ -10,7 +10,7 @@ use crate::requests::{
 };
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
-use crate::visit::{Input, Size};
+use crate::visit::{Input, Owner, Size};
 use crate::windows::Navigable;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
@@ -47,6 +47,9 @@ choice! {
         /// in another renderer: HTML §8.1.2 "agent clusters" has the two reach each other. What it finds and its bytes follow as behind `Commit`,
         /// and its paths, its work and its rest are those of `page`.
         Joins { document: Document, page: Document, window: Navigable, } = 20,
+        /// The picker of this number, which `page` said, is shown in a window of this size from now on, and has this number as a document. What the
+        /// person does in it comes as the inputs of that, and its pictures are said of it. It ends with `Input::Retires`.
+        Picker { document: Document, page: Document, at: u32, picker: u32, size: Size, } = 21,
         /// The next bytes of the `visit::Opens` of a document, before any of its own, and whether they are the last.
         Opens {
             document: Document,
@@ -111,7 +114,8 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 10,
-        /// The window shows this frame, and this part of the page is to be drawn from now on.
+        /// The window shows this frame, and this part of the page is to be drawn from now on. Where that is nothing, it shows none of the frames so
+        /// far any more.
         Shown {
             document: Document,
             /// 0 before the first.
@@ -276,9 +280,9 @@ choice! {
         } = 11,
         /// No frame of the visit shows any more what this request led to in another renderer.
         FrameGone { document: Document, request: Request, } = 12,
-        /// The frame of the visit that shows what this request led to in another renderer has a content box of this size from now on. The first
-        /// comes behind the word that it is there, and before that the document does not begin.
-        FrameSized { document: Document, request: Request, size: Size, } = 17,
+        /// The frame of the visit that shows what this request led to in another renderer has a content box of this size and this owner from now
+        /// on. The first comes behind the word that it is there, and before that the document does not begin.
+        FrameSized { document: Document, request: Request, size: Size, owner: Owner, } = 17,
         /// The visit does this with the socket that the request opens.
         Socket { request: Request, says: Says, } = 13,
         /// Fetch §4 "terminate" of a fetch controller: the visit wants no answer to the request any more. What the zone says of it until it

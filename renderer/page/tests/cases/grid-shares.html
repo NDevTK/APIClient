@@ -1,0 +1,19 @@
+<!doctype html><style>body{margin:0;font:10px Ahem;width:1296px}.g{display:grid;grid-template-columns:1fr 5fr;gap:24px;grid-template-areas:"s m"}.s{grid-area:s;background:#eee}.m{grid-area:m;background:#fee;display:grid;grid-template-columns:4fr 1fr;gap:inherit;grid-template-areas:"i t" "c t";grid-template-rows:auto 1fr}.i{grid-area:i}.t{grid-area:t}.c{grid-area:c;min-width:1px}pre{overflow:auto;margin:0;font:inherit}table{border-collapse:collapse}.long{white-space:nowrap}</style><body><script>
+/*print*/
+const p = print;
+const long='a long line of code that is far wider than the page and goes on and on '.repeat(5);
+const t={
+ plain:['side','text','toc'],
+ wideside:['<div class=long>a sidebar that is wider than its share of it</div>','text','toc'],
+ widesidescroll:['<div class=long>a sidebar that is wider than its share of it</div>','text','toc','overflow:auto'],
+ code:['side',`<pre>${long}</pre>`,'toc'],
+ codetable:['side',`<div style="overflow-x:auto"><table><td class=long>${long}</table></div>`,'toc'],
+ words:['side','word '.repeat(500),'toc'],
+ toc:['side','text','<div class=long>a table of contents that is wide enough to be more than its part of this</div>'],
+ img:['side','<img style="max-width:100%;width:1500px;height:20px">','toc'],
+ input:['side','<input style="width:100%"><textarea style="width:100%"></textarea>','toc'],
+ row:['side','<div style="display:flex;flex-wrap:wrap">'+'<div style="flex:0 0 auto;width:50%">col</div>'.repeat(3)+'</div>','toc'],
+ cols:['<ul style="columns:2"><li>one<li>two</ul>','<div style="columns:3">'+'word '.repeat(50)+'</div>','toc'],
+};
+for(const k in t){const [s,c,q,css]=t[k];const d=document.createElement('div');d.innerHTML=`<div class=g><div class=s style="${css||''}">${s}</div><div class=m><div class=i>intro</div><div class=t>${q}</div><div class=c>${c}</div></div></div>`;document.body.append(d);const w=x=>+d.querySelector(x).getBoundingClientRect().width.toFixed(2);p(k,w('.s'),w('.m'),w('.i'),w('.t'),w('.c'));d.querySelector('.c').style.minWidth='auto';p(' auto',w('.s'),w('.m'),w('.i'),w('.t'),w('.c'));d.remove()}
+</script>

@@ -8,7 +8,7 @@ use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::others::{Does, To};
 use renderer_page::{
-    Aim, Area, Around, Became, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit,
+    Aim, Area, Around, Became, Changed, Entry, Flags, Happened, How, Leaves, Pages, Rest, Visit,
 };
 
 const ADDRESS: &str = "https://a.test/one/page?q=1#f";
@@ -354,6 +354,7 @@ fn what_leaves_the_page_is_told() {
             "one/y",
             Aim {
                 is_alone: true,
+                is_behind: true,
                 ..window("_blank")
             },
         ),
@@ -574,7 +575,7 @@ fn a_framed_page_finds_what_is_around_it() {
         origins: &["https://b.test", "https://top.test"],
         windows: &[OTHERS, OTHERS + 1],
         others: &[],
-        sandbox: None,
+        sandbox: Flags::NONE,
         base: "",
         own: "",
         is_cross_site: true,
@@ -610,7 +611,7 @@ fn a_framed_page_finds_what_is_around_it() {
         "null",
         "1",
     ];
-    assert_eq!(run(&visit(None), script, &[]).printed, expected);
+    assert_eq!(run(&visit(Flags::NONE), script, &[]).printed, expected);
     let [document, href] = blocked("null");
     let without = "The document is sandboxed and lacks the 'allow-same-origin' flag.";
     let expected = [
@@ -627,11 +628,11 @@ fn a_framed_page_finds_what_is_around_it() {
         "1",
     ];
     assert_eq!(
-        run(&visit(Some("allow-scripts")), script, &[]).printed,
+        run(&visit(Flags::of(Some("allow-scripts"))), script, &[]).printed,
         expected
     );
     assert_eq!(
-        run(&visit(Some("allow-same-origin")), script, &[]).printed,
+        run(&visit(Flags::of(Some("allow-same-origin"))), script, &[]).printed,
         [""; 0]
     );
 }
@@ -666,7 +667,7 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
             enters(OTHERS + 3, OTHERS + 2, 0, "deep"),
             enters(OTHERS + 4, OTHERS + 9, 0, "nowhere"),
         ],
-        sandbox: None,
+        sandbox: Flags::NONE,
         base: "",
         own: "",
         is_cross_site: true,
@@ -731,7 +732,7 @@ fn a_port_goes_to_another_renderer() {
         origins: &["https://b.test"],
         windows: &[OTHERS],
         others: &[],
-        sandbox: None,
+        sandbox: Flags::NONE,
         base: "",
         own: "",
         is_cross_site: true,
@@ -800,7 +801,7 @@ fn documents_beside_each_other_are_in_one_world() {
             place: 1,
             name: "two".to_owned(),
         }],
-        sandbox: None,
+        sandbox: Flags::NONE,
         base: "",
         own: "",
         is_cross_site: true,

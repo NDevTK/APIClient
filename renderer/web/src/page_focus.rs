@@ -155,8 +155,8 @@ pub fn tabbed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, is_
 /// `focus` or `blur` at the window whose realm runs.
 fn tells(s: &mut Step<'_, '_>, kind: &str) -> Next {
     let global = Value::object(s.interpreter.intrinsic(s.mem, Intrinsic::Global));
-    let given = [("relatedTarget", Value::NULL), ("view", global)];
-    let new = event::create(s.interpreter, s.mem, Home::FocusEvent, kind, 0, &given);
+    // A plain Event in Chrome 159, where HTML §6.6.4 "fire a focus event" says a FocusEvent.
+    let new = event::create(s.interpreter, s.mem, Home::Event, kind, 0, &[]);
     let given = [Value::object(new), global, Value::int(OUTSIDE)];
     s.run_last(web(s.interpreter.store).dispatch, given)
 }
