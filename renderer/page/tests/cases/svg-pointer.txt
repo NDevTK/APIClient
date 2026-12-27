@@ -23,6 +23,7 @@ inner 13,63,10,10 1 undefined 20
 deep 13,63,5,5 1 undefined 0
 moved 78,73,40,20 1 undefined 40
 wide 78,73,200,10 1 200 200
+52,30: empty,a | 69,30: empty,a | 71,30: a | 80,30: a
 30,12: a | 30,52: plain,a
 23,58,50,5
 23,58,100,5 113,78,10,10

@@ -268,7 +268,8 @@ impl Canvas for Drawing {
     }
 
     fn matrix(&self, within: Space) -> Matrix {
-        let own = |at: Option<u32>| at.filter(|at| at & OWN != 0).map(|at| (at & !OWN) as usize);
+        let is_own = |at: &u32| at & OWN != 0 && !self.swatches.is_root(*at);
+        let own = |at: Option<u32>| at.filter(is_own).map(|at| (at & !OWN) as usize);
         let all =
             std::iter::successors(own(within.transform), |at| own(self.transforms[*at].parent));
         all.fold(Matrix::IDENTITY, |inner, at| {
@@ -278,7 +279,7 @@ impl Canvas for Drawing {
 
     fn outer(&self, within: Space) -> Space {
         let mut at = within.transform;
-        while let Some(own) = at.filter(|at| at & OWN != 0) {
+        while let Some(own) = at.filter(|at| at & OWN != 0 && !self.swatches.is_root(*at)) {
             at = self.transforms[(own & !OWN) as usize].parent;
         }
         Space {

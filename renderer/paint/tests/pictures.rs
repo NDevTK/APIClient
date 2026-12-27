@@ -97,7 +97,9 @@ cases! {
     svg_dashes within 5,
     svg_images within 1,
     // The corners of a marker that is turned, which its clip cuts.
+    svg_contexts within 1,
     svg_filters within 6,
+    svg_lines within 1,
     svg_markers within 7,
     svg_patterns within 2,
     svg_foreign within 2,
