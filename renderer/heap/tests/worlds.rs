@@ -175,6 +175,11 @@ fn step(world: &mut World, model: &mut Model, random: &mut Random) {
             stack.turn_to(mem, to as u32);
             let size = model.frames.last().map_or(0, |frame| frame.len() + 1);
             assert_eq!((stack.agent(), stack.size()), (to as u32, size));
+            assert!(!stack.is_deep(), "no stack here has so many frames");
+            for (other, frames) in model.others.iter().enumerate().filter(|of| of.0 != to) {
+                let size = frames.last().map_or(0, |frame| frame.len() + 1);
+                assert_eq!(stack.size_of(mem, other as u32), size);
+            }
         }
         0..=2 => {
             let value = some_value(world, model, random);

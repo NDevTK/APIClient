@@ -117,6 +117,15 @@ impl Stack {
         self.stand(mem, at, traced);
     }
 
+    /// Cells of the last frame of an agent's stack, running or not; 0 when it has none.
+    pub fn size_of(&self, mem: &Mem, agent: u32) -> usize {
+        if agent == self.agent {
+            return self.size();
+        }
+        let at = self.stood(mem, agent);
+        (at.top - at.base) as usize
+    }
+
     /// Whether the agent has a stack.
     fn is_known(&self, mem: &Mem, agent: u32) -> bool {
         let entered = REGION + u64::from(agent) * 2;
@@ -207,7 +216,7 @@ impl Stack {
     /// Whether there are so many frames that a further call throws: see `DEEP`.
     #[inline(always)]
     pub fn is_deep(&self) -> bool {
-        self.low >= DEEP
+        self.low % REGION >= DEEP
     }
 
     /// Whether the window is written to the table for the next call, after which the heap may be short of memory and the stack deep.
