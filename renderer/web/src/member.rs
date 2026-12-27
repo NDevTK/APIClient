@@ -278,6 +278,8 @@ pub struct Web {
     pub deliver: Machine,
     pub message: Machine,
     pub clicked: Machine,
+    /// `uncalled::call`.
+    pub calls: Machine,
     pub points: Machine,
     pub types: Machine,
     /// `observer::notify` and `timeline::notify`.
@@ -921,6 +923,7 @@ pub fn tables() -> Tables {
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
+    let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let points = machine(&mut tables, "points", 4, crate::pointer::points);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
@@ -1278,6 +1281,7 @@ pub fn tables() -> Tables {
         deliver,
         message,
         clicked,
+        calls,
         points,
         types,
         notify,

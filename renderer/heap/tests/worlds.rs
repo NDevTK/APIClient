@@ -673,3 +673,31 @@ fn a_heap_at_its_ceiling_says_so_between_steps() {
     assert!(heap.has_room(), "what a world held is free once it is gone");
     build(&mut world);
 }
+
+/// Those that nothing names any more are not shown, in whatever block they lie and whoever shares it.
+#[test]
+fn each_record_that_a_world_reaches_is_shown_once() {
+    let heap = Heap::new(&[Kind::of::<Node>(), Kind::of::<Wide>()], 1 << 30);
+    let mut world = World::new(&heap);
+    let mut top = Value::default();
+    for count in 0..200 {
+        let (r, node) = world.mem.make::<Node>(0);
+        (node.count, node.left) = (count, top);
+        // Every third is left out of the chain, with a wide one between.
+        if count % 3 != 0 {
+            top = Value::handle::<NODE, _>(r);
+            world.set_anchor(r);
+        }
+        let _ = world.mem.make::<Wide>(3);
+        if count == 100 {
+            drop(world.fork());
+        }
+    }
+    let mut shown = Vec::new();
+    let count = world.each::<Node>(&mut |r, node| {
+        assert_eq!(world.mem.get(r).count, node.count);
+        shown.push(node.count);
+    });
+    let expected: Vec<u32> = (0..200).filter(|count| count % 3 != 0).collect();
+    assert_eq!((shown, count), (expected, 133));
+}

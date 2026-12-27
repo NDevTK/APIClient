@@ -12,6 +12,7 @@ use renderer_base::Work;
 use renderer_dom::{Changes, Node, Tree};
 use renderer_heap::{Heap, Kind, Mem, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
+use renderer_js::closures::Closure;
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine::{self, Machine, operands};
 use renderer_js::object::ObjectValue;
@@ -596,6 +597,22 @@ impl<'s> Pages<'s> {
         });
         self.waits_again(world);
         true
+    }
+
+    /// Calls a function of the page, of whose arguments, so many as it takes, the source of this name says what they are:
+    /// `renderer_web::uncalled`.
+    pub fn call(&mut self, world: &mut World, of: &Closure, source: Name) {
+        let machine = web(self.store).calls;
+        let given = [
+            Value::object(of.function),
+            of.this,
+            Value::name(source.0),
+            Value::int(of.takes(self.store)),
+        ];
+        self.at_top(world, |interpreter, mem| {
+            tasks::queue(interpreter, mem, machine, given)
+        });
+        self.waits_again(world);
     }
 
     /// The texts of what the page asks for, which say where their units came from.

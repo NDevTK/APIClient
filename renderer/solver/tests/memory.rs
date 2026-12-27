@@ -19,6 +19,7 @@ fn takes(sources: u32, questions: u32) -> usize {
     let markup = format!("<script>{source}</script>");
     let before = taken();
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[]));
+    explorer.calls_uncalled = false;
     while !explorer.ended.iter().any(|end| end.is_visits) {
         explorer.turn(1000);
     }
@@ -45,6 +46,7 @@ fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
     let source: String = asks.collect();
     let markup = format!("<script>var n = 0; {source} print(n);</script>");
     let mut explorer = Explorer::within(1 << 26, &store, &markup, &Visit::of(&[]));
+    explorer.calls_uncalled = false;
     let mut turns = 0;
     while explorer.turn(1000) != Waits::Full {
         turns += 1;
@@ -70,6 +72,7 @@ fn a_limit_that_falls_takes_worlds_first() {
     let markup = format!("<script>{source}</script>");
     let run = |limits: &[(usize, usize)]| {
         let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[]));
+        explorer.calls_uncalled = false;
         let (mut turns, mut full) = (0, 0);
         loop {
             if let Some((_, most)) = limits.iter().find(|(at, _)| *at == turns) {

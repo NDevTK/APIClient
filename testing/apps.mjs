@@ -1,6 +1,6 @@
 /* How much of an app's API the solver learns logged out, against what the app's own archive says of it: published apps whose front end is
  * built and whose server states its endpoints, each explored as from a server that gives its files to anyone and refuses the rest with 401.
- *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--list] [<app>...]
+ *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--defaults] [--list] [<app>...]
  * <program> is the solver's example `explore`, and <directory> keeps the archives, each fetched once, and what each run said. A run is as
  * long as the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
  *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
@@ -10,8 +10,9 @@
  * Of those in scripts that the run did not come to, by where they are spelled:
  *   called       some path called the function, and did not come to the request
  *   not called   the file came, and no path called the function
- *   not come     no path asked for the file, or read it
- * --list names each of them, and the wrong ones. */
+ *   not come     no path had the file
+ * With --defaults the app's files are given to the visit alone, as the product does where nobody allowed more: a request of a forced path, for
+ * a further file of the app too, is recorded and not sent. --list names each of them, and the wrong ones. */
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -133,7 +134,8 @@ function spelledAt([method, path], scripts) {
 function reached(places, came) {
   const each = places.map(({ file, at }) => {
     const functions = came.get(file);
-    if (!functions?.length) return 'not come';
+    if (!functions) return 'not come';
+    if (!functions.length) return 'not called';
     const around = functions.filter(([from, to]) => from <= at && at < to);
     const inner = around.reduce((a, b) => (b[1] - b[0] < a[1] - a[0] ? b : a));
     return inner[2] ? 'called' : 'not called';
@@ -217,7 +219,9 @@ const option = (name, otherwise) => {
   const at = given.indexOf(name);
   return at < 0 ? otherwise : given.splice(at, 2)[1] ?? die(`${name} wants a value`);
 };
-const isListed = given.includes('--list') && given.splice(given.indexOf('--list'), 1).length > 0;
+const flag = (name) => given.includes(name) && given.splice(given.indexOf(name), 1).length > 0;
+const isListed = flag('--list');
+const isDefault = flag('--defaults');
 const explore = resolve(option('--explore') ?? die('--explore <program> is needed'));
 const dir = resolve(option('--dir') ?? die('--dir <directory> is needed'));
 const marks = option('--at', '20,60,200').split(',').map(Number);
@@ -240,12 +244,12 @@ for (const name of names) {
   const sources = { href: `${ORIGIN}/`, protocol: 'https:', host: 'app.test', hostname: 'app.test', origin: ORIGIN, pathname: '/', search: '', hash: '' };
   const given = Object.entries(sources).map(([of, text]) => `location.${of}=${text}`);
   const run = spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, 'index.html'), ...given,
-    'document.referrer=', 'window.name=', `^${site}`, `+${memory}`, 'json', String(Math.max(...marks))]);
+    'document.referrer=', 'window.name=', `^${site}`, `+${memory}`, ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
   const lines = readFileSync(said, 'utf8').split('\n');
   const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
   const work = lines.map((line) => /^\d+ records, (\d+) work$/.exec(line)).find((of) => of)?.[1];
   const end = work ? `${Math.floor(work / 1e6)}M units` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
-  console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}, in ${said}`);
+  console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files for the visit alone' : ''}, in ${said}`);
   let last;
   for (const most of marks) {
     last = read(records, endpoints, app, most * 1e6);

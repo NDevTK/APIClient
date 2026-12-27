@@ -82,6 +82,10 @@ pub(crate) struct Way {
     pub heard: u32,
     /// What the page did on it.
     pub work: u64,
+    /// It ran a text, or code that no path had run, so it may have made functions that nobody knows of.
+    pub is_new: bool,
+    /// The function that it has a call of is one that asks a server by itself, and nothing asked since.
+    pub is_to_ask: bool,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
     pub assumed: u64,
     pub requests: Requests,

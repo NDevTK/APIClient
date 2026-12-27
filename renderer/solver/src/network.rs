@@ -134,7 +134,7 @@ impl Made {
 
 /// How many milliseconds such a reply takes. A placeholder: any order that the event loop allows is one of a visit, and what of a page tells
 /// two of them apart on forced paths was not looked at.
-const MADE_BEHIND: f64 = 100.0;
+const MADE_BEHIND: f64 = 1.0;
 
 /// What it says: JSON with nothing in it, which most of what a script asks a server for is read as.
 pub(crate) const MADE: &str = "{}";
@@ -150,8 +150,45 @@ pub(crate) struct Open {
     at: f64,
     /// How much of [`Entry::heard`] the path was given.
     heard: u32,
-    /// A script reads what comes, so that a reply can be made up.
-    is_read: bool,
+    behind: Behind,
+}
+
+/// How a path goes on whose request did not leave.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Behind {
+    /// Nothing of the page hears that nothing came.
+    Nothing,
+    /// A script reads what comes, so a reply is made up: see [`Made`].
+    Reply,
+    /// The page waits for a file of its own. A path that somebody forced goes on as if there were none, or nothing in it where that is a style
+    /// sheet, which is what a page is made to bear.
+    File,
+    Sheet,
+}
+
+impl Behind {
+    fn of(purpose: Use, mode: &str) -> Behind {
+        match purpose {
+            Use::Fetch | Use::Exchange | Use::Pauses if mode != "no-cors" => Behind::Reply,
+            Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => {
+                Behind::Sheet
+            }
+            Use::Blocks
+            | Use::Deferred
+            | Use::Async
+            | Use::Ordered
+            | Use::Module
+            | Use::JsonModule
+            | Use::TextModule
+            | Use::Image
+            | Use::LazyImage
+            | Use::Backdrop
+            | Use::Font
+            | Use::Track
+            | Use::Media => Behind::File,
+            _ => Behind::Nothing,
+        }
+    }
 }
 
 /// An answer that a path was given, and when.
@@ -350,6 +387,8 @@ impl Explorer<'_> {
     /// The page asks for something. Whether the path goes on, which it does not where `asks` is off and nobody asked before.
     pub(crate) fn asked(&mut self, here: &mut Here, asked: Asked, asks: bool) -> bool {
         let mut sent = self.pages.sent(&self.world, asked);
+        // What brings more of the page's own scripts is not yet what they are for.
+        here.way.is_to_ask &= !is_of_a_script(asked.purpose);
         // Paths that ask the same number their requests each in its own way.
         sent.sheet = sent.sheet.map(|id| {
             let known = here.way.requests.sheets.get(id).copied();
@@ -378,8 +417,7 @@ impl Explorer<'_> {
             }
         }
         let marks = Marks::of(&here.way);
-        let reads = matches!(asked.purpose, Use::Fetch | Use::Exchange | Use::Pauses);
-        let is_read = reads && sent.mode != "no-cors";
+        let behind = Behind::of(asked.purpose, sent.mode);
         let at = self.time();
         let since = self.since();
         let entry = self.network.entry(
@@ -401,7 +439,7 @@ impl Explorer<'_> {
                 entry,
                 at,
                 heard: 0,
-                is_read,
+                behind,
             });
         }
         entry.is_some()
@@ -573,7 +611,9 @@ impl Explorer<'_> {
                     heard.iter().for_each(|(_, took)| comes(*took));
                 }
                 Some(Came::Answer { took, .. }) => comes(took),
-                Some(Came::Unsent) if open.is_read && self.person.is_none() => comes(MADE_BEHIND),
+                Some(Came::Unsent) if open.behind != Behind::Nothing && self.person.is_none() => {
+                    comes(MADE_BEHIND);
+                }
                 Some(Came::Unsent) => {
                     unsent = unsent.with(*open);
                     return false;
@@ -634,6 +674,7 @@ impl Explorer<'_> {
         let has_made = here.way.made.len();
         let given = match &here.aim {
             Some(aim) if aim.made <= has_made => none,
+            None if here.way.given() == 0 && given.open.behind != Behind::Reply => none,
             None if here.way.given() == 0 => {
                 let other = self.world.fork();
                 let mine = self.world.switch(other);
@@ -692,12 +733,17 @@ impl Explorer<'_> {
         let entry = &self.network.entries[given.open.entry as usize];
         let answer = match &entry.came {
             Some(Came::Answer { answer, .. }) => answer.clone(),
+            Some(Came::Unsent) if given.open.behind == Behind::File => Answer::Failed,
+            Some(Came::Unsent) if given.open.behind == Behind::Sheet => {
+                let empty = self.made_up(given.open.entry, "text/css", "");
+                Answer::Reply(empty)
+            }
             Some(Came::Unsent) => {
                 let to = format!("{} {}", entry.sent.method, entry.sent.address);
                 let id = given.open.id;
                 way.made = way.made.with(Rc::new(Made { id, to }));
                 way.force();
-                Answer::Reply(self.made_up(given.open.entry))
+                Answer::Reply(self.made_up(given.open.entry, "application/json", MADE))
             }
             None => unreachable!("only what came is given"),
         };
@@ -706,7 +752,7 @@ impl Explorer<'_> {
             .answer(&mut self.world, given.open.id, number, answer);
     }
 
-    fn made_up(&self, entry: u32) -> Reply {
+    fn made_up(&self, entry: u32, kind: &str, body: &str) -> Reply {
         let sent = &self.network.entries[entry as usize].sent;
         let origin = |address: &str| {
             let url = url::Url::parse(address, None);
@@ -717,8 +763,8 @@ impl Explorer<'_> {
             url: sent.address.clone(),
             status: 200,
             kind: if is_own { Filter::Basic } else { Filter::Cors },
-            headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
-            body: MADE.as_bytes().to_vec(),
+            headers: vec![("Content-Type".to_owned(), kind.to_owned())],
+            body: body.as_bytes().to_vec(),
             is_made: true,
             ..Reply::default()
         }

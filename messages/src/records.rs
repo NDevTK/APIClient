@@ -47,6 +47,8 @@ record! {
         pub assumed: List<Str<256>, 256>,
         /// The requests, by method and address, that the path was given a reply to which no server sent, the last first.
         pub made_up: List<Text, 256>,
+        /// The function of the page whose call the path began with, where nothing in the page was seen to call it.
+        pub uncalled: Option<Text>,
     }
 }
 
@@ -393,6 +395,7 @@ mod tests {
             unexplained: 1,
             assumed: List::new(vec![Str::new("a key of a Map").unwrap()]).unwrap(),
             made_up: List::new(vec![text("GET https://a.test/api/me")]).unwrap(),
+            uncalled: Some(text("save at 1:20 of script 3")),
         };
         let long = Long::Record { record };
         let bytes = long.bytes().unwrap();

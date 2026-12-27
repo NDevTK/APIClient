@@ -64,6 +64,14 @@ pub fn refusal(signal: &str, value: &str) -> String {
 /// What the name of the status of a reply has before that of the reply.
 const STATUS: &str = "status of ";
 
+/// What the name of the arguments of a function that nothing was seen to call has before the function and its place.
+const ARGUMENTS: &str = "arguments of ";
+
+/// The function without its place.
+fn called(function: &str) -> &str {
+    function.split(" at ").next().unwrap_or(function)
+}
+
 /// The method and the address of the request that a source of this name is the reply to.
 fn replied(name: &str) -> Option<(&str, &str)> {
     let (_, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
@@ -89,6 +97,9 @@ pub fn source(name: &str, origin: &str) -> String {
             false => "a message another site posts",
         }
         .to_owned();
+    }
+    if let Some(function) = name.strip_prefix(ARGUMENTS) {
+        return format!("what `{}` is called with", called(function));
     }
     let saved = ["localStorage.", "sessionStorage."];
     if let Some(key) = saved.iter().find_map(|area| name.strip_prefix(area)) {
@@ -125,6 +136,9 @@ pub fn short_source(name: &str, origin: &str) -> String {
             "message"
         }
         .to_owned();
+    }
+    if let Some(function) = name.strip_prefix(ARGUMENTS) {
+        return format!("argument of `{}`", called(function));
     }
     let saved = ["localStorage.", "sessionStorage."];
     if let Some(key) = saved.iter().find_map(|area| name.strip_prefix(area)) {
@@ -199,6 +213,10 @@ mod tests {
             (
                 "status of reply 7 to GET http://a.test/api/me",
                 "the status of the reply of /api/me",
+            ),
+            (
+                "arguments of getUser at 3:17 of script 4",
+                "what `getUser` is called with",
             ),
             ("message 1", "a message another site posts"),
             ("message 1 origin", "the site that posts a message"),
