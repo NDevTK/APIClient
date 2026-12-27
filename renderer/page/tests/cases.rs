@@ -851,3 +851,18 @@ fn a_point_finds_what_is_on_top_as_in_chrome() {
 fn a_shadow_tree_is_styled_as_in_chrome() {
     check("shadow-styles");
 }
+
+#[test]
+fn a_canvas_shows_what_it_does_in_chrome() {
+    check("canvas");
+}
+
+#[test]
+fn a_canvas_has_the_state_that_it_has_in_chrome() {
+    check("canvas-state");
+}
+
+#[test]
+fn matrices_are_those_of_chrome() {
+    check("matrix");
+}

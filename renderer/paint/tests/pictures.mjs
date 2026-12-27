@@ -10,7 +10,7 @@
 //
 //   node renderer/paint/tests/pictures.mjs <chrome> --cases [<name>]...
 //
-// With --in renderer/page/tests/pictures it does so for the pages there, whose frames are drawn as well.
+// With --in renderer/page/tests/pictures it does so for the pages there, whose frames and canvases are drawn as well.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -62,6 +62,8 @@ const show = async (html, css, font) => {
   document.write("<!doctype html>");
   document.close();
   const parsed = new DOMParser().parseFromString(html, "text/html");
+  // Those of a case are its own, and draw on its canvases.
+  const scripts = font ? [...parsed.querySelectorAll("script")].map(e => e.textContent) : [];
   for (const e of parsed.querySelectorAll("style, script, noscript")) e.textContent = "";
   for (const e of parsed.querySelectorAll("link")) e.removeAttribute("href");
   for (const e of parsed.querySelectorAll("iframe, video, img:not([src^='data:'])")) e.removeAttribute("src");
@@ -71,6 +73,7 @@ const show = async (html, css, font) => {
   sheet.replaceSync(css + (font ? "* { font-family: Given !important }" : ""));
   document.adoptedStyleSheets = [sheet];
   await document.fonts.ready;
+  for (const text of scripts) document.body.append(Object.assign(document.createElement("script"), { textContent: text }));
   const isThere = frame => frame.contentDocument.readyState === "complete" && (!frame.srcdoc || frame.contentDocument.URL === "about:srcdoc")
     && [...frame.contentDocument.querySelectorAll("iframe")].every(isThere);
   while (![...document.querySelectorAll("iframe")].every(isThere)) await new Promise(resolve => setTimeout(resolve, 10));

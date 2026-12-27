@@ -15,6 +15,7 @@ use renderer_css::block::Of;
 use renderer_css::serialize;
 use renderer_css::token::Source;
 use renderer_css::tokenizer::unicode_range;
+use renderer_css::value::Item;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -102,14 +103,19 @@ fn place(name: &str) -> usize {
 }
 
 /// The value of a property as it is written back, or none if the text is none of it or a keyword of all properties.
-fn property(store: &Store, name: &str, given: &str) -> Option<String> {
+pub fn property(store: &Store, name: &str, given: &str) -> Option<String> {
     const WIDE: [&str; 5] = ["inherit", "initial", "unset", "revert", "revert-layer"];
     let given = given.trim();
     let is_wide = WIDE.iter().any(|word| word.eq_ignore_ascii_case(given));
-    if is_wide || given.contains([';', '!', '{', '}']) || given.contains("var(") {
+    if is_wide || given.contains([';', '!', '{', '}']) {
         return None;
     }
     let block = renderer_css::block::read(store, &Text::from(&*format!("{name}:{given}")), false);
+    // css-values-5 §7: what waits for a substitution, of which no element is here.
+    let waits = |item: &Item| matches!(item, Item::Tokens(_) | Item::Shorthand(..));
+    if block.values.items.iter().any(waits) {
+        return None;
+    }
     let units: Vec<u16> = name.encode_utf16().collect();
     let of = Of::named(store, &units).expect("a property");
     let text = String::from_utf16_lossy(&block.text(store, of));

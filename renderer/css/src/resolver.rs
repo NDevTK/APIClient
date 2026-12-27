@@ -316,6 +316,21 @@ impl Resolver {
         Some(maker.made_over(&subject, &over, false).0)
     }
 
+    /// The style that a child of an element would have by these declarations alone, once the element has its own; or what they are to an
+    /// element that is around nothing.
+    pub fn within(
+        &self,
+        maker: &mut Maker,
+        (store, mem): (&Store, &Mem),
+        element: Option<Ref<Node>>,
+        text: Text,
+    ) -> Arc<Style> {
+        let around = element.and_then(|element| self.entries.get(element));
+        let around = around.map(|entry| entry.style.clone());
+        let root = element.and_then(|element| self.root_style(mem, element));
+        maker.alone(store, around.as_ref(), root.as_ref(), text)
+    }
+
     /// css-scoping-1 §3.5 Name-Defining Constructs: the keyframes of the name that an element's `animation-name` says, in the tree whose
     /// rule or `style` attribute says it.
     pub fn keyframes(
@@ -393,6 +408,27 @@ impl Maker {
     /// The style of an element by its rules, and whether it asked for its place among its siblings.
     pub(crate) fn made(&mut self, subject: &Subject<'_>) -> (Arc<Style>, bool) {
         self.made_over(subject, &[], true)
+    }
+
+    /// The style by declarations alone, of what is no element.
+    pub fn alone(
+        &mut self,
+        store: &Store,
+        around: Option<&Arc<Style>>,
+        root: Option<&Arc<Style>>,
+        text: Text,
+    ) -> Arc<Style> {
+        let block = self.block(store, text, false);
+        let base = self.styles.environment().base.clone();
+        let declared = [Declared::of_block(&block, Origin::Author, base.as_deref())];
+        let on = On {
+            around: around.map(|style| &**style),
+            root: root.map(|style| &**style),
+            attribute: &|_| None,
+            place: &|| (1, 1),
+            kind: ElementKind::Plain,
+        };
+        Arc::new(self.styles.make(store, &on, &declared))
     }
 
     /// The styles of an element for its `Entry`. `passed`: the one that it has its own from but for transitions.

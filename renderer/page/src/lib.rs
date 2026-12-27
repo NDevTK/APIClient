@@ -20,7 +20,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::frames::Frame;
 pub use renderer_web::markup::Gives;
-pub use renderer_web::member::{Faces, ReadsImage};
+pub use renderer_web::member::{Faces, Images, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};

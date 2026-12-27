@@ -751,7 +751,7 @@ impl Path {
             return Path::new();
         }
         if self.drawn().last() == Some(&Step::Close)
-            && let Some(rect) = self.as_rect()
+            && let Some(rect) = self.behind_points().as_rect()
         {
             return rect_stroked(rect, pen);
         }
@@ -771,16 +771,17 @@ impl Path {
                     stroker.line_to(p, || goes_on(rest, p));
                     is_line = true;
                 }
+                // Where a line was too short to be drawn a curve begins before it.
                 Step::Quadratic([b, c]) => {
-                    stroker.curve_to(Curve::Quadratic([at, b, c]));
+                    stroker.curve_to(Curve::Quadratic([stroker.at, b, c]));
                     is_line = false;
                 }
                 Step::Conic([b, c], weight) => {
-                    stroker.curve_to(Curve::Conic([at, b, c], weight));
+                    stroker.curve_to(Curve::Conic([stroker.at, b, c], weight));
                     is_line = false;
                 }
                 Step::Cubic([b, c, d]) => {
-                    stroker.curve_to(Curve::Cubic([at, b, c, d]));
+                    stroker.curve_to(Curve::Cubic([stroker.at, b, c, d]));
                     is_line = false;
                 }
                 Step::Close => {

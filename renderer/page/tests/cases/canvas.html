@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>/*print*/</script>
+<style>body { font: 10px Ahem }</style>
+<script>
+"use strict";
+// The rows of what is drawn, each by the runs of its colours.
+const draws = (name, draw, width = 24, height = 16) => {
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [width, height];
+  const c = canvas.getContext("2d", { willReadFrequently: true });
+  draw(c, canvas);
+  const { data } = c.getImageData(0, 0, width, height), rows = [];
+  for (let y = 0; y < height; y++) {
+    const runs = [];
+    for (let x = 0; x < width; x++) {
+      const pixel = [...data.subarray((y * width + x) * 4).subarray(0, 4)].map(v => v.toString(16).padStart(2, "0")).join("");
+      if (runs.length && runs.at(-1)[0] === pixel) runs.at(-1)[1]++;
+      else runs.push([pixel, 1]);
+    }
+    rows.push(runs.map(([pixel, count]) => pixel === "00000000" ? `-${count}` : count > 1 ? `${pixel}*${count}` : pixel).join(" "));
+  }
+  rows.forEach((row, y) => { if (row !== rows[y - 1]) print(name, y, row); });
+};
+draws("rectangles", c => { c.fillStyle = "red"; c.fillRect(1, 1, 9.5, 4); c.strokeRect(12, 2, 8, 9); c.clearRect(3.4, 2, 3, 2); c.fillRect(20, 14, -8, -2.5); });
+draws("a path", c => { c.moveTo(2, 2); c.lineTo(20, 3); c.quadraticCurveTo(22, 14, 10, 14); c.bezierCurveTo(6, 14, 1, 11, 2, 2); c.moveTo(8, 6); c.lineTo(14, 6); c.lineTo(14, 10); c.lineTo(8, 10); c.fillStyle = "#08f8"; c.fill("evenodd"); });
+draws("arcs", c => { c.arc(6, 7, 5, 0.5, 4); c.stroke(); c.beginPath(); c.ellipse(16, 8, 7, 4, 0.6, 0, 7, true); c.fill(); });
+draws("corners", c => { c.moveTo(2, 14); c.arcTo(2, 2, 14, 2, 6); c.lineWidth = 2; c.lineJoin = "round"; c.stroke(); c.beginPath(); c.roundRect(12, 5, 10, 9, [2, 5]); c.fill(); });
+draws("a line of dashes", c => { c.setLineDash([4, 2]); c.lineDashOffset = 1; c.lineWidth = 3; c.lineCap = "round"; c.moveTo(2, 3); c.lineTo(20, 3); c.lineTo(20, 13); c.stroke(); });
+draws("dots", c => { c.lineWidth = 4; c.lineCap = "square"; c.moveTo(4, 4); c.lineTo(4, 4); c.stroke(); c.moveTo(12, 4); c.lineTo(12, 4); c.stroke(); });
+draws("transforms", c => { c.translate(12, 8); c.rotate(Math.PI / 6); c.scale(2, 1); c.fillRect(-4, -4, 8, 8); c.moveTo(0, 0); c.resetTransform(); c.lineTo(23, 8); c.strokeStyle = "red"; c.stroke(); });
+draws("a clip", c => { c.save(); c.beginPath(); c.arc(8, 8, 6, 0, 7); c.clip(); c.beginPath(); c.rect(8, 0, 9, 16); c.clip(); c.fillRect(0, 0, 24, 9); c.restore(); c.fillRect(20, 0, 4, 1); });
+for (const mode of ["source-in", "destination-out", "copy", "lighter", "multiply", "overlay"]) {
+  draws(mode, c => { c.fillStyle = "#c40"; c.fillRect(0, 0, 9, 9); c.globalAlpha = 0.5; c.globalCompositeOperation = mode; c.fillStyle = "#04c"; c.fillRect(4, 4, 10, 10); });
+}
+draws("a gradient", c => { const g = c.createLinearGradient(2, 0, 20, 0); g.addColorStop(0, "red"); g.addColorStop(0.5, "#0f08"); g.addColorStop(1, "blue"); c.fillStyle = g; c.fillRect(0, 1, 24, 2); g.addColorStop(1, "white"); c.fillRect(0, 5, 24, 2); });
+draws("circles", c => { const g = c.createRadialGradient(8, 8, 2, 14, 8, 5); g.addColorStop(0, "red"); g.addColorStop(1, "blue"); c.fillStyle = g; c.fillRect(0, 0, 24, 16); });
+draws("around", c => { const g = c.createConicGradient(1, 12, 8); g.addColorStop(0, "black"); g.addColorStop(1, "white"); c.strokeStyle = g; c.lineWidth = 6; c.strokeRect(5, 5, 14, 6); });
+draws("nothing of a gradient", c => { c.fillStyle = c.createLinearGradient(0, 0, 9, 9); c.fillRect(0, 0, 9, 9); const g = c.createLinearGradient(1, 1, 1, 1); g.addColorStop(0, "red"); c.fillStyle = g; c.fillRect(0, 0, 9, 9); });
+const made = (...size) => { const canvas = document.createElement("canvas"); [canvas.width, canvas.height] = size; const c = canvas.getContext("2d"); c.fillStyle = "#e60"; c.fillRect(0, 0, size[0], 2); c.fillStyle = "#06e8"; c.fillRect(1, 1, 2, size[1]); return canvas; };
+draws("another canvas", c => { const of = made(5, 4); c.drawImage(of, 1, 1); c.drawImage(of, 8, 1, 10, 8); c.imageSmoothingEnabled = false; c.drawImage(of, 1, 0, 3, 3, 1, 8, 6, 7); of.width = 5; c.drawImage(of, 0, 0); });
+draws("itself", (c, canvas) => { c.fillRect(1, 1, 3, 3); c.drawImage(canvas, 5, 2); c.drawImage(canvas, 0, 7); });
+draws("a pattern", c => { const p = c.createPattern(made(5, 4), "repeat"); c.fillStyle = p; c.fillRect(0, 0, 24, 6); p.setTransform(new DOMMatrix([1, 0, 0, 1, 3, 1])); c.fillRect(0, 8, 24, 6); c.fillStyle = c.createPattern(made(5, 4), "repeat-y"); c.clearRect(0, 0, 9, 16); c.fillRect(0, 0, 9, 16); });
+draws("a shadow", c => { c.shadowColor = "#00f8"; c.shadowOffsetX = 4; c.shadowOffsetY = 3; c.scale(2, 2); c.fillRect(1, 1, 4, 2); c.shadowBlur = 4; c.fillRect(6, 1, 3, 2); });
+draws("texts", c => { c.font = "10px Ahem"; c.fillText("x p", 1, 9); c.fillStyle = "red"; c.textAlign = "right"; c.textBaseline = "top"; c.fillText("É", 23.3, 8); c.textAlign = "center"; c.fillText("xx", 12, 13, 8); });
+draws("a line around a text", c => { c.font = "10px Ahem"; c.strokeText("x", 2, 10); c.lineWidth = 2; c.scale(1.5, 1); c.strokeText("x", 9, 10); });
+draws("pixels", c => { const data = new ImageData(4, 3); data.data.fill(200); data.data[3] = 0; data.data[4] = 9; c.fillRect(0, 0, 9, 9); c.globalAlpha = 0.1; c.translate(9, 9); c.putImageData(data, 2, 2); c.putImageData(data, 12, 1, 1, 1, 9, 1); c.putImageData(data, -2, -1); });
+draws("read beside", (c, canvas) => { c.fillRect(0, 0, 24, 16); const read = c.getImageData(22, 14, 4, 4); print("read", [...read.data].filter((_, i) => i % 4 === 3)); canvas.width = 24; });
+draws("saved", c => { c.fillStyle = "red"; c.save(); c.translate(4, 4); c.fillStyle = "blue"; c.save(); c.scale(2, 2); c.fillRect(0, 0, 2, 2); c.restore(); c.fillRect(0, 6, 3, 3); c.restore(); c.fillRect(0, 0, 3, 3); c.restore(); c.fillRect(20, 0, 3, 3); });
+const c = document.createElement("canvas").getContext("2d");
+for (const [font, text] of [["10px Ahem", "x p"], ["20px Ahem", "Ép"], ["1px Ahem", "x"], ["10px Ahem", ""]]) {
+  for (const baseline of ["alphabetic", "top", "hanging", "middle", "ideographic", "bottom"]) {
+    [c.font, c.textBaseline] = [font, baseline];
+    c.textAlign = baseline === "middle" ? "center" : baseline === "bottom" ? "right" : "left";
+    const measures = c.measureText(text);
+    print("measures", font, text, baseline, ["width", "actualBoundingBoxLeft", "actualBoundingBoxRight", "actualBoundingBoxAscent", "actualBoundingBoxDescent",
+      "fontBoundingBoxAscent", "fontBoundingBoxDescent", "hangingBaseline", "alphabeticBaseline", "ideographicBaseline"].map(name => measures[name]));
+  }
+}
+c.letterSpacing = "3px";
+c.wordSpacing = "5px";
+print("spaced", c.measureText("x p").width);
+</script>

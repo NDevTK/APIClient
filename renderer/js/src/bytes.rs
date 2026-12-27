@@ -41,6 +41,20 @@ impl Bytes {
         r
     }
 
+    /// Those of so many words, the last of which may have more than are left.
+    pub fn of_words(mem: &mut Mem, length: u32, words: Vec<u64>) -> Ref<Bytes> {
+        debug_assert_eq!(words.len(), length.div_ceil(8) as usize);
+        let words = List::default().extend(mem, words);
+        let (r, new) = mem.make::<Bytes>(0);
+        (new.length, new.most, new.words) = (length, length, words);
+        r
+    }
+
+    /// Eight bytes to a word, the lowest first.
+    pub fn words(&self) -> List<u64> {
+        self.words
+    }
+
     /// The bytes of an ArrayBuffer.
     #[inline]
     pub fn at(mem: &Mem, buffer: Ref<Object>) -> Ref<Bytes> {

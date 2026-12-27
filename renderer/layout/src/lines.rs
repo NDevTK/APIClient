@@ -15,6 +15,7 @@ use crate::style::{
 };
 use crate::tree::{Inline, Item};
 use crate::unit::LayoutUnit;
+use fonts::Face;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -47,6 +48,18 @@ pub trait Faces {
     fn metrics(&mut self, style: &TextStyle) -> Metrics;
     /// How wide each of the units is, a character's whole width with its first one, put behind what is there.
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>);
+    /// The glyphs of a range of a text, each where `advances` has it.
+    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn>;
+    /// The first face that the style names, whose measures count for all of its text. None where there is no face at all.
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>>;
+}
+
+/// A glyph of a text, whose origin on the baseline is so many pixels right of the text's beginning and below its baseline.
+#[derive(Debug)]
+pub struct Drawn {
+    pub face: Arc<Face>,
+    pub glyph: u16,
+    pub at: [f32; 2],
 }
 
 /// Above and below a baseline.

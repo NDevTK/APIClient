@@ -1,11 +1,14 @@
 //! The table of faces for a test: each question is answered at once, by the one font that is given or by `fc-match`.
 
+use fonts::Face;
 use renderer_faces::{Ask, FaceTable, Font, Question};
-use renderer_layout::lines::{Faces, Metrics, There};
+use renderer_layout::lines::{Drawn, Faces, Metrics, There};
 use renderer_layout::style::TextStyle;
 use std::cell::RefCell;
+use std::ops::Range;
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct Machine(Rc<RefCell<Answered>>);
@@ -129,5 +132,13 @@ impl Faces for Machine {
 
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
         self.with(|faces| faces.advances(style, units, to));
+    }
+
+    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
+        self.with(|faces| faces.glyphs(style, units, range))
+    }
+
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
+        self.with(|faces| faces.first(style))
     }
 }

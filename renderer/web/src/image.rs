@@ -361,6 +361,49 @@ pub fn is_content(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Reque
     !is_video && kept.is_some_and(|kept| mem.get(kept).content == r)
 }
 
+/// What an image element has for a canvas.
+pub enum Content {
+    /// It has no address, or no answer yet.
+    Comes,
+    Broken,
+    /// The pixels of its file, and the number of that.
+    Shows([i32; 2], u32),
+}
+
+pub fn content(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Content {
+    let answer = request_of(interpreter, mem, r).map(|of| mem.get(of).answer);
+    let row = match answer {
+        None | Some(Value::HOLE | Value::FALSE) => return Content::Comes,
+        Some(answer) => answer.as_handle::<{ tag::STATE }, Row>(),
+    };
+    let Some(row) = row else {
+        return Content::Broken;
+    };
+    let cell = |at: u32| mem.get(row).cells.get(mem, at).and_then(Value::as_number);
+    let number = |at: u32| cell(at).expect("request::image gives it one");
+    Content::Shows([number(0) as i32, number(1) as i32], number(2) as u32)
+}
+
+/// The request whose image the element has.
+pub fn request_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+) -> Option<Ref<Request>> {
+    let kept = loader(interpreter, mem, r)?;
+    mem.get(kept).content.some()
+}
+
+/// §4.8.4.1 "density-corrected natural width and height" of the image that an element has.
+pub fn natural_size(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+) -> Option<[f64; 2]> {
+    let kept = loader(interpreter, mem, r)?;
+    corrected(mem, kept, mem.get(kept).content)
+}
+
 /// The request that an image waits for or has the answer of, if it asked.
 fn image_request(call: &mut Call<'_, '_>) -> Option<Ref<Request>> {
     let kept = loader(call.interpreter, call.mem, call.this_node())?;

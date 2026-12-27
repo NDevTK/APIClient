@@ -123,6 +123,19 @@ pub fn parts(address: &str) -> [(&'static str, &str); 9] {
     ]
 }
 
+/// Whether an address is of an origin, or of whoever asks for it.
+pub fn is_of_origin(address: &str, origin: &str) -> bool {
+    match parts(address)[8].1 {
+        "null" => {
+            address.starts_with("data:")
+                || address
+                    .strip_prefix("blob:")
+                    .is_some_and(|own| own.starts_with(origin))
+        }
+        own => own == origin,
+    }
+}
+
 /// An address that was given, against the base of a document.
 pub enum Resolved {
     Is(Value),

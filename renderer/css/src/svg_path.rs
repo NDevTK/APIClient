@@ -90,8 +90,19 @@ impl Data<'_> {
 
 /// The segments, or none where a part of the data is in error.
 pub fn parse(units: &[u16]) -> Option<Vec<Segment>> {
-    let mut data = Data { units, at: 0 };
+    let (segments, is_whole) = begun(units);
+    is_whole.then_some(segments)
+}
+
+/// §9.5.4 Path data error handling: the segments up to the first that is in error, and whether there is none such.
+pub fn begun(units: &[u16]) -> (Vec<Segment>, bool) {
     let mut segments = Vec::new();
+    let is_whole = read(units, &mut segments).is_some();
+    (segments, is_whole)
+}
+
+fn read(units: &[u16], segments: &mut Vec<Segment>) -> Option<()> {
+    let mut data = Data { units, at: 0 };
     data.spaces();
     while let Some(unit) = data.peek() {
         let mut command = u8::try_from(unit).ok()?;
@@ -137,7 +148,7 @@ pub fn parse(units: &[u16]) -> Option<Vec<Segment>> {
             };
         }
     }
-    Some(segments)
+    Some(())
 }
 
 /// The data as the CSSOM writes them.

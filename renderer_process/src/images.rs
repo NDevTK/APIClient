@@ -7,6 +7,7 @@
 use apiclient_images::{Decode, Goal, Image, Step};
 use raster::Pixel;
 use raster::image::Pixels;
+use renderer_solver::Images;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -115,6 +116,19 @@ impl Files {
         let at = (name as usize).checked_sub(1)?;
         let file = self.kept()?.all.get(at)?.clone();
         pixels(file)
+    }
+}
+
+/// The files as a page asks for them.
+pub struct Asked(pub Arc<Files>);
+
+impl Images for Asked {
+    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)> {
+        self.0.read(file)
+    }
+
+    fn pixels(&self, image: u32) -> Option<Pixels> {
+        self.0.pixels(image)
     }
 }
 

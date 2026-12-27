@@ -11,7 +11,9 @@ workspace = true
 [dependencies]
 cookies.workspace = true
 math.workspace = true
+raster.workspace = true
 renderer-base.workspace = true
+renderer-canvas.workspace = true
 renderer-content.workspace = true
 renderer-css.workspace = true
 renderer-dom.workspace = true

@@ -13,8 +13,10 @@ use crate::glyphs;
 use crate::image;
 use crate::shadow;
 use crate::style::{color, unpainted};
+use raster::image::{Pixels, Source};
 use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
+use raster::mode::Mode;
 use raster::path::{Rect, Rule};
 use renderer_base::Work;
 use renderer_css::style::Style;
@@ -30,7 +32,8 @@ use renderer_layout::stacking::{is, is_visible, opacity};
 use renderer_layout::style::{BOTTOM, LEFT, RIGHT, TOP};
 use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured};
 use renderer_layout::unit::LayoutUnit;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use std::task::Poll;
 
 /// The space and the clip that an item is painted in.
@@ -47,6 +50,7 @@ pub struct Page<'a> {
     pub caret: Option<Caret>,
     /// What this element is, if it is a control.
     pub look: &'a dyn Fn(Ref<Node>) -> Option<Look>,
+    pub canvases: &'a Canvases,
 }
 
 /// css-ui-4 §5.2 "insertion caret", in front of this unit of the text of a field.
@@ -58,6 +62,9 @@ pub struct Caret {
     pub of: Ref<Node>,
     pub at: u32,
 }
+
+/// The pixels of each canvas element, none for one on which nothing was drawn.
+pub type Canvases = HashMap<Ref<Node>, Option<Arc<Pixels>>>;
 
 #[derive(Default, Debug)]
 pub struct Painted {
@@ -135,6 +142,7 @@ impl Painted {
             list.clips.extend(all);
             let all = inner.groups.into_iter().map(|of| list::Group {
                 parent: group(of.parent),
+                clip: of.clip.and_then(|clip| within(Some(clip), clips)),
                 ..of
             });
             list.groups.extend(all);
@@ -306,8 +314,8 @@ impl Eye for Hand<'_> {
         self.drawing.enter(laid, unit)
     }
 
-    fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) {
-        self.drawing.paint_block(laid, found, unit, self.page.look);
+    fn block(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
+        self.drawing.paint_block(&self.page, found, unit);
     }
 
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
@@ -339,6 +347,8 @@ impl Drawing {
                 parent,
                 opacity,
                 begins_below: false,
+                mode: Mode::SrcOver,
+                clip: None,
             });
             space.group = Some(list.groups.len() as u32 - 1);
             let (place, has) = ((space, unit.clip), Has::Nothing);
@@ -368,6 +378,7 @@ impl Drawing {
             clip,
             shape,
             paint,
+            mode: Mode::SrcOver,
         });
     }
 
@@ -442,13 +453,8 @@ impl Drawing {
         Some(of)
     }
 
-    fn paint_block(
-        &mut self,
-        laid: Laid<'_>,
-        found: &mut Found,
-        unit: Unit,
-        look: &dyn Fn(Ref<Node>) -> Option<Look>,
-    ) {
+    fn paint_block(&mut self, page: &Page<'_>, found: &mut Found, unit: Unit) {
+        let laid = page.laid;
         let shown = unit.shown(laid);
         let Some(style) = shown.style.as_deref() else {
             return;
@@ -462,7 +468,7 @@ impl Drawing {
         let place_in = (unit.space, unit.clip);
         let look = match is(style.named("appearance"), "none") {
             true => None,
-            false => look(shown.of),
+            false => (page.look)(shown.of),
         };
         let drawn = look.map(|look| control::shapes(look, style, pixels(unit.at, fragment.size)));
         let (is_whole, shapes) = drawn.unwrap_or_default();
@@ -475,29 +481,34 @@ impl Drawing {
         }
         if let Content::Replaced(natural) = &laid.contents.get(unit.of).content {
             let clip = image_clip(style, laid, found, unit);
-            self.paint_image(laid, (unit, clip), style, natural);
+            self.paint_image(page, (unit, clip), style, natural);
         }
     }
 
     /// What a replaced element shows, in its content box.
     fn paint_image(
         &mut self,
-        laid: Laid<'_>,
+        page: &Page<'_>,
         (unit, clip): (Unit, Option<u32>),
         style: &Style,
         natural: &Natural,
     ) {
+        let laid = page.laid;
         let (border, fragment) = (unit.style(laid).border, unit.fragment(laid));
         let edge = |side: usize| border[side] + fragment.padding[side];
         let at = [unit.at[0] + edge(LEFT), unit.at[1] + edge(TOP)];
         let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
         let size = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
-        match natural.shows {
-            Pictured::Nothing => {
+        let own = page.canvases.get(&unit.shown(laid).of);
+        let image = match (own, natural.shows) {
+            (Some(None), _) => return,
+            (Some(Some(own)), _) => Source::Own(own.clone()),
+            (None, Pictured::Image(image)) => Source::Named(image),
+            (None, Pictured::Nothing) => {
                 self.painted.gaps.insert("what a replaced element shows");
+                return;
             }
-            Pictured::Image(_) => {}
-            Pictured::Document => {
+            (None, Pictured::Document) => {
                 self.holds(unit.space.group, Has::More);
                 self.painted.holes.push(Hole {
                     of: unit.shown(laid).of,
@@ -507,8 +518,8 @@ impl Drawing {
                 });
                 return;
             }
-        }
-        let Some((to, picture)) = image::placed(style, natural, [at, size]) else {
+        };
+        let Some((to, picture)) = image::placed(style, natural, image, [at, size]) else {
             return;
         };
         let picture = Paint::Image(Box::new(picture));

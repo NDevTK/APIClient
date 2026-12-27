@@ -4,15 +4,17 @@
 mod ahem;
 
 use ahem::Ahem;
+use fonts::Face;
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::{Parser, Place};
 use renderer_js::interpret;
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_layout::lines::{Metrics, There};
+use renderer_layout::lines::{Drawn, Metrics, There};
 use renderer_layout::style::TextStyle;
 use renderer_page::{Answer, By, Faces, Gives, Leaves, Pages, Rest, Visit};
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -447,6 +449,14 @@ impl Faces for Late {
             "measured before it came"
         );
         self.ahem.advances(style, units, to);
+    }
+
+    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
+        self.ahem.glyphs(style, units, range)
+    }
+
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
+        self.ahem.first(style)
     }
 }
 

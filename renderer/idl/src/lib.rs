@@ -5,6 +5,9 @@ mod table;
 
 pub use table::{Home, INTERFACES, TYPES};
 
+/// The dictionary that `getContext()` takes for a context of the plane, which its own type does not say.
+pub const CANVAS_SETTINGS: TypeId = table::T::CanvasRenderingContext2DSettings as TypeId;
+
 /// Web IDL §2.5 Interfaces, with the members of the mixins it includes.
 pub struct Interface {
     pub name: &'static str,

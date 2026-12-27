@@ -4,7 +4,7 @@
 use crate::image::Album;
 use crate::list::{Plain, Shape, draw_alone};
 use crate::matrix::Matrix;
-use crate::path::{Area, Path, Rect};
+use crate::path::{Area, Path};
 use crate::tile::{Pixel, Tile, premultiplied};
 
 /// What the area of an item is filled with: css-backgrounds-3 §6.1.2.
@@ -25,9 +25,35 @@ pub struct Made {
 /// How much of the shadow each pixel has.
 enum Mask {
     /// From a corner on: the product of what its column and its row have.
-    Rect([i32; 2], [Vec<u8>; 2]),
+    Rect([i32; 2], [Side; 2]),
     Any(Area, Vec<u8>),
     Nothing,
+}
+
+/// What a row over a blurred rectangle has, but for so many pixels in its middle, where all is as there.
+struct Side {
+    row: Vec<u8>,
+    more: i32,
+}
+
+impl Side {
+    fn new(length: i32, sigma: f32) -> Side {
+        let kept = length.min(2 * (6.0 * sigma).ceil() as i32 + 4);
+        Side {
+            row: scanline(kept, sigma),
+            more: length - kept,
+        }
+    }
+
+    fn at(&self, x: i32) -> u8 {
+        let middle = self.row.len() as i32 / 2;
+        let x = match x {
+            _ if x <= middle => x,
+            _ => x.saturating_sub(self.more).max(middle),
+        };
+        let at = usize::try_from(x).ok().and_then(|x| self.row.get(x));
+        at.copied().unwrap_or(0)
+    }
 }
 
 /// gaussianIntegral of SkBlurMask.cpp: how much of a blurred edge is there, so far from it in parts of two deviations.
@@ -176,12 +202,19 @@ fn along(pixels: &[u8], width: usize, blur: &Blur) -> Vec<u8> {
     rows.flat_map(|row| blur.row(row)).collect()
 }
 
-fn blurred(path: &Path, rule: crate::path::Rule, sigma: f32) -> Mask {
-    let Some(around) = path
-        .bounds()
-        .map(Rect::outside)
-        .filter(|area| !area.is_empty())
-    else {
+/// So much of the shape is blurred as reaches what is seen: ComputeMaskBounds of SkMaskFilterBase.cpp.
+fn blurred(path: &Path, rule: crate::path::Rule, sigma: f32, seen: Area) -> Mask {
+    let blur = (3.0 * sigma > 1.0).then(|| Blur::new(sigma));
+    let reach = blur.as_ref().map_or(0, Blur::reach);
+    let slop = (3.0 * sigma).ceil().min(128.0) as i32;
+    let near = Area {
+        left: seen.left - slop,
+        top: seen.top - slop,
+        right: seen.right + slop,
+        bottom: seen.bottom + slop,
+    };
+    let around = path.bounds().map(|of| of.outside().meet(near));
+    let Some(around) = around.filter(|area| !area.is_empty()) else {
         return Mask::Nothing;
     };
     let shape = Shape::Path(path.clone(), rule);
@@ -194,11 +227,9 @@ fn blurred(path: &Path, rule: crate::path::Rule, sigma: f32) -> Mask {
     );
     let cover: Vec<u8> = tile.pixels.iter().map(|pixel| pixel[3]).collect();
     // SkMaskBlurFilter::hasNoBlur.
-    if 3.0 * sigma <= 1.0 {
+    let Some(blur) = blur else {
         return Mask::Any(around, cover);
-    }
-    let blur = Blur::new(sigma);
-    let reach = blur.reach();
+    };
     let (width, height) = (around.width() as usize, around.height() as usize);
     let across = along(&cover, width, &blur);
     let down = along(&turned(&across, width + 2 * reach), height, &blur);
@@ -213,27 +244,26 @@ fn blurred(path: &Path, rule: crate::path::Rule, sigma: f32) -> Mask {
 }
 
 impl Shadow {
-    /// `matrix` leads from the item to the screen.
-    pub(crate) fn made(&self, matrix: &Matrix) -> Made {
+    /// `matrix` leads from the item to the screen, of which this area is seen.
+    pub(crate) fn made(&self, matrix: &Matrix, seen: Area) -> Made {
         // SkMatrix::mapRadius, the mean of how much longer both directions become.
         let area = (matrix.a * matrix.d - matrix.b * matrix.c).abs();
-        let sigma = self.sigma * area.sqrt();
-        let mask = match &self.of {
-            Shape::Rect(of) if matrix.keeps_rects() && sigma > 0.0 => {
-                let of = matrix.map_rect(*of);
+        // SkBlurMF::computeXformedSigma.
+        let sigma = (self.sigma * area.sqrt()).min(128.0);
+        let (path, rule) = self.of.on_screen(matrix);
+        let mask = match path.behind_points().as_rect() {
+            Some(of) if sigma > 0.0 => {
                 let reach = (6.0 * sigma).ceil() as i32 / 2;
                 let corner = [of.left, of.top].map(|v| (v - reach as f32 + 0.5).floor() as i32);
-                let size = [of.right - of.left, of.bottom - of.top].map(|v| v as i32);
+                let size = [(of.left, of.right), (of.top, of.bottom)]
+                    .map(|(from, to)| ((to + 0.5).floor() - (from + 0.5).floor()) as i32);
                 // SkBlurMF::filterRectsToNine: one that is small beside its blur is blurred as any shape.
-                match size.iter().all(|side| *side >= 2 * reach + 2) {
-                    true => Mask::Rect(corner, size.map(|side| scanline(side, sigma))),
-                    false => blurred(&Path::rect(of), crate::path::Rule::NonZero, sigma),
+                match size.iter().all(|side| *side > 2 * reach + 2) {
+                    true => Mask::Rect(corner, size.map(|side| Side::new(side, sigma))),
+                    false => blurred(&path, rule, sigma, seen),
                 }
             }
-            of => {
-                let (path, rule) = of.on_screen(matrix);
-                blurred(&path, rule, sigma)
-            }
+            _ => blurred(&path, rule, sigma, seen),
         };
         Made {
             mask,
@@ -248,11 +278,8 @@ impl Made {
         match &self.mask {
             Mask::Nothing => 0,
             Mask::Rect([left, top], [across, down]) => {
-                let of = |row: &[u8], at: i32| {
-                    let at = usize::try_from(at).ok().and_then(|at| row.get(at));
-                    at.copied().unwrap_or(0)
-                };
-                crate::tile::product(of(across, x - left), of(down, y - top))
+                let (x, y) = (x.saturating_sub(*left), y.saturating_sub(*top));
+                crate::tile::product(across.at(x), down.at(y))
             }
             Mask::Any(area, pixels) => {
                 let is_in = area.left <= x && x < area.right && area.top <= y && y < area.bottom;

@@ -1106,11 +1106,16 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
         .as_str()
     {
         "canvas" => {
-            let whole = |side| Some(LayoutUnit::whole(side));
-            Natural::of([
-                number("width").or(whole(300)),
-                number("height").or(whole(150)),
-            ])
+            // HTML §2.3.4.2 Non-negative integers.
+            let side = |name: &str, default: i32| {
+                let given = of(name).unwrap_or_default();
+                let given = given.trim_ascii_start();
+                let given = given.strip_prefix('+').unwrap_or(given);
+                let end = given.find(|c: char| !c.is_ascii_digit());
+                let given = given[..end.unwrap_or(given.len())].parse();
+                Some(LayoutUnit::whole(given.unwrap_or(default)))
+            };
+            Natural::of([side("width", 300), side("height", 150)])
         }
         "svg" => {
             let view = of("viewBox").unwrap_or_default();

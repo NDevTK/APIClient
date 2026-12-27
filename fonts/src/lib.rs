@@ -49,6 +49,8 @@ pub struct Metrics {
     /// How wide its characters are on the average, 0 where it does not say, and from the leftmost point of any glyph to the rightmost.
     pub average: f32,
     pub span: f32,
+    /// What `OS/2` has for the ascent and the descent, whichever of both the lines go by.
+    pub typographic: [f32; 2],
 }
 
 /// A text of one face, size, direction, script and language.
@@ -156,6 +158,7 @@ impl Face {
             cap_height: height(88, b"cpht"),
             average: os2.i16(2).map_or(0.0, f32::from),
             span: side(40) - side(36),
+            typographic: [typographic[0], typographic[1]],
         }
     }
 
