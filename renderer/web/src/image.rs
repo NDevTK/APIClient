@@ -462,20 +462,38 @@ pub fn style_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Reque
     mem.edit(frames).pictured += 1;
 }
 
+/// What is listed of the image of this address that was asked for by CORS or not: what it has, and who asked first.
+fn entry(
+    store: &Store,
+    mem: &Mem,
+    images: Ref<Map>,
+    (address, by_cors): (&str, bool),
+) -> Option<(Value, Value)> {
+    let all = images.some()?;
+    let how = How::of_element(by_cors.then_some("anonymous"));
+    let key = format!("{} {} {address}", how.mode, how.credentials);
+    let key = Value::name(store.name(&key).0);
+    let found = Map::get(store, mem, all, key)?;
+    Some((found.value, found.beside))
+}
+
 /// The image of this address that was asked for by CORS or not, once it is there.
 pub fn named(
     store: &Store,
     mem: &Mem,
     images: Ref<Map>,
-    (address, by_cors): (&str, bool),
+    address: (&str, bool),
 ) -> Option<ImageFile> {
-    let all = images.some()?;
-    let how = How::of_element(by_cors.then_some("anonymous"));
-    let key = format!("{} {} {address}", how.mode, how.credentials);
-    let key = Value::name(store.name(&key).0);
-    let found = Map::get(store, mem, all, key)?.value;
+    let (found, _) = entry(store, mem, images, address)?;
     let cells = mem.get(found.as_handle::<{ tag::STATE }, Row>()?).cells;
     Some(ImageFile::read(mem, cells))
+}
+
+/// Whether an image that was asked for so has no answer yet.
+pub fn comes(store: &Store, mem: &Mem, images: Ref<Map>, address: (&str, bool)) -> bool {
+    let is_asked = |of: &(Value, Value)| request::request(of.1);
+    let first = entry(store, mem, images, address).as_ref().map(is_asked);
+    first.is_some_and(|first| mem.get(first).answer == Value::HOLE)
 }
 
 /// The width and the height of the box that the image of an element makes. `key`: `Thread::image`.

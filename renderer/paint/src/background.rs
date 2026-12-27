@@ -192,6 +192,13 @@ pub fn layers(
                 let Some(natural) = image(&address, kind == Kind::Mask) else {
                     continue;
                 };
+                if natural.shows == Pictured::Nothing {
+                    // As in Chrome 159 a box is not seen before all images of its mask are there.
+                    match kind {
+                        Kind::Background => continue,
+                        Kind::Mask => return Vec::new(),
+                    }
+                }
                 Some(natural)
             }
             _ => None,
