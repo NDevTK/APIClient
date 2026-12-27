@@ -80,6 +80,7 @@ pub mod module;
 pub mod moment;
 pub mod mouse;
 pub mod named;
+mod navigation;
 pub mod node;
 pub mod notification;
 pub mod observer;
@@ -177,6 +178,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<canvas::Act>(),
     Kind::of::<body::Response>(),
     Kind::of::<history::Past>(),
+    Kind::of::<history::Stay>(),
+    Kind::of::<navigation::Api>(),
+    Kind::of::<navigation::Trip>(),
     Kind::of::<url_record::Address>(),
     Kind::of::<url::Of>(),
     Kind::of::<search_params::Params>(),
@@ -495,6 +499,13 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
     (Home::NamedNodeMap, &[attr::MAP]),
+    (Home::NavigateEvent, &[event::NEW_ONE, navigation::EVENT]),
+    (Home::Navigation, &[navigation::NAVIGATION]),
+    (Home::NavigationActivation, &[navigation::ACTIVATION]),
+    (Home::NavigationDestination, &[navigation::DESTINATION]),
+    (Home::NavigationHistoryEntry, &[navigation::ENTRY]),
+    (Home::NavigationPrecommitController, &[navigation::CONTROLLER]),
+    (Home::NavigationTransition, &[navigation::TRANSITION]),
     (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR]),
     (Home::NavigatorUAData, &[browser::HINTS]),
     (Home::NetworkInformation, &[browser::CONNECTION]),
@@ -617,6 +628,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         media::WINDOW,
         computed::WINDOW,
         history::WINDOW,
+        navigation::WINDOW,
                 ambient::VIEWS,
         focus::WINDOW,
         view::WINDOW,

@@ -363,7 +363,8 @@ fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
     if is_elsewhere {
         (aim.window, aim.is_alone) = ("_blank".to_owned(), true);
     }
-    history::follow(s, to, aim)
+    let is_persons = event::flags(s.mem, event) & event::flag::TRUSTED != 0;
+    history::follow(s, to, aim, (Value::object(this), is_persons))
 }
 
 /// What a link, an area or a form says of its navigation, with the target that a button gave it: §4.2.3 "get an element's target", §7.3.1.7 "choose a navigable",

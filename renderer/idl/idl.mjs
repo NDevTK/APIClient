@@ -191,6 +191,14 @@ const INTERFACES = `
   MutationObserver
   MutationRecord
   NamedNodeMap
+  NavigateEvent
+  Navigation
+  NavigationActivation
+  NavigationCurrentEntryChangeEvent
+  NavigationDestination
+  NavigationHistoryEntry
+  NavigationPrecommitController
+  NavigationTransition
   Navigator
   NavigatorUAData
   NetworkInformation

@@ -639,6 +639,16 @@ fn web_audio_has_and_refuses_what_it_does_in_chrome() {
 }
 
 #[test]
+fn navigations_tell_and_keep_what_they_do_in_chrome() {
+    check("navigation");
+}
+
+#[test]
+fn a_script_intercepts_a_navigation_as_in_chrome() {
+    check("intercepts");
+}
+
+#[test]
 fn an_audio_graph_renders_what_it_does_in_chrome() {
     check("audio");
 }

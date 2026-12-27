@@ -141,22 +141,27 @@ fn what_a_page_does_is_noted_in_its_order() {
     let Some(Happened::Entry { state, .. }) = all.get(7) else {
         panic!("{all:?}");
     };
+    let null = all.iter().find_map(|of| match of {
+        Happened::Entry { state, .. } => Some(state),
+        _ => None,
+    });
+    let null = null.expect("an entry was told of");
     let expected = [
         Happened::Cookie("c=\u{e9}; path=/".to_owned()),
         stored(Area::Local, Some("x"), Some("1")),
         stored(Area::Local, Some("x"), None),
         stored(Area::Session, Some("y"), Some("")),
         stored(Area::Session, None, None),
-        entry("two", &[2], How::Pushed),
+        entry("two", null, How::Pushed),
         Happened::Title("a b".to_owned()),
         entry("two", state, How::Replaced),
-        entry("two#h", &[2], How::Pushed),
+        entry("two#h", null, How::Pushed),
         Happened::ContentLoaded,
         Happened::Loaded,
         entry("two", state, How::Went(-1)),
         Happened::Title("c".to_owned()),
-        entry("page?q=1#f", &[2], How::Went(-1)),
-        entry("two#h", &[2], How::Went(2)),
+        entry("page?q=1#f", null, How::Went(-1)),
+        entry("two#h", null, How::Went(2)),
     ];
     let icon = |of: &&Happened| matches!(of, Happened::Icon(_));
     let icons: Vec<_> = all.iter().filter(icon).collect();
@@ -198,6 +203,36 @@ fn the_icon_is_the_one_that_fits_best() {
     let script =
         "<script>setTimeout(() => { document.querySelector('link').href = 'x'; }, 5)</script>";
     assert_eq!(icons(&(link("href=a") + script)), ["a", "x"]);
+}
+
+/// HTML §7.4.1.1: the key, the ID and the navigation API state of an entry come back with it.
+#[test]
+fn an_entry_keeps_its_names_through_its_bytes() {
+    let sources = [("location.href", ADDRESS)];
+    let print = "var e = navigation.currentEntry; print(e.key, e.id, JSON.stringify(e.getState()), JSON.stringify(history.state));";
+    let script = format!(
+        "<script>history.replaceState(1, ''); navigation.updateCurrentEntry({{ state: {{ a: [2] }} }}); {print}</script>"
+    );
+    let came = run(&plain(&sources), &script, &[]);
+    let mut entries = came.happened.iter().filter_map(|of| match of {
+        Happened::Entry { state, .. } => Some(state),
+        _ => None,
+    });
+    let state = entries.next_back().expect("it was told of its names");
+    let visit = Visit {
+        entry: Entry {
+            state,
+            ..Entry::default()
+        },
+        ..plain(&sources)
+    };
+    assert!(
+        came.printed[0].ends_with(r#" {"a":[2]} 1"#),
+        "{:?}",
+        came.printed
+    );
+    let found = run(&visit, &format!("<script>{print}</script>"), &[]);
+    assert_eq!(found.printed, came.printed);
 }
 
 /// HTML §7.4.6.2: the state that an entry kept is the one that the document finds that the entry brings back.

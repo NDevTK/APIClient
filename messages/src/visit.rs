@@ -23,7 +23,7 @@ record! {
         pub cookies: List<Text, 4096>,
         pub local: List<Item, { 1 << 20 }>,
         pub session: List<Item, { 1 << 20 }>,
-        /// The entry's "classic history API state" as `Did::Entry` gave it, empty for null.
+        /// The states and the names of the entry as `Did::Entry` gave them, empty for an entry that has none yet.
         pub state: Bytes<LONGEST>,
         /// How many entries of the session history are before and behind it.
         pub before: u32,
@@ -221,7 +221,7 @@ choice! {
     pub enum Did {
         /// `document.title` is another.
         Title { title: Text, } = 1,
-        /// The same document has this address and state now.
+        /// The same document has this address now, and these states and names of its entry.
         Entry { address: Text, state: Bytes<LONGEST>, how: How, } = 2,
         /// Its DOMContentLoaded event and its load event were fired.
         ContentLoaded = 3,
