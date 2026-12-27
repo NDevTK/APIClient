@@ -13,9 +13,7 @@ use crate::fragment::{
     Away, Extent, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Strut,
 };
 use crate::grid::{self, Drawn};
-use crate::lines::{
-    Boxed, Breaker, Breaking, Faces, Measured, Measuring, aligned, intrinsic, line_height,
-};
+use crate::lines::{Boxed, Breaker, Breaking, Faces, Measured, aligned, intrinsic, line_height};
 use crate::lists;
 use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
@@ -111,8 +109,6 @@ pub struct Layouter {
     widths: HashMap<BoxId, Point, Seeded>,
     /// The texts of boxes that have lines, which have the same widths in any space.
     measured: HashMap<BoxId, Arc<Measured>, Seeded>,
-    /// The one whose texts were being measured last.
-    measuring: Option<(BoxId, Measuring)>,
     /// What spaces name.
     beside: Vec<Arc<Beside>>,
     beside_numbers: HashMap<Arc<Beside>, BesideId, Seeded>,
@@ -473,28 +469,12 @@ impl Run {
         self.laid.expect("it ran to its end")
     }
 
-    /// Where the corner of the root's border box is: its margins keep it off the window's edge, and its insets move it.
-    ///
-    /// Residual. Not covered: a root that is out of the flow and has both insets of an axis, by which its size and its margins go. The next diff
-    /// builds: `Placing` for the root too. Absence shows as: a page whose `html` has `position: absolute; inset: 0` and is as wide as its
-    /// text.
+    /// Where the corner of the root's border box is: its margins keep it off the window's edge.
     pub fn corner(&self, contents: &Contents, root: &Fragment) -> Point {
         let style = &contents.get(self.root).style;
         let [start, room] = self.port();
         let left = left_of(style, root.size[0], room[0], self.window.is_rtl);
-        let at = [start[0] + left, root.before.sum()];
-        if !style.is_out_of_flow() {
-            return shifted(style, at, self.space(contents));
-        }
-        [(LEFT, RIGHT), (TOP, BOTTOM)].map(|(first, last)| {
-            let axis = usize::from(first == TOP);
-            let inset = |side: usize| style.inset[side].as_ref().map(|of| of.get(room[axis]));
-            let end =
-                |of: LayoutUnit| room[axis] - of - root.size[axis] - margin(style, last, room[0]);
-            let from = inset(first).map(|of| of + margin(style, first, room[0]));
-            let from = from.or(inset(last).map(end));
-            from.map_or(at[axis], |of| start[axis] + of)
-        })
+        [start[0] + left, root.before.sum()]
     }
 
     /// cssom-view-1 §2 "scrolling area" of the window, which goes to the left where the text goes from the right.
@@ -516,11 +496,11 @@ impl Run {
         area
     }
 
-    fn space(&self, contents: &Contents) -> Space {
+    fn space(&self) -> Space {
         Space {
             width: self.room()[0],
             height: Some(self.room()[1]),
-            fits: contents.get(self.root).style.is_out_of_flow(),
+            fits: false,
             is_first: true,
             is_quirky: self.window.is_quirky,
             is_rtl: self.window.is_rtl,
@@ -552,7 +532,7 @@ impl Layouter {
                     continue;
                 }
                 let Some(id) = run.laid else {
-                    self.lay(run, run.root, run.space(contents));
+                    self.lay(run, run.root, run.space());
                     continue;
                 };
                 if let Some(placed) = run.placed.take() {
@@ -576,8 +556,8 @@ impl Layouter {
             debug_assert!(run.asked.is_none(), "what it asked for is made first");
             work.charge(1);
             match frame {
-                Frame::Layout(layout) => self.layout(run, contents, layout, (faces, work)),
-                Frame::Measure(measure) => self.measure(run, contents, measure, (faces, work)),
+                Frame::Layout(layout) => self.layout(run, contents, layout, faces),
+                Frame::Measure(measure) => self.measure(run, contents, measure, faces),
                 Frame::Place(placing) => self.place(run, contents, placing),
             }
             if run.asked.is_some() {
@@ -693,20 +673,10 @@ impl Layouter {
         inline: &Inline,
         style: &TextStyle,
         faces: &mut dyn Faces,
-        work: &mut Work,
-    ) -> Poll<Arc<Measured>> {
-        if let Some(measured) = self.measured.get(&id) {
-            return Poll::Ready(measured.clone());
-        }
-        let own = self.measuring.take().filter(|(of, _)| *of == id);
-        let mut own = own.map_or_else(|| Measuring::new(inline, style), |(_, own)| own);
-        let Poll::Ready(measured) = own.step(inline, faces, work) else {
-            self.measuring = Some((id, own));
-            return Poll::Pending;
-        };
-        let measured = Arc::new(measured);
-        self.measured.insert(id, measured.clone());
-        Poll::Ready(measured)
+    ) -> Arc<Measured> {
+        let measured = self.measured.entry(id);
+        let measured = measured.or_insert_with(|| Arc::new(Measured::new(inline, style, faces)));
+        measured.clone()
     }
 
     /// The widths of what is in the box, or none and a frame that finds them.
@@ -728,7 +698,7 @@ impl Layouter {
         run: &mut Run,
         contents: &Contents,
         mut layout: Box<Layout>,
-        (faces, work): (&mut dyn Faces, &mut Work),
+        faces: &mut dyn Faces,
     ) {
         let node = contents.get(layout.id);
         if let Some(mut fragment) = layout.fragment.take() {
@@ -950,12 +920,7 @@ impl Layouter {
                     self.lay(run, *kid, space);
                     return;
                 }
-                let Poll::Ready(measured) =
-                    self.measured(layout.id, inline, &node.text, faces, work)
-                else {
-                    run.stack.push(Frame::Layout(layout));
-                    return;
-                };
+                let measured = self.measured(layout.id, inline, &node.text, faces);
                 let corner = [state.edges[LEFT], state.edges[TOP]];
                 loop {
                     let breaker = Breaker {
@@ -966,14 +931,9 @@ impl Layouter {
                         corner,
                         boxes: &state.boxes,
                     };
-                    let (floats, lines) = (&mut state.floats, &mut state.lines);
-                    let item = match breaker.step(faces, floats, lines, work) {
-                        Poll::Ready(Some(item)) => item,
-                        Poll::Ready(None) => break,
-                        Poll::Pending => {
-                            run.stack.push(Frame::Layout(layout));
-                            return;
-                        }
+                    let Some(item) = breaker.step(faces, &mut state.floats, &mut state.lines)
+                    else {
+                        break;
                     };
                     let Boxed {
                         style, fragment, ..
@@ -1352,7 +1312,7 @@ impl Layouter {
         run: &mut Run,
         contents: &Contents,
         mut measure: Measure,
-        (faces, work): (&mut dyn Faces, &mut Work),
+        faces: &mut dyn Faces,
     ) {
         let node = contents.get(measure.id);
         if let Some(width) = node.style.contained[0] {
@@ -1461,12 +1421,7 @@ impl Layouter {
                     measure.boxes.push(widths);
                     measure.at += 1;
                 }
-                let Poll::Ready(measured) =
-                    self.measured(measure.id, inline, &node.text, faces, work)
-                else {
-                    run.stack.push(Frame::Measure(measure));
-                    return;
-                };
+                let measured = self.measured(measure.id, inline, &node.text, faces);
                 let clear = |item: usize| match &inline.items[item] {
                     Item::Aside(kid) => contents.get(*kid).style.clear,
                     _ => [false; 2],

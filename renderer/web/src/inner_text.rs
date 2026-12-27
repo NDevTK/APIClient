@@ -24,7 +24,6 @@ use renderer_js::need;
 use renderer_js::store::Store;
 use renderer_js::text;
 use renderer_layout::style::word;
-use renderer_layout::tree::cases::transformed;
 use std::sync::Arc;
 
 pub const HTML: &[Built] = &[
@@ -108,7 +107,6 @@ fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>, part: Option<Part>) -> Early<
         space: false,
         starts: true,
         spaced: false,
-        is_apart: false,
         tasks: vec![Task::Element(this, false)],
         is_inside: part.is_none(),
         part,
@@ -143,8 +141,6 @@ struct Shown<'a> {
     starts: bool,
     /// The last unit is a space that may collapse with one behind it.
     spaced: bool,
-    /// A box or a picture stands between the last unit and the next one.
-    is_apart: bool,
     /// What is still to be done, the last first.
     tasks: Vec<Task>,
     /// What alone is asked for, and whether the walk is in it.
@@ -185,8 +181,15 @@ struct Flow {
     is_seen: bool,
     keeps_spaces: bool,
     keeps_breaks: bool,
-    /// `text-transform`.
-    case: &'static str,
+    transform: Transform,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transform {
+    None,
+    Upper,
+    Lower,
+    Capitals,
 }
 
 const NEW_LINE: u16 = 0x0A;
@@ -244,13 +247,6 @@ impl Shown<'_> {
         }
         let States { store, mem } = self.states;
         let mut given = text::whole(store, mem, mem.get(r).data());
-        let mut before = match self.space || self.breaks > 0 {
-            true => SPACE,
-            false => self.units.last().copied().unwrap_or(SPACE),
-        };
-        if std::mem::take(&mut self.is_apart) {
-            before = SPACE;
-        }
         if let Some([start, end]) = ends.filter(|ends| ends.iter().any(|end| end.0 == r)) {
             let from = if start.0 == r { start.1 as usize } else { 0 };
             let to = if end.0 == r {
@@ -258,14 +254,15 @@ impl Shown<'_> {
             } else {
                 usize::MAX
             };
-            before = from
-                .checked_sub(1)
-                .map_or(before, |at| given.unit(at).unwrap_or(SPACE));
             let units: Vec<u16> = given.units().take(to).skip(from).collect();
             given = Text::from_units(&units);
         }
-        let given: Vec<u16> = given.units().collect();
-        let given = transformed(&given, Some(flow.case), before);
+        let given = match flow.transform {
+            Transform::None => given.units().collect(),
+            Transform::Upper => given.to_string().to_uppercase().encode_utf16().collect(),
+            Transform::Lower => given.to_string().to_lowercase().encode_utf16().collect(),
+            Transform::Capitals => capitals(&given.to_string()),
+        };
         for unit in given {
             match unit {
                 NEW_LINE if flow.keeps_breaks => {
@@ -310,10 +307,7 @@ impl Shown<'_> {
                 }
             }
             Task::Requires(breaks) => self.requires(breaks),
-            Task::Inner => {
-                (self.space, self.starts, self.spaced) = (false, false, false);
-                self.is_apart = true;
-            }
+            Task::Inner => (self.space, self.starts, self.spaced) = (false, false, false),
             Task::Cell(r) => {
                 self.space = false;
                 if follows(mem, r, |of| {
@@ -369,7 +363,12 @@ impl Shown<'_> {
             is_seen: of("visibility") == "visible",
             keeps_spaces: matches!(collapse, "preserve" | "break-spaces"),
             keeps_breaks: collapse != "collapse",
-            case: of("text-transform"),
+            transform: match of("text-transform") {
+                "uppercase" => Transform::Upper,
+                "lowercase" => Transform::Lower,
+                "capitalize" => Transform::Capitals,
+                _ => Transform::None,
+            },
         };
         let is_out = matches!(of("position"), "absolute" | "fixed");
         let is_floating = of("float") != "none" && !is_item;
@@ -386,7 +385,6 @@ impl Shown<'_> {
             if !self.is_inside {
             } else if is_inline {
                 self.settle();
-                self.is_apart = true;
                 (self.starts, self.spaced) = (false, false);
             } else {
                 self.requires(1);
@@ -398,7 +396,6 @@ impl Shown<'_> {
         }
         if is_inline {
             self.settle();
-            self.is_apart = true;
             (self.starts, self.spaced) = (true, false);
             self.tasks.push(Task::Inner);
             return self.inside(r, flow, is_flexible);
@@ -474,6 +471,21 @@ impl Shown<'_> {
 fn follows(mem: &Mem, r: Ref<Node>, is_one: impl Fn(Ref<Node>) -> bool) -> bool {
     let mut behind = std::iter::successors(mem.get(r).next().some(), |r| mem.get(*r).next().some());
     behind.any(|of| mem.get(of).is_a(Kind::Element) && is_one(of))
+}
+
+/// CSS Text §2.1 `capitalize`: the first letter of each word.
+fn capitals(text: &str) -> Vec<u16> {
+    let mut out = String::new();
+    let mut is_inside = false;
+    for c in text.chars() {
+        if c.is_alphanumeric() && !is_inside {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+        is_inside = c.is_alphanumeric() || is_inside && matches!(c, '\'' | '\u{2019}');
+    }
+    out.encode_utf16().collect()
 }
 
 /// The setters: the "rendered text fragment" of the text given takes the place of the children, or of the element itself.

@@ -885,13 +885,13 @@ pub(crate) static BINARY: &[(&str, u32)] = &[
 
 /// Binary properties of strings.
 pub(crate) static STRINGS: &[(&str, u32)] = &[
-    ("Basic_Emoji", 197833),
-    ("Emoji_Keycap_Sequence", 203886),
-    ("RGI_Emoji", 235481),
-    ("RGI_Emoji_Flag_Sequence", 203971),
-    ("RGI_Emoji_Modifier_Sequence", 205786),
-    ("RGI_Emoji_Tag_Sequence", 210413),
-    ("RGI_Emoji_ZWJ_Sequence", 210480),
+    ("Basic_Emoji", 197246),
+    ("Emoji_Keycap_Sequence", 203299),
+    ("RGI_Emoji", 234894),
+    ("RGI_Emoji_Flag_Sequence", 203384),
+    ("RGI_Emoji_Modifier_Sequence", 205199),
+    ("RGI_Emoji_Tag_Sequence", 209826),
+    ("RGI_Emoji_ZWJ_Sequence", 209893),
 ];
 
 pub(crate) const UPPERCASE: u32 = 54356;
@@ -899,31 +899,30 @@ pub(crate) const FOLD: u32 = 57084;
 /// Of these, each code point has a sequence of others.
 pub(crate) const LOWER: u32 = 60567;
 pub(crate) const UPPER: u32 = 67047;
-pub(crate) const TITLE: u32 = 74040;
-pub(crate) const CANONICAL: u32 = 74627;
-pub(crate) const COMPATIBILITY: u32 = 86298;
-pub(crate) const CLASSES: u32 = 103770;
-pub(crate) const IDNA: u32 = 107520;
+pub(crate) const CANONICAL: u32 = 74040;
+pub(crate) const COMPATIBILITY: u32 = 85711;
+pub(crate) const CLASSES: u32 = 103183;
+pub(crate) const IDNA: u32 = 106933;
 /// Two code points and the one they become.
-pub(crate) const PAIRS: u32 = 192345;
+pub(crate) const PAIRS: u32 = 191758;
 /// Runs of code points: twice the number of a line breaking class, one more for East Asian ones, and how many.
-pub(crate) const BREAKS: u32 = 137145;
+pub(crate) const BREAKS: u32 = 136558;
 /// Runs of the classes of UAX #29, and how many code points each has.
-pub(crate) const GRAPHEMES: u32 = 142867;
-pub(crate) const WORDS: u32 = 147280;
-pub(crate) const SENTENCES: u32 = 151990;
+pub(crate) const GRAPHEMES: u32 = 142280;
+pub(crate) const WORDS: u32 = 146693;
+pub(crate) const SENTENCES: u32 = 151403;
 /// Runs of what character.rs and bidi.rs have, and how many code points each has.
-pub(crate) const CATEGORY: u32 = 158796;
-pub(crate) const SCRIPT: u32 = 167176;
-pub(crate) const JOINS: u32 = 171789;
-pub(crate) const BIDI: u32 = 173718;
+pub(crate) const CATEGORY: u32 = 158209;
+pub(crate) const SCRIPT: u32 = 166589;
+pub(crate) const JOINS: u32 = 171202;
+pub(crate) const BIDI: u32 = 173131;
 /// The scripts of a character that has several, by their numbers.
-pub(crate) const ALSO: u32 = 176364;
+pub(crate) const ALSO: u32 = 175777;
 /// The other half of a bracket: twice the code point, one more where this one opens.
-pub(crate) const BRACKETS: u32 = 190810;
+pub(crate) const BRACKETS: u32 = 190223;
 /// What a code point is apart in one canonical step: one, or two.
-pub(crate) const STEPS: u32 = 179681;
-pub(crate) const MIRRORS: u32 = 191449;
+pub(crate) const STEPS: u32 = 179094;
+pub(crate) const MIRRORS: u32 = 190862;
 /// ISO 15924's codes of the scripts, by their numbers.
 pub(crate) static SCRIPT_CODES: &[[u8; 4]] = &[
     *b"Adlm", *b"Aghb", *b"Ahom", *b"Arab", *b"Armi", *b"Armn", *b"Avst", *b"Bali", *b"Bamu",

@@ -117,7 +117,13 @@ fn drawn(picture: &Picture<&List>, count: usize, part: Area) -> Tile {
 
 /// How many tiles are kept as the page becomes another, and of how many what is below the dialog's ground.
 fn kept(change: impl FnOnce(&mut List)) -> [usize; 2] {
-    let (before, mut after) = (page(), page());
+    kept_from(|_| (), change)
+}
+
+/// The same from a page that was changed before.
+fn kept_from(first: impl FnOnce(&mut List), change: impl FnOnce(&mut List)) -> [usize; 2] {
+    let (mut before, mut after) = (page(), page());
+    first(&mut before);
     change(&mut after);
     let [old, new] = [&before, &after].map(|list| Picture::new(list, AREA));
     let [others, items] = [&before, &after].map(|list| 0..list.items.len());
@@ -208,6 +214,30 @@ fn a_tile_that_nothing_changed_in_is_kept() {
         (40..70).contains(&tiles) && tiles == below,
         "{tiles} {below}"
     );
+    // One that stands behind that which is in it.
+    let nested = |list: &mut List| {
+        list.clips.push(Clip {
+            parent: None,
+            transform: None,
+            shape: rect([0.0, 0.0, 90.0, 160.0]),
+        });
+        list.clips[0].parent = Some(1);
+    };
+    let [tiles, below] = kept(nested);
+    assert!(
+        (40..70).contains(&tiles) && tiles == below,
+        "{tiles} {below}"
+    );
+    let moved = |list: &mut List| {
+        nested(list);
+        list.clips[1].shape = rect([0.0, 0.0, 60.0, 160.0]);
+    };
+    let [tiles, below] = kept_from(nested, moved);
+    assert!(
+        (40..79).contains(&tiles) && tiles == below,
+        "{tiles} {below}"
+    );
+    assert_eq!(kept_from(nested, nested), [all; 2]);
     let [tiles, _] = kept(|list| list.groups[0].opacity = 0.2);
     assert!((50..80).contains(&tiles), "{tiles}");
     // The ground is another, and so is all that it blurs or nothing of that.

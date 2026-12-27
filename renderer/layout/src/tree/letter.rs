@@ -10,7 +10,7 @@
 //! Residual. Not covered: the place in the text that a point on a letter which floats is at. The next diff builds: the node beside the lines
 //! of such a box. Absence shows as: a selection from a drop cap that begins before the paragraph.
 
-use super::{BoxNode, Builder, Content, Item, Owned, Run, SPACE, ShownId, Source, transformed};
+use super::{BoxNode, Builder, Content, Item, Owned, Run, ShownId, Source, transformed};
 use crate::store::{Contents, One};
 use crate::style::{BoxStyle, Collapse, Inner, Outer, Part, TextStyle};
 use renderer_css::style::Style;
@@ -154,8 +154,7 @@ impl Builder {
         (around, style, shown): Around<'_>,
         of: Ref<Node>,
     ) {
-        let behind = run.lines.units.last().copied().unwrap_or(SPACE);
-        let all = transformed(units, style.case(), behind);
+        let all = transformed(units, style);
         self.boxes.wants.text(style, &all);
         let begins = match &self.seeks {
             Some(_) => begins(units, style.collapse != Collapse::Collapse),
@@ -179,7 +178,7 @@ impl Builder {
         let first = run.lines.items.len() as u32;
         let mut before = 0;
         if let Some((element, count)) = letter {
-            before = transformed(&units[..count], style.case(), behind).len();
+            before = transformed(&units[..count], style).len();
             let made = self.letter((source, contents), (element, around), &units[..count]);
             run.append(made);
         }
@@ -213,7 +212,7 @@ impl Builder {
     ) -> Run {
         let style = source.letter(element, around);
         let styled = contents.styles.of(source.store(), &style);
-        let units = transformed(units, styled.text.case(), SPACE);
+        let units = transformed(units, &styled.text);
         self.boxes.wants.text(&styled.text, &units);
         let shown = self.show(Some(&style), element);
         let mut run = Run::default();

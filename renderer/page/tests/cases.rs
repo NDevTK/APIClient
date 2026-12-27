@@ -1444,23 +1444,3 @@ fn columns_in_columns_break_where_they_do_in_chrome() {
 fn an_item_fits_in_its_line_as_in_chrome() {
     check("flex-lines");
 }
-
-#[test]
-fn a_table_between_insets_is_as_large_as_in_chrome() {
-    check("tables-away");
-}
-
-#[test]
-fn a_clip_leaves_what_it_does_in_chrome() {
-    check("clip");
-}
-
-#[test]
-fn a_text_has_the_case_that_it_has_in_chrome() {
-    check("text-transform");
-}
-
-#[test]
-fn a_fixed_table_has_the_columns_that_it_has_in_chrome() {
-    check("table-fixed");
-}

@@ -23,7 +23,6 @@ use renderer_js::machine::{Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
-use renderer_layout::shape;
 use renderer_layout::style::Overflow;
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
@@ -353,22 +352,6 @@ fn port(view: &View<'_>, r: Ref<Node>, margin: Option<&Margin>) -> Option<Rect> 
     })
 }
 
-/// css-masking-1 §6.2: what the `clip` of an element leaves of it and of what is in it.
-fn cut(view: &View<'_>, r: Ref<Node>) -> Option<Sides> {
-    let own = view.own(r)?;
-    if !own.style.is_out_of_flow() {
-        return None;
-    }
-    let [left, top, right, bottom] = shape::clipped(&view.style(r), own.area[1])?;
-    let [x, y, ..] = view.rect(r);
-    Some([
-        x + left.pixels(),
-        y + top.pixels(),
-        x + right.pixels(),
-        y + bottom.pixels(),
-    ])
-}
-
 /// What the boxes around targets leave of what is in them, each found once while nothing moves, by the root and how much what scrolls is
 /// grown. None for a box that is not in the root.
 type Left = HashMap<
@@ -400,7 +383,6 @@ fn left_by(view: &View<'_>, asks: &Asks, r: Option<Ref<Node>>, known: &mut Left)
             Some(port) => common(left, sides(port)),
             None => left,
         });
-        left = left.map(|left| cut(view, r).map_or(left, |cut| common(left, cut)));
         known.insert(r, left);
     }
     left
@@ -437,7 +419,6 @@ fn seen(view: &View<'_>, asks: &Asks, target: Ref<Node>, known: &mut Left) -> Se
         None => window(view),
     };
     let of_root = grown(of_root, &asks.root_margin);
-    let left = cut(view, target).map_or(left, |cut| common(left, cut));
     let [left, top, right, bottom] = common(common(sides(rect), left), sides(of_root));
     let is_met = left <= right && top <= bottom;
     let found = is_met.then_some([left, top, right - left, bottom - top]);

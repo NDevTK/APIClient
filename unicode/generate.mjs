@@ -130,11 +130,6 @@ const full = (field, column) => {
   for (const f of special) to.set(hex(f[0]), f[column].split(' ').map(hex));
   return [...to].filter(([c, [a, ...more]]) => more.length || a !== c);
 };
-// The title case, where it is not the uppercase: that of a letter that is two, and of one that stays as it is.
-const titles = new Map(files.UnicodeData.filter((f) => f[14] || f[12]).map((f) => [hex(f[0]), [hex(f[14] || f[12])]]));
-for (const f of special) titles.set(hex(f[0]), f[2].split(' ').map(hex));
-const uppers = new Map(full(12, 3));
-const title = [...titles].filter(([c, to]) => `${uppers.get(c) ?? c}` !== `${to}`);
 
 // UAX #15: what a character comes apart into, all the way, and which two become one.
 const apart = new Map(), compatible = new Set();
@@ -302,7 +297,6 @@ const texts = (rows) => {
 };
 place('LOWER', () => texts(full(13, 1)));
 place('UPPER', () => texts(full(12, 3)));
-place('TITLE', () => texts(title));
 place('CANONICAL', () => texts(canonical));
 place('COMPATIBILITY', () => texts(compatibility));
 place('CLASSES', () => texts(classes));
@@ -338,7 +332,6 @@ pub(crate) const FOLD: u32 = ${places.get('FOLD')};
 /// Of these, each code point has a sequence of others.
 pub(crate) const LOWER: u32 = ${places.get('LOWER')};
 pub(crate) const UPPER: u32 = ${places.get('UPPER')};
-pub(crate) const TITLE: u32 = ${places.get('TITLE')};
 pub(crate) const CANONICAL: u32 = ${places.get('CANONICAL')};
 pub(crate) const COMPATIBILITY: u32 = ${places.get('COMPATIBILITY')};
 pub(crate) const CLASSES: u32 = ${places.get('CLASSES')};
