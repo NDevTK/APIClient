@@ -1,8 +1,9 @@
 //! css-cascade-5 §4.4 Computed Values: what a specified value comes to on an element, lengths in pixels, angles in degrees, times in
 //! seconds, colours as numbers.
 //!
-//! Residual. Not covered: units of a font's metrics, which are half an em as css-values-4 §6.1.1 has it for a font that says nothing. The
-//! next diff builds: the metrics, with the fonts. Absence shows as: a width in `ch` that is not Chrome's.
+//! Residual. Not covered: `ch` and `ic` along vertical lines, and `lh` of a height that is `normal`, which is the font's. The next diffs
+//! build: how high a character is; and the height of a font's line beside its shares. Absence shows as: a box of so many `lh` that is off by a
+//! pixel.
 
 use crate::calc::{canonical, compute};
 use crate::color::{NAMED, SYSTEM};
@@ -14,8 +15,115 @@ use crate::numeric::{Measure, Unit};
 use crate::style::Computed;
 use crate::value::{Item, Values};
 use renderer_base::Text;
-use std::sync::{Arc, OnceLock};
+use renderer_base::hash::Seeded;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use url::Base;
+
+/// css-values-4 §6.1.1: what the units of a font are of its size.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Shares {
+    pub ex: f64,
+    pub cap: f64,
+    pub ch: Wide,
+    pub ic: Wide,
+}
+
+/// How wide a character is, in units of which an em has so many.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Wide {
+    pub units: u32,
+    pub per_em: u32,
+}
+
+impl Wide {
+    /// Of a font of this size, which FreeType cuts to 1/64 of a pixel, and a unit of it to 1/65536 of that.
+    fn of(self, size: f64) -> f64 {
+        let unit = ((size * 64.0).trunc() * 65536.0 / f64::from(self.per_em)).round();
+        f64::from(self.units) * unit / (64.0 * 65536.0)
+    }
+}
+
+/// Those of a font that says nothing.
+impl Default for Shares {
+    fn default() -> Shares {
+        Shares {
+            ex: 0.5,
+            cap: 1.0,
+            ch: Wide {
+                units: 1,
+                per_em: 2,
+            },
+            ic: Wide {
+                units: 1,
+                per_em: 1,
+            },
+        }
+    }
+}
+
+/// The values by which the first font of a style is chosen, as `FACE` names them.
+pub type Face = [Computed; 5];
+
+pub const FACE: [&str; 5] = [
+    "font-family",
+    "font-weight",
+    "font-style",
+    "font-stretch",
+    "font-variation-settings",
+];
+
+/// What is known of fonts, and which of them styles asked for that are not. Who measures them puts another table in its place, by which the
+/// styles are made again.
+#[derive(Default, Debug)]
+pub struct Fonts {
+    known: HashMap<Face, Shares, Seeded>,
+    asked: Mutex<HashSet<Face, Seeded>>,
+    is_old: AtomicBool,
+}
+
+impl PartialEq for Fonts {
+    fn eq(&self, other: &Fonts) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Fonts {
+    fn asks(&self) -> MutexGuard<'_, HashSet<Face, Seeded>> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn shares(&self, face: Face) -> Shares {
+        match self.known.get(&face) {
+            Some(shares) => *shares,
+            None => {
+                self.asks().insert(face);
+                Shares::default()
+            }
+        }
+    }
+
+    pub fn asked(&self) -> Vec<Face> {
+        self.asks().iter().cloned().collect()
+    }
+
+    /// The table with these, which stands in the place of this one.
+    pub fn with(&self, found: Vec<(Face, Shares)>) -> Fonts {
+        self.is_old.store(true, Ordering::Relaxed);
+        let mut known = self.known.clone();
+        known.extend(found);
+        Fonts {
+            known,
+            ..Fonts::default()
+        }
+    }
+
+    /// Another table stands in its place.
+    pub fn is_old(&self) -> bool {
+        self.is_old.load(Ordering::Relaxed)
+    }
+}
 
 /// What values ask outside of the style around.
 #[derive(Clone, PartialEq, Debug)]
@@ -27,6 +135,7 @@ pub struct Environment {
     pub sizes: [f64; 2],
     /// What an address is relative to.
     pub base: Option<Arc<Base>>,
+    pub fonts: Arc<Fonts>,
 }
 
 impl Default for Environment {
@@ -36,6 +145,7 @@ impl Default for Environment {
             quirks: false,
             sizes: [16.0, 13.0],
             base: None,
+            fonts: Arc::default(),
         }
     }
 }
@@ -52,6 +162,9 @@ pub struct Context<'a> {
     pub line: f64,
     pub root_size: f64,
     pub root_line: f64,
+    /// What is known of the fonts of the two.
+    pub font: &'a dyn Fn() -> Shares,
+    pub root_font: &'a dyn Fn() -> Shares,
     /// The colours are those of the dark scheme.
     pub dark: bool,
     /// The element's place among its siblings from 1, and how many they are.
@@ -94,6 +207,8 @@ impl Context<'_> {
             line: size * NORMAL_LINE,
             root_size: size,
             root_line: size * NORMAL_LINE,
+            font: &Shares::default,
+            root_font: &Shares::default,
             dark: false,
             place: &|| (1, 1),
             containers: &|| [None; 2],
@@ -126,10 +241,14 @@ impl Context<'_> {
         let one = match unit {
             Unit::Em => self.size,
             Unit::Rem => self.root_size,
-            Unit::Ex | Unit::Ch => self.size / 2.0,
-            Unit::Cap | Unit::Ic => self.size,
-            Unit::Rex | Unit::Rch => self.root_size / 2.0,
-            Unit::Rcap | Unit::Ric => self.root_size,
+            Unit::Ex => self.size * (self.font)().ex,
+            Unit::Ch => (self.font)().ch.of(self.size),
+            Unit::Cap => self.size * (self.font)().cap,
+            Unit::Ic => (self.font)().ic.of(self.size),
+            Unit::Rex => self.root_size * (self.root_font)().ex,
+            Unit::Rch => (self.root_font)().ch.of(self.root_size),
+            Unit::Rcap => self.root_size * (self.root_font)().cap,
+            Unit::Ric => (self.root_font)().ic.of(self.root_size),
             Unit::Lh => self.line,
             Unit::Rlh => self.root_line,
             Unit::Vw | Unit::Svw | Unit::Lvw | Unit::Dvw => width / 100.0,

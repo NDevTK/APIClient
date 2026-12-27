@@ -30,6 +30,7 @@ use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
+use renderer_layout::lines::There;
 use std::sync::Arc;
 
 pub const WINDOW: &[Built] = &[steps("getComputedStyle", 1, get)];
@@ -98,6 +99,13 @@ pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
         s.work.rest();
         return Err(Next::More);
     }
+    if sheets::measures(s.interpreter, &styled) == There::Comes {
+        return Err(Next::Outside);
+    }
+    if styled.is_old() {
+        return Err(Next::More);
+    }
+    let answers = Answers::new(s.interpreter.store, s.mem);
     let goes_by_size = styled.goes_by_size(&answers, element);
     if !styled.boxes.is_done() && goes_by_size {
         boxes::styles_ready(s)?;

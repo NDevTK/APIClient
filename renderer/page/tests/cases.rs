@@ -1484,3 +1484,13 @@ fn a_text_has_the_case_that_it_has_in_chrome() {
 fn a_fixed_table_has_the_columns_that_it_has_in_chrome() {
     check("table-fixed");
 }
+
+#[test]
+fn the_units_of_a_font_come_to_what_they_do_in_chrome() {
+    check("font-units");
+}
+
+#[test]
+fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
+    check("scroll-bars-by-a-part");
+}
