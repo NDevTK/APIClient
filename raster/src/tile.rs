@@ -57,6 +57,15 @@ impl Tile {
         to
     }
 
+    /// Has the pixels of another picture that lies in its area.
+    pub fn put(&mut self, part: &Tile) {
+        let rows = part.pixels.chunks_exact(part.area.width().max(1) as usize);
+        for (y, row) in (part.area.top..).zip(rows) {
+            let place = self.within(y, part.area.left, part.area.right);
+            self.pixels[place].copy_from_slice(row);
+        }
+    }
+
     /// Its pixels, which are gone from it.
     pub fn take(mut self) -> Vec<Pixel> {
         std::mem::take(&mut self.pixels)
