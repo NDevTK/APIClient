@@ -28,7 +28,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 
 record! {
-    /// §8.1.4.1 "module script".
+    /// §8.1.4.1 "module script", and of a "classic script" from outside what its `import()`s go by.
     pub struct Script = 65 {
         /// A `State`.
         state: u16,
@@ -38,7 +38,8 @@ record! {
         credentials: u16,
         /// The request that brought it, or none for an inline one.
         request: Ref<Request>,
-        /// Its "base URL", which for one from outside is the address it came from.
+        /// Its "base URL", which for one from outside is the address it came from. Null for the `about:blank` of a classic script whose
+        /// "muted errors" are true.
         address: Value,
         /// Its "referrer policy" as a text.
         policy: Value,
@@ -120,13 +121,19 @@ pub struct Options {
     pub how: How,
     pub policy: Value,
     pub by: Ref<Request>,
+    /// Whether what names it has no referrer to say.
+    pub is_unnamed: bool,
 }
 
 impl Options {
     /// Those of a script that no other one names.
     pub fn of(how: How, policy: Value) -> Options {
-        let by = Ref::NONE;
-        Options { how, policy, by }
+        Options {
+            how,
+            policy,
+            by: Ref::NONE,
+            is_unnamed: false,
+        }
     }
 
     /// §8.1.4.2 "descendant script fetch options" of what a script imports.
@@ -139,9 +146,43 @@ impl Options {
         Options {
             how,
             policy: of.policy,
-            by: of.request,
+            by: match of.address {
+                Value::NULL => Ref::NONE,
+                _ => of.request,
+            },
+            is_unnamed: of.address == Value::NULL,
         }
     }
+}
+
+/// "Create a classic script" for the reply to `r`, as far as its `import()`s go by it: its [[HostDefined]].
+///
+/// Residual. Not covered: Chrome 159 lets the `Referrer-Policy` of a classic script's reply have no part in this, and here one that has the
+/// attribute `crossorigin` is none that the zone can tell from a module script, whose reply does state that. The next diff builds: which of both
+/// `Asked::by` names. Absence shows as: a `Referer` cut by such a header on what a classic script with `crossorigin` imports.
+pub fn classic(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Request>,
+    reply: Ref<body::Response>,
+) -> Value {
+    let of = mem.get(r);
+    let (mut how, element, policy, asked) = (of.how(), of.element, of.policy, of.address);
+    if how.mode == How::NO_CORS {
+        how.credentials = How::SAME_ORIGIN;
+    }
+    let policy = match policy {
+        Value::HOLE => script::policy_attribute(interpreter, mem, element),
+        stated => stated,
+    };
+    let address = match body::is_opaque(mem, reply) {
+        true => Value::NULL,
+        false => body::shown_address(interpreter.store, mem, reply, asked),
+    };
+    let made = make(mem, address, Options::of(how, policy));
+    let new = mem.edit(made);
+    (new.state, new.request) = (State::Ready as u16, r);
+    value(made)
 }
 
 /// The "module map" of the document or the worker that runs.
@@ -191,6 +232,9 @@ fn load(
     of.module = value(r);
     of.integrity = integrity;
     (of.by, of.policy) = (options.by, options.policy);
+    if options.is_unnamed {
+        of.referrer = Value::name(Name::EMPTY.0);
+    }
     mem.edit(r).request = request;
     worker::asks_for(interpreter, mem, request);
     request::ask(interpreter, mem, request);
@@ -503,7 +547,7 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
                 Err(error) => s.mem.edit(me).error = error,
                 Ok(code) => {
                     let address = s.mem.get(me).address;
-                    let module = s.interpreter.new_module(s.mem, code, address);
+                    let module = s.interpreter.new_module(s.mem, code, address, value(me));
                     s.mem.edit(me).module = module;
                     if let Err(why) = imports(s.interpreter, s.mem, me) {
                         let error = s.interpreter.type_error(s.mem, &why);
@@ -586,19 +630,6 @@ fn imports(
     Ok(())
 }
 
-/// The module script whose base URL this is, or none.
-///
-/// Residual. Not covered: an `import()` of a classic script from outside, whose address is the referrer, and whose options are what is asked with.
-/// The next diff builds: a list of these beside the module map. Absence shows as: the document's address in the `Referer` of what it imports.
-fn named(interpreter: &Interpreter<'_>, mem: &mut Mem, base: Value) -> Option<Ref<Script>> {
-    let store: &Store = interpreter.store;
-    let base = text::whole(store, mem, base).to_string();
-    let map = map_of(interpreter, mem);
-    let all = (0..mem.get(map).end()).filter_map(|i| Map::entry(mem, map, i));
-    let mut all = all.map(|entry| script(entry.value));
-    all.find(|of| text::whole(store, mem, mem.get(*of).address).to_string() == base)
-}
-
 /// Begins the next `import()` of the path. What ends it at once, the operands of `Machine::EndImport`, where nothing is to be
 /// fetched for it, or nothing where it waits.
 pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<Option<[Value; 3]>> {
@@ -606,18 +637,39 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
     let store: &Store = interpreter.store;
     let attributes = wanted.attributes.as_chunks::<2>().0;
     let attributes: Vec<_> = attributes.iter().map(|pair| (pair[0], pair[1])).collect();
-    let base = match wanted.script {
-        Value::UNDEFINED => {
+    let empty = Value::name(Name::EMPTY.0);
+    let mut options = Options::of(How::FETCH, empty);
+    let base = match wanted.host {
+        Value::UNDEFINED | Value::NULL => {
+            // Chrome 159 says no referrer for the text of a timer, which no script evaluates.
+            options.is_unnamed = wanted.host == Value::NULL;
             let document = window::document(interpreter, mem);
             address::base_of(interpreter, mem, document)
         }
-        script => script,
+        host => {
+            let by = script(host);
+            options = Options::below(mem, by);
+            mem.get(by).address
+        }
+    };
+    let is_muted = base == Value::NULL;
+    let base = match is_muted {
+        true => Value::name(store.name("about:blank").0),
+        false => base,
     };
     // Chrome 159 says less of a specifier here than where a module names it.
     let kind = kind_of(store, mem, &attributes);
     let specifier = url_record::text_of(store, mem, wanted.specifier);
     let said = text::whole(store, mem, specifier).to_string();
-    let short = |_| format!("Failed to resolve module specifier '{said}'");
+    let short = |_| {
+        let why = match is_muted {
+            true => {
+                ". The base URL is about:blank because import() is called from a CORS-cross-origin script."
+            }
+            false => "",
+        };
+        format!("Failed to resolve module specifier '{said}'{why}")
+    };
     let found = kind.and_then(|kind| {
         let address = import_map::resolve(interpreter, mem, base, specifier);
         Ok((address.map_err(short)?, kind))
@@ -628,10 +680,6 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
             let error = interpreter.type_error(mem, &why);
             return Some(Some([wanted.promise, Value::HOLE, error]));
         }
-    };
-    let options = match named(interpreter, mem, base) {
-        Some(by) => Options::below(mem, by),
-        None => Options::of(How::FETCH, Value::name(Name::EMPTY.0)),
     };
     let root = load(interpreter, mem, address, kind, options, None);
     let graph = begin(mem, root, wanted.promise);

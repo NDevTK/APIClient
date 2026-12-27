@@ -121,17 +121,16 @@ impl Step<'_, '_> {
         read(self, text, Entry::Valued, into, then)
     }
 
-    /// The script that was read as a function to call with the global object, or the SyntaxError of a text that is none. `script`:
-    /// where it was loaded from, which its `import()`s are looked for from.
-    /// `shown`: what the stack of an error says instead, or a hole for the same.
+    /// The script that was read as a function to call with the global object, or the SyntaxError of a text that is none. `host`: its
+    /// [[HostDefined]], which who loads what its `import()`s ask for has back. `shown`: the address that the stack of an error says.
     pub fn script_read(
         &mut self,
         from: usize,
-        script: Value,
+        host: Value,
         shown: Value,
     ) -> Result<Ref<Object>, Value> {
         let (code, form) = (self.code_read(from)?, Form::Plain);
-        let root = self.interpreter.root(self.mem, script, Value::HOLE, shown);
+        let root = self.interpreter.root(self.mem, host, Value::HOLE, shown);
         Ok(self.interpreter.closure(self.mem, code, root, form))
     }
 
@@ -199,17 +198,17 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// What a text stands in that the page's own call in the cell, as `Next::Caller` puts it, has evaluated: its `import()`s are looked for
-/// from where that call's text was loaded.
+/// What a text stands in that the page's own call in the cell, as `Next::Caller` puts it, has evaluated: it has the [[HostDefined]] of that
+/// call's text, and null where no call of the page evaluates it.
 fn root_by(s: &mut Step<'_, '_>, by: usize) -> Ref<Environment> {
     let by = s.at(by);
-    let mut script = Value::UNDEFINED;
+    let mut host = Value::NULL;
     if by != Value::UNDEFINED {
         let calls = s.mem.get(Row::at(by)).cells;
         let caller = trace::Call::at(s.mem, calls, 0).expect("a call");
-        script = s.interpreter.loaded_as(s.mem, caller.callee);
+        host = s.interpreter.host_of(s.mem, caller.callee);
     }
-    s.interpreter.root(s.mem, script, Value::HOLE, by)
+    s.interpreter.root(s.mem, host, Value::HOLE, by)
 }
 
 /// §20.2.1.1.1 CreateDynamicFunction ( constructor, newTarget, kind, parameterArgs, bodyArg ).

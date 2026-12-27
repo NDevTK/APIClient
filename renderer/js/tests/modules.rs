@@ -35,7 +35,7 @@ fn load(interpreter: &Interpreter<'_>, world: &mut World, files: Files<'_>, firs
                 Step::Gap(gap) => panic!("{at}: {}", gap.what),
             }
         };
-        let module = interpreter.new_module(mem, code, Value::name(name.0));
+        let module = interpreter.new_module(mem, code, Value::name(name.0), Value::NULL);
         interpreter.keep_module(mem, path, name, module);
         let requests = interpreter.requests_of(mem, module);
         wanted.extend(requests.iter().map(|r| store.text(r.specifier).to_string()));

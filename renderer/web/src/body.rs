@@ -396,6 +396,11 @@ pub fn is_ok(mem: &Mem, r: Ref<Response>) -> bool {
     (200..300).contains(&mem.get(r).status)
 }
 
+/// Whether it is an "opaque filtered response", which makes what is of it CORS-cross-origin.
+pub fn is_opaque(mem: &Mem, r: Ref<Response>) -> bool {
+    mem.get(r).kind == Filter::Opaque as u16
+}
+
 /// §2.2.6 "filtered response" of what a page is given.
 pub fn filtered(mem: &mut Mem, r: Ref<Response>) {
     if mem.get(r).kind < Filter::Opaque as u16 {
