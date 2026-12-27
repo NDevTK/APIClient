@@ -457,6 +457,13 @@ fn parts(page: &mut Page, fields: &[Field]) {
     for of in fields.chunk_by(|a, b| a.part == b.part) {
         put!(page, "<div class=part><i>{}</i>", of[0].part);
         for field in &of[..of.len().min(SHOWN)] {
+            if field.name.is_empty() {
+                put!(
+                    page,
+                    "<span class='of own'><i>an attacker\u{2019}s, which part is not known</i></span>"
+                );
+                continue;
+            }
             let class = if field.is_attackers { " own" } else { "" };
             put!(
                 page,

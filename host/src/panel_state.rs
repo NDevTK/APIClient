@@ -100,10 +100,11 @@ pub enum RowTone {
     Proven,
 }
 
-/// A part of a request that has a name, with one value that can be sent there. None where no run saw one.
+/// A part of a request that has a name, with one value that can be sent there. None where no run saw one. Without a name it is all of a
+/// `part`, of which an attacker chooses something and nothing says what.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
-    /// `path`, `query` or `body`.
+    /// `address`, `path`, `query` or `body`.
     pub part: &'static str,
     pub name: String,
     pub example: Option<String>,

@@ -14,6 +14,7 @@ use apiclient_view::surface::{
 use apiclient_view::unknown::spelled;
 
 use crate::panel_state::{Attack, Mark, RowRef, RowTone, RowView, Section};
+use crate::plain_words;
 use crate::poc_steps;
 use crate::record_detail;
 use crate::request_text::RequestText;
@@ -202,7 +203,12 @@ pub fn api(a: &ApiRow) -> Record {
         let headers = of.headers.iter().flat_map(|(_, names)| names);
         of.address.iter().chain(headers).chain(&of.body)
     });
-    engine.extend(roots.map(String::as_str));
+    let roots: Vec<String> = roots.cloned().collect();
+    engine.extend(roots.iter().map(String::as_str));
+    let inputs = a.input_class.iter().flatten().map(|i| &i.source);
+    let sources: Vec<String> = roots.iter().chain(inputs).cloned().collect();
+    let sources = plain_words::sources(&sources, &a.partition);
+    engine.push(&sources);
     engine.extend(view.fields.iter().filter_map(|f| f.example.as_deref()));
     engine.extend(said.iter().map(String::as_str));
     let text = lower(&engine);
