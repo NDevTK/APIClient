@@ -52,16 +52,12 @@ fn main() {
     });
     let sheet = sheet.expect("it was read");
     let sheets = vec![
-        Used {
-            origin: Origin::Browser,
-            sheet: renderer_css::browser_sheet::read(&page.store),
-            base: None,
-        },
-        Used {
-            origin: Origin::Author,
-            sheet,
-            base: None,
-        },
+        Used::whole(
+            Origin::Browser,
+            renderer_css::browser_sheet::read(&page.store),
+            None,
+        ),
+        Used::whole(Origin::Author, sheet, None),
     ];
     let mut rules = Rules::default();
     let index = least(times, || {

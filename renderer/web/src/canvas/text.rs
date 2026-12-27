@@ -10,6 +10,7 @@ use super::{Context, element, known, style};
 use crate::given::Given;
 use crate::member::{Faces, does, thread};
 use crate::platform;
+use crate::{sheets, window};
 use raster::matrix::Matrix;
 use raster::path::Rect;
 use renderer_canvas::text::Set as Drawn;
@@ -21,7 +22,7 @@ use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
 use renderer_layout::lines::There;
-use renderer_layout::style::TextStyle;
+use renderer_layout::style::{PageFaces, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use std::sync::Arc;
 
@@ -67,13 +68,23 @@ fn declarations(store: &Store, mem: &Mem, state: Ref<Row>) -> String {
     all
 }
 
-/// The style that such declarations are, which goes by nothing else.
+/// The style that such declarations are, which goes by the faces of the page and nothing else.
 pub fn style(interpreter: &mut Interpreter<'_>, mem: &mut Mem, written: &str) -> Arc<TextStyle> {
+    let window = window::window(interpreter, mem);
+    let faces = match mem.get(window).fonts.some() {
+        Some(_) => sheets::styled(interpreter, mem).faces().clone(),
+        None => Arc::default(),
+    };
+    let canvases = &mut thread(interpreter).canvases;
+    if canvases.faces != faces {
+        canvases.styles.clear();
+        canvases.faces = faces.clone();
+    }
     if let Some(known) = thread(interpreter).canvases.styles.get(written) {
         return known.clone();
     }
     let made = style::alone(interpreter, mem, None, written);
-    let made = Arc::new(TextStyle::of(interpreter.store, &made));
+    let made = Arc::new(TextStyle::of(interpreter.store, &made, &faces));
     let styles = &mut thread(interpreter).canvases.styles;
     if styles.len() >= 256 {
         styles.clear();
@@ -157,7 +168,7 @@ impl Set {
             _ => {
                 let element = element(s).expect("a text is drawn by a context");
                 let style = style::style_of(s, element, "")?;
-                TextStyle::of(store, &style).is_rtl
+                TextStyle::of(store, &style, &PageFaces::default()).is_rtl
             }
         };
         let written = declarations(store, s.mem, state);

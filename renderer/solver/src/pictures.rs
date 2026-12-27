@@ -1,8 +1,5 @@
-//! The pictures of the visit: whenever its path rests and its page shows something else, the page is painted as it stands there.
-//!
-//! Residual. Not covered: a page whose script never rests, which has no picture before it does, and a box that a script scrolled and
-//! nothing else changed. The next diffs build: the task of a frame between the page's others in a renderer of the visit's own, which has
-//! real time to go by; and scroll areas beside the list. Absence shows as: a window that stays white while a page computes.
+//! The pictures of the visit: whenever its page shows something else, the page is painted as it stands where its path rests, and between two
+//! of its tasks while it does not.
 
 use crate::explorer::Explorer;
 use renderer_base::Work;
@@ -10,6 +7,12 @@ use renderer_faces::Shared;
 use renderer_heap::Root;
 use renderer_page::picture::{Painting, Picture, Shows};
 use std::task::Poll;
+
+/// How much more work than a picture took the page does before it has another while it does not rest: a load is made a fifth longer by its
+/// pictures at most.
+///
+/// A placeholder: Chrome 159 has a frame every 100 ms at least while it parses, and how long a picture takes was measured on no real site.
+const BETWEEN: u64 = 4;
 
 /// The page as it stood at a moment, in milliseconds since it began, by its own clock.
 struct Moment {
@@ -26,6 +29,9 @@ pub(crate) struct Pictures {
     seen: Option<Shows>,
     /// Whether it needs a font that comes.
     waits: bool,
+    /// The work of the visit's path as it was seen last, and that of the pictures since.
+    last: u64,
+    spent: u64,
 }
 
 impl Pictures {
@@ -44,6 +50,8 @@ impl Explorer<'_> {
             next: None,
             seen: None,
             waits: false,
+            last: 0,
+            spent: 0,
         });
     }
 
@@ -53,13 +61,24 @@ impl Explorer<'_> {
         pictures.is_some_and(|of| of.now.is_some() && !of.waits)
     }
 
-    /// The path that runs is the visit, and rests.
-    pub(crate) fn visit_rests(&mut self) {
-        let Some(shows) = self.pages.shows(&self.world) else {
+    /// Whether the visit, which did so much work, has another picture before it rests.
+    pub(crate) fn shows_more(&self, work: u64) -> bool {
+        let is_due = |of: &Pictures| {
+            let is_painted = of.now.is_none();
+            is_painted && work.saturating_sub(of.last) > of.spent * BETWEEN
+        };
+        self.pictures.as_ref().is_some_and(is_due)
+    }
+
+    /// The path that runs is the visit, which did so much work, and no task of it runs or it rests.
+    pub(crate) fn visit_shows(&mut self, work: u64) {
+        let (shows, at) = (self.pages.shows(&self.world), self.since());
+        let Some(pictures) = &mut self.pictures else {
             return;
         };
-        let at = self.since();
-        let Some(pictures) = &mut self.pictures else {
+        // It is asked again once more is done, be there a picture or none.
+        (pictures.last, pictures.spent) = (work, 0);
+        let Some(shows) = shows else {
             return;
         };
         if pictures.seen.replace(shows) == Some(shows) {
@@ -94,6 +113,7 @@ impl Explorer<'_> {
             .paint(&mut self.world, &mut painting, &faces, work);
         let root = self.leave();
         let pictures = self.pictures.as_mut().expect("just seen");
+        pictures.spent += work.charged();
         match step {
             Poll::Ready(Some(picture)) => {
                 let next = pictures.next.take();

@@ -256,10 +256,12 @@ impl Layouter {
             is_quirky: false,
             beside: BesideId::NONE,
             taken: LayoutUnit::ZERO,
+            above: LayoutUnit::ZERO,
+            more: LayoutUnit::ZERO,
             is_item: false,
             sets: [Set::Own; 2],
         };
-        let edges = edges(style, around[0]);
+        let edges = edges(style, [around[0]; 2]);
         let sums = [edges[LEFT] + edges[RIGHT], edges[TOP] + edges[BOTTOM]];
         let room =
             [0, 1].map(|axis: usize| (stands.room[axis] - stands.margins(axis)).max(sums[axis]));

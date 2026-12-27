@@ -3,6 +3,7 @@
 //! or the solver run.
 
 use crate::images::Files;
+use crate::layers::{Layer, layers};
 use apiclient_messages::picture::{Area, Frame, HOLDS, TILE, TILE_BYTES, Tile as Place, UNSHOWN};
 use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
@@ -27,15 +28,15 @@ pub enum Told {
     Shown(Document, u32, Area),
 }
 
-/// The column and the row of a tile on the page.
-type At = [u32; 2];
+/// The layer of a tile, and its column and its row on the page.
+type At = [u32; 3];
 
 #[derive(Default)]
 struct Drawing {
     waiting: VecDeque<(u32, Box<Page>)>,
-    /// What is drawn now, and the place of each of its tiles that are.
+    /// What is drawn now, and the place of each of its tiles that are, or none where a layer has nothing there.
     now: Option<Now>,
-    tiles: BTreeMap<At, u32>,
+    tiles: BTreeMap<At, Option<u32>>,
     /// The last frame's number, and those from the one that is shown on with the places that each has.
     last: u32,
     frames: VecDeque<(u32, Vec<u32>)>,
@@ -49,10 +50,14 @@ struct Drawing {
 struct Now {
     at: u32,
     size: [u32; 2],
+    window: [u32; 2],
     scrolled: [u32; 2],
+    bars: [u32; 2],
     wheels: u32,
     holds: Vec<Area>,
-    picture: Picture<Box<Items>>,
+    layers: Vec<Layer>,
+    list: Arc<Items>,
+    picture: Picture<Arc<Items>>,
 }
 
 /// A number of pixels as the raster counts them.
@@ -65,7 +70,9 @@ impl Now {
         let Page {
             painted,
             size,
+            window,
             scrolled,
+            bars,
             wheels,
             holds,
         } = *page;
@@ -86,14 +93,24 @@ impl Now {
             right: whole(size[0]),
             bottom: whole(size[1]),
         };
+        let list = Arc::new(painted.list);
         Now {
             at,
             size,
+            window,
             scrolled,
+            bars,
             wheels,
             holds,
-            picture: Picture::with_images(Box::new(painted.list), all, album.clone()),
+            layers: layers(&list, painted.still),
+            picture: Picture::with_images(list.clone(), all, album.clone()),
+            list,
         }
+    }
+
+    /// Whether its tiles are those of the other: one that was scrolled alone.
+    fn is_drawn_as(&self, other: &Now) -> bool {
+        self.size == other.size && self.layers == other.layers && self.list == other.list
     }
 }
 
@@ -118,24 +135,43 @@ impl Drawing {
         album: &Arc<Album>,
     ) -> Option<Frame> {
         if self.now.is_none() || !self.waiting.is_empty() && !self.is_new {
-            self.now = Some(Now::of(self.waiting.pop_front()?, album));
-            album.turn();
-            // They are free once the frames that have them are gone.
-            self.tiles.clear();
+            let mut new = Now::of(self.waiting.pop_front()?, album);
+            match self.now.take().filter(|old| new.is_drawn_as(old)) {
+                // With what was made for the tiles that are still to come.
+                Some(old) => new.picture = old.picture,
+                None => {
+                    album.turn();
+                    // They are free once the frames that have them are gone.
+                    self.tiles.clear();
+                }
+            }
+            self.now = Some(new);
             self.is_new = true;
         }
         let now = self.now.as_ref().expect("just seen");
         let [width, height] = now.size;
-        let missing = self
-            .wants
-            .iter()
-            .flat_map(|wants| tiles_of(wants, now.size));
-        let missing: Vec<At> = missing.filter(|at| !self.tiles.contains_key(at)).collect();
+        let window = Area {
+            left: 0,
+            top: 0,
+            right: now.window[0],
+            bottom: now.window[1],
+        };
+        let of_layer = |(number, layer): (u32, &Layer)| {
+            let wants = self.wants.as_ref().map(|wants| match layer.is_still {
+                true => &window,
+                false => wants,
+            });
+            let all = wants.map_or(Vec::new(), |wants| tiles_of(wants, now.size));
+            let all = all.into_iter();
+            all.map(move |[column, row]| [number, column, row])
+        };
+        let wanted: Vec<At> = (0..).zip(&now.layers).flat_map(of_layer).collect();
+        self.tiles.retain(|at, _| wanted.contains(at));
+        let mut missing = wanted;
+        missing.retain(|at| !self.tiles.contains_key(at));
         let mut is_more = self.is_new;
-        for [column, row] in missing {
-            let Some(place) = places.pop_first() else {
-                break;
-            };
+        for at in missing {
+            let [layer, column, row] = at;
             let [left, top] = [column, row].map(|at| whole(at * TILE));
             let side = whole(TILE);
             let mut tile = Tile::new(Part {
@@ -144,10 +180,20 @@ impl Drawing {
                 right: left + side,
                 bottom: top + side,
             });
-            tile.pixels.fill([0xFF; 4]);
-            now.picture.draw(&mut tile);
+            let items = now.layers[layer as usize].items.clone();
+            if !now.picture.is_near(items.clone(), tile.area) {
+                self.tiles.insert(at, None);
+                continue;
+            }
+            let Some(place) = places.pop_first() else {
+                break;
+            };
+            if layer == 0 {
+                tile.pixels.fill([0xFF; 4]);
+            }
+            now.picture.draw_items(items, &mut tile);
             memory.write(place as usize * TILE_BYTES, &tile.pixels);
-            self.tiles.insert([column, row], place);
+            self.tiles.insert(at, Some(place));
             is_more = true;
         }
         if !is_more {
@@ -155,13 +201,20 @@ impl Drawing {
         }
         self.is_new = false;
         self.last += 1;
-        let places = self.tiles.values().copied().collect();
+        let places = self.tiles.values().flatten().copied().collect();
         self.frames.push_back((self.last, places));
-        let tiles = self.tiles.iter().map(|([column, row], place)| Place {
-            place: *place,
-            column: *column,
-            row: *row,
-        });
+        let tiles = self
+            .tiles
+            .iter()
+            .filter_map(|([layer, column, row], place)| {
+                Some(Place {
+                    place: (*place)?,
+                    column: *column,
+                    row: *row,
+                    layer: *layer,
+                })
+            });
+        let still = |(number, layer): (u32, &Layer)| u32::from(layer.is_still) << number;
         Some(Frame {
             number: self.last,
             at: now.at,
@@ -170,8 +223,11 @@ impl Drawing {
             left: now.scrolled[0],
             top: now.scrolled[1],
             wheels: now.wheels,
+            across: now.bars[0],
+            down: now.bars[1],
             holds: List::new(now.holds.clone()).expect("no more than that"),
             ground: 0x00FF_FFFF,
+            stills: (0..).zip(&now.layers).map(still).sum(),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
         })
     }
@@ -179,17 +235,17 @@ impl Drawing {
     /// The places that a frame has which is shown or will be, or the picture that is drawn.
     fn held(&self) -> impl Iterator<Item = u32> + '_ {
         let frames = self.frames.iter().flat_map(|(_, places)| places);
-        frames.chain(self.tiles.values()).copied()
+        frames.chain(self.tiles.values().flatten()).copied()
     }
 }
 
 /// The tiles of a part of a page, those in its middle first.
-fn tiles_of(wants: &Area, size: [u32; 2]) -> Vec<At> {
+fn tiles_of(wants: &Area, size: [u32; 2]) -> Vec<[u32; 2]> {
     let along = |from: u32, to: u32, size: u32| from / TILE..to.min(size).div_ceil(TILE);
     let columns = along(wants.left, wants.right, size[0]);
     let rows = along(wants.top, wants.bottom, size[1]);
     let row = |row: u32| columns.clone().map(move |column| [column, row]);
-    let mut all: Vec<At> = rows.clone().flat_map(row).collect();
+    let mut all: Vec<[u32; 2]> = rows.clone().flat_map(row).collect();
     let middle = u64::from(rows.start) + u64::from(rows.end);
     all.sort_by_key(|[_, row]| (2 * u64::from(*row) + 1).abs_diff(middle));
     all

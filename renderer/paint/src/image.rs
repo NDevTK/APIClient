@@ -69,8 +69,18 @@ pub fn placed(
     if shown.is_empty() {
         return None;
     }
-    // gfx::MapRect of what is seen, from where it is drawn to the picture.
     let size = size.map(LayoutUnit::float);
+    Some((shown, part(style, (image, size), whole, shown)))
+}
+
+/// The part of a picture that a part of the rectangle shows which it is drawn over.
+pub fn part(
+    style: &Style,
+    (image, size): (Source, [f32; 2]),
+    whole: Rect,
+    shown: Rect,
+) -> Stretched {
+    // gfx::MapRect of what is seen, from where it is drawn to the picture.
     let by = [
         size[0] / (whole.right - whole.left),
         size[1] / (whole.bottom - whole.top),
@@ -91,12 +101,11 @@ pub fn placed(
     let is_smooth = !nearest
         .iter()
         .any(|word| has(style, "image-rendering", word));
-    let stretched = Stretched {
+    Stretched {
         image,
         size,
         from,
         is_smooth,
         alpha: 255,
-    };
-    Some((shown, stretched))
+    }
 }

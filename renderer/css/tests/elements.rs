@@ -39,11 +39,7 @@ fn elements_are_as_in_chrome() {
         let Poll::Ready(sheet) = read else {
             unreachable!("it rests with work left");
         };
-        let used = |origin, sheet| Used {
-            origin,
-            sheet,
-            base: None,
-        };
+        let used = |origin, sheet| Used::whole(origin, sheet, None);
         let sheets = vec![
             used(
                 Origin::Browser,

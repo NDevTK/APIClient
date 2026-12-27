@@ -4,17 +4,21 @@
 //! Each turn of the wheel is the page's to have, whose next frame says how many it had. The others move the window's picture at once,
 //! but where the page says that one may be for something else in it, which then waits for the page.
 //!
-//! Residual. Not covered: an area inside of the page that scrolls before its page has the turn, a box that stands still in the window
-//! while the page is moved under it, and a scroll bar. The next diff builds: the page's scroll areas as layers of the frame. Absence
-//! shows as: a header that jumps back as a page is scrolled whose scripts keep it from drawing.
+//! Residual. Not covered: an area inside of the page that scrolls before its page has the turn, and a scroll bar that is drawn and cannot be
+//! dragged. The next diff builds: the page's scroll areas as layers of the frame. Absence shows as: a list that moves late in a page whose
+//! scripts run long.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use apiclient_messages::picture::{Area, Frame, TILE, TILE_BYTES, TILES};
+use apiclient_messages::picture::{Area, Frame, TILE, TILE_BYTES, TILES, Tile};
 use apiclient_sandbox::region::Region;
 
 use crate::solving::PageId;
+use raster::list::{Item, List, Paint, Shape};
+use raster::mode::Mode;
+use raster::path::Rect;
+use raster::scroll_bar::{self, Range};
 
 /// A picture of a page that the zone has the renderer's word for.
 #[derive(Clone)]
@@ -81,6 +85,15 @@ pub fn first(size: [u32; 2]) -> Area {
         right,
         bottom,
     }
+}
+
+/// A colour multiplied by its alpha over one of the window. The renderer's word for it may be no such colour.
+fn over([r, g, b, alpha]: [u8; 4], below: u32) -> u32 {
+    let [_, x, y, z] = below.to_be_bytes();
+    let rest = 255 - u32::from(alpha);
+    let mixed =
+        |own: u8, below: u8| own.saturating_add(((u32::from(below) * rest + 127) / 255) as u8);
+    u32::from_be_bytes([0, mixed(r, x), mixed(g, y), mixed(b, z)])
 }
 
 #[derive(Default)]
@@ -190,11 +203,112 @@ impl PageView {
             .picture
             .as_ref()
             .map_or([0; 2], |of| [of.frame.width, of.frame.height]);
-        let room = [self.place.width, self.place.height];
+        let room = self.room();
         self.at = std::array::from_fn(|axis| {
             let most = size[axis].saturating_sub(room[axis]);
             self.at[axis].clamp(0.0, f64::from(most))
         });
+    }
+
+    /// How much of the page is seen: the area without its scroll bars.
+    fn room(&self) -> [u32; 2] {
+        let frame = self.picture.as_ref().map(|of| &of.frame);
+        let bars = frame.map_or([0; 2], |frame| [frame.across, frame.down]);
+        let Place { width, height, .. } = self.place;
+        [
+            width.saturating_sub(bars[0]),
+            height.saturating_sub(bars[1]),
+        ]
+    }
+
+    /// The bars and the corner between them, in the area's own pixels.
+    fn bars(&self, frame: &Frame) -> List {
+        let Place { width, height, .. } = self.place;
+        let [wide, high] = self.room();
+        let seen = [wide, high];
+        let whole = [frame.width, frame.height];
+        let scrolled = self.scrolled();
+        let range = |axis: usize| Range {
+            seen: seen[axis] as f32,
+            whole: whole[axis] as f32,
+            at: scrolled[axis] as f32,
+        };
+        let rect = |[left, top]: [u32; 2], [right, bottom]: [u32; 2]| {
+            Rect::new(left as f32, top as f32, right as f32, bottom as f32)
+        };
+        let mut all = Vec::new();
+        if wide < width {
+            let area = rect([wide, 0], [width, high]);
+            all.extend(scroll_bar::shapes(area, true, range(1)));
+        }
+        if high < height {
+            let area = rect([0, high], [wide, height]);
+            all.extend(scroll_bar::shapes(area, false, range(0)));
+        }
+        if wide < width && high < height {
+            let corner = Shape::Rect(rect([wide, high], [width, height]));
+            all.push((corner, scroll_bar::TRACK));
+        }
+        let item = |(shape, color)| Item {
+            transform: None,
+            clip: None,
+            group: None,
+            shape,
+            paint: Paint::Color(color),
+            mode: Mode::SrcOver,
+        };
+        List {
+            items: all.into_iter().map(item).collect(),
+            ..List::default()
+        }
+    }
+
+    fn paint_bars(&self, frame: &Frame, target: &mut [u32], across: u32) {
+        let Place {
+            left,
+            top,
+            width,
+            height,
+        } = self.place;
+        let list = self.bars(frame);
+        let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        let whole = raster::path::Area {
+            left: 0,
+            top: 0,
+            right: side(width),
+            bottom: side(height),
+        };
+        let [wide, high] = self.room().map(side);
+        let picture = raster::list::Picture::new(&list, whole);
+        for part in [
+            raster::path::Area {
+                left: wide,
+                ..whole
+            },
+            raster::path::Area {
+                top: high,
+                right: wide,
+                ..whole
+            },
+        ] {
+            if part.is_empty() {
+                continue;
+            }
+            let mut tile = raster::Tile::new(part);
+            picture.draw(&mut tile);
+            let rows = tile.pixels.chunks_exact(part.width() as usize);
+            for (y, row) in (part.top..).zip(rows) {
+                let start = (top as usize + y as usize) * across as usize;
+                let from = left as usize + part.left as usize;
+                let to = (from + row.len()).min(across as usize);
+                let Some(line) = target.get_mut(start + from.min(to)..start + to) else {
+                    break;
+                };
+                for (to, [r, g, b, _]) in line.iter_mut().zip(row) {
+                    *to = u32::from_be_bytes([0, *r, *g, *b]);
+                }
+            }
+        }
     }
 
     fn scrolled(&self) -> [u32; 2] {
@@ -231,9 +345,15 @@ impl PageView {
         for row in &mut rows {
             row[left.min(right) as usize..right as usize].fill(frame.ground & 0x00FF_FFFF);
         }
-        let [x, y] = self.scrolled().map(i64::from);
         let mut line = [[0; 4]; TILE as usize];
-        for tile in frame.tiles.iter() {
+        let mut tiles: Vec<&Tile> = frame.tiles.iter().collect();
+        tiles.sort_by_key(|tile| tile.layer);
+        for tile in tiles {
+            let [x, y] = match frame.stills >> tile.layer & 1 {
+                0 => self.scrolled(),
+                _ => [0; 2],
+            };
+            let [x, y] = [x, y].map(i64::from);
             // Where the tile begins in the window.
             let at = |at: u32, scrolled: i64, from: u32| {
                 i64::from(at) * i64::from(TILE) - scrolled + i64::from(from)
@@ -256,19 +376,23 @@ impl PageView {
                 let place = tile.place as usize * TILE_BYTES;
                 memory.read(place + inside as usize * size_of_val(&line), &mut line);
                 let line = &line[(from - across) as usize..];
-                for (to, [r, g, b, _]) in row.iter_mut().zip(line) {
-                    *to = u32::from_be_bytes([0, *r, *g, *b]);
+                for (to, own) in row.iter_mut().zip(line) {
+                    *to = match tile.layer {
+                        0 => u32::from_be_bytes([0, own[0], own[1], own[2]]),
+                        _ => over(*own, *to),
+                    };
                 }
             }
         }
+        self.paint_bars(frame, target, width);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::List;
-    use apiclient_messages::picture::{MEMORY, Tile};
+    use apiclient_messages::List as Few;
+    use apiclient_messages::picture::MEMORY;
 
     fn picture(number: u32, height: u32, (top, wheels): (u32, u32), holds: Vec<Area>) -> Picture {
         let memory = Region::new(MEMORY);
@@ -283,6 +407,7 @@ mod tests {
             place: 3,
             column: 0,
             row: 1,
+            layer: 0,
         };
         Picture {
             page: PageId::for_test(7),
@@ -295,9 +420,12 @@ mod tests {
                 left: 0,
                 top,
                 wheels,
-                holds: List::new(holds).expect("a few"),
+                across: 0,
+                down: 0,
+                holds: Few::new(holds).expect("a few"),
                 ground: 0x00AB_CDEF,
-                tiles: List::new(vec![tile]).expect("one"),
+                stills: 0,
+                tiles: Few::new(vec![tile]).expect("one"),
             }),
         }
     }
@@ -328,6 +456,47 @@ mod tests {
         assert!(view.turn((20.0, 20.0), (0.0, 9000.0)));
         assert_eq!(view.scrolled(), [0, 900]);
         assert!(!view.turn((20.0, 20.0), (0.0, 1.0)));
+    }
+
+    /// Half of a red one that stands still over a green one that goes by.
+    #[test]
+    fn a_layer_that_stands_still_is_over_what_goes_by() {
+        let mut view = PageView::default();
+        view.place(Place {
+            width: 300,
+            height: 100,
+            ..Place::default()
+        });
+        let below = picture(1, 1000, (100, 0), Vec::new());
+        let pixels = (TILE * TILE) as usize;
+        let red = vec![[128, 0, 0, 128]; pixels];
+        below.memory.write(4 * TILE_BYTES, &red);
+        let green = vec![[0, 200, 0, 255]; pixels];
+        below.memory.write(3 * TILE_BYTES, &green);
+        let tile = |place, layer| Tile {
+            place,
+            column: 0,
+            row: 0,
+            layer,
+        };
+        let frame = Frame {
+            stills: 2,
+            tiles: Few::new(vec![tile(4, 1), tile(3, 0)]).expect("two"),
+            ..Frame::clone(&below.frame)
+        };
+        view.show(Some(Picture {
+            frame: Arc::new(frame),
+            ..below
+        }));
+        let seen = |view: &PageView| {
+            let mut target = vec![1; 300 * 100];
+            view.paint(&mut target, 300);
+            [target[0], target[99 * 300]]
+        };
+        assert_eq!(seen(&view), [0x80_6400; 2]);
+        assert!(view.turn((20.0, 20.0), (0.0, 60.0)));
+        // The green one ends at row 256 of the page, 96 below the upper edge.
+        assert_eq!(seen(&view), [0x80_6400, 0xD5_6677]);
     }
 
     #[test]

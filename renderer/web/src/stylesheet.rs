@@ -6,16 +6,16 @@
 //! text that it stood in.
 //!
 //! Residual. Not covered: a declarations rule that a change puts beside other declarations, which one text cannot tell apart and which
-//! ends the path by its name; what the rules say beside `cssText`, their names for one; a sheet that `@import` names; and the error of
+//! ends the path by its name; what the rules say beside `cssText`, their names for one; and the error of
 //! an array of adopted sheets that is given something else by a method of arrays, which is left out. The next diffs build: a mark
-//! between such declarations; the members of each interface; the requests of imports; and an observable array. Absence shows as: a
+//! between such declarations; the members of each interface; and an observable array. Absence shows as: a
 //! visit that states the declarations rule as what it lacks, `CSSKeyframesRule.name` that is undefined, and a sheet that a page pushes
 //! to `adoptedStyleSheets` by mistake without an error.
 
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, web};
 use crate::tree::is_connected;
-use crate::{exception, platform, sheets, window};
+use crate::{exception, imports, platform, sheets, window};
 use renderer_base::Text;
 use renderer_css::block::Block;
 use renderer_css::rule_text::{self, Written};
@@ -1011,6 +1011,12 @@ fn insert_rule(call: &mut Call<'_, '_>, given: &Text, at: u32) -> Result<Value, 
         name(call.interpreter, call.mem, this);
     }
     changed(call.mem, this);
+    let owner = cell(call.mem, this, sheet::OWNER).as_object();
+    if own == Some(Stage::Imports)
+        && let Some(owner) = owner.filter(|owner| is_connected(call.mem, *owner))
+    {
+        imports::put_in(call.interpreter, call.mem, owner);
+    }
     Ok(Value::number(at.into()))
 }
 
@@ -1121,13 +1127,9 @@ pub const STYLE_SHEET: &[Built] = &[
     does("href", |call| {
         let this = call.this_node();
         let owner = cell(call.mem, this, sheet::OWNER);
-        let is_from_outside = owner
-            .as_object()
-            .is_some_and(|r| sheets::is_link(call.mem, r));
-        Ok(match is_from_outside {
-            true => cell(call.mem, this, sheet::ADDRESS),
-            false => Value::NULL,
-        })
+        let link = owner.as_object().filter(|r| sheets::is_link(call.mem, *r));
+        let href = link.and_then(|r| sheets::asked(call.interpreter, call.mem, r));
+        Ok(href.unwrap_or(Value::NULL))
     }),
     // It is no longer the sheet of an element that left its tree.
     does("ownerNode", |call| {

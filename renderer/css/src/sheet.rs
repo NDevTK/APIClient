@@ -1,8 +1,7 @@
 //! A style sheet as a content: what its text says, and nothing of the document that uses it. Its rules stand in one row in the order of
 //! the text, each before what it holds.
 //!
-//! Residual. Not covered: container conditions, what `@import` says behind its address, and the descriptors but for those of
-//! `@property`, which stand here as places in the text. The next diffs build: conditions over a container, with layout, which knows its
+//! Residual. Not covered: container conditions, and the descriptors but for those of `@property`, which stand here as places in the text. The next diffs build: conditions over a container, with layout, which knows its
 //! size; the fonts' descriptors with the fonts. Absence shows as: a rule in `@container` never holds, and a `@font-face` without a
 //! `src` is kept.
 
@@ -35,12 +34,35 @@ pub struct Sheet {
     pub values: Values,
     pub descriptors: Vec<Descriptor>,
     pub media: Vec<Media>,
+    pub imports: Vec<Import>,
+    pub faces: Vec<FontFace>,
     pub registered: Vec<Registered>,
     pub selectors: Selectors,
     /// The names of layers, a part each (css-cascade-5 §6.4.2 Declaring Cascade Layers).
     pub layers: Vec<Box<[Name]>>,
     /// The places of keyframes, from 0 to 1.
     pub offsets: Vec<f64>,
+}
+
+/// css-cascade-5 §2 Importing Style Sheets: what a rule says that names another sheet.
+#[derive(Clone, Debug)]
+pub struct Import {
+    /// The index of the rule.
+    pub rule: u32,
+    pub address: renderer_base::Text,
+    /// Where its rules stand in a layer, that one, or none for one without a name.
+    pub layer: Option<Option<Box<[Name]>>>,
+    /// Whether the condition of its `supports()` holds, if it has one.
+    pub is_supported: bool,
+    pub media: Media,
+}
+
+/// css-fonts-4 §4.1 The @font-face rule: what it says, each as it stands in the text.
+#[derive(Clone, Debug)]
+pub struct FontFace {
+    /// The index of the rule.
+    pub rule: u32,
+    pub descriptors: Vec<(Name, renderer_base::Text)>,
 }
 
 #[derive(Clone, Debug)]
@@ -192,16 +214,28 @@ impl Reader {
     }
 }
 
-/// css-properties-values-api-1 §3 The @property Rule: reads what each says. One without a syntax or without `inherits` says nothing, and
+/// Reads what those rules say whose descriptors are used, `@font-face` and css-properties-values-api-1 §3 The @property Rule. One without a syntax or without `inherits` says nothing, and
 /// so does one whose initial value is not of its syntax or needs an element.
 fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
     let Sheet {
         rules,
         registered,
         descriptors,
+        faces,
         ..
     } = sheet;
-    for rule in rules {
+    for (number, rule) in rules.iter_mut().enumerate() {
+        if rule.kind == RuleKind::FontFace {
+            let own = rule.descriptors.start as usize..rule.descriptors.end as usize;
+            let text = |of: &Descriptor| {
+                let units = &text.source.units[of.value.start as usize..of.value.end as usize];
+                (of.name, U::text(units))
+            };
+            faces.push(FontFace {
+                rule: number as u32,
+                descriptors: descriptors[own].iter().map(text).collect(),
+            });
+        }
         let RuleKind::Property(name, says) = &mut rule.kind else {
             continue;
         };
@@ -446,6 +480,53 @@ impl Making<'_> {
         Some(start as u32..self.maker.sheet.layers.len() as u32)
     }
 
+    /// What an import says that is about to become a rule.
+    fn import<U: Unit>(&mut self, text: Text<'_, U>, prelude: &Span) {
+        let first = text.tokens[prelude.start as usize];
+        let inside = |at: u32| at + 1..text.tokens[at as usize].link.min(prelude.end);
+        let address = match first.kind {
+            Kind::Function => {
+                let at = text.skip_spaces(prelude.start + 1);
+                text.get(at).filter(|t| t.kind == Kind::String)
+            }
+            _ => Some(first),
+        };
+        let units = address.map(|token| text.source.text(token));
+        let (mut layer, mut supports) = (None, None);
+        let mut at = text.skip_spaces(text.behind(prelude.start));
+        while let Some(token) = text.get(at).filter(|_| at < prelude.end) {
+            let is = |name: &str| text.source.is(token, name);
+            match token.kind {
+                Kind::Ident if is("layer") && layer.is_none() => layer = Some(None),
+                Kind::Function if is("layer") && layer.is_none() => {
+                    let names = self.layer_names(text, &text.trimmed(inside(at)));
+                    let layers = &mut self.maker.sheet.layers;
+                    let mut names =
+                        names.map_or(Vec::new(), |names| layers.split_off(names.start as usize));
+                    // Something else than one name is a media query that holds for nothing.
+                    let Some(name) = names.pop().filter(|_| names.is_empty()) else {
+                        break;
+                    };
+                    layer = Some(Some(name));
+                }
+                Kind::Function if is("supports") && supports.is_none() => {
+                    let span = text.trimmed(inside(at));
+                    supports = Some(supports::imported(self.store, text, span));
+                }
+                _ => break,
+            }
+            at = text.skip_spaces(text.behind(at));
+        }
+        let rest = at.min(prelude.end)..prelude.end;
+        self.maker.sheet.imports.push(Import {
+            rule: self.maker.sheet.rules.len() as u32,
+            address: renderer_base::Text::from_units(&units.unwrap_or_default()),
+            layer,
+            is_supported: supports.unwrap_or(true),
+            media: Media::read(self.store, text, rest),
+        });
+    }
+
     /// css-animations-1 §3: `<keyframe-selector>#`.
     fn offsets<U: Unit>(&mut self, text: Text<'_, U>, prelude: &Span) -> Option<Place> {
         let start = self.maker.sheet.offsets.len();
@@ -682,6 +763,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 };
                 of.is_some_and(url).then(|| {
                     self.maker.stage = Stage::Imports;
+                    self.import(text, &prelude);
                     (RuleKind::Import(at), Holds::Rules)
                 })
             }

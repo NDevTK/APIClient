@@ -91,11 +91,7 @@ fn the_focus_goes_up_the_flat_tree() {
     let Poll::Ready(sheet) = read else {
         unreachable!("it rests with work left");
     };
-    let sheets = vec![Used {
-        origin: Origin::Author,
-        sheet: Arc::new(sheet),
-        base: None,
-    }];
+    let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
     let rules = Arc::new(Rules::new(sheets, &Machine::default()));
     let mut scopes = Scopes::new(rules.clone());
     // The shadow tree has the same sheet.

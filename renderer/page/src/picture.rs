@@ -1,11 +1,10 @@
 //! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
 //! painted behind that of its container and laid into its box.
 //!
-//! Residual. Not covered: a list by parts that stay over a change, and layers, so each picture is made of the whole page and a box that
-//! is `fixed` moves with the page where the window scrolls; and the document of a frame that another renderer has. The next diffs build:
-//! the list of a fragment, found by the fragment; the tree of scroll areas; and the box of such a frame in the list, in which who draws it
-//! lays the other renderer's picture. Absence shows as: a page of much text that answers late, a header that leaves the window, and an empty
-//! box where an advertisement stands.
+//! Residual. Not covered: a list by parts that stay over a change, so each picture is made of the whole page; the document of a frame that
+//! another renderer has; and the scroll bars of a frame. The next diffs build: the list of a fragment, found by the fragment; the box of
+//! such a frame in the list, in which who draws it lays the other renderer's picture; and the bars of a hole. Absence shows as: a page of
+//! much text that answers late, an empty box where an advertisement stands, and a frame that scrolls without a bar.
 
 use crate::{Pages, tasks};
 use raster::path::Rect;
@@ -25,9 +24,13 @@ use std::task::Poll;
 /// What a page shows.
 pub struct Picture {
     pub painted: Painted,
-    /// The page's size, which is the window's where it is smaller, and how far its scripts scrolled it, in whole pixels.
+    /// The page's size, which is the window's where it is smaller, that of the window, and how far the page is scrolled in it, in whole
+    /// pixels.
     pub size: [u32; 2],
+    pub window: [u32; 2],
     pub scrolled: [u32; 2],
+    /// How wide the window's scroll bar at its right is, and how high the one below.
+    pub bars: [u32; 2],
     /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
     /// window: left, top, right and bottom of each part.
     pub wheels: u32,
@@ -35,8 +38,9 @@ pub struct Picture {
 }
 
 /// What a picture is of: another one is needed where one of these is another. How often the documents of the page and its frames changed,
-/// something in them was scrolled, and something was drawn on a canvas in them, and how many turns of the wheel the page had.
-pub type Shows = [u32; 4];
+/// something in them was scrolled, something was drawn on a canvas in them and an image of their styles came, and how many turns of the wheel
+/// the page had.
+pub type Shows = [u32; 5];
 
 /// A page that is being painted, in a world forked from the page's for that alone.
 #[derive(Default)]
@@ -93,6 +97,7 @@ impl One {
         let mem = &*mem;
         let store = interpreter.store;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
+        let images = boxes::images(interpreter, mem);
         boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
                 return Poll::Ready(There::Yes);
@@ -102,6 +107,7 @@ impl One {
             let caret = boxes::caret(store, mem, self.document);
             let page = Page {
                 caret: caret.map(|(of, at)| Caret { of, at }),
+                image: &|address: &str| boxes::image(store, mem, images, address),
                 look: &|r| boxes::look(store, mem, r),
                 laid: view.laid(),
                 body: document::body(mem, self.document).some(),
@@ -119,7 +125,9 @@ impl One {
                     holds,
                     painted,
                     size,
+                    window: window.size.map(whole),
                     scrolled: window.at.map(whole),
+                    bars: view.laid().run.bars().map(whole),
                 });
                 There::Yes
             })
@@ -158,25 +166,32 @@ fn cut(at: Rect, size: [u32; 2]) -> [u32; 4] {
 }
 
 impl Pages<'_> {
-    /// What a picture of the page would be of, or none while a style sheet that it waits for holds its picture up.
+    /// What a picture of the page would be of, or none while it is render-blocked.
     pub fn shows(&self, world: &World) -> Option<Shows> {
         let mem = &world.mem;
         let interpreter = &self.interpreter;
         let document = mem.get(world.anchor::<crate::Page>()).document;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
         let drawn = mem.get(window::site(interpreter, mem)).drawn;
-        let own = [Changes::count(mem, document), frames.scrolled, drawn];
+        let own = [
+            Changes::count(mem, document),
+            frames.scrolled,
+            drawn,
+            frames.pictured,
+        ];
         let inner = frames::documents(interpreter, mem).into_iter();
         // One that another takes the place of has another count, so that the sum alone would not tell.
         let mix = |all: u32, own: u32| all.wrapping_mul(0x0100_0193) ^ own.wrapping_add(1);
-        let [changes, scrolls, draws] = inner.fold(own, |all, (document, [scrolled, drawn])| {
+        let all = inner.fold(own, |all, (document, [scrolled, drawn, pictured])| {
             [
                 mix(all[0], Changes::count(mem, document)),
                 mix(all[1], scrolled),
                 mix(all[2], drawn),
+                mix(all[3], pictured),
             ]
         });
-        let shows = [changes, scrolls, draws, frames.wheels];
+        let [changes, scrolls, draws, images] = all;
+        let shows = [changes, scrolls, draws, images, frames.wheels];
         (!tasks::is_render_blocked(interpreter, mem)).then_some(shows)
     }
 

@@ -2,7 +2,7 @@
 
 use crate::requests::{Asked, Asking};
 use apiclient_messages::fonts::File;
-use apiclient_messages::picture::{Frame, TILES, Tile, UNSHOWN};
+use apiclient_messages::picture::{Frame, LAYERS, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::{Finding, Long, Step};
 use apiclient_messages::{
     Destination, Document, End, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
@@ -51,7 +51,7 @@ enum State {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Heard {
     /// Any message but those of a request.
-    Said(ToHost),
+    Said(Box<ToHost>),
     Asked(Box<Asked>),
     Long(Document, Box<Long>),
 }
@@ -252,7 +252,7 @@ impl Conversation {
     fn take(&mut self, message: ToHost) -> Result<Option<Heard>, Broken> {
         if let ToHost::Drawn { document, frame } = &message {
             self.judge_frame(*document, frame)?;
-            return Ok(Some(Heard::Said(message)));
+            return Ok(Some(Heard::Said(Box::new(message))));
         }
         let half = match (self.half.take(), message) {
             (Some(Half::Asking(mut asking)), message) => {
@@ -293,20 +293,20 @@ impl Conversation {
                 ToHost::AskHeader { request, .. } | ToHost::AskBytes { request, .. } => {
                     return Err(Broken::Request(request));
                 }
-                ToHost::Crashed { .. } => return Ok(Some(Heard::Said(message))),
+                ToHost::Crashed { .. } => return Ok(Some(Heard::Said(Box::new(message)))),
                 ToHost::AskFace { ask, .. } => {
                     if ask <= self.last_ask {
                         return Err(Broken::Font(ask));
                     }
                     self.last_ask = ask;
                     self.asks.insert(ask);
-                    return Ok(Some(Heard::Said(message)));
+                    return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::AskFont { file } => {
                     let was = self.files.get_mut(&file);
                     let was = was.filter(|was| **was == Asks::Nothing);
                     *was.ok_or(Broken::Font(file.0))? = Asks::Asked;
-                    return Ok(Some(Heard::Said(message)));
+                    return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Part { document, .. } => {
                     self.judge(document, &message)?;
@@ -318,14 +318,14 @@ impl Conversation {
                     if self.far.remove(&request) != Some(document) {
                         return Err(Broken::Request(request));
                     }
-                    return Ok(Some(Heard::Said(message)));
+                    return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
                 ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
                 | ToHost::Resting { document, .. } => {
                     self.judge(document, &message)?;
-                    return Ok(Some(Heard::Said(message)));
+                    return Ok(Some(Heard::Said(Box::new(message))));
                 }
             },
         };
@@ -388,7 +388,7 @@ impl Conversation {
         let [last, shown] = self.frames.entry(document).or_default();
         let is_next = last.checked_add(1) == Some(frame.number);
         let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
-        let is_there = |tile: &Tile| (tile.place as usize) < TILES;
+        let is_there = |tile: &Tile| (tile.place as usize) < TILES && tile.layer < LAYERS;
         if !is_next || !is_in_time || !frame.tiles.iter().all(is_there) {
             return Err(Broken::Frame(frame.number));
         }
@@ -488,6 +488,7 @@ mod tests {
             cache: Cache::Default,
             redirect: Redirect::Follow,
             destination: Destination::None,
+            sheet: None,
             is_prefetch: false,
             frame: None,
             integrity: Str::new("").unwrap(),
@@ -529,6 +530,7 @@ mod tests {
             cache,
             redirect,
             destination: Destination::Frame,
+            sheet: None,
             is_prefetch,
             frame: Some(FrameOf {
                 name: Str::new("").unwrap(),
@@ -579,6 +581,7 @@ mod tests {
             place,
             column: 0,
             row: 0,
+            layer: 0,
         };
         let frame = Frame {
             number,
@@ -588,8 +591,11 @@ mod tests {
             left: 0,
             top: 0,
             wheels: 0,
+            across: 0,
+            down: 0,
             holds: List::new(Vec::new()).expect("it is short"),
             ground: 0,
+            stills: 0,
             tiles: List::new(vec![tile]).unwrap(),
         };
         ToHost::Drawn {

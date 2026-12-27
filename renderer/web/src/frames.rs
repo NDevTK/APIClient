@@ -965,16 +965,18 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
     Ok(())
 }
 
-/// The documents of the page's frames that this renderer has, each with how often something in it was scrolled, and drawn on a canvas.
-pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u32; 2])> {
+/// The documents of the page's frames that this renderer has, each with how often something in it was scrolled, how often something was
+/// drawn on a canvas, and how many images of its styles came.
+pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u32; 3])> {
     let shown = |frame: Ref<Frame>| {
         let Frame { realm, is_far, .. } = *mem.get(frame);
         let is_one = !realm.is_none() && is_far & FAR == 0 && is_alive(mem, frame);
         is_one.then(|| {
             let window = mem.get(window::of_realm(mem, realm));
-            let frames = mem.get(window.tasks).frames;
+            let frames = mem.get(mem.get(window.tasks).frames);
             let drawn = mem.get(window.site).drawn;
-            (window.document, [mem.get(frames).scrolled, drawn])
+            let counts = [frames.scrolled, drawn, frames.pictured];
+            (window.document, counts)
         })
     };
     all(interpreter, mem)

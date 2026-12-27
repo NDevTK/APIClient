@@ -7,10 +7,12 @@
 
 use crate::animation::{self, css};
 use crate::focus;
+use crate::fonts;
 use crate::frames;
 use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
+use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
 use crate::{image, platform, rendering, window};
@@ -23,6 +25,7 @@ use renderer_dom::{QName, Tree, flag};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
+use renderer_js::map::Map;
 use renderer_js::object::Row;
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
@@ -37,10 +40,11 @@ use renderer_layout::order;
 pub use renderer_layout::place::Rect;
 use renderer_layout::place::{Advances, Laid, Own};
 use renderer_layout::store::Contents;
+use renderer_layout::style::PageFaces;
 use renderer_layout::style::{
     BOTTOM, BoxStyle, Holds, LEFT, Length, Outer, Overflow, Position, RIGHT, TOP, word,
 };
-use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Pictured, Source};
+use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Pictured, Source, Wants};
 use renderer_layout::unit::LayoutUnit;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -87,6 +91,8 @@ pub struct Making {
     before: Mutex<Option<Boxes>>,
     /// It went by examples that the path has not settled: it serves for the faces that it asks for and for nothing else.
     by_examples: AtomicBool,
+    /// All was asked for that they want.
+    asked: AtomicBool,
 }
 
 /// The work of one step, which the question paid for: see `Work::rest`.
@@ -120,6 +126,7 @@ impl Making {
             stage: Mutex::default(),
             before: Mutex::new(boxes),
             by_examples: AtomicBool::new(false),
+            asked: AtomicBool::new(false),
         }
     }
 
@@ -214,6 +221,23 @@ impl Making {
         done
     }
 
+    /// What the boxes ask for, once they are made and unless all of it was asked for.
+    pub fn wants(&self) -> Option<Wants> {
+        if self.asked.load(Ordering::Relaxed) {
+            return None;
+        }
+        match &*held(&self.stage) {
+            Some(Stage::Faces(_, boxes) | Stage::Lines(_, boxes) | Stage::Done(_, boxes)) => {
+                Some(boxes.wants.clone())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn has_asked(&self) {
+        self.asked.store(true, Ordering::Relaxed);
+    }
+
     pub fn take_examples(&self) {
         self.by_examples.store(true, Ordering::Relaxed);
     }
@@ -277,6 +301,10 @@ impl Source for Sized<'_> {
         }
     }
 
+    fn faces(&self) -> &Arc<PageFaces> {
+        self.styled.faces()
+    }
+
     fn value(&mut self, element: Ref<Node>) -> Vec<u16> {
         let states = self.answers.states;
         if !states.is_one(element, &["select"]) {
@@ -300,7 +328,9 @@ pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
 /// The same for the window in the size that it was found in last.
 pub fn ready_as_is(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
     styles_ready(s)?;
-    made_ready(s, Until::Lines)
+    let styled = made_ready(s, Until::Lines)?;
+    shown::ask(s, &styled)?;
+    Ok(styled)
 }
 
 /// Has each element that is shown have its style as it is now, with the animations and transitions that begin by it.
@@ -322,8 +352,11 @@ pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
 
 fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
+    let mut styled = sheets::styled(s.interpreter, s.mem);
+    if !styled.boxes.is_done() && fonts::follow(s.interpreter, s.mem, styled.rules()) {
+        styled = sheets::styled(s.interpreter, s.mem);
+    }
     let count = Changes::count(s.mem, document);
-    let styled = sheets::styled(s.interpreter, s.mem);
     let changes = u64::from(count.wrapping_sub(node::laid(s.mem, document)));
     if changes != 0 {
         node::set_laid(s.mem, document, count);
@@ -603,6 +636,7 @@ pub fn view<R>(
     } = &*held(&styled.boxes.layouts);
     let answers = Answers::new(store, mem);
     let style = |r| styled.whole_style(&answers, r, None);
+    let style_in = |r, around: &Arc<Style>| styled.style_in(&answers, r, around);
     let kept = |r| kept(store, mem, scrolled, r);
     let view = View {
         laid: Laid {
@@ -613,6 +647,7 @@ pub fn view<R>(
             layouter,
             run,
             style: &style,
+            style_in: &style_in,
             scrolled: &kept,
             is_resting: false,
         },
@@ -683,6 +718,16 @@ pub fn look(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Look> {
         is_mixed: kind == Drawn::Checkbox && states.is_indeterminate(r),
         is_disabled: states.is_disabled(r),
     })
+}
+
+/// The images that were asked for in the page.
+pub fn images(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Map> {
+    mem.get(window::site(interpreter, mem)).images
+}
+
+/// What who draws the page knows of an image that a style names: its number and its size.
+pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: &str) -> Option<(u32, [f64; 2])> {
+    image::named(store, mem, images, address)
 }
 
 /// Has the box of an element be scrolled so far, or the window for the document.

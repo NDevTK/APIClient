@@ -30,6 +30,7 @@ fetch_metadata.workspace = true
 http_cache.workspace = true
 mime_sniff.workspace = true
 public_suffix.workspace = true
+raster.workspace = true
 
 [lints]
 workspace = true

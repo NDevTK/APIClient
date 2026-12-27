@@ -10,6 +10,7 @@ use crate::fonts;
 use crate::frames;
 use crate::headers::{Guard, Headers};
 use crate::image;
+use crate::imports;
 use crate::links;
 use crate::member::{Thread, web};
 use crate::mime::Mime;
@@ -44,6 +45,11 @@ record! {
         pub realm: Ref<Realm>,
         /// The element that asked, or none.
         pub element: Ref<Node>,
+        /// The request of the style sheet that names what is asked for, or none where the document itself does.
+        pub sheet: Ref<Request>,
+        /// The number of the request that left for it: its own, or that of the one whose answer it has.
+        out: u32,
+        gap: u32,
         /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
         /// The module script that waits for it, or a hole.
@@ -58,10 +64,10 @@ record! {
         pub headers_object: Value,
         /// Null, or the bytes: see `body`.
         pub body: Value,
-                                        /// 1 for one that nobody is told of: the browser answers it itself (`here`), or it has the answer of another (`joins`), and
+        /// 1 for one that nobody is told of: the browser answers it itself (`here`), or it has the answer of another (`joins`), and
         /// `JOINED` while it waits for that.
         is_here: u32,
-                /// 1 while it was asked for ahead of its element: `ask_ahead`.
+        /// 1 while it was asked for ahead of its element: `ask_ahead`.
         is_ahead: u32,
         /// Those that get this one's answer too.
         followers: List<Value>,
@@ -77,7 +83,7 @@ record! {
         pub is_used: u32,
         /// 1 for an image that nobody waits for any more: its answer is for others that ask for the same.
         is_left: u32,
-                pub integrity: Value,
+        pub integrity: Value,
         pub signal: Value,
         /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
         aim: Value,
@@ -136,6 +142,10 @@ pub enum Use {
     Media,
     /// No request: a video that plays by itself once it is in view, which `rendering::waits_near` waits for.
     Shown,
+    /// A sheet that another one names: see `imports`.
+    Import,
+    /// An image that a style names: see `shown`.
+    Backdrop,
 }
 
 impl Use {
@@ -147,7 +157,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 24] = [
+const USES: [Use; 26] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -172,6 +182,8 @@ const USES: [Use; 24] = [
     Use::Track,
     Use::Media,
     Use::Shown,
+    Use::Import,
+    Use::Backdrop,
 ];
 
 impl Use {
@@ -179,10 +191,10 @@ impl Use {
     fn is_like(self, other: Use) -> bool {
         let sort = |of: Use| match of {
             Use::Blocks | Use::Deferred | Use::Async | Use::Ordered => 1,
-            Use::Image => 2,
+            Use::Image | Use::Backdrop => 2,
             Use::Module => 3,
             Use::JsonModule => 8,
-            Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle => 4,
+            Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => 4,
             Use::Fetch | Use::Exchange => 5,
             Use::Font => 6,
             Use::Track => 7,
@@ -267,6 +279,15 @@ impl Request {
             cache,
             redirect,
         }
+    }
+
+    /// The number of the request that left for it, or none where the browser answered it itself.
+    ///
+    /// Residual. Not covered: what a sheet at a `data:` or a `blob:` address names is asked for without a referrer. The next diff builds: a
+    /// request that says it has none. Absence shows as: the document's address in the `Referer` of an image that such a sheet names.
+    fn left(&self) -> Option<u32> {
+        let is_own = self.is_here == 1 && self.out == self.id;
+        (!is_own).then_some(self.out)
     }
 
     pub fn set_purpose(&mut self, purpose: Use) {
@@ -481,6 +502,18 @@ fn joins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Optio
     ahead.get(mem, place).map(request)
 }
 
+/// Whether the answer that the request will have is there: that of one that was asked for ahead.
+pub fn is_known(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let requests = mem.get(window::site(interpreter, mem)).requests;
+    let out = requests.get(mem, mem.get(r).out - 1);
+    let out = request(out.expect("each has its place by its number"));
+    out != r && mem.get(out).answer != Value::HOLE
+}
+
+fn is_image(purpose: Use) -> bool {
+    matches!(purpose, Use::Image | Use::LazyImage | Use::Backdrop)
+}
+
 /// Sends the request.
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let site = window::site(interpreter, mem);
@@ -490,13 +523,14 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     mem.edit(r).id = id;
     let me = value(r);
     let requests = requests.push(mem, me);
-    let is_image = matches!(mem.get(r).purpose(), Use::Image | Use::LazyImage);
+    let is_image = is_image(mem.get(r).purpose());
     let out = joins(interpreter, mem, r);
     let out = out.or_else(|| is_image.then(|| image::under_way(interpreter, mem, r))?);
     if is_image && out.is_none() {
         image::list(interpreter, mem, r, Value::HOLE);
     }
     let mut is_joined = false;
+    mem.edit(r).out = out.map_or(id, |out| mem.get(out).out);
     if let Some(out) = out {
         let followers = mem.get(out).followers.push(mem, me);
         mem.edit(out).followers = followers;
@@ -634,6 +668,13 @@ pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     }
 }
 
+/// The request of the page with this number, or none for 0.
+pub fn by_number(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Ref<Request> {
+    let all = mem.get(window::site(interpreter, mem)).requests;
+    let found = number.checked_sub(1).and_then(|at| all.get(mem, at));
+    found.map_or(Ref::NONE, request)
+}
+
 /// Whether a link that waits for this answer hears `load`: of what `fetch()` is to have at any status.
 pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
     match mem.get(r).purpose() {
@@ -677,7 +718,7 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         return;
     }
     mem.edit(site).open -= u32::from(mem.get(r).is_left == 0);
-    if matches!(mem.get(r).purpose(), Use::Image | Use::LazyImage) {
+    if is_image(mem.get(r).purpose()) {
         image::list(interpreter, mem, r, answer);
     }
     let is_scripts = matches!(
@@ -732,6 +773,11 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             }
             answers_all(interpreter, mem, r, answer);
         }
+        Use::Backdrop => {
+            mem.edit(r).answer = answer;
+            image::style_answered(interpreter, mem, r);
+            answers_all(interpreter, mem, r, answer);
+        }
         Use::Frame => {
             mem.edit(r).answer = answer;
             frames::answered(interpreter, mem, r);
@@ -740,9 +786,10 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             mem.edit(r).answer = answer;
             frames::is_loaded(interpreter, mem, r);
         }
+        Use::Import => imports::answered(interpreter, mem, r, answer),
         Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle => {
             sheets::answered(interpreter, mem, r, answer);
-            tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
+            imports::begins(interpreter, mem, r);
         }
         _ => {
             mem.edit(r).answer = match answer {
@@ -802,6 +849,8 @@ pub struct Sent {
     pub redirect: &'static str,
     pub integrity: String,
     pub destination: Destination,
+    /// The number of the request that brought the style sheet that asks, where one does: its address is the referrer.
+    pub sheet: Option<u32>,
     /// §2.2.5 "initiator" is "prefetch".
     pub is_prefetch: bool,
     /// Whether it goes on where the page ends.
@@ -880,6 +929,7 @@ impl Sent {
                 Use::FrameLoads => of.number,
                 _ => 0,
             },
+            sheet: of.sheet.some().and_then(|sheet| mem.get(sheet).left()),
             is_prefetch: of.purpose() == Use::Prefetch,
             destination: match of.purpose() {
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
@@ -887,8 +937,10 @@ impl Sent {
                 }
                 Use::Font => Destination::Font,
                 Use::Track => Destination::Track,
-                Use::Image | Use::LazyImage => Destination::Image,
-                Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle => Destination::Style,
+                Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,
+                Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => {
+                    Destination::Style
+                }
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation => Destination::Document,

@@ -33,7 +33,7 @@ use renderer_js::machine::{Next, Step};
 use renderer_js::object::{Row, tag};
 use renderer_js::text;
 use renderer_layout::lines::There;
-use renderer_layout::style::TextStyle;
+use renderer_layout::style::{PageFaces, TextStyle};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -56,6 +56,8 @@ type Key = (u64, [i32; 2]);
 pub struct Canvases {
     /// The style of a text by its declarations.
     pub styles: HashMap<String, Arc<TextStyle>>,
+    /// The page's own faces that those are of.
+    pub faces: Arc<PageFaces>,
     kept: HashMap<Key, Kept>,
     /// How many pixels those are.
     size: usize,

@@ -57,6 +57,7 @@ macro_rules! cases {
 }
 
 cases! {
+    bars,
     borders,
     effects,
     flex,
@@ -67,5 +68,7 @@ cases! {
     order,
     placed,
     shadows,
+    svg,
+    tables,
     text,
 }

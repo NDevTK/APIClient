@@ -152,6 +152,14 @@ pub fn condition<U: Unit>(store: &Store, text: Text<'_, U>, span: Span) -> Optio
     Some(condition?.evaluate(Some(false), |test| Some(test == 1)) == Some(true))
 }
 
+/// css-cascade-5 §2: what stands in the `supports()` of an import: a condition, or a declaration without brackets around it.
+pub fn imported<U: Unit>(store: &Store, text: Text<'_, U>, span: Span) -> bool {
+    condition(store, text, span.clone()).unwrap_or_else(|| {
+        let read = Reads(store).bracket(text, span);
+        matches!(read, Some((Op::Test(1), _)))
+    })
+}
+
 /// `CSS.supports(conditionText)`: §8 "or if it is a supports condition within parentheses".
 pub fn text<U: Unit>(store: &Store, text: Text<'_, U>) -> bool {
     let whole = text.trimmed(0..text.end());

@@ -64,6 +64,78 @@ pub enum Size {
     Of(Length),
 }
 
+/// css-tables-3 §2.1.1: the parts of a table.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Part {
+    Caption,
+    Columns,
+    Column,
+    /// The rows of the first of these stand above all others, and those of the first `Foot` below.
+    Head,
+    Body,
+    Foot,
+    Row,
+    Cell,
+}
+
+/// What a table and its parts say of its layout.
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+pub struct TableStyle {
+    /// §3.5.1: `table-layout: fixed`.
+    pub is_fixed: bool,
+    /// §3.5.2 `border-collapse`.
+    pub is_collapsed: bool,
+    /// §3.5.2.1 `border-spacing`, across and down.
+    pub spacing: [LayoutUnit; 2],
+    /// §3.5.3 `caption-side`: a caption stands below the rows.
+    pub is_below: bool,
+    /// §5.4 `visibility: collapse`.
+    pub is_gone: bool,
+    /// Where borders are collapsed, how much that of each side is before another as wide: §3.7.1.3. 0 is none.
+    pub lines: Sides<u8>,
+    /// How wide they are then.
+    pub widths: Sides<LayoutUnit>,
+}
+
+impl TableStyle {
+    fn of(style: &Style, widths: Sides<LayoutUnit>) -> TableStyle {
+        let spacing = |name: &str| match length(style.named(name)) {
+            Some(Length::Of(length)) => length,
+            _ => LayoutUnit::ZERO,
+        };
+        let is_collapsed = word(style, "border-collapse") == "collapse";
+        let rank = |side: &str| match word(style, &format!("border-{side}-style")) {
+            "inset" => 1,
+            "groove" => 2,
+            "outset" => 3,
+            "ridge" => 4,
+            "dotted" => 5,
+            "dashed" => 6,
+            "solid" => 7,
+            "double" => 8,
+            "hidden" => 9,
+            _ => 0,
+        };
+        TableStyle {
+            is_fixed: word(style, "table-layout") == "fixed",
+            is_collapsed,
+            spacing: [
+                "-webkit-border-horizontal-spacing",
+                "-webkit-border-vertical-spacing",
+            ]
+            .map(spacing),
+            is_below: word(style, "caption-side") == "bottom",
+            is_gone: word(style, "visibility") == "collapse",
+            lines: if is_collapsed { sides(rank) } else { [0; 4] },
+            widths: if is_collapsed {
+                widths
+            } else {
+                [LayoutUnit::ZERO; 4]
+            },
+        }
+    }
+}
+
 /// css-display-3 §2: what the box is to those around it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Outer {
@@ -82,8 +154,8 @@ pub enum Inner {
     Flex,
     Grid,
     Table,
-    /// A part of a table.
-    Part,
+    /// One of a table.
+    Part(Part),
     /// What is laid out as a flow although it is none.
     Other,
 }
@@ -178,6 +250,8 @@ pub struct BoxStyle {
     pub flex: Option<Flex>,
     /// The same of a grid container.
     pub grid: Option<Arc<Grid>>,
+    /// Of a table and its parts.
+    pub table: Option<Arc<TableStyle>>,
     pub item: ItemStyle,
 }
 
@@ -352,6 +426,84 @@ pub struct Font {
 pub enum Family {
     Named(String),
     Generic(&'static str),
+    /// Those of the page's own by this name that match the text's style the best, the last of a page first. A character has the first of
+    /// them that is for it.
+    Page(Arc<[PageFace]>),
+}
+
+/// css-fonts-4 §4 Font Resources: a face that a page has by itself.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct PageFace {
+    /// By which who gave it knows it.
+    pub number: u32,
+    /// Its bytes, once they are there, as `FaceTable` numbers them.
+    pub file: Option<u64>,
+    /// The least and the greatest of each that it is for, the width in percent.
+    pub weight: [Float; 2],
+    pub stretch: [Float; 2],
+    pub is_italic: bool,
+    /// §4.5 Character range: the characters that it is for, or none for all.
+    pub ranges: Option<Arc<[(u32, u32)]>>,
+}
+
+impl PageFace {
+    pub fn is_for(&self, c: char) -> bool {
+        let c = u32::from(c);
+        let ranges = self.ranges.as_ref();
+        ranges.is_none_or(|all| all.iter().any(|(from, to)| (*from..=*to).contains(&c)))
+    }
+}
+
+/// The faces of a page by the names of their families in lower case, in the order of the page.
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+pub struct PageFaces(pub Vec<(String, Vec<PageFace>)>);
+
+impl PageFaces {
+    /// §5.2 Matching font styles: by the width, then the slant, then the weight.
+    fn matching(&self, name: &str, font: &Font) -> Option<Family> {
+        let name = name.to_lowercase();
+        let (_, all) = self.0.iter().find(|(own, _)| *own == name)?;
+        /// How far a value is from a range: what is on the side that is looked at first is nearer than all on the other.
+        fn far([from, to]: [Float; 2], at: f32, is_less_first: bool) -> f32 {
+            let (from, to) = (from.get(), to.get());
+            let (by, is_first) = match () {
+                () if at < from => (from - at, !is_less_first),
+                () if at > to => (at - to, is_less_first),
+                () => return 0.0,
+            };
+            if is_first { by } else { by + 1e5 }
+        }
+        let least = |far: &dyn Fn(&PageFace) -> f32, of: Vec<&PageFace>| -> Vec<PageFace> {
+            let least = of
+                .iter()
+                .map(|face| far(face))
+                .fold(f32::INFINITY, f32::min);
+            let of = of.into_iter().filter(|face| far(face) == least);
+            of.cloned().collect()
+        };
+        let (stretch, weight) = (font.stretch.get(), font.weight.get());
+        let all = least(
+            &|face| far(face.stretch, stretch, stretch <= 100.0),
+            all.iter().collect(),
+        );
+        let slant = |face: &PageFace| f32::from(u8::from(face.is_italic != font.is_italic));
+        let all = least(&slant, all.iter().collect());
+        let mut all = least(
+            &|face| {
+                // From 400 to 500 those up to 500 come first.
+                let [from, _] = face.weight;
+                let is_near =
+                    (400.0..=500.0).contains(&weight) && from.get() > weight && from.get() <= 500.0;
+                match is_near {
+                    true => from.get() - weight,
+                    false => far(face.weight, weight, weight <= 500.0) * 2.0,
+                }
+            },
+            all.iter().collect(),
+        );
+        all.reverse();
+        Some(Family::Page(all.into()))
+    }
 }
 
 /// What layout reads of one style.
@@ -366,17 +518,21 @@ pub struct Styled {
 pub struct Styles {
     boxes: Ones<BoxStyle>,
     texts: Ones<TextStyle>,
-    /// By the places of the styles, which stand beside them.
-    read: HashMap<usize, (Arc<Style>, Styled), Seeded>,
+    /// The page's faces, and their number among all that it had.
+    faces: (Arc<PageFaces>, u32),
+    known: HashMap<Arc<PageFaces>, u32, Seeded>,
+    /// By the places of the styles, which stand beside them, and by the number of the faces.
+    read: HashMap<(usize, u32), (Arc<Style>, Styled), Seeded>,
 }
 
 impl Styles {
     pub fn of(&mut self, store: &Store, style: &Arc<Style>) -> Styled {
-        let place = Arc::as_ptr(style) as usize;
+        let place = (Arc::as_ptr(style) as usize, self.faces.1);
         if let Some((_, styled)) = self.read.get(&place) {
             return styled.clone();
         }
         let mut own = BoxStyle::of(style);
+        own.table_part(style);
         own.holds = Holds::of(store, style);
         own.grid = (own.inner == Inner::Grid).then(|| Arc::new(Grid::of(store, style)));
         let lines = crate::grid::style::lines(store, style);
@@ -384,10 +540,22 @@ impl Styles {
         own.item.lines = says.then(|| Arc::new(lines));
         let styled = Styled {
             own: self.boxes.put(own),
-            text: self.texts.put(TextStyle::of(store, style)),
+            text: self.texts.put(TextStyle::of(store, style, &self.faces.0)),
         };
         self.read.insert(place, (style.clone(), styled.clone()));
         styled
+    }
+
+    /// Reads styles from now on with these faces of the page.
+    pub fn with(&mut self, faces: &Arc<PageFaces>) {
+        if !Arc::ptr_eq(&self.faces.0, faces) {
+            let next = self.known.len() as u32 + 1;
+            let number = match faces.0.is_empty() {
+                true => 0,
+                false => *self.known.entry(faces.clone()).or_insert(next),
+            };
+            self.faces = (faces.clone(), number);
+        }
     }
 
     /// How many styles were read.
@@ -583,6 +751,7 @@ impl BoxStyle {
             skips: skips(style),
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
             grid: None,
+            table: None,
             item: ItemStyle::of(style),
             align: vertical_align(own("vertical-align")),
             source: match word(style, "baseline-source") {
@@ -598,6 +767,68 @@ impl BoxStyle {
                 }
                 _ => Some(1),
             },
+        }
+    }
+
+    /// css-tables-3 §3.6 Style overrides.
+    fn table_part(&mut self, style: &Style) {
+        if !matches!(self.inner, Inner::Table | Inner::Part(_)) {
+            return;
+        }
+        let table = TableStyle::of(style, self.border);
+        let is_collapsed = table.is_collapsed;
+        self.table = Some(Arc::new(table));
+        if self.inner == Inner::Table {
+            for overflow in &mut self.overflow {
+                if matches!(overflow, Overflow::Auto | Overflow::Scroll) {
+                    *overflow = Overflow::Visible;
+                }
+            }
+            if is_collapsed {
+                self.padding = [Length::ZERO; 4];
+            }
+        }
+        let (is_cell, is_caption) = (
+            self.inner == Inner::Part(Part::Cell),
+            self.inner == Inner::Part(Part::Caption),
+        );
+        if self.inner == Inner::Table || is_caption {
+            if is_collapsed && !is_caption {
+                self.border = [LayoutUnit::ZERO; 4];
+            }
+            return;
+        }
+        self.margin = [const { Some(Length::ZERO) }; 4];
+        if is_collapsed || !is_cell {
+            // Those of a cell come with the table: `table::model`.
+            self.border = [LayoutUnit::ZERO; 4];
+        }
+        if !is_cell {
+            self.padding = [Length::ZERO; 4];
+            self.overflow = [Overflow::Visible; 2];
+        }
+    }
+
+    /// An anonymous part of a table, or an anonymous table, in a box of this style: css-tables-3 §2.2.2.
+    pub fn of_table(inner: Inner, outer: Outer, around: &Style) -> BoxStyle {
+        BoxStyle {
+            outer,
+            inner,
+            is_anonymous: false,
+            table: Some(Arc::new(TableStyle {
+                lines: [0; 4],
+                is_fixed: false,
+                ..TableStyle::of(around, [LayoutUnit::ZERO; 4])
+            })),
+            source: Some(if inner == Inner::Table { 0 } else { 1 }),
+            ..BoxStyle::anonymous()
+        }
+    }
+
+    pub fn part(&self) -> Option<Part> {
+        match self.inner {
+            Inner::Part(part) => Some(part),
+            _ => None,
         }
     }
 
@@ -629,6 +860,7 @@ impl BoxStyle {
             skips: false,
             flex: None,
             grid: None,
+            table: None,
             item: ItemStyle::default(),
             align: VerticalAlign::Baseline,
             source: Some(1),
@@ -839,7 +1071,14 @@ fn display_of(words: &[&str]) -> (Outer, Inner) {
             "inline-grid" | "inline-grid-lanes" => (outer, inner) = (Outer::Inline, Inner::Grid),
             "table" => inner = Inner::Table,
             "inline-table" => (outer, inner) = (Outer::Inline, Inner::Table),
-            word if word.starts_with("table-") => inner = Inner::Part,
+            "table-caption" => inner = Inner::Part(Part::Caption),
+            "table-column-group" => inner = Inner::Part(Part::Columns),
+            "table-column" => inner = Inner::Part(Part::Column),
+            "table-header-group" => inner = Inner::Part(Part::Head),
+            "table-row-group" => inner = Inner::Part(Part::Body),
+            "table-footer-group" => inner = Inner::Part(Part::Foot),
+            "table-row" => inner = Inner::Part(Part::Row),
+            "table-cell" => inner = Inner::Part(Part::Cell),
             "ruby" | "ruby-text" => (outer, inner) = (Outer::Inline, Inner::Flow),
             "math" | "block math" => inner = Inner::Other,
             _ => {}
@@ -873,7 +1112,7 @@ fn vertical_align(value: &Computed) -> VerticalAlign {
 }
 
 impl TextStyle {
-    pub fn of(store: &Store, style: &Style) -> TextStyle {
+    pub fn of(store: &Store, style: &Style, faces: &PageFaces) -> TextStyle {
         let number = |name: &str| style.named(name).number();
         let spacing = |name: &str| Float::of(number(name).map_or(0.0, |(number, _)| number));
         let height = |name: &str| match number(name) {
@@ -882,7 +1121,7 @@ impl TextStyle {
             None => LineHeight::Normal,
         };
         TextStyle {
-            font: Font::of(store, style),
+            font: Font::of(store, style, faces),
             line_height: height("line-height"),
             letter_spacing: spacing("letter-spacing"),
             word_spacing: spacing("word-spacing"),
@@ -913,7 +1152,7 @@ impl TextStyle {
 }
 
 impl Font {
-    fn of(store: &Store, style: &Style) -> Font {
+    fn of(store: &Store, style: &Style, faces: &PageFaces) -> Font {
         let number = |name: &str| style.named(name).number().map_or(0.0, |(number, _)| number);
         let families = style.named("font-family");
         let names = &Grammar::get().keywords;
@@ -925,12 +1164,23 @@ impl Font {
             Item::Keyword(word) => Some(Family::Generic(names.name(word))),
             _ => None,
         };
-        Font {
+        let mut font = Font {
             families: families.items().iter().filter_map(family).collect(),
             size: Float::of(number("font-size")),
             weight: Float::of(number("font-weight")),
             stretch: Float::of(number("font-stretch")),
             is_italic: word(style, "font-style") != "normal",
+        };
+        let own = font.families.iter().map(|family| match family {
+            Family::Named(name) => faces.matching(name, &font),
+            _ => None,
+        });
+        let own: Vec<Option<Family>> = own.collect();
+        for (family, own) in font.families.iter_mut().zip(own) {
+            if let Some(own) = own {
+                *family = own;
+            }
         }
+        font
     }
 }

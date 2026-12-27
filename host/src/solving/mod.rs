@@ -32,6 +32,7 @@ use crate::font_service;
 use crate::page_view::{Picture, Sees};
 
 use replay::{Has, Replay};
+use requests::Sheet;
 use rows::{AskedFor, Solved};
 
 /// The page's own document in each of its renderers.
@@ -165,6 +166,8 @@ struct Visited {
     frames: VecDeque<Frame>,
     /// What each request that the solver made was asked for, by its number.
     asked: BTreeMap<u32, AskedFor>,
+    /// The style sheets that each of the renderers was given, by whether it is the visit's and by the number of its request.
+    sheets: BTreeMap<(bool, u32), Sheet>,
     /// Whether it was told that the solver has nothing left.
     is_told: bool,
     /// Whether the solver ended for want of memory.
@@ -461,6 +464,7 @@ impl Solving {
             acts_size: 0,
             frames: VecDeque::new(),
             asked: BTreeMap::new(),
+            sheets: BTreeMap::new(),
             is_told: false,
             is_full: false,
         };
@@ -610,7 +614,9 @@ impl Solving {
             };
             for (asked, has) in page.replay.known() {
                 match has {
-                    Has::Answer(answer, took) => {
+                    Has::Answer(answer, took, sheet) => {
+                        let place = (false, asked.request.0);
+                        page.sheets.extend(sheet.map(|sheet| (place, sheet)));
                         if let Some(solver) = &mut page.solver {
                             solver.answer(&asked, answer, took, &page.document);
                         }
@@ -630,10 +636,14 @@ impl Solving {
         let Some(page) = self.pages.get_mut(&owed.who.page) else {
             return;
         };
+        let sheet = Sheet::of(&owed.asked, &outcome);
+        let place = (owed.who.is_visits, owed.asked.request.0);
+        page.sheets
+            .extend(sheet.clone().map(|sheet| (place, sheet)));
         let answer = requests::answer(&owed.asked, outcome);
         let took = u32::try_from(owed.since.elapsed().as_millis()).unwrap_or(u32::MAX);
         if let Some(place) = owed.place {
-            page.replay.answered(place, answer.clone(), took);
+            page.replay.answered(place, answer.clone(), took, sheet);
         }
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
     }
@@ -979,10 +989,21 @@ impl Visited {
             return self.fetches(who, asked, None, zone);
         }
         if !requests::is_far(&asked, &self.document) {
-            requests::request(&asked, &self.document, false, self.began)?;
+            let from = (&self.document, self.sheet_of(who, &asked)?);
+            requests::request(&asked, from, false, self.began)?;
         }
         self.replay.asks(asked);
         Ok(None)
+    }
+
+    /// The style sheet that a request says it is named by.
+    fn sheet_of(&self, who: Who, asked: &Asked) -> Result<Option<&Sheet>, String> {
+        let Some(sheet) = asked.sheet else {
+            return Ok(None);
+        };
+        let found = self.sheets.get(&(who.is_visits, sheet.0));
+        let found = found.ok_or_else(|| format!("a style sheet by request {}", sheet.0))?;
+        Ok(Some(found))
     }
 
     /// Begins the fetch for a request, which leaves when real time comes to the moment that the page's clock had: that clock may
@@ -996,7 +1017,7 @@ impl Visited {
     ) -> Result<Option<(FetchId, Owed)>, String> {
         if requests::is_far(&asked, &self.document) {
             if let Some(place) = place {
-                self.replay.answered(place, Answer::Elsewhere, 0);
+                self.replay.answered(place, Answer::Elsewhere, 0, None);
             }
             self.answers(who.is_visits, &asked, Answer::Elsewhere, 0);
             return Ok(None);
@@ -1008,7 +1029,8 @@ impl Visited {
         };
         let worker = worker.expect("a renderer that asks");
         let record = worker.record(asked.document, &self.document);
-        let request = requests::request(&asked, record, who.is_visits, since)?;
+        let from = (record, self.sheet_of(who, &asked)?);
+        let request = requests::request(&asked, from, who.is_visits, since)?;
         let site = Some(self.top_level_site.clone());
         let fetch = zone.fetch.begin(zone.net, request, site);
         let owed = Owed {

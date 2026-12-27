@@ -424,6 +424,49 @@ fn corrected(mem: &Mem, kept: Ref<Loader>, of: Ref<Request>) -> Option<[f64; 2]>
     Some(answered_size(mem, of)?.map(|side| side / density))
 }
 
+/// An image that a style names: it is asked for once, with a request of its own that delays the load event as others do. `sheet`: the
+/// request of the style sheet that names it.
+pub fn of_style(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    address: &str,
+    by_cors: bool,
+    sheet: Ref<Request>,
+) {
+    let how = How::of_element(by_cors.then_some("anonymous"));
+    let address = text::of_str(mem, address);
+    let (_, _, found) = listed(interpreter, mem, address, how);
+    if found.is_some() {
+        return;
+    }
+    let new = Request::new(interpreter, mem, address, how);
+    let of = mem.edit(new);
+    of.set_purpose(Use::Backdrop);
+    of.sheet = sheet;
+    request::ask(interpreter, mem, new);
+    script::waits(interpreter, mem, Use::Backdrop, new);
+}
+
+/// One of these was answered.
+pub fn style_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    debug_assert_eq!(mem.get(r).purpose(), Use::Backdrop);
+    let (all, frames) = (tasks::of(interpreter, mem), rendering::of(interpreter, mem));
+    mem.edit(all).images -= 1;
+    mem.edit(frames).pictured += 1;
+}
+
+/// The number that who draws the page knows an image of this address by, and its size, once it is there.
+pub fn named(store: &Store, mem: &Mem, images: Ref<Map>, address: &str) -> Option<(u32, [f64; 2])> {
+    let all = images.some()?;
+    let how = How::of_element(None);
+    let key = format!("{} {} {address}", how.mode, how.credentials);
+    let key = Value::name(store.name(&key).0);
+    let found = Map::get(store, mem, all, key)?.value;
+    let cells = mem.get(found.as_handle::<{ tag::STATE }, Row>()?).cells;
+    let [width, height, name] = [0, 1, 2].map(|i| cells.get(mem, i).and_then(Value::as_number));
+    Some((name? as u32, [width?, height?]))
+}
+
 /// The width and the height of the box that the image of an element makes. `key`: `Thread::image`.
 ///
 /// Chrome 159 has them in 64ths of a pixel: the width, the height by it, and the width by that.

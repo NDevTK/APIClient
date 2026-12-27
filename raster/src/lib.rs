@@ -25,6 +25,7 @@ pub mod repeat;
 mod root;
 mod rounded;
 mod rows;
+pub mod scroll_bar;
 pub mod shadow;
 mod sort;
 pub mod stroke;

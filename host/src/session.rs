@@ -44,6 +44,7 @@ use crate::poc_steps;
 use crate::process_singleton::ProcessSingleton;
 use crate::screen::{Act, Page, Shown};
 use crate::solving::{self, Solving};
+use crate::tab_icon::{self, TabIcon};
 use crate::text_edit::TextEdit;
 use crate::ui::{Link, PersonAct};
 use crate::visit::{self, Form, To};
@@ -65,6 +66,8 @@ enum Then {
     Solving(solving::Owed),
     /// The reply to the person's send of this number.
     PersonSend(u64),
+    /// The icon at this address.
+    Icon(String),
 }
 
 /// What the window shows, and what the person does in it.
@@ -103,6 +106,7 @@ pub struct Session {
     solving: Solving,
     /// The page that the person has before them.
     solved: Option<solving::PageId>,
+    icon: TabIcon,
     history: NavigationController,
     storage: WebStorage,
     waiting: BTreeMap<FetchId, Then>,
@@ -222,6 +226,7 @@ impl Session {
             fonts,
             solving: Solving::default(),
             solved: None,
+            icon: TabIcon::default(),
             history: NavigationController::default(),
             storage: WebStorage::default(),
             waiting: BTreeMap::new(),
@@ -375,6 +380,7 @@ impl Session {
             return;
         };
         self.solving.leave(page);
+        self.icon.leaves();
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page));
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
         let fetches = waiting.map(|(fetch, _)| *fetch).collect();
@@ -481,16 +487,22 @@ impl Session {
                     view.changed = true;
                 }
             }
-            // Residual. Not covered: the icon of a page. The next diff builds: its request by the zone, a sandbox that decodes it, and its
-            // place on the tab. Absence shows as: a tab with a title alone.
-            Did::ContentLoaded | Did::Icon { .. } => {}
+            Did::ContentLoaded => {}
+            Did::Icon { address } => {
+                let due = self.icon.is(address.to_string());
+                self.ask_icon(due, &document);
+            }
             Did::Cursor { name } => {
                 let cursor = solving::cursor(&name).expect("no other was heard");
                 if let Some(view) = &self.view {
                     (view.link.point)(cursor);
                 }
             }
-            Did::Loaded => eprintln!("[host] @LOADED {}", json_object!("url": &document.url)),
+            Did::Loaded => {
+                eprintln!("[host] @LOADED {}", json_object!("url": &document.url));
+                let due = self.icon.loaded();
+                self.ask_icon(due, &document);
+            }
             Did::Cookie { cookie } => self.zone.document_sets_cookie(&document, &cookie),
             Did::Stored { area, key, value } => {
                 let (key, value) = (key.as_deref(), value.as_deref());
@@ -528,6 +540,16 @@ impl Session {
                 }
             }
         }
+    }
+
+    fn ask_icon(&mut self, due: Option<String>, document: &DocumentRecord) {
+        let Some(address) = due else {
+            return;
+        };
+        let request = tab_icon::request(&address, document);
+        let site = Some(site_of_origin(&document.origin));
+        let fetch = self.zone.begin(&mut self.net, request, site);
+        self.waiting.insert(fetch, Then::Icon(address));
     }
 
     /// The page asks for another document in its place (HTML §7.4.2.2 Beginning navigation).
@@ -692,6 +714,7 @@ impl Session {
                 match then.expect("every fetch the session began waits in its table") {
                     Then::Solving(owed) => self.solving.answered(owed, outcome),
                     Then::Seed { entry, navigation } => self.loaded(entry, navigation, outcome),
+                    Then::Icon(address) => self.icon.came(address, &outcome),
                     Then::PersonSend(n) => {
                         let view = self.view.as_mut();
                         let view = view.expect("the person sends from a window");

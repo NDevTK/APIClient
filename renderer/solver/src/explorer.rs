@@ -1043,6 +1043,7 @@ impl<'s> Explorer<'s> {
         let thrown = loop {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
+            self.pages.frame = is_visit && self.shows_more(here.way.work);
             let rest = self.pages.run(&mut self.world, work);
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
@@ -1141,7 +1142,7 @@ impl<'s> Explorer<'s> {
                 Rest::Waits { time, .. } => {
                     if is_visit {
                         self.visit_at = self.since();
-                        self.visit_rests();
+                        self.visit_shows(here.way.work);
                     }
                     if self.person.is_some() {
                         match self.goes_on_alone(&mut here, time) {
@@ -1167,6 +1168,7 @@ impl<'s> Explorer<'s> {
                         _ => {}
                     }
                 }
+                Rest::Frame => self.visit_shows(here.way.work),
                 Rest::Missed(what) => here.way.missed = Some(what),
                 Rest::Acts(by) => {
                     if !self.acts_by(&mut here, by) {
@@ -1175,7 +1177,7 @@ impl<'s> Explorer<'s> {
                 }
                 Rest::Done => {
                     if is_visit {
-                        self.visit_rests();
+                        self.visit_shows(here.way.work);
                     }
                     if self.person.is_some() {
                         match self.goes_on_alone(&mut here, None) {

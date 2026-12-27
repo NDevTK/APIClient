@@ -24,6 +24,7 @@ use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
 use renderer_layout::store::Contents;
+use renderer_layout::style::PageFaces;
 use renderer_layout::tree::{Asking, Builder, Natural, Pictured, Source, root};
 use renderer_layout::unit::LayoutUnit;
 use std::cell::RefCell;
@@ -52,11 +53,7 @@ pub fn rules(page: &Page, css: &str) -> Scopes {
     let Poll::Ready(sheet) = reader.step(&css, &page.store, &mut Work::new(u32::MAX)) else {
         panic!("it rests with work left");
     };
-    let used = |origin, sheet| Used {
-        origin,
-        sheet,
-        base: None,
-    };
+    let used = |origin, sheet| Used::whole(origin, sheet, None);
     let browser = renderer_css::browser_sheet::read(&page.store);
     let sheets = vec![
         used(Origin::Browser, browser),
@@ -118,6 +115,7 @@ pub fn laid_out<R>(
         page: &page,
         rules: &rules,
         plain: &plain,
+        faces: Arc::default(),
         maker: Maker::new(&page.store, rules.document(), Environment::default()),
         resolver: Resolver::new(&page.heap, &page.store),
     };
@@ -156,6 +154,10 @@ pub fn laid_out<R>(
             return style;
         }
     };
+    let style_in = |r: Ref<Node>, around: &Arc<Style>| {
+        style(r);
+        source.borrow_mut().style_in(r, around)
+    };
     let laid = Laid {
         store: &page.store,
         mem,
@@ -164,6 +166,7 @@ pub fn laid_out<R>(
         layouter: &layouter,
         run: &run,
         style: &style,
+        style_in: &style_in,
         scrolled: &|_| Default::default(),
         is_resting: false,
     };
@@ -181,10 +184,20 @@ pub fn laid_out<R>(
 /// The document with its styles.
 pub struct Styled<'a> {
     pub page: &'a Page,
+    pub faces: Arc<PageFaces>,
     pub rules: &'a Scopes,
     pub plain: &'a Plain<'a>,
     pub maker: Maker,
     pub resolver: Resolver,
+}
+
+impl Styled<'_> {
+    fn style_in(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
+        let none = Selectors::default();
+        let of = self.page.matching(&none, self.plain);
+        self.resolver
+            .copied(&mut self.maker, self.rules, of, element, around)
+    }
 }
 
 impl Source for Styled<'_> {
@@ -210,6 +223,10 @@ impl Source for Styled<'_> {
             .resolver
             .pseudo(&mut self.maker, self.rules, of, element, (pseudo, 0));
         Some(style)
+    }
+
+    fn faces(&self) -> &Arc<PageFaces> {
+        &self.faces
     }
 
     fn natural(&mut self, element: Ref<Node>) -> Natural {

@@ -517,6 +517,7 @@ impl Step<'_> {
         let node = self.current;
         self.pop();
         self.mode = self.original;
+        self.tell_style(node);
         match token {
             Token::Eof => {
                 if self.mem.get(node).name() == QName::html(Name::SCRIPT) {

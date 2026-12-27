@@ -233,16 +233,29 @@ fn fixed(mut stops: Vec<Stop>) -> Vec<(f32, gradient::Color)> {
     all
 }
 
-/// The same colours along a line whose places go from 0 to 1, and which two places of the first are these.
-fn along(stops: &mut [(f32, gradient::Color)]) -> [f32; 2] {
-    let (first, last) = (stops[0].0, stops[stops.len() - 1].0);
-    if last - first > 0.0 {
-        for (at, _) in stops.iter_mut() {
-            *at = (*at - first) / (last - first);
-        }
-        return [first, last];
+/// Stops that are all at one place, as NormalizeAndAddStops has them: an edge between the first colour and the last, and nothing but the
+/// last where the gradient repeats.
+fn at_one_place(stops: &mut Vec<(f32, gradient::Color)>, repeats: bool) -> bool {
+    let (first, last) = (stops[0], stops[stops.len() - 1]);
+    let is_one = last.0 - first.0 <= f32::EPSILON;
+    if is_one {
+        let at = first.0.clamp(0.0, 1.0);
+        let before = if repeats { last.1 } else { first.1 };
+        *stops = vec![(at, before), (at, last.1)];
     }
-    [first, first]
+    is_one
+}
+
+/// The same colours along a line whose places go from 0 to 1, and which two places of the first are these.
+fn along(stops: &mut Vec<(f32, gradient::Color)>, repeats: bool) -> [f32; 2] {
+    let (first, last) = (stops[0].0, stops[stops.len() - 1].0);
+    if at_one_place(stops, repeats) {
+        return [0.0, 1.0];
+    }
+    for (at, _) in stops {
+        *at = (*at - first) / (last - first);
+    }
+    [first, last]
 }
 
 /// The stops of a repeating gradient from the middle on, whose first is somewhere else: a whole turn of them that begins at 0.
@@ -340,7 +353,7 @@ pub fn of(items: &[Item], values: &Values, current: Color, size: [f32; 2]) -> Op
             let [from, to] = ends(angle(), corner, size);
             let [x, y] = [to.x - from.x, to.y - from.y];
             let mut stops = fixed(self::stops(lists, values, current, length(x, y))?);
-            let [first, last] = along(&mut stops);
+            let [first, last] = along(&mut stops, repeats);
             let at = |share: f32| Point::new(from.x + x * share, from.y + y * share);
             gradient(Line::Linear(at(first), at(last)), stops, Matrix::IDENTITY)
         }
@@ -348,7 +361,7 @@ pub fn of(items: &[Item], values: &Values, current: Color, size: [f32; 2]) -> Op
             let [across, down] = radii(before, values, middle, size);
             let mut stops = fixed(self::stops(lists, values, current, across)?);
             let (first, last) = (stops[0].0, stops[stops.len() - 1].0);
-            let whole = match repeats && last > first {
+            let whole = match repeats && !at_one_place(&mut stops, repeats) {
                 true => {
                     stops = turned(&stops, last - first);
                     last - first
@@ -379,7 +392,7 @@ pub fn of(items: &[Item], values: &Values, current: Color, size: [f32; 2]) -> Op
         }
         "conic-gradient" => {
             let mut stops = fixed(self::stops(lists, values, current, 360.0)?);
-            let part = along(&mut stops);
+            let part = along(&mut stops, repeats);
             // Its places begin at the top, and those of the other at the right.
             let turn = (angle().unwrap_or(0.0) - 90.0).to_radians();
             let turn = f64::from(turn);

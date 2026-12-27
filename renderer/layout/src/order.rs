@@ -62,6 +62,9 @@ pub struct Decoration {
 pub struct Found {
     /// Those of the contexts that were entered.
     pub transforms: Vec<Transform>,
+    /// The one among them, from the window's corner to where it stands on the page, that all is in which stands still as the page goes by:
+    /// css-position-3 §2.1.
+    pub still: Option<u32>,
     pub clips: Vec<Clip>,
     pub decorations: Vec<Decoration>,
     /// Where the boxes are that are out of the flow, found with what holds them, which is around them. The walk meets each later, where
@@ -76,6 +79,7 @@ struct Placed {
     at: Point,
     clip: Option<u32>,
     within: Within,
+    is_still: bool,
 }
 
 /// The box that leaves of what is in it only what is inside of its borders, or of its paddings too, in the clip around it.
@@ -104,10 +108,18 @@ pub struct Lines {
     pub decorations: Vec<Option<u32>>,
 }
 
+/// What is painted of a box among the blocks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Block {
+    Own(Unit),
+    /// The collapsed borders of a table: css-tables-3 §5.3.3.1.
+    Rules(Unit),
+}
+
 #[derive(Default, Debug)]
 pub struct Group {
     /// The boxes whose backgrounds are painted, in the order of the tree, the group's own box first.
-    pub blocks: Vec<Unit>,
+    pub blocks: Vec<Block>,
     /// The groups of what floats.
     pub floats: Vec<u32>,
     pub contents: Vec<Contents>,
@@ -155,6 +167,8 @@ enum Of {
     Item(u32, u32, u32),
     /// An item of a flex container.
     Flexed(u32),
+    /// A table, behind what is in it: its collapsed borders lie on the backgrounds of its cells.
+    Rules(u32),
 }
 
 impl Unit {
@@ -202,8 +216,14 @@ impl Walk {
             context.positioned.sort_by_key(|(level, _)| *level);
             return Some(context);
         };
+        if let Of::Rules(group) = of {
+            let blocks = &mut self.context.groups[group as usize].blocks;
+            blocks.push(Block::Rules(unit));
+            return None;
+        }
         let group = self.group(laid, unit, of)?;
-        self.context.groups[group as usize].blocks.push(unit);
+        let blocks = &mut self.context.groups[group as usize].blocks;
+        blocks.push(Block::Own(unit));
         let (style, fragment) = (unit.style(laid), unit.fragment(laid));
         if style.skips {
             return None;
@@ -229,7 +249,13 @@ impl Walk {
         };
         let origin = [0, 1].map(|axis: usize| unit.at[axis] - by[axis]);
         let within = unit.within.child(style, fragment, origin, by);
-        found.hold(laid, unit.shown, &fragment.away, |_| origin, (clip, within));
+        found.hold(
+            laid,
+            unit.shown,
+            &fragment.away,
+            |_| (origin, false),
+            (clip, within),
+        );
         let inside =
             |found: &Found, of: BoxId, fragment: Option<FragmentId>, kid: usize, by: Point| {
                 let shown = kids[kid].expect("a box says what it shows");
@@ -243,6 +269,7 @@ impl Walk {
                         },
                         clip,
                         within,
+                        is_still: false,
                     },
                     None => found.away[&shown],
                 };
@@ -253,13 +280,26 @@ impl Walk {
                     at: placed.at,
                     clip: placed.clip,
                     decoration: None,
-                    space: unit.space,
+                    space: Space {
+                        transform: match placed.is_still {
+                            true => found.still,
+                            false => unit.space.transform,
+                        },
+                        ..unit.space
+                    },
                     within: placed.within,
                 }
             };
         match (&laid.contents.get(unit.of).content, &fragment.parts) {
-            (Content::Blocks(boxes), Parts::Blocks(parts)) => {
+            (
+                content @ (Content::Blocks(_) | Content::Table(_) | Content::Part(_)),
+                Parts::Blocks(parts),
+            ) => {
+                let boxes = content.kids().expect("they are boxes");
                 debug_assert_eq!(boxes.len(), parts.len(), "each box has its fragment");
+                if fragment.slots.is_some() {
+                    self.open.push((unit, Of::Rules(group)));
+                }
                 let start = self.open.len();
                 let kids = boxes.iter().zip(parts).enumerate();
                 self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
@@ -332,7 +372,11 @@ impl Walk {
 
     /// The group that a box is painted in, or none where it makes a context.
     fn group(&mut self, laid: Laid<'_>, unit: Unit, of: Of) -> Option<u32> {
-        let (Of::Own(group) | Of::Child(group) | Of::Item(group, ..) | Of::Flexed(group)) = of;
+        let (Of::Own(group)
+        | Of::Child(group)
+        | Of::Item(group, ..)
+        | Of::Flexed(group)
+        | Of::Rules(group)) = of;
         if matches!(of, Of::Own(_)) {
             return Some(group);
         }
@@ -375,13 +419,13 @@ impl Walk {
 }
 
 impl Found {
-    /// Notes those that a box holds, or the window by the root, each from a corner of its own.
+    /// Notes those that a box holds, or the window by the root, each from a corner of its own and with whether it stands still.
     pub fn hold(
         &mut self,
         laid: Laid<'_>,
         shown: ShownId,
         all: &[Away],
-        origin: impl Fn(&Away) -> Point,
+        origin: impl Fn(&Away) -> (Point, bool),
         (clip, within): (Option<u32>, Within),
     ) {
         for away in all {
@@ -389,11 +433,21 @@ impl Found {
                 let next = laid.boxes.shown(shown).kids[step as usize];
                 next.expect("a box says what it shows")
             });
+            let (corner, is_still) = origin(away);
+            // Such a one is in the space of the window, whose corner is that of its port.
+            let within = match is_still {
+                true => Within {
+                    port: [Point::default(), within.port[1]],
+                    block: [Point::default(), within.block[1]],
+                },
+                false => within,
+            };
             let placed = Placed {
                 fragment: away.fragment,
-                at: moved(origin(away), away.at),
+                at: moved(corner, away.at),
                 clip,
                 within,
+                is_still,
             };
             self.away.insert(shown, placed);
         }
@@ -448,6 +502,9 @@ pub trait Eye {
     /// A box, before the lines in it. What it shows itself may have a clip of its own, which joins those that were found.
     fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
 
+    /// The collapsed borders of a table, behind its cells.
+    fn rules(&mut self, _laid: Laid<'_>, _unit: Unit) {}
+
     /// A piece of a line that is no box of its own.
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
 }
@@ -501,8 +558,15 @@ impl Order {
         let mut found = Found::default();
         let mut tasks = Vec::new();
         if let Some(root) = root(laid) {
-            let document = laid.mem.get(root.shown(laid).of).owner();
-            let origin = |away: &Away| laid.window(away, document);
+            if laid.run.away.iter().any(|away| away.is_fixed) {
+                let (parent, map) = (
+                    None,
+                    Flat::shift(root.within.port[0].map(LayoutUnit::pixels)),
+                );
+                found.transforms.push(Transform { parent, map });
+                found.still = Some(0);
+            }
+            let origin = |away: &Away| (Point::default(), away.is_fixed);
             let around = (None, root.within);
             found.hold(laid, root.shown, &laid.run.away, origin, around);
             tasks.push(Task::Walk(Box::new(Walk::new(root))));
@@ -531,7 +595,10 @@ impl Order {
                 };
                 let unit = context.groups[group as usize].blocks[block];
                 self.tasks.push(Task::Blocks(context, group, range));
-                eye.block(laid, &mut self.found, unit);
+                match unit {
+                    Block::Own(unit) => eye.block(laid, &mut self.found, unit),
+                    Block::Rules(unit) => eye.rules(laid, unit),
+                }
             }
             Task::Floats(context, group, float) => {
                 let floats = &context.groups[group as usize].floats;

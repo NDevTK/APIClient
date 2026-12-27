@@ -18,10 +18,10 @@ renderer-layout.workspace = true
 renderer-dom.workspace = true
 renderer-faces.workspace = true
 renderer-heap.workspace = true
+renderer-js.workspace = true
 
 [dev-dependencies]
 fonts.workspace = true
 renderer-content.workspace = true
 renderer-html.workspace = true
-renderer-js.workspace = true
 url.workspace = true

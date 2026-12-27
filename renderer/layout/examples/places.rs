@@ -49,7 +49,7 @@ impl Machines {
                 Family::Generic("serif") => "Times New Roman",
                 Family::Generic("sans-serif") => "Arial",
                 Family::Generic("monospace") => "Monospace",
-                Family::Generic(_) => continue,
+                Family::Generic(_) | Family::Page(_) => continue,
             };
             face = self.named(name, &style, matches!(family, Family::Generic(_)));
             if face.is_some() {
@@ -207,6 +207,7 @@ fn changes(html: &str, css: &str, faces: &mut dyn Faces) {
             }
             let plain = page.plain();
             let mut source = Styled {
+                faces: Default::default(),
                 page: &page,
                 rules: &rules,
                 plain: &plain,

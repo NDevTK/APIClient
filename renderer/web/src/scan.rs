@@ -4,7 +4,7 @@
 //! Chrome 159 reads each piece of a document ahead before a script in it runs. It asks for scripts, images and style sheets, and
 //! leaves out images that are lazy, scripts that it would not run, and what lies in a template or a comment.
 //!
-//! Residual: the poster of a video, `<input type=image>` and what a style element imports; until then a server is asked for these
+//! Residual: the poster of a video and `<input type=image>`; until then a server is asked for these
 //! later than Chrome asks. What a script writes is not read ahead either: of a page whose script writes others, those behind
 //! the first are asked for one by one.
 
@@ -12,6 +12,7 @@ use crate::address::{self, Resolved};
 use crate::links;
 use crate::request::{self, How, Use};
 use crate::script::{self, Sort};
+use crate::sheets;
 use crate::source_set;
 use crate::tasks;
 use crate::window;
@@ -67,6 +68,10 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             }
             continue;
         }
+        if sheets::is_style(mem, r) {
+            imported(interpreter, mem, r, given);
+            continue;
+        }
         let Some((purpose, src, how)) = wanted(interpreter, mem, r) else {
             continue;
         };
@@ -75,6 +80,26 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             let integrity = attributes::get(mem, r, integrity).filter(|_| purpose != Use::Image);
             let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
             request::ask_ahead(interpreter, mem, purpose, to, how, integrity);
+        }
+    }
+}
+
+/// The sheets that a style element imports. One that has media or a layer Chrome 159 asks for behind the element, and not ahead.
+fn imported(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, given: Value) {
+    let Some([own, _]) = sheets::own(interpreter, mem, r) else {
+        return;
+    };
+    let own = text::whole(interpreter.store, mem, own);
+    let sheet = sheets::parsed(interpreter, &own, false);
+    let empty = Value::name(Name::EMPTY.0);
+    for import in &sheet.imports {
+        if !import.is_supported || import.layer.is_some() || !import.media.text().is_empty() {
+            continue;
+        }
+        let address = text::of_units(mem, &import.address.units().collect::<Vec<u16>>());
+        if let Resolved::Is(to) = address::resolve_with(interpreter, mem, given, address) {
+            let how = How::of_element(None);
+            request::ask_ahead(interpreter, mem, Use::Import, to, how, empty);
         }
     }
 }

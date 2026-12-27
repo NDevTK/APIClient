@@ -1,14 +1,18 @@
 //! css-backgrounds-3 §2 Backgrounds: the layers of a box, each with its place, its size and its repetition, as BackgroundImageGeometry has
 //! them.
 //!
-//! Residual. Not covered: a layer of a file, `background-attachment: fixed` and `local`, and `background-clip: text`. The next diffs build:
-//! the files that styles name, fetched and named as those of `img` are; the window's place in a page; and the texts of a box as a clip.
-//! Absence shows as: `background-image` with a file among the gaps, and a pattern that goes with the page where it should stand.
+//! Residual. Not covered: `background-attachment: fixed` and `local`, and `background-clip: text`. The next diffs build: the window's place
+//! in a page; and the texts of a box as a clip. Absence shows as: a pattern that goes with the page where it should stand, and a name among
+//! the gaps.
 
 use crate::corners::Rounded;
 use crate::gradient::{self, between_commas};
+use crate::image::part;
+use crate::paint::Images;
 use crate::style::Color;
+use raster::image::Source;
 use raster::list::{Paint, Shape};
+use raster::matrix::Matrix;
 use raster::path::Rect;
 use raster::repeat::{Motif, Repeated};
 use renderer_css::grammar::Grammar;
@@ -75,9 +79,22 @@ fn repeats(items: &[Item]) -> [Repeat; 2] {
     }
 }
 
-/// §2.9 background-size, of what has no size and no ratio of its own.
-fn size(value: &Computed, layer: usize, area: [f32; 2]) -> [f32; 2] {
+/// §2.9 background-size, of what has this size of its own or none.
+fn size(value: &Computed, layer: usize, area: [f32; 2], natural: Option<[f32; 2]>) -> [f32; 2] {
     let items = of_layer(value, layer);
+    let by = natural.map(|own| [0, 1].map(|axis| area[axis] / own[axis]));
+    match (word(items), natural, by) {
+        ("contain" | "cover", Some(own), Some(by)) => {
+            let is_first = (by[0] < by[1]) == (word(items) == "contain");
+            // The side that does not go by the area is a whole number of pixels.
+            return match is_first {
+                true => [area[0], (own[1] * by[0]).round().max(1.0)],
+                false => [(own[0] * by[1]).round().max(1.0), area[1]],
+            };
+        }
+        ("contain" | "cover", ..) => return area,
+        _ => {}
+    }
     let mut sizes = Vec::new();
     let mut at = 0;
     while at < items.len() {
@@ -85,13 +102,22 @@ fn size(value: &Computed, layer: usize, area: [f32; 2]) -> [f32; 2] {
         sizes.push(&items[at..end]);
         at = end;
     }
-    [0, 1].map(|axis| match sizes.get(axis) {
-        None | Some([Item::Keyword(_)]) => area[axis],
+    let said = [0, 1].map(|axis| match sizes.get(axis) {
+        None | Some([Item::Keyword(_)]) => None,
         Some(items) => {
             let own = Computed::length_of(value.values(), items, f64::from(area[axis])) as f32;
-            own.max(0.0)
+            Some(own.max(0.0))
         }
-    })
+    });
+    let Some(own) = natural else {
+        return [0, 1].map(|axis| said[axis].unwrap_or(area[axis]));
+    };
+    match said {
+        [None, None] => own,
+        [Some(width), None] => [width, width / own[0] * own[1]],
+        [None, Some(height)] => [height / own[1] * own[0], height],
+        [Some(width), Some(height)] => [width, height],
+    }
 }
 
 /// The part of the background that the colour fills: that of the last layer.
@@ -106,7 +132,7 @@ pub fn of_color(style: &Style, ground: Ground) -> Option<Rounded> {
 
 /// The layers but for the colour, the lowest first. `canvas`: the area that all of them fill where they are the page's own.
 pub fn layers(
-    style: &Style,
+    (style, image): (&Style, Images<'_>),
     ground: Ground,
     canvas: Option<Rect>,
     current: Color,
@@ -116,13 +142,22 @@ pub fn layers(
     let all = between_commas(images.items());
     let mut found = Vec::new();
     for (layer, items) in all.iter().enumerate().rev() {
-        match items {
+        let file = match items {
             [Item::Keyword(kw::NONE)] => continue,
-            [Item::Url(_)] => {
-                gaps.insert("`background-image` with a file");
-                continue;
+            [Item::Url(at)] => {
+                let address = images.values().texts[*at as usize].to_string();
+                let Some((number, size)) = image(&address) else {
+                    continue;
+                };
+                Some((Source::Named(number), size.map(|side| side as f32)))
             }
-            _ => {}
+            _ => None,
+        };
+        if file
+            .as_ref()
+            .is_some_and(|(_, size)| size.iter().any(|side| *side <= 0.0))
+        {
+            continue;
         }
         let of = |name: &str| word(of_layer(style.named(name), layer));
         if of("background-attachment") != "scroll" {
@@ -139,7 +174,8 @@ pub fn layers(
         };
         let room = [area.right - area.left, area.bottom - area.top];
         let repeat = repeats(of_layer(style.named("background-repeat"), layer));
-        let mut own = size(style.named("background-size"), layer, room);
+        let natural = file.as_ref().map(|(_, size)| *size);
+        let mut own = size(style.named("background-size"), layer, room, natural);
         for axis in 0..2 {
             // §2.9: so many as come next to what there is room for, one at least.
             if repeat[axis] == Repeat::Round && own[axis] > 0.0 {
@@ -169,16 +205,32 @@ pub fn layers(
         let [(x, across), (y, down)] = [place(0), place(1)];
         let (left, top) = (area.left + x, area.top + y);
         let tile = Rect::new(left, top, left + own[0], top + own[1]);
-        let Some(mut gradient) = gradient::of(items, images.values(), current, own) else {
-            gaps.insert("a gradient through another space than sRGB");
-            continue;
+        let motif = match file.clone() {
+            Some(file) => Motif::Image(part(style, file, tile, tile)),
+            None => {
+                let Some(mut gradient) = gradient::of(items, images.values(), current, own) else {
+                    gaps.insert("a gradient through another space than sRGB");
+                    continue;
+                };
+                gradient.matrix = Matrix::shift(left, top).after(&gradient.matrix);
+                Motif::Gradient(gradient, 1.0)
+            }
         };
-        gradient.matrix = raster::matrix::Matrix::shift(left, top).after(&gradient.matrix);
-        let motif = Motif::Gradient(gradient, 1.0);
         let is_covered = tile.left <= clip.rect.left
             && tile.top <= clip.rect.top
             && tile.right >= clip.rect.right
             && tile.bottom >= clip.rect.bottom;
+        // A picture that stands alone is drawn as that of an element is.
+        let is_alone = is_covered || across.is_infinite() && down.is_infinite();
+        if let Some(file) = file.clone().filter(|_| is_alone && clip.is_square()) {
+            let seen = tile.meet(clip.rect);
+            if !seen.is_empty() {
+                let paint = Paint::Image(Box::new(part(style, file, tile, seen)));
+                found.push((Shape::Rect(seen), paint));
+            }
+            continue;
+        }
+        let is_covered = is_covered && file.is_none();
         let paint = match is_covered {
             true => motif.into(),
             false => Paint::Repeated(Box::new(Repeated {

@@ -4,6 +4,7 @@
 //! Residual. Not covered: `link`, `vlink` and `alink` of a body, which are about other elements, and the margins that a frame gives its
 //! document. The next diff that has frames builds them. Absence shows as: a page of the nineties whose links are blue.
 
+use crate::svg_path;
 use renderer_base::Text;
 use renderer_content::store::{Name, Symbol, SymbolSort};
 use renderer_dom::{Attributes, Node, Space, Tree, node};
@@ -247,10 +248,14 @@ fn svg(element: &Element<'_>, to: &mut String) {
     if tag == "path"
         && let Some(path) = element.attribute("d")
     {
-        let space = |c: char| if c.is_whitespace() { ' ' } else { c };
-        let path: String = path.chars().map(space).collect();
-        if !path.contains(['"', '\\']) {
-            put(to, "d", &format!("path(\"{path}\")"));
+        let units: Vec<u16> = path.encode_utf16().collect();
+        let (segments, _) = svg_path::begun(&units);
+        if !segments.is_empty() {
+            put(
+                to,
+                "d",
+                &format!("path(\"{}\")", svg_path::write(&segments)),
+            );
         }
     }
     let attribute = match tag.as_str() {

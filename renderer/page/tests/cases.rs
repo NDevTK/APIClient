@@ -404,6 +404,16 @@ fn the_keys_do_to_a_page_what_they_do_in_chrome() {
 }
 
 #[test]
+fn a_sheet_in_the_body_holds_the_parser_as_in_chrome() {
+    check("body_sheets");
+}
+
+#[test]
+fn sheets_import_others_as_in_chrome() {
+    check("imports");
+}
+
+#[test]
 fn a_page_hears_of_its_windows_size_as_in_chrome() {
     check("resized");
 }
@@ -774,6 +784,11 @@ fn transforms_move_boxes_as_in_chrome() {
 fn grids_are_laid_out_as_in_chrome() {
     check("grid");
     check("grid-items");
+}
+
+#[test]
+fn tables_are_laid_out_as_in_chrome() {
+    check("table_layout");
 }
 
 #[test]

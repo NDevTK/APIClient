@@ -11,8 +11,8 @@ use crate::floats::{Floats, Mark};
 use crate::fragment::{Fragment, FragmentId, Line, Piece, Point, Shows};
 use crate::store::One;
 use crate::style::{
-    BOTTOM, BoxStyle, Collapse, LEFT, Length, LineHeight, RIGHT, Side, TOP, TextAlign, TextStyle,
-    VerticalAlign,
+    BOTTOM, BoxStyle, Collapse, Family, LEFT, Length, LineHeight, RIGHT, Side, TOP, TextAlign,
+    TextStyle, VerticalAlign,
 };
 use crate::tree::{Inline, Item};
 use crate::unit::LayoutUnit;
@@ -53,6 +53,25 @@ pub trait Faces {
     fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn>;
     /// The first face that the style names, whose measures count for all of its text. None where there is no face at all.
     fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>>;
+    /// Takes the bytes of a face of the page's own by its number, unless it has them. Whether they are a font.
+    fn own(&mut self, _: u64, _: &mut dyn FnMut() -> Vec<u8>) -> bool {
+        false
+    }
+
+    /// Which face of the page's own, by its number there, a character waits for: none where one that is there has it, and nothing where
+    /// that is not known yet and was asked for.
+    fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
+        let mut own = style.font.families.iter().flat_map(|family| match family {
+            Family::Page(faces) => &faces[..],
+            _ => &[],
+        });
+        let first = own.find(|face| face.is_for(c));
+        Some(
+            first
+                .filter(|face| face.file.is_none())
+                .map(|face| face.number),
+        )
+    }
 }
 
 /// A glyph of a text, whose origin on the baseline is so many pixels right of the text's beginning and below its baseline.

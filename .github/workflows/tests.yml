@@ -14,9 +14,9 @@ on:
 
 run-name: "tests ${{ inputs.ref }}"
 
-# One at a time: a newer revision takes the place of the one that waits.
+# The same revision is not tested twice at once.
 concurrency:
-  group: tests
+  group: tests-${{ inputs.ref }}
   cancel-in-progress: false
 
 permissions:

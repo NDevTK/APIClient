@@ -5,6 +5,7 @@ use crate::names::lower;
 use crate::state::{Step, flag};
 use crate::tree::{Next, Token};
 use renderer_content::store::Name;
+use renderer_dom::node;
 use renderer_dom::{QName, Space, Tree as _, flag as node_flag};
 
 /// The HTML start tags that end foreign content.
@@ -73,6 +74,7 @@ impl Step<'_> {
         let node = self.insert_token(name);
         if self.has(flag::SELF_CLOSING) {
             self.pop();
+            self.tell_style(node);
             if name == QName::svg(Name::SCRIPT) {
                 self.stop_for_script(node);
             }
@@ -105,9 +107,11 @@ impl Step<'_> {
                 return Next::Done;
             }
             if self.is_lowercase_of(tag, name.local()) {
+                let own = self.open.get(self.mem, at).expect("it was just seen");
                 while self.open.len() > at {
                     self.pop();
                 }
+                self.tell_style(node::of_value(own));
                 return Next::Done;
             }
             at -= 1;

@@ -195,6 +195,8 @@ pub enum Rest {
     /// The parser has read what it has: more of the document goes to [`Parser::feed`], or [`Parser::close`]. It never comes again
     /// once a script opened the document, whose rest is for nobody then.
     Input,
+    /// HTML §8.1.7.3 Processing model, "update the rendering": no task runs, for a driver that asked with [`Pages::frame`].
+    Frame,
     Done,
 }
 
@@ -243,6 +245,8 @@ pub struct Pages<'s> {
     pub prints_errors: bool,
     /// Whether what a page does is noted for [`Pages::happened`].
     pub notes: bool,
+    /// Whether the page rests once as soon as none of its tasks runs, with [`Rest::Frame`].
+    pub frame: bool,
     /// The names by which a script opens and closes the document: see `reopen`.
     names: [Name; 2],
 }
@@ -271,6 +275,7 @@ impl<'s> Pages<'s> {
             asks_writes: false,
             prints_errors: false,
             notes: false,
+            frame: false,
             names: [reopen::OPENS, reopen::CLOSES].map(|name| store.name(name)),
         }
     }
@@ -754,6 +759,9 @@ impl<'s> Pages<'s> {
 
     /// Takes up what comes next, with nothing on the stack.
     fn next(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
+        if std::mem::take(&mut self.frame) {
+            return Some(Rest::Frame);
+        }
         let page = world.anchor::<Page>();
         let here = world.mem.get(page).here;
         if let Some(ended) = world.mem.get(here).ended.some() {
@@ -803,11 +811,17 @@ impl<'s> Pages<'s> {
         let all = tasks::of(&self.interpreter, &world.mem);
         let web = web(self.store);
         if phase == Phase::Parses as u32 {
-            if blocks.is_none() {
+            let of = world.mem.get(all);
+            let halts = of.halts != 0 && of.blocking != 0;
+            if blocks.is_none() && !halts {
+                world.mem.edit(all).halts = 0;
                 return self.parse(world, work);
             }
             if let Some(rest) = self.scout(world, work, parser) {
                 return Went::Rest(rest);
+            }
+            if blocks.is_none() {
+                return Went::Waits;
             }
             if world.mem.get(blocks).answer != Value::HOLE && world.mem.get(all).blocking == 0 {
                 world.mem.edit(frame).blocks = Ref::NONE;
