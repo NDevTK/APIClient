@@ -54,25 +54,47 @@ pub fn thumb(length: f32, range: Range) -> Option<[f32; 2]> {
     Some([END + at, END + at + size])
 }
 
-/// A bar at this place, down where `is_down`.
-pub fn shapes(
-    area: Rect,
-    is_down: bool,
-    range: Range,
-    Colors { thumb: ink, track }: Colors,
-) -> Vec<(Shape, [u8; 4])> {
-    // As if it went across; one that goes down has the two sides the other way round.
+/// How long a bar is, and what is so far along it and over it: as if it went across, where one that goes down has the two sides the other
+/// way round.
+fn laid(area: Rect, is_down: bool) -> (f32, impl Fn(f32, f32) -> Point) {
     let (length, corner) = match is_down {
         true => (area.bottom - area.top, [area.top, area.left]),
         false => (area.right - area.left, [area.left, area.top]),
     };
-    let place = |along: f32, over: f32| {
+    let place = move |along: f32, over: f32| {
         let (along, over) = (corner[0] + along, corner[1] + over);
         match is_down {
             true => Point::new(over, along),
             false => Point::new(along, over),
         }
     };
+    (length, place)
+}
+
+/// The thumb of a bar at this place, if it has one.
+pub fn thumb_shape(area: Rect, is_down: bool, range: Range) -> Option<Shape> {
+    let (length, place) = laid(area, is_down);
+    let [from, to] = thumb(length, range)?;
+    let (start, end) = (place(from, 3.0), place(to, 12.0));
+    let mut path = Path::new();
+    path.add_rounded(Rect::new(start.x, start.y, end.x, end.y), [[4.5; 2]; 4]);
+    Some(Shape::Path(path, Rule::NonZero))
+}
+
+/// A bar at this place, down where `is_down`.
+pub fn shapes(area: Rect, is_down: bool, range: Range, colors: Colors) -> Vec<(Shape, [u8; 4])> {
+    let mut all = below(area, is_down, colors);
+    all.extend(thumb_shape(area, is_down, range).map(|shape| (shape, colors.thumb)));
+    all
+}
+
+/// The same without its thumb, which is above it.
+pub fn below(
+    area: Rect,
+    is_down: bool,
+    Colors { thumb: ink, track }: Colors,
+) -> Vec<(Shape, [u8; 4])> {
+    let (length, place) = laid(area, is_down);
     let mut all = vec![(Shape::Rect(area), track)];
     // The part at each end that has an arrow, and where that begins in it.
     let end = END.min(length / 2.0);
@@ -89,12 +111,6 @@ pub fn shapes(
             let row = Rect::new(start.x, start.y, end.x, end.y);
             all.push((Shape::Rect(row), ink));
         }
-    }
-    if let Some([from, to]) = thumb(length, range) {
-        let (start, end) = (place(from, 3.0), place(to, 12.0));
-        let mut path = Path::new();
-        path.add_rounded(Rect::new(start.x, start.y, end.x, end.y), [[4.5; 2]; 4]);
-        all.push((Shape::Path(path, Rule::NonZero), ink));
     }
     all
 }

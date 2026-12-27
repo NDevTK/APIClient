@@ -179,6 +179,15 @@ pub struct CursorImage {
     pub rgba: Vec<u8>,
 }
 
+/// A part of the window, in its pixels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Part {
+    pub left: u32,
+    pub top: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// What the zone's UI does with the window. Every method runs on the event loop's thread.
 pub trait Shell {
     /// Input the person gave the window. Answers whether to repaint.
@@ -189,8 +198,9 @@ pub trait Shell {
     fn opened(&mut self, display: Display);
     /// The window was resized or moved, or its scale factor changed: the display it is now on.
     fn resized(&mut self, display: Display);
-    /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major.
-    fn paint(&mut self, target: &mut [u32], width: u32, height: u32);
+    /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major. `has_last`: they are what this gave them last. Answers which
+    /// parts are others now.
+    fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part>;
     /// What the pointer looks like where it is.
     fn cursor(&self) -> Cursor;
     /// The person asked to close the window; it stays open, and the loop ends once `Waker::close` closes it.
@@ -355,8 +365,18 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                     .surface
                     .buffer_mut()
                     .unwrap_or_else(|e| panic!("the window's surface lent no buffer: {e}"));
-                self.shell.paint(&mut buf, w.get(), h.get());
-                buf.present()
+                let has_last = buf.age() == 1;
+                let parts = self.shell.paint(&mut buf, w.get(), h.get(), has_last);
+                let damage = |of: &Part| {
+                    Some(softbuffer::Rect {
+                        x: of.left,
+                        y: of.top,
+                        width: NonZeroU32::new(of.width)?,
+                        height: NonZeroU32::new(of.height)?,
+                    })
+                };
+                let damage: Vec<_> = parts.iter().filter_map(damage).collect();
+                buf.present_with_damage(&damage)
                     .unwrap_or_else(|e| panic!("the window's buffer was not presented: {e}"));
                 return;
             }

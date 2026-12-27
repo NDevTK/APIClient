@@ -9,7 +9,7 @@ use std::time::Instant;
 use apiclient_messages::visit;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::Waker;
-use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Shell};
+use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Part, Shell};
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
 use crate::lettering::{Sheet, plain};
@@ -103,6 +103,8 @@ pub struct Ui {
     /// Where the window's inside begins on the screen, in logical pixels.
     origin: (f64, f64),
     confirming: Option<Confirming>,
+    /// Something of the window is another than the pictures in it.
+    is_other: bool,
 }
 
 /// The pointer over what says nothing of it.
@@ -142,6 +144,7 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         hand: Pointer::default(),
         origin: (0.0, 0.0),
         confirming: None,
+        is_other: true,
     };
     // A window whose loop has ended is told nothing.
     let teller = || {
@@ -307,57 +310,8 @@ impl Ui {
 }
 
 impl Ui {
-    /// The panel's edge follows the pointer that holds it.
-    fn drag(&mut self, held: f64) {
-        let right = f64::from(self.width) - (self.pointer.0 - held);
-        let window = f64::from(self.width) / self.scale;
-        self.panel_width = Some(panel_width(window, Some(right / self.scale)));
-        self.lay_out(self.width, self.height);
-    }
-
-    fn edge(&self) -> Option<f64> {
-        let is_open = self.shown.as_ref()?.0.is_panel_open;
-        self.parts.edge_at(self.pointer).filter(|_| is_open)
-    }
-}
-
-impl Ui {
-    /// Tells the page or the panel of the pointer where that is over it, or began there and is still down.
-    fn point(&mut self, input: &Input) {
-        let mut hand = std::mem::take(&mut self.hand);
-        let scale = self.scale;
-        let area = |at| Some(self.over(at));
-        let acts = match *input {
-            Input::PointerMoved { x, y, modifiers } => hand.moved((x, y), modifiers, scale, area),
-            Input::PointerLeft { modifiers } => hand.left(modifiers, scale),
-            Input::PointerButton {
-                button,
-                pressed,
-                modifiers,
-            } => hand.button(button, pressed, modifiers, scale, Instant::now(), area),
-            _ => Vec::new(),
-        };
-        self.hand = hand;
-        for (area, act) in acts {
-            self.tell(area, &act);
-        }
-    }
-
-    /// Tells the page of an area what the pointer did in it.
-    fn tell(&mut self, area: Area, act: &PointerInput) {
-        let (scale, origin) = (self.scale, self.origin);
-        let Some(view) = self.view(area) else {
-            return;
-        };
-        let (corner, page) = (view.corner(), view.page());
-        if let Some(page) = page {
-            self.act(PersonAct::Page(page, act.person(corner, scale, origin)));
-        }
-    }
-}
-
-impl Shell for Ui {
-    fn input(&mut self, input: Input) -> bool {
+    /// An input. Whether the window is to be painted again for it.
+    fn hears(&mut self, input: Input) -> bool {
         if let Input::PointerMoved { x, y, .. } = input {
             self.pointer = (x, y);
             if let Some(held) = self.dragged {
@@ -417,9 +371,68 @@ impl Shell for Ui {
         false
     }
 
+    /// The panel's edge follows the pointer that holds it.
+    fn drag(&mut self, held: f64) {
+        let right = f64::from(self.width) - (self.pointer.0 - held);
+        let window = f64::from(self.width) / self.scale;
+        self.panel_width = Some(panel_width(window, Some(right / self.scale)));
+        self.lay_out(self.width, self.height);
+    }
+
+    fn edge(&self) -> Option<f64> {
+        let is_open = self.shown.as_ref()?.0.is_panel_open;
+        self.parts.edge_at(self.pointer).filter(|_| is_open)
+    }
+}
+
+impl Ui {
+    /// Tells the page or the panel of the pointer where that is over it, or began there and is still down.
+    fn point(&mut self, input: &Input) {
+        let mut hand = std::mem::take(&mut self.hand);
+        let scale = self.scale;
+        let area = |at| Some(self.over(at));
+        let acts = match *input {
+            Input::PointerMoved { x, y, modifiers } => hand.moved((x, y), modifiers, scale, area),
+            Input::PointerLeft { modifiers } => hand.left(modifiers, scale),
+            Input::PointerButton {
+                button,
+                pressed,
+                modifiers,
+            } => hand.button(button, pressed, modifiers, scale, Instant::now(), area),
+            _ => Vec::new(),
+        };
+        self.hand = hand;
+        for (area, act) in acts {
+            self.tell(area, &act);
+        }
+    }
+
+    /// Tells the page of an area what the pointer did in it.
+    fn tell(&mut self, area: Area, act: &PointerInput) {
+        let (scale, origin) = (self.scale, self.origin);
+        let Some(view) = self.view(area) else {
+            return;
+        };
+        let (corner, page) = (view.corner(), view.page());
+        if let Some(page) = page {
+            self.act(PersonAct::Page(page, act.person(corner, scale, origin)));
+        }
+    }
+}
+
+impl Shell for Ui {
+    fn input(&mut self, input: Input) -> bool {
+        let is_turn = matches!(input, Input::Wheel { .. });
+        let repaint = self.hears(input);
+        self.is_other |= repaint && !is_turn;
+        repaint
+    }
+
     fn woken(&mut self) -> bool {
         let mut repaint = false;
         while let Ok(told) = self.told.try_recv() {
+            let is_picture = matches!(told, Told::Page(_) | Told::Panel(_) | Told::Title(_));
+            self.is_other |= !is_picture && !matches!(told, Told::Cursor(..));
             repaint |= !matches!(told, Told::Cursor(..));
             match told {
                 Told::Shows(shown) => {
@@ -431,16 +444,19 @@ impl Shell for Ui {
                     let was = self.page.page();
                     self.page.show(picture);
                     if self.page.page() != was {
+                        self.is_other = true;
                         // Another page says its own once the pointer moves over it.
                         self.cursors[0] = PLAIN;
                     }
                     self.sees();
                 }
                 Told::Panel(picture) => {
+                    self.is_other |= picture.is_none() || self.panel.is_empty();
                     self.panel.show(picture);
                     self.sees();
                 }
                 Told::Title(picture) => {
+                    self.is_other |= picture.is_none() || self.title.is_empty();
                     self.title.show(picture);
                     self.sees();
                 }
@@ -467,19 +483,23 @@ impl Shell for Ui {
         self.sized(&display);
     }
 
-    fn paint(&mut self, target: &mut [u32], width: u32, height: u32) {
+    fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part> {
+        let has_last = has_last && !std::mem::take(&mut self.is_other) && self.confirming.is_none();
         self.lay_out(width, height);
+        let mut others = Vec::new();
         match &self.shown {
             Some((shown, screen)) => {
-                screen.paint(target);
+                if !has_last {
+                    screen.paint(target);
+                }
                 if shown.is_title_apart {
-                    self.title.paint(target, width);
+                    others.extend(self.title.paint(target, width, has_last));
                 }
                 if self.shows_page() {
-                    self.page.paint(target, width);
+                    others.extend(self.page.paint(target, width, has_last));
                 }
                 if self.is_panel_open() && !self.panel.is_empty() {
-                    self.panel.paint(target, width);
+                    others.extend(self.panel.paint(target, width, has_last));
                 }
             }
             None => {
@@ -502,7 +522,25 @@ impl Shell for Ui {
         }
         if let Some(asked) = &mut self.confirming {
             asked.paint(target, width, height, self.scale);
+            // What it stood over is drawn again once it is gone.
+            self.is_other = true;
         }
+        // Where nothing is another the system asks for all of it.
+        if !has_last || others.is_empty() {
+            return vec![Part {
+                left: 0,
+                top: 0,
+                width,
+                height,
+            }];
+        }
+        let part = |of: raster::path::Area| Part {
+            left: of.left as u32,
+            top: of.top as u32,
+            width: of.width() as u32,
+            height: of.height() as u32,
+        };
+        others.into_iter().map(part).collect()
     }
 
     fn cursor(&self) -> Cursor {

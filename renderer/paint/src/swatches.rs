@@ -65,11 +65,11 @@ impl Swatches {
         self.roots.push((group, transform));
     }
 
-    /// Takes them out of the list. `to`: the number that a transform has there. Answers which items these were.
-    pub fn split(self, list: &mut List, to: impl Fn(u32) -> u32) -> Vec<usize> {
+    /// Takes them out of the list. `to`: the number that a transform has there.
+    pub fn split(self, list: &mut List, to: impl Fn(u32) -> u32) -> Taken {
         debug_assert!(self.waits.is_empty(), "a drawing ends behind its patterns");
         if self.roots.is_empty() {
-            return Vec::new();
+            return Taken::default();
         }
         let roots = self.roots.iter().zip(1..);
         let of_groups = roots.clone().map(|((group, _), number)| (*group, number));
@@ -78,10 +78,46 @@ impl Swatches {
     }
 }
 
+/// Which items were taken out of a list, and the numbers that its transforms, clips and groups had, by which each has another.
+#[derive(Default)]
+pub struct Taken {
+    items: Vec<usize>,
+    transforms: HashMap<u32, u32, Seeded>,
+    clips: HashMap<u32, u32, Seeded>,
+    groups: HashMap<u32, u32, Seeded>,
+}
+
+impl Taken {
+    pub fn transform(&self, of: Node) -> Node {
+        of.map(|of| self.transforms.get(&of).copied().unwrap_or(of))
+    }
+
+    pub fn clip(&self, of: Node) -> Node {
+        of.map(|of| self.clips.get(&of).copied().unwrap_or(of))
+    }
+
+    pub fn group(&self, of: Node) -> Node {
+        of.map(|of| self.groups.get(&of).copied().unwrap_or(of))
+    }
+
+    /// How many items stand before one that had so many before it.
+    pub fn before(&self, at: usize) -> usize {
+        at - self.items.partition_point(|own| *own < at)
+    }
+}
+
 /// The places that the nodes of a list have in others: the page's, which is the first, and those of the swatches.
 struct Moved(Vec<(usize, u32)>);
 
 impl Moved {
+    /// The numbers of those that stay the page's.
+    fn numbers(&self) -> HashMap<u32, u32, Seeded> {
+        let own = (0..)
+            .zip(&self.0)
+            .filter(|(at, (list, to))| *list == 0 && at != to);
+        own.map(|(at, (_, to))| (at, *to)).collect()
+    }
+
     fn list(&self, of: Node) -> usize {
         of.map_or(0, |of| self.0[of as usize].0)
     }
@@ -95,7 +131,7 @@ fn taken_out(
     list: &mut List,
     groups: &HashMap<u32, usize>,
     transforms: &HashMap<u32, usize>,
-) -> Vec<usize> {
+) -> Taken {
     let mut all = vec![List::default(); groups.len() + 1];
     let mut moved = Moved(Vec::with_capacity(list.transforms.len()));
     for (at, mut of) in (0..).zip(std::mem::take(&mut list.transforms)) {
@@ -161,5 +197,12 @@ fn taken_out(
             items: of.items,
         })
         .collect();
-    taken
+    let groups = (0..).zip(&grouped);
+    let groups = groups.filter_map(|(at, (own, to))| Some((at, to.filter(|_| *own == 0)?)));
+    Taken {
+        items: taken,
+        transforms: moved.numbers(),
+        clips: cut.numbers(),
+        groups: groups.collect(),
+    }
 }
