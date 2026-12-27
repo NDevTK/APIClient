@@ -975,6 +975,11 @@ fn a_page_that_loads_keeps_no_entry_as_in_chrome() {
 }
 
 #[test]
+fn windows_share_an_agent_as_in_chrome() {
+    check("windows-share");
+}
+
+#[test]
 fn a_beacon_is_sent_as_in_chrome() {
     check("beacon");
 }

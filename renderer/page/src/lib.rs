@@ -1266,8 +1266,10 @@ impl<'s> Pages<'s> {
                 value,
                 ..
             } => {
+                let frame = self.written_into(world);
                 let takes = |pages: &Self, world: &World| {
-                    Parser::has_insertion_point(&world.mem, Self::parser(world))
+                    let parser = world.mem.get(frame).parser;
+                    !parser.is_none() && Parser::has_insertion_point(&world.mem, parser)
                         || pages.opened(world) == Opened::Waits as u16
                 };
                 let all = tasks::of(&self.interpreter, &world.mem);
@@ -1278,7 +1280,6 @@ impl<'s> Pages<'s> {
                     machine::answer(&mut world.stack, Value::UNDEFINED);
                     return None;
                 }
-                let frame = self.written_into(world);
                 let parser = world.mem.get(frame).parser;
                 let written = example(&world.mem, value).filter(|v| text::is_text(*v));
                 let text = written.expect("document.write() gives its arguments as one text");

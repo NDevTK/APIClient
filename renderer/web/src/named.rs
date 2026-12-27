@@ -241,6 +241,21 @@ pub fn writes(
     Some(function(interpreter, mem, r, name, writes))
 }
 
+/// Whether the object alone says what is under the key: Web IDL §3.9.3 [[DefineOwnProperty]] of an interface without a setter for it,
+/// and §3.7.4.2 of the named properties object.
+pub fn keeps(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, key: Key) -> bool {
+    match key {
+        Key::Open(_) => false,
+        Key::Name(name) if name.is_symbol() => false,
+        _ if platform::is_names_of(mem, r).is_some() => true,
+        Key::Index(_) => {
+            let home = platform::interface_of(interpreter.store, mem, r);
+            home.is_some_and(collection::has_indices)
+        }
+        Key::Name(_) => (interpreter.store.tables.exotic.own)(interpreter, mem, r, key).is_some(),
+    }
+}
+
 /// Whether the property is gone.
 ///
 /// Residual: the attributeChangedCallback of an element that loses an attribute so runs at the next microtask. The diff that lets

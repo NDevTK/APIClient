@@ -317,12 +317,12 @@ impl Parser {
         mem.edit(r).marks = marks;
     }
 
-    /// The code of a custom element runs that lies in what a script wrote: what that code writes goes behind it, as in Chrome 159.
-    /// `script_ran` ends it.
+    /// The code of a custom element runs that lies in what a script wrote: what that code writes goes behind it, as in Chrome 159, and so
+    /// to the end of an input that a script opened. `script_ran` ends it.
     pub fn element_runs(mem: &mut Mem, r: Ref<Parser>) {
         let marks = mem.get(r).marks;
         let mark = marks.len().checked_sub(1).and_then(|i| marks.get(mem, i));
-        let marks = marks.push(mem, mark.expect("the insertion point of the script"));
+        let marks = marks.push(mem, mark.unwrap_or(0));
         mem.edit(r).marks = marks;
     }
 
