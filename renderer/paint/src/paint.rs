@@ -38,6 +38,7 @@ use renderer_layout::lines::Faces;
 use renderer_layout::lists;
 use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
 use renderer_layout::place::Laid;
+use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{is, is_visible, opacity};
 use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP};
 use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured};
@@ -513,8 +514,17 @@ impl Drawing {
         space = self.faded(space, clip, opacity);
         let group = space.group.expect("just made") as usize;
         self.painted.list.groups[group].mode = mode;
-        if opacity < 1.0 || is_masked || mode != Mode::SrcOver {
+        let is_one = opacity < 1.0 || is_masked || mode != Mode::SrcOver;
+        if is_one {
             self.isolate(space.group);
+        }
+        // css-masking-1 §5.1: what is one picture is cut as that, and else each thing in it, as Blink's tree of clips has it.
+        match is_one {
+            true => {
+                let cut = self.cut(laid, unit, style, (space, None))?;
+                self.painted.list.groups[group].clip = cut;
+            }
+            false => clip = self.cut(laid, unit, style, (space, clip))?,
         }
         if is_masked {
             // What is in it ends where its box does, as MaskClip has it, and the mask itself does not.
@@ -535,6 +545,36 @@ impl Drawing {
             space,
             clip,
             ..unit
+        })
+    }
+
+    /// What `clip-path` leaves within a clip. None where that is nothing.
+    ///
+    /// Residual. Not covered: an inline box, and in a box that is no group by itself what is out of the flow and held by one further out.
+    /// The next diff builds: the lines of an inline box as its reference box, and a clip that such a one takes along. Absence shows as: a
+    /// menu that is seen beside the shape that it is in.
+    fn cut(
+        &mut self,
+        laid: Laid<'_>,
+        unit: Unit,
+        style: &Style,
+        (space, clip): In,
+    ) -> Option<Option<u32>> {
+        if unit.part.is_some() {
+            if !is(style.named("clip-path"), "none") {
+                self.painted.gaps.insert("`clip-path` of an inline box");
+            }
+            return Some(clip);
+        }
+        Some(match shape::cut(style, || Edges::of(laid, unit)) {
+            None => clip,
+            Some(Cut::Shape(of) | Cut::Box(of)) => self.clipped(space, clip, svg::shape_of(&of)),
+            Some(Cut::Named(address)) => {
+                let of = (unit.shown(laid).of, &*address);
+                let size = unit.fragment(laid).size;
+                let area = [unit.at, size].map(|at| at.map(LayoutUnit::float));
+                svg::clip_box(&svg::Tree { laid }, of, area, (space, clip), self)?
+            }
         })
     }
 
@@ -736,7 +776,7 @@ impl Drawing {
             let Has::Item(item) = held.has else {
                 continue;
             };
-            if group.mode != Mode::SrcOver || group.filters.is_some() {
+            if group.mode != Mode::SrcOver || group.filters.is_some() || group.clip.is_some() {
                 continue;
             }
             let item = &mut list.items[item];
