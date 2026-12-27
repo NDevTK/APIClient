@@ -19,6 +19,7 @@ pub mod protocol;
 pub mod proxy;
 pub mod proxy_auth;
 mod server_properties;
+pub mod stream;
 mod tcp_socket_options;
 pub mod tls_sessions;
 pub mod web_socket;
@@ -41,6 +42,7 @@ use apiclient_net_stack::base::net_errors_win::map_io_error;
 use apiclient_net_stack::http::http_response_headers::HttpResponseHeaders;
 use protocol::{FromProcess, ToProcess};
 pub use proxy_auth::CredentialState;
+use stream::FromStream;
 use web_socket::{FromSocket, ToSocket};
 
 pub use apiclient_net_stack::base::privacy_mode::PrivacyMode;
@@ -156,6 +158,7 @@ struct Out {
     route: Route,
     /// The zone gave the send up (`cancel`): its answer is dropped.
     cancelled: bool,
+    streams: bool,
 }
 
 /// A WebSocket the process holds, from its `Open` to its end.
@@ -226,6 +229,10 @@ pub struct NetProcess {
     /// The WebSockets, by ids of the sends' numbers, and what the process told of them since `take_socket_events`.
     sockets: BTreeMap<u64, Socket>,
     socket_events: Vec<(u64, FromSocket)>,
+    /// The replies whose bodies stream, by their sends, each with how many bytes the zone was told and has not taken, and what it was
+    /// told of them since `take_stream_events`.
+    streams: BTreeMap<u64, usize>,
+    stream_events: Vec<(u64, FromStream)>,
     /// The routes of those that the zone dropped, whose Connect may be on its way.
     dropped: BTreeMap<u64, Route>,
     /// The TLS session cache and what it keeps of each TLS connection handed to the process.
@@ -335,6 +342,8 @@ impl NetProcess {
             out: BTreeMap::new(),
             sockets: BTreeMap::new(),
             socket_events: Vec::new(),
+            streams: BTreeMap::new(),
+            stream_events: Vec::new(),
             dropped: BTreeMap::new(),
             tls_sessions: tls_sessions::TlsSessions::default(),
             servers: server_properties::ServerProperties::default(),
@@ -388,17 +397,38 @@ impl NetProcess {
     /// shares, carrying the person's proxy credentials only where `credentials` says, and answers the id its
     /// answer carries; Err at once where there is no process and the system starts none.
     ///
-    /// Named residual. Not covered: an end for a wire that stays silent, and a reply's body before its end; the
-    /// zone is answered once the whole reply arrived. Next diff streams the reply's body as it arrives
-    /// and ends a send whose head has not begun within Firefox's
-    /// `network.http.response.timeout` (Chrome has none), graded a decline. Its absence shows as a request
-    /// whose server holds its response open staying unanswered, its body read by no flow before its end.
+    /// Named residual. Not covered: an end for a wire that stays silent. Next diff ends a send whose head has not begun within Firefox's
+    /// `network.http.response.timeout` (Chrome has none), graded a decline. Its absence shows as a request whose server never answers
+    /// staying out.
     pub fn issue(
         &mut self,
         partition: &str,
         privacy_mode: PrivacyMode,
         request: &Request,
         credentials: CredentialState,
+    ) -> Result<u64, SendError> {
+        self.send(partition, privacy_mode, request, credentials, false)
+    }
+
+    /// `issue` of a request whose reply is answered with an empty body once its head is there, and whose body comes in pieces behind that
+    /// (`take_stream_events`).
+    pub fn issue_streaming(
+        &mut self,
+        partition: &str,
+        privacy_mode: PrivacyMode,
+        request: &Request,
+        credentials: CredentialState,
+    ) -> Result<u64, SendError> {
+        self.send(partition, privacy_mode, request, credentials, true)
+    }
+
+    fn send(
+        &mut self,
+        partition: &str,
+        privacy_mode: PrivacyMode,
+        request: &Request,
+        credentials: CredentialState,
+        streams: bool,
     ) -> Result<u64, SendError> {
         if request.url.len() > MAX_URL_CHARS {
             return Err(SendError::Refused(format!(
@@ -422,6 +452,7 @@ impl NetProcess {
             body_length: request.body.as_ref().map(|b| b.len() as u64),
             proxy: proxy.clone(),
             supports_spdy: self.servers.supports_spdy(&request.url, partition),
+            streams,
         };
         let channel = self.peer.as_ref().expect("a live process has its peer");
         channel.send(m.encode());
@@ -443,6 +474,7 @@ impl NetProcess {
                     is_socket: false,
                 },
                 cancelled: false,
+                streams,
             },
         );
         Ok(id)
@@ -574,6 +606,63 @@ impl NetProcess {
             self.proxy_auth.end(id);
         }
         self.socket_events.push((id, message));
+        Ok(())
+    }
+
+    /// What came of the bodies that stream since the last call, in order. After `Ended` a body is no more.
+    pub fn take_stream_events(&mut self) -> Vec<(u64, FromStream)> {
+        std::mem::take(&mut self.stream_events)
+    }
+
+    /// The zone has taken `bytes` of what it was told of the body of send `id`, so as many more may come.
+    pub fn stream_taken(&mut self, id: u64, bytes: usize) {
+        // One that ended has its last bytes taken as well.
+        if let Some(untaken) = self.streams.get_mut(&id) {
+            let left = untaken.checked_sub(bytes);
+            *untaken = left.expect("the zone takes what it was told");
+            let bytes = bytes as u64;
+            let peer = self.peer.as_ref();
+            peer.expect("a process whose reply streams has its peer")
+                .send(ToProcess::Taken { id, bytes }.encode());
+        }
+    }
+
+    /// The body of send `id` is wanted no more. No event of it follows, those not yet taken included.
+    pub fn drop_stream(&mut self, id: u64) {
+        self.stream_events.retain(|(of, _)| *of != id);
+        if self.streams.remove(&id).is_some() {
+            let peer = self.peer.as_ref();
+            peer.expect("a process whose reply streams has its peer")
+                .send(ToProcess::Cancel { id }.encode());
+        }
+    }
+
+    /// The next of a body that streams, which is input.
+    fn stream_message(&mut self, id: u64, message: FromStream) -> Result<(), String> {
+        let refuse = |why: &str| {
+            Err(format!(
+                "the network process told of the body of send {id}, {why}"
+            ))
+        };
+        let Some(untaken) = self.streams.get_mut(&id) else {
+            // One that the zone gave up may have been told of meanwhile.
+            return match id < self.next_id && !self.out.contains_key(&id) {
+                true => Ok(()),
+                false => refuse("which has no head"),
+            };
+        };
+        match &message {
+            FromStream::Bytes(bytes) => {
+                *untaken += bytes.len();
+                if bytes.is_empty() || *untaken > stream::CAPACITY {
+                    return refuse("no bytes or more than its room");
+                }
+            }
+            FromStream::Ended(_) => {
+                self.streams.remove(&id);
+            }
+        }
+        self.stream_events.push((id, message));
         Ok(())
     }
 
@@ -732,6 +821,10 @@ impl NetProcess {
                 self.socket_message(id, message)?;
                 return Ok(None);
             }
+            FromProcess::Stream { id, message } => {
+                self.stream_message(id, message)?;
+                return Ok(None);
+            }
         };
         let Some(out) = self.out.remove(&id) else {
             return Err(format!(
@@ -741,6 +834,14 @@ impl NetProcess {
         self.proxy_auth.end(id);
         self.written.remove(&id);
         self.record_once();
+        if let (true, false, Ok(reply)) = (out.streams, out.cancelled, &answer) {
+            if !reply.body.is_empty() {
+                return Err(format!(
+                    "the network process told a body in the head of send {id}"
+                ));
+            }
+            self.streams.insert(id, 0);
+        }
         Ok((!out.cancelled).then_some((id, answer)))
     }
 
@@ -1001,6 +1102,10 @@ impl NetProcess {
             let message = why.to_owned();
             self.socket_events
                 .push((id, FromSocket::Failed { message }));
+        }
+        for id in std::mem::take(&mut self.streams).into_keys() {
+            let error = SendError::Network(why.to_owned());
+            self.stream_events.push((id, FromStream::Ended(Err(error))));
         }
         for (id, out) in std::mem::take(&mut self.out) {
             self.proxy_auth.end(id);

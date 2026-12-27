@@ -35,6 +35,11 @@ path = "../../testing/native/net_process_connects.rs"
 harness = false
 
 [[test]]
+name = "net_process_streams"
+path = "../../testing/native/net_process_streams.rs"
+harness = false
+
+[[test]]
 name = "net_process_dns"
 path = "../../testing/native/net_process_dns.rs"
 harness = false

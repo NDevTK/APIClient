@@ -7,7 +7,7 @@
 //! stream again; it holds the callback where Chrome's parser holds callback_, because the parser returns its
 //! result rather than running one.
 //!
-//! Named residual. Not covered: the RequestHeadersCallback that reports the raw request, Drain,
+//! Named residual. Not covered: the RequestHeadersCallback that reports the raw request,
 //! PopulateLoadTimingInternalInfo and GetDnsAliases. Next diff: the raw request for the reply's record. Absence
 //! shows as a reply record without the request's headers as they were written.
 

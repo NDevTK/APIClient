@@ -36,6 +36,7 @@ use crate::http::http_network_transaction::{
 };
 use crate::http::http_proxy_client_socket::HttpProxyClientSocket;
 use crate::http::http_request_info::HttpRequestInfo;
+use crate::http::http_response_body_drainer::HttpResponseBodyDrainer;
 use crate::http::http_response_info::HttpResponseInfo;
 use crate::http::http_stream::HttpStream;
 use crate::socket::socket_pool_additional_capacity::{
@@ -615,6 +616,10 @@ impl HttpStreamFactory for SendStreamFactory {
             cancelled,
             negotiated_protocol,
         })
+    }
+
+    fn drain(&self, stream: Rc<dyn HttpStream>) {
+        HttpResponseBodyDrainer::start(stream, &self.pool.task_runner);
     }
 }
 
@@ -2199,6 +2204,40 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
     use url::Url;
+
+    /// A whole reply.
+    #[derive(Debug, PartialEq)]
+    struct Answer {
+        status: u16,
+        connection_info: HttpConnectionInfo,
+        headers: Vec<(Vec<u8>, Vec<u8>)>,
+        body: Vec<u8>,
+    }
+
+    trait Answers {
+        /// The reply or the error of a job that is done, which ends with that.
+        fn take_answer(&self) -> Option<Result<Answer, NetError>>;
+    }
+
+    impl Answers for UrlRequestHttpJob {
+        fn take_answer(&self) -> Option<Result<Answer, NetError>> {
+            let done = self.done()?;
+            let head = self.head();
+            self.end();
+            Some(match done {
+                OK => {
+                    let head = head.expect("a job that ended OK read its head");
+                    Ok(Answer {
+                        status: head.status,
+                        connection_info: head.connection_info,
+                        headers: head.headers,
+                        body: self.take_body(),
+                    })
+                }
+                error => Err(error),
+            })
+        }
+    }
 
     /// A task runner on mock time, as TaskEnvironment's MOCK_TIME runs the pool's timers.
     fn mock_time_runner() -> Rc<SingleThreadTaskRunner> {

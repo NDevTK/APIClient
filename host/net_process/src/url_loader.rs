@@ -1,20 +1,22 @@
 //! The network service's URLLoader for one Send, as services/network/url_loader.cc sits over //net: the zone's
-//! request as the HttpRequestInfo net_stack's URLRequestHttpJob runs, and the job's end as the protocol's Reply
+//! request as the HttpRequestInfo net_stack's URLRequestHttpJob runs, and what the job reads as the protocol's Reply, FromStream
 //! or SendError.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use apiclient_net::protocol::FromProcess;
+use apiclient_net::stream::{CAPACITY, FromStream};
 use apiclient_net::{Header, PrivacyMode, Protocol, Reply, Request, SendError};
 use apiclient_net_stack::base::elements_upload_data_stream::ElementsUploadDataStream;
-use apiclient_net_stack::base::net_errors::{NetError, error_to_string};
+use apiclient_net_stack::base::net_errors::{NetError, OK, error_to_string};
 use apiclient_net_stack::base::upload_bytes_element_reader::UploadBytesElementReader;
 use apiclient_net_stack::base::upload_data_stream::UploadDataStream;
 use apiclient_net_stack::http::http_connection_info::HttpConnectionInfo;
 use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
 use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
 use apiclient_net_stack::socket::transport_client_socket_pool::Pool;
-use apiclient_net_stack::url_request::url_request_http_job::{Response, UrlRequestHttpJob};
+use apiclient_net_stack::url_request::url_request_http_job::{Head, UrlRequestHttpJob};
 use url::Url;
 
 /// The request the transaction sends: the zone's fields, and the body as an in-memory element, as the network
@@ -42,46 +44,116 @@ fn request_info(request: &Request, privacy_mode: PrivacyMode) -> HttpRequestInfo
     }
 }
 
-/// Starts send `id` of `request` in `partition` at `privacy_mode`, its connections through `proxy`, on `pool`. `supports_spdy`: whether its
-/// server is known to speak HTTP/2.
-pub fn start(
-    pool: &Rc<Pool>,
-    id: u64,
-    partition: &str,
-    privacy_mode: PrivacyMode,
-    request: &Request,
-    proxy: Option<&str>,
-    supports_spdy: bool,
-) -> UrlRequestHttpJob {
-    UrlRequestHttpJob::start(
-        pool,
-        id,
-        partition,
-        request_info(request, privacy_mode),
-        request.priority,
-        supports_spdy,
-        apiclient_net::proxy::proxy_chain(proxy),
-    )
+/// One send as the zone handed it: the request, its partition and privacy mode, its proxy (None for direct), whether its server is known
+/// to speak HTTP/2, and whether its body is told as it comes.
+pub struct Send {
+    pub partition: String,
+    pub privacy_mode: PrivacyMode,
+    pub request: Request,
+    pub proxy: Option<String>,
+    pub supports_spdy: bool,
+    pub streams: bool,
 }
 
-/// Send `id`'s answer once its job ended, None while it runs: the reply, or the job's error with the zone's
-/// reason where the zone made no connection for it.
-pub fn take_answer(
-    job: &UrlRequestHttpJob,
-    pool: &Pool,
-    id: u64,
-) -> Option<Result<Reply, SendError>> {
-    Some(match job.take_answer()? {
-        Ok(response) => Ok(reply(response)),
-        Err(error) => Err(network_error(error, pool.take_refusal(id))),
-    })
+/// One Send, from its start to its answer, and to the last byte of a body that streams.
+pub struct UrlLoader {
+    job: UrlRequestHttpJob,
+    /// Whether its Written was stated.
+    is_written: bool,
+    streams: bool,
+    /// Whether the head of a reply that streams was told.
+    is_answered: bool,
 }
 
-/// The protocol's Reply of a job's response. Chrome reads no trailer field.
-fn reply(response: Response) -> Reply {
+impl UrlLoader {
+    /// Starts send `id` on `pool`.
+    pub fn start(pool: &Rc<Pool>, id: u64, send: &Send) -> UrlLoader {
+        let job = UrlRequestHttpJob::start(
+            pool,
+            id,
+            &send.partition,
+            request_info(&send.request, send.privacy_mode),
+            send.request.priority,
+            send.supports_spdy,
+            apiclient_net::proxy::proxy_chain(send.proxy.as_deref()),
+        );
+        if send.streams {
+            job.limit_room(CAPACITY);
+        }
+        UrlLoader {
+            job,
+            is_written: false,
+            streams: send.streams,
+            is_answered: false,
+        }
+    }
+
+    /// Tells the zone what came of it by now. Whether nothing more does.
+    ///
+    /// Named residual. Not covered: a body that fails after its head and does not stream, which Chrome's URLLoader delivers as the head
+    /// and then the error; here the send is answered by the error alone. Next diff: every reply that a page's script reads streams. Its
+    /// absence shows as a no-cors fetch() rejecting where Chrome's resolves, as through a tunnel whose 407 no identity answered.
+    pub fn tell(&mut self, pool: &Pool, id: u64, tell: &dyn Fn(FromProcess)) -> bool {
+        if !self.is_written && self.job.request_sent() {
+            self.is_written = true;
+            tell(FromProcess::Written { id });
+        }
+        let done = self.job.done();
+        if self.streams {
+            if !self.is_answered
+                && let Some(head) = self.job.head()
+            {
+                self.is_answered = true;
+                let reply = reply(head, Vec::new());
+                tell(FromProcess::Reply { id, reply });
+            }
+            let bytes = self.job.take_body();
+            if !bytes.is_empty() {
+                let message = FromStream::Bytes(bytes);
+                tell(FromProcess::Stream { id, message });
+            }
+        }
+        let Some(done) = done else {
+            return false;
+        };
+        let refusal = pool.take_refusal(id);
+        let end = match done {
+            OK => Ok(()),
+            error => Err(network_error(error, refusal)),
+        };
+        tell(match end {
+            end if self.is_answered => {
+                let message = FromStream::Ended(end);
+                FromProcess::Stream { id, message }
+            }
+            Ok(()) => {
+                let head = self.job.head();
+                let head = head.expect("a job that ended OK read its final head");
+                let reply = reply(head, self.job.take_body());
+                FromProcess::Reply { id, reply }
+            }
+            Err(error) => FromProcess::Error { id, error },
+        });
+        true
+    }
+
+    /// The zone has taken so many bytes of the body.
+    pub fn taken(&self, bytes: usize) {
+        self.job.give_room(bytes);
+    }
+
+    /// The zone was told the last of it, or gave it up. Whether the head of a reply that streams was told, behind which nothing is owed.
+    pub fn end(self) -> bool {
+        self.job.end();
+        self.is_answered
+    }
+}
+
+/// The protocol's Reply of a response with this head and body. Chrome reads no trailer field.
+fn reply(head: Head, body: Vec<u8>) -> Reply {
     Reply {
-        status: response.status,
-        protocol: match response.connection_info {
+        status: head.status,
+        protocol: match head.connection_info {
             HttpConnectionInfo::Http0_9 => Protocol::Http09,
             HttpConnectionInfo::Http1_0 => Protocol::Http10,
             HttpConnectionInfo::Http1_1 => Protocol::Http11,
@@ -90,13 +162,13 @@ fn reply(response: Response) -> Reply {
                 unreachable!("the job asserts a response states its protocol")
             }
         },
-        headers: response
+        headers: head
             .headers
             .into_iter()
             .map(|(name, value)| Header { name, value })
             .collect(),
         trailers: Vec::new(),
-        body: response.body,
+        body,
     }
 }
 
@@ -164,15 +236,15 @@ mod tests {
     /// Each protocol a response states is the Reply's, and its fields keep their order.
     #[test]
     fn reply_maps_the_protocol_and_keeps_field_order() {
-        let r = reply(Response {
+        let head = Head {
             status: 200,
             connection_info: HttpConnectionInfo::Http2,
             headers: vec![
                 (b"b".to_vec(), b"1".to_vec()),
                 (b"a".to_vec(), b"2".to_vec()),
             ],
-            body: b"ok".to_vec(),
-        });
+        };
+        let r = reply(head, b"ok".to_vec());
         assert_eq!(r.protocol, Protocol::H2);
         assert_eq!(r.headers[0].name, b"b");
         assert_eq!(r.headers[1].name, b"a");
