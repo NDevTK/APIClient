@@ -29,7 +29,7 @@ record! {
 }
 
 record! {
-    pub struct Slides = 160 {
+    pub struct Slides = 164 {
         what: u16,
         axis: u32,
         of: Ref<Node>,
