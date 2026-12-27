@@ -63,6 +63,25 @@ pub fn of(
     (header.or_else(own).unwrap_or(otherwise), 0)
 }
 
+/// Whether `of` finds the same whatever comes behind these bytes. Chrome 159 waits for as much of a document before it shows any.
+pub fn is_settled(bytes: &[u8], kind: Kind, header: Option<Encoding>) -> bool {
+    // A mark has no more than three bytes.
+    if bytes.len() < 3 {
+        return false;
+    }
+    let is_said = header.is_some() || Encoding::of_mark(bytes).is_some();
+    is_said
+        || match kind {
+            Kind::Html => {
+                let mut tags = Tags::of(bytes);
+                meta_of(&mut tags).is_some() || tags.is_over
+            }
+            Kind::Xml => !bytes.starts_with(b"<?x") || bytes.contains(&b'>'),
+            Kind::Css => bytes.len() > ALWAYS,
+            Kind::Json | Kind::Text => true,
+        }
+}
+
 /// The text of the bytes in the encoding that `of` finds.
 pub fn text(
     bytes: &[u8],
@@ -110,11 +129,10 @@ fn past_spaces(bytes: &[u8]) -> &[u8] {
 
 /// The first `meta` element that names an encoding, among those of the head and of the first bytes.
 fn meta(bytes: &[u8]) -> Option<Encoding> {
-    let mut tags = Tags {
-        bytes,
-        at: 0,
-        is_head: true,
-    };
+    meta_of(&mut Tags::of(bytes))
+}
+
+fn meta_of(tags: &mut Tags<'_>) -> Option<Encoding> {
     while let Some(tag) = tags.next() {
         let name = &tag.name[..];
         if name == b"meta" && !tag.is_end {
@@ -193,11 +211,22 @@ struct Tags<'a> {
     at: usize,
     /// Whether nothing came that no head has. Behind that only what starts in the first bytes is looked at.
     is_head: bool,
+    /// Whether it came to that end, and not to the end of the bytes.
+    is_over: bool,
 }
 
 const SPACES: &[u8] = b"\t\n\x0C\r ";
 
 impl Tags<'_> {
+    fn of(bytes: &[u8]) -> Tags<'_> {
+        Tags {
+            bytes,
+            at: 0,
+            is_head: true,
+            is_over: false,
+        }
+    }
+
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.at).copied()
     }
@@ -214,6 +243,7 @@ impl Tags<'_> {
         loop {
             self.passes(b"<");
             if !self.is_head && self.at > ALWAYS {
+                self.is_over = true;
                 return None;
             }
             let is_end = self.peek()? == b'/';
@@ -343,8 +373,36 @@ impl Tags<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, of};
+    use super::{Kind, is_settled, of};
     use encoding::Encoding;
+
+    /// What is settled for the beginning of a text is so for all of it.
+    #[test]
+    fn what_is_settled_stays() {
+        let far = "x".repeat(1100);
+        for (bytes, settled) in [
+            ("<meta charset=windows-1251><p>".to_owned(), Some(27)),
+            ("<p>a<meta charset=windows-1251>".to_owned(), Some(31)),
+            (
+                format!("<title>{far}</title><meta charset=utf-8>"),
+                Some(1135),
+            ),
+            (format!("<p>{far}<meta charset=utf-8>"), Some(1025)),
+            ("<!doctype html><p>a".to_owned(), None),
+        ] {
+            let all = bytes.as_bytes();
+            let first = (0..=all.len()).find(|end| is_settled(&all[..*end], Kind::Html, None));
+            assert_eq!(first, settled, "{:.40}", bytes);
+            for end in settled.into_iter().flat_map(|first| first..=all.len()) {
+                assert!(is_settled(&all[..end], Kind::Html, None));
+                let found = of(&all[..end], Kind::Html, None, None);
+                assert_eq!(found, of(all, Kind::Html, None, None), "{end}");
+            }
+        }
+        assert!(!is_settled(b"<?xml encodi", Kind::Xml, None));
+        assert!(is_settled(b"<rss>", Kind::Xml, None));
+        assert!(is_settled(b"abc", Kind::Text, None) && !is_settled(b"ab", Kind::Text, None));
+    }
 
     /// What Chrome 159's `document.characterSet` is for these bytes without a charset in their header.
     #[test]

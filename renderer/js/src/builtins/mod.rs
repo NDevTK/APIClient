@@ -41,6 +41,7 @@ pub mod sum;
 pub mod symbol;
 pub mod text;
 pub mod typed_array;
+pub mod wasm;
 
 /// A built-in function that takes one step.
 pub type Now = fn(&mut Call<'_, '_>) -> Result<Value, Stop>;
@@ -324,6 +325,7 @@ impl Tables {
             typed_array::NATIVES,
             base64::NATIVES,
             intl::NATIVES,
+            wasm::NATIVES,
         ];
         let constants = [
             global::CONSTANTS,
@@ -343,6 +345,7 @@ impl Tables {
             buffer::CONSTANTS,
             typed_array::CONSTANTS,
             intl::CONSTANTS,
+            wasm::CONSTANTS,
         ];
         let made = |&(this, class, above): &(Intrinsic, Class, Intrinsic)| Made {
             class,

@@ -137,6 +137,7 @@ impl OwnPage {
             opens,
             from: None,
             body: self.of.document.as_bytes().to_vec(),
+            stream: None,
         }
     }
 }

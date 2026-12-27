@@ -1,0 +1,294 @@
+# Google Chrome for Testing 159.0.8154.112
+WebAssembly validate validate/1false 1 1 1
+WebAssembly compile compile/1false 1 1 1
+WebAssembly instantiate instantiate/1false 1 1 1
+WebAssembly compileStreaming compileStreaming/1false 1 1 1
+WebAssembly instantiateStreaming instantiateStreaming/1false 1 1 1
+WebAssembly Module Module/1true 1 0 1
+WebAssembly Instance Instance/1true 1 0 1
+WebAssembly Memory Memory/1true 1 0 1
+WebAssembly Table Table/1true 1 0 1
+WebAssembly Global Global/1true 1 0 1
+WebAssembly CompileError CompileError/1true 1 0 1
+WebAssembly LinkError LinkError/1true 1 0 1
+WebAssembly RuntimeError RuntimeError/1true 1 0 1
+WebAssembly Symbol(Symbol.toStringTag) stringWebAssembly 0 0 1
+window WebAssembly object[object WebAssembly] 1 0 1
+Module length number1 0 0 1
+Module name stringModule 0 0 1
+Module imports imports/1false 1 1 1
+Module exports exports/1false 1 1 1
+Module customSections customSections/2false 1 1 1
+Module constructor Module/1true 1 0 1
+Module Symbol(Symbol.toStringTag) stringWebAssembly.Module 0 0 1
+Instance length number1 0 0 1
+Instance name stringInstance 0 0 1
+Instance constructor Instance/1true 1 0 1
+Instance exports get exports/0false 0 1 1
+Instance Symbol(Symbol.toStringTag) stringWebAssembly.Instance 0 0 1
+Memory length number1 0 0 1
+Memory name stringMemory 0 0 1
+Memory constructor Memory/1true 1 0 1
+Memory grow grow/1false 1 1 1
+Memory buffer get buffer/0false 0 1 1
+Memory toFixedLengthBuffer toFixedLengthBuffer/0false 1 1 1
+Memory toResizableBuffer toResizableBuffer/0false 1 1 1
+Memory Symbol(Symbol.toStringTag) stringWebAssembly.Memory 0 0 1
+Table length number1 0 0 1
+Table name stringTable 0 0 1
+Table constructor Table/1true 1 0 1
+Table length get length/0false 0 1 1
+Table grow grow/1false 1 1 1
+Table set set/1false 1 1 1
+Table get get/1false 1 1 1
+Table Symbol(Symbol.toStringTag) stringWebAssembly.Table 0 0 1
+Global length number1 0 0 1
+Global name stringGlobal 0 0 1
+Global constructor Global/1true 1 0 1
+Global valueOf valueOf/0false 1 1 1
+Global value get value/0false1 0 1 1
+Global Symbol(Symbol.toStringTag) stringWebAssembly.Global 0 0 1
+CompileError length number1 0 0 1
+CompileError name stringCompileError 0 0 1
+CompileError constructor CompileError/1true 1 0 1
+CompileError name stringCompileError 1 0 1
+CompileError message string 1 0 1
+LinkError length number1 0 0 1
+LinkError name stringLinkError 0 0 1
+LinkError constructor LinkError/1true 1 0 1
+LinkError name stringLinkError 1 0 1
+LinkError message string 1 0 1
+RuntimeError length number1 0 0 1
+RuntimeError name stringRuntimeError 0 0 1
+RuntimeError constructor RuntimeError/1true 1 0 1
+RuntimeError name stringRuntimeError 1 0 1
+RuntimeError message string 1 0 1
+() => W.Module() ! TypeError WebAssembly.Module(): WebAssembly.Module must be invoked with 'new'
+() => new W.Module() ! TypeError WebAssembly.Module(): Argument 0 must be a buffer source
+() => new W.Module(1) ! TypeError WebAssembly.Module(): Argument 0 must be a buffer source
+() => new W.Module(new Uint8Array(more)) ! CompileError WebAssembly.Module(): BufferSource argument is empty
+() => new W.Module(new Uint8Array(more)) ! CompileError WebAssembly.Module(): expected 4 bytes, fell off end @+0
+() => new W.Module(new Uint8Array(more)) ! CompileError WebAssembly.Module(): expected version 01 00 00 00, found 02 00 00 00 @+4
+() => new W.Module(new Uint8Array(more)) ! CompileError WebAssembly.Module(): expected 4 bytes, fell off end @+4
+() => new W.Module(new Uint8Array(more)) ! CompileError WebAssembly.Module(): reached end while decoding section length @+9
+() => new W.Module(new Uint8Array(more)) ! CompileError WebAssembly.Module(): section (code 1, "Type") extends past end of the module (length 5, remaining bytes 0) @+8
+() => new W.Module(new Uint8Array(more)) ! CompileError WebAssembly.Module(): type kind @+11
+() => new W.Module(new Uint8Array(more)) ! CompileError WebAssembly.Module(): section name: no valid UTF-8 string @+11
+() => new W.Module(new Uint8Array(more)) ! CompileError WebAssembly.Module(): unexpected section <Type> @+13
+() => new W.Instance() ! TypeError WebAssembly.Instance(): Argument 0 must be a WebAssembly.Module
+() => new W.Instance(module.call) ! TypeError WebAssembly.Instance(): Imports argument must be present and must be an object
+() => new W.Instance(module.call, 1) ! TypeError WebAssembly.Instance(): Argument 1 must be an object
+call ! TypeError WebAssembly.Instance(): Import #0 "m": module is not an object or function
+call ! TypeError WebAssembly.Instance(): Import #0 "m": module is not an object or function
+call ! LinkError WebAssembly.Instance(): Import #0 "m" "f": function import requires a callable
+call ! LinkError WebAssembly.Instance(): Import #0 "m" "f": function import requires a callable
+call => [object WebAssembly.Instance]
+call => [object WebAssembly.Instance]
+call => [object WebAssembly.Instance]
+call ! LinkError WebAssembly.Instance(): Import #0 "m" "f": imported function does not match the expected type
+memory ! LinkError WebAssembly.Instance(): Import #0 "m" "mem": memory import must be a WebAssembly.Memory object
+memory ! LinkError WebAssembly.Instance(): Import #0 "m" "mem": memory import has 1 pages which is smaller than the declared initial of 2
+memory ! LinkError WebAssembly.Instance(): Import #0 "m" "mem": memory import has no maximum limit, expected at most 4294967295
+memory ! LinkError WebAssembly.Instance(): Import #0 "m" "mem": memory import has a larger maximum size 4 than the module's declared maximum 3
+memory => [object WebAssembly.Instance]
+memory ! LinkError WebAssembly.Instance(): cannot import i64 memory as i32
+table ! LinkError WebAssembly.Instance(): Import #0 "m" "t": table import requires a WebAssembly.Table
+table ! LinkError WebAssembly.Instance(): table import 0 is smaller than initial 2, got 1
+table ! LinkError WebAssembly.Instance(): table import 0 has no maximum length; required: 3
+table ! LinkError WebAssembly.Instance(): table import 0 has a larger maximum size 5 than the module's declared maximum 3
+table ! LinkError WebAssembly.Instance(): Import #0 "m" "t": imported table does not match the expected type
+table => [object WebAssembly.Instance]
+global ! LinkError WebAssembly.Instance(): Import #0 "m" "g": global import must be a number, valid Wasm reference, or WebAssembly.Global object
+global ! LinkError WebAssembly.Instance(): Import #0 "m" "g": global import must be a number, valid Wasm reference, or WebAssembly.Global object
+global => [object WebAssembly.Instance]
+global ! LinkError WebAssembly.Instance(): Import #0 "m" "g": imported global does not match the expected type
+global ! LinkError WebAssembly.Instance(): Import #0 "m" "g": imported global does not match the expected mutability
+global => [object WebAssembly.Instance]
+mutable ! LinkError WebAssembly.Instance(): Import #0 "m" "g": imported mutable global must be a WebAssembly.Global object
+mutable ! LinkError WebAssembly.Instance(): Import #0 "m" "g": imported global does not match the expected mutability
+mutable => [object WebAssembly.Instance]
+long ! LinkError WebAssembly.Instance(): Import #0 "m" "g": global import must be a number, valid Wasm reference, or WebAssembly.Global object
+long => [object WebAssembly.Instance]
+ref ! LinkError WebAssembly.Instance(): Import #0 "m" "g": function-typed object must be null (if nullable) or a Wasm function object
+ref => [object WebAssembly.Instance]
+ref => [object WebAssembly.Instance]
+data ! RuntimeError WebAssembly.Instance(): data segment 0 is out of bounds (offset 65535, length 2, memory size 65536)
+elements ! RuntimeError WebAssembly.Instance(): table index is out of bounds
+start ! RuntimeError unreachable
+() => g(3, 4) => 12
+() => g(3) => 0
+() => g("5", { valueOf() { return 6; } }) => 30
+() => g(1n) ! TypeError Cannot convert a BigInt value to a number
+() => g(Symbol()) ! TypeError Cannot convert a Symbol value to a number
+() => new g() ! TypeError g is not a constructor
+() => [g.name, g.length, g, Reflect.ownKeys(g)] => 1,2,function 1() { [native code] },length,name
+un  ! RuntimeError unreachable
+rec  ! RangeError Maximum call stack size exceeded
+ld -1 ! RuntimeError memory access out of bounds
+ld 65533 ! RuntimeError memory access out of bounds
+ld 0 => number 0
+div 1,0 ! RuntimeError divide by zero
+div -2147483648,-1 ! RuntimeError divide result unrepresentable
+div -7,2 => number -3
+rem 1,0 ! RuntimeError remainder by zero
+rem -7,2 => number -1
+tr NaN ! RuntimeError float unrepresentable in integer range
+tr -2.9 => number -2
+ci 0 ! RuntimeError null function
+ci 1 ! RuntimeError unreachable
+ci 9 ! RuntimeError table index is out of bounds
+cs 1 ! RuntimeError function signature mismatch
+mc 65536,0,1 ! RuntimeError memory access out of bounds
+mc 65536,0,0 => undefined undefined
+mf 65536,0,1 ! RuntimeError memory access out of bounds
+mi 0,2,1 ! RuntimeError memory access out of bounds
+mi 9,0,2 => undefined undefined
+ld 8 => number 131328
+mc 10,9,3 => undefined undefined
+ld 9 => number 131329
+mf 7,257,9 => undefined undefined
+ld 12 => number 16843009
+tc 3,0,1 ! RuntimeError table index is out of bounds
+tc 0,1,2 => undefined undefined
+tg 3 ! RuntimeError table index is out of bounds
+tg 0 => object null
+ts 0, => undefined undefined
+ts 3,0 ! RuntimeError table index is out of bounds
+all 5,1.1,0,x => object 1,12
+all 1 ! TypeError Cannot convert 1 to a BigInt
+all 7,1,1, => object 1,12
+bigint5false,number1.100000023841858false,number0true,stringxfalse,bigint7false,number1false,number1false,objectnullfalse true true true true null 18 true
+call [[{"module":"m","name":"f","kind":"function"}],[{"name":"g","kind":"function"}]]
+memory [[{"module":"m","name":"mem","kind":"memory"}],[]]
+table [[{"module":"m","name":"t","kind":"table"}],[]]
+mutable [[{"module":"m","name":"g","kind":"global"}],[]]
+traps [[{"module":"m","name":"f","kind":"function"}],[{"name":"mem","kind":"memory"},{"name":"t","kind":"table"},{"name":"un","kind":"function"}]]
+() => W.Module.exports() ! TypeError WebAssembly.Module.exports(): Argument 0 must be a WebAssembly.Module
+() => W.Module.customSections(module.call) ! TypeError WebAssembly.Module.customSections(): Argument 1 is required
+() => new Uint8Array(W.Module.customSections(module.call, "name")[0]) => 1,4,1,1,1,103
+() => W.Module.customSections(module.data, "name").length => 0
+() => W.validate() ! TypeError WebAssembly.validate(): Argument 0 must be a buffer source
+() => W.validate(new Uint8Array(3)) => false
+() => W.validate(new DataView(new Uint8Array([1, ...E]).buffer, 1)) ! TypeError WebAssembly.validate(): Argument 0 must be a buffer source
+() => W.Memory() ! TypeError WebAssembly.Memory(): WebAssembly.Memory must be invoked with 'new'
+() => new W.Memory() ! TypeError WebAssembly.Memory(): Argument 0 must be a memory descriptor
+() => new W.Memory({}) ! TypeError WebAssembly.Memory(): Property 'initial' is required
+() => memory(-1) ! TypeError WebAssembly.Memory(): Property 'initial' must be non-negative
+() => memory(70000) ! RangeError WebAssembly.Memory(): Property 'initial': value 70000 is above the upper bound 65536
+() => memory("a") ! TypeError WebAssembly.Memory(): Property 'initial' must be convertible to a valid number
+() => memory(2, 1) ! RangeError WebAssembly.Memory(): Property 'maximum': value 1 is below the lower bound 2
+() => memory(1, 65537) ! RangeError WebAssembly.Memory(): Property 'maximum': value 65537 is above the upper bound 65536
+() => memory(1.7).buffer.byteLength => 65536
+() => memory(1n) ! TypeError Cannot convert a BigInt value to a number
+() => memory(1n, 2n, { address: "i64" }).grow(1n) => 1
+() => memory(1, 1, { address: "i64" }) ! TypeError Cannot convert 1 to a BigInt
+() => memory(1, 1, { address: "x" }) ! TypeError WebAssembly.Memory(): Unknown address type 'x'; pass 'i32' or 'i64'
+() => W.Memory.prototype.buffer ! TypeError WebAssembly.Memory.buffer: Receiver is not a WebAssembly.Memory
+() => W.Memory.prototype.grow.call({}) ! TypeError WebAssembly.Memory.grow(): Receiver is not a WebAssembly.Memory
+() => memory(1).grow() ! TypeError WebAssembly.Memory.grow(): Argument 0 must be convertible to a valid number
+() => memory(1, 2).grow(2) ! RangeError WebAssembly.Memory.grow(): Maximum memory size exceeded
+() => memory(1, 2).grow(-2) ! TypeError WebAssembly.Memory.grow(): Argument 0 must be non-negative
+() => memory(1, 2).grow(1) => 1
+() => memory(1).toResizableBuffer() ! TypeError WebAssembly.Memory.toResizableBuffer(): Memory must have a maximum
+() => memory(1).buffer.transfer() ! TypeError ArrayBuffer is not detachable and could not be cloned.
+() => { const { buffer } = memory(1); structuredClone(buffer, { transfer: [buffer] }); } ! TypeError Failed to execute 'structuredClone' on 'Window': ArrayBuffer at index 0 is not detachable and could not be transferred.
+grown 0 true 0 131072 7 true false
+resizable true 196608 true 2 true
+() => r.resize(65536 * 2 + 1) ! RangeError ArrayBuffer.prototype.resize: Invalid length parameter
+() => r.resize(65536) ! RangeError ArrayBuffer.prototype.resize: Invalid length parameter
+() => { r.resize(65536 * 3); return r.byteLength; } => 196608
+() => m.grow(1) ! RangeError WebAssembly.Memory.grow(): Maximum memory size exceeded
+fixed false true 196608 false
+() => new W.Table() ! TypeError WebAssembly.Table(): Argument 0 must be a table descriptor
+() => table(1, 2, "x") ! TypeError WebAssembly.Table(): Descriptor property 'element' must be a WebAssembly reference type
+() => table() ! TypeError WebAssembly.Table(): Property 'initial' is required
+() => table(10000001) ! RangeError WebAssembly.Table(): Property 'initial': value 10000001 is above the upper bound 10000000
+() => table(2, 1) ! RangeError WebAssembly.Table(): Property 'maximum': value 1 is below the lower bound 2
+() => new W.Table({ initial: 1, element: "anyfunc" }, 3) ! TypeError WebAssembly.Table(): Argument 2 must be undefined or a value of type compatible with the type of the new table: function-typed object must be null (if nullable) or a Wasm function object.
+() => table(1, 2, "externref").get(0) => undefined
+() => new W.Table({ initial: 2, element: "externref" }, 7).get(1) => 7
+() => new W.Table({ initial: 1n, element: "externref", address: "i64" }).length => 1
+() => T.get() ! TypeError WebAssembly.Table.get(): Argument 0 must be convertible to a valid number
+() => T.get(2) ! RangeError WebAssembly.Table.get(): invalid address 2 in funcref table of size 2
+() => T.get(-1) ! TypeError WebAssembly.Table.get(): Argument 0 must be non-negative
+() => T.set(0) => undefined
+() => T.set(9, null) ! RangeError WebAssembly.Table.set(): invalid address 9 in funcref table of size 2
+() => T.set(0, () => 1) ! TypeError WebAssembly.Table.set(): Argument 1 is invalid for table: function-typed object must be null (if nullable) or a Wasm function object
+() => { T.set(1, g); return T.get(1) === g; } => true
+() => T.grow() ! TypeError WebAssembly.Table.grow(): Argument 0 must be convertible to a valid number
+() => T.grow(3) ! RangeError WebAssembly.Table.grow(): failed to grow table by 3
+() => T.grow(1, 5) ! TypeError WebAssembly.Table.grow(): Argument 1 is invalid: function-typed object must be null (if nullable) or a Wasm function object
+() => T.grow(1, g) => 2
+() => [T.length, T.get(2) === g] => 3,true
+() => T.get("a") ! TypeError WebAssembly.Table.get(): Argument 0 must be convertible to a valid number
+() => W.Table.prototype.length ! TypeError WebAssembly.Table.length(): Receiver is not a WebAssembly.Table
+() => new W.Global() ! TypeError WebAssembly.Global(): Argument 0 must be a global descriptor
+() => global("x") ! TypeError WebAssembly.Global(): Descriptor property 'value' must be a WebAssembly type
+() => global("i32").value => 0
+() => global("i64").value => 0
+() => global("i64", 1) ! TypeError Cannot convert 1 to a BigInt
+() => global("i64", "5").value => 5
+() => global("f32", 1.1).value => 1.100000023841858
+() => global("externref").value => undefined
+() => global("externref", null).value => null
+() => global("anyfunc").value ! TypeError WebAssembly.Global(): function-typed object must be null (if nullable) or a Wasm function object
+() => new W.Global({ value: "anyfunc" }, 1) ! TypeError WebAssembly.Global(): function-typed object must be null (if nullable) or a Wasm function object
+() => { global("i32").value = 1; } ! TypeError set WebAssembly.Global.value): Can't set the value of an immutable global.
+() => { global("i32", 0, true).value = 1n; } ! TypeError Cannot convert a BigInt value to a number
+() => global("i32", 7).valueOf() => 7
+() => W.Global.prototype.value ! TypeError get WebAssembly.Global.value): Receiver is not a WebAssembly.Global
+() => { const v = global("i64", 3n, true); v.value = -1n; return v.value; } => -1
+clone true true false 1
+() => structuredClone(memory(1)) ! DOMException Failed to execute 'structuredClone' on 'Window': #<Memory> could not be cloned.
+compile ! TypeError WebAssembly.compile(): Argument 0 must be a buffer source
+compile ! CompileError WebAssembly.compile(): expected 4 bytes, fell off end @+0
+compile => [object WebAssembly.Module] 
+instantiate ! TypeError WebAssembly.instantiate(): Argument 0 must be a buffer source or a WebAssembly.Module object
+instantiate ! TypeError WebAssembly.instantiate(): Argument 0 must be a buffer source or a WebAssembly.Module object
+instantiate ! TypeError WebAssembly.instantiate(): Argument 0 must be a buffer source
+instantiate ! CompileError WebAssembly.instantiate(): expected 4 bytes, fell off end @+0
+instantiate ! TypeError WebAssembly.instantiate(): Argument 1 must be an object
+instantiate => [object Object] module,instance
+instantiate ! TypeError WebAssembly.instantiate(): Imports argument must be present and must be an object
+instantiate ! TypeError WebAssembly.instantiate(): Argument 1 must be an object
+instantiate ! LinkError WebAssembly.instantiate(): Import #0 "m" "f": function import requires a callable
+instantiate => [object WebAssembly.Instance] 
+instantiate ! RuntimeError unreachable
+instantiate ! RuntimeError unreachable
+compileStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': An argument must be provided, which must be a Response or Promise<Response> object
+compileStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': An argument must be provided, which must be a Response or Promise<Response> object
+compileStreaming => [object WebAssembly.Module] 
+compileStreaming => [object WebAssembly.Module] 
+compileStreaming => [object WebAssembly.Module] 
+compileStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Incorrect response MIME type. Expected 'application/wasm'.
+compileStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Incorrect response MIME type. Expected 'application/wasm'.
+compileStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Incorrect response MIME type. Expected 'application/wasm'.
+compileStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': HTTP status code is not ok
+compileStreaming ! CompileError WebAssembly.compileStreaming(): expected magic word 00 61 73 6d, found 78 78 78 78 @+0
+compileStreaming ! CompileError Failed to execute 'compile' on 'WebAssembly': Empty WebAssembly module
+compileStreaming ! CompileError WebAssembly.compileStreaming(): expected 4 bytes, fell off end @+0
+compileStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Cannot compile WebAssembly.Module from an already read Response
+compileStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Cannot compile WebAssembly.Module from an already read Response
+compileStreaming ! Error q
+compileStreaming => [object WebAssembly.Module] 
+compileStreaming ! CompileError WebAssembly.compileStreaming(): expected 4 bytes, fell off end @+0
+compileStreaming => [object WebAssembly.Module] 
+instantiateStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': An argument must be provided, which must be a Response or Promise<Response> object
+instantiateStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': An argument must be provided, which must be a Response or Promise<Response> object
+instantiateStreaming => [object Object] module,instance
+instantiateStreaming => [object Object] module,instance
+instantiateStreaming => [object Object] module,instance
+instantiateStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Incorrect response MIME type. Expected 'application/wasm'.
+instantiateStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Incorrect response MIME type. Expected 'application/wasm'.
+instantiateStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Incorrect response MIME type. Expected 'application/wasm'.
+instantiateStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': HTTP status code is not ok
+instantiateStreaming ! CompileError WebAssembly.instantiateStreaming(): expected magic word 00 61 73 6d, found 78 78 78 78 @+0
+instantiateStreaming ! CompileError Failed to execute 'compile' on 'WebAssembly': Empty WebAssembly module
+instantiateStreaming ! CompileError WebAssembly.instantiateStreaming(): expected 4 bytes, fell off end @+0
+instantiateStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Cannot compile WebAssembly.Module from an already read Response
+instantiateStreaming ! TypeError Failed to execute 'compile' on 'WebAssembly': Cannot compile WebAssembly.Module from an already read Response
+instantiateStreaming ! Error q
+instantiateStreaming => [object Object] module,instance
+instantiateStreaming ! CompileError WebAssembly.instantiateStreaming(): expected 4 bytes, fell off end @+0
+instantiateStreaming ! TypeError WebAssembly.instantiateStreaming(): Argument 1 must be an object
+order micro,instance

@@ -17,6 +17,7 @@ use crate::body;
 use crate::boxes::{self, View, content_size};
 use crate::element::change;
 use crate::given::Given;
+use crate::headers::Headers;
 use crate::history;
 use crate::image;
 use crate::javascript;
@@ -26,6 +27,7 @@ use crate::member::{Built, attribute, does, web};
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
+use crate::security_policy;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
 use crate::visit::{self, Happened};
@@ -56,7 +58,9 @@ record! {
         /// 1 while the document around it waits for this one to be loaded.
         delays: u32,
         /// `FAR` while it shows a document that no script here sees, with `COMES` where the next one is such.
-        is_far: u32,
+        is_far: u16,
+        /// 1 once its parser got a text: see `loading`.
+        pub has_text: u16,
         /// How far who runs the page is with the document: its own `Phase`.
         pub phase: u32,
         /// The number of the document that it shows (`number`), and that of the one that comes with the next task.
@@ -75,6 +79,8 @@ record! {
         pub xml: Ref<Xml>,
         /// The essence of the type of the document that it shows, or that comes with the next task. A hole for `text/html`.
         kind: Value,
+        /// Those of the reply that brought it, or none.
+        headers: Ref<Headers>,
         /// HTML §4.12.1.1 "pending parsing-blocking script".
         pub blocks: Ref<Request>,
         /// The script element whose end tag the parser met, while the microtasks before it run.
@@ -99,8 +105,8 @@ pub fn set_kind(store: &Store, mem: &mut Mem, frame: Ref<Frame>, kind: &str) {
     };
 }
 
-const COMES: u32 = 1;
-const FAR: u32 = 2;
+const COMES: u16 = 1;
+const FAR: u16 = 2;
 
 pub fn value(frame: Ref<Frame>) -> Value {
     Value::handle::<{ tag::STATE }, _>(frame)
@@ -706,13 +712,13 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
             comes_in(s.interpreter, s.mem, frame, (address, encoding));
             let is_srcdoc = address == about_srcdoc(s.interpreter);
             if !is_srcdoc || !text::has_parts(s.interpreter.store, s.mem, text) {
-                loading::feed(s.interpreter, s.mem, frame, text);
+                loading::takes(s.interpreter, s.mem, frame, text);
                 return Next::Return(Value::UNDEFINED);
             }
             let parser = s.mem.get(frame).parser;
             return markup::tell_host(s, Gives::Srcdoc, Reads::Html(parser), text, OWN, 2);
         }
-        loading::feed(s.interpreter, s.mem, frame, text);
+        loading::takes(s.interpreter, s.mem, frame, text);
         return Next::Return(Value::UNDEFINED);
     }
     goes_far(s.interpreter, s.mem, frame);
@@ -746,7 +752,7 @@ fn show(
 ) {
     let of = mem.edit(frame);
     (of.comes, of.is_far) = (number, of.is_far & !COMES);
-    of.kind = Value::HOLE;
+    (of.kind, of.headers) = (Value::HOLE, Ref::NONE);
     let machine = web(interpreter.store).frame_shows;
     let encoding = Value::int(encoding.number().into());
     tasks::queue(
@@ -936,6 +942,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     let to = body::shown_address(store, mem, reply, mem.get(r).address);
     show(interpreter, mem, frame, (to, text, encoding), number);
     set_kind(store, mem, frame, kind);
+    mem.edit(frame).headers = body::headers(mem, reply);
 }
 
 /// Another document takes the place of the one that the frame shows, with this text for its parser.
@@ -946,9 +953,10 @@ pub fn commit(
     address: Value,
     text: Value,
 ) {
-    mem.edit(frame).kind = Value::HOLE;
+    let of = mem.edit(frame);
+    (of.kind, of.headers) = (Value::HOLE, Ref::NONE);
     comes_in(interpreter, mem, frame, (address, Encoding::UTF_8));
-    loading::feed(interpreter, mem, frame, text);
+    loading::takes(interpreter, mem, frame, text);
 }
 
 /// The new document of the frame, and its parser before it was given a text.
@@ -976,6 +984,9 @@ fn comes_in(
     within(interpreter, mem, realm, |interpreter, mem| {
         let document = window::document(interpreter, mem);
         node::set_encoding(mem, document, encoding);
+        if let Some(headers) = mem.get(frame).headers.some() {
+            security_policy::of_reply(interpreter, mem, headers);
+        }
         loading::begin(interpreter, mem, frame);
         let of = mem.edit(frame);
         (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);

@@ -183,11 +183,11 @@ impl Interpreter<'_> {
                 String::from_utf16_lossy(&units.collect::<Vec<u16>>())
             }
             Class::Native => {
-                let name = self.first_name(mem, r);
-                format!(
-                    "function {}() {{ [native code] }}",
-                    self.show_plain(mem, name)
-                )
+                let name = match crate::wasm::exported(mem, Value::object(r)) {
+                    Some(of) => mem.get(of).index.to_string(),
+                    None => self.show_plain(mem, self.first_name(mem, r)),
+                };
+                format!("function {name}() {{ [native code] }}")
             }
             _ => "function () { [native code] }".to_owned(),
         }

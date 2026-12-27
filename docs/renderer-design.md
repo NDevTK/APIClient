@@ -185,7 +185,29 @@ It needs no heap: its result is written once and found by content (section 1), a
 parser and compiler of scripts, the regular expression compiler, the automata of the string domain, the conversion of numbers and
 texts, the CSS tokenizer and the parser of a sheet. One that walks page-sized input still yields at the quantum.
 
-(The numbers 8 to 10 are free, so that what cites a later section stands.)
+## 8. WebAssembly
+
+- A module is a content of the store, found by its bytes. Its validator and its compiler are one machine (`wasm/`), which rests between two
+  instructions, and every path that asks for the module is charged what the making took, whoever made it.
+- A function is compiled to instructions over registers, sixteen bytes each, and not run from the stack form: an operand has a register by its
+  height, and one that is a local or a constant is read from there. There is no machine code: it would need `unsafe` and memory that is
+  written and run in the sandbox, and its frames would be neither copied for a fork nor parked.
+- What a path has of an instance are records (`js/src/wasm/mod.rs`): a global is one, a table a list of values, and a memory a list of words
+  whose blocks are shared until someone writes, so a fork of a page with 100 MB of memory costs what any other does. A buffer over a memory is
+  over the same words. The heap remembers the addresses of blocks that are read as bytes in a row of their own, or a hot loop over an array
+  would take the places of all other records.
+- A call from script runs an activation, a record with the registers of its frames. While a step runs they lie in a window of the thread's own
+  memory, which is filled with the frame that runs and written back where the step ends: a rest costs what the step touched, however deep
+  the calls are. A call of script or of another instance is a call of the one stack of section 3, so a fork inside an imported function is a fork.
+- Two instructions are one unit of work. A branch, a call and a return look at what is left; an instruction over many bytes or elements goes on
+  in pieces, and says in the activation how far it is.
+- Where the standard leaves the bits of a NaN open they are those that V8 gives on x86-64, on every machine.
+- An unknown that reaches a number is its example, and the path says that it assumed so (`Assumed`).
+  Residual. Not covered: questions about unknowns inside a module. The next diff builds: a second form of the loop in which a register, a
+  global and a word of memory may be unknown, entered when the first one comes in. Absence shows as: an address that a module puts
+  together without its sources.
+
+(The numbers 9 and 10 are free, so that what cites a later section stands.)
 
 ## 11. One sandbox
 
@@ -239,7 +261,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 
 | Family | To the renderer | To the host |
 |---|---|---|
-| Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
+| Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`: the next bytes, with their moment on the page's clock; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
 | Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, how the answer is wanted, whether a worker of the document asks, the referrer policy that the page states, and the request of the style sheet or the script that names it; `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
@@ -277,6 +299,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **A visit's clock goes with the person's.** Each message to it says how many milliseconds are gone since the page began, and it does
   what is due by then and rests until the next. So an input comes to the page as it is at that moment, and a request that has no answer
   yet holds no timer up. The solver's clock goes by itself: it passes what nothing is due in.
+- **A document comes in pieces**, as its server sends it. Each path has the next piece at the moment that it came, as an answer has one, and
+  runs its scripts, timers and requests in between, so the page's own parser waits as any task does. The renderer begins once the bytes tell the
+  encoding, and the zone gives it the page once they tell the type. That of a frame comes whole, as an answer.
 - **A document is solved for the work it was given.** A page may have paths without end, so a solving renderer rests when its work is
   done and says what waits: paths, searches that were given so many texts, or nothing. The host decides from that and from what was
   found which document goes on. The work is in the solver's unit, so the same page rests at the same place on every machine.
