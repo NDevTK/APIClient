@@ -2255,7 +2255,7 @@ impl Visited {
             solver.frame_loads(asked.request, 0);
             return Ok(None);
         }
-        if asked.frame.is_some() && who.is_visits && !asked.address.starts_with("http") {
+        if asked.frame.is_some() && who.is_visits && !requests::is_served(&asked.address) {
             let opaque = zone.opaque();
             let container = self.container(who, &asked).expect("it asks");
             let container = Container {
