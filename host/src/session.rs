@@ -474,6 +474,7 @@ impl Session {
     /// The page that the person had before them is another's place now. What of it had not left does not leave any more, and it is
     /// solved on.
     fn unload(&mut self) {
+        let is_its = self.history.is_from_page();
         if let Some(view) = &mut self.view {
             view.title.clear();
             view.page = Page::None;
@@ -482,7 +483,7 @@ impl Session {
         let Some(page) = self.solved.take() else {
             return;
         };
-        self.solving.leave(page);
+        self.solving.leave(page, is_its);
         self.icon.leaves();
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page));
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
@@ -672,8 +673,12 @@ impl Session {
                     view.changed = true;
                 }
             }
-            Did::Leaves { to } => self.page_navigates(&to, document),
+            Did::Leaves { to } => {
+                self.solving.asks_to_go(page);
+                self.page_navigates(&to, document);
+            }
             Did::Reloads => {
+                self.solving.asks_to_go(page);
                 if let Some((navigation, entry)) = self.history.reload(false) {
                     let entry = Entry {
                         by: Some(document),
