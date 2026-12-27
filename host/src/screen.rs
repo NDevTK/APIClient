@@ -8,21 +8,20 @@ use raster::path::{Area, Rect};
 
 use crate::lettering::{Sheet, plain};
 use crate::page_view::Place;
+use crate::solving::PageId;
+use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
 
 /// What the window shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
-    /// The address of the page before the person, or of the one that loads.
-    pub address: String,
-    /// The page's own title, which is text that it wrote.
-    pub title: String,
-    /// Whether another process draws that, since the toolbar's faces cannot.
-    pub is_title_apart: bool,
+    pub tabs: Vec<TabShown>,
+    /// The one before the person, and its page.
+    pub active: TabId,
+    pub front: Option<PageId>,
     /// The address as the person edits it; None while they do not.
     pub editing: Option<TextEdit>,
-    pub loading: bool,
     pub can_back: bool,
     pub can_forward: bool,
     /// What stands in the page's area.
@@ -40,10 +39,33 @@ pub struct Shown {
     pub is_early: bool,
 }
 
-/// What of a page there is to show.
+/// What the strip shows of a tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabShown {
+    pub id: TabId,
+    /// The address of its page, or of the one that loads.
+    pub address: String,
+    /// The page's own title, which is text that it wrote.
+    pub title: String,
+    /// Which of the lines that another process draws has that, since the toolbar's faces cannot.
+    pub line: Option<usize>,
+    pub is_loading: bool,
+}
+
+impl Shown {
+    /// The tab before the person.
+    pub fn front_tab(&self) -> &TabShown {
+        let mut all = self.tabs.iter();
+        all.find(|of| of.id == self.active)
+            .expect("one of them is before the person")
+    }
+}
+
+/// What of a page there is to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     /// None was asked for yet, or its document is on its way.
+    #[default]
     None,
     /// It runs, or has run.
     Runs,
@@ -63,6 +85,9 @@ pub enum Act {
     Reload,
     Stop,
     Address,
+    Tab(TabId),
+    CloseTab(TabId),
+    NewTab,
     /// Opens or closes the solver panel, as F12 does.
     TogglePanel,
 }
@@ -117,9 +142,14 @@ impl Parts {
         }
     }
 
-    /// Where the page's title stands on its tab.
-    pub fn title(self) -> Place {
-        toolbar::title(self.width, self.scale)
+    /// Where the title of a tab stands, by its place among so many.
+    pub fn title(self, at: usize, count: usize) -> Place {
+        toolbar::title(self.width, self.scale, (at, count))
+    }
+
+    /// The place among so many tabs that the pointer is over there, or beside which of the outer ones.
+    pub fn tab_at(self, x: f64, count: usize) -> usize {
+        toolbar::tab_at(self.width, self.scale, x, count)
     }
 
     /// The page's area.
@@ -269,14 +299,24 @@ fn area(of: Place) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tab_strip_model::{Opened, TabStripModel};
 
     fn shown() -> Shown {
-        Shown {
+        let mut tabs = TabStripModel::new(());
+        let active = tabs.active();
+        tabs.add((), Opened::ByPerson);
+        let of = |id| TabShown {
+            id,
             address: "https://a.test/".to_owned(),
             title: "caf\u{e9}".to_owned(),
-            is_title_apart: false,
+            line: None,
+            is_loading: false,
+        };
+        Shown {
+            tabs: tabs.ids().map(of).collect(),
+            active,
+            front: None,
             editing: None,
-            loading: false,
             can_back: false,
             can_forward: false,
             page: Page::Runs,
@@ -296,7 +336,14 @@ mod tests {
         assert_eq!(bar(20.0), Some(Act::Back));
         assert_eq!(bar(300.0), Some(Act::Address));
         assert_eq!(bar(1150.0), Some(Act::TogglePanel));
-        for nothing in [(20.0, 20.0), (40.0, 300.0), (-1.0, 58.0)] {
+        let shown = shown();
+        let [first, second] = [0, 1].map(|at: usize| shown.tabs[at].id);
+        let strip = |x: f64| screen.at((x, 20.0));
+        assert_eq!(strip(20.0), Some(Act::Tab(first)));
+        assert_eq!(strip(254.0), Some(Act::CloseTab(first)));
+        assert_eq!(strip(300.0), Some(Act::Tab(second)));
+        assert_eq!(strip(545.0), Some(Act::NewTab));
+        for nothing in [(800.0, 20.0), (40.0, 300.0), (-1.0, 58.0)] {
             assert_eq!(screen.at(nothing), None);
         }
     }

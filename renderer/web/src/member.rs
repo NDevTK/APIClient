@@ -179,6 +179,8 @@ pub struct Web {
     pub frame: Machine,
     /// `window::resizes`.
     pub resizes: Machine,
+    /// `visibility::changes`.
+    pub visibility: Machine,
     /// Those of `canvas::offscreen`.
     pub canvas_commits: Machine,
     pub placeholder: Machine,
@@ -1003,6 +1005,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let keyframe = machine(&mut tables, "keyframe", 5, animation::argument::read_one);
     let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
     let resizes = machine(&mut tables, "window resizes", 0, window::resizes);
+    let visibility = machine(&mut tables, "visibility", 1, crate::visibility::changes);
     let canvas_commits = machine(&mut tables, "canvas commits", 1, canvas::commits);
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
@@ -1338,6 +1341,7 @@ pub fn tables(is_asked: bool) -> Tables {
         keyframe,
         keyframes,
         resizes,
+        visibility,
         canvas_commits,
         placeholder,
         comes_near,

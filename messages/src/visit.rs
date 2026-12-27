@@ -137,6 +137,8 @@ record! {
         pub whole: Size,
         pub screen: Size,
         pub owner: Owner,
+        /// HTML §6.2 "Page visibility": it is in a tab behind the one that the person has before them.
+        pub is_hidden: bool,
     }
 }
 
@@ -191,6 +193,7 @@ impl Window {
             height: 1080,
         },
         owner: Owner::NONE,
+        is_hidden: false,
     };
 }
 
@@ -415,6 +418,8 @@ record! {
         pub replaces: bool,
         /// The name of the navigable that gets the document, `_blank` for a new one, or empty for the page's own.
         pub window: Text,
+        /// A new one stands behind the page: the person followed a link with Ctrl, or by the button in the middle.
+        pub is_behind: bool,
         /// The referrer policy that the element states, or empty.
         pub policy: Str<64>,
         /// HTML §4.6.6 Downloading resources: the document is to be kept as a file.

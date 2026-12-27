@@ -15,6 +15,7 @@ use crate::request::{self, Request};
 use crate::shown;
 use crate::smil;
 use crate::tasks::{self, FRAME};
+use crate::visibility;
 use crate::window;
 use crate::worker;
 use renderer_dom::focus as kept;
@@ -167,6 +168,11 @@ pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
     (of.is_framed, of.waits, of.due) = (1, waits, due);
 }
 
+/// §8.1.7.3 "update the rendering": a document that is render-blocked is none of those that are updated, nor is a hidden one.
+fn waits(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    tasks::is_render_blocked(interpreter, mem) || visibility::is_hidden(interpreter, mem)
+}
+
 /// Before a task is taken up: a document that has changed since the last frame has one more, where somebody watches its boxes, its styles
 /// may have something move or ask for something, or an element has the focus, one where an element asks for it and no sheet is waited for,
 /// and the one that was held.
@@ -184,7 +190,7 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         || !of.crossings.is_empty()
         || !of.lazy.is_empty()
         || frames::has_far(interpreter, mem);
-    let is_open = !tasks::is_render_blocked(interpreter, mem);
+    let is_open = !waits(interpreter, mem);
     if of.is_held != 0 && is_open {
         return ask(interpreter, mem);
     }
@@ -355,8 +361,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         // "Flush autofocus candidates".
         0 => {
-            // §8.1.7.3: a document that is render-blocked is none of those that are updated.
-            let is_held = tasks::is_render_blocked(s.interpreter, s.mem);
+            let is_held = waits(s.interpreter, s.mem);
             let of = s.mem.edit(all);
             (of.is_framed, of.is_held) = (0, is_held.into());
             if is_held {

@@ -155,6 +155,7 @@ pub mod url;
 pub mod url_record;
 pub mod validity;
 pub mod view;
+mod visibility;
 pub mod visit;
 pub mod wasm;
 pub mod web_socket;

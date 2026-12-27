@@ -1,4 +1,4 @@
-//! The tab strip and the toolbar: the page's title on its tab, and below it back, forward, reload or stop, the address, and what the solver
+//! The tab strip and the toolbar: each page's title on its tab, and below them back, forward, reload or stop, the address, and what the solver
 //! has. The host lays them out and draws them itself, so that they stand and say the truth whatever a page's process does.
 
 use raster::path::{Path, Point, Rect};
@@ -6,7 +6,7 @@ use raster::path::{Path, Point, Rect};
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
 use crate::record_row::counted;
-use crate::screen::{Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown};
+use crate::screen::{Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
 use crate::text_edit::TextEdit;
 
 const STRIP: u32 = 0x00dd_e3ec;
@@ -21,10 +21,15 @@ const STRIP_HEIGHT: f32 = 36.0;
 const BAR_HEIGHT: f32 = 44.0;
 const STEP: f32 = 34.0;
 const TAB_WIDTH: f32 = 260.0;
+/// The least that a tab is given, and as wide as one has to be for its cross where it does not stand before the person.
+const LEAST_TAB: f32 = 36.0;
+const WITH_CROSS: f32 = 90.0;
+/// The room that a tab's cross has at its right.
+const CROSS: f32 = 28.0;
 
 /// The size of a title's letters, and how far they are from the left and the right side of the tab, in logical pixels.
 const TITLE: f32 = 12.5;
-const BESIDE: [f32; 2] = [32.0, 12.0];
+const BESIDE: [f32; 2] = [32.0, CROSS];
 /// How far a tab is below the window's upper edge.
 const ABOVE: f32 = 6.0;
 
@@ -33,14 +38,28 @@ pub fn height(scale: f64) -> u32 {
     (f64::from(STRIP_HEIGHT + BAR_HEIGHT) * scale).round() as u32
 }
 
-/// The left and the right side of the tab in a window so wide, in logical pixels.
-fn tab(width: f32) -> [f32; 2] {
-    [8.0, (8.0 + TAB_WIDTH).min(width - 8.0)]
+/// How wide each of so many tabs is in a window so wide, in logical pixels: beside them is room for the button that opens one.
+fn wide(width: f32, count: usize) -> f32 {
+    let room = width - 16.0 - STEP;
+    (room / count.max(1) as f32).clamp(LEAST_TAB, TAB_WIDTH)
 }
 
-/// Where the title stands in a window so many pixels wide.
-pub fn title(width: u32, scale: f64) -> Place {
-    let [left, right] = tab((f64::from(width) / scale) as f32);
+/// The left and the right side of the tab at a place among so many.
+fn tab(width: f32, (at, count): (usize, usize)) -> [f32; 2] {
+    let own = wide(width, count);
+    let left = 8.0 + at as f32 * own;
+    [left, (left + own).min(width - 8.0).max(left)]
+}
+
+pub fn tab_at(width: u32, scale: f64, x: f64, count: usize) -> usize {
+    let own = wide((f64::from(width) / scale) as f32, count);
+    let at = ((x / scale) as f32 - 8.0) / own;
+    (at.max(0.0) as usize).min(count.saturating_sub(1))
+}
+
+/// Where the title stands in a window so many pixels wide, on the tab at a place among so many.
+pub fn title(width: u32, scale: f64, of: (usize, usize)) -> Place {
+    let [left, right] = tab((f64::from(width) / scale) as f32, of);
     let px = |of: f32| (f64::from(of) * scale).round().max(0.0) as u32;
     let sides = [px(left + BESIDE[0]), px(right - BESIDE[1])];
     let heights = [px(ABOVE), px(STRIP_HEIGHT)];
@@ -80,6 +99,7 @@ const STOP: Sign = &[
     &[[-0.75, -0.75], [0.75, 0.75]],
     &[[0.75, -0.75], [-0.75, 0.75]],
 ];
+const PLUS: Sign = &[&[[0.0, -1.0], [0.0, 1.0]], &[[-1.0, 0.0], [1.0, 0.0]]];
 /// The head of the arrow that goes around.
 const HEAD: Sign = &[&[[0.95, -0.95], [0.95, -0.3], [0.3, -0.3]]];
 
@@ -94,7 +114,7 @@ pub fn lay_out(shown: &Shown, width: u32, scale: f64, sheet: &mut Sheet) -> Plac
     let bottom = STRIP_HEIGHT + BAR_HEIGHT;
     bar.fill([0.0, 0.0, right, STRIP_HEIGHT], STRIP);
     bar.fill([0.0, STRIP_HEIGHT, right, bottom], PAPER);
-    bar.tab(shown, right);
+    bar.tabs(shown, right);
     bar.buttons(shown);
     let left = bar.solver(shown, right);
     bar.address(shown, [8.0 + 3.0 * STEP + 4.0, left - 8.0]);
@@ -127,21 +147,54 @@ impl Bar<'_> {
         self.places.push((area, act));
     }
 
-    /// The page's title, or its address where it has none, behind a mark while a document is on its way.
-    fn tab(&mut self, shown: &Shown, right: f32) {
-        let [left, to] = tab(right);
-        let area = self.area([left, ABOVE, to, STRIP_HEIGHT]);
-        let radius = 9.0 * self.scale;
-        self.sheet.fill_round(area, [radius, 0.0], PAPER);
+    fn tabs(&mut self, shown: &Shown, right: f32) {
+        let count = shown.tabs.len();
+        for (at, of) in shown.tabs.iter().enumerate() {
+            let sides = tab(right, (at, count));
+            let is_front = of.id == shown.active;
+            // One beside that before the person has no line there.
+            let is_near = |at: usize| {
+                let next = shown.tabs.get(at);
+                next.is_none_or(|of| of.id == shown.active)
+            };
+            if !is_front && !is_near(at + 1) {
+                let line = [sides[1] - 1.0, ABOVE + 7.0, sides[1], STRIP_HEIGHT - 7.0];
+                self.fill(line, FAINT);
+            }
+            self.tab(of, is_front, sides);
+        }
+        let left = tab(right, (count - 1, count))[1];
         let middle = (ABOVE + STRIP_HEIGHT) / 2.0;
-        match shown.loading {
+        self.sign([left + STEP / 2.0, middle], 5.5, PLUS, 1.6, INK);
+        self.act([left, 0.0, left + STEP, STRIP_HEIGHT], Act::NewTab);
+    }
+
+    /// The title of a tab's page, or its address where it has none, behind a mark while a document is on its way.
+    fn tab(&mut self, of: &TabShown, is_front: bool, [left, to]: [f32; 2]) {
+        let area = self.area([left, ABOVE, to, STRIP_HEIGHT]);
+        if is_front {
+            let radius = 9.0 * self.scale;
+            self.sheet.fill_round(area, [radius, 0.0], PAPER);
+        }
+        self.act([left, 0.0, to, STRIP_HEIGHT], Act::Tab(of.id));
+        let middle = (ABOVE + STRIP_HEIGHT) / 2.0;
+        if is_front || to - left >= WITH_CROSS {
+            self.sign([to - CROSS / 2.0, middle], 4.0, STOP, 1.4, MUTED);
+            let sides = [to - CROSS + 4.0, middle - 10.0, to - 4.0, middle + 10.0];
+            self.act(sides, Act::CloseTab(of.id));
+        }
+        if to - left < LEAST_TAB + CROSS {
+            return;
+        }
+        match of.is_loading {
             true => self.turning([left + 18.0, middle], 5.5, BLUE),
             false => self.leaf([left + 18.0, middle]),
         }
-        let title = match shown.title.trim() {
-            _ if shown.is_title_apart => return,
-            "" => &shown.address,
-            title => title,
+        let title = match (&of.title[..], &of.address[..]) {
+            _ if of.line.is_some() => return,
+            ("", "") => "New tab",
+            ("", address) => address,
+            (title, _) => title,
         };
         let own = self.of(TITLE);
         let room = to - left - BESIDE[0] - BESIDE[1];
@@ -150,7 +203,8 @@ impl Bar<'_> {
             (left + BESIDE[0]) * self.scale,
             own.baseline(area.top, area.bottom),
         ];
-        self.sheet.text(own, at, &title, INK);
+        let ink = if is_front { INK } else { MUTED };
+        self.sheet.text(own, at, &title, ink);
     }
 
     /// A page with a corner turned down.
@@ -210,7 +264,7 @@ impl Bar<'_> {
             self.button(place(k), act);
         }
         let at = [place(2), middle];
-        if shown.loading {
+        if shown.front_tab().is_loading {
             self.sign(at, 6.5, STOP, 1.7, INK);
             self.button(at[0], Act::Stop);
         } else {
@@ -286,7 +340,7 @@ impl Bar<'_> {
             Some(edit) => self.edited(own, from, within, edit),
             None => {
                 let mut x = from[0];
-                for (part, ink) in parts(&shown.address) {
+                for (part, ink) in parts(&shown.front_tab().address) {
                     x = self.sheet.text(own, [x, from[1]], part, ink);
                 }
                 let why = shown.refused.as_deref().unwrap_or_default();

@@ -141,6 +141,7 @@ fn sizes(of: &Sizes) -> Window {
         outer: size(&of.whole),
         screen: size(&of.screen),
         prefers_dark: of.owner.asks_dark,
+        is_hidden: of.is_hidden,
         owner: Framing {
             is_dark: of.owner.is_dark,
             has_bars: of.owner.has_bars,
@@ -499,6 +500,7 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         },
         replaces: aim.replaces,
         window: Str::new(aim.window)?,
+        is_behind: aim.is_behind,
         policy: Str::new(aim.policy)?,
         is_download: aim.download.is_some(),
         other: (aim.other != 0).then_some(Navigable(aim.other)),

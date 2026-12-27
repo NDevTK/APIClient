@@ -33,6 +33,8 @@ use std::collections::HashSet;
 #[derive(Clone)]
 pub struct Picture {
     pub of: Root,
+    /// The page of the tab that it is in.
+    pub top: PageId,
     /// Where that is in a frame: the page of its container, and the container's window by the number that this page has for it.
     pub within: Option<(PageId, Navigable)>,
     pub memory: Arc<Region>,
@@ -247,6 +249,8 @@ pub struct PageView {
     seen: raster::path::Area,
     /// What of the window's surroundings its picture is drawn for ahead, where it is that of a document in a frame.
     near: Option<raster::path::Area>,
+    /// Where it shows its picture from, whatever that says: one of several views of one picture.
+    from: Option<[u32; 2]>,
     /// The last frame of one whose tiles its renderer was given back, until which nothing of it can be seen.
     let_go: u32,
     /// How far the person has it scrolled, to the right and down, and each box of the frame that scrolls, by its place there.
@@ -287,7 +291,7 @@ impl PageView {
     fn stands_again(&mut self) {
         let frame = self.picture.as_ref().map(|of| &of.frame);
         let own = frame.map_or([0; 2], |frame| [frame.left, frame.top]);
-        self.at = own.map(f64::from);
+        self.at = self.from.unwrap_or(own).map(f64::from);
         let inner = frame.map(|frame| {
             let at = |of: &Scroller| [of.left, of.top].map(f64::from);
             frame.scrollers.iter().map(at).collect()
@@ -384,6 +388,10 @@ impl PageView {
         self.picture.as_ref().map(|of| of.of.0)
     }
 
+    pub fn picture(&self) -> Option<&Picture> {
+        self.picture.as_ref()
+    }
+
     pub fn root(&self) -> Option<Root> {
         self.picture.as_ref().map(|of| of.of)
     }
@@ -413,6 +421,12 @@ impl PageView {
             bottom: to(place.top, place.height),
         };
         self.seen = self.place;
+        self.stands_again();
+    }
+
+    /// It shows this part of its picture from now on.
+    pub fn shows_from(&mut self, from: [u32; 2]) {
+        self.from = Some(from);
         self.stands_again();
     }
 
@@ -934,6 +948,7 @@ pub mod tests {
         };
         Picture {
             of: (PageId::for_test(7), Document(1)),
+            top: PageId::for_test(7),
             within: None,
             memory: Arc::new(memory),
             frame: Arc::new(Frame {
@@ -1179,6 +1194,7 @@ pub mod tests {
             };
             let new = || Picture {
                 of: (PageId::for_test(7), Document(1)),
+                top: PageId::for_test(7),
                 within: None,
                 memory: memory.clone(),
                 frame: Arc::new(frame.clone()),
@@ -1212,6 +1228,7 @@ pub mod tests {
         memory.write(11 * TILE_BYTES, &[[9; 4]; (TILE * TILE) as usize]);
         view.show(Some(Picture {
             of: (PageId::for_test(7), Document(1)),
+            top: PageId::for_test(7),
             within: None,
             memory,
             frame,
