@@ -393,7 +393,7 @@ mod tests {
         };
         Picture {
             of: (PageId::for_test(8), Document(1)),
-            top: PageId::for_test(7),
+            top: (PageId::for_test(7), Document(1)),
             within: Some((PageId::for_test(7), Navigable(4))),
             frame: Arc::new(frame),
             ..own

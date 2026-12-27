@@ -28,6 +28,10 @@ impl Picker {
         self.root.0 == page
     }
 
+    pub fn root(&self) -> Root {
+        self.root
+    }
+
     pub fn document(&self) -> Option<Document> {
         self.document
     }
@@ -41,6 +45,7 @@ impl Solving {
         let root = (page, own.outer_of(of));
         let is_active = own.pressed.is_some_and(|at| at.elapsed() < ACTIVE);
         self.leaves_picker();
+        let tabs = self.top_of(root)?;
         self.picker = Some(Picker {
             root,
             number: asked.number,
@@ -58,7 +63,7 @@ impl Solving {
         ]
         .map(|at| side(at.into()));
         Some(Offer {
-            top: self.top_of(page),
+            top: tabs,
             of: root,
             number: asked.number,
             field: Area {
@@ -132,10 +137,10 @@ impl Solving {
     }
 
     /// Where the keys go that this page would have: to the picker, which has them as long as it is open.
-    pub(super) fn picker_with_keys(&self, page: PageId) -> Option<Root> {
+    pub(super) fn picker_with_keys(&self, by: Root) -> Option<Root> {
         let own = self.picker.as_ref()?;
         let document = own.document?;
-        (self.top_of(own.root.0) == self.top_of(page)).then_some((own.root.0, document))
+        (self.tab_of(own.root) == self.tab_of(by)).then_some((own.root.0, document))
     }
 
     /// It is gone with the document that its field is in.
@@ -147,8 +152,7 @@ impl Solving {
                     .visit
                     .as_ref()
                     .is_some_and(|of| of.state != State::Ends);
-                let is_first = root == (page.top, DOCUMENT);
-                is_live && (is_first || page.roots.contains_key(&root.1))
+                is_live && page.roots.contains_key(&root.1)
             })
         };
         if self.picker.as_ref().is_some_and(|own| !is_there(own.root)) {
