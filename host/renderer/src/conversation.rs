@@ -157,7 +157,9 @@ impl Conversation {
                 assert!(self.open.contains_key(request), "it has its answer");
                 return;
             }
-            ToRenderer::FrameIs { request, document } => {
+            ToRenderer::FrameIs {
+                request, document, ..
+            } => {
                 let is_known = self.documents.contains_key(document);
                 assert!(
                     !is_known && !self.pages.contains_key(document),
@@ -243,6 +245,11 @@ impl Conversation {
                 document,
                 last: true,
                 ..
+            }
+            | ToRenderer::Posted {
+                document,
+                last: true,
+                ..
             } => {
                 let state = self.documents.get(document);
                 let stands = matches!(state, Some(State::Solving | State::Resting));
@@ -251,7 +258,7 @@ impl Conversation {
                 *self.inputs.entry(*document).or_default() += 1;
                 return;
             }
-            ToRenderer::Content { .. } => return,
+            ToRenderer::Content { .. } | ToRenderer::Posted { .. } => return,
             ToRenderer::Commit {
                 document, paths, ..
             } => {
@@ -316,7 +323,8 @@ impl Conversation {
             | ToHost::Cancel { .. }
             | ToHost::Taken { .. }
             | ToHost::Moves { .. }
-            | ToHost::FrameGone { .. } => 0,
+            | ToHost::FrameGone { .. }
+            | ToHost::FrameSized { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
         };
@@ -398,6 +406,16 @@ impl Conversation {
                     self.judge(document, &message)?;
                     self.judge_paths(document, Paths::Visit)?;
                     if self.far.remove(&request) != Some(document) {
+                        return Err(Broken::Request(request));
+                    }
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
+                ToHost::FrameSized {
+                    document, request, ..
+                } => {
+                    self.judge(document, &message)?;
+                    self.judge_paths(document, Paths::Visit)?;
+                    if self.far.get(&request) != Some(&document) {
                         return Err(Broken::Request(request));
                     }
                     return Ok(Some(Heard::Said(Box::new(message))));
@@ -591,7 +609,10 @@ impl Conversation {
             // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
             (
                 State::Resting,
-                ToHost::Gap { .. } | ToHost::FrameGone { .. } | ToHost::Moves { .. },
+                ToHost::Gap { .. }
+                | ToHost::FrameGone { .. }
+                | ToHost::FrameSized { .. }
+                | ToHost::Moves { .. },
             ) => Ok(()),
             (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
@@ -615,6 +636,7 @@ mod tests {
     use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
+    use apiclient_messages::visit::Size;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
         Redirect, Str, Waits, Way,
@@ -701,7 +723,6 @@ mod tests {
         else {
             unreachable!("it is one");
         };
-        let empty = Str::new("").unwrap();
         ToHost::Ask {
             document,
             client,
@@ -719,11 +740,12 @@ mod tests {
             policy: Policy::Unstated,
             is_prefetch,
             frame: Some(FrameOf {
+                window: apiclient_messages::windows::Navigable(1),
                 name: Str::new("").unwrap(),
                 sandbox: None,
                 allow: Str::new("").unwrap(),
-                policy: empty,
                 replaces: true,
+                goes: 0,
             }),
             integrity,
             guards,
@@ -1184,6 +1206,7 @@ mod tests {
         let is = |request| ToRenderer::FrameIs {
             request: Request(request),
             document: Document(3),
+            referrer: Str::new("").expect("it is short"),
         };
         let asks = |request, is| {
             let mut message = ask(1, request, 0, None);
@@ -1214,6 +1237,7 @@ mod tests {
         let is = ToRenderer::FrameIs {
             request: Request(1),
             document: Document(3),
+            referrer: Str::new("").expect("it is short"),
         };
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
         conversation.say(&is);
@@ -1244,9 +1268,19 @@ mod tests {
             document: Document(document),
             request: Request(request),
         };
+        let sized = |document, request| ToHost::FrameSized {
+            document: Document(document),
+            request: Request(request),
+            size: Size {
+                width: 300,
+                height: 150,
+            },
+        };
         let wrong = |request| Err(Broken::Request(Request(request)));
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
-        assert_eq!(hear(&mut conversation, gone(1, 1)), wrong(1));
+        for early in [gone(1, 1), sized(1, 1)] {
+            assert_eq!(hear(&mut conversation, early), wrong(1));
+        }
         conversation.say(&ToRenderer::Ended {
             request: Request(1),
             end: End::Elsewhere,
@@ -1264,12 +1298,17 @@ mod tests {
             end: End::Elsewhere,
             took: 0,
         });
-        assert_eq!(hear(&mut conversation, gone(1, 1)), Ok(()));
+        // As often as its container grows, at rest as well.
+        for message in [sized(1, 1), resting(1), sized(1, 1), gone(1, 1)] {
+            assert_eq!(hear(&mut conversation, message), Ok(()));
+        }
         conversation.say(&ToRenderer::FrameLoaded {
             request: Request(1),
             took: 5,
         });
-        assert_eq!(hear(&mut conversation, gone(1, 1)), wrong(1));
+        for late in [gone(1, 1), sized(1, 1)] {
+            assert_eq!(hear(&mut conversation, late), wrong(1));
+        }
     }
 
     /// The messages of an answer: what no message holds has failed, and is never cut.
@@ -1286,6 +1325,7 @@ mod tests {
                 headers: vec![("x-a".to_owned(), vec![b'a'; header])],
                 body: vec![b'b'; body],
                 violates: vec![2],
+                referrer: String::new(),
             })
         };
         let end = |messages: &[ToRenderer]| match messages.last() {

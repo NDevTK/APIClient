@@ -11,6 +11,8 @@ use apiclient_renderer::{Answer, Asked, Comes};
 pub enum Came {
     Socket(Hears),
     Stream(Comes),
+    /// The document of a frame that is elsewhere is loaded.
+    FrameLoaded,
 }
 
 /// One that the visit made.
@@ -24,6 +26,8 @@ struct Made {
     /// solver's request that is told.
     heard: Vec<(Came, u32)>,
     told: Option<Request>,
+    /// Whether it is for a frame whose document is elsewhere, and that was not loaded yet.
+    is_elsewhere: bool,
 }
 
 /// What a request of the solver's path has.
@@ -72,18 +76,23 @@ impl Replay {
             is_taken: false,
             heard: Vec::new(),
             told: None,
+            is_elsewhere: false,
         });
         self.made.len() - 1
     }
 
     pub fn answered(&mut self, place: usize, answer: Answer, took: u32, namer: Option<Namer>) {
-        let was = self.made[place].answer.replace((answer, took, namer));
+        let of = &mut self.made[place];
+        of.is_elsewhere = answer == Answer::Elsewhere;
+        let was = of.answer.replace((answer, took, namer));
         debug_assert!(was.is_none(), "a request of the visit was answered twice");
     }
 
     /// This came of a request of the visit's that has more than one answer.
     pub fn hears(&mut self, place: usize, came: Came, took: u32) {
-        self.made[place].heard.push((came, took));
+        let of = &mut self.made[place];
+        of.is_elsewhere &= came != Came::FrameLoaded;
+        of.heard.push((came, took));
     }
 
     /// What the solver is to be told of its requests of which more comes.
@@ -98,6 +107,11 @@ impl Replay {
         all.collect()
     }
 
+    /// The place of a request of the visit's.
+    pub fn place_of(&self, request: Request) -> Option<usize> {
+        self.made.iter().position(|of| of.asked.request == request)
+    }
+
     /// The visit did something at this moment of the page's clock.
     pub fn passes(&mut self, at: u32) {
         self.at = self.at.max(at);
@@ -105,7 +119,17 @@ impl Replay {
 
     /// The visit makes no more, and what of it has no answer has none for good.
     pub fn ends(&mut self) {
-        self.is_over = true;
+        if std::mem::replace(&mut self.is_over, true) {
+            return;
+        }
+        // Nobody hears any more when such a document would have been loaded.
+        let at = self.at;
+        for of in &mut self.made {
+            if of.is_elsewhere && !of.heard.iter().any(|(came, _)| *came == Came::FrameLoaded) {
+                of.heard
+                    .push((Came::FrameLoaded, at.saturating_sub(of.asked.at)));
+            }
+        }
     }
 
     /// Where those of the solver's go that nothing came of yet.
@@ -132,6 +156,7 @@ impl Replay {
             }
             if let Some(of) = place.map(|place| &mut self.made[place])
                 && !of.heard.is_empty()
+                && !matches!(of.answer, Some((Answer::Elsewhere, ..)))
             {
                 of.told = Some(asked.request);
                 known.push((asked, Has::More));
@@ -142,6 +167,9 @@ impl Replay {
             let is_past = place.is_none() && self.at > asked.at;
             match answer {
                 Some((answer, took, namer)) => {
+                    if let Some(place) = place.filter(|_| answer == Answer::Elsewhere) {
+                        self.made[place].told = Some(asked.request);
+                    }
                     known.push((asked, Has::Answer(answer, took, namer)));
                 }
                 None if self.is_over || is_past => known.push((asked, Has::Nothing)),

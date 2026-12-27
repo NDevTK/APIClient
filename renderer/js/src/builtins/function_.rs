@@ -402,7 +402,7 @@ pub fn list_of(s: &mut Step<'_, '_>) -> Next {
         1 => s.convert(Unary::Length, B, 2),
         2 => {
             if s.number(B) > f64::from(crate::call::MOST_ARGUMENTS) {
-                return s.range_error("Maximum call stack size exceeded");
+                return Next::Throw(s.interpreter.too_deep(s.mem));
             }
             let out = Row::of(s.mem, List::default());
             s.set(C, Row::value(out));

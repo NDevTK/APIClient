@@ -11,8 +11,10 @@
 
 use crate::browser;
 use crate::cookie_store;
+use crate::exception;
 use crate::given::Given;
 use crate::member::{Act, Built};
+use crate::outside;
 use crate::visit::{self, Happened};
 use crate::window;
 use cookies::{Host, SameSite, Source, Uri, path_match};
@@ -227,7 +229,7 @@ pub fn is_local(host: &str) -> bool {
 pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
     for cookie in found {
         let cookie = text::of_str(mem, cookie);
-        if let Some(row) = received(interpreter, mem, cookie) {
+        if let Some(row) = received(interpreter, mem, cookie, true) {
             let r = cookies(interpreter, mem);
             let list = mem.get(r).found.extend(mem, row.cells());
             mem.edit(r).found = list;
@@ -245,12 +247,17 @@ pub fn renew(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
 }
 
 /// What the set-cookie-string sets from this document.
-fn received(interpreter: &Interpreter<'_>, mem: &mut Mem, cookie: Value) -> Option<Row> {
+fn received(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    cookie: Value,
+    same_site: bool,
+) -> Option<Row> {
     let store = interpreter.store;
     let address = Address::of(interpreter, mem)?;
     let units = text::whole(store, mem, cookie);
     let (bytes, starts) = encoded(&units);
-    let source = Source::NonHttp { same_site: true };
+    let source = Source::NonHttp { same_site };
     let now = (interpreter.now(mem) / 1000.0).floor();
     let set = cookies::receive(address.uri(), &bytes, source, &|_| false, now as i64).ok()?;
     // Where a part of the bytes stands among the units.
@@ -321,6 +328,9 @@ fn write(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     if !is_ours {
         return Ok(Value::UNDEFINED);
     }
+    if let Some(why) = outside::refuses(call.interpreter, call.mem, "Cookies are") {
+        return Err(exception::throw(call, "SecurityError", &why));
+    }
     sets(call.interpreter, call.mem, given);
     Ok(Value::UNDEFINED)
 }
@@ -329,7 +339,8 @@ fn write(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 pub fn sets(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: Value) -> bool {
     let said = text::whole(interpreter.store, mem, given);
     visit::happened(interpreter, mem, || Happened::Cookie(said.to_string()));
-    let Some(mut row) = received(interpreter, mem, given) else {
+    let same_site = !outside::is_cross_site(interpreter, mem);
+    let Some(mut row) = received(interpreter, mem, given, same_site) else {
         return false;
     };
     let r = cookies(interpreter, mem);
@@ -394,6 +405,10 @@ pub fn listed(
 
 pub fn read(s: &mut Step<'_, '_>) -> Next {
     let is_ours = s.this_node() == window::document(s.interpreter, s.mem);
+    let refused = outside::refuses(s.interpreter, s.mem, "Cookies are");
+    if let Some(why) = refused.filter(|_| is_ours) {
+        return exception::next(s, "SecurityError", &why);
+    }
     let Some(address) = Address::of(s.interpreter, s.mem).filter(|_| is_ours) else {
         return Next::Return(Value::name(Name::EMPTY.0));
     };

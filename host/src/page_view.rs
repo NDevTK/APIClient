@@ -20,7 +20,7 @@ use apiclient_sandbox::region::Region;
 use crate::backdrop;
 use crate::compose::{Damage, Drawing, Stands, side};
 use crate::solving::PageId;
-use raster::list::{Item, List, Paint, Shape};
+use raster::list::{self, Item, List, Paint, Shape};
 use raster::mode::Mode;
 use raster::path::Rect;
 use raster::scroll_bar::{self, Colors, Range};
@@ -461,17 +461,14 @@ impl PageView {
             all.push((corner, colors.track));
         }
         let item = |(shape, color)| Item {
-            transform: None,
-            clip: None,
-            group: None,
             shape,
             paint: Paint::Color(color),
             mode: Mode::SrcOver,
         };
-        List {
-            items: all.into_iter().map(item).collect(),
-            ..List::default()
-        }
+        let mut bars = List::default();
+        let all = all.into_iter().map(item);
+        all.for_each(|item| bars.put(list::Place::default(), item));
+        bars
     }
 
     fn paint_bars(&self, frame: &Frame, target: &mut [u32], across: u32) {

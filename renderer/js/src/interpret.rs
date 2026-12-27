@@ -142,7 +142,7 @@ pub struct Interpreter<'s> {
     pub realm: Ref<Realm>,
     /// Whether that is another than the first of the path: see `enter_realm`.
     pub is_inner: bool,
-    /// HTML §8.1.3.3 "incumbent realm", for the machine that the tables' `asks_caller` names, while it runs.
+    /// HTML §8.1.3.3 "incumbent realm", for a machine that is in the tables' `asks_caller`, while it runs.
     pub caller: Ref<Realm>,
     /// What a machine leaves here gets the place in the page's script that its step stands behind: see `trace::place_of_step`.
     pub wants_place: Cell<Ref<Row>>,
@@ -635,9 +635,17 @@ impl<'s> Interpreter<'s> {
     /// What a call throws where the stack is deep.
     #[cold]
     #[inline(never)]
-    fn too_deep(&mut self, mem: &mut Mem) -> Value {
+    pub fn too_deep(&mut self, mem: &mut Mem) -> Value {
         let text = "Maximum call stack size exceeded";
-        self.error(mem, Intrinsic::RangeErrorPrototype, text)
+        self.error_of_wasm(mem, Intrinsic::RangeErrorPrototype, text)
+    }
+
+    /// WebAssembly §4.2.13 "Exception Instances" are none of these: an error that no `catch_all` has, by whomever it is thrown again.
+    pub fn error_of_wasm(&mut self, mem: &mut Mem, of: Intrinsic, text: &str) -> Value {
+        let error = self.error(mem, of, text);
+        let r = error.as_object().expect("just made");
+        self.set_field(mem, r, Name::UNCAUGHT, Value::TRUE);
+        error
     }
 
     /// ECMAScript §6.2.4 The Completion Record Specification Type: looks for the handler of a throw, frame by frame.
@@ -724,7 +732,7 @@ impl<'s> Interpreter<'s> {
         work: &mut Work,
         machine: Machine,
     ) -> Leave {
-        if self.store.tables.asks_caller == Some(machine) {
+        if self.store.tables.asks_caller.contains(&machine.number()) {
             self.caller = self.realm_before(mem, stack);
         }
         let value = loop {

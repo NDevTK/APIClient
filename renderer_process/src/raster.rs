@@ -105,7 +105,7 @@ impl Kept {
     /// Of the last group in a layer that has its backdrop there.
     fn of(layers: &Layers, picture: &Picture<Arc<Items>>) -> Option<Kept> {
         let groups = (0..).zip(&layers.all).filter_map(|(layer, of)| {
-            let group = picture.last_backdrop(&of.items)?;
+            let group = picture.last_backdrop(&of.runs)?;
             of.backdrop.is_none().then_some((layer, group))
         });
         let (layer, group) = groups.last()?;
@@ -352,10 +352,8 @@ impl Now {
         if own.layer != of.layer || self.corner(layer) != old.corner(before) {
             return;
         }
-        let before = (&*old.picture, of.group, &before.items);
-        let changes = self
-            .picture
-            .changes_below((own.group, &layer.items), before);
+        let before = (&*old.picture, of.group, &before.runs);
+        let changes = self.picture.changes_below((own.group, &layer.runs), before);
         let Some(changes) = changes else {
             return;
         };
@@ -376,8 +374,8 @@ impl Now {
                 let is_one = layer.backdrop == before.backdrop
                     && self.ground(layer) == old.ground(before)
                     && self.corner(layer) == old.corner(before);
-                let before = (&*old.picture, &before.items);
-                is_one.then(|| self.picture.changes(&layer.items, before))
+                let before = (&*old.picture, &before.runs);
+                is_one.then(|| self.picture.changes(&layer.runs, before))
             })
             .collect();
         move |at| {
@@ -451,11 +449,11 @@ impl Now {
         let mut pieces: Vec<Piece> = Vec::new();
         for of_layer in tiles.chunk_by(|a, b| a[0] == b[0]) {
             let layer = &self.layers.all[of_layer[0][0] as usize];
-            let items = &layer.items;
+            let runs = &layer.runs;
             let is_kept = self.below.as_ref().is_some_and(|below| {
                 below.layer == of_layer[0][0] && of_layer.iter().all(|at| below.has(at))
             });
-            if layer.backdrop.is_some() || is_kept || !self.picture.has_backdrop(items) {
+            if layer.backdrop.is_some() || is_kept || !self.picture.has_backdrop(runs) {
                 pieces.extend(of_layer.iter().map(|at| vec![area(at)]));
                 continue;
             }
@@ -490,13 +488,13 @@ impl Now {
 
     /// The same where a dialog is on it, from what is kept below that.
     fn draw_over(&self, below: &Kept, piece: &Piece, memory: &Region) {
-        let items = &self.layers.all[below.layer as usize].items;
+        let runs = &self.layers.all[below.layer as usize].runs;
         let known = |at: &At| below.tiles().get(&[at[1], at[2]]).cloned();
         let lacks = piece.iter().filter(|(at, ..)| known(at).is_none());
         let area = lacks.map(|(_, area, _)| *area).reduce(Part::with);
         let made = area.map(|area| {
             let ground = [if below.layer == 0 { 0xFF } else { 0 }; 4];
-            self.picture.below(below.group, items, area, ground)
+            self.picture.below(below.group, runs, area, ground)
         });
         for (at, area, place) in piece {
             let own = known(at).unwrap_or_else(|| {
@@ -508,26 +506,24 @@ impl Now {
                 }
                 own
             });
-            let drawn = self.picture.over(below.group, items, Below::clone(&own));
+            let drawn = self.picture.over(below.group, runs, Below::clone(&own));
             memory.write(*place as usize * TILE_BYTES, &drawn.pixels);
         }
     }
 
     /// An area of a layer.
     fn drawn(&self, layer: u32, area: Part) -> Tile {
-        let Layer {
-            items, backdrop, ..
-        } = self.layers.all[layer as usize].clone();
+        let Layer { runs, backdrop, .. } = self.layers.all[layer as usize].clone();
         let mut tile = match backdrop {
-            None => Tile::new(self.picture.drawn_for(&items, area)),
+            None => Tile::new(self.picture.drawn_for(&runs, area)),
             Some(_) => Tile::new(area),
         };
         if layer == 0 {
             tile.pixels.fill([0xFF; 4]);
         }
         match backdrop {
-            None => self.picture.draw_items(items, &mut tile),
-            Some(_) => self.picture.draw_cover(items, &mut tile),
+            None => self.picture.draw_runs(runs, &mut tile),
+            Some(_) => self.picture.draw_cover(runs, &mut tile),
         }
         tile
     }
@@ -773,8 +769,8 @@ impl Drawing {
         let mut pieces = now.pieces(missing, hands.count());
         for piece in &mut pieces {
             piece.retain_mut(|(at, area, place)| {
-                let items = now.layers.all[at[0] as usize].items.clone();
-                if !now.picture.is_near(items, *area) {
+                let runs = now.layers.all[at[0] as usize].runs.clone();
+                if !now.picture.is_near(runs, *area) {
                     self.tiles.insert(*at, None);
                     return false;
                 }

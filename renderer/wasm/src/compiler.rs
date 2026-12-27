@@ -1,6 +1,6 @@
 //! WebAssembly §5.5 Modules: the sections of the binary format, each read and validated as it comes.
 
-use crate::body::{Around, Body, heap_type, value_type};
+use crate::body::{Around, Body, Exceptions, heap_type, value_type};
 use crate::module::{Constant, Data, Element, Init, Items, Kind, Mode, Module};
 use crate::reader::{Invalid, Reader, wrong};
 use crate::types::{External, GlobalType, Heap, Limits, Signature, TableType, Type};
@@ -31,6 +31,8 @@ pub struct Compiler {
     referred: Vec<bool>,
     exported: HashMap<String, (Kind, u32)>,
     body: Option<Box<Body>>,
+    /// What the bodies so far have.
+    exceptions: Option<Exceptions>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +58,7 @@ mod most {
     pub const EXPORTS: u32 = 1_000_000;
     pub const GLOBALS: u32 = 1_000_000;
     pub const DATA: u32 = 100_000;
+    pub const TAGS: u32 = 1_000_000;
     pub const ELEMENTS: u32 = 10_000_000;
     pub const TABLES: u32 = 100_000;
     pub const MEMORIES: u32 = 100_000;
@@ -67,8 +70,8 @@ mod most {
 }
 
 /// The sections that have an order, by their numbers.
-const ORDER: [u8; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 10, 11];
-const NAMES: [&str; 13] = [
+const ORDER: [u8; 13] = [1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11];
+const NAMES: [&str; 14] = [
     "Custom",
     "Type",
     "Import",
@@ -82,6 +85,7 @@ const NAMES: [&str; 13] = [
     "Code",
     "Data",
     "DataCount",
+    "Tag",
 ];
 
 impl Compiler {
@@ -97,6 +101,7 @@ impl Compiler {
             referred: Vec::new(),
             exported: HashMap::new(),
             body: None,
+            exceptions: None,
         }
     }
 
@@ -135,6 +140,7 @@ impl Compiler {
                         return Ok(());
                     }
                     let body = self.body.take().expect("just stepped");
+                    self.exceptions = body.exceptions;
                     self.module.code.push(body.finish()?);
                     self.compiled += 1;
                     return Ok(());
@@ -239,6 +245,7 @@ impl Compiler {
                 }
                 count as u32
             }
+            13 => reader.count("tag count", most::TAGS)?,
             11 => {
                 let count = reader.count("data segments count", most::DATA)?;
                 if self.data.is_some_and(|said| said != count) {
@@ -350,6 +357,10 @@ impl Compiler {
                 self.module.inits.push(init);
             }
             7 => self.export(reader)?,
+            13 => {
+                let index = self.tag(reader)?;
+                self.module.tags.push(index);
+            }
             8 => {
                 let index = reader.number("start index")?;
                 let Some(_) = self.module.functions.get(index as usize) else {
@@ -377,7 +388,8 @@ impl Compiler {
                 reader.take(size)?;
                 let index = self.module.imported(Kind::Func) + self.compiled;
                 let kind = self.module.signature(index as u32);
-                let body = Body::new(reader.bytes, (begins, reader.at), kind);
+                let code = (begins, reader.at);
+                let body = Body::new(reader.bytes, code, kind, self.exceptions);
                 self.body = Some(Box::new(body.map_err(|why| in_function(why, index))?));
             }
             11 => self.datum(reader)?,
@@ -401,6 +413,21 @@ impl Compiler {
         if index as usize >= self.module.types.len() {
             let count = self.module.types.len();
             return wrong(at, format!("no signature at index {index} ({count} types)"));
+        }
+        Ok(index)
+    }
+
+    /// §5.5.16 "Tag Section": an exception's attribute and the type of its values.
+    fn tag(&self, reader: &mut Reader<'_>) -> Result<u32, Invalid> {
+        let at = reader.at;
+        let attribute = reader.byte("tag attribute")?;
+        if attribute != 0 {
+            return wrong(at, format!("exception attribute {attribute} not supported"));
+        }
+        let at = reader.at;
+        let index = self.signature(reader)?;
+        if !self.module.types[index as usize].results.is_empty() {
+            return wrong(at, format!("tag signature {index} has non-void return"));
         }
         Ok(index)
     }
@@ -432,6 +459,11 @@ impl Compiler {
                 module.globals.push(kind);
                 External::Global(kind)
             }
+            4 => {
+                let index = self.tag(reader)?;
+                self.module.tags.push(index);
+                External::Tag(index)
+            }
             code => return wrong(at, format!("unknown import desc code 0x{code:02x}")),
         };
         self.module.imports.push((from, name, of));
@@ -450,6 +482,7 @@ impl Compiler {
             1 => (Kind::Table, module.tables.len()),
             2 => (Kind::Memory, module.memories.len()),
             3 => (Kind::Global, module.globals.len()),
+            4 => (Kind::Tag, module.tags.len()),
             _ => return wrong(at, format!("invalid export kind 0x{code:02x}")),
         };
         if index as usize >= count {

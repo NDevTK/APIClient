@@ -133,6 +133,7 @@ impl OwnPage {
                     pinned: false,
                 },
                 is_worker: false,
+                is_cross_site: false,
             },
             opens,
             from: None,

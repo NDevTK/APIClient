@@ -79,17 +79,19 @@ pub fn stated(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> u32 {
     place(old.map_or(&given, |(_, now)| now))
 }
 
-/// What a script of the document, or of the one that it is made by, stated for it, or nothing.
+/// What the document stated for itself, or had from the one that made it, or nothing.
 fn of_window(mem: &Mem, window: Ref<Window>) -> &'static str {
-    let mut all = std::iter::successors(Some(window), |window| window::creator_of(mem, *window));
-    let stated = all.find_map(|window| Some(mem.get(window).policy).filter(|place| *place != 0));
-    name(stated.unwrap_or(0))
+    name(mem.get(window).policy)
 }
 
 /// "Determine request's referrer policy" as far as the page states one: for the request itself, by its element, or for the document.
 pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> &'static str {
     let of = mem.get(r);
     let given = match of.policy {
+        // Who navigates the frame states it, which may be a link.
+        Value::HOLE if of.purpose() == Use::Frame => {
+            return name(place(&Aim::of(interpreter.store, mem, r).policy));
+        }
         Value::HOLE => script::policy_attribute(interpreter, mem, of.element),
         given => given,
     };

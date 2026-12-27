@@ -136,6 +136,7 @@ mod tests {
                     pinned: false,
                 },
                 is_worker: false,
+                is_cross_site: false,
             },
             top_level_site: site.to_owned(),
             place: "the page".to_owned(),
