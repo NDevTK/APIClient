@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const EVENTS = "abort canplay canplaythrough durationchange emptied error loadeddata loadedmetadata loadstart progress resize stalled suspend".split(" ");
+const state = media => [media.networkState, media.readyState, media.duration, media.error && media.error.code + " " + media.error.message].join();
+// 80 samples of silence, 8000 a second.
+const wave = () => {
+  const units = [0x52, 0x49, 0x46, 0x46, 116, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6D, 0x74, 0x20, 16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1F, 0, 0, 0x40, 0x1F, 0, 0, 1, 0, 8, 0, 0x64, 0x61, 0x74, 0x61, 80, 0, 0, 0];
+  return Uint8Array.from([...units, ...Array(80).fill(128)]);
+};
+const tell = (name, kind, address) => new Promise(done => {
+  const media = document.createElement(kind), log = [];
+  for (const type of EVENTS) media.addEventListener(type, () => log.push(type));
+  const ends = () => setTimeout(() => { print(name + ":", log.join()); print(state(media)); done(); }, 50);
+  media.addEventListener("canplaythrough", ends); media.addEventListener("error", ends);
+  media.src = address;
+});
+addEventListener("load", async () => {
+  const data = "data:audio/wav;base64," + btoa(String.fromCharCode(...wave()));
+  await tell("sound as data", "audio", data);
+  await tell("no video as data", "video", "data:video/mp4;base64,AAAAIGZ0eXBtcDQy");
+  await tell("nothing as data", "video", "data:video/mp4,");
+  await tell("sound as a blob", "audio", URL.createObjectURL(new Blob([wave()], { type: "audio/wav" })));
+  await tell("no blob", "audio", "blob:" + location.origin + "/00000000-0000-0000-0000-000000000000");
+  print("end");
+});
+</script>
