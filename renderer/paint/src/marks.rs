@@ -1,14 +1,22 @@
 //! css-counter-styles-3 §6.2 and §6.3: the marks of a list that are drawn and no text, as Chrome 159 draws them (Blink's
 //! TextFragmentPainter::PaintSymbol).
 
-use crate::control::polygon;
 use crate::paint::pixels;
 use raster::list::Shape;
-use raster::path::{Path, Rule};
+use raster::path::{self, Path, Rule};
 use raster::stroke::{Cap, Join, Pen};
 use renderer_css::counter_style::Mark;
 use renderer_layout::fragment::Point;
 use renderer_layout::unit::LayoutUnit;
+
+fn polygon(points: &[[f32; 2]]) -> Shape {
+    let mut path = Path::new();
+    let mut points = points.iter().map(|[x, y]| path::Point::new(*x, *y));
+    path.move_to(points.next().expect("it has corners"));
+    points.for_each(|point| path.line_to(point));
+    path.close();
+    Shape::Path(path, Rule::NonZero)
+}
 
 /// The mark whose box has this corner and size, for a text that goes to the left or the right.
 pub fn shape(mark: Mark, at: Point, size: Point, is_rtl: bool) -> Shape {

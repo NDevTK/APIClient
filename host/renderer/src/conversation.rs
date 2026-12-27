@@ -710,6 +710,8 @@ mod tests {
             down: 0,
             holds: List::new(Vec::new()).expect("it is short"),
             ground: 0,
+            thumb: 0,
+            track: 0,
             stills: 0,
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),

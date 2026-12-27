@@ -12,6 +12,7 @@ use crate::containers::Size;
 use crate::grammar::Grammar;
 use crate::keywords::{Keyword, kw};
 use crate::numeric::{Measure, Unit};
+use crate::scheme::Schemes;
 use crate::style::Computed;
 use crate::value::{Item, Values};
 use renderer_base::Text;
@@ -136,6 +137,7 @@ pub struct Environment {
     /// What an address is relative to.
     pub base: Option<Arc<Base>>,
     pub fonts: Arc<Fonts>,
+    pub schemes: Schemes,
 }
 
 impl Default for Environment {
@@ -146,6 +148,7 @@ impl Default for Environment {
             sizes: [16.0, 13.0],
             base: None,
             fonts: Arc::default(),
+            schemes: Schemes::default(),
         }
     }
 }
@@ -387,8 +390,8 @@ pub fn color_of(keyword: Keyword, is_dark: bool) -> Option<[u8; 4]> {
                 [0x1010_10FF, 0xEEEE_EEFF][scheme],
             );
             for name in SYSTEM {
-                if let Some(color) = system(name) {
-                    put(name, color);
+                if let Some(both) = system(name) {
+                    put(name, both[scheme]);
                 }
             }
             all
@@ -398,27 +401,33 @@ pub fn color_of(keyword: Keyword, is_dark: bool) -> Option<[u8; 4]> {
     own.get(usize::from(keyword.0)).copied().flatten()
 }
 
-/// css-color-4 §6.2 System Colors, as Chrome 159 has them on Linux where nobody chose a dark scheme.
-fn system(name: &str) -> Option<u32> {
+/// css-color-4 §6.2 System Colors, as Chrome 159 has them on Linux in the light scheme and in the dark one: css-color-adjust-1 §2.4.
+fn system(name: &str) -> Option<[u32; 2]> {
     Some(match name {
-        "transparent" => 0,
-        "accentcolor" => 0x0075FFFF,
-        "activetext" | "-webkit-activelink" => 0xFF0000FF,
-        "linktext" | "-webkit-link" => 0x0000EEFF,
-        "visitedtext" => 0x551A8BFF,
-        "buttonborder" | "buttontext" | "canvastext" | "fieldtext" | "marktext" | "captiontext"
-        | "infotext" | "menutext" | "windowtext" | "selecteditemtext" | "highlighttext"
-        | "activeborder" | "inactiveborder" | "threeddarkshadow" | "threedhighlight"
-        | "threedlightshadow" | "threedshadow" | "windowframe" | "buttonhighlight"
-        | "buttonshadow" => 0x000000FF,
-        "canvas" | "field" | "accentcolortext" | "activecaption" | "appworkspace"
-        | "background" | "inactivecaption" | "infobackground" | "menu" | "scrollbar" | "window" => {
-            0xFFFFFFFF
+        "transparent" => [0; 2],
+        "accentcolor" => [0x0075_FFFF; 2],
+        "accentcolortext" | "highlighttext" => [0xFFFF_FFFF; 2],
+        "activetext" => [0xFF00_00FF; 2],
+        "-webkit-activelink" => [0xFF00_00FF, 0xFF9E_9EFF],
+        "linktext" | "-webkit-link" => [0x0000_EEFF, 0x9E9E_FFFF],
+        "visitedtext" => [0x551A_8BFF, 0xD0AD_F0FF],
+        "buttonborder" | "buttontext" | "canvastext" | "fieldtext" | "captiontext" | "infotext"
+        | "menutext" | "windowtext" | "activeborder" | "inactiveborder" | "threeddarkshadow"
+        | "threedhighlight" | "threedlightshadow" | "threedshadow" | "windowframe" => {
+            [0x0000_00FF, 0xFFFF_FFFF]
         }
-        "buttonface" | "threedface" => 0xEFEFEFFF,
-        "graytext" | "inactivecaptiontext" => 0x808080FF,
-        "highlight" | "selecteditem" => 0x0078D7FF,
-        "mark" => 0xFFFF00FF,
+        "canvas" | "activecaption" | "appworkspace" | "background" | "inactivecaption"
+        | "infobackground" | "menu" | "scrollbar" | "window" => [0xFFFF_FFFF, 0x1212_12FF],
+        "field" => [0xFFFF_FFFF, 0x3B3B_3BFF],
+        "buttonface" | "buttonhighlight" | "buttonshadow" | "threedface" => {
+            [0xEFEF_EFFF, 0x6B6B_6BFF]
+        }
+        "graytext" | "inactivecaptiontext" => [0x8080_80FF; 2],
+        "highlight" => [0x0041_C6CC; 2],
+        "selecteditem" => [0x1967_D2FF, 0x99C8_FFFF],
+        "selecteditemtext" => [0xFFFF_FFFF, 0x3B3B_3BFF],
+        "mark" => [0xFFFF_00FF; 2],
+        "marktext" => [0x0000_00FF; 2],
         _ => return None,
     })
 }

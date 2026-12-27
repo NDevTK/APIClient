@@ -91,7 +91,8 @@ record! {
                         has_shadows: u32,
         /// §4.5 "encoding", by its number, which is 0 for UTF-8.
         encoding: u32,
-        gap3: u32,
+        /// Whether a meta element in it ever named its colour schemes.
+        has_schemes: u32,
         /// HTML §6.8.2: whether its `designMode` is on.
         is_designed: u32,
         /// HTML §6.6: see `focus`.
@@ -667,6 +668,17 @@ pub fn is_designed(mem: &Mem, document: Ref<Node>) -> bool {
 pub fn set_designed(mem: &mut Mem, document: Ref<Node>, is_on: bool) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).is_designed = is_on.into();
+}
+
+/// Whether the document may have a meta element that names its colour schemes: HTML §4.2.5.1.
+pub fn has_schemes(mem: &Mem, document: Ref<Node>) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).has_schemes != 0
+}
+
+pub fn note_schemes(mem: &mut Mem, document: Ref<Node>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).has_schemes = 1;
 }
 
 /// Whether the document may have a base element: HTML §4.2.3.
