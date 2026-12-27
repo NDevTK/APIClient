@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Runs each check that compares what goes over the wire, and what a page sees of it, with Chrome's (testing/README.md): $1 is Chrome's
+# binary and $2 apiclient-host. It says what does not hold, and fails if anything does not.
+set -u
+chrome="$1" host="$2" red=0
+cd "$(dirname "$0")/../.."
+for name in cookie_h2 wire_h1 connections wire_websocket wire_events wire_pieces; do
+  said="$(timeout 300 node "testing/${name}_native.mjs" --chrome "$chrome" --host "$host" 2>&1)" && { echo "PASS $name"; continue; }
+  red=$((red + 1))
+  echo "FAIL $name"
+  grep -v 'chrome_launch\|^  PASS' <<<"$said" | cut -c1-1000
+done
+exit "$((red > 0))"

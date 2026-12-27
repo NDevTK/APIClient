@@ -131,6 +131,31 @@ jobs:
           path: runs-*.jsonl
           retention-days: 14
 
+  # What a server sees of the browser and what a page sees of its replies, beside the followed Chrome on this machine.
+  wire:
+    needs: build
+    if: needs.build.outputs.run == 'true' && (inputs.what || 'all') == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: wpt-programs
+          path: out
+      - name: AppArmor profile
+        run: |
+          chmod +x out/apiclient-*
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
+      # Chrome runs headed (testing/chrome_launch.mjs).
+      - name: Xvfb
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
+      - name: Run
+        run: bash testing/ci/wire_beside_chrome.sh "$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")" out/apiclient-host
+
   table:
     needs: [build, run]
     if: "!cancelled() && needs.build.outputs.run == 'true'"
