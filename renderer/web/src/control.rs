@@ -227,6 +227,17 @@ impl States<'_> {
         [least, most]
     }
 
+    /// Of a range how far its value is from the least one to the greatest, of 1.
+    pub fn share(self, r: Ref<Node>) -> f64 {
+        let [least, most] = self.bounds(r).map(|bound| bound.expect("a range has both"));
+        let value = to_number("range", &self.input_value(r)).unwrap_or(least);
+        if most > least {
+            (value - least) / (most - least)
+        } else {
+            0.0
+        }
+    }
+
     /// "Allowed value step", and the "step base".
     pub fn step(self, r: Ref<Node>) -> Option<(f64, f64)> {
         let of = steps(&self.input_type(r))?;

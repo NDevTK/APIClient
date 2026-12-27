@@ -17,7 +17,6 @@ use raster::path::{Path, Point, Radii, Rect, Rule, Step};
 use raster::region::{Region, cornered};
 use renderer_base::Work;
 use renderer_css::style::Style;
-use renderer_css::styles::is_dark;
 use renderer_layout::fields::Look;
 use renderer_layout::order::Ringed;
 use renderer_layout::outline::Around;
@@ -136,8 +135,10 @@ impl Tracing {
             None => {
                 let radii = ring_radii(style, (look, bordered), self.asked.offset);
                 let [outer, inner] = [(); 2].map(|()| contours.next().expect("a ring has two"));
-                let scheme = is_dark(style.named("color-scheme"));
-                let around = if scheme { [16, 16, 16, 255] } else { [255; 4] };
+                let around = match style.is_dark {
+                    true => [16, 16, 16, 255],
+                    false => [255; 4],
+                };
                 let both = [(outer, around), (inner, self.asked.color)];
                 let fill = |(contours, color)| Fill {
                     clips: Vec::new(),

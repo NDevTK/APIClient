@@ -1,0 +1,51 @@
+# Google Chrome for Testing 159.0.8154.112
+begin rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) rgb(17, 17, 17) normal normal true
+dark div rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+AccentColor:rgb(0, 117, 255) AccentColorText:rgb(255, 255, 255) ActiveText:rgb(255, 0, 0) LinkText:rgb(0, 0, 238) VisitedText:rgb(85, 26, 139) ButtonBorder:rgb(0, 0, 0) ButtonText:rgb(0, 0, 0) CanvasText:rgb(0, 0, 0) FieldText:rgb(0, 0, 0) MarkText:rgb(0, 0, 0) Canvas:rgb(255, 255, 255) Field:rgb(255, 255, 255) ButtonFace:rgb(239, 239, 239) GrayText:rgb(128, 128, 128) Mark:rgb(255, 255, 0) ThreeDFace:rgb(239, 239, 239) ButtonHighlight:rgb(239, 239, 239) WindowFrame:rgb(0, 0, 0) Menu:rgb(255, 255, 255) -webkit-link:rgb(0, 0, 238) -webkit-activelink:rgb(255, 0, 0)
+AccentColor:rgb(0, 117, 255) AccentColorText:rgb(255, 255, 255) ActiveText:rgb(255, 0, 0) LinkText:rgb(158, 158, 255) VisitedText:rgb(208, 173, 240) ButtonBorder:rgb(255, 255, 255) ButtonText:rgb(255, 255, 255) CanvasText:rgb(255, 255, 255) FieldText:rgb(255, 255, 255) MarkText:rgb(0, 0, 0) Canvas:rgb(18, 18, 18) Field:rgb(59, 59, 59) ButtonFace:rgb(107, 107, 107) GrayText:rgb(128, 128, 128) Mark:rgb(255, 255, 0) ThreeDFace:rgb(107, 107, 107) ButtonHighlight:rgb(107, 107, 107) WindowFrame:rgb(255, 255, 255) Menu:rgb(18, 18, 18) -webkit-link:rgb(158, 158, 255) -webkit-activelink:rgb(255, 158, 158)
+meta "dark" rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "light dark" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "dark light" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "only dark" rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "dark only" rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "normal" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "DARK" rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta " dark " rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "sepia" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "sepia dark" rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "12px" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "only" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "inherit" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "dark, light" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+meta "dark!important" rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+removed rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+body light rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+head dark rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+changed rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+idents rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+second rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+names rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+none rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+root rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) dark dark true
+initial rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) dark dark true
+light in dark rgb(255, 255, 255) rgb(255, 255, 255) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) dark dark true
+unset rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) dark dark true
+normal rgb(255, 255, 255) rgb(255, 255, 255) rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) / rgb(255, 255, 255) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+own light rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) light dark true
+end rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255) rgb(17, 17, 17) / rgb(0, 0, 0) rgb(18, 18, 18) rgb(238, 238, 238) rgb(238, 238, 238) normal dark true
+false false
+frame   false rgb(0, 0, 0)
+frame dark  true rgb(0, 0, 0)
+frame light  false rgb(0, 0, 0)
+frame light dark  false rgb(0, 0, 0)
+frame  dark true rgb(0, 0, 0)
+frame normal light false rgb(0, 0, 0)
+frame only dark light true rgb(0, 0, 0)
+300
+100
+change (min-width: 200px) false
+300
+change (prefers-color-scheme: dark) true
+change (min-width: 200px) true
+last true,true
