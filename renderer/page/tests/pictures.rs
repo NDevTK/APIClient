@@ -323,6 +323,12 @@ fn the_parts_of_controls_are_drawn_in_both_schemes() {
 }
 
 #[test]
+fn colours_have_their_swatches() {
+    let markup = include_str!("pictures/colours.html");
+    check(markup, include_str!("pictures/colours.txt"), 14);
+}
+
+#[test]
 fn dates_and_times_have_their_fields() {
     let markup = include_str!("pictures/dates.html");
     check(markup, include_str!("pictures/dates.txt"), 14);

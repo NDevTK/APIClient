@@ -174,7 +174,7 @@ impl Builder {
                     *self.run() = run;
                 }
                 Held::Part(part) => {
-                    let style = source.part(r, (part.name, part.number), &around);
+                    let style = source.part(r, &part, &around);
                     let mut styled = contents.styles.of(source.store(), &style);
                     if part.name.0 == Pseudo::OptgroupLabel {
                         contents.styles.row(&mut styled);
