@@ -629,6 +629,36 @@ fn details_fold_as_in_chrome() {
 }
 
 #[test]
+fn the_frames_of_a_frameset_load_as_in_chrome() {
+    check("frameset");
+}
+
+#[test]
+fn dialogs_open_and_close_as_in_chrome() {
+    check("dialogs");
+}
+
+#[test]
+fn popovers_show_and_hide_as_in_chrome() {
+    check("popovers");
+}
+
+#[test]
+fn a_close_request_closes_what_it_does_in_chrome() {
+    check("closes");
+}
+
+#[test]
+fn buttons_open_dialogs_and_popovers_as_in_chrome() {
+    check("invokers");
+}
+
+#[test]
+fn the_top_layer_stands_where_it_does_in_chrome() {
+    check("layers");
+}
+
+#[test]
 fn a_point_is_beside_the_letter_that_it_is_in_chrome() {
     check("caret");
 }
@@ -681,6 +711,21 @@ fn declarations_are_set_as_in_chrome() {
 #[test]
 fn style_sheets_hold_and_block_as_in_chrome() {
     check("styles");
+}
+
+#[test]
+fn a_data_transfer_that_a_script_makes_is_what_chrome_makes() {
+    check("transfer");
+}
+
+#[test]
+fn touches_and_sensors_have_the_events_that_chrome_gives_them() {
+    check("sensors");
+}
+
+#[test]
+fn a_request_has_the_signal_that_chrome_gives_it() {
+    check("signals");
 }
 
 #[test]

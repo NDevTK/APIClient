@@ -9,8 +9,8 @@ use crate::style::Blocks;
 use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
-    named, platform, reflect, rendering, resize, script, search_params, sheets, storage, svg,
-    tasks, url_record, window,
+    named, platform, popover, reflect, rendering, resize, script, search_params, sheets, storage,
+    svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_dom::custom::Registry;
@@ -219,6 +219,8 @@ pub struct Web {
     pub cache_came: Machine,
     /// `cookie::read`.
     pub cookies_read: Machine,
+    /// `sensors::tells`.
+    pub senses: Machine,
     /// `browser::calls_back`.
     pub calls_back: Machine,
     /// `broadcast::brings`.
@@ -277,6 +279,7 @@ pub struct Web {
     pub restore: Machine,
     /// That of `details`.
     pub toggle: Machine,
+    pub raised: toggling::Machines,
     /// Those of `unload` and of `refresh`.
     pub ask_to_leave: Machine,
     pub hide: Machine,
@@ -697,6 +700,11 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
         Some((registry, from)) => custom_elements::behind(&mut call, registry, from, gives),
         None => gives,
     };
+    let gives = if bound.flags & flag::REACTIONS != 0 && bound.side != Side::Get {
+        popover::behind(&mut call, gives)
+    } else {
+        gives
+    };
     let store = call.interpreter.store;
     gives.map(|v| convert::given_back(store, call.mem, v))
 }
@@ -926,6 +934,7 @@ pub fn tables() -> Tables {
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
     let cookies_read = machine(&mut tables, "cookies_read", 1, crate::cookie::read);
+    let senses = machine(&mut tables, "senses", 0, crate::sensors::tells);
     let calls_back = machine(&mut tables, "calls_back", 1, crate::browser::calls_back);
     let broadcast = machine(&mut tables, "broadcast", 0, crate::broadcast::brings);
     let permission_asked = machine(
@@ -994,6 +1003,8 @@ pub fn tables() -> Tables {
     });
     let selection_changed = machine(&mut tables, "selection_changed", 0, crate::selection::tell);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
+    let raised =
+        toggling::Machines::new(&mut |name, own, run| machine(&mut tables, name, own, run));
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
         let above = interface.parent.map(prototype_home);
@@ -1138,6 +1149,7 @@ pub fn tables() -> Tables {
         seals,
         cache_came,
         cookies_read,
+        senses,
         calls_back,
         broadcast,
         permission_asked,
@@ -1177,6 +1189,7 @@ pub fn tables() -> Tables {
         activate,
         restore,
         toggle,
+        raised,
         ask_to_leave,
         hide,
         refresh,

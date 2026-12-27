@@ -177,6 +177,8 @@ pub struct Loose {
     pub way: Way,
     pub id: BoxId,
     pub is_fixed: bool,
+    /// As in `BoxStyle`.
+    pub is_top: bool,
     pub stand: Stand,
 }
 
@@ -194,6 +196,7 @@ impl Loose {
             way: Way::default().behind(step),
             id,
             is_fixed: style.position == Position::Fixed,
+            is_top: style.is_top,
             stand: Stand {
                 at,
                 size: [LayoutUnit::ZERO; 2],
@@ -210,6 +213,20 @@ impl Loose {
         }
     }
 
+    /// The same for the window. One of the top layer would stand at its corner: css-position-4 §3.1.
+    pub(crate) fn in_window(self, room: Point, is_rtl: bool) -> Loose {
+        if !self.is_top {
+            return self;
+        }
+        let across = if is_rtl { Edge::End } else { Edge::Start };
+        let stand = Stand {
+            at: Point::default(),
+            size: room,
+            ends: [across, Edge::Start],
+        };
+        Loose { stand, ..self }
+    }
+
     pub(crate) fn moved(&self, by: Point) -> Loose {
         let at = [0, 1].map(|axis: usize| self.stand.at[axis] + by[axis]);
         Loose {
@@ -223,6 +240,7 @@ impl Holds {
     pub(crate) fn takes(self, loose: &Loose) -> bool {
         match self {
             Holds::None => false,
+            _ if loose.is_top => false,
             Holds::Absolute => !loose.is_fixed,
             Holds::All => true,
         }
@@ -236,6 +254,7 @@ pub struct Away {
     pub way: Way,
     pub id: BoxId,
     pub is_fixed: bool,
+    pub is_top: bool,
     pub at: Point,
     /// Its containing block: the corner and the size.
     pub around: [Point; 2],

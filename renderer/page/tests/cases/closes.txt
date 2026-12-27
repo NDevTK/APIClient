@@ -1,0 +1,89 @@
+# Google Chrome for Testing 159.0.8154.112
+one cancel true true  false false false
+one close false true  false false false
+undefined undefined undefined
+two close false true  false false false
+undefined undefined
+four cancel true true  false false false
+four cancel true true  false false false
+four close false true  false false false
+[object CloseWatcher] close,constructor,destroy,oncancel,onclose,requestClose TypeError: Failed to construct 'CloseWatcher': Please use the 'new' operator, this DOM object constructor cannot be called as a function. TypeError: Failed to construct 'CloseWatcher': Failed to read the 'signal' property from 'CloseWatcherOptions': Failed to convert value to 'AbortSignal'.
+turn 1
+keydown Escape false
+c cancel false true  false false false
+c close false true  false false false
+b cancel false true  false false false
+b close false true  false false false
+a cancel false true  false false false
+a close false true  false false false
+keyup false false false
+turn 2
+p beforetoggle true true closed false false false
+d beforetoggle true true closed true false false
+p beforetoggle false true open true false true
+keydown Escape false
+d cancel false true  false false true
+d beforetoggle false true open false false true
+d close false true  false false false
+keyup false false false
+turn 3
+d beforetoggle true true closed false false false
+keydown Escape true
+keyup false false true
+turn 4
+pointerdown out false false true
+pointerup out false false true
+click out false false true
+clicks 1
+keydown Escape false
+f cancel false true  false false true
+f close false true  false false true
+e cancel false true  false false true
+e close false true  false false true
+keyup false false true
+turn 5
+keydown Escape false
+keyup false false true
+turn 6
+keydown Escape false
+keyup false false true
+turn 7
+pointerdown d false false true
+pointerup d false false true
+click d false false true
+clicks 2
+p beforetoggle true true closed false false true
+m beforetoggle true true closed true false true
+pointerdown out true true true
+pointerup out true true true
+p beforetoggle false true open true true true
+click out false true true
+clicks 3
+pointerdown d false true true
+pointerup d false true true
+click d false true true
+clicks 4
+p beforetoggle true true closed false true true
+pointerdown out true true true
+pointerup p true true true
+d cancel true true  true true true
+d beforetoggle false true open true true true
+click body true true false
+clicks 5
+d beforetoggle true true closed true true false
+p beforetoggle false true open true true true
+d close false true  false true true
+keydown Escape false
+d cancel true true  false true true
+d beforetoggle false true open false true true
+d close false true  false true false
+keyup false true false
+turn 8
+pointerdown html false true false
+pointerup html false true false
+click html false true false
+clicks 6
+pointerdown html false true false
+pointerup html false true false
+click html false true false
+clicks 7

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<body>
+<button id="out">out</button>
+<div id="all"></div>
+<script>
+const all = document.getElementById("all"), out = document.getElementById("out"), $ = id => document.getElementById(id);
+let log = [];
+const name = e => e === null ? "null" : e === document ? "document" : e.id || e.localName || String(e);
+const hear = e => {
+  for (const kind of ["beforetoggle", "toggle", "command", "focus", "blur"]) e.addEventListener(kind, ev => log.push(`${kind}@${name(e)}${ev.oldState ? `:${ev.oldState}>${ev.newState}` : ""}${ev.cancelable ? "!" : ""}${ev.source ? `<${name(ev.source)}` : ""}[${e.matches(":popover-open")}]`));
+};
+const told = what => { print(what, log.join(" ") || "-"); log = []; };
+const open = () => `${[...document.querySelectorAll(":popover-open")].map(name)} (${name(document.activeElement)})`;
+const tries = f => { try { return String(f()); } catch (e) { return `${e.name}: ${e.message}`; } };
+const later = () => new Promise(resolve => setTimeout(resolve, 20));
+const make = html => { all.innerHTML = html; for (const p of all.querySelectorAll("[popover]")) hear(p); return all.querySelector("[popover]"); };
+const stop = e => e.preventDefault();
+(async () => {
+  let p = make("<div popover id=p>p<button id=b>b</button></div>");
+  print(p.popover, getComputedStyle(p).display, getComputedStyle(p).position, open());
+  out.focus();
+  p.showPopover(); told("show"); print(open(), getComputedStyle(p).display); await later(); told("later");
+  print(tries(() => p.showPopover())); p.hidePopover(); told("hide"); print(open()); await later(); told("later"); print(tries(() => p.hidePopover()));
+  print(p.togglePopover(), p.togglePopover(), p.togglePopover(true), p.togglePopover(true), p.togglePopover(false), p.togglePopover(false), p.togglePopover({ force: true }), p.togglePopover({}));
+  await later(); told("toggles");
+  for (const value of ["AUTO", "", "manual", "hint", "x"]) { p.setAttribute("popover", value); print(JSON.stringify(value), p.popover); }
+  p.popover = null; print(p.popover, p.getAttribute("popover"), tries(() => p.showPopover()), tries(() => p.hidePopover()), tries(() => p.togglePopover()));
+  p.popover = "auto"; p.remove(); print(tries(() => p.showPopover())); all.append(p);
+  p.addEventListener("beforetoggle", stop); p.showPopover(); told("no"); print(open()); p.removeEventListener("beforetoggle", stop);
+  p.addEventListener("beforetoggle", () => p.remove(), { once: true }); print(tries(() => p.showPopover()), open()); all.append(p); log = [];
+  p.addEventListener("beforetoggle", () => { p.popover = "manual"; }, { once: true }); print(tries(() => p.showPopover()), open()); p.popover = "auto"; log = [];
+  p.showPopover(); p.addEventListener("beforetoggle", () => { print(tries(() => p.hidePopover()), tries(() => p.showPopover())); }, { once: true }); p.hidePopover(); told("within"); print(open());
+  await later(); log = [];
+  p.showPopover(); p.popover = "manual"; told("another state"); print(open()); await later(); told("later");
+  p.showPopover(); p.remove(); told("removed"); print(open()); all.append(p); print(open()); await later(); told("later");
+  p.popover = "auto";
+  print("stacks");
+  make("<div popover id=a>a<div popover id=b>b<div popover id=c>c</div></div><button id=k popovertarget=d>k</button></div><div popover id=d>d</div><div popover=manual id=m>m</div><div popover=hint id=h>h</div><div popover=hint id=i>i</div>");
+  const [a, b, c, d, m, h, i] = ["a", "b", "c", "d", "m", "h", "i"].map($);
+  a.showPopover(); b.showPopover(); c.showPopover(); print(open()); await later(); log = [];
+  a.hidePopover(); print(open()); told("all"); await later(); told("later");
+  a.showPopover(); b.showPopover(); c.showPopover(); d.showPopover(); print(open()); d.hidePopover(); await later(); log = [];
+  a.showPopover(); m.showPopover(); d.showPopover(); print(open()); d.hidePopover(); m.hidePopover();
+  a.showPopover(); h.showPopover(); print(open()); i.showPopover(); print(open()); a.hidePopover(); print(open()); i.hidePopover();
+  h.showPopover(); a.showPopover(); print(open()); a.hidePopover(); print(open());
+  a.showPopover(); $("k").click(); print(open()); told("by a button"); $("k").click(); print(open());
+  a.showPopover(); d.showPopover({ source: $("k") }); print(open()); a.hidePopover(); print(open()); await later(); log = [];
+  a.showPopover(); a.addEventListener("beforetoggle", () => { print(tries(() => d.showPopover())); }, { once: true }); a.hidePopover(); print(open());
+  a.addEventListener("beforetoggle", () => { print(tries(() => d.showPopover())); }, { once: true }); a.showPopover(); print(open()); a.hidePopover(); await later(); log = [];
+  print("focus");
+  for (const html of ["<button id=x>x</button>", "<button id=x autofocus>x</button>", "<div tabindex=-1 id=x autofocus></div>"]) for (const more of ["", " autofocus tabindex=0"]) {
+    p = make(`<div popover id=p${more}>${html}</div>`); out.focus(); p.showPopover(); const now = name(document.activeElement); p.hidePopover(); print(html, more, now, name(document.activeElement)); 
+  }
+  p = make("<div popover id=p><button id=x>x</button></div>"); out.focus(); p.showPopover(); $("x").focus(); p.hidePopover(); print(name(document.activeElement)); p.showPopover(); $("x").focus(); p.remove(); print(name(document.activeElement));
+  print("targets");
+  p = make("<button id=k popovertarget=p>k</button><input type=button id=n popovertarget=p popovertargetaction=show value=n><button id=h popovertarget=p popovertargetaction=HIDE>h</button><form><button id=s popovertarget=p>s</button><button type=button id=t popovertarget=p>t</button></form><input id=q popovertarget=p><button id=o disabled popovertarget=p>o</button><div popover id=p>p</div>");
+  all.querySelector("form").addEventListener("submit", stop);
+  for (const id of ["k", "k", "n", "n", "h", "h", "s", "t", "t", "q", "o"]) { $(id).click(); print(id, open()); }
+  print($("k").popoverTargetAction, $("n").popoverTargetAction, $("h").popoverTargetAction, name($("k").popoverTargetElement), $("q").popoverTargetElement && 1);
+  $("k").popoverTargetElement = null; print($("k").getAttribute("popovertarget"), $("k").popoverTargetElement); $("k").popoverTargetElement = p; print($("k").getAttribute("popovertarget"), name($("k").popoverTargetElement)); $("k").click(); print(open()); p.hidePopover();
+  await later(); told("targets");
+  p = make("<button id=k commandfor=p command=toggle-popover>k</button><div popover id=p>p</div>");
+  for (const command of ["toggle-popover", "toggle-popover", "show-popover", "show-popover", "hide-popover", "hide-popover", "show-modal", "close"]) { $("k").setAttribute("command", command); $("k").click(); print(command, open()); told("then"); }
+  print("dialogs");
+  p = make("<dialog popover id=p>p</dialog><div popover id=q>q<dialog id=r>r</dialog></div>");
+  const r = $("r"), q = $("q");
+  p.showPopover(); print(open(), p.open, getComputedStyle(p).display, tries(() => p.showModal()), tries(() => p.show())); p.close(); p.hidePopover(); p.showModal(); print(open(), tries(() => p.showPopover())); p.close();
+  q.showPopover(); p.showModal(); print(open()); p.close(); q.showPopover(); r.showModal(); print(open()); r.close(); print(open()); p.show(); print(open()); p.close();
+  await later(); log = [];
+  print(getComputedStyle(q, "::backdrop").position, getComputedStyle(q).overflow, getComputedStyle(q).margin, getComputedStyle(q).inset);
+  print(typeof HTMLElement.prototype.showPopover, HTMLElement.prototype.showPopover.length, HTMLElement.prototype.togglePopover.length, "popover" in SVGElement.prototype);
+  print("done");
+})();
+</script>
