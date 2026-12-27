@@ -199,6 +199,7 @@ struct Send {
     privacy_mode: PrivacyMode,
     request: Request,
     proxy: Option<String>,
+    supports_spdy: bool,
 }
 
 /// The stack's loop: the zone's Configure sets the verifier's additional trust anchors, then the pump runs `Serve`
@@ -282,12 +283,14 @@ impl Serve<'_> {
                     request,
                     body_length,
                     proxy,
+                    supports_spdy,
                 })) => {
                     let send = Send {
                         partition,
                         privacy_mode,
                         request: request.with_body(None),
                         proxy,
+                        supports_spdy,
                     };
                     match body_length {
                         None => (id, send),
@@ -355,6 +358,7 @@ impl Serve<'_> {
                 send.privacy_mode,
                 &send.request,
                 send.proxy.as_deref(),
+                send.supports_spdy,
             );
             self.jobs.borrow_mut().insert(id, (job, false));
         }

@@ -18,6 +18,7 @@ pub mod host_resolver_system_task;
 pub mod protocol;
 pub mod proxy;
 pub mod proxy_auth;
+mod server_properties;
 mod tcp_socket_options;
 pub mod tls_sessions;
 
@@ -198,10 +199,11 @@ impl Program {
     }
 }
 
-/// The running network process, held in the zone's pump. One that broke or ended fails the sends that were out, and the next send starts
-/// another (content's network_service_instance_impl.cc, GetNetworkService), with the TLS sessions and the proxy credentials kept here. Sends are issued without waiting: each is answered
-/// once, in whatever order its transfer ends, through an event the zone's pump reports for this process's peer
-/// (`take`), so a server holding one reply open holds no other send and no other peer.
+/// The running network process, held in the zone's pump. One that broke or ended fails the sends that were out, and the next send
+/// starts another (content's network_service_instance_impl.cc, GetNetworkService), with the TLS sessions, the proxy credentials and
+/// what is known of the servers kept here. Sends are issued without waiting: each is answered once, in whatever order its transfer
+/// ends, through an event the zone's pump reports for this process's peer (`take`), so a server holding one reply open holds no other
+/// send and no other peer.
 pub struct NetProcess {
     program: Program,
     /// The process and its channel; None once it broke or ended, until the next send.
@@ -212,6 +214,8 @@ pub struct NetProcess {
     out: BTreeMap<u64, Out>,
     /// The TLS session cache and what it keeps of each TLS connection handed to the process.
     tls_sessions: tls_sessions::TlsSessions,
+    /// What the zone knows of the servers.
+    servers: server_properties::ServerProperties,
     /// The proxy authentication cache and each tunnelling send's controller.
     proxy_auth: proxy_auth::ProxyAuth,
     /// Test only: the person's answer to every prompt, in place of the panel's.
@@ -314,6 +318,7 @@ impl NetProcess {
             next_id: 1,
             out: BTreeMap::new(),
             tls_sessions: tls_sessions::TlsSessions::default(),
+            servers: server_properties::ServerProperties::default(),
             proxy_auth: proxy_auth::ProxyAuth::default(),
             prompt_answer_for_test: None,
             written: BTreeSet::new(),
@@ -397,6 +402,7 @@ impl NetProcess {
             request: protocol::RequestHead::of(request),
             body_length: request.body.as_ref().map(|b| b.len() as u64),
             proxy: proxy.clone(),
+            supports_spdy: self.servers.supports_spdy(&request.url, partition),
         };
         let channel = self.peer.as_ref().expect("a live process has its peer");
         channel.send(m.encode());
@@ -516,7 +522,13 @@ impl NetProcess {
         let a = FromProcess::decode(payload)
             .map_err(|e| format!("the network process broke the protocol: {}", e.0))?;
         let (id, answer) = match a {
-            FromProcess::Reply { id, reply } => (id, Ok(reply)),
+            FromProcess::Reply { id, reply } => {
+                if let (Protocol::H2, Some(out)) = (reply.protocol, self.out.get(&id)) {
+                    let route = &out.route;
+                    self.servers.set_supports_spdy(&route.url, &route.partition);
+                }
+                (id, Ok(reply))
+            }
             FromProcess::Error { id, error } => (id, Err(error)),
             FromProcess::Written { id } => {
                 if !self.out.contains_key(&id) {
