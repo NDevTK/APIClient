@@ -163,6 +163,8 @@ pub enum Shape {
     /// All of each pixel whose middle is in the rectangle.
     Whole(Rect),
     Path(Path, Rule),
+    /// The same, where all of each pixel whose middle is in it is.
+    Sharp(Path, Rule),
     /// A line along a path.
     Line(Path, Pen),
     /// A line around a rectangle.
@@ -174,7 +176,7 @@ impl Shape {
     pub(crate) fn on_screen(&self, matrix: &Matrix) -> (Path, Rule) {
         match self {
             Shape::Rect(of) | Shape::Whole(of) => (Path::rect(*of).mapped(matrix), Rule::NonZero),
-            Shape::Path(path, rule) => (path.mapped(matrix), *rule),
+            Shape::Path(path, rule) | Shape::Sharp(path, rule) => (path.mapped(matrix), *rule),
             Shape::Line(path, pen) => {
                 let outline = path.stroked(pen, pen_scale(matrix));
                 (outline.mapped(matrix), Rule::NonZero)
@@ -190,7 +192,7 @@ impl Shape {
     fn bounds(&self) -> Option<Rect> {
         let (of, pen) = match self {
             Shape::Rect(of) | Shape::Whole(of) => return Some(*of),
-            Shape::Path(path, _) => return path.bounds(),
+            Shape::Path(path, _) | Shape::Sharp(path, _) => return path.bounds(),
             Shape::Line(path, pen) => (path.bounds()?, pen),
             Shape::Frame(of, pen) => (*of, pen),
         };
@@ -975,6 +977,9 @@ fn draw_shape(shape: &Shape, matrix: &Matrix, area: Area, sums: bool, sink: &mut
     match shape {
         Shape::Whole(of) => {
             middle::fill(of.corners(matrix), area, sink);
+        }
+        Shape::Sharp(path, rule) => {
+            middle::fill_path(&path.mapped(matrix), *rule, area, sink);
         }
         Shape::Rect(of) if matrix.keeps_rects() => {
             rect::fill(matrix.map_rect(*of).meet(area.into()), sink);

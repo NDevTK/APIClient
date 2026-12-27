@@ -1,7 +1,7 @@
 //! What an `svg` in a page shows: SVG 2 §3 Rendering Model, the elements in it painted in the order of the document, as Blink's
 //! SVGRootPainter and SVGShapePainter have them.
 //!
-//! Residual. Not covered: masks that are images, and lines that do not scale. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
+//! Residual. Not covered: masks that are images. The next diff builds: one as a layer of `background`. Absence shows as: its name among the gaps, and an icon that is not there.
 
 use crate::background;
 use crate::filter;
@@ -16,7 +16,6 @@ use raster::list::{Paint, Shape, pen_scale};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Path, Rect, Rule};
-use raster::pattern::Pattern;
 use renderer_canvas::text::{Glyph, Set};
 use renderer_css::keywords::kw;
 use renderer_css::style::Style;
@@ -92,13 +91,37 @@ struct Place {
     around: Around,
     /// The masks, the markers and the patterns whose shapes these are.
     masks: Option<Arc<Used>>,
-    context: Context,
+    context: Option<Arc<Context>>,
     within: Within,
     clip: Option<u32>,
 }
 
-/// §13.2 "context paint": what the area and the line of the shape are painted with whose marker it is, but for how much is seen through.
-type Context = Option<Arc<[Option<Paint>; 2]>>;
+/// §13.2 "context element": the shape whose marker it is, or the nearest `use` around, with whose paint `context-fill` and `context-stroke` paint.
+struct Context {
+    r: Ref<Node>,
+    style: Arc<Style>,
+    /// Those of a shape.
+    bounds: Option<Rect>,
+    place: Place,
+}
+
+impl Context {
+    fn of(r: Ref<Node>, style: &Arc<Style>, bounds: Option<Rect>, place: &Place) -> Arc<Context> {
+        let of = ["fill", "stroke"].map(|name| style.named(name));
+        let goes_on = CONTEXTS.iter().any(|word| of.iter().any(|of| is(of, word)));
+        let mut place = place.clone();
+        // One further out is asked for only by such a word here.
+        place.context = place.context.filter(|_| goes_on);
+        Arc::new(Context {
+            r,
+            style: style.clone(),
+            bounds,
+            place,
+        })
+    }
+}
+
+const CONTEXTS: [&str; 2] = ["context-fill", "context-stroke"];
 
 /// What letters are drawn from.
 pub type Letters<'a> = (&'a mut FaceTable, Pictures<'a>);
@@ -119,6 +142,16 @@ struct Level {
     behind: Option<Box<Masking>>,
     /// The markers of a shape, which come before that, the first one last.
     markers: Vec<Level>,
+    /// What of the shape is painted behind them.
+    rest: Option<Box<Rest>>,
+}
+
+/// The parts of a shape that are still to be painted.
+struct Rest {
+    r: Ref<Node>,
+    style: Arc<Style>,
+    figure: Figure,
+    parts: Vec<&'static str>,
 }
 
 /// A `mask` for what has these bounds in this place.
@@ -133,15 +166,18 @@ struct Masking {
     is_light: bool,
 }
 
-/// §13.9 The paint-order property: whether the lines are painted before the area.
-fn is_line_first(style: &Style) -> bool {
+/// §13.9 The paint-order property: what is painted first, second and last. Those that it does not name come behind the others.
+fn order(style: &Style) -> [&'static str; 3] {
     let order = style.named("paint-order");
     let names = &renderer_css::grammar::Grammar::get().keywords;
-    let first = order.items().iter().find_map(|item| match item {
-        Item::Keyword(word) => Some(names.name(*word)).filter(|name| *name != "markers"),
-        _ => None,
-    });
-    first == Some("stroke")
+    let said = |name: &&str| {
+        let is_one =
+            |item: &Item| matches!(item, Item::Keyword(word) if names.name(*word) == *name);
+        order.items().iter().position(is_one).unwrap_or(usize::MAX)
+    };
+    let mut all = ["fill", "stroke", "markers"];
+    all.sort_by_key(said);
+    all
 }
 
 impl Walk {
@@ -184,6 +220,7 @@ impl Walk {
             place,
             behind: None,
             markers: Vec::new(),
+            rest: None,
         }];
         let of = Some(of);
         Some(Walk { open, of })
@@ -242,12 +279,31 @@ impl Walk {
                 },
                 behind: None,
                 markers: Vec::new(),
+                rest: None,
             }));
             return !self.open.is_empty();
         };
         let Some(r) = level.next else {
             if let Some(marker) = level.markers.pop() {
                 self.open.push(marker);
+                return true;
+            }
+            if let Some(rest) = level.rest.take() {
+                let Rest {
+                    r,
+                    style,
+                    figure,
+                    parts,
+                } = *rest;
+                let place = level.place.clone();
+                paint(
+                    tree,
+                    (r, &style),
+                    (&figure, &parts),
+                    &place,
+                    canvas,
+                    letters.0,
+                );
                 return true;
             }
             let done = self.open.pop().expect("it was the last");
@@ -392,7 +448,7 @@ impl Walk {
                 write(tree, (r, style), &place, canvas, (faces, pictures));
                 None
             }
-            _ => self.content(tree, (r, tag), style, figure, place, canvas),
+            _ => self.content((tree, faces), (r, tag), style, figure, place, canvas),
         };
         let Some(mask) = mask else {
             return level;
@@ -433,7 +489,7 @@ impl Walk {
     /// Paints the shape of an element; what is in it, if that is to be painted.
     fn content(
         &self,
-        tree: &Tree<'_>,
+        (tree, faces): (&Tree<'_>, &mut dyn Faces),
         (r, tag): (Ref<Node>, &str),
         style: &Arc<Style>,
         figure: Option<Figure>,
@@ -441,13 +497,16 @@ impl Walk {
         canvas: &mut dyn Canvas,
     ) -> Option<Level> {
         let Some(figure) = figure else {
-            let inside = match inside(tree, (r, tag), style, place.around) {
+            let inside = match inside(tree, (r, tag), style, place.around.clone()) {
                 Ok(inside) => inside?,
                 Err(gap) => {
                     canvas.gap(gap);
                     return None;
                 }
             };
+            if tag == "use" {
+                place.context = Some(Context::of(r, style, None, &place));
+            }
             place.around = inside.around;
             if inside.shift != [0.0; 2] {
                 place.within = canvas.moved(place.within, Flat::shift(inside.shift));
@@ -464,20 +523,36 @@ impl Walk {
                 place,
                 behind: None,
                 markers: Vec::new(),
+                rest: None,
             });
         };
         match tag {
             _ if !is_visible(style) => {}
             "image" => show(tree, (r, style), figure.bounds(), &place, canvas),
             _ => {
-                paint(tree, r, style, &figure, &place, canvas);
+                let all = order(style);
                 let markers = markers(tree, (r, style), &figure, &place, canvas);
+                let at = all.iter().position(|name| *name == "markers");
+                let (first, last) = match at.filter(|_| !markers.is_empty()) {
+                    Some(at) => (&all[..at], &all[at + 1..]),
+                    None => (&all[..], &all[..0]),
+                };
+                paint(tree, (r, style), (&figure, first), &place, canvas, faces);
+                let rest = (!last.is_empty()).then(|| {
+                    Box::new(Rest {
+                        r,
+                        style: style.clone(),
+                        parts: last.to_vec(),
+                        figure,
+                    })
+                });
                 return (!markers.is_empty()).then_some(Level {
                     next: None,
                     has_others: false,
                     place,
                     behind: None,
                     markers,
+                    rest,
                 });
             }
         }
@@ -556,6 +631,7 @@ impl Masking {
             place,
             behind: None,
             markers: Vec::new(),
+            rest: None,
         }
     }
 }
@@ -658,12 +734,9 @@ fn show(
 }
 
 /// §13.7.4 Rendering markers: SVGShapePainter::PaintMarkers. What is in each of them, the first one last.
-///
-/// Residual. Not covered: markers that `paint-order` has before the area or the line. The next diff builds: the parts of a shape as steps of the
-/// walk. Absence shows as: an arrow's head above the line that it was put below.
 fn markers(
     tree: &Tree<'_>,
-    (r, style): (Ref<Node>, &Style),
+    (r, style): (Ref<Node>, &Arc<Style>),
     figure: &Figure,
     place: &Place,
     canvas: &mut dyn Canvas,
@@ -679,17 +752,7 @@ fn markers(
         return Vec::new();
     }
     let all = vertices(tree, r, style, figure);
-    let context = ["fill", "stroke"].map(|name| {
-        ink(
-            tree,
-            (r, style),
-            (name, 1.0),
-            || figure.bounds(),
-            place,
-            canvas,
-        )
-    });
-    let context = Some(Arc::new(context));
+    let context = Some(Context::of(r, style, Some(figure.bounds()), place));
     let mut levels = Vec::new();
     for (at, vertex) in all.iter().copied().enumerate() {
         let which = match at {
@@ -700,7 +763,7 @@ fn markers(
         let Some(marker) = of[which] else {
             continue;
         };
-        let shape = (style, place.around.port);
+        let shape = (&**style, place.around.port);
         let Some(stands) = marker::Stands::of(tree, marker, vertex, which == 0, shape) else {
             continue;
         };
@@ -726,59 +789,73 @@ fn markers(
             place,
             behind: None,
             markers: Vec::new(),
+            rest: None,
         });
     }
     levels.reverse();
     levels
 }
 
-/// §13 Painting: the area and the lines of a shape.
+/// §13 Painting: of the area and the lines of a shape those of these names.
 fn paint(
     tree: &Tree<'_>,
-    r: Ref<Node>,
-    style: &Style,
-    figure: &Figure,
+    (r, style): (Ref<Node>, &Arc<Style>),
+    (figure, parts): (&Figure, &[&'static str]),
     place: &Place,
     canvas: &mut dyn Canvas,
+    faces: &mut dyn Faces,
 ) {
-    if has(style, "shape-rendering", "crispEdges") || has(style, "shape-rendering", "optimizeSpeed")
-    {
-        canvas.gap("`shape-rendering`");
-    }
-    let part = |name: &'static str, canvas: &mut dyn Canvas| {
+    let is_sharp = ["crispedges", "optimizespeed"]
+        .iter()
+        .any(|word| has(style, "shape-rendering", word));
+    let own = || match figure {
+        Figure::Rect(of) => Path::rect(*of),
+        Figure::Path(path) => path.clone(),
+    };
+    let mut part = |name: &'static str, canvas: &mut dyn Canvas| {
         let share = share(style, name);
-        let bounds = || figure.bounds();
-        let Some(paint) = ink(tree, (r, style), (name, share), bounds, place, canvas) else {
+        let of = (r, style, Some(figure.bounds()));
+        let Some(paint) = ink(tree, of, (name, share), place, canvas, faces) else {
             return;
         };
         if name == "fill" {
-            let shape = figure.filled(rule(style, "fill-rule"));
+            let rule = rule(style, "fill-rule");
+            let shape = match is_sharp {
+                true => Shape::Sharp(own(), rule),
+                false => figure.filled(rule),
+            };
             canvas.put(place.within, place.clip, shape, paint);
             return;
         }
-        if has(style, "vector-effect", "non-scaling-stroke") {
-            canvas.gap("`vector-effect`");
-        }
-        if let Some(pen) = pen(style, place.around.port) {
-            let path = match figure {
-                Figure::Rect(of) => &Path::rect(*of),
-                Figure::Path(path) => path,
-            };
-            let shape = match dashes(tree, r, style, (path, place.around.port)) {
-                Some((lengths, shift)) => {
-                    let scale = pen_scale(&canvas.matrix(place.within));
-                    Shape::Line(path.dashed(&lengths, shift, scale), pen)
-                }
-                None => figure.lined(pen),
-            };
-            canvas.put(place.within, place.clip, shape, paint);
-        }
+        let Some(pen) = pen(style, place.around.port) else {
+            return;
+        };
+        let onto = canvas.matrix(place.within);
+        // §13.10 Vector effects: the line is one of the space around the outermost `svg`.
+        let is_apart = has(style, "vector-effect", "non-scaling-stroke");
+        let (within, scale, paint) = match is_apart {
+            true => (canvas.outer(place.within), 1.0, moved(paint, &onto)),
+            false => (place.within, pen_scale(&onto), paint),
+        };
+        let path = if is_apart { own().mapped(&onto) } else { own() };
+        let dashes = dashes(tree, r, style, (&path, place.around.port));
+        let shape = match dashes {
+            Some((lengths, shift)) => Shape::Line(path.dashed(&lengths, shift, scale), pen),
+            None if is_apart => Shape::Line(path, pen),
+            None => figure.lined(pen),
+        };
+        let shape = match shape {
+            Shape::Line(path, pen) if is_sharp => {
+                Shape::Sharp(path.stroked(&pen, scale), Rule::NonZero)
+            }
+            Shape::Frame(of, pen) if is_sharp => {
+                Shape::Sharp(Path::rect(of).stroked(&pen, scale), Rule::NonZero)
+            }
+            shape => shape,
+        };
+        canvas.put(within, place.clip, shape, paint);
     };
-    let order = match is_line_first(style) {
-        true => ["stroke", "fill"],
-        false => ["fill", "stroke"],
-    };
-    for name in order {
+    for name in parts.iter().filter(|name| **name != "markers") {
         part(name, canvas);
     }
 }
@@ -793,31 +870,23 @@ fn share(style: &Style, name: &str) -> f32 {
 }
 
 /// What the area or the line of an element is painted with that has these bounds, seen by this share, or none.
-///
-/// Residual. Not covered: a gradient or a pattern as the context of a marker, whose place is that of the shape. The next diff builds: the map between them.
-/// Absence shows as: an arrow's head of one colour of the gradient that its line has.
 fn ink(
     tree: &Tree<'_>,
-    (r, style): (Ref<Node>, &Style),
+    (r, style, bounds): (Ref<Node>, &Arc<Style>, Option<Rect>),
     (name, share): (&'static str, f32),
-    bounds: impl Fn() -> Rect,
     place: &Place,
     canvas: &mut dyn Canvas,
+    faces: &mut dyn Faces,
 ) -> Option<Paint> {
-    let port = place.around.port;
-    let is_line = name == "stroke";
-    let words = ["context-fill", "context-stroke"];
-    if let Some(at) = words.iter().position(|word| style.has(name, word)) {
-        return Some(match place.context.as_ref()?[at].clone()? {
-            Paint::Color(color) => Paint::Color(shared(color, share)),
-            Paint::Gradient(gradient, _) => Paint::Gradient(gradient, share),
-            Paint::Pattern(of) => Paint::Pattern(Box::new(Pattern {
-                alpha: server::rounded(share),
-                ..*of
-            })),
-            other => other,
-        });
+    let (mut r, mut style, mut bounds, mut name) = (r, style, bounds, name);
+    let mut own = place;
+    while let Some(at) = CONTEXTS.iter().position(|word| style.has(name, word)) {
+        let of = own.context.as_ref()?;
+        (r, style, bounds, own) = (of.r, &of.style, of.bounds, &of.place);
+        name = ["fill", "stroke"][at];
     }
+    let port = own.around.port;
+    let is_line = name == "stroke";
     let value = style.named(name);
     if value.is(kw::NONE) {
         return None;
@@ -827,7 +896,11 @@ fn ink(
             let address = value.values().texts[*at as usize].to_string();
             let of = tree.named(r, &address);
             let seen = (share, &place.masks);
-            let paint = of.map(|of| server::paint(tree, of, bounds(), port, seen, canvas));
+            let paint = of.map(|of| {
+                let mut around = |canvas| bounds_of(tree, r, style, (own, faces), canvas);
+                let bounds = bounds.or_else(|| around(&mut *canvas)).unwrap_or_default();
+                server::paint(tree, of, bounds, port, seen, canvas)
+            });
             match paint {
                 Some(server::Served::Paint(paint)) => Some(paint),
                 Some(server::Served::Nothing) => return None,
@@ -851,7 +924,27 @@ fn ink(
         });
         return None;
     };
-    Some(paint)
+    if std::ptr::eq(own, place) {
+        return Some(paint);
+    }
+    // Its place is that of the other element.
+    let inner = canvas.matrix(place.within).inverse()?;
+    Some(moved(paint, &inner.after(&canvas.matrix(own.within))))
+}
+
+/// A paint of one space in another, to which the map leads.
+fn moved(paint: Paint, map: &Matrix) -> Paint {
+    match paint {
+        Paint::Gradient(mut of, share) => {
+            of.matrix = map.after(&of.matrix);
+            Paint::Gradient(of, share)
+        }
+        Paint::Pattern(mut of) => {
+            of.matrix = map.after(&of.matrix);
+            Paint::Pattern(of)
+        }
+        other => other,
+    }
 }
 
 /// §11 Text: the letters of a `text` element, each run of them in the colours of the element that it is in.
@@ -879,14 +972,10 @@ fn write(
         let size = part.text.font.size.get();
         let own = Set::new(size, &run.map());
         let shown = Set::new(size, &onto.after(&run.map()));
-        let order = match is_line_first(style) {
-            true => ["stroke", "fill"],
-            false => ["fill", "stroke"],
-        };
-        for name in order {
-            let of = (part.of, &**style);
+        for name in order(style).into_iter().filter(|name| *name != "markers") {
+            let of = (part.of, style, Some(bounds));
             let seen = (name, share(style, name));
-            let Some(paint) = ink(tree, of, seen, || bounds, place, canvas) else {
+            let Some(paint) = ink(tree, of, seen, place, canvas, faces) else {
                 continue;
             };
             let pen = pen(style, port).filter(|_| name == "stroke");

@@ -3,7 +3,7 @@
 
 use crate::length::{diagonal, length, measured};
 use crate::tree::Tree;
-use crate::view::{fitted, view_box};
+use crate::view::{fitted, is_open, view_box};
 use raster::path::{Path, Point as Spot, Rect, Step};
 use renderer_css::style::Style;
 use renderer_css::transform::Flat;
@@ -190,7 +190,7 @@ impl Stands {
             [vertex.at.x.into(), vertex.at.y.into(), 1.0],
         ]);
         let back = inner.point(spot).map(|side| -side);
-        let is_open = tree.style(marker).has("overflow-x", "visible");
+        let is_open = is_open(&tree.style(marker));
         Some(Stands {
             map: turned.after(&Flat::shift(back)),
             area: (!is_open).then(|| Rect::new(0.0, 0.0, size[0], size[1])),
