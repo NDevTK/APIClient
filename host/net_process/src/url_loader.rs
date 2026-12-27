@@ -38,6 +38,7 @@ fn request_info(request: &Request, privacy_mode: PrivacyMode) -> HttpRequestInfo
         upload_data_stream,
         priority_incremental: request.priority_incremental,
         privacy_mode,
+        websocket: None,
     }
 }
 

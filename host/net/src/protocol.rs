@@ -1,4 +1,4 @@
-//! The network process protocol, version 19: a message crosses a pipe as frames, each a u32 little-endian payload length and the payload:
+//! The network process protocol, version 20: a message crosses a pipe as frames, each a u32 little-endian payload length and the payload:
 //! a byte saying whether another piece of the message follows (1) or not (0), and the piece. A message is the magic `ACNP`, the version
 //! as a u16, a kind byte and the kind's fields; an integer is little-endian, a byte string its u64 length and its bytes. The zone's first
 //! message is one Configure. Every Send is answered by one Reply or Error carrying its id, as its transfer ends, so several are out at
@@ -7,7 +7,8 @@
 //! is over (JobEnded). Written states once, before a send's answer, that its whole request is written. A Send's body, if any, follows in
 //! UploadChunk messages, each in one frame, the last marked. A CONNECT a proxy answers 407 states its challenge (ProxyAuthChallenge), its
 //! connection kept, and the zone answers once: RestartWithAuth, CancelAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP
-//! authentication). A send the zone gives up (Cancel) is answered too, by an Error the zone drops.
+//! authentication). A send the zone gives up (Cancel) is answered too, by an Error the zone drops. A
+//! WebSocket has an id of the sends' numbers and its own messages (Socket).
 //!
 //! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on the zone's frames, which
 //! this codebase computed; the zone refuses the process's frames as input, since the process parses every server's bytes and may be
@@ -17,6 +18,7 @@ use std::collections::BTreeMap;
 
 use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 
+use crate::web_socket::{FromSocket, ToSocket};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 /// The connect handshake's types are the transport pool's, whose Connected answer and Connect question they are.
 pub use apiclient_net_stack::socket::transport_client_socket_pool::{
@@ -24,7 +26,7 @@ pub use apiclient_net_stack::socket::transport_client_socket_pool::{
 };
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 19;
+pub const VERSION: u16 = 20;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -104,9 +106,15 @@ pub enum ToProcess {
         supports_spdy: bool,
     },
     /// The next bytes of send `id`'s body; `last` on the body's last chunk, which only that one may leave empty.
-    UploadChunk { id: u64, bytes: Vec<u8>, last: bool },
+    UploadChunk {
+        id: u64,
+        bytes: Vec<u8>,
+        last: bool,
+    },
     /// The host that `job` connects to has its addresses, and the zone connects now.
-    Resolved { job: u64 },
+    Resolved {
+        job: u64,
+    },
     /// The answer to the Connect of `job`: the connection the zone made, its hand-off's bytes beside the
     /// socket, or why the zone made no connection.
     Connected {
@@ -121,14 +129,25 @@ pub enum ToProcess {
     },
     /// The zone's answer to `job`'s ProxyAuthChallenge when no round follows: the tunnel fails with `error`,
     /// the challenge's result.
-    ProxyAuthFailed { job: u64, error: i32 },
+    ProxyAuthFailed {
+        job: u64,
+        error: i32,
+    },
     /// The zone's answer to `job`'s ProxyAuthChallenge when no identity answers it (CancelAuth): the 407 is
     /// the send's response, whose body Read refuses with ERR_TUNNEL_CONNECTION_FAILED.
-    CancelAuth { job: u64 },
+    CancelAuth {
+        job: u64,
+    },
     /// Send `id` has no reader any more (URLLoader's disconnect, URLRequest::Cancel): it leaves the process as it stands, a
     /// request that waits for a connection never written, and one on the wire has its connection or stream closed. The
     /// process answers it ERR_ABORTED once its connect job is over, unless its answer crossed this message.
-    Cancel { id: u64 },
+    Cancel {
+        id: u64,
+    },
+    Socket {
+        id: u64,
+        message: ToSocket,
+    },
 }
 
 /// A message from the network process to the zone.
@@ -177,6 +196,10 @@ pub enum FromProcess {
         send: u64,
         head: Vec<u8>,
     },
+    Socket {
+        id: u64,
+        message: FromSocket,
+    },
 }
 
 const SEND: u8 = 1;
@@ -187,6 +210,7 @@ const RESTART_WITH_AUTH: u8 = 5;
 const PROXY_AUTH_FAILED: u8 = 6;
 const CANCEL_AUTH: u8 = 7;
 const CANCEL: u8 = 8;
+const SOCKET: u8 = 9;
 const RESOLVED: u8 = 10;
 
 /// A Send's body kinds.
@@ -199,13 +223,14 @@ const WRITTEN: u8 = 0x84;
 const SESSIONS: u8 = 0x85;
 const RELEASED: u8 = 0x86;
 const PROXY_AUTH_CHALLENGE: u8 = 0x87;
+const FROM_SOCKET: u8 = 0x88;
 const JOB_ENDED: u8 = 0x89;
 
 /// A Connected's TLS kinds.
 const CLEARTEXT: u8 = 0;
 const OFFER: u8 = 1;
 
-struct Writer(Vec<u8>);
+pub(crate) struct Writer(Vec<u8>);
 
 impl Writer {
     fn new(kind: u8) -> Writer {
@@ -215,20 +240,20 @@ impl Writer {
         w.0.push(kind);
         w
     }
-    fn u8(&mut self, v: u8) {
+    pub(crate) fn u8(&mut self, v: u8) {
         self.0.push(v);
     }
-    fn u16(&mut self, v: u16) {
+    pub(crate) fn u16(&mut self, v: u16) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
-    fn u64(&mut self, v: u64) {
+    pub(crate) fn u64(&mut self, v: u64) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
-    fn bytes(&mut self, v: &[u8]) {
+    pub(crate) fn bytes(&mut self, v: &[u8]) {
         self.u64(v.len() as u64);
         self.0.extend_from_slice(v);
     }
-    fn optional_bytes(&mut self, v: Option<&[u8]>) {
+    pub(crate) fn optional_bytes(&mut self, v: Option<&[u8]>) {
         match v {
             Some(b) => {
                 self.u8(1);
@@ -237,7 +262,7 @@ impl Writer {
             None => self.u8(0),
         }
     }
-    fn headers(&mut self, hs: &[Header]) {
+    pub(crate) fn headers(&mut self, hs: &[Header]) {
         self.u64(hs.len() as u64);
         for h in hs {
             self.bytes(&h.name);
@@ -444,7 +469,7 @@ impl MessageBuffer {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Malformed(pub String);
 
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     b: &'a [u8],
 }
 
@@ -460,36 +485,36 @@ impl<'a> Reader<'a> {
         self.b = rest;
         Ok(head)
     }
-    fn u8(&mut self) -> Result<u8, Malformed> {
+    pub(crate) fn u8(&mut self) -> Result<u8, Malformed> {
         Ok(self.take(1)?[0])
     }
-    fn u16(&mut self) -> Result<u16, Malformed> {
+    pub(crate) fn u16(&mut self) -> Result<u16, Malformed> {
         Ok(u16::from_le_bytes(
             self.take(2)?.try_into().expect("two bytes"),
         ))
     }
-    fn u64(&mut self) -> Result<u64, Malformed> {
+    pub(crate) fn u64(&mut self) -> Result<u64, Malformed> {
         Ok(u64::from_le_bytes(
             self.take(8)?.try_into().expect("eight bytes"),
         ))
     }
-    fn bytes(&mut self) -> Result<Vec<u8>, Malformed> {
+    pub(crate) fn bytes(&mut self) -> Result<Vec<u8>, Malformed> {
         let n = self.u64()?;
         let n = usize::try_from(n).map_err(|_| Malformed(format!("a byte string of {n} bytes")))?;
         Ok(self.take(n)?.to_vec())
     }
-    fn optional_bytes(&mut self, what: &str) -> Result<Option<Vec<u8>>, Malformed> {
+    pub(crate) fn optional_bytes(&mut self, what: &str) -> Result<Option<Vec<u8>>, Malformed> {
         match self.u8()? {
             0 => Ok(None),
             1 => Ok(Some(self.bytes()?)),
             b => Err(Malformed(format!("{what} flag of {b}"))),
         }
     }
-    fn string(&mut self) -> Result<String, Malformed> {
+    pub(crate) fn string(&mut self) -> Result<String, Malformed> {
         String::from_utf8(self.bytes()?)
             .map_err(|_| Malformed("a string field is not UTF-8".to_owned()))
     }
-    fn headers(&mut self) -> Result<Vec<Header>, Malformed> {
+    pub(crate) fn headers(&mut self) -> Result<Vec<Header>, Malformed> {
         let n = self.u64()?;
         // Each header is at least its two 8-byte lengths, which bounds a count before anything is allocated.
         if n > (self.b.len() / 16) as u64 {
@@ -503,6 +528,19 @@ impl<'a> Reader<'a> {
                 })
             })
             .collect()
+    }
+    pub(crate) fn flag(&mut self, what: &str) -> Result<bool, Malformed> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            b => Err(Malformed(format!("{what} flag of {b}"))),
+        }
+    }
+    pub(crate) fn privacy_mode(&mut self) -> Result<PrivacyMode, Malformed> {
+        PrivacyMode::ALL
+            .get(usize::from(self.u8()?))
+            .copied()
+            .ok_or_else(|| Malformed("a privacy mode past the four".to_owned()))
     }
     /// The magic, the version and the kind byte.
     fn open(b: &'a [u8]) -> Result<(Reader<'a>, u8), Malformed> {
@@ -638,6 +676,12 @@ impl ToProcess {
                 w.u64(*id);
                 w.frame()
             }
+            ToProcess::Socket { id, message } => {
+                let mut w = Writer::new(SOCKET);
+                w.u64(*id);
+                message.write(&mut w);
+                w.frame()
+            }
         }
     }
 
@@ -657,10 +701,7 @@ impl ToProcess {
             SEND => {
                 let id = r.u64()?;
                 let partition = r.string()?;
-                let privacy_mode = match PrivacyMode::ALL.get(usize::from(r.u8()?)) {
-                    Some(&m) => m,
-                    None => return Err(Malformed("a privacy mode past the four".to_owned())),
-                };
+                let privacy_mode = r.privacy_mode()?;
                 let proxy = match r.u8()? {
                     0 => None,
                     1 => Some(r.string()?),
@@ -755,6 +796,10 @@ impl ToProcess {
             },
             CANCEL_AUTH => ToProcess::CancelAuth { job: r.u64()? },
             CANCEL => ToProcess::Cancel { id: r.u64()? },
+            SOCKET => ToProcess::Socket {
+                id: r.u64()?,
+                message: ToSocket::read(&mut r)?,
+            },
             k => return Err(Malformed(format!("zone message kind {k:#x}"))),
         };
         r.end()?;
@@ -836,6 +881,12 @@ impl FromProcess {
                 w.bytes(head);
                 w.frame()
             }
+            FromProcess::Socket { id, message } => {
+                let mut w = Writer::new(FROM_SOCKET);
+                w.u64(*id);
+                message.write(&mut w);
+                w.frame()
+            }
         }
     }
 
@@ -911,6 +962,10 @@ impl FromProcess {
                 job: r.u64()?,
                 send: r.u64()?,
                 head: r.bytes()?,
+            },
+            FROM_SOCKET => FromProcess::Socket {
+                id: r.u64()?,
+                message: FromSocket::read(&mut r)?,
             },
             k => return Err(Malformed(format!("process message kind {k:#x}"))),
         };

@@ -122,6 +122,7 @@ impl UrlRequestHttpJob {
             privacy_mode: info.privacy_mode,
             partition: partition.to_owned(),
             proxy_chain,
+            is_websocket: false,
         };
         let factory = Rc::new(SendStreamFactory {
             pool: pool.clone(),

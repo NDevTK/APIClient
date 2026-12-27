@@ -51,6 +51,7 @@ pub const ERR_PROXY_CONNECTION_FAILED: NetError = -130;
 pub const ERR_NAME_RESOLUTION_FAILED: NetError = -137;
 pub const ERR_NETWORK_ACCESS_DENIED: NetError = -138;
 pub const ERR_MSG_TOO_BIG: NetError = -142;
+pub const ERR_WS_PROTOCOL_ERROR: NetError = -145;
 pub const ERR_ADDRESS_IN_USE: NetError = -147;
 pub const ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN: NetError = -150;
 pub const ERR_SSL_DECRYPT_ERROR_ALERT: NetError = -153;
@@ -251,6 +252,7 @@ pub fn error_to_short_string(error: NetError) -> String {
         ERR_ZSTD_WINDOW_SIZE_TOO_BIG => "ZSTD_WINDOW_SIZE_TOO_BIG",
         ERR_ADDRESS_INVALID => "ADDRESS_INVALID",
         ERR_MSG_TOO_BIG => "MSG_TOO_BIG",
+        ERR_WS_PROTOCOL_ERROR => "WS_PROTOCOL_ERROR",
         ERR_SOCKET_IS_CONNECTED => "SOCKET_IS_CONNECTED",
         ERR_ADDRESS_IN_USE => "ADDRESS_IN_USE",
         ERR_INSUFFICIENT_RESOURCES => "INSUFFICIENT_RESOURCES",

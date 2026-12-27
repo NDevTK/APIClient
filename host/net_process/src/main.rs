@@ -19,6 +19,7 @@ mod broker;
 mod dns_sockets;
 mod request_check;
 mod url_loader;
+mod websocket;
 
 use apiclient_net_stack::base::rand_util::OsRng;
 use std::cell::{Cell, RefCell};
@@ -29,6 +30,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_net::protocol::{self, FromProcess, ToProcess};
+use apiclient_net::web_socket::{FromSocket, ToSocket};
 use apiclient_net::{PrivacyMode, Request, SendError};
 use apiclient_net_stack::base::message_loop::loop_clock::LoopClock;
 use apiclient_net_stack::base::message_loop::message_pump::{
@@ -240,6 +242,7 @@ fn serve(
         pool,
         jobs: RefCell::default(),
         cancelled: RefCell::default(),
+        sockets: RefCell::default(),
         bodies: RefCell::default(),
         zone_ended: Cell::new(false),
     });
@@ -258,6 +261,8 @@ struct Serve<'a> {
     jobs: RefCell<BTreeMap<u64, (UrlRequestHttpJob, bool)>>,
     /// The sends the zone gave up whose answer waits for the pool to be done with them.
     cancelled: RefCell<BTreeSet<u64>>,
+    /// The WebSockets, from their Open to their end.
+    sockets: RefCell<BTreeMap<u64, websocket::WebSocket>>,
     /// The sends whose body is still arriving, each with its body's bytes so far.
     bodies: RefCell<protocol::UploadBodies<Send>>,
     /// A write found the zone's end of the channel closed.
@@ -335,6 +340,10 @@ impl Serve<'_> {
                     }
                     continue;
                 }
+                Ok(Some(ToProcess::Socket { id, message })) => {
+                    self.socket_message(id, message);
+                    continue;
+                }
                 Ok(Some(ToProcess::Configure { .. })) => {
                     panic!("the zone sends Configure once, first")
                 }
@@ -363,6 +372,48 @@ impl Serve<'_> {
             self.jobs.borrow_mut().insert(id, (job, false));
         }
     }
+
+    fn socket_message(&self, id: u64, message: ToSocket) {
+        let mut sockets = self.sockets.borrow_mut();
+        match message {
+            ToSocket::Open(open) => {
+                if let Some(message) = request_check::header_refusal(&open.headers) {
+                    self.answer(FromProcess::Socket {
+                        id,
+                        message: FromSocket::Failed { message },
+                    });
+                    return;
+                }
+                let socket =
+                    websocket::WebSocket::start(&self.pool, &self.clock.task_runner, id, &open);
+                sockets.insert(id, socket);
+            }
+            ToSocket::Drop => {
+                if let Some(socket) = sockets.remove(&id) {
+                    socket.cancel();
+                }
+            }
+            // One that is not here ended before the message came.
+            message => {
+                if let Some(socket) = sockets.get_mut(&id) {
+                    socket.on_message(message);
+                }
+            }
+        }
+    }
+
+    /// Runs every WebSocket as far as it goes.
+    fn run_sockets(&self) {
+        self.sockets.borrow_mut().retain(|&id, socket| {
+            let ended = socket.run(&self.clock.task_runner, &mut |message| {
+                self.answer(FromProcess::Socket { id, message });
+            });
+            if ended {
+                self.pool.take_refusal(id);
+            }
+            !ended
+        });
+    }
 }
 
 impl Delegate for Serve<'_> {
@@ -384,8 +435,9 @@ impl Delegate for Serve<'_> {
             }
         }
         while self.pool.run() {}
-        // A send that ends gives its connection back, which may serve another.
+        // A send that ends gives its connection back, and a handshake that ends lets the next one to its host begin.
         loop {
+            self.run_sockets();
             while let Some((job, send, cause)) = self.pool.next_connect() {
                 self.broker.ask(job, send, cause);
             }
