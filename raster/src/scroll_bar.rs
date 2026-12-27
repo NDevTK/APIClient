@@ -30,7 +30,7 @@ impl Colors {
 /// How wide a bar is for the numbers below.
 pub const WIDTH: f32 = 15.0;
 /// What the arrow at each end has of the length, and the least that is left for the thumb.
-const END: f32 = 18.0;
+pub const END: f32 = 18.0;
 const LEAST: f32 = 17.0;
 
 /// A box as its bar sees it along one axis.
