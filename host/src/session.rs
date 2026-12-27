@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
-    LONGEST, Opens, Owner, Policy, Size, Target, Window, Within,
+    LONGEST, Opens, Owner, Picks, Policy, Size, Target, Window, Within,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -46,6 +46,7 @@ use crate::panel_page::PanelPage;
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
 use crate::person_send::Speaker;
+use crate::picker::Picked;
 use crate::poc_page;
 use crate::poc_steps;
 use crate::pointer;
@@ -750,6 +751,15 @@ impl Session {
                 return self.solving.passes((page, of), passed);
             }
             Did::Cursor { name } => return self.points(page, &name),
+            Did::Picks { picker } => return self.picks((page, of), &picker),
+            Did::PickerGone { picker } => {
+                if self.solving.picker_gone(page, picker)
+                    && let Some(view) = &self.view
+                {
+                    (view.link.pick)(None);
+                }
+                return;
+            }
             Did::Leaves { to } => return self.leaves((page, of), to, document, false),
             did => did,
         };
@@ -814,6 +824,8 @@ impl Session {
             | Did::Tabs { .. }
             | Did::Passes { .. }
             | Did::Cursor { .. }
+            | Did::Picks { .. }
+            | Did::PickerGone { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 let history = &mut self.tabs[tab].history;
@@ -838,6 +850,24 @@ impl Session {
             Area::Session => &mut self.tabs[tab].session,
         };
         areas.stored(origin, item);
+    }
+
+    /// A document asks for the picker of a field, which the window has a place for where the person sees that page.
+    fn picks(&mut self, of: solving::Root, asked: &Picks) {
+        let shown = self.tabs[self.tabs.active()].solved;
+        let is_seen = shown == Some(self.solving.top_of(of.0));
+        let offer = self.solving.picks(of, asked);
+        match (&self.view, offer) {
+            (Some(view), Some(offer)) if is_seen => (view.link.pick)(Some(offer)),
+            (view, offer) => {
+                if let Some(view) = view {
+                    (view.link.pick)(None);
+                }
+                if let Some(offer) = offer {
+                    self.solving.picked(Picked::Left(offer.of.0, offer.number));
+                }
+            }
+        }
     }
 
     /// The pointer looks so over a page, or over what is in its frames.
@@ -1483,12 +1513,16 @@ impl Session {
     fn act(&mut self, act: PersonAct) {
         let view = self.view.as_mut().expect("the person acts in a window");
         // What they do to the page is seen in its next picture.
-        view.changed |= !matches!(act, PersonAct::Page(..) | PersonAct::Sees(_));
+        view.changed |= !matches!(
+            act,
+            PersonAct::Page(..) | PersonAct::Sees(_) | PersonAct::Picker(_)
+        );
         match act {
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Sees(sees) => self.solving.sees(&sees),
+            PersonAct::Picker(act) => self.solving.picked(act),
             PersonAct::Page(page, pointer) => {
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     let tab = self.tabs.active();

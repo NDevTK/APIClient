@@ -37,6 +37,8 @@ pub struct Picture {
     pub top: PageId,
     /// Where that is in a frame: the page of its container, and the container's window by the number that this page has for it.
     pub within: Option<(PageId, Navigable)>,
+    /// It is that of the picker which is open: see `picker`.
+    pub is_picker: bool,
     pub memory: Arc<Region>,
     pub frame: Arc<Frame>,
 }
@@ -947,6 +949,7 @@ pub mod tests {
             of: (PageId::for_test(7), Document(1)),
             top: PageId::for_test(7),
             within: None,
+            is_picker: false,
             memory: Arc::new(memory),
             frame: Arc::new(Frame {
                 number,
@@ -1193,6 +1196,7 @@ pub mod tests {
                 of: (PageId::for_test(7), Document(1)),
                 top: PageId::for_test(7),
                 within: None,
+                is_picker: false,
                 memory: memory.clone(),
                 frame: Arc::new(frame.clone()),
             };
@@ -1227,6 +1231,7 @@ pub mod tests {
             of: (PageId::for_test(7), Document(1)),
             top: PageId::for_test(7),
             within: None,
+            is_picker: false,
             memory,
             frame,
         }));

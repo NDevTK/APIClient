@@ -1009,6 +1009,12 @@ impl Layouter {
                             let metrics = faces.metrics(&node.text);
                             Some(line_height(metrics, &node.text).times(count as f32))
                         }
+                        Rows::Letters(around) => {
+                            let metrics = faces.metrics(&node.text);
+                            Some(
+                                metrics.ascent + metrics.descent + LayoutUnit::whole(around as i32),
+                            )
+                        }
                         Rows::Items(count) => {
                             let kids = kids.iter().copied().zip(state.kids.iter().map(|kid| kid.1));
                             let highest = self.highest_row(contents, kids.collect(), work);

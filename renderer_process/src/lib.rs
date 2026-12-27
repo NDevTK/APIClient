@@ -198,6 +198,22 @@ fn solves(
                 of.joins(document, window.0, number);
                 beside.insert(document, page);
             }
+            Some(ToRenderer::Picker {
+                document,
+                page,
+                at,
+                picker,
+                size,
+            }) => {
+                let number = requests.joins(page, document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                let was = of.runs;
+                of.picks(document, (picker, number), at, &size);
+                beside.insert(document, page);
+                if of.runs && !was {
+                    running.push_back(page);
+                }
+            }
             Some(ToRenderer::Opens {
                 document,
                 bytes,

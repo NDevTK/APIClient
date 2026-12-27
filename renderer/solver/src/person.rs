@@ -44,6 +44,14 @@ pub enum Input {
     PostsTaken(u32),
     Window(u32, Window),
     Retires(u32),
+    /// See `Changed::Picker`.
+    Picker {
+        number: u32,
+        window: u32,
+        document: u32,
+        size: [u32; 2],
+    },
+    PickerRefused(u32),
     Moves {
         window: u32,
         address: String,
@@ -118,6 +126,18 @@ impl Input {
         match self {
             Input::Window(window, sizes) => Changed::Window(*window, *sizes),
             Input::Retires(window) => Changed::Retires(*window),
+            Input::Picker {
+                number,
+                window,
+                document,
+                size,
+            } => Changed::Picker {
+                number: *number,
+                window: *window,
+                document: *document,
+                size: *size,
+            },
+            Input::PickerRefused(number) => Changed::PickerRefused(*number),
             Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
                 is_down: of.is_down,
@@ -286,6 +306,9 @@ impl Explorer<'_> {
                     input => {
                         let retires = matches!(input, Input::Retires(_));
                         self.pages.changed(world, &input.changes());
+                        if let Input::Picker { document, .. } = input {
+                            self.pictures.iter_mut().for_each(|of| of.begins(document));
+                        }
                         if retires {
                             self.drops_gone();
                         }

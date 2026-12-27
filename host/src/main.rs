@@ -27,6 +27,7 @@ mod panel_page;
 mod panel_state;
 mod panel_width;
 mod person_send;
+mod picker;
 mod plain_words;
 mod poc_page;
 mod poc_steps;

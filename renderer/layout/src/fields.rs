@@ -55,6 +55,8 @@ pub enum Rows {
     Lines(u32),
     /// So many of the items of a list box: see `BoxStyle::is_row`.
     Items(u32),
+    /// The letters of its font without the gap between two lines, and so many pixels: MenuListIntrinsicBlockSize.
+    Letters(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -69,6 +71,15 @@ pub enum Drawn {
     Progress,
 }
 
+/// GetWebThemeState: what the control's colours go by.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Touch {
+    None,
+    Hovered,
+    Pressed,
+    Disabled,
+}
+
 /// What a control is to be drawn as, where its box says no more than how large it is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look {
@@ -76,7 +87,9 @@ pub struct Look {
     pub is_on: bool,
     /// Neither on nor off.
     pub is_mixed: bool,
-    pub is_disabled: bool,
+    pub touch: Touch,
+    /// Its picker is open.
+    pub is_open: bool,
     /// How far a range or a progress is, of 1, or none for one that does not say it.
     pub share: Option<f32>,
 }
@@ -265,12 +278,16 @@ pub fn in_line(style: &TextStyle) -> TextStyle {
     }
 }
 
-/// Beside the text of a select, as Chrome 159 has it: the arrow stands behind it, where the page leaves it its look.
+/// Beside the text of a select, as Chrome 159 has it: the arrow stands at its end, where the page leaves it its look.
 pub fn of_choice(style: &Style) -> BoxStyle {
     let has_look = word(style, "appearance") != "none";
+    let [right, left] = match word(style, "direction") {
+        "rtl" => [4, 16],
+        _ => [16, 4],
+    };
     let whole = |side| Length::Of(LayoutUnit::whole(if has_look { side } else { 0 }));
     BoxStyle {
-        padding: [whole(1), whole(16), whole(1), whole(4)],
+        padding: [whole(1), whole(right), whole(1), whole(left)],
         overflow: [Overflow::Clip; 2],
         ..BoxStyle::anonymous()
     }
