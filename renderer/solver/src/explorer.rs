@@ -324,7 +324,7 @@ pub struct Counts {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Waits {
     Nothing,
-    /// The moment at which the visit goes on by itself, in milliseconds since the page began: see [`Explorer::clock`].
+    /// The moment at which a path goes on by itself, in milliseconds since the page began: see [`Explorer::clock`].
     Time(f64),
     /// Nothing but searches for arms that ran with their answers given, after so many texts that led elsewhere.
     Again(usize),
@@ -398,6 +398,8 @@ pub struct Explorer<'s> {
     pub(crate) pictures: Option<Pictures>,
     /// When the visit rested last.
     pub(crate) visit_at: f64,
+    /// See [`Explorer::clock`].
+    pub(crate) gone: f64,
     /// Where the visit is the one path: who has it before them, and nobody else does anything to the page.
     pub(crate) person: Option<Person>,
 }
@@ -475,6 +477,7 @@ impl<'s> Explorer<'s> {
             recorder: Recorder::default(),
             pictures: None,
             visit_at: 0.0,
+            gone: 0.0,
             person: visit.is_plain.then(Person::default),
         }
     }
@@ -614,7 +617,9 @@ impl<'s> Explorer<'s> {
             // The first act of a path is as much a part of the page as its scripts are.
             (Some(..2), _) => Waits::New,
             (Some(acts), _) => Waits::Acts(acts - 1),
-            _ if self.awaits() || !self.outside.is_empty() => Waits::Answers,
+            _ if self.awaits() || !self.outside.is_empty() => {
+                self.goes_on_at().map_or(Waits::Answers, Waits::Time)
+            }
             (None, Some(seek)) => Waits::Again(seek.aim.led),
             (None, None) => Waits::Nothing,
         }
@@ -902,7 +907,7 @@ impl<'s> Explorer<'s> {
                 }
                 Rest::Waits { time, .. } => {
                     let is_lost = match self.waits(&mut here, time) {
-                        Then::Rests(_) => true,
+                        Then::Rests(..) => true,
                         Then::Gives => false,
                         Then::Goes => match self.acts(&mut here, false) {
                             Next::Done => false,
@@ -1169,13 +1174,15 @@ impl<'s> Explorer<'s> {
                             (self.passes(&mut here, time), None)
                         }
                         // One that rests for good stands as one that has nothing left.
-                        Then::Rests(entry) if self.is_unsent(entry) => {
-                            (self.acts(&mut here, true), Some(entry))
+                        Then::Rests(entry, until) if self.is_unsent(entry) => {
+                            (self.acts(&mut here, true), Some((entry, until)))
                         }
-                        Then::Rests(entry) => (Next::Nothing, Some(entry)),
+                        Then::Rests(entry, until) => (Next::Nothing, Some((entry, until))),
                     };
                     match (next, entry) {
-                        (Next::Nothing, Some(entry)) => return self.pause(here, entry),
+                        (Next::Nothing, Some((entry, until))) => {
+                            return self.pause(here, entry, until);
+                        }
                         (Next::Lost, _) => return self.loses(here),
                         _ => {}
                     }
@@ -1244,8 +1251,8 @@ impl<'s> Explorer<'s> {
         }
     }
 
-    /// Lets the path rest until the request at this place is answered.
-    fn pause(&mut self, mut here: Here, entry: u32) {
+    /// Lets the path rest until the request at this place is answered, or until that moment: see [`Then::Rests`].
+    fn pause(&mut self, mut here: Here, entry: u32, until: Option<f64>) {
         here.rank.brought = here.brings;
         self.assumes(&mut here);
         let thrown = Pages::thrown(&self.world);
@@ -1267,7 +1274,7 @@ impl<'s> Explorer<'s> {
             aim: here.aim,
             rank: here.rank,
         };
-        self.rest_for(entry, path);
+        self.rest_for(entry, until, path);
     }
 
     pub(crate) fn end(&mut self, here: &Here, thrown: u32, waits: bool) {

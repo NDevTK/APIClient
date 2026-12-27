@@ -74,6 +74,11 @@ impl Replay {
         self.is_over = true;
     }
 
+    /// Where those of the solver's go that nothing came of yet.
+    pub fn open(&self) -> impl Iterator<Item = &str> {
+        self.waits.iter().map(|(asked, _)| &*asked.address)
+    }
+
     /// The solver's run of the path makes this one.
     pub fn asks(&mut self, asked: Box<Asked>) {
         self.waits.push((asked, None));

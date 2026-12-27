@@ -56,8 +56,11 @@ fn main() {
         let waits = explorer.turn(QUANTUM);
         done += explorer.spent();
         let asks = explorer.asks();
-        let is_idle =
-            asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Answers | Waits::Again(4..));
+        let is_idle = asks.is_empty()
+            && matches!(
+                waits,
+                Waits::Nothing | Waits::Answers | Waits::Time(_) | Waits::Again(4..)
+            );
         if waits == Waits::Full {
             println!("its paths take all memory at {done}");
             break;

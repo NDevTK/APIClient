@@ -698,7 +698,7 @@ impl Session {
         let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
         while self.solving.running() < most {
             let shown = self.solved;
-            let next = self.solving.ready();
+            let next = self.solving.ready(Instant::now());
             let Some((page, _)) = next.min_by_key(|(page, had)| (Some(*page) != shown, *had))
             else {
                 return;
