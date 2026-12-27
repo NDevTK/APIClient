@@ -16,6 +16,7 @@ use crate::step::Step;
 use crate::table::Table;
 use crate::trail::Trail;
 use crate::way::Way;
+use renderer_heap::Value;
 use renderer_js::store::Name;
 use renderer_page::source::is_attackers;
 use renderer_page::{
@@ -214,6 +215,8 @@ pub(crate) struct Requests {
     open: Vec<Open>,
     /// The same of what the page asked for before a call that nobody made, while the path is there for what came of that.
     aside: Vec<Open>,
+    /// The first of these as the path began: the page's own document, where its text comes in pieces.
+    page: Option<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
     pub given: Trail<Given>,
@@ -244,6 +247,27 @@ impl Requests {
 }
 
 impl Network {
+    /// What a path knows that begins, by its clock, with a document whose text is still to come. That is as a request with the number 0, of which
+    /// nobody is told, and whose pieces come to each path at the moment that they came.
+    pub fn page(&mut self, address: &str, start: f64) -> Requests {
+        let mut way = Way::default();
+        let (sent, now) = (Sent::of_page(address), (Some((0.0, 0)), 0.0));
+        let entry = self.entry(&mut way, Marks::default(), sent, now);
+        self.asks.clear();
+        let page = Open {
+            id: 0,
+            entry: entry.expect("nobody asked before"),
+            at: start,
+            heard: 0,
+            behind: Behind::Nothing,
+        };
+        Requests {
+            page: Some(page),
+            ..Requests::default()
+        }
+        .start()
+    }
+
     /// The place of the entry for the request of a path, which asks at this moment and behind so many acts. Without them, none is asked that nobody asked yet.
     fn entry(
         &mut self,
@@ -340,6 +364,15 @@ impl Explorer<'_> {
                 self.goes_on(path.into());
             }
         }
+    }
+
+    /// The next piece of the text of a document that comes in pieces, or none behind its last, so many milliseconds after the page began.
+    pub fn reads(&mut self, text: Option<&str>, at: f64) {
+        let text = text.map(|text| self.store.name(text));
+        let first = self.network.entries.first();
+        let first = first.map(|of| of.sent.destination);
+        assert_eq!(first, Some(Destination::Document), "its text was whole");
+        self.heard(0, Comes::Markup(text), at);
     }
 
     /// Says what came next of a request that has more than one answer, so many milliseconds behind its asking, and lets the paths go on that
@@ -774,7 +807,13 @@ impl Explorer<'_> {
                 Some(_) => std::mem::replace(comes, Comes::Bytes(Vec::new())),
                 None => comes.clone(),
             };
-            self.pages.hears(&mut self.world, given.open.id, &comes);
+            match comes {
+                Comes::Markup(text) => {
+                    let text = text.map(|text| Value::name(text.0));
+                    self.pages.feed(&mut self.world, text);
+                }
+                comes => self.pages.hears(&mut self.world, given.open.id, &comes),
+            }
             return;
         }
         of.open.retain(|open| open.id != given.open.id);
@@ -876,6 +915,15 @@ impl Network {
 }
 
 impl Requests {
+    /// What the same path knew as it began.
+    pub fn start(&self) -> Requests {
+        Requests {
+            page: self.page,
+            open: self.page.into_iter().collect(),
+            ..Requests::default()
+        }
+    }
+
     /// Whether one of them did not leave, for which a path waits for good.
     pub fn waits(&self) -> bool {
         self.unsent.iter().next().is_some()

@@ -147,7 +147,8 @@ impl Heard {
             ..opens(address)
         };
         self.renderer
-            .open(Document(number), (WORK, u64::MAX), &opens, bytes);
+            .open(Document(number), (WORK, u64::MAX), &opens);
+        self.renderer.reads(Document(number), 0, bytes, true);
     }
 
     /// Closes the channel. A renderer ends by itself then.
@@ -693,9 +694,8 @@ fn a_visit_finds_what_another_left() {
         before: 2,
         ..opens("https://a.test/p")
     };
-    heard
-        .renderer
-        .open(Document(1), (WORK, u64::MAX), &before, FIRST.as_bytes());
+    heard.renderer.open(Document(1), (WORK, u64::MAX), &before);
+    heard.renderer.reads(Document(1), 0, FIRST.as_bytes(), true);
     let first = solve(&mut heard, 1);
     assert_eq!(first.gaps, Vec::<String>::new());
     let states = first.did.iter().filter_map(|(_, did)| match did {
@@ -778,9 +778,10 @@ fn a_visit_finds_what_another_left() {
         behind: 1,
         ..opens("https://a.test/q")
     };
+    heard.renderer.open(Document(2), (WORK, u64::MAX), &found);
     heard
         .renderer
-        .open(Document(2), (WORK, u64::MAX), &found, SECOND.as_bytes());
+        .reads(Document(2), 0, SECOND.as_bytes(), true);
     let second = solve(&mut heard, 2);
     let title = title("https://b.test/,c=1,l,s,8,3,700,600,1600,true");
     let did: Vec<_> = second.did.into_iter().map(|(_, did)| did).collect();
@@ -855,9 +856,9 @@ fn stand_in(mode: &str) -> ! {
     let mut reader = Reader::default();
     let mut bytes = [0; 4096];
     let mut heard = 0;
-    while heard < 6 {
+    while heard < 5 {
         let count = channel.read(&mut bytes).expect("the zone's channel reads");
-        assert!(count > 0, "the zone sends six messages");
+        assert!(count > 0, "the zone sends five messages");
         reader.push(&bytes[..count]);
         while let Some(message) = reader.take().expect("the zone sends messages") {
             let _: ToRenderer = message;
@@ -1184,11 +1185,6 @@ fn a_renderer_that_breaks_the_conversation_is_ended() {
         heard.renderer.say(&ToRenderer::Opens {
             document: Document(2),
             bytes: Bytes::new(opens("http://a.test/").bytes()).expect("short"),
-            last: true,
-        });
-        heard.renderer.say(&ToRenderer::Body {
-            document: Document(2),
-            bytes: Bytes::new(*page).expect("short"),
             last: false,
         });
         let Some(is_expected) = is_expected else {
@@ -1317,6 +1313,7 @@ fn a_crash_is_stated() {
     );
     peer.send(frame(&ToRenderer::Body {
         document: Document(1),
+        at: 0,
         bytes: Bytes::new(*b"a").expect("short"),
         last: true,
     }));
