@@ -227,10 +227,13 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
             "size" => {
                 let (width, height) = words[1].split_once('x').expect("two sides");
                 let view = [width, height].map(|side| number(side) as u32);
-                return Changed::Window(Window {
-                    view,
-                    ..Window::default()
-                });
+                return Changed::Window(
+                    0,
+                    Window {
+                        view,
+                        ..Window::default()
+                    },
+                );
             }
             "move" => {
                 let at = [number(words[1]), number(words[2])];
@@ -348,7 +351,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let part = parts.next().map(String::from_iter);
                 is_closed = part.is_none();
                 let part = part.map(|part| Value::name(store.name(&part).0));
-                pages.feed(&mut world, part);
+                pages.feed(&mut world, 0, part);
             }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             Rest::Script(interpret::Rest::Missing(code)) => {
@@ -774,6 +777,21 @@ fn webassembly_is_as_in_chrome() {
 #[test]
 fn each_instruction_on_vectors_does_what_it_does_in_chrome() {
     check_in("wasm-vectors", &[MODES[0]]);
+}
+
+#[test]
+fn an_exception_goes_through_webassembly_as_in_chrome() {
+    check("wasm-exceptions");
+}
+
+#[test]
+fn no_instruction_catches_a_stack_that_is_too_deep_as_in_chrome() {
+    check_in("wasm-too-deep", &[MODES[0]]);
+}
+
+#[test]
+fn a_tag_and_an_exception_are_as_a_script_makes_them_in_chrome() {
+    check("wasm-tag");
 }
 
 #[test]
@@ -1583,6 +1601,7 @@ fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
     check("frame-replaced");
+    check("storage-frames");
 }
 
 #[test]

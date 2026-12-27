@@ -19,6 +19,8 @@ pub struct Compiled {
     pub signatures: Box<[u32]>,
     /// How many of its functions are imported.
     pub imported: u32,
+    /// Whether any of its functions catches exceptions.
+    pub catches: bool,
 }
 
 struct Entry {
@@ -33,6 +35,7 @@ pub struct Modules {
     all: Shelf<Entry>,
     index: Mutex<HashMap<Name, u32>>,
     signatures: Mutex<HashMap<Signature, u32>>,
+    by_number: Shelf<Signature>,
 }
 
 fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -44,7 +47,14 @@ impl Modules {
     pub fn signature(&self, of: &Signature) -> u32 {
         let mut all = held(&self.signatures);
         let next = u32::try_from(all.len()).expect("2^32 signatures");
-        *all.entry(of.clone()).or_insert(next)
+        *all.entry(of.clone()).or_insert_with(|| {
+            self.by_number.put(next, of.clone());
+            next
+        })
+    }
+
+    pub fn signature_of(&self, number: u32) -> &Signature {
+        self.by_number.get(number)
     }
 }
 
@@ -104,6 +114,7 @@ impl Store {
             Step::Done(module) => {
                 let signatures = module.types.iter().map(|of| self.wasm.signature(of));
                 Ok(Compiled {
+                    catches: module.code.iter().any(|code| !code.handlers.is_empty()),
                     signatures: signatures.collect(),
                     imported: module.imported(Kind::Func) as u32,
                     module: *module,

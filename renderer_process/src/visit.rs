@@ -145,10 +145,11 @@ fn sizes(of: &Sizes) -> Window {
     }
 }
 
-/// What the person did.
-pub fn done(input: &Given) -> Input {
+/// What the person did to a document, whose window has the number `own` in its page.
+pub fn done(own: u32, input: &Given) -> Input {
     match input {
-        Given::Window { window } => Input::Window(sizes(window)),
+        Given::Window { window } => Input::Window(own, sizes(window)),
+        Given::Retires => Input::Retires(own),
         Given::Pointer { pointer } => Input::Pointer(points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
         Given::Windows { change } => Input::Windows(became(change)),
@@ -157,6 +158,7 @@ pub fn done(input: &Given) -> Input {
             number: *number,
         },
         Given::Moves { address, replaces } => Input::Moves {
+            window: own,
             address: address.to_string(),
             replaces: *replaces,
         },
@@ -333,7 +335,7 @@ pub fn did((at, did): (f64, Done)) -> Told {
         Done::Left(of) => {
             let document = match &of {
                 Left::To { sent, .. } => sent.document,
-                _ => 0,
+                Left::Reload(document) | Left::Go(document, _) => *document,
             };
             (document, left(of))
         }
@@ -441,8 +443,8 @@ fn left(of: Left) -> Option<Did> {
         Left::To { sent, aim } => Did::Leaves {
             to: target(*sent, aim)?,
         },
-        Left::Reload => Did::Reloads,
-        Left::Go(delta) => Did::Goes {
+        Left::Reload(_) => Did::Reloads,
+        Left::Go(_, delta) => Did::Goes {
             delta: Delta(delta),
         },
     })

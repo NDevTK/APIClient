@@ -12,7 +12,7 @@ use crate::headers::Headers;
 use crate::member::{Built, does, steps, web};
 use crate::request::{self, How, Request};
 use crate::streams::body as stream;
-use crate::{exception, platform, tasks, window};
+use crate::{exception, platform, root, tasks};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::promise::Reaction;
@@ -53,12 +53,12 @@ fn kept(v: Value) -> Ref<Kept> {
 }
 
 fn caches(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Caches> {
-    let site = window::site(interpreter, mem);
-    if let Some(known) = mem.get(site).caches.some() {
+    let of = root::partition(interpreter, mem);
+    if let Some(known) = mem.get(of).caches.some() {
         return known;
     }
     let (new, _) = mem.make::<Caches>(0);
-    mem.edit(site).caches = new;
+    mem.edit(of).caches = new;
     new
 }
 

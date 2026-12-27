@@ -20,6 +20,7 @@ pub enum Trap {
     NullFunction,
     Signature,
     SegmentAccess,
+    NullException,
 }
 
 impl Trap {
@@ -35,6 +36,7 @@ impl Trap {
             Trap::NullFunction => "null function",
             Trap::Signature => "function signature mismatch",
             Trap::SegmentAccess => "element segment out of bounds",
+            Trap::NullException => "rethrowing null value",
         }
     }
 }

@@ -284,7 +284,7 @@ impl Pages<'_> {
     pub fn moves(&mut self, world: &mut World) {
         let interpreter = &mut self.interpreter;
         interpreter.stand(&world.mem, Self::path(world));
-        let document = world.mem.get(world.anchor::<crate::Page>()).document;
+        let document = Self::document(world);
         let mem = &mut world.mem;
         for (document, _) in frames::documents(interpreter, mem) {
             frames::within_that_of(interpreter, mem, document, rendering::moves);
@@ -301,7 +301,7 @@ impl Pages<'_> {
     ) -> Option<(Moves, Option<f64>)> {
         let interpreter = &mut self.interpreter;
         interpreter.stand(&world.mem, Self::path(world));
-        let document = world.mem.get(world.anchor::<crate::Page>()).document;
+        let document = Self::document(world);
         let mem = &mut world.mem;
         if beside(interpreter, mem) != motion.beside {
             return None;
@@ -337,7 +337,7 @@ impl Pages<'_> {
     pub fn shows(&self, world: &World) -> Option<Shows> {
         let mem = &world.mem;
         let interpreter = &self.interpreter;
-        let document = mem.get(world.anchor::<crate::Page>()).document;
+        let document = Self::document(world);
         let mut shows = beside(interpreter, mem);
         shows[0] = mix(shows[0], Changes::count(mem, document));
         (!tasks::is_render_blocked(interpreter, mem)).then_some(shows)
@@ -354,7 +354,7 @@ impl Pages<'_> {
         let interpreter = &mut self.interpreter;
         interpreter.stand(&world.mem, Self::path(world));
         if painting.all.is_empty() {
-            let document = world.mem.get(world.anchor::<crate::Page>()).document;
+            let document = Self::document(world);
             painting.all.push(One::new(document, None));
             painting.beside = beside(interpreter, &world.mem);
             painting.count = Changes::count(&world.mem, document);

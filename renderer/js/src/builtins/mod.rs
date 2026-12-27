@@ -43,6 +43,7 @@ pub mod symbol;
 pub mod text;
 pub mod typed_array;
 pub mod wasm;
+mod wasm_thrown;
 
 /// A built-in function that takes one step.
 pub type Now = fn(&mut Call<'_, '_>) -> Result<Value, Stop>;

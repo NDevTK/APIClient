@@ -5,11 +5,13 @@
 //! the order they were asked for, and so does this.
 
 use crate::frames;
+use crate::loading;
 use crate::member::web;
 use crate::security_policy;
 use crate::tasks;
 use crate::trusted_types::{self, Kind};
 use crate::window;
+use crate::worker;
 use renderer_base::Text;
 use renderer_dom::node;
 use renderer_heap::{Mem, Ref, Value};
@@ -137,9 +139,27 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
 
 /// Makes a window with a document in the place of the interpreter's, at the same address and with all that is not of a document
 /// but of who shows it. Nothing runs in the old one any more.
-pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<renderer_dom::node::Node> {
+///
+/// `is_alone`: whether no document is in this renderer but those in this one.
+pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_alone: bool) {
     let (old, realm) = (window::window(interpreter, mem), interpreter.realm);
-    frames::clear(interpreter, mem, realm);
-    interpreter.renew(mem);
-    window::renew(interpreter, mem, old)
+    let frame = mem.get(old).frame;
+    match is_alone {
+        true => {
+            frames::drop_requests(interpreter, mem, realm);
+            worker::is_left(interpreter, mem, realm);
+            interpreter.renew(mem);
+        }
+        false => {
+            let number = mem.get(frame).shown;
+            let new = frames::is_joined(interpreter, mem, (frame, number));
+            interpreter.enter_realm(mem, new);
+        }
+    }
+    window::renew(interpreter, mem, old);
+    loading::begin(interpreter, mem, frame);
+    let of = mem.edit(frame);
+    (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
+    (of.deferred, of.phase) = (0.0, 0);
+    frames::sweep(interpreter, mem);
 }

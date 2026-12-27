@@ -185,7 +185,7 @@ record! {
 choice! {
     /// What the person does to the page that they have before them.
     pub enum Input {
-        /// The window that the page is in has these sizes from now on.
+        /// The window that the document is in has these sizes from now on.
         Window { window: Window, } = 1,
         Pointer { pointer: Pointer, } = 2,
         Key { key: Key, } = 3,
@@ -198,7 +198,7 @@ choice! {
         /// A document of another renderer has a window go somewhere whose container is in this one, which asks for it as a frame's document, with
         /// this number.
         FrameGoes { window: Navigable, number: u32, } = 7,
-        /// A document of another renderer has the page go to this address, which is its own but for the fragment.
+        /// A document of another renderer has this one go to this address, which is its own but for the fragment.
         Moves { address: Str<{ ToRenderer::ADDRESS }>, replaces: bool, } = 8,
         /// The other end of this port, or its owner, is gone, and all that it posted came.
         PortCloses { port: Port, } = 9,
@@ -209,6 +209,8 @@ choice! {
         Turns { window: Navigable, by: Place, } = 12,
         /// They did something in a document in one of its frames that another renderer has: HTML §6.4.2 "activation notification".
         Touches = 13,
+        /// Another renderer has the next document of its window, or none is left there: it hears of that and is gone.
+        Retires = 14,
     }
 }
 

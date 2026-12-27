@@ -11,7 +11,7 @@ use crate::crypto::uuid;
 use crate::event;
 use crate::exception;
 use crate::fragment::Why;
-use crate::frames::{self, Frame};
+use crate::frames;
 use crate::given::Given;
 use crate::indexed_db::members;
 use crate::javascript;
@@ -826,7 +826,7 @@ fn navigate(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
     send(s, r);
 }
 
-/// The request of a navigation goes to who runs the page, or to the frame that it is for.
+/// The request of a navigation goes to the frame that it is for, or to who runs the page where that is a new window or a file.
 pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
     let aim = Aim::of(s.interpreter.store, s.mem, r);
     let to = s.mem.get(r).address;
@@ -834,34 +834,13 @@ pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
         None => frames::chosen(s.interpreter, s.mem, &aim.window),
         Some(_) => None,
     };
-    if frame.is_some_and(|frame| !frames::may_go(s.interpreter, s.mem, frame, to)) {
-        // Chrome 159 says so on the console, and to no script.
-        return;
-    }
-    let Some(frame) = elsewhere(s, &aim) else {
-        let own = Aim {
-            window: String::new(),
-            ..aim.clone()
-        };
-        let is_own = frames::chosen(s.interpreter, s.mem, &aim.window).is_some();
-        let aim = if is_own && aim.download.is_none() {
-            own
-        } else {
-            aim
-        };
-        aim.give(s.interpreter.store, s.mem, r);
+    let Some(frame) = frame else {
         return request::ask(s.interpreter, s.mem, r);
     };
-    frames::navigate(s.interpreter, s.mem, frame, r);
-}
-
-/// The frame that a navigation is for, if it is not the page's own.
-fn elsewhere(s: &mut Step<'_, '_>, aim: &Aim) -> Option<Ref<Frame>> {
-    let frame = match aim.download {
-        None => frames::chosen(s.interpreter, s.mem, &aim.window),
-        Some(_) => None,
-    };
-    frame.filter(|frame| *frame != frames::top(s.interpreter, s.mem))
+    // Chrome 159 says so on the console, and to no script.
+    if frames::may_go(s.interpreter, s.mem, frame, to) {
+        frames::navigate(s.interpreter, s.mem, frame, r);
+    }
 }
 
 /// What `depart` is given for the request. `by`: the button or the form, and the entries of what is posted, or nulls.

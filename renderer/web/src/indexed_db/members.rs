@@ -12,7 +12,7 @@ use super::{
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, attribute, does, next_type_error, steps, type_error, web};
-use crate::outside;
+use crate::root;
 use crate::{blob, clone, platform};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -167,7 +167,7 @@ pub const FACTORY: &[Built] = &[
         if version.as_number() == Some(0.0) {
             return Err(type_error(call, "The version provided must not be 0."));
         }
-        if !outside::has_origin(call.interpreter, call.mem) {
+        if !root::has_origin(call.interpreter, call.mem) {
             let why = "access to the Indexed Database API is denied in this context.";
             return Err(exception::throw(call, "SecurityError", why));
         }

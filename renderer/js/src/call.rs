@@ -173,8 +173,7 @@ impl<'s> Interpreter<'s> {
                 return self.not_callable(mem, &call);
             };
             if call.arguments.count > MOST_ARGUMENTS {
-                let text = "Maximum call stack size exceeded";
-                return Leave::Throw(self.error(mem, Intrinsic::RangeErrorPrototype, text));
+                return Leave::Throw(self.too_deep(mem));
             }
             let object = mem.get(r);
             match object.class() {

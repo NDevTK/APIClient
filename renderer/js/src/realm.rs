@@ -7,6 +7,7 @@ use crate::modules;
 use crate::object::{Accessor, Class, Elements, Object, ObjectValue, array, flag, function, tag};
 use crate::property::{Key, Place};
 use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId, WRITABLE};
+use crate::wasm::Tag;
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{Frame, List, Mem, Ref, Stack, Value, record};
 
@@ -127,6 +128,9 @@ intrinsics! {
     WasmMemoryPrototype = Ordinary ObjectPrototype,
     WasmTablePrototype = Ordinary ObjectPrototype,
     WasmGlobalPrototype = Ordinary ObjectPrototype,
+    WasmTagPrototype = Ordinary ObjectPrototype,
+    WasmExceptionPrototype = Ordinary ObjectPrototype,
+    WasmJsTag = WasmTag WasmTagPrototype,
     WasmCompileErrorPrototype = Ordinary ErrorPrototype,
     WasmLinkErrorPrototype = Ordinary ErrorPrototype,
     WasmRuntimeErrorPrototype = Ordinary ErrorPrototype,
@@ -190,6 +194,8 @@ intrinsics! {
     WasmMemoryConstructor = Native FunctionPrototype,
     WasmTableConstructor = Native FunctionPrototype,
     WasmGlobalConstructor = Native FunctionPrototype,
+    WasmTagConstructor = Native FunctionPrototype,
+    WasmExceptionConstructor = Native FunctionPrototype,
     WasmCompileErrorConstructor = Native ErrorConstructor,
     WasmLinkErrorConstructor = Native ErrorConstructor,
     WasmRuntimeErrorConstructor = Native ErrorConstructor,
@@ -453,6 +459,7 @@ impl Interpreter<'_> {
             const NUMBER: Home = Intrinsic::NumberPrototype as Home;
             const BOOLEAN: Home = Intrinsic::BooleanPrototype as Home;
             const ARRAY: Home = Intrinsic::ArrayPrototype as Home;
+            const JS_TAG: Home = Intrinsic::WasmJsTag as Home;
             match this {
                 FUNCTION => {
                     new.set_own_cell(function::CODE, Value::int(builtins::NOTHING as i32));
@@ -468,6 +475,10 @@ impl Interpreter<'_> {
                     let (elements, _) = mem.make::<Elements>(0);
                     let elements = Value::handle::<{ tag::STATE }, _>(elements);
                     mem.edit(r).set_own_cell(array::ELEMENTS, elements);
+                }
+                JS_TAG => {
+                    let tag = Tag::of_scripts(mem, self.store, Value::object(r));
+                    mem.edit(r).set_own_cell(0, Tag::value(tag));
                 }
                 _ => {}
             }
@@ -596,7 +607,7 @@ impl Interpreter<'_> {
                         // ECMAScript gives the global object no accessor: those that it has are a Window's.
                         const INTERFACES: std::ops::RangeInclusive<Home> =
                             Intrinsic::WasmModulePrototype as Home
-                                ..=Intrinsic::WasmGlobalPrototype as Home;
+                                ..=Intrinsic::WasmExceptionPrototype as Home;
                         let is_own = native.home < HOMES
                             && native.home != Intrinsic::Global as Home
                             && !INTERFACES.contains(&native.home);
