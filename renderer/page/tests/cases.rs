@@ -935,6 +935,11 @@ fn what_is_in_a_block_goes_down_in_it_as_in_chrome() {
 }
 
 #[test]
+fn cycles_and_cut_shorthands_are_those_of_chrome() {
+    check("cut-shorthands");
+}
+
+#[test]
 fn any_value_is_told_from_none_as_in_chrome() {
     check("any-values");
 }

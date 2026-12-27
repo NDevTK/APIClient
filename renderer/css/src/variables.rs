@@ -183,13 +183,14 @@ impl Cut {
         })
     }
 
-    /// Goes on. `is_looked_through`: once it is invalid the names behind it are asked for all the same, for one that is in a cycle.
+    /// Goes on. The names behind one that is invalid are asked for all the same, since they may be in a cycle with this. `is_in_cycle`: it is
+    /// known to be, and as in Chrome 159 no fallback behind that counts any more.
     pub fn step(
         &self,
         store: &Store,
         from: &Sources<'_>,
         own: &mut Putting,
-        is_looked_through: bool,
+        is_in_cycle: bool,
     ) -> Put {
         let Putting { to, at, is_invalid } = own;
         let own: Vec<u16> = self.text.units().collect();
@@ -206,9 +207,6 @@ impl Cut {
             to.len() <= MOST
         };
         while let Some(piece) = self.pieces.get(*at) {
-            if *is_invalid && !is_looked_through {
-                break;
-            }
             *at += 1;
             let (value, fallback) = match piece {
                 Piece::Units(range) => {
@@ -237,6 +235,9 @@ impl Cut {
                 (Some(value), behind) => {
                     *is_invalid |= !put(&value.units().collect::<Vec<_>>());
                     *at = behind.map_or(*at, |behind| behind as usize);
+                }
+                (None, Some(behind)) if is_in_cycle => {
+                    (*is_invalid, *at) = (true, *behind as usize);
                 }
                 (None, Some(_)) => {}
                 (None, None) => *is_invalid = true,
