@@ -680,6 +680,13 @@ pub fn own(
             place: Place::Computed,
         });
     }
+    // "Named property visibility": but for [LegacyOverrideBuiltIns] a property that a page gave the object hides the name.
+    if let Key::Name(name) = key
+        && home != Home::HTMLFormElement
+        && interpreter.own_name(mem, r, name).is_some()
+    {
+        return None;
+    }
     let named_of = match home {
         Home::HTMLFormElement => Some((r, true)),
         Home::HTMLFormControlsCollection => Some((root_of(mem, r), false)),
@@ -789,6 +796,30 @@ pub const CONTROLS: &[Built] = &[does("namedItem", |call| {
     let found = forms::named(call.interpreter, call.mem, form, name, false);
     Ok(found.unwrap_or(Value::NULL))
 })];
+
+/// Whether an interface "supports indexed properties": those that `indices` counts.
+pub fn has_indices(home: Home) -> bool {
+    is_collection(home)
+        || plugins::is_list(home)
+        || svg::is_list(home)
+        || matches!(
+            home,
+            Home::HTMLAllCollection
+                | Home::HTMLSelectElement
+                | Home::HTMLFormElement
+                | Home::Window
+                | Home::DOMTokenList
+                | Home::NamedNodeMap
+                | Home::FileList
+                | Home::DOMRectList
+                | Home::DOMStringList
+                | Home::TouchList
+                | Home::DataTransferItemList
+                | Home::CSSStyleDeclaration
+                | Home::CSSRuleList
+                | Home::StyleSheetList
+        )
+}
 
 /// How many indices an object of the web has beside its properties.
 pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> u32 {

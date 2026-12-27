@@ -518,7 +518,7 @@ mod tests {
     use super::*;
     use apiclient_messages::picture::Area;
     use apiclient_messages::sockets::{Hears, Says};
-    use apiclient_messages::streams::Ends;
+    use apiclient_messages::streams::{Ends, Wants};
     use apiclient_messages::{
         Bytes, Cache, Credentials, Destination, End, FrameOf, List, Mode, On, Redirect, Str, Waits,
         Way,
@@ -574,6 +574,7 @@ mod tests {
             integrity: Str::new("").unwrap(),
             headers,
             bytes,
+            wants: Wants::Whole,
         }
     }
 
@@ -592,6 +593,7 @@ mod tests {
             integrity,
             headers,
             bytes,
+            wants,
             ..
         } = ask(document, request, 0, None)
         else {
@@ -622,6 +624,7 @@ mod tests {
             integrity,
             headers,
             bytes,
+            wants,
         }
     }
 
@@ -843,6 +846,7 @@ mod tests {
                 integrity,
                 headers,
                 bytes,
+                wants,
                 ..
             } => ToHost::Ask {
                 document,
@@ -862,6 +866,7 @@ mod tests {
                 integrity,
                 headers,
                 bytes,
+                wants,
             },
             _ => unreachable!("it is one"),
         };

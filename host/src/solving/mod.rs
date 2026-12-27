@@ -19,6 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use apiclient_messages::picture::{Area, Frame};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
+use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Content, Did, Input, Opens};
 use apiclient_messages::{
     Destination, Document, Field, On, Paths, Request, ToHost, ToRenderer, Waits,
@@ -805,11 +806,11 @@ impl Solving {
                 ..
             }) = outcome
             {
-                zone.net.drop_stream(stream);
+                zone.fetch.drop_stream(zone.net, stream);
             }
             return;
         };
-        if owed.asked.destination == Destination::Events {
+        if owed.asked.wants != Wants::Whole {
             return page.begins(owed, outcome, zone);
         }
         let sheet = Sheet::of(&owed.asked, &outcome);
@@ -1070,7 +1071,8 @@ impl Visited {
         for is_visits in [true, false] {
             if self.worker(is_visits).as_ref().is_none_or(is_gone) {
                 let all = self.streams.take_of(is_visits);
-                all.into_iter().for_each(|send| zone.net.drop_stream(send));
+                all.into_iter()
+                    .for_each(|send| zone.fetch.drop_stream(zone.net, send));
             }
         }
         if self.visit.as_ref().is_none_or(is_gone) {

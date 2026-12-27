@@ -15,6 +15,10 @@ pub const TILE_BYTES: usize = (TILE * TILE * 4) as usize;
 pub const HOLDS: usize = 64;
 /// How many layers a frame has at most.
 pub const LAYERS: u32 = 32;
+/// How much of a picture the window filters for a frame, in pixels that go through a step as `raster::filter::Made::cost` counts them: a head
+/// or a menu, and not a whole window. It is about 13 ms of the thread that has the toolbar and the close button too, so the zone counts for
+/// itself. What is beyond it the renderer draws into its own picture.
+pub const FILTERED: u64 = 3 << 18;
 /// How many steps a filter of what is below a layer has at most.
 pub const STEPS: usize = 8;
 /// How many pictures a renderer has at most that were not shown.

@@ -1,0 +1,37 @@
+<!doctype html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+// The server sends the head, and each of these pieces 100 ms behind the one before.
+const pieces = (parts, more = "", as = encodeURIComponent) => `/pieces?${more}parts=${parts.map(as).join("|")}`;
+const three = more => pieces(["aaa", "bbb", "ccc"], more);
+const X = (name, url, { on, ...with_ } = {}) => new Promise(done => {
+  const x = new XMLHttpRequest();
+  x.open("GET", url);
+  Object.assign(x, with_);
+  for (const type of ["readystatechange", "loadstart", "progress", "load", "error", "abort", "timeout", "loadend"]) {
+    x.addEventListener(type, e => {
+      let is;
+      try { is = JSON.stringify(x.responseText); } catch (e) { is = x.response === null ? "null" : x.response.constructor.name; }
+      print(name, type, x.readyState, x.status, is, e instanceof ProgressEvent ? [e.lengthComputable, e.loaded, e.total] : "");
+      on?.(e, x);
+      if (type === "loadend") done();
+    });
+  }
+  x.send();
+});
+const plain = "type=application/x-a&";
+(async () => {
+  await X("xhr", three(plain));
+  await X("xhr with a length", three(`length=9&${plain}`));
+  await X("xhr of parts of characters", pieces(["%E2%82", "%AC-%F0%9F", "%98", "%80%FF"], plain, String));
+  await X("xhr of json", pieces(["{", "}"], plain), { responseType: "json" });
+  await X("xhr of bytes", three(plain), { responseType: "arraybuffer" });
+  await X("xhr of nothing", `/pieces?${plain}none`);
+  await X("xhr cut", three(`ends=cut&length=20&${plain}`));
+  await X("xhr aborted", three(`ends=stays&${plain}`), { on: (e, x) => { if (e.type === "progress" && e.loaded === 6) x.abort(); } });
+  await X("xhr too late", three(`ends=stays&${plain}`), { timeout: 250 });
+  await X("xhr not found", three(`status=404&${plain}`));
+  await X("xhr of quick pieces", pieces(["a", "b", "c", "d", "e"], `gap=30&${plain}`));
+  print("done");
+})();
+</script>

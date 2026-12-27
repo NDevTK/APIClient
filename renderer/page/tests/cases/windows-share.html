@@ -1,0 +1,51 @@
+<!doctype html><script>/*print*/</script>
+<body><p id=foo class="a b">p</p><iframe id=one></iframe><iframe id=two></iframe>
+<script>
+const tries = f => { try { return String(f()); } catch (e) { return `${e.name}: ${e.message}`; } };
+// An element of one window reacts to what the script of another does with it.
+const one = document.getElementById("one").contentWindow, two = document.getElementById("two").contentWindow, heard = [];
+class Own extends HTMLElement {
+  static observedAttributes = ["title"];
+  connectedCallback() { heard.push(`connected ${this.ownerDocument === document}`); }
+  disconnectedCallback() { heard.push("disconnected"); }
+  adoptedCallback() { heard.push("adopted"); }
+  attributeChangedCallback(name, old, now) { heard.push(`${name} ${old} ${now}`); }
+}
+customElements.define("own-one", Own);
+const own = document.createElement("own-one");
+two.document.body.append(own);
+two.Element.prototype.setAttribute.call(own, "title", "x");
+one.document.body.append(own);
+own.remove();
+print(heard.join(", "));
+class Theirs extends one.HTMLElement { connectedCallback() { heard.push("theirs"); } }
+heard.length = 0;
+one.customElements.define("own-two", Theirs);
+one.document.body.innerHTML = "<own-two></own-two>";
+print(heard.join(", "), one.document.body.firstChild instanceof Theirs, customElements.get("own-two"));
+// A document that a script writes to, from without, and what the constructors and the callbacks in it write.
+two.document.write("<p>a");
+two.document.close();
+print(two.document.body.innerHTML, document.body.firstChild.textContent);
+two.document.open();
+two.customElements.define("own-three", class extends two.HTMLElement {
+  constructor() { super(); heard.push(tries(() => two.document.write("no"))); }
+  connectedCallback() { two.document.write("<i>b</i>"); }
+});
+two.document.write("<own-three></own-three><p>c");
+two.document.close();
+print(heard.pop(), "|", two.document.body?.innerHTML);
+// What an object of the web has under an index or a name.
+const list = document.getElementsByTagName("p"), names = list[0].classList, strictly = Function("o", "k", "'use strict'; o[k] = 1; return o[k];");
+for (const [of, key] of [[list, "0"], [list, "9"], [list, "foo"], [names, "0"], [names, "7"], [window, "0"], [window, "9"], [document.styleSheets, "0"]]) {
+  print(tries(() => Object.defineProperty(of, key, { value: 1 })), "|", tries(() => strictly(of, key)), "|", Reflect.set(of, key, 1), of[key] === 1);
+}
+print(tries(() => Object.defineProperty(list, "0", { get() {} })), tries(() => Object.defineProperty(document.createElement("select"), "0", { get() {} })));
+list.late = 5;
+list[0].id = "late";
+print(list.late, list.namedItem("late") === list[0]);
+const select = document.createElement("select");
+select[2] = new Option("a"); select[4000000000] = new Option("b");
+print(select.length);
+print(tries(() => navigator.sendBeacon("/echo", new ReadableStream)));
+</script>
