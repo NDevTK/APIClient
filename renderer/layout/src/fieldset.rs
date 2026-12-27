@@ -37,6 +37,7 @@ impl BoxStyle {
             bar: self.bar,
             holds: self.holds,
             skips: self.skips,
+            justify_items: self.justify_items,
             ..BoxStyle::anonymous()
         };
         let own = BoxStyle {
@@ -74,6 +75,7 @@ fn aligned(legend: &BoxNode, whole: LayoutUnit, width: LayoutUnit, is_rtl: bool)
         (None, _) => to_end(),
         (_, None) => LayoutUnit::ZERO,
         _ => match legend.text.align {
+            _ if legend.text.divides => LayoutUnit::ZERO,
             TextAlign::Center => rest.half(),
             TextAlign::Left if is_rtl => to_end(),
             TextAlign::Right if !is_rtl => to_end(),
