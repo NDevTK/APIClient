@@ -36,6 +36,8 @@ choice! {
             paths: Paths,
             /// In the solver's units (renderer/base/src/work.rs).
             work: u32,
+            /// How many bytes its paths may take together, and no more than the sandbox allows.
+            memory: u64,
         } = 1,
         /// The next bytes of the `visit::Opens` of a document, before any of its own, and whether they are the last.
         Opens {
@@ -53,6 +55,8 @@ choice! {
         Solve {
             document: Document,
             work: u32,
+            /// The same as in `Commit`, from now on. What its paths can do without goes where it is less than they have.
+            memory: u64,
             /// How many milliseconds are gone since the page began: the clock of a visit goes no further.
             at: u32,
         } = 3,
@@ -150,6 +154,8 @@ choice! {
             at: u32,
             /// How many `Input`s of the document it had by then.
             inputs: u32,
+            /// How many bytes the renderer has, all documents together.
+            memory: u64,
         } = 3,
         /// The renderer ends at a check of its own, which it states with its place.
         Crashed {
