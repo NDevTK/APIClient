@@ -2,14 +2,14 @@
 
 use crate::images::Files;
 use crate::sockets::Socket;
-use apiclient_messages::streams::{Comes as Told, Ends as How};
+use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
     Request, Str, ToHost, ToRenderer, Way,
 };
 use renderer_solver::{
     Answer, Ask, Came, Comes, Destination as For, Ends, Filter as Seen, Heard, Reply, Says, Sent,
-    fragment_of,
+    Wants, fragment_of,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -26,7 +26,6 @@ struct Open {
     image: Option<String>,
     is_frames: bool,
     is_media: bool,
-    is_visits: bool,
     /// The answer as far as it came.
     reply: Reply,
 }
@@ -121,7 +120,6 @@ impl Requests {
             image,
             is_frames: ask.sent.destination == For::Frame,
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
-            is_visits,
             reply: Reply::default(),
         };
         self.open.insert(request, open);
@@ -155,6 +153,14 @@ impl Requests {
     /// The zone's number of a request, or none for one that was never asked for.
     pub fn number(&self, document: Document, number: u32) -> Option<Request> {
         self.numbers.get(&(document, number)).copied()
+    }
+
+    /// The page read so many more bytes of the answer to a request.
+    pub fn takes(&self, page: Document, number: u32, bytes: u32, say: &dyn Fn(&ToHost)) {
+        let request = self.number(page, number).expect("a request with an answer");
+        if self.open.contains_key(&request) {
+            say(&ToHost::Taken { request, bytes });
+        }
     }
 
     /// The page does this at this moment with the request that its solver calls by this number: what of it the solver hears, if anything.
@@ -205,19 +211,13 @@ impl Requests {
             let (document, number) = (open.document, open.number);
             let comes = match comes {
                 Told::Head => Comes::Head(std::mem::take(&mut open.reply)),
-                Told::Bytes { bytes } => {
-                    if open.is_visits {
-                        let bytes = bytes.len() as u32;
-                        say(&ToHost::Taken { request, bytes });
-                    }
-                    Comes::Bytes(bytes.to_vec())
-                }
+                Told::Bytes { bytes } => Comes::Bytes(bytes.to_vec()),
                 Told::Ends { how } => {
                     self.open.remove(&request);
                     Comes::Ends(match how {
-                        How::Whole => Ends::Whole,
-                        How::Failed => Ends::Failed,
-                        How::Refused => Ends::Refused,
+                        Ended::Whole => Ends::Whole,
+                        Ended::Failed => Ends::Failed,
+                        Ended::Refused => Ends::Refused,
                     })
                 }
             };
@@ -405,6 +405,7 @@ fn asking(
         frame,
         loads: _,
         says: _,
+        wants,
     } = &*ask.sent;
     let frame = match frame {
         Some(of) => Some(FrameOf {
@@ -481,6 +482,11 @@ fn asking(
         integrity: Str::new(integrity)?,
         headers: u32::try_from(headers.len()).ok()?,
         bytes: body.as_ref().map(|_| count as u32),
+        wants: match wants {
+            Wants::Whole => How::Whole,
+            Wants::Pieces => How::Pieces,
+            Wants::Sniffed => How::Sniffed,
+        },
     }];
     for (name, value) in headers {
         messages.push(ToHost::AskHeader {

@@ -11,10 +11,9 @@ use renderer_html::{Parser, Place};
 use renderer_js::interpret;
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_layout::lines::{Drawn, Metrics, There};
+use renderer_layout::lines::{Drawn, Metrics, Others, There, Units};
 use renderer_layout::style::TextStyle;
 use renderer_page::{Answer, By, Faces, Gives, Leaves, Pages, Rest, Visit};
-use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -443,16 +442,22 @@ impl Faces for Late {
         self.ahem.metrics(style)
     }
 
-    fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
+    fn advances(
+        &mut self,
+        style: &TextStyle,
+        text: &[u16],
+        units: Units,
+        to: &mut Vec<f32>,
+    ) -> Others {
         assert!(
             self.is_there.load(Ordering::Relaxed),
             "measured before it came"
         );
-        self.ahem.advances(style, units, to);
+        self.ahem.advances(style, text, units, to)
     }
 
-    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
-        self.ahem.glyphs(style, units, range)
+    fn glyphs(&mut self, style: &TextStyle, text: &[u16], units: Units) -> Vec<Drawn> {
+        self.ahem.glyphs(style, text, units)
     }
 
     fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {

@@ -1,8 +1,7 @@
 //! HTML §4.12.5.1.4 Text styles and §4.12.5.1.12 Drawing text to the bitmap: a text prepared in the font of a state, and its measures.
 //!
-//! Residual. Not covered: `lang`, which a text is not shaped by, and a text that goes both ways. The next diffs build: the language of a
-//! `TextStyle`, which layout wants as well; and UAX #9. Absence shows as: Arabic with an English word in it whose halves have changed
-//! places.
+//! Residual. Not covered: `lang`, which a text is not shaped by. The next diff builds: the language of a `TextStyle`, which layout wants as
+//! well. Absence shows as: Chinese glyphs in a Japanese text.
 
 use super::state::{self, cell};
 use super::{Context, element, known, style};
@@ -38,8 +37,7 @@ pub struct Set {
     pub baseline: f32,
     /// Which part of its width is before that place.
     share: f32,
-    /// How wide each unit is.
-    advances: Vec<f32>,
+    width: f32,
     measures: Measures,
 }
 
@@ -174,16 +172,18 @@ impl Set {
                 TextStyle::of(store, &style, &PageFaces::default()).is_rtl
             }
         };
-        let written = declarations(store, s.mem, state);
+        let mut written = declarations(store, s.mem, state);
+        if is_rtl {
+            written.push_str(";direction:rtl");
+        }
         let style = style(s.interpreter, s.mem, &written);
         match faces(s)?.there(&style, &units) {
             There::Yes => {}
             There::Comes => return Err(Next::Outside),
             There::Never => return Err(Next::Gap(NO_FONT)),
         }
-        let mut advances = Vec::with_capacity(units.len());
         let faces = faces(s)?;
-        faces.advances(&style, &units, &mut advances);
+        let (_, width) = faces.line(&style, &units);
         let measures = Measures::of(faces, &style);
         let word = |at: u32| state::text_of(store, s.mem, state, at);
         let share = match (word(cell::ALIGN).as_str(), is_rtl) {
@@ -197,13 +197,13 @@ impl Set {
             style,
             written,
             share,
-            advances,
+            width,
             measures,
         })
     }
 
     pub fn width(&self) -> f32 {
-        self.advances.iter().sum()
+        self.width
     }
 
     /// How much of the width is left of the place that is given.
@@ -215,7 +215,7 @@ impl Set {
     fn sides(&self, faces: &mut (dyn Faces + Send)) -> Rect {
         let mut all: Option<Rect> = None;
         let set = Drawn::new(self.style.font.size.get(), &Matrix::IDENTITY);
-        for glyph in faces.glyphs(&self.style, &self.units, 0..self.units.len()) {
+        for glyph in faces.line(&self.style, &self.units).0 {
             let own = set.outline(&glyph.face, glyph.glyph, [0.0; 2]);
             let Some(own) = own.and_then(|path| path.bounds()) else {
                 continue;

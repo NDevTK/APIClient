@@ -8,7 +8,7 @@
 use crate::act::{Next, Stands};
 use crate::attack::{Attack, Finding, Sites};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
-use crate::network::{Given, Left, Marks, Network, Then};
+use crate::network::{Given, Left, MADE, Made, Marks, Network, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
@@ -27,7 +27,7 @@ use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
-use renderer_page::source::{Class, source as source_of};
+use renderer_page::source::{Class, STATUS, replied_to, source as source_of};
 use renderer_page::{Faces, Noted, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -88,6 +88,8 @@ pub(crate) struct Aim {
     rank: Rank,
     /// The path is only to find the text, and is one like any other with it, whose questions are new behind so many.
     fills: Option<u32>,
+    /// How many made up replies the path had that it is led after.
+    pub made: u32,
 }
 
 impl Seek {
@@ -115,11 +117,12 @@ impl Aim {
             rank: attack.rank.clone(),
             attack: Some(attack),
             fills: None,
+            made: 0,
         }
     }
 
     /// To go on with the text from there.
-    pub fn fill(questions: u32) -> Aim {
+    pub fn fill(of: &Way) -> Aim {
         Aim {
             question: u32::MAX,
             before: Trail::default(),
@@ -132,7 +135,8 @@ impl Aim {
             mark: Mark::default(),
             attack: None,
             rank: Rank::default(),
-            fills: Some(questions),
+            fills: Some(of.questions()),
+            made: of.made.len(),
         }
     }
 
@@ -196,11 +200,11 @@ pub(crate) enum Item {
 }
 
 impl Item {
-    /// How many acts its path has, those included that it is due.
-    pub fn acts(&self) -> usize {
+    /// How many acts its path has, those included that it is due, and made up replies: see [`Way::count_steps`].
+    pub fn steps(&self) -> usize {
         match self {
-            Item::World(path) => path.stand.way.count_acts(),
-            Item::Seek(seek) => seek.of.count_acts(),
+            Item::World(path) => path.stand.way.count_steps(),
+            Item::Seek(seek) => seek.of.count_steps(),
             Item::Attack(attack) => attack.count_acts(),
         }
     }
@@ -331,6 +335,11 @@ pub enum Did {
         says: Says,
         bytes: Vec<u8>,
     },
+    /// It read so many more bytes of the answer to the request of this number.
+    Took {
+        number: u32,
+        bytes: u32,
+    },
 }
 
 /// What came of the other answers.
@@ -406,6 +415,8 @@ pub struct Explorer<'s> {
     pub(crate) reached: BTreeSet<String>,
     /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
     pub(crate) outside: Vec<Waiting>,
+    /// How often something came.
+    heard: u32,
     pub ended: Vec<End>,
     pub counts: Counts,
     /// How many functions of the page some path called.
@@ -504,6 +515,7 @@ impl<'s> Explorer<'s> {
             unreached: BTreeSet::new(),
             reached: BTreeSet::new(),
             outside: Vec::new(),
+            heard: 0,
             ended: Vec::new(),
             counts: Counts::default(),
             called: 0,
@@ -540,6 +552,7 @@ impl<'s> Explorer<'s> {
     /// are any.
     pub fn hears(&mut self) -> bool {
         self.picture_hears();
+        self.heard = self.heard.wrapping_add(1);
         let waiting = std::mem::take(&mut self.outside);
         let is_heard = !waiting.is_empty();
         for path in waiting {
@@ -878,6 +891,9 @@ impl<'s> Explorer<'s> {
         way.later = Later::behind(&way, of, source, held.clone());
         way.due = of.all_acts(way.acts.len());
         let known = of.source(source).expect("a plan is for a source");
+        if held != known.visit && self.is_status(source) {
+            way.force();
+        }
         way.reads(Source {
             held,
             facts: self.texts(source),
@@ -1144,10 +1160,7 @@ impl<'s> Explorer<'s> {
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
-                let at = self.since();
-                let all = self.pages.happened(&mut self.world);
-                self.did
-                    .extend(all.into_iter().map(|of| (at, Did::Here(of))));
+                self.happened(&here);
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();
@@ -1172,6 +1185,10 @@ impl<'s> Explorer<'s> {
                     here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
                     self.assumes(&mut here);
                     let root = self.leave();
+                    // It rested since it saw what it needs, which may have come by now: it looks once more before it waits.
+                    if std::mem::replace(&mut here.way.heard, self.heard) != self.heard {
+                        return self.queues(Self::rested(root, here, work));
+                    }
                     return self.outside.push(*Self::rested(root, here, work));
                 }
                 Rest::Script(Script::Missing(code)) => {
@@ -1405,20 +1422,27 @@ impl<'s> Explorer<'s> {
         if !text::is_text(example) {
             return;
         }
+        let is_made = self.is_made(&mut here.way, source);
         let mut way = here.way.clone();
         way.printed = self.pages.interpreter.printed.clone();
         let root = RefCell::new(Some(self.world.fork()));
         let read = Rc::new(Read { root, way });
-        let held = match here.way.later.get(source).cloned() {
-            Some(text) => {
-                self.find(text.clone());
-                text
-            }
-            None => text::whole(self.store, &self.world.mem, example),
+        let visit = match is_made {
+            true => Text::from(MADE),
+            false => text::whole(self.store, &self.world.mem, example),
         };
-        let visit = text::whole(self.store, &self.world.mem, example);
+        let held = here.way.later.get(source).cloned();
+        let held = held.or_else(|| is_made.then(|| visit.clone()));
+        if let Some(text) = &held {
+            self.find(text.clone());
+        }
+        let held = held.unwrap_or_else(|| visit.clone());
+        if held != visit && self.is_status(source) {
+            here.way.force();
+        }
         let class = self.class_of(source);
         here.way.reads(Source {
+            is_made,
             name: source,
             held,
             visit,
@@ -1429,6 +1453,34 @@ impl<'s> Explorer<'s> {
             read,
             within: None,
         });
+    }
+
+    /// Whether the source is the status of a reply. A path that finds another than the visit is forced: what the server said it said with that.
+    fn is_status(&self, source: Name) -> bool {
+        self.store.text(source).to_string().starts_with(STATUS)
+    }
+
+    /// Whether the source is the text of a reply that nobody sent, or of one to which the page was given another status than it came with, whose
+    /// text is made up from there on.
+    fn is_made(&self, way: &mut Way, source: Name) -> bool {
+        let name = self.store.text(source).to_string();
+        let Some((id, to)) = replied_to(&name).filter(|_| !name.starts_with(STATUS)) else {
+            return false;
+        };
+        if way.made.iter().any(|made| made.id == id) {
+            return true;
+        }
+        let status = way.source(self.store.name(&format!("{STATUS}{name}")));
+        let is_other = status.is_some_and(|of| {
+            let is_of = |wanted: &Wanted| wanted.held.sources().any(|name| name == of.name);
+            let mut values = way.values.iter();
+            of.held != of.visit || values.any(|wanted| wanted.given && is_of(wanted))
+        });
+        if is_other {
+            let to = to.to_owned();
+            way.made = way.made.with(Rc::new(Made { id, to }));
+        }
+        is_other
     }
 
     /// Whether the attacker sets the source, who has no hold on the window of a page that is apart.
@@ -1632,6 +1684,7 @@ impl<'s> Explorer<'s> {
         Aim {
             rank,
             question: from.questions(),
+            made: from.made.len(),
             before: from.answers().clone(),
             answer,
             free: from.given() == 0,
@@ -1679,7 +1732,10 @@ impl<'s> Explorer<'s> {
     ) {
         let last = match last {
             Some(Learned::Value(wanted)) => {
-                let literal = wanted.literal();
+                let literal = match wanted.held.is_of(|source| self.is_status(source)) {
+                    true => wanted.status().or_else(|| wanted.literal()),
+                    false => wanted.literal(),
+                };
                 let put = literal.and_then(|is| within(from, &wanted.held, is.as_ref()));
                 return self.put(put, from.clone(), way.clone(), aim);
             }

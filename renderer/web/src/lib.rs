@@ -21,6 +21,7 @@ pub mod character_data;
 pub mod clone;
 mod close_watcher;
 pub mod collection;
+pub mod coming;
 mod command;
 pub mod computed;
 pub mod control;
@@ -191,6 +192,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<exchange::Exchange>(),
     Kind::of::<web_socket::Socket>(),
     Kind::of::<event_source::Source>(),
+    Kind::of::<coming::Coming>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),

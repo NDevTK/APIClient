@@ -5,6 +5,7 @@
 
 use crate::flow::{Layouter, Run};
 use crate::fragment::{Away, Fragment, Parts, Piece, Point, Shows};
+use crate::lines::Units;
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
 use crate::tree::{self, Boxes, Content, Inline, InnerSize, Item, Path};
@@ -217,7 +218,7 @@ pub fn text_places(
 }
 
 /// How wide the units of a text are, each character's width with its first.
-pub type Advances<'a> = &'a mut dyn FnMut(&TextStyle, &[u16]) -> Vec<f32>;
+pub type Advances<'a> = &'a mut dyn FnMut(&TextStyle, &[u16], Units) -> Vec<f32>;
 
 impl<'a> Laid<'a> {
     /// The one whose boxes these are.
@@ -375,13 +376,22 @@ impl<'a> Laid<'a> {
                     continue;
                 }
                 let (from, to) = (from.max(start), to.min(end));
-                let units = &texts.of.units[start as usize..end as usize];
-                let widths = advances(style, units);
-                let width = |to: u32| widths[..(to - start) as usize].iter().sum::<f32>();
-                let left = LayoutUnit::floor_of(width(from));
-                let right = match to == end {
-                    true => size[0],
-                    false => LayoutUnit::ceil_of(width(to)),
+                let widths = advances(style, &texts.of.units, piece.units());
+                let (before, behind) = (&widths[..(from - start) as usize], (to - start) as usize);
+                let sum = |widths: &[f32]| widths.iter().sum::<f32>();
+                let (first, last, is_all) = match piece.is_rtl() {
+                    true => (
+                        &widths[behind..],
+                        sum(&widths[before.len()..]),
+                        from == start,
+                    ),
+                    false => (before, sum(&widths[..behind]), to == end),
+                };
+                let left = LayoutUnit::floor_of(sum(first));
+                let right = if is_all {
+                    size[0]
+                } else {
+                    LayoutUnit::ceil_of(last)
                 };
                 let area = |right: LayoutUnit| [[at[0] + left, at[1]], [right - left, size[1]]];
                 match from < to {
@@ -460,7 +470,10 @@ impl<'a> Laid<'a> {
                 let own = (self.style)(child);
                 match self.find(child) {
                     Some(Found::Inline(..)) => style::asks_around(&own, &style),
-                    Some(Found::Box(..)) => BoxStyle::of(&own).outer == Outer::Inline,
+                    Some(Found::Box(..)) => {
+                        let own = BoxStyle::of(&own);
+                        !own.is_floating() && !own.is_out_of_flow()
+                    }
                     None => false,
                 }
             })
@@ -596,7 +609,7 @@ impl<'a> Laid<'a> {
                 .filter(|piece| (first..last).contains(&piece.item))
                 .peekable();
             let piece = pieces.peek()?;
-            if !matches!(piece.shows, Shows::Text(..) | Shows::Inline) {
+            if !matches!(piece.shows, Shows::Text(..) | Shows::Inline(_)) {
                 let (Item::Atomic(kid) | Item::Aside(kid) | Item::Block(kid)) =
                     &inline.items[first as usize]
                 else {

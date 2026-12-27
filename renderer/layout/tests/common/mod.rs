@@ -133,7 +133,7 @@ pub fn laid_out<R>(
     let built = begun.elapsed();
     let mut asking = Asking::default();
     while asking
-        .step(&boxes, &contents, faces, &mut Work::new(piece))
+        .step(&boxes, (&contents, &layouter), faces, &mut Work::new(piece))
         .is_pending()
     {}
     let run = source.lines(&mut boxes, (&mut contents, &mut layouter), faces, piece);
@@ -223,7 +223,7 @@ impl Styled<'_> {
             *boxes = builder.finish();
             let mut asking = Asking::default();
             while asking
-                .step(boxes, contents, faces, &mut Work::new(piece))
+                .step(boxes, (contents, layouter), faces, &mut Work::new(piece))
                 .is_pending()
             {}
             layouter.grow(asked, made);

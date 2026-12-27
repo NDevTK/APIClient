@@ -213,7 +213,8 @@ impl Making {
                         now = Stage::Faces(asking, boxes, rests);
                         break Poll::Ready(There::Never);
                     };
-                    let step = asking.step(&boxes, &layouts.contents, faces, work);
+                    let step =
+                        asking.step(&boxes, (&layouts.contents, &layouts.layouter), faces, work);
                     let Poll::Ready(There::Yes) = step else {
                         now = Stage::Faces(asking, boxes, rests);
                         break step;
@@ -1158,6 +1159,10 @@ pub fn client_size(own: &Own<'_>) -> Point {
 }
 
 /// cssom-view-1 §2 "scrolling area" of an element.
+///
+/// Residual. Not covered: a box whose text goes from the right, whose area goes from its right edge to the left, with negative offsets
+/// and the bar at its left side. The next diff builds: how far a fragment goes over its left edge. Absence shows as: a wide table on an
+/// Arabic page of which the left part cannot be reached.
 pub fn scroll_size(own: &Own<'_>) -> Point {
     let (size, inside) = (client_size(own), own.fragment.inside);
     let corner = corner(own.style);

@@ -4,9 +4,10 @@
 use crate::columns::page::Broke;
 use crate::floats::Float;
 use crate::grid::Drawn;
+use crate::lines::Units;
 use crate::place::Area;
 use crate::store::BoxId;
-use crate::style::{BoxStyle, Holds, Position, Sides, TextStyle};
+use crate::style::{BoxStyle, Holds, Position, Sides};
 use crate::tree::InnerSize;
 use crate::unit::LayoutUnit;
 use std::sync::Arc;
@@ -278,15 +279,9 @@ pub struct Loose {
 }
 
 impl Loose {
-    /// For a child of a number that would begin at a place, in a text that begins at its left or its right.
-    pub(crate) fn new(
-        step: u32,
-        id: BoxId,
-        style: &BoxStyle,
-        text: &TextStyle,
-        at: Point,
-    ) -> Loose {
-        let across = if text.is_rtl { Edge::End } else { Edge::Start };
+    /// For a child of a number that would begin at a place, its left or its right edge there.
+    pub(crate) fn new(step: u32, id: BoxId, style: &BoxStyle, is_rtl: bool, at: Point) -> Loose {
+        let across = if is_rtl { Edge::End } else { Edge::Start };
         Loose {
             way: Way::default().behind(step),
             id,
@@ -377,6 +372,17 @@ pub enum Parts {
     Lines(Vec<Line>),
 }
 
+impl Parts {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Parts::Blocks(all) => all.is_empty(),
+            Parts::Some(all) => all.is_empty(),
+            Parts::Columns(all) => all.is_empty(),
+            Parts::Lines(all) => all.is_empty(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Line {
     pub top: LayoutUnit,
@@ -385,6 +391,11 @@ pub struct Line {
     pub baseline: LayoutUnit,
     /// From where to where it is filled, before anything in it is moved by `position: relative`.
     pub span: [LayoutUnit; 2],
+    /// From where to where it goes without the spaces that hang behind its end, where there are any: nothing around it reaches out for
+    /// those.
+    pub shown: Option<[LayoutUnit; 2]>,
+    /// How its paragraph goes.
+    pub is_rtl: bool,
     pub pieces: Vec<Piece>,
 }
 
@@ -396,14 +407,41 @@ pub struct Piece {
     pub at: Point,
     pub size: Point,
     pub shows: Shows,
+    /// Of a text or a box its level: UAX #9. One that is odd goes from the right.
+    pub level: u8,
+}
+
+impl Piece {
+    pub fn is_rtl(&self) -> bool {
+        self.level & 1 == 1
+    }
+
+    /// Its place in the order of the text.
+    pub fn item_and_unit(&self) -> (u32, u32) {
+        match self.shows {
+            Shows::Text(start, _) => (self.item, start),
+            _ => (self.item, 0),
+        }
+    }
+
+    /// The units of the text that it shows.
+    pub fn units(&self) -> Units {
+        let Shows::Text(start, end) = self.shows else {
+            unreachable!("only a text has units");
+        };
+        Units {
+            range: start as usize..end as usize,
+            is_rtl: self.is_rtl(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shows {
     /// Units of the text from the one to before the other.
     Text(u32, u32),
-    /// A part of an inline box.
-    Inline,
+    /// A part of an inline box, and whether its left and its right edge are there.
+    Inline([bool; 2]),
     Box(FragmentId),
     /// One that is out of the flow would stand here.
     Away,

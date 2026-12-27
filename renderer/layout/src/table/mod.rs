@@ -136,6 +136,12 @@ fn below(style: &BoxStyle, fragment: &Fragment) -> LayoutUnit {
     style.border[BOTTOM] + fragment.padding[BOTTOM] + fragment.bars[1]
 }
 
+/// §3.10.2: the first baseline of a cell, or where its content ends. As in Chrome 159 one with nothing in it has none.
+fn baseline(fragment: &Fragment) -> Option<LayoutUnit> {
+    let end = (!fragment.parts.is_empty()).then_some(fragment.ends[1]);
+    fragment.baselines[0].or(end)
+}
+
 /// A section as it is given its height.
 struct High {
     rows: Range,
@@ -650,7 +656,7 @@ impl Layouter {
                 Stands::Top => ZERO,
                 Stands::Middle => rest.half(),
                 Stands::Bottom => rest,
-                Stands::Baseline => match self.get(*first).baselines[0] {
+                Stands::Baseline => match baseline(self.get(*first)) {
                     Some(own) => (down.rows[cell.rows[0] as usize].baseline - own).or_zero(),
                     None => ZERO,
                 },
@@ -748,7 +754,7 @@ impl Layouter {
             let is_one = to <= from + 1;
             let (above, under, least) = &mut lines[from];
             let height = fragment.size[1];
-            match fragment.baselines[0] {
+            match baseline(fragment) {
                 Some(own) if stands(style) == Stands::Baseline => {
                     *above = Some(above.map_or(own, |above| above.max(own)));
                     // A box that is no higher than its first line has nothing there, and less than that.

@@ -459,7 +459,7 @@ pub enum LineHeight {
     Of(LayoutUnit),
 }
 
-/// What a text is laid out by, all of it inherited.
+/// What a text is laid out by, nearly all of it inherited.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct TextStyle {
     pub font: Font,
@@ -471,6 +471,8 @@ pub struct TextStyle {
     pub align: TextAlign,
     pub indent: Length,
     pub is_rtl: bool,
+    /// `unicode-bidi`, which is that of the box alone and not inherited.
+    pub bidi: &'static str,
     pub tab_size: LineHeight,
     pub transform: Vec<&'static str>,
     pub word_break: &'static str,
@@ -668,6 +670,13 @@ impl Styles {
         of.own = self.boxes.put(own);
     }
 
+    /// For what is no part of a table though its style says so, as a picture: in Chrome 159 it is a block in a cell of its own.
+    pub fn no_part(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        (own.outer, own.inner) = (Outer::Block, Inner::FlowRoot);
+        of.own = self.boxes.put(own);
+    }
+
     /// Quirks Mode §3.6 and §3.7, for the root and its body.
     pub fn filling(&mut self, of: &mut Styled) {
         let own = &of.own;
@@ -772,11 +781,19 @@ pub fn shows(style: &Style) -> bool {
     !is_plain || !is_clear || opacity < 1.0 || !defaults.into_iter().all(is_default)
 }
 
-/// Whether an inline box that stands in another asks for one of that: it stands off its baseline, or has another size of letters.
+/// Whether an inline box that stands in another asks for one of that: it stands off its baseline, has another size of letters or a
+/// margin.
 pub fn asks_around(style: &Style, around: &Style) -> bool {
     let of = |name: &str| (style.named(name), around.named(name));
     let is_same = |name: &str| of(name).0 == of(name).1;
+    let has_margin = |side: &str| {
+        let margin = style.named(&format!("margin-{side}")).number();
+        margin.is_none_or(|(margin, _)| margin != 0.0)
+    };
     vertical_align(style.named("vertical-align")) != VerticalAlign::Baseline
+        || ["top", "right", "bottom", "left"]
+            .into_iter()
+            .any(has_margin)
         || !is_same("font-size")
         || !is_same("font-family")
 }
@@ -1262,6 +1279,7 @@ impl TextStyle {
             is_rtl: word(style, "direction") == "rtl",
             tab_size: height("tab-size"),
             transform: words(style.named("text-transform")),
+            bidi: word(style, "unicode-bidi").trim_start_matches("-webkit-"),
             word_break: word(style, "word-break"),
             overflow_wrap: word(style, "overflow-wrap"),
             line_break: word(style, "line-break"),

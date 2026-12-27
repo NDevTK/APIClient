@@ -576,7 +576,7 @@ impl Maker {
         }
         let faces = thread(interpreter).faces.as_deref_mut();
         let faces = faces.expect("it has the faces of the text");
-        let glyphs = faces.glyphs(&style, &units, 0..units.len());
+        let (glyphs, _) = faces.line(&style, &units);
         let own = Matrix {
             a: by,
             ..Matrix::shift(x, y)

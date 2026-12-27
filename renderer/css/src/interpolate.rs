@@ -987,16 +987,7 @@ fn known<'a>(value: &'a Computed, current: &Computed) -> std::borrow::Cow<'a, Co
     if !value.items().contains(&word) {
         return std::borrow::Cow::Borrowed(value);
     }
-    let mut values = Values::default();
-    let mut items = Vec::new();
-    for item in value.items() {
-        items.extend(match *item == word {
-            true => values.copy(current.values(), current.items()),
-            false => values.copy(value.values(), &[*item]),
-        });
-    }
-    values.items = items;
-    std::borrow::Cow::Owned(Computed::of(values))
+    std::borrow::Cow::Owned(value.with_current(current))
 }
 
 /// css-shapes-1 §3.1: `inset()` with a distance for each of its sides, or with those that say all, for one without round corners.

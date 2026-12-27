@@ -16,6 +16,7 @@ use url::Url;
 
 use apiclient_check::dfail;
 use apiclient_messages::Credentials;
+use apiclient_net::stream::FromStream;
 use apiclient_net::web_socket::{FromSocket, Open as OpenSocket};
 use apiclient_net::{
     CredentialState, Header, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
@@ -907,6 +908,19 @@ struct Out {
     cached: Option<Cached>,
 }
 
+/// A reply whose body comes in pieces, which the HTTP cache and the record of answers have once it is whole.
+struct Writing {
+    x: Exchange,
+    cached: Option<Cached>,
+    /// Its body as far as it came.
+    reply: Reply,
+}
+
+/// The most bytes of such a body that are held for them. A longer one is kept by neither.
+///
+/// A placeholder: Chrome's cache of the disk has an eighth of its size for one entry, and this one is in memory.
+const MOST_KEPT: usize = 32 << 20;
+
 /// An exchange waiting to start: on a key another observed send is writing (the HTTP cache's lock), or on an
 /// identical act that is ahead (ZoneFetch::identical_ahead), whose answer it is to be answered from.
 struct Parked {
@@ -957,6 +971,8 @@ pub struct ZoneFetch {
     fetches: BTreeMap<FetchId, Fetch>,
     /// The sends out, by the network process's id.
     sends: HashMap<u64, Out>,
+    /// The replies whose bodies come, by the same ids.
+    writing: HashMap<u64, Writing>,
     /// Exchanges waiting on a key another observed send is writing.
     by_key: HashMap<Key, Vec<Parked>>,
     /// The tool's exchanges waiting on an identical act that is ahead (`identical_ahead`).
@@ -992,6 +1008,7 @@ impl ZoneFetch {
             next: 1,
             fetches: BTreeMap::new(),
             sends: HashMap::new(),
+            writing: HashMap::new(),
             by_key: HashMap::new(),
             behind_send: Vec::new(),
             early: BTreeMap::new(),
@@ -1368,39 +1385,41 @@ impl ZoneFetch {
             .remove(&send)
             .expect("the network process answers only a send this zone has out");
         match answer {
-            Ok(reply) => {
-                let a = match out.cached {
-                    Some(c) => {
-                        let key = c.tx.writes().cloned();
-                        let response = self.cache.complete(
-                            c.tx,
-                            &out.x.act.request.method,
-                            &c.fields,
-                            c.request_time,
-                            now_micros(),
-                            http_cache::Response {
-                                status: reply.status,
-                                status_text: reply.status_text.clone(),
-                                http_1_1_or_later: matches!(
-                                    reply.protocol,
-                                    Protocol::Http11 | Protocol::H2
-                                ),
-                                headers: reply
-                                    .headers
-                                    .iter()
-                                    .map(|h| (h.name.clone(), h.value.clone()))
-                                    .collect(),
-                                body: reply.body.clone(),
-                            },
-                        );
-                        let a = Answer::of(response);
-                        self.release(net, key);
-                        a
-                    }
-                    None => Answer::of_reply(&reply),
+            // Neither a redirect nor a validation has a body that anybody reads, and nobody has an event stream again.
+            Ok(reply)
+                if self.fetches[&out.fetch].stream == Some(send)
+                    && !matches!(reply.status, 300..=399)
+                    && self.fetches[&out.fetch].r.last_event_id.is_none() =>
+            {
+                let a = Answer::of_reply(&reply);
+                if out.x.answerer == Answerer::Person {
+                    let answered = ObservedOutcome::Answered {
+                        status: a.status,
+                        from_cache: false,
+                        mime: computed_type(&a.headers, &[]),
+                    };
+                    self.record_passive(out.fetch, out.leg, &out.x, answered);
+                }
+                let writing = Writing {
+                    x: out.x,
+                    cached: out.cached,
+                    reply: reply.clone(),
                 };
-                // Nobody has the body of one that streams again.
+                self.writing.insert(send, writing);
+                self.answered(net, out.fetch, out.leg, Ok((a, Some(reply))));
+            }
+            Ok(reply) => {
+                let is_validated = reply.status == 304;
+                let a = self.complete(net, &out.x, out.cached, &reply);
                 if self.fetches[&out.fetch].stream != Some(send) {
+                    self.keep_answer(&out.x, &a);
+                } else if is_validated && a.status != 304 {
+                    // The body is the stored one.
+                    self.fetches
+                        .get_mut(&out.fetch)
+                        .expect("it is being made")
+                        .stream = None;
+                    net.drop_stream(send);
                     self.keep_answer(&out.x, &a);
                 }
                 if out.x.answerer == Answerer::Person {
@@ -1416,6 +1435,78 @@ impl ZoneFetch {
             }
             Err(e) => self.failed(net, out.fetch, out.leg, out.x, out.cached, e),
         }
+    }
+
+    /// What the exchange is answered with: `reply`, once the HTTP cache had its part in it.
+    fn complete(
+        &mut self,
+        net: &mut NetProcess,
+        x: &Exchange,
+        cached: Option<Cached>,
+        reply: &Reply,
+    ) -> Answer {
+        let Some(c) = cached else {
+            return Answer::of_reply(reply);
+        };
+        let key = c.tx.writes().cloned();
+        let headers = reply.headers.iter();
+        let response = self.cache.complete(
+            c.tx,
+            &x.act.request.method,
+            &c.fields,
+            c.request_time,
+            now_micros(),
+            http_cache::Response {
+                status: reply.status,
+                status_text: reply.status_text.clone(),
+                http_1_1_or_later: matches!(reply.protocol, Protocol::Http11 | Protocol::H2),
+                headers: headers.map(|h| (h.name.clone(), h.value.clone())).collect(),
+                body: reply.body.clone(),
+            },
+        );
+        self.release(net, key);
+        Answer::of(response)
+    }
+
+    /// This came of the body of a reply that comes in pieces.
+    pub fn on_stream(&mut self, net: &mut NetProcess, send: u64, event: &FromStream) {
+        let Some(writing) = self.writing.get_mut(&send) else {
+            return;
+        };
+        match event {
+            FromStream::Bytes(bytes) => {
+                writing.reply.body.extend_from_slice(bytes);
+                if writing.reply.body.len() > MOST_KEPT {
+                    self.forgets(net, send);
+                }
+            }
+            FromStream::Ended(Ok(())) => {
+                let Writing { x, cached, reply } = self.writing.remove(&send).expect("just seen");
+                let a = self.complete(net, &x, cached, &reply);
+                self.keep_answer(&x, &a);
+                self.release_behind(net, &x.act);
+            }
+            FromStream::Ended(Err(_)) => self.forgets(net, send),
+        }
+    }
+
+    /// Nobody wants the rest of the body of this send's reply.
+    pub fn drop_stream(&mut self, net: &mut NetProcess, send: u64) {
+        self.forgets(net, send);
+        net.drop_stream(send);
+    }
+
+    /// Neither the HTTP cache nor the record has the reply whose body comes.
+    fn forgets(&mut self, net: &mut NetProcess, send: u64) {
+        let Some(writing) = self.writing.remove(&send) else {
+            return;
+        };
+        if let Some(c) = writing.cached {
+            let key = c.tx.writes().cloned();
+            self.cache.abandon(c.tx);
+            self.release(net, key);
+        }
+        self.release_behind(net, &writing.x.act);
     }
 
     /// A send that produced no reply: its cache transaction abandoned, the exchanges waiting on it started
@@ -1542,13 +1633,14 @@ impl ZoneFetch {
     /// wire is given up.
     pub fn cancel(&mut self, net: &mut NetProcess, id: FetchId) {
         let is_it = |(of, _): &mut (FetchId, Outcome)| *of == id;
-        for (_, outcome) in self.finished.extract_if(.., is_it) {
-            if let Outcome::Response(Response {
-                stream: Some(send), ..
-            }) = outcome
-            {
-                net.drop_stream(send);
-            }
+        let ended = self.finished.extract_if(.., is_it);
+        let stream = |(_, outcome): (_, Outcome)| match outcome {
+            Outcome::Response(response) => response.stream,
+            _ => None,
+        };
+        let streams: Vec<u64> = ended.filter_map(stream).collect();
+        for send in streams {
+            self.drop_stream(net, send);
         }
         self.drops(net, &BTreeSet::from([id]));
     }
@@ -1588,7 +1680,9 @@ impl ZoneFetch {
     /// overtake: the visit's leaves whatever the tool sent, so the server would see it twice.
     fn identical_ahead(&self, x: &Exchange) -> bool {
         let waits = |p: &Parked| p.x.answerer == Answerer::Person && p.x.act == x.act;
-        self.sends.values().any(|o| o.x.act == x.act) || self.early.values().any(waits)
+        self.sends.values().any(|o| o.x.act == x.act)
+            || self.writing.values().any(|of| of.x.act == x.act)
+            || self.early.values().any(waits)
     }
 
     /// One exchange started, as its answerer says. The visit's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its fields
@@ -1861,17 +1955,17 @@ impl ZoneFetch {
             },
             Leg::Actual => match self.after_actual(&mut f, answer, network) {
                 Next::Hop => {
-                    f.stream
-                        .take()
-                        .into_iter()
-                        .for_each(|send| net.drop_stream(send));
+                    if let Some(send) = f.stream.take() {
+                        self.drop_stream(net, send);
+                    }
                     self.fetches.insert(id, f);
                     self.hop(net, id);
                 }
                 Next::Done(mut outcome) => {
-                    match &mut outcome {
-                        Outcome::Response(response) => response.stream = f.stream,
-                        _ => f.stream.into_iter().for_each(|send| net.drop_stream(send)),
+                    match (&mut outcome, f.stream) {
+                        (Outcome::Response(response), stream) => response.stream = stream,
+                        (_, Some(send)) => self.drop_stream(net, send),
+                        (_, None) => {}
                     }
                     self.finished.push((id, outcome));
                 }

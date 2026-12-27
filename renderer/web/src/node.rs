@@ -17,12 +17,13 @@ use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Attributes, Kind, QName, Space, Tree, attributes, flag, ranges};
+use renderer_dom::{Attributes, Kind, QName, Space, Tree, attributes, flag, observe, ranges};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::machine::{B, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue};
+use renderer_js::operate;
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -285,6 +286,18 @@ pub fn text_content(s: &mut Step<'_, '_>) -> Next {
     s.give(AT, Value::object(at), 1)
 }
 
+/// Whether nothing but this text is in the node, and nobody would hear that it is put there again.
+fn is_text(s: &Step<'_, '_>, r: Ref<Node>, value: Value) -> bool {
+    let (store, mem) = (s.interpreter.store, &*s.mem);
+    let child = mem.get(r).first();
+    if child.is_none() || !mem.get(child).next().is_none() || observe::is_on(mem, r) {
+        return false;
+    }
+    let child = mem.get(child);
+    matches!(child.kind(), Kind::Text | Kind::CDataSection)
+        && operate::same_value(store, mem, child.data(), value)
+}
+
 /// The textContent setter: "string replace all".
 pub fn set_text_content(s: &mut Step<'_, '_>) -> Next {
     let (this, given) = (s.object(B), s.given(0));
@@ -294,6 +307,8 @@ pub fn set_text_content(s: &mut Step<'_, '_>) -> Next {
         given
     };
     match s.mem.get(this).kind() {
+        // As in Chrome 159 nothing changes where the text is what it was, unless somebody observes the document.
+        Kind::Element | Kind::Fragment if is_text(s, this, value) => Next::Return(Value::UNDEFINED),
         Kind::Element | Kind::Fragment => {
             let new = if text::len(s.interpreter.store, s.mem, value) == 0 {
                 Ref::NONE

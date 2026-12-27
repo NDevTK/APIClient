@@ -1,0 +1,141 @@
+# Google Chrome for Testing 159.0.8154.112
+text 200 basic false false
+text true
+text "aaabbbccc"
+text TypeError TypeError: Failed to execute 'text' on 'Response': body stream already read
+text used true
+json 200 basic false false
+json {"a":[1,2]}
+json used true
+no json 200 basic false false
+no json SyntaxError SyntaxError: Unexpected token 'a', "aaabbbccc" is not valid JSON
+no json used true
+buffer 200 basic false false
+buffer 9
+buffer used true
+blob 200 basic false false
+blob text/x-a aaabbbccc
+blob used true
+empty 200 basic false false
+empty ""
+empty used true
+empty stream 200 basic false false
+empty stream closed
+empty stream true undefined
+empty stream used true
+reads 200 basic false false
+reads false aaa
+reads false bbb
+reads false ccc
+reads closed
+reads true undefined
+reads used true
+reads late 200 basic false false
+reads late false aaa
+reads late false bbb
+reads late false ccc
+reads late closed
+reads late true undefined
+reads late used true
+reads behind 200 basic false false
+reads behind false aaa
+reads behind false bbb
+reads behind closed
+reads behind false ccc
+reads behind true undefined
+reads behind used true
+reads of what is not stored 200 basic false false
+reads of what is not stored false aaabbb
+reads of what is not stored false ccc
+reads of what is not stored closed
+reads of what is not stored true undefined
+reads of what is not stored used true
+byob 200 basic false false
+byob false 2 aa
+byob false 1 a
+byob false 2 bb
+byob false 1 b
+byob false 2 cc
+byob false 1 c
+byob true 0 
+byob used true
+iterates 200 basic false false
+iterates aaa
+iterates bbb
+iterates ccc
+iterates used true
+transforms 200 basic false false
+transforms a
+transforms €
+transforms used true
+stream first 200 basic false false
+stream first true false
+stream first "aaabbbccc"
+stream first used true
+a clone 200 basic false false
+a clone aaa
+a clone false true
+a clone "aaabbbccc"
+a clone bbb
+a clone used true
+a clone of a stream 200 basic false false
+a clone of a stream false false
+a clone of a stream "aaabbbccc"
+a clone of a stream "aaabbbccc"
+a clone of a stream used true
+kept 200 basic false false
+kept undefined aaabbbccc
+kept aaabbbccc
+kept used true
+kept and cut 200 basic false false
+kept and cut DOMException NetworkError: Failed to execute 'put' on 'Cache': Cache.put() encountered a network error
+kept and cut used true
+wrapped 200 basic false false
+wrapped 201 false
+wrapped "aaabbbccc"
+wrapped used true
+cut text 200 basic false false
+cut text TypeError TypeError: Failed to fetch
+cut text used true
+cut reads 200 basic false false
+cut reads false aaa
+cut reads false bbb
+cut reads false ccc
+cut reads closed TypeError TypeError: network error
+cut reads TypeError TypeError: network error
+cut reads used true
+cut late 200 basic false false
+cut late closed TypeError TypeError: network error
+cut late TypeError TypeError: network error
+cut late used true
+aborted text 200 basic false false
+aborted text DOMException AbortError: signal is aborted without reason
+aborted text used true
+aborted for a reason 200 basic false false
+aborted for a reason RangeError RangeError: mine
+aborted for a reason used true
+aborted reads 200 basic false false
+aborted reads false aaa
+aborted reads closed DOMException AbortError: signal is aborted without reason
+aborted reads DOMException AbortError: signal is aborted without reason
+aborted reads used true
+aborted unread 200 basic false false
+aborted unread DOMException AbortError: signal is aborted without reason
+aborted unread used false
+aborted behind 200 basic false false
+aborted behind DOMException AbortError: signal is aborted without reason
+aborted behind used false
+aborted when read 200 basic false false
+aborted when read "aaabbbccc"
+aborted when read true
+aborted when read used true
+cancelled 200 basic false false
+cancelled undefined {"done":true}
+cancelled used true
+stays 200 basic false false
+stays aaa
+stays bbb
+stays ccc
+stays undefined
+stays used true
+done
