@@ -2515,6 +2515,14 @@ fn a_module_rests_at_every_instruction() {
     );
 }
 
+/// Structures, arrays, casts and what initializes globals, tables and segments; made by Chrome 159, which printed the lines of
+/// `texts/wasm_gc.txt`.
+#[test]
+fn a_module_keeps_structures_and_arrays() {
+    let expected: Vec<&str> = include_str!("texts/wasm_gc.txt").lines().collect();
+    check(include_str!("texts/wasm_gc.js"), &expected);
+}
+
 /// The frames of a call that is deeper than what lies outside of the records at once. Chrome 159 has no room for the first: how deep calls go is
 /// left to each engine.
 #[test]
