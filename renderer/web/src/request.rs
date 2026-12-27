@@ -32,7 +32,7 @@ use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
-use renderer_heap::{List, Mem, Record, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Record, Ref, Value, record};
 use renderer_html::encoding::Kind;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
@@ -457,6 +457,8 @@ pub struct Aim {
     pub window: String,
     /// HTML §4.6.5 `noopener`: the new window does not know of this one.
     pub is_alone: bool,
+    /// The new window stands behind this one.
+    pub is_behind: bool,
     /// The referrer policy that the element states, or nothing.
     pub policy: String,
     /// HTML §4.6.6 Downloading resources: the document is kept as a file, of this name if it is one.
@@ -476,6 +478,7 @@ impl Aim {
             text(&self.policy),
             self.download.as_deref().map_or(Value::NULL, text),
             Value::number(self.other.into()),
+            Value::boolean(self.is_behind),
         ];
         let cells = List::default().extend(mem, cells);
         let aim = Row::value(Row::of(mem, cells));
@@ -483,13 +486,14 @@ impl Aim {
     }
 
     pub fn of(store: &Store, mem: &Mem, r: Ref<Request>) -> Aim {
-        let cells = mem.get(Row::at(mem.get(r).aim)).cells;
+        let cells = *mem.get(Row::at(mem.get(r).aim)).cells;
         let at = |i| cells.get(mem, i).expect("each part of an aim");
         let text = |v| text::whole(store, mem, v).to_string();
         let aim = Aim {
             replaces: at(0) == Value::TRUE,
             window: text(at(1)),
             is_alone: at(2) == Value::TRUE,
+            is_behind: at(6) == Value::TRUE,
             policy: text(at(3)),
             download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
             other: at(5).as_number().expect("the number of a window") as u32,
@@ -677,14 +681,14 @@ pub fn ask_ahead(
         true => send(interpreter, mem, r, false),
         false => ask(interpreter, mem, r),
     }
-    let ahead = mem.get(all).ahead.push(mem, value(r));
+    let ahead = std::mem::take(&mut mem.edit(all).ahead).push(mem, value(r));
     mem.edit(all).ahead = ahead;
     Some(r)
 }
 
 /// Where among those that were asked for ahead the one stands that asks for the same as this.
 fn place_ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Option<u32> {
-    let ahead = mem.get(tasks::of(interpreter, mem)).ahead;
+    let ahead = *mem.get(tasks::of(interpreter, mem)).ahead;
     let of = mem.get(r);
     let is_plain = of.body == Value::NULL && Headers::pairs(mem, of.headers).next().is_none();
     if ahead.is_empty() || of.is_ahead != 0 || !is_plain {
@@ -706,7 +710,7 @@ fn place_ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Opt
 fn joins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option<Ref<Request>> {
     let place = place_ahead(interpreter, mem, r)?;
     let all = tasks::of(interpreter, mem);
-    let ahead = mem.get(all).ahead;
+    let ahead = *mem.get(all).ahead;
     let rest = (0..ahead.len()).filter(|i| *i != place);
     let rest: Vec<Value> = rest.filter_map(|i| ahead.get(mem, i)).collect();
     let rest = List::default().extend(mem, rest);
@@ -716,7 +720,7 @@ fn joins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Optio
 
 /// Whether the answer that the request will have is there: that of one that was asked for ahead.
 pub fn is_known(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
-    let requests = mem.get(window::site(interpreter, mem)).requests;
+    let requests = *mem.get(window::site(interpreter, mem)).requests;
     let out = requests.get(mem, mem.get(r).out - 1);
     let out = request(out.expect("each has its place by its number"));
     out != r && mem.get(out).answer != Value::HOLE
@@ -757,12 +761,9 @@ pub fn client(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Ref<
 /// `is_blocked`: it is not sent, and its answer is a network error.
 pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_blocked: bool) {
     let site = window::site(interpreter, mem);
-    let requests = mem.get(site).requests;
-
-    let id = requests.len() + 1;
+    let id = mem.get(site).requests.len() + 1;
     mem.edit(r).id = id;
     let me = value(r);
-    let requests = requests.push(mem, me);
     let is_image = is_image(mem.get(r).purpose());
     let out = (!is_blocked).then(|| joins(interpreter, mem, r)).flatten();
     let is_shared = is_image && !is_blocked;
@@ -773,7 +774,7 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     let mut is_joined = false;
     mem.edit(r).out = out.map_or(id, |out| mem.get(out).out);
     if let Some(out) = out {
-        let followers = mem.get(out).followers.push(mem, me);
+        let followers = std::mem::take(&mut mem.edit(out).followers).push(mem, me);
         mem.edit(out).followers = followers;
         is_joined = mem.get(out).answer == Value::HOLE;
         mem.edit(r).is_here = if is_joined { JOINED } else { 1 };
@@ -799,6 +800,7 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
         // No task runs before its script goes on.
         let of = mem.edit(r);
         (of.is_here, of.answer) = (1, answer);
+        let requests = std::mem::take(&mut mem.edit(site).requests).push(mem, me);
         mem.edit(site).requests = requests;
         return;
     }
@@ -814,6 +816,7 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     }
     // Nothing of the page hears of what a navigation brings, and one that joined another is counted with that.
     let waits = u32::from(is_heard(mem, r) && !is_joined);
+    let requests = std::mem::take(&mut mem.edit(site).requests).push(mem, me);
     let of = mem.edit(site);
     (of.requests, of.open) = (requests, of.open + waits);
 }
@@ -1032,7 +1035,7 @@ pub fn does(
 
 /// The request of the page with this number, or none for 0.
 pub fn by_number(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Ref<Request> {
-    let all = mem.get(window::site(interpreter, mem)).requests;
+    let all = *mem.get(window::site(interpreter, mem)).requests;
     let found = number.checked_sub(1).and_then(|at| all.get(mem, at));
     found.map_or(Ref::NONE, request)
 }
@@ -1063,7 +1066,7 @@ pub fn numbered(
     number: u32,
     referrer: Option<&str>,
 ) {
-    let all = mem.get(window::site(interpreter, mem)).requests;
+    let all = *mem.get(window::site(interpreter, mem)).requests;
     let me = all.get(mem, id - 1);
     let me = me.expect("an answer names a request that was made");
     let of = mem.edit(request(me));
@@ -1078,7 +1081,7 @@ pub fn numbered(
 /// The request of this number was answered: with the `Row` of an image (`image`), with a reply (`body::reply`), or with
 /// null. The document of a frame that is in another renderer: with true.
 pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
-    let found = mem.get(window::site(interpreter, mem)).requests;
+    let found = *mem.get(window::site(interpreter, mem)).requests;
     let me = found.get(mem, id - 1);
     let me = me.expect("an answer names a request that was made");
     let (home, realm) = (interpreter.realm, mem.get(request(me)).realm);
@@ -1668,7 +1671,7 @@ impl ImageFile {
     }
 
     /// Of the cells that [`image`] made.
-    pub fn read(mem: &Mem, cells: List<Value>) -> ImageFile {
+    pub fn read(mem: &Mem, cells: Cells<Value>) -> ImageFile {
         let number = |i| cells.get(mem, i).and_then(Value::as_number);
         let said = |i| number(i).map(|v| v as f32);
         ImageFile {

@@ -251,8 +251,9 @@ impl Flat {
     }
 
     pub fn write(mem: &mut Mem, r: Ref<Flat>, units: &[u16]) {
-        let flat = mem.get(r);
-        let (mut latin1, mut wide) = (flat.latin1, flat.units);
+        let flat = mem.edit(r);
+        let (latin1, wide) = (&mut flat.latin1, &mut flat.units);
+        let (mut latin1, mut wide) = (std::mem::take(latin1), std::mem::take(wide));
         let is_wide = flat.wide != 0;
         if !is_wide && units.iter().all(|unit| *unit <= 0xFF) {
             latin1 = latin1.extend(mem, units.iter().map(|unit| *unit as u8));
@@ -608,7 +609,7 @@ fn own_units(store: &Store, mem: &Mem, piece: Piece, into: &mut [u16]) {
         }
         Form::Flat(r) => {
             let flat = mem.get(r);
-            let (wide, latin1, units) = (flat.wide != 0, flat.latin1, flat.units);
+            let (wide, latin1, units) = (flat.wide != 0, *flat.latin1, *flat.units);
             for (into, i) in into.iter_mut().zip(from) {
                 let unit = if wide {
                     units.get(mem, i as u32)
@@ -1004,7 +1005,7 @@ pub fn lay(store: &Store, mem: &mut Mem, v: Value) -> Ref<Laying> {
 /// Writes the next piece, at most `PIECE` units. Returns how many, or none once the whole is written, which then stands
 /// in the join.
 pub fn lay_next(store: &Store, mem: &mut Mem, join: Value, r: Ref<Laying>) -> Option<u32> {
-    let mut left = mem.get(r).left;
+    let mut left = std::mem::take(&mut mem.edit(r).left);
     let to = mem.get(r).to;
     let Some(last) = left.len().checked_sub(3) else {
         let join: Ref<Join> = join
@@ -1044,12 +1045,11 @@ pub fn lay_next(store: &Store, mem: &mut Mem, join: Value, r: Ref<Laying>) -> Op
             let mut units = [0; PIECE];
             own_units(store, mem, piece, &mut units[..done as usize]);
             for unit in units.into_iter().take(done as usize) {
-                let (wide, latin1, units) =
-                    (mem.get(to).wide, mem.get(to).latin1, mem.get(to).units);
-                if wide != 0 {
-                    let units = units.push(mem, unit);
+                if mem.get(to).wide != 0 {
+                    let units = std::mem::take(&mut mem.edit(to).units).push(mem, unit);
                     mem.edit(to).units = units;
                 } else {
+                    let latin1 = std::mem::take(&mut mem.edit(to).latin1);
                     let latin1 = latin1.push(mem, unit as u8);
                     mem.edit(to).latin1 = latin1;
                 }

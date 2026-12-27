@@ -720,7 +720,7 @@ impl Maker {
                 alpha: 255,
             })));
         }
-        let cells = mem.get(Row::at(of)).cells;
+        let cells = *mem.get(Row::at(of)).cells;
         let cells: Vec<Value> = cells.iter(mem).collect();
         let (numbers, stops) = cells[gradient::NUMBERS as usize..]
             .split_at((gradient::STOPS - gradient::NUMBERS) as usize);

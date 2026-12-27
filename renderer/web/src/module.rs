@@ -331,7 +331,7 @@ pub fn preload(
     if is(mem, r, State::Failed) {
         fetch_again(interpreter, mem, r);
     }
-    let links = mem.get(r).links.push(mem, Value::object(link));
+    let links = std::mem::take(&mut mem.edit(r).links).push(mem, Value::object(link));
     mem.edit(r).links = links;
 }
 
@@ -394,7 +394,7 @@ pub fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wante
 /// What a script element is given in the place of a text: the module and a hole, or a hole and the error of a graph that has one.
 pub fn parts(mem: &Mem, given: Value) -> Option<[Value; 2]> {
     let row = given.as_handle::<{ tag::STATE }, Row>()?;
-    let cells = mem.get(row).cells;
+    let cells = *mem.get(row).cells;
     Some([0, 1].map(|i| cells.get(mem, i).expect("both parts")))
 }
 
@@ -497,11 +497,11 @@ fn visit(interpreter: &mut Interpreter<'_>, mem: &mut Mem, graph: Ref<Graph>, fr
             fetch_again(interpreter, mem, at);
         }
         if is(mem, at, State::Fetching) {
-            let waits = mem.get(at).waits.push(mem, value(graph));
+            let waits = std::mem::take(&mut mem.edit(at).waits).push(mem, value(graph));
             mem.edit(at).waits = waits;
             mem.edit(graph).open += 1;
         }
-        let requests = mem.get(at).requests;
+        let requests = *mem.get(at).requests;
         let requests = (0..requests.len())
             .rev()
             .filter_map(|i| requests.get(mem, i));
@@ -540,7 +540,7 @@ fn done(interpreter: &Interpreter<'_>, mem: &mut Mem, graph: Ref<Graph>) -> Opti
         }
         let of = mem.edit(at);
         of.is_answered = 1;
-        let (module, requests) = (of.module, of.requests);
+        let (module, requests) = (of.module, *of.requests);
         for i in 0..requests.len() {
             let with = script(requests.get(mem, i).expect("inside the list"));
             let with = mem.get(with).module;
@@ -687,7 +687,7 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
             if of.state == State::Fetching as u16 {
                 of.state = State::Ready as u16;
             }
-            let (waits, requests) = (std::mem::take(&mut of.waits), of.requests);
+            let (waits, requests) = (std::mem::take(&mut of.waits), *of.requests);
             let (hear, is_there) = (
                 std::mem::take(&mut of.links),
                 of.state == State::Ready as u16,
@@ -742,7 +742,7 @@ fn imports(
     let options = Options::below(mem, me);
     for (address, kind) in all {
         let next = load(interpreter, mem, address, kind, options, None);
-        let requests = mem.get(me).requests.push(mem, value(next));
+        let requests = std::mem::take(&mut mem.edit(me).requests).push(mem, value(next));
         mem.edit(me).requests = requests;
     }
     Ok(())

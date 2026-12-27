@@ -10,7 +10,7 @@ use renderer_dom::custom;
 use renderer_dom::node::flag as node_flag;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree};
-use renderer_heap::{List, Ref, Value};
+use renderer_heap::{Cells, Ref, Value};
 use renderer_js::store::Name;
 use renderer_js::text;
 
@@ -95,7 +95,7 @@ impl Reader<'_> {
         self.append(new);
         // It may name a style sheet.
         if self.is_shown && self.current == self.document {
-            self.made = self.made.push(self.mem, node::value(new));
+            self.made = std::mem::take(&mut self.made).push(self.mem, node::value(new));
             self.stopped = Some(Rest::Quantum);
         }
     }
@@ -149,7 +149,7 @@ impl Reader<'_> {
             (false, _) => 0,
         };
         self.walked += 1 + pairs.len() as u64;
-        let own = Attributes::of(self.mem, &pairs, List::default(), false);
+        let own = Attributes::of(self.mem, &pairs, Cells::default(), false);
         let document = self.owner();
         let new = node::element(self.store, self.mem, document, written, own, flags);
         if self.waits_for(new, name) {
@@ -197,7 +197,7 @@ impl Reader<'_> {
     fn tells(&mut self, new: Ref<Node>, name: QName, has_attributes: bool) {
         let is_container = [Name::IFRAME, Name::FRAME].map(QName::html).contains(&name);
         if is_container || has_attributes && !is_style(name) {
-            self.made = self.made.push(self.mem, node::value(new));
+            self.made = std::mem::take(&mut self.made).push(self.mem, node::value(new));
         }
         if is_container || name == QName::html(Name::LINK) {
             self.stopped = Some(Rest::Quantum);
@@ -211,14 +211,14 @@ impl Reader<'_> {
         let is_svg = self.mem.get(own).is_a(renderer_dom::Kind::Element)
             && self.mem.get(own).name() == QName::svg(Name::SVG);
         if is_svg && !node::is_outer_svg(self.mem, own) {
-            self.ended = self.ended.push(self.mem, node::value(own));
+            self.ended = std::mem::take(&mut self.ended).push(self.mem, node::value(own));
             self.stopped = Some(Rest::Quantum);
         }
         if self.is_shown && self.held.is_none() {
             match self.mem.get(own).name() {
                 name if is_script(name) => self.stopped = Some(Rest::Script(own)),
                 name if is_style(name) => {
-                    self.made = self.made.push(self.mem, node::value(own));
+                    self.made = std::mem::take(&mut self.made).push(self.mem, node::value(own));
                     self.stopped = Some(Rest::Quantum);
                 }
                 _ => {}

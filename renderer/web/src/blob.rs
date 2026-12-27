@@ -102,7 +102,7 @@ fn processed(call: &mut Call<'_, '_>, parts: Value, is_native: bool) -> Result<V
     if parts == Value::HOLE {
         return Ok(whole);
     }
-    let parts = call.mem.get(Row::at(parts)).cells;
+    let parts = *call.mem.get(Row::at(parts)).cells;
     for i in 0..parts.len() {
         let part = parts.get(call.mem, i).expect("inside the list");
         let part = match of(store, call.mem, part) {
@@ -239,7 +239,7 @@ pub fn count(mem: &Mem, list: Ref<Object>) -> u32 {
 }
 
 pub fn file(mem: &Mem, list: Ref<Object>, index: u32) -> Option<Value> {
-    let files = mem.get(Row::at(platform::state(mem, list))).cells;
+    let files = *mem.get(Row::at(platform::state(mem, list))).cells;
     files.get(mem, index)
 }
 

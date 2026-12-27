@@ -187,12 +187,8 @@ impl Cx<'_, '_, '_> {
     }
 
     fn add_pending(&mut self, source: Ref<Source>, new: Ref<Into>) {
-        let pendings = self
-            .s
-            .mem
-            .get(source)
-            .pendings
-            .push(self.s.mem, handle(new));
+        let pendings =
+            std::mem::take(&mut self.s.mem.edit(source).pendings).push(self.s.mem, handle(new));
         self.s.mem.edit(source).pendings = pendings;
     }
 
@@ -202,7 +198,7 @@ impl Cx<'_, '_, '_> {
             self.s.mem.get(source).request == Value::HOLE,
             "a request says what is first"
         );
-        let pendings = self.s.mem.get(source).pendings;
+        let pendings = *self.s.mem.get(source).pendings;
         let first = pendings.get(self.s.mem, 0).map(into);
         let rest: Vec<Value> = (1..pendings.len())
             .filter_map(|i| pendings.get(self.s.mem, i))
@@ -276,7 +272,7 @@ impl Cx<'_, '_, '_> {
             Value::number(offset.into()),
             Value::number(length.into()),
         ];
-        let queue = self.s.mem.get(source).queue.extend(self.s.mem, cells);
+        let queue = std::mem::take(&mut self.s.mem.edit(source).queue).extend(self.s.mem, cells);
         let of = self.s.mem.edit(source);
         (of.queue, of.total) = (queue, of.total + f64::from(length));
     }
@@ -303,7 +299,7 @@ impl Cx<'_, '_, '_> {
         let mut left = if is_ready { whole - of.filled } else { most };
         while left > 0 {
             let at = self.s.mem.get(source);
-            let (queue, first) = (at.queue, at.first);
+            let (queue, first) = (*at.queue, at.first);
             let number = |cx: &Self, i| {
                 queue
                     .get(cx.s.mem, first + i)

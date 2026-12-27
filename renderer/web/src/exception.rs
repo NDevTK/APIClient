@@ -150,7 +150,7 @@ pub fn show(s: &Step<'_, '_>, v: Value) -> Option<String> {
     if home != Some(Home::DOMException) {
         return None;
     }
-    let parts = s.mem.get(Row::at(platform::state(s.mem, r))).cells;
+    let parts = *s.mem.get(Row::at(platform::state(s.mem, r))).cells;
     let part = |i| s.show(parts.get(s.mem, i).expect("a name and a message"));
     Some(format!("{}: {}", part(0), part(1)))
 }

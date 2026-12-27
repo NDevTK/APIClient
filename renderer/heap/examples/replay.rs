@@ -321,14 +321,15 @@ impl Replay {
             7 => {
                 let e = self.extra(r);
                 let mem = &mut self.world.mem;
-                let list = mem.get(e).elements.push(mem, Value::int(b as i32));
+                let list =
+                    std::mem::take(&mut mem.edit(e).elements).push(mem, Value::int(b as i32));
                 mem.edit(e).elements = list;
                 grew = 8;
             }
             18 if !elements && (b / 16) as usize > cells => {
                 let e = self.extra(r);
                 let mem = &mut self.world.mem;
-                let mut list = mem.get(e).properties;
+                let mut list = std::mem::take(&mut mem.edit(e).properties);
                 while (list.len() as usize) < (b / 16) as usize - cells {
                     list = list.push(mem, Value::UNDEFINED);
                     grew += 8;

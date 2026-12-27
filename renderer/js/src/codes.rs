@@ -261,7 +261,8 @@ pub fn stepped(mem: &mut Mem, v: Value, a: Value, math: Math, with: f64, is_left
         with: with.to_bits(),
     };
     let (unit, root) = (from.unit, from.root.some().unwrap_or(root));
-    let steps = from.steps.extend(mem, step.kept());
+    let steps: Vec<_> = from.steps.iter(mem).chain(step.kept()).collect();
+    let steps = List::default().extend(mem, steps);
     unknown::always(mem, v, Sort::Number);
     let (code, new) = mem.make::<Code>(0);
     (new.unit, new.root, new.steps) = (unit, root, steps);

@@ -87,7 +87,7 @@ fn goes_in(s: &mut Step<'_, '_>, realm: Ref<Realm>, act: &Pointer, into: usize, 
 
 /// The act that a task has.
 fn act(s: &Step<'_, '_>) -> Pointer {
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let cell = |i: u32| cells.get(s.mem, i).expect("`queue` gave it each");
     let number = |i: u32| cell(i).as_number().expect("a number");
     let pair = |i: u32| [number(i), number(i + 1)];
@@ -368,7 +368,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
         }
         TELLS => {
             let done = s.number(DONE) as u32;
-            let cells = s.mem.get(s.row(PLAN)).cells;
+            let cells = *s.mem.get(s.row(PLAN)).cells;
             let get = |s: &Step<'_, '_>, i| cells.get(s.mem, done * 3 + i);
             let Some(kind) = get(s, 0) else {
                 if matches!(act.act, Act::Release(..)) {

@@ -125,7 +125,7 @@ pub fn loaded(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let Some(row) = planned.as_handle::<{ renderer_js::object::tag::STATE }, Row>() else {
         return;
     };
-    let cells = mem.get(row).cells;
+    let cells = *mem.get(row).cells;
     let get = |i| cells.get(mem, i).expect("a delay and an address");
     let (delay, address) = (get(0).as_number().expect("milliseconds"), get(1));
     mem.edit(window).refresh = Value::TRUE;

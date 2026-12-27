@@ -326,7 +326,7 @@ pub fn is_alive(mem: &Mem, frame: Ref<Frame>) -> bool {
 
 /// All frames of the page, but for its own, in the order they were made.
 pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
-    let frames = mem.get(window::site(interpreter, mem)).frames;
+    let frames = *mem.get(window::site(interpreter, mem)).frames;
     frames.iter(mem).map(at).collect()
 }
 
@@ -355,7 +355,7 @@ pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> V
 
 /// The frame of a container that shows one.
 pub fn of_element(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
-    let frames = mem.get(window::site(interpreter, mem)).frames;
+    let frames = *mem.get(window::site(interpreter, mem)).frames;
     let found = frames.iter(mem).map(at);
     let mut found = found.filter(|frame| mem.get(*frame).element == r);
     found.next().filter(|frame| is_alive(mem, *frame))
@@ -542,6 +542,11 @@ fn begin(
     }
     within(interpreter, mem, realm, |interpreter, mem| {
         window::begin(interpreter, mem, around, frame, (name, address), kind);
+        let is_hidden = mem.get(mem.get(around).extent).is_hidden;
+        let own = window::window(interpreter, mem);
+        mem.edit(own).is_hidden = is_hidden;
+        let extent = mem.get(own).extent;
+        mem.edit(extent).is_hidden = is_hidden;
         sandboxes(interpreter, mem, frame);
     });
     let proxy = mem.get(realm).global;
@@ -596,7 +601,7 @@ pub fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<
 
 /// Nobody waits any more for what a realm asked for.
 pub(crate) fn drop_requests(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
-    let requests = mem.get(window::site(interpreter, mem)).requests;
+    let requests = *mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
         if mem.get(r).realm == realm {
@@ -695,7 +700,7 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
     let shown = number(interpreter, mem);
     let (frame, new) = mem.make::<Frame>(0);
     (new.element, new.is_initial, new.shown) = (r, 1, shown);
-    let frames = mem.get(site).frames.push(mem, value(frame));
+    let frames = std::mem::take(&mut mem.edit(site).frames).push(mem, value(frame));
     mem.edit(site).frames = frames;
     others::enters(interpreter, mem, frame);
     match goal(interpreter, mem, r) {

@@ -223,7 +223,7 @@ fn tilt_of(altitude: f64, azimuth: f64) -> [f64; 2] {
 /// A list of events that the dictionary has, as an array of its own at each call.
 fn events(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
     let place = field(Home::PointerEvent, name).expect("a member of its dictionary");
-    let list = event::list(call, place);
+    let list = event::list(call, place).copied(call.mem);
     Ok(call.interpreter.array(call.mem, list))
 }
 

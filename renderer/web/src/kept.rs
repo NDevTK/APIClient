@@ -133,7 +133,7 @@ pub fn write(s: &mut Step<'_, '_>) -> Next {
             s.to(1)
         }
         1 => {
-            let open = s.mem.get(s.row(OPEN)).cells;
+            let open = *s.mem.get(s.row(OPEN)).cells;
             let Some(last) = open.len().checked_sub(EACH) else {
                 return Next::Return(s.at(OUT));
             };
@@ -146,7 +146,7 @@ pub fn write(s: &mut Step<'_, '_>) -> Next {
             s.work.charge(1);
             let place = place.as_int().expect("a place") as u32;
             let Some(item) = s.mem.get(Row::at(items)).cells.get(s.mem, place) else {
-                let rest = open.cut(s.mem, last);
+                let rest = std::mem::take(&mut s.mem.edit(s.row(OPEN)).cells).cut(s.mem, last);
                 let (row, out) = (s.row(OPEN), s.row(OUT));
                 s.mem.edit(row).cells = rest;
                 mark(s.mem, out, Mark::End);
@@ -167,7 +167,7 @@ pub fn write(s: &mut Step<'_, '_>) -> Next {
             Next::More
         }
         _ => {
-            let open = s.mem.get(s.row(OPEN)).cells;
+            let open = *s.mem.get(s.row(OPEN)).cells;
             let keys = s.at(KEYS);
             open.set(s.mem, open.len() - EACH + 1, keys);
             s.to(1)
@@ -296,7 +296,7 @@ fn begin(s: &mut Step<'_, '_>, [out, seen, open]: [usize; 3], v: Value) {
         }
         Class::Platform if platform::is_made_as(s.mem, r, Home::MessagePort) => {
             let row = s.at(B).as_handle::<{ tag::STATE }, Row>();
-            let ports = row.map(|row| s.mem.get(row).cells).unwrap_or_default();
+            let ports = row.map(|row| *s.mem.get(row).cells).unwrap_or_default();
             let place = ports.iter(s.mem).position(|port| port == v);
             let place = place.expect("a value with a port that does not go along is no copy");
             parts.push(Value::int(place as i32));
@@ -311,7 +311,7 @@ fn begin(s: &mut Step<'_, '_>, [out, seen, open]: [usize; 3], v: Value) {
         }
         Class::Platform => {
             // Its name and its message.
-            let of = s.mem.get(Row::at(platform::state(s.mem, r))).cells;
+            let of = *s.mem.get(Row::at(platform::state(s.mem, r))).cells;
             parts.extend((0..of.len()).filter_map(|i| of.get(s.mem, i)));
             Mark::Exception
         }
@@ -362,7 +362,7 @@ pub fn bytes(interpreter: &Interpreter<'_>, mem: &Mem, row: Ref<Row>) -> Vec<u8>
         begin(out, kind, units.len());
         out.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
     };
-    let cells = mem.get(row).cells;
+    let cells = *mem.get(row).cells;
     for i in 0..cells.len() {
         let v = cells.get(mem, i).expect("inside the list");
         debug_assert!(as_unknown(v).is_none(), "a row has examples alone");

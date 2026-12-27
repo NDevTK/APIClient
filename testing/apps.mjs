@@ -1,18 +1,20 @@
 /* How much of an app's API the solver learns logged out, against what the app's own archive says of it: published apps whose front end is
  * built and whose server states its endpoints, each explored as from a server that gives its files to anyone and refuses the rest with 401.
- *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--defaults] [--list] [<app>...]
- * <program> is the solver's example `explore`, and <directory> keeps the archives, each fetched once, and what each run said. A run is as
- * long as the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
+ *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--defaults] [--read] [--list] [<app>...]
+ * <program> is the solver's example `explore`; <directory> keeps the archives, each fetched once, and what each run said. A run is as long as
+ * the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
  *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
  *   named        those that a request of some path goes to, its method and its path
  *   usable       those of them with an example for each unknown of one such request, and with a body where the server takes one
  *   wrong        requests to the app's API that no endpoint takes: another path, or the path with another method
- * Of those in scripts that the run did not come to, by where they are spelled:
+ * The others in scripts are counted by where they are spelled, and those not usable by what their best request lacks. */
+
+/* --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
+ * file of the app too, is recorded and not sent. --read reads what the last run said without a new one. --list names each endpoint that is
+ * counted, and the wrong requests. Where one in scripts that no request went to is spelled:
  *   called       some path called the function, and did not come to the request
  *   not called   the file came, and no path called the function
- *   not come     no path had the file
- * With --defaults the app's files are given to the visit alone, as the product does where nobody allowed more: a request of a forced path, for
- * a further file of the app too, is recorded and not sent. --list names each of them, and the wrong ones. */
+ *   not come     no path had the file */
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -24,17 +26,20 @@ const ORIGIN = 'https://app.test';
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* Where the scripts spell an endpoint: the own parts of its path, an expression or a name in braces for each parameter, behind the base
- * that they put before it, with its method beside that, which is GET where they say none. */
+ * that they put before it, with its method beside that: that of the function of a client which takes it, or a member, and GET where they say none. */
 function spelledAt([method, path], scripts) {
   const segments = path.split('/').slice(1);
   const own = segments.findIndex((of) => !/^(api|v\d+)$/.test(of));
   const spelled = segments.slice(Math.max(own, 0))
     .map((of) => (of.startsWith('{') ? '(?:\\$\\{[^`]{1,80}?\\}|\\{\\w+\\})' : escaped(of)));
-  /* Some spell a path without the slash that it begins with, behind a base that ends in one. */
+  /* Some spell a path without the slash that it begins with, behind a base that ends in one: a word alone is a path only where a client is given it. */
   const pattern = new RegExp(`(?:/|(?<=["'\`]))${spelled.join('/')}(?=["'\`?]|\\$\\{\\w+\\}["'\`])`, 'g');
   const says = /(?:method: ?|\.open\()["'`](\w+)["'`]/;
+  const client = /\.(get|post|put|patch|delete)\(["'`][^"'`]{0,60}$/;
   return scripts.flatMap(({ file, text }) => [...text.matchAll(pattern)].map((of) => of.index).filter((at) => {
-    const beside = says.exec(text.slice(at, at + 300)) ?? says.exec(text.slice(Math.max(0, at - 40), at));
+    const taken = client.exec(text.slice(Math.max(0, at - 80), at));
+    if (text[at] !== '/' && spelled.length === 1 && !taken) return false;
+    const beside = taken ?? says.exec(text.slice(at, at + 300)) ?? says.exec(text.slice(Math.max(0, at - 40), at));
     return (beside?.[1].toUpperCase() ?? 'GET') === method;
   }).map((at) => ({ file, at })));
 }
@@ -99,9 +104,29 @@ function fits(path, segments) {
   return same;
 }
 
+/* What a request says no value of, each as where it stands and what it comes from: an argument of a function that nobody called, a reply that was
+ * made up, or another source. */
+function lacking(record, segments, takesBody) {
+  const source = ({ from }) => {
+    const names = from.map(([name]) => name);
+    if (names.some((name) => name.startsWith('arguments of '))) return 'an argument';
+    if (names.some((name) => name.startsWith('reply'))) return 'a reply';
+    return names.length ? names[0] : 'what the page made of nothing';
+  };
+  const runs = (record.body ?? []).filter((of) => of.from.length && !of.text);
+  const isWhole = record.body?.length === 1 && runs.length === 1;
+  const path = segments.filter((of) => !of.isKnown);
+  const from = record.address.filter((of) => of.from.length && !of.text);
+  return [
+    ...path.map((of, i) => `a part of the path, of ${from[i] ? source(from[i]) : 'what the page made of nothing'}`),
+    ...runs.map((of) => `${isWhole ? 'the whole body' : 'a member of the body'}, of ${source(of)}`),
+    ...(takesBody && !record.body ? ['a body at all'] : []),
+  ];
+}
+
 /* What a run said until so much work. */
 function read(records, endpoints, app, most) {
-  const [named, usable, wrong, bodies] = [new Map(), new Set(), new Set(), new Set()];
+  const [named, usable, wrong, bodies, lacks] = [new Map(), new Set(), new Set(), new Set(), new Map()];
   const takes = new Set(endpoints.filter((of) => of[2]).map((of) => `${of[0]} ${of[1]}`));
   for (const record of records.filter((of) => of.at <= most)) {
     const segments = pathOf(record);
@@ -121,9 +146,13 @@ function read(records, endpoints, app, most) {
     const values = [...segments, ...(record.body ?? []).map((of) => ({ isKnown: !of.from.length || !!of.text }))];
     if (record.body) bodies.add(best);
     if (values.every((of) => of.isKnown) && (record.body || !takes.has(best))) usable.add(best);
+    const lacked = lacking(record, segments, takes.has(best));
+    /* A body whose members have names says more than one that is all unknown, and that more than none. */
+    const rank = (of) => of.length + (of.includes('a body at all') ? 1000 : 0) + (of.some((one) => one.startsWith('the whole body')) ? 100 : 0);
+    if (!lacks.has(best) || rank(lacks.get(best)) > rank(lacked)) lacks.set(best, lacked);
   }
-  const lacks = [...named.keys()].filter((of) => takes.has(of) && !bodies.has(of)).length;
-  return { named, usable, wrong, lacks };
+  const bodiless = [...named.keys()].filter((of) => takes.has(of) && !bodies.has(of)).length;
+  return { named, usable, wrong, bodiless, lacks };
 }
 
 const given = process.argv.slice(2);
@@ -134,7 +163,8 @@ const option = (name, otherwise) => {
 const flag = (name) => given.includes(name) && given.splice(given.indexOf(name), 1).length > 0;
 const isListed = flag('--list');
 const isDefault = flag('--defaults');
-const explore = resolve(option('--explore') ?? die('--explore <program> is needed'));
+const isRead = flag('--read');
+const explore = isRead ? '' : resolve(option('--explore') ?? die('--explore <program> is needed'));
 const dir = resolve(option('--dir') ?? die('--dir <directory> is needed'));
 const marks = option('--at', '20,60,200').split(',').map(Number);
 const memory = option('--memory', '4000');
@@ -156,7 +186,7 @@ for (const name of names) {
   const page = app.page ?? '/';
   const sources = { href: ORIGIN + page, protocol: 'https:', host: 'app.test', hostname: 'app.test', origin: ORIGIN, pathname: page, search: '', hash: '' };
   const given = Object.entries(sources).map(([of, text]) => `location.${of}=${text}`);
-  const run = spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, page, 'index.html'), ...given,
+  const run = isRead ? { status: 'unknown' } : spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, page, 'index.html'), ...given,
     'document.referrer=', 'window.name=', `^${site}`, `+${memory}`, ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
   const lines = readFileSync(said, 'utf8').split('\n');
   const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
@@ -168,13 +198,23 @@ for (const name of names) {
     last = read(records, endpoints, app, most * 1e6);
     const known = [...last.named.keys()].filter((of) => spelled.has(of)).length;
     const share = Math.round((known / spelled.size) * 1000) / 10;
-    console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.lacks} without the body that they take, ${last.wrong.size} wrong`);
+    console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.bodiless} without the body that they take, ${last.wrong.size} wrong`);
   }
   const functions = lines.filter((line) => line.startsWith('{"came":')).map((line) => JSON.parse(line));
   const came = new Map(functions.map((of) => [of.came, of.functions]));
   const missed = [...spelled].filter(([of]) => !last.named.has(of)).map(([of, places]) => [reached(places, came), of]);
   const count = (how) => missed.filter(([of]) => of === how).length;
   console.log(`  not reached: ${['called', 'not called', 'not come'].map((how) => `${count(how)} ${how}`).join(', ')}`);
+  const groups = new Map();
+  for (const [of, lacked] of last.lacks) {
+    if (last.usable.has(of) || !lacked.length) continue;
+    const group = [...new Set(lacked)].sort().join(' and ');
+    groups.set(group, [...groups.get(group) ?? [], of]);
+  }
+  for (const [group, all] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+    console.log(`  not usable, lacks ${group}: ${all.length}`);
+    if (isListed) for (const of of all.sort()) console.log(`    ${of}`);
+  }
   if (isListed) {
     for (const [how, of] of missed.sort()) console.log(`  ${how}: ${of}`);
     for (const of of [...last.wrong].sort()) console.log(`  wrong: ${of}`);

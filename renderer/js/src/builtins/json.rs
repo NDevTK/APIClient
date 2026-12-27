@@ -103,7 +103,7 @@ fn parse(s: &mut Step<'_, '_>) -> Next {
         }
         _ if !revives => Next::Return(s.at(READ)),
         _ => {
-            let read = s.mem.get(s.row(READ)).cells;
+            let read = *s.mem.get(s.row(READ)).cells;
             let part = |i| {
                 read.get(s.mem, i)
                     .expect("the value and what stands beside it")
@@ -251,7 +251,7 @@ impl Reader<'_> {
                 }
                 self.at += 1;
                 let key = s.interpreter.key(s.mem, key).kept();
-                let open = s.mem.get(self.open).cells;
+                let open = *s.mem.get(self.open).cells;
                 open.set(s.mem, open.len() - 3, key);
                 self.next = ANY;
                 Ok(None)
@@ -343,7 +343,7 @@ impl Reader<'_> {
         let Some(of) = self.of else {
             return Value::HOLE;
         };
-        let open = mem.get(self.open).cells;
+        let open = *mem.get(self.open).cells;
         let spot = if open.is_empty() {
             Spot::whole(mem, of)
         } else {
@@ -364,7 +364,7 @@ impl Reader<'_> {
     }
 
     fn is_array(&self, mem: &Mem) -> bool {
-        let open = mem.get(self.open).cells;
+        let open = *mem.get(self.open).cells;
         let container = open.get(mem, open.len() - 4).and_then(|v| v.as_object());
         mem.get(container.expect("what is open")).is(Class::Array)
     }
@@ -372,7 +372,7 @@ impl Reader<'_> {
     /// The innermost container is whole.
     fn close(&mut self, s: &mut Step<'_, '_>) -> Result<Option<Value>, String> {
         self.at += 1;
-        let open = s.mem.get(self.open).cells;
+        let open = *s.mem.get(self.open).cells;
         let last = open.len() - 4;
         let part = |i| open.get(s.mem, last + i).expect("four for each");
         let (value, beside, spot) = (part(0), part(2), part(3));
@@ -383,7 +383,7 @@ impl Reader<'_> {
             s.mem.edit(spot).length = s.mem.get(of).length;
             s.mem.edit(of).spot = spot;
         }
-        let cut = open.cut(s.mem, last);
+        let cut = std::mem::take(&mut s.mem.edit(self.open).cells).cut(s.mem, last);
         s.mem.edit(self.open).cells = cut;
         self.finish(s, value, beside)
     }
@@ -396,7 +396,7 @@ impl Reader<'_> {
         beside: Value,
     ) -> Result<Option<Value>, String> {
         self.next = BEHIND;
-        let open = s.mem.get(self.open).cells;
+        let open = *s.mem.get(self.open).cells;
         let depth = open.len();
         if depth == 0 {
             while matches!(self.byte(s.mem, self.at), b' ' | b'\n' | b'\r' | b'\t') {
@@ -675,12 +675,12 @@ pub fn revive(s: &mut Step<'_, '_>) -> Next {
             let key = if s.at(KEYS) == Value::HOLE {
                 s.interpreter.key(s.mem, s.frame[AT])
             } else {
-                let keys = s.mem.get(s.row(KEYS)).cells;
+                let keys = *s.mem.get(s.row(KEYS)).cells;
                 Key::from_kept(keys.get(s.mem, at).expect("a key"))
             };
             let mut beside = Value::HOLE;
             if s.at(C) != Value::HOLE {
-                let cells = s.mem.get(s.row(C)).cells;
+                let cells = *s.mem.get(s.row(C)).cells;
                 beside = if s.at(KEYS) == Value::HOLE {
                     cells.get(s.mem, at + 1).unwrap_or(Value::HOLE)
                 } else {
@@ -697,7 +697,7 @@ pub fn revive(s: &mut Step<'_, '_>) -> Next {
             let key = if s.at(KEYS) == Value::HOLE {
                 s.interpreter.key(s.mem, s.frame[AT])
             } else {
-                let keys = s.mem.get(s.row(KEYS)).cells;
+                let keys = *s.mem.get(s.row(KEYS)).cells;
                 let key = keys.get(s.mem, s.number(AT) as u32);
                 Key::from_kept(key.expect("a key"))
             };
@@ -957,7 +957,7 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                     }
                 },
             };
-            let open = s.mem.get(s.row(OPEN)).cells;
+            let open = *s.mem.get(s.row(OPEN)).cells;
             let depth = open.len() / 4;
             let in_array = depth > 0 && open.get(s.mem, open.len() - 3) == Some(Value::HOLE);
             if nothing && depth == 0 {
@@ -1047,10 +1047,13 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         // The next member of the innermost, or its end.
         _ => {
             let row = s.row(OPEN);
-            let open = s.mem.get(row).cells;
+            let open = *s.mem.get(row).cells;
             let depth = open.len() / 4;
             if depth == 0 {
-                return Next::Return(need!(so_far(s, OUT, BEFORE)));
+                let text = need!(so_far(s, OUT, BEFORE));
+                // Whatever is unknown of it, it is not the empty text.
+                unknown::is_never_empty(s.mem, text);
+                return Next::Return(text);
             }
             let part = |i| open.get(s.mem, (depth - 1) * 4 + i).expect("four for each");
             let (of, keys, count, at) = (part(0), part(1), part(2), part(3));
@@ -1061,14 +1064,14 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                 let key = if array {
                     s.interpreter.key(s.mem, Value::number(at))
                 } else {
-                    let keys = s.mem.get(Row::at(keys)).cells;
+                    let keys = *s.mem.get(Row::at(keys)).cells;
                     Key::from_kept(keys.get(s.mem, at as u32).expect("a key"))
                 };
                 s.set(HOLDER, of);
                 s.set(KEY, key.kept());
                 return s.get(of, key, VALUE, 10);
             }
-            let cut = open.cut(s.mem, (depth - 1) * 4);
+            let cut = std::mem::take(&mut s.mem.edit(row).cells).cut(s.mem, (depth - 1) * 4);
             s.mem.edit(row).cells = cut;
             let inside = s
                 .at(INSIDE)
@@ -1118,10 +1121,12 @@ const UNESCAPED: &str = r#"^[^"\\\x00-\x1f\ud800-\udfff]*$"#;
 fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
     let store = s.interpreter.store;
     let Some(example) = unknown::example(s.mem, v) else {
-        let text = unknown::without_example(store, s.mem, &[v], Sort::Text);
-        // Whatever it is, it is not the empty text.
-        unknown::is_never_empty(s.mem, text);
-        return Ok(Some(text));
+        return Ok(Some(unknown::without_example(
+            store,
+            s.mem,
+            &[v],
+            Sort::Text,
+        )));
     };
     if unknown::known(s.mem, v).is_none() && text::is_text(example) {
         let plain = Question::Match(pattern::ready(store, UNESCAPED, ""), v, 0);
@@ -1233,7 +1238,7 @@ pub fn quote(units: &[u16], out: &mut Vec<u16>) {
 
 /// Chrome's words for a circle: where it begins, what leads on, and what closes it.
 fn circle(s: &mut Step<'_, '_>, open: usize, key: usize, to: Value) -> String {
-    let open = s.mem.get(s.row(open)).cells;
+    let open = *s.mem.get(s.row(open)).cells;
     let count = open.len() / 4;
     let of = |mem: &Mem, i: u32| open.get(mem, i * 4).expect("four for each");
     let first = (0..count)
@@ -1272,7 +1277,7 @@ fn circle(s: &mut Step<'_, '_>, open: usize, key: usize, to: Value) -> String {
         match open.get(s.mem, i * 4 + 1).expect("its keys") {
             Value::HOLE => Key::Index(at as u32).kept(),
             keys => {
-                let keys = s.mem.get(Row::at(keys)).cells;
+                let keys = *s.mem.get(Row::at(keys)).cells;
                 keys.get(s.mem, at as u32).expect("a key")
             }
         }

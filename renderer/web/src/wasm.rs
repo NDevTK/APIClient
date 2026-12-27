@@ -147,7 +147,7 @@ pub fn compiles(s: &mut Step<'_, '_>) -> Next {
     const NOW: usize = OWN;
     const THREW: i32 = 2;
     const MADE: i32 = 3;
-    let asked = s.mem.get(s.row(C)).cells;
+    let asked = *s.mem.get(s.row(C)).cells;
     let [member, imports] = [0, 1].map(|i| asked.get(s.mem, i).expect("both of them"));
     let store = s.interpreter.store;
     let member = text::whole(store, s.mem, member).to_string();

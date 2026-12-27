@@ -8,6 +8,7 @@ use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES};
 use crate::record::Field;
 use crate::value::Value;
 use std::marker::PhantomData;
+use std::ops::Deref;
 
 /// Words of the longest list that lies in a row: the longer ones take whole blocks.
 const ROW: u32 = 15;
@@ -69,10 +70,10 @@ impl Item for Value {
     }
 }
 
-/// The place of a run and how much of it is used, in items. A copy of a list read out of its record is good until the
-/// list next grows in the record.
+/// The place of a run and how much of it is used, in items: what the items of a list are read and written by. It is good until the list next
+/// grows or loses items in its record, and no record holds one.
 #[repr(C)]
-pub struct List<T: Item = Value> {
+pub struct Cells<T: Item = Value> {
     /// The place of the first word, or 0 while the list has no room.
     place: u64,
     len: u32,
@@ -80,25 +81,41 @@ pub struct List<T: Item = Value> {
     of: PhantomData<fn() -> T>,
 }
 
-impl<T: Item> Clone for List<T> {
+impl<T: Item> Clone for Cells<T> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<T: Item> Copy for List<T> {}
+impl<T: Item> Copy for Cells<T> {}
+
+/// Who has a run. There is one at a time, so a list is no copy: one that goes from a record to another is taken out of the first by
+/// `std::mem::take`, and so is one that is to grow, which is put back behind that. `*list` is its `Cells`.
+#[repr(transparent)]
+pub struct List<T: Item = Value>(Cells<T>);
+
 impl<T: Item> Default for List<T> {
     fn default() -> Self {
-        List {
-            place: 0,
-            len: 0,
-            room: 0,
-            of: PhantomData,
-        }
+        List(Cells::NONE)
     }
 }
 
-// SAFETY: three numbers without padding. A list used after its record grew it, or in another world, may name places that
-// are no list's: any bytes read there are an item, and what is written there is read back by checks that trust no byte.
+impl<T: Item> Default for Cells<T> {
+    /// Those of a list with no room.
+    fn default() -> Self {
+        Cells::NONE
+    }
+}
+
+impl<T: Item> Deref for List<T> {
+    type Target = Cells<T>;
+    #[inline(always)]
+    fn deref(&self) -> &Cells<T> {
+        &self.0
+    }
+}
+
+// SAFETY: three numbers without padding. A list used in another world may name places that are no list's: any bytes read there are an item,
+// and what is written there is read back by checks that trust no byte.
 unsafe impl<T: Item> Field for List<T> {
     fn trace(&self, tracer: &mut Tracer<'_>) {
         if self.place != 0 {
@@ -108,6 +125,72 @@ unsafe impl<T: Item> Field for List<T> {
 }
 
 impl<T: Item> List<T> {
+    /// The list with `item` at its end.
+    #[must_use]
+    #[inline]
+    pub fn push(self, mem: &mut Mem, item: T) -> List<T> {
+        List(self.0.push(mem, item))
+    }
+
+    /// The list with `items` at its end, a word of them at a time.
+    #[must_use]
+    pub fn extend(self, mem: &mut Mem, items: impl IntoIterator<Item = T>) -> List<T> {
+        List(self.0.extend(mem, items))
+    }
+
+    /// The first `len` items, with the room of all of them. Values that are cut off let go of what they name.
+    #[must_use]
+    pub fn cut(self, mem: &mut Mem, len: u32) -> List<T> {
+        List(self.0.cut(mem, len))
+    }
+
+    /// A list of `len` default items. Only blocks that are written take memory.
+    pub fn of_defaults(mem: &mut Mem, len: u32) -> List<T> {
+        List(Cells::of_defaults(mem, len))
+    }
+
+    /// An empty list with room for at least `room` items.
+    pub fn with_room(mem: &mut Mem, room: u32) -> List<T> {
+        List(Cells::with_room(mem, room))
+    }
+}
+
+impl List<Value> {
+    /// The list without its first `count` values: its place moves behind them, so that costs what is let go and not what stays. A
+    /// short list moves its values.
+    #[must_use]
+    pub fn without_first(self, mem: &mut Mem, count: u32) -> List<Value> {
+        List(self.0.without_first(mem, count))
+    }
+
+    /// The list without the `count` values from `at` on, which lie inside: the fewer that stay on one side of them move.
+    #[must_use]
+    pub fn closed(self, mem: &mut Mem, at: u32, count: u32) -> List<Value> {
+        List(self.0.closed(mem, at, count))
+    }
+
+    /// The list with `count` holes before what stood at `at`: the fewer that stay on one side of them move.
+    #[must_use]
+    pub fn opened(self, mem: &mut Mem, at: u32, count: u32) -> List<Value> {
+        List(self.0.opened(mem, at, count))
+    }
+}
+
+impl List<u64> {
+    /// The list with so many words, those behind its end zeros, where it has room for them. Nothing was ever cut off it.
+    #[must_use]
+    pub fn lengthened(self, len: u32) -> List<u64> {
+        List(self.0.lengthened(len))
+    }
+}
+
+impl<T: Item> Cells<T> {
+    const NONE: Cells<T> = Cells {
+        place: 0,
+        len: 0,
+        room: 0,
+        of: PhantomData,
+    };
     /// Items in a word.
     const EACH: u32 = u64::BITS / T::BITS;
     const MASK: u64 = u64::MAX >> (u64::BITS - T::BITS);
@@ -146,6 +229,12 @@ impl<T: Item> List<T> {
         (index < self.len).then(|| self.read(mem, index))
     }
 
+    /// A list of its own with the same items.
+    pub fn copied(self, mem: &mut Mem) -> List<T> {
+        let items: Vec<T> = self.iter(mem).collect();
+        List::default().extend(mem, items)
+    }
+
     /// The items as they stand now.
     pub fn iter(self, mem: &Mem) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator {
         (0..self.len()).map(move |i| self.get(mem, i).expect("inside the list"))
@@ -158,10 +247,8 @@ impl<T: Item> List<T> {
         self.write(mem, index, item);
     }
 
-    /// The list with `item` at its end, which the caller stores where it read the list.
-    #[must_use]
     #[inline]
-    pub fn push(self, mem: &mut Mem, item: T) -> List<T> {
+    fn push(self, mem: &mut Mem, item: T) -> Cells<T> {
         let mut list = self;
         if list.len == list.room {
             list = list.moved(mem);
@@ -171,9 +258,7 @@ impl<T: Item> List<T> {
         list
     }
 
-    /// The list with `items` at its end, a word of them at a time.
-    #[must_use]
-    pub fn extend(self, mem: &mut Mem, items: impl IntoIterator<Item = T>) -> List<T> {
+    fn extend(self, mem: &mut Mem, items: impl IntoIterator<Item = T>) -> Cells<T> {
         let mut list = self;
         let mut items = items.into_iter();
         loop {
@@ -203,9 +288,7 @@ impl<T: Item> List<T> {
         }
     }
 
-    /// The first `len` items, with the room of all of them. Values that are cut off let go of what they name.
-    #[must_use]
-    pub fn cut(self, mem: &mut Mem, len: u32) -> List<T> {
+    fn cut(self, mem: &mut Mem, len: u32) -> Cells<T> {
         let mut list = self;
         list.len = list.len.min(len);
         if T::NAMES {
@@ -216,16 +299,14 @@ impl<T: Item> List<T> {
         list
     }
 
-    /// A list of `len` default items. Only blocks that are written take memory.
-    pub fn of_defaults(mem: &mut Mem, len: u32) -> List<T> {
-        List {
+    fn of_defaults(mem: &mut Mem, len: u32) -> Cells<T> {
+        Cells {
             len,
-            ..List::with_room(mem, len)
+            ..Cells::with_room(mem, len)
         }
     }
 
-    /// An empty list with room for at least `room` items.
-    pub fn with_room(mem: &mut Mem, room: u32) -> List<T> {
+    fn with_room(mem: &mut Mem, room: u32) -> Cells<T> {
         let words = room.div_ceil(Self::EACH);
         let (place, words) = if words <= ROW {
             let words = (words + 1).next_power_of_two().max(4) - 1;
@@ -240,18 +321,18 @@ impl<T: Item> List<T> {
             let kind = if T::NAMES { RUN_VALUES } else { RUN_PLAIN };
             (mem.make_run(kind, words), words)
         };
-        List {
+        Cells {
             place,
             room: u32::try_from(words * u64::from(Self::EACH)).unwrap_or(u32::MAX),
-            ..List::default()
+            ..Cells::NONE
         }
     }
 
     /// The list where there is room for more than it has.
     #[cold]
-    fn moved(self, mem: &mut Mem) -> List<T> {
+    fn moved(self, mem: &mut Mem) -> Cells<T> {
         assert!(self.room < u32::MAX, "a list of 2^32 items");
-        let mut list = List::with_room(mem, self.room.saturating_mul(2).max(1));
+        let mut list = Cells::with_room(mem, self.room.saturating_mul(2).max(1));
         list.len = self.len;
         for at in 0..self.len.div_ceil(Self::EACH) {
             let word = mem.word(self.place + u64::from(at));
@@ -263,11 +344,8 @@ impl<T: Item> List<T> {
     }
 }
 
-impl List<Value> {
-    /// The list without its first `count` values: its place moves behind them, so that costs what is let go and not what stays. A
-    /// short list moves its values.
-    #[must_use]
-    pub fn without_first(self, mem: &mut Mem, count: u32) -> List<Value> {
+impl Cells<Value> {
+    fn without_first(self, mem: &mut Mem, count: u32) -> Cells<Value> {
         if count == 0 || count >= self.len {
             return self.cut(mem, if count == 0 { self.len } else { 0 });
         }
@@ -280,7 +358,7 @@ impl List<Value> {
             return self.cut(mem, left);
         }
         mem.trim_run(self.place, count);
-        List {
+        Cells {
             place: self.place + u64::from(count),
             len: left,
             room: self.room - count,
@@ -289,10 +367,8 @@ impl List<Value> {
     }
 }
 
-impl List<Value> {
-    /// The list without the `count` values from `at` on, which lie inside: the fewer that stay on one side of them move.
-    #[must_use]
-    pub fn closed(self, mem: &mut Mem, at: u32, count: u32) -> List<Value> {
+impl Cells<Value> {
+    fn closed(self, mem: &mut Mem, at: u32, count: u32) -> Cells<Value> {
         let behind = self.len - at - count;
         if at < behind {
             for index in (0..at).rev() {
@@ -308,9 +384,7 @@ impl List<Value> {
         self.cut(mem, at + behind)
     }
 
-    /// The list with `count` holes before what stood at `at`: the fewer that stay on one side of them move.
-    #[must_use]
-    pub fn opened(self, mem: &mut Mem, at: u32, count: u32) -> List<Value> {
+    fn opened(self, mem: &mut Mem, at: u32, count: u32) -> Cells<Value> {
         if at < self.len - at && self.len >= ROW {
             let list = self.with_more_before(mem, count);
             for index in 0..at {
@@ -335,14 +409,14 @@ impl List<Value> {
 
     /// The list with so many places before its first, whatever stands in them: those that it let go of, or else in a run with room before
     /// it for as many as it has, so that one that grows at its front moves as seldom as one that grows at its end.
-    fn with_more_before(self, mem: &mut Mem, count: u32) -> List<Value> {
+    fn with_more_before(self, mem: &mut Mem, count: u32) -> Cells<Value> {
         /// Places before a run, of which its head knows no more.
         const MOST: u32 = 1 << 16;
         if count == 0 {
             return self;
         }
         if self.room > ROW && mem.widen_run(self.place, count) {
-            return List {
+            return Cells {
                 place: self.place - u64::from(count),
                 len: self.len + count,
                 room: self.room + count,
@@ -353,7 +427,7 @@ impl List<Value> {
         let room = before
             .checked_add(count)
             .and_then(|sum| sum.checked_add(self.room));
-        let new = List::with_room(mem, room.expect("a list of 2^32 items"));
+        let new = Cells::with_room(mem, room.expect("a list of 2^32 items"));
         for index in 0..self.len {
             let v = self.read(mem, index);
             if v != Value::HOLE {
@@ -361,21 +435,19 @@ impl List<Value> {
             }
         }
         let len = before + count + self.len;
-        List { len, ..new }.without_first(mem, before)
+        Cells { len, ..new }.without_first(mem, before)
     }
 }
 
 /// Bytes, eight to a word, the lowest first.
-impl List<u64> {
-    /// The list with so many words, those behind its end zeros, where it has room for them. Nothing was ever cut off it.
-    #[must_use]
-    pub fn lengthened(self, len: u32) -> List<u64> {
+impl Cells<u64> {
+    fn lengthened(self, len: u32) -> Cells<u64> {
         assert!(
             self.len <= len && len <= self.room,
             "a list is lengthened to {len} words with room for {}",
             self.room
         );
-        List { len, ..self }
+        Cells { len, ..self }
     }
 
     /// `N` bytes, at most eight, from the byte `at` on, as a number. They are inside the list.
