@@ -16,6 +16,7 @@ use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
+use crate::parts::{Key, Parts, Recording};
 use crate::reach::Reach;
 use crate::scrolls::{self, Area, Scrolls};
 use crate::shadow;
@@ -50,12 +51,13 @@ use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured, Shown, S
 use renderer_layout::unit::LayoutUnit;
 use renderer_svg::figure::shape_of;
 use renderer_svg::tree::Tree;
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::task::Poll;
 
 /// The space and the clip that an item is painted in.
-type In = (Space, Option<u32>);
+pub(crate) type In = (Space, Option<u32>);
 
 /// What says the number and the size of an image by its address.
 pub type Images<'a> = &'a dyn Fn(&str, bool) -> Option<Natural>;
@@ -74,6 +76,8 @@ pub struct Page<'a> {
     pub caret: Option<Caret>,
     /// The number and the size of an image that a style names, once it is there.
     pub image: Images<'a>,
+    /// How many of these came: another number, other answers.
+    pub pictured: u32,
     pub pictures: Pictures<'a>,
     /// What this element is, if it is a control.
     pub look: &'a dyn Fn(Ref<Node>) -> Option<Look>,
@@ -242,8 +246,10 @@ pub(crate) struct Drawing {
     /// Whether the page's own background was painted, and whose it was.
     canvas: Option<Option<Ref<Node>>>,
     /// What each group of the list has.
-    held: Vec<Held>,
-    has_text: bool,
+    pub(crate) held: Vec<Held>,
+    pub(crate) has_text: bool,
+    pub(crate) parts: Parts,
+    pub(crate) recording: Option<Recording>,
     /// The `svg` that is being painted, the box that it met last, and those which wait for one, if there is more of them.
     walk: Option<svg::Walk>,
     foreign: Option<Unit>,
@@ -252,8 +258,8 @@ pub(crate) struct Drawing {
     /// The outline that is being painted.
     outline: Option<Tracing>,
     /// The transforms and the clips that no box has, by which an SVG has more.
-    transforms: Vec<list::Transform>,
-    clips: Vec<list::Clip>,
+    pub(crate) transforms: Vec<list::Transform>,
+    pub(crate) clips: Vec<list::Clip>,
     /// A part that has more than one owner takes no other item.
     sealed: Option<Arc<list::Part>>,
 }
@@ -272,7 +278,7 @@ const ROOTS: [&str; 9] = [
 ];
 
 /// The number of a transform or a clip in `Drawing` has this bit until the others are counted.
-const OWN: u32 = 1 << 31;
+pub(crate) const OWN: u32 = 1 << 31;
 
 /// The numbers of transforms or clips in the list of a page, by which each stands behind the one that it is in. A drawing has some of its own in
 /// those of boxes, and boxes stand in drawings.
@@ -394,10 +400,12 @@ impl Canvas for Drawing {
 
     fn foreign(&mut self, unit: Unit) {
         debug_assert!(self.foreign.is_none(), "each is painted as it is met");
+        self.part_is_not_kept();
         self.foreign = Some(unit);
     }
 
     fn swatch(&mut self, of: Aside) -> u32 {
+        self.part_is_not_kept();
         self.swatches.number(of)
     }
 
@@ -424,21 +432,22 @@ struct Hand<'a> {
 }
 
 /// What a group has, and where it began.
-struct Held {
-    place: In,
-    has: Has,
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Held {
+    pub(crate) place: In,
+    pub(crate) has: Has,
     /// Nothing is known by which it would be drawn otherwise than what is around it.
-    is_open: bool,
+    pub(crate) is_open: bool,
     /// Its element has a filter, whose group is in it.
-    is_filtered: bool,
+    pub(crate) is_filtered: bool,
     /// An animation changes its opacity.
-    is_faded: bool,
+    pub(crate) is_faded: bool,
     /// filter-effects-2 §3.2 Backdrop Root Triggers: nothing in it is laid on what is below by a filter of that.
-    is_root: bool,
+    pub(crate) is_root: bool,
 }
 
-#[derive(Clone, Copy)]
-enum Has {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Has {
     Nothing,
     /// The one of this run and this number in it.
     Item(usize, usize),
@@ -642,13 +651,21 @@ impl Painter {
         }
     }
 
-    /// Goes on. Ready with the page's list once all is painted.
+    /// Goes on. Ready with the page's list once all is painted. `parts`: those of the pictures before, and of this one.
     pub fn step(
         &mut self,
         page: Page<'_>,
+        parts: &mut Parts,
         faces: &mut FaceTable,
         work: &mut Work,
     ) -> Poll<Painted> {
+        std::mem::swap(&mut self.drawing.parts, parts);
+        let step = self.go_on(page, faces, work);
+        std::mem::swap(&mut self.drawing.parts, parts);
+        step
+    }
+
+    fn go_on(&mut self, page: Page<'_>, faces: &mut FaceTable, work: &mut Work) -> Poll<Painted> {
         let Painter { order, drawing } = self;
         loop {
             if work.is_done() {
@@ -661,7 +678,23 @@ impl Painter {
             if let Some(mut walk) = drawing.walk.take() {
                 work.charge(1);
                 let letters = (&mut *faces, page.pictures);
-                let has_more = walk.step(&Tree { laid: page.laid }, drawing, letters);
+                let uses = RefCell::new(Vec::new());
+                let laid = page.laid;
+                let named = |from: Ref<Node>, id: &str| {
+                    let found = (laid.named)(from, id);
+                    let with = found.map(|r| (r, laid.boxes.stamp(r)));
+                    uses.borrow_mut().push((from, id.to_string(), with));
+                    found
+                };
+                let laid = Laid {
+                    named: &named,
+                    ..laid
+                };
+                let has_more = walk.step(&Tree { laid }, drawing, letters);
+                drawing.part_goes_by(|beside| beside.uses.extend(uses.take()));
+                if !has_more && walk.is_part {
+                    drawing.ends_part();
+                }
                 let walk = has_more.then_some(walk);
                 match drawing.foreign.take() {
                     Some(unit) => {
@@ -817,8 +850,16 @@ impl Eye for Hand<'_> {
     }
 
     fn block(&mut self, _: Laid<'_>, found: &Found, unit: Unit) {
-        self.drawing.meets(self.page, found, unit);
-        self.drawing.paint_block(self.page, found, unit);
+        let (page, drawing) = (self.page, &mut *self.drawing);
+        drawing.meets(page, found, unit);
+        let is_canvas = drawing.canvas == Some(Some(unit.shown(page.laid).of));
+        let Some(key) = Key::block(page, unit, is_canvas) else {
+            return;
+        };
+        if !drawing.has_part(page, unit, (unit.space, unit.clip), key) {
+            drawing.paint_block(page, found, unit);
+            drawing.ends_part();
+        }
     }
 
     fn whole(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
@@ -835,12 +876,23 @@ impl Eye for Hand<'_> {
 
     fn leave(&mut self, _: Laid<'_>, unit: Unit) {
         self.drawing.mask(self.page, unit, unit.space);
+        self.drawing.leaves(unit);
     }
 
     fn back(&mut self) {
         debug_assert!(self.drawing.walk.is_none(), "what is in it is painted");
         let walk = self.drawing.waits.pop();
         self.drawing.walk = walk.expect("the one that met it waits");
+    }
+
+    fn text(&mut self, _: Laid<'_>, found: &Found, own: &Lines, from: [usize; 2]) -> bool {
+        let key = Key::text(self.page, found, own, from);
+        let place = (own.unit.space, own.unit.clip);
+        self.drawing.has_part(self.page, own.unit, place, key)
+    }
+
+    fn text_ends(&mut self) {
+        self.drawing.ends_part();
     }
 
     fn piece(&mut self, _: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
@@ -1227,13 +1279,13 @@ impl Drawing {
     }
 
     /// What is put next is in no run with what is there.
-    fn seal(&mut self) {
+    pub(crate) fn seal(&mut self) {
         let last = self.painted.list.runs.last();
         self.sealed = last.map(|run| run.part.clone());
     }
 
     /// The nearest group from this one out that is drawn as one picture.
-    fn drawn(&self, group: list::Node) -> list::Node {
+    pub(crate) fn drawn(&self, group: list::Node) -> list::Node {
         let mut group = group;
         while let Some(at) = group.filter(|at| self.held[*at as usize].is_open) {
             group = self.painted.list.groups[at as usize].parent;
@@ -1393,7 +1445,7 @@ impl Drawing {
         let own = unit.style(laid);
         if own.part().is_some_and(table::is_track) {
             let attached = self.attached(laid, found, unit, style);
-            return self.paint_track((style, page.image), unit, fragment, attached);
+            return self.paint_track((style, page), unit, fragment, attached);
         }
         let is_collapsed = own.table.as_ref().is_some_and(|table| table.is_collapsed);
         let has_rules = is_collapsed && own.part() != Some(Part::Caption);
@@ -1433,7 +1485,11 @@ impl Drawing {
         };
         let look = match is(style.named("appearance"), "none") {
             true => None,
-            false => (page.look)(shown.of),
+            false => {
+                let look = (page.look)(shown.of);
+                self.part_goes_by(|beside| beside.look = Some(look));
+                look
+            }
         };
         let drawn = look.map(|look| {
             let inset = |side: usize| own.border[side] + fragment.padding[side];
@@ -1450,7 +1506,7 @@ impl Drawing {
             let padding = fragment.padding.map(LayoutUnit::float);
             let border = has_rules.then(|| own.border.map(LayoutUnit::float));
             let sizes = (area, padding, border);
-            let of = (style, page.image);
+            let of = (style, page);
             let attached = self.attached(laid, found, unit, style);
             let gap = fragment.gap.map(|[at, size]| {
                 let at = [0, 1].map(|axis: usize| unit.at[axis] + at[axis]);
@@ -1480,6 +1536,9 @@ impl Drawing {
         let attached = attached(laid, found, of, style);
         let is_fixed = attached.window.is_some() || attached.scrolled.is_some();
         self.painted.scrolls.is_fixed |= is_fixed;
+        if is_fixed {
+            self.part_is_not_kept();
+        }
         attached
     }
 
@@ -1492,6 +1551,8 @@ impl Drawing {
             }
         }
         if fragment.bars != [LayoutUnit::ZERO; 2] {
+            // They go with what is scrolled.
+            self.part_is_not_kept();
             let of = unit.shown(laid).of;
             let scrolled = laid.gone(of, own, fragment);
             let seen = bars::seen(own, fragment, unit.at, scrolled, bars::colors(style));
@@ -1527,7 +1588,7 @@ impl Drawing {
         }
         let clip = image_clip(style, laid, found, unit);
         match is_drawing {
-            true => self.begin_svg(&tree, found, (unit, clip), shown.of),
+            true => self.begin_svg(page, &tree, found, (unit, clip), shown.of),
             false => self.paint_image(page, (unit, clip), style, natural),
         }
     }
@@ -1535,6 +1596,7 @@ impl Drawing {
     /// Has the elements of an `svg` painted next.
     fn begin_svg(
         &mut self,
+        page: Page<'_>,
         tree: &Tree<'_>,
         found: &mut Found,
         (unit, clip): (Unit, Option<u32>),
@@ -1557,7 +1619,13 @@ impl Drawing {
             }
             false => clip,
         };
-        self.walk = svg::Walk::new(tree, element, (unit, clip), [corner, inner], self);
+        let key = Key::drawing(tree.laid, (unit, clip));
+        if !self.has_part(page, unit, (unit.space, clip), key) {
+            self.walk = svg::Walk::new(tree, element, (unit, clip), [corner, inner], self);
+            if self.walk.is_none() {
+                self.ends_part();
+            }
+        }
     }
 
     /// css-tables-3 §5.3.2 Drawing cell backgrounds: that of a row, a column or a group of them is seen in the cells that begin there.
@@ -1566,11 +1634,12 @@ impl Drawing {
     /// Absence shows as: a striped row whose stripes go on between its cells.
     fn paint_track(
         &mut self,
-        (style, image): (&Style, Images<'_>),
+        (style, page): (&Style, Page<'_>),
         unit: Unit,
         fragment: &Fragment,
         attached: Attached,
     ) {
+        self.names_images(page, style);
         let place_in = (unit.space, unit.clip);
         if let Some(color) = background(style) {
             for [at, size] in &fragment.seen {
@@ -1589,7 +1658,7 @@ impl Drawing {
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
-        let of = (style, image, Kind::Background);
+        let of = (style, page.image, Kind::Background);
         let layers = background::layers(of, whole, attached, current, gaps);
         self.lay(place_in, layers);
     }
@@ -1645,15 +1714,24 @@ impl Drawing {
         self.put_with((unit.space, clip), Shape::Rect(to), picture);
     }
 
+    /// What is painted with this style goes by the images that it names.
+    fn names_images(&mut self, page: Page<'_>, style: &Style) {
+        let names = ["background-image", "border-image-source"];
+        if names.iter().any(|name| !is(style.named(name), "none")) {
+            self.part_goes_by(|beside| beside.pictured = Some(page.pictured));
+        }
+    }
+
     /// A box with its background and borders, but for the left or right ones where it goes on in another line.
     fn paint_box(
         &mut self,
-        (style, image): (&Style, Images<'_>),
+        (style, page): (&Style, Page<'_>),
         ([at, size], padding, border): ([Point; 2], [f32; 4], Option<[f32; 4]>),
         clip: In,
         (slice, is_canvas): (Slice, bool),
         attached: Attached,
     ) {
+        self.names_images(page, style);
         let ends = slice.ends;
         unpainted(style, &mut self.painted.gaps);
         let area = pixels(at, size);
@@ -1684,7 +1762,7 @@ impl Drawing {
             self.put(clip, filled.shape(), color);
         }
         if !is_canvas && !area.rect.is_empty() {
-            let of = (style, image, Kind::Background);
+            let of = (style, page.image, Kind::Background);
             let beside = slice.beside.map(LayoutUnit::float);
             let mut all = area;
             all.rect.left -= beside[0];
@@ -1943,7 +2021,7 @@ impl Drawing {
                     let of = style.named(&format!("padding-{side}")).number();
                     of.map_or(0.0, |(width, _)| width as f32)
                 });
-                let of = (style, page.image);
+                let of = (style, page);
                 let has_image = !is(style.named("background-image"), "none");
                 let beside = match has_image && ends != [true; 2] {
                     true => widths_beside(lines, piece),

@@ -10,7 +10,7 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
-use renderer_page::picture::Painting;
+use renderer_page::picture::{Painting, Parts};
 use renderer_page::{Pages, Rest, Visit};
 use std::task::Poll;
 
@@ -53,6 +53,7 @@ struct Opened<'s> {
     pages: Pages<'s>,
     world: World,
     faces: Shared,
+    parts: Parts,
 }
 
 impl<'s> Opened<'s> {
@@ -69,6 +70,7 @@ impl<'s> Opened<'s> {
             pages,
             world,
             faces,
+            parts: Parts::default(),
         }
     }
 
@@ -78,6 +80,7 @@ impl<'s> Opened<'s> {
             pages,
             world,
             faces,
+            ..
         } = self;
         loop {
             match pages.run(world, &mut Work::new(1 << 20)) {
@@ -103,21 +106,26 @@ impl<'s> Opened<'s> {
             pages,
             world,
             faces,
+            parts,
         } = self;
         let next = world.fork();
         let old = world.switch(next);
         let mut painting = Painting::default();
+        painting.parts = std::mem::take(parts);
         let shown = loop {
             let work = &mut Work::new(quantum);
             match pages.paint(world, &mut painting, faces, work) {
                 Poll::Pending => {}
                 Poll::Ready(None) => {
                     answer(faces);
+                    let parts = std::mem::take(&mut painting.parts);
                     painting = Painting::default();
+                    painting.parts = parts;
                 }
                 Poll::Ready(Some(shown)) => break shown,
             }
         };
+        *parts = std::mem::take(&mut painting.parts);
         world.switch(old);
         assert!(shown.painted.gaps.is_empty(), "{:?}", shown.painted.gaps);
         shown.painted.list.clone()

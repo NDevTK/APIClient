@@ -191,6 +191,52 @@ impl Lines {
     }
 }
 
+/// What comes next in lines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Next {
+    /// A piece of a text or of an inline box, or the end of a line.
+    Some,
+    Box,
+    End,
+}
+
+impl Lines {
+    /// What stands at a line and a piece of it.
+    fn next(&self, all: &[Line], [line, piece]: [usize; 2]) -> Next {
+        let of = match &self.of {
+            Some((apart, number)) => {
+                let pieces = &apart.all[*number as usize].pieces;
+                let Some([line, piece]) = pieces.get(piece) else {
+                    return Next::End;
+                };
+                all[*line as usize].pieces.get(*piece as usize)
+            }
+            None => match all.get(line) {
+                None => return Next::End,
+                Some(line) => line.pieces.get(piece),
+            },
+        };
+        match of.map(|of| of.shows) {
+            Some(Shows::Box(_) | Shows::Away) => Next::Box,
+            _ => Next::Some,
+        }
+    }
+
+    /// Where the next box is from there on, or the end.
+    fn end(&self, all: &[Line], mut at: [usize; 2], work: &mut Work) -> [usize; 2] {
+        while self.next(all, at) == Next::Some {
+            let is_last = self.of.is_none() && at[1] >= all[at[0]].pieces.len();
+            at = if is_last {
+                [at[0] + 1, 0]
+            } else {
+                [at[0], at[1] + 1]
+            };
+        }
+        work.charge(all.len() as u64 / 16);
+        at
+    }
+}
+
 /// What is painted of a box among the blocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Block {
@@ -280,6 +326,12 @@ enum Of {
     Part,
     /// One whose outline lies on those of all that is in it.
     Outline(u32),
+}
+
+impl Inner {
+    pub fn number(self) -> u32 {
+        self.number
+    }
 }
 
 impl Unit {
@@ -972,6 +1024,14 @@ pub trait Eye {
     /// A piece of a line that is no box of its own.
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
 
+    /// The pieces from this line and this piece of it on up to the next that is a box come one by one, with the signs at the ends of these lines,
+    /// and then `text_ends`: unless it answers that it needs none of them.
+    fn text(&mut self, _laid: Laid<'_>, _found: &Found, _own: &Lines, _from: [usize; 2]) -> bool {
+        false
+    }
+
+    fn text_ends(&mut self) {}
+
     /// The sign at the end of a line that is cut, above its pieces.
     fn ellipsis(&mut self, _laid: Laid<'_>, _found: &Found, _own: &Lines, _line: &Line) {}
 
@@ -996,8 +1056,8 @@ enum Task {
     /// The blocks of a group from the one to before the other.
     Blocks(Rc<Context>, u32, Range<usize>),
     Floats(Rc<Context>, u32, usize),
-    /// Of a group the box with lines, the line and the piece.
-    Lines(Rc<Context>, u32, [usize; 3]),
+    /// Of a group the box with lines, the line and the piece, and whether some of a text were shown before it: see `Eye::text`.
+    Lines(Rc<Context>, u32, [usize; 3], bool),
     Outlines(Rc<Context>, u32, usize),
     Positioned(Rc<Context>, Range<usize>),
     /// The root, one of the top layer, or one that a drawing has.
@@ -1184,18 +1244,18 @@ impl Order {
                     }
                 }
             }
-            Task::Lines(context, group, [lines, line, piece]) => {
+            Task::Lines(context, group, [lines, line, piece], is_open) => {
                 let own = match context.groups[group as usize].contents.get(lines) {
                     None => return,
                     Some(Contents::Lines(own)) => own,
                     Some(Contents::Whole(unit)) => {
-                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
+                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0], false);
                         self.tasks.push(next);
                         return eye.whole(laid, &mut self.found, *unit);
                     }
                     Some(Contents::Item(item)) => {
                         let item = *item;
-                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
+                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0], false);
                         self.tasks.push(next);
                         return self.group(context, item);
                     }
@@ -1214,12 +1274,29 @@ impl Order {
                     work.charge(all.len() as u64);
                     all.iter().for_each(|line| eye.line(laid, own.unit, line));
                 }
+                let next = own.next(all, [line, piece]);
+                match (next, is_open) {
+                    (Next::Box, true) => eye.text_ends(),
+                    (Next::End, true) => eye.text_ends(),
+                    (Next::Some, false) => {
+                        if eye.text(laid, &self.found, own, [line, piece]) {
+                            let end = own.end(all, [line, piece], work);
+                            let next =
+                                Task::Lines(context.clone(), group, [lines, end[0], end[1]], false);
+                            self.tasks.push(next);
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+                let is_open = next == Next::Some;
                 if let Some((apart, number)) = &own.of {
                     // Those of a part stand in one row.
                     let pieces = &apart.all[*number as usize].pieces;
                     let of = pieces.get(piece).copied();
                     let next = of.map_or([lines + 1, 0, 0], |_| [lines, 0, piece + 1]);
-                    self.tasks.push(Task::Lines(context.clone(), group, next));
+                    self.tasks
+                        .push(Task::Lines(context.clone(), group, next, is_open));
                     if let Some(of) = of {
                         let at = of.map(|of| of as usize);
                         self.piece(laid, (&context, own, all), at, eye, work);
@@ -1235,7 +1312,8 @@ impl Order {
                     Some(of) if piece >= of.pieces.len() => [lines, line + 1, 0],
                     Some(_) => [lines, line, piece + 1],
                 };
-                self.tasks.push(Task::Lines(context.clone(), group, next));
+                self.tasks
+                    .push(Task::Lines(context.clone(), group, next, is_open));
                 match all.get(line) {
                     Some(of) if piece < of.pieces.len() => {
                         self.piece(laid, (&context, own, all), [line, piece], eye, work);
@@ -1287,7 +1365,7 @@ impl Order {
         self.tasks.extend([
             Task::Positioned(context.clone(), below..all),
             Task::Outlines(context.clone(), 0, 0),
-            Task::Lines(context.clone(), 0, [0; 3]),
+            Task::Lines(context.clone(), 0, [0; 3], false),
             Task::Floats(context.clone(), 0, 0),
             Task::Blocks(context.clone(), 0, 1..blocks),
             Task::Positioned(context.clone(), 0..below),
@@ -1300,7 +1378,7 @@ impl Order {
         let blocks = context.groups[group as usize].blocks.len();
         self.tasks.extend([
             Task::Outlines(context.clone(), group, 0),
-            Task::Lines(context.clone(), group, [0; 3]),
+            Task::Lines(context.clone(), group, [0; 3], false),
             Task::Floats(context.clone(), group, 0),
             Task::Blocks(context, group, 0..blocks),
         ]);
