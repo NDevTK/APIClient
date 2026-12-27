@@ -1635,3 +1635,9 @@ fn a_fieldset_has_its_legend_in_its_border_as_in_chrome() {
 fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
     check("scroll-bars-by-a-part");
 }
+
+/// `-webkit-center` and `justify-self` of blocks.
+#[test]
+fn blocks_go_where_a_line_of_text_would_as_in_chrome() {
+    check("block-alignment");
+}
