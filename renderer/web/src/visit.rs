@@ -12,6 +12,7 @@ use crate::member::{thread, web};
 use crate::others::{self, Became, Does, From, Post};
 use crate::own_page;
 use crate::page_focus;
+use crate::picker;
 use crate::pointer;
 use crate::refresh;
 use crate::root::{self, Around};
@@ -136,6 +137,26 @@ pub struct Window {
     pub screen: [u32; 2],
     /// mediaqueries-5 §11.5: the person asks for the dark scheme.
     pub prefers_dark: bool,
+    pub owner: Framing,
+}
+
+/// What a document in a frame has of its container: Blink's FrameOwnerProperties.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Framing {
+    /// It is of the dark scheme.
+    pub is_dark: bool,
+    /// See `frames::has_bars` and `frames::margins`.
+    pub has_bars: bool,
+    pub margins: [Option<u32>; 2],
+}
+
+impl Framing {
+    /// That of a page.
+    pub const NONE: Framing = Framing {
+        is_dark: false,
+        has_bars: true,
+        margins: [None; 2],
+    };
 }
 
 impl Default for Window {
@@ -145,6 +166,7 @@ impl Default for Window {
             outer: [1280, 807],
             screen: [1920, 1080],
             prefers_dark: false,
+            owner: Framing::NONE,
         }
     }
 }
@@ -152,6 +174,8 @@ impl Default for Window {
 /// Pointer Events 4 §11.1 MouseEvent interface, of what the person does: places are in CSS pixels, of the window and of the screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pointer {
+    /// Who runs the page knows it by this: see `Happened::Passes`.
+    pub number: u32,
     pub act: Act,
     pub at: [f64; 2],
     pub screen: [f64; 2],
@@ -261,8 +285,9 @@ pub enum Happened {
     },
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
-    /// The frame that shows it has a content box of this size from now on: first as it begins to.
-    FrameSized(u32, [u32; 2]),
+    /// The frame that shows it has a content box of this size from now on, and gives what it shows this, with whether the dark scheme is asked
+    /// for: first as it begins to.
+    FrameSized(u32, [u32; 2], (Framing, bool)),
     /// A window of a frame is there, or gone, or a window of the page has another name.
     Windows(Became),
     /// A message goes to a window of another renderer.
@@ -274,6 +299,15 @@ pub enum Happened {
     },
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
+    /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
+    /// `enters`: it was not over it before. `leaves`: it is over it no more.
+    Passes {
+        act: u32,
+        window: u32,
+        at: [f64; 2],
+        enters: bool,
+        leaves: bool,
+    },
     /// Tab goes on into this window of another renderer, or behind one whose container is there, or before them where it goes back.
     Tabs {
         window: u32,
@@ -281,6 +315,18 @@ pub enum Happened {
     },
     /// What a script did with a port whose other end is in another renderer.
     Port(Does),
+    /// A field has a picker of this number, for what is seen of it: see `picker`.
+    Picks {
+        number: u32,
+        /// Its sides, in the window of the document.
+        field: [u32; 4],
+        size: [u32; 2],
+        /// How much wider it is where it has to be lower than that.
+        bar: u32,
+        is_rtl: bool,
+    },
+    /// The one of this number is there no more.
+    PickerGone(u32),
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -338,6 +384,11 @@ pub enum Changed<'a> {
         window: u32,
         is_on: bool,
     },
+    /// Whether the document of this window, which another renderer has, may have a use for the wheel.
+    Holds {
+        window: u32,
+        is_held: bool,
+    },
     /// The wheel was turned over this window, whose document has no use for it.
     Turns {
         window: u32,
@@ -348,10 +399,21 @@ pub enum Changed<'a> {
     /// Nothing is at the other end of the port of this number any more.
     PortCloses(u32),
     /// The person did something with the pointer, or with a key.
-    Pointer(Pointer),
+    /// In the window of this number, whose container is in another renderer, or in the first document with 0.
+    Pointer(u32, Pointer),
     Key(Key<'a>),
     /// The person made the browser's window larger or smaller, or its container is of another size, or what is around the page in it.
     Window(u32, Window),
+    /// The picker of this number is seen in a window of this size, which has the number `window`, and the picker `document` as a document. Its
+    /// acts and its end are `Pointer`, `Key` and `Retires`.
+    Picker {
+        number: u32,
+        window: u32,
+        document: u32,
+        size: [u32; 2],
+    },
+    /// Nobody shows it.
+    PickerRefused(u32),
     /// The document of this window, whose container is in another renderer, is to go: another renderer has the next, or none is left.
     Retires(u32),
     /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
@@ -388,14 +450,25 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             page_focus::is_moved(interpreter, mem, window, is_left);
         }
         Changed::Tabs { window, is_on } => page_focus::tabbed(interpreter, mem, window, is_on),
+        Changed::Holds { window, is_held } => frames::holds(interpreter, mem, window, is_held),
         Changed::Turns { window, delta } => pointer::turned(interpreter, mem, window, delta),
         Changed::Touched => window::touches(interpreter, mem),
         Changed::PortCloses(number) => channel::is_closed(interpreter, mem, number),
-        Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
+        Changed::Pointer(window, what) => at_root(interpreter, mem, window, |interpreter, mem| {
+            pointer::queue(interpreter, mem, &what);
+        }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);
         }),
+        Changed::Picker {
+            number,
+            window,
+            document,
+            size,
+        } => picker::is_shown(interpreter, mem, number, (window, document), size),
+        Changed::PickerRefused(number) => picker::is_refused(interpreter, mem, number),
+        Changed::Retires(window @ picker::WINDOWS..) => picker::retires(interpreter, mem, window),
         Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
             let own = frames::value(frames::current(interpreter, mem));
             tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);
@@ -404,22 +477,26 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
     }
 }
 
-/// Runs this in the document of the window of this number, whose container is in another renderer, if it is here still.
+/// Runs this in the document of the window of this number, whose container is in another renderer or which is that of a picker, if it is here
+/// still.
 fn at_root(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     window: u32,
     run: impl FnOnce(&mut Interpreter<'_>, &mut Mem),
 ) {
-    let frame = others::find(interpreter, mem, window);
+    let frame = match window {
+        picker::WINDOWS.. => picker::find(interpreter, mem, window),
+        _ => others::find(interpreter, mem, window),
+    };
     if let Some(realm) = frame.and_then(|frame| frames::realm_here(mem, frame)) {
         frames::within(interpreter, mem, realm, run);
     }
 }
 
-/// Notes it for who runs the page, if that one asks for it.
+/// Notes it for who runs the page, if that one asks for it. What a picker does in its own document is nothing of the page's.
 pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce() -> Happened) {
-    if thread(interpreter).notes {
+    if thread(interpreter).notes && !picker::is_own(interpreter, mem) {
         let document = frames::number(interpreter, mem);
         let what = what();
         thread(interpreter).happened.push(Noted { document, what });

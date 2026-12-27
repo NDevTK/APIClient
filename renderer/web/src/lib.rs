@@ -94,6 +94,7 @@ mod page_focus;
 pub mod parent;
 pub mod performance;
 pub mod person;
+pub mod picker;
 pub mod picture_document;
 pub mod platform;
 mod player;

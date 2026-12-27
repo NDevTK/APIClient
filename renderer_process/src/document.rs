@@ -11,7 +11,7 @@ use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Question, Record, Sighting};
-use renderer_solver::{Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit};
+use renderer_solver::{Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit, picker};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -219,6 +219,25 @@ impl<'s> Document<'s> {
         assert!(was.is_none(), "{document:?} stands here already");
     }
 
+    /// The picker that it said by the number `picker` is shown as a document beside it: see `ToRenderer::Picker`.
+    pub fn picks(&mut self, document: Number, (picker, number): (u32, u32), at: u32, size: &Size) {
+        let window = picker::WINDOWS | document.0;
+        let beside = Beside {
+            window,
+            number,
+            coming: Coming::Whole,
+        };
+        let was = self.beside.insert(document, beside);
+        assert!(was.is_none(), "{document:?} stands here already");
+        let shown = Input::Picker {
+            number: picker,
+            window,
+            document: number,
+            size: [size.width, size.height],
+        };
+        self.does(at, shown);
+    }
+
     /// Takes the next bytes of what it finds, or what one beside it does.
     pub fn opens(&mut self, document: Number, bytes: &[u8], last: bool) {
         let beside = self.beside.get_mut(&document);
@@ -325,10 +344,11 @@ impl<'s> Document<'s> {
         self.explorer.as_ref().is_some_and(|of| of.is_painting())
     }
 
-    /// Goes on with the picture of the visit. The next one once it is whole, with what was left out of it said, and when the page was so.
-    pub fn paint(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Option<(u32, Shown)> {
+    /// Goes on with the pictures of the visit. The next one once it is whole, with the number of the document beside this one that it is of,
+    /// or 0, what was left out of it said, and when the page was so.
+    pub fn paint(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Option<(u32, u32, Shown)> {
         let explorer = self.explorer.as_mut()?;
-        let (at, shown) = explorer.paint(quantum)?;
+        let (number, at, shown) = explorer.paint(quantum)?;
         if let Shown::Page(picture) = &shown {
             for what in &picture.painted.gaps {
                 if let Some((what, on)) = self.gaps.of(what, true) {
@@ -336,7 +356,7 @@ impl<'s> Document<'s> {
                 }
             }
         }
-        Some((at as u32, shown))
+        Some((number, at as u32, shown))
     }
 
     /// The document at rest goes on for as much work, so many milliseconds after the page began.
@@ -530,10 +550,15 @@ impl<'s> Document<'s> {
         rests
     }
 
-    /// The window takes another picture of the visit from now on, or no more until it says so.
-    pub fn looks(&mut self, is_on: bool) {
-        if let Some(explorer) = &mut self.explorer {
-            explorer.looks(is_on);
+    /// The window takes another picture of a document, this one or one beside it, from now on, or no more until it says so.
+    pub fn looks(&mut self, beside: Option<Number>, is_on: bool) {
+        // It may be gone by now.
+        let number = match beside {
+            None => Some(0),
+            Some(document) => self.beside.get(&document).map(|of| of.number),
+        };
+        if let Some((explorer, number)) = self.explorer.as_mut().zip(number) {
+            explorer.looks(number, is_on);
         }
     }
 

@@ -42,7 +42,7 @@ pub struct PointerInput {
 }
 
 impl PointerInput {
-    /// The act as the page is told it, whose area's corner is at `corner` of the window in its pixels, which has `scale` to one of CSS and
+    /// The act as the page is told it, without a number, whose area's corner is at `corner` of the window in its pixels, which has `scale` to one of CSS and
     /// stands at `origin` of the screen in those of CSS.
     pub fn person(&self, corner: (f64, f64), scale: f64, origin: (f64, f64)) -> visit::Pointer {
         let Modifiers {
@@ -54,6 +54,7 @@ impl PointerInput {
         } = self.modifiers;
         let (button, clicks) = (self.button, self.clicks);
         visit::Pointer {
+            number: 0,
             act: match self.kind {
                 PointerKind::Move => Act::Move,
                 PointerKind::Leave => Act::Leave,
@@ -86,6 +87,8 @@ pub enum Area {
     Page,
     /// The solver panel, which is a document as the page is.
     Panel,
+    /// The picker of a field, over the page.
+    Picker,
     /// What the browser draws itself.
     Browser,
 }
@@ -274,6 +277,48 @@ impl Pointer {
                 self.enter(area, modifiers, scale, &mut out);
             }
         }
+        out
+    }
+
+    /// A picker opens over the page, which hears of this pointer no more until that is closed: the one of the picker, whose buttons are down as
+    /// they are.
+    pub fn handed(&mut self) -> Pointer {
+        let given = Pointer {
+            at: self.at,
+            inside: self.inside,
+            over: None,
+            grab: (self.buttons != 0).then_some(Some(Area::Picker)),
+            buttons: self.buttons,
+            press: self.press,
+            screen: None,
+        };
+        self.dropped();
+        given
+    }
+
+    /// A press closed the picker and was nobody's: what lies there hears of the pointer, and of the release. Chrome 159 on Linux.
+    pub fn after_picker(
+        &mut self,
+        at: (f64, f64),
+        button: Button,
+        modifiers: Modifiers,
+        scale: f64,
+        now: Instant,
+        area: Area,
+    ) -> Vec<Routed> {
+        let mut out = Vec::new();
+        (self.at, self.inside) = (Some(at), true);
+        if let Some((_, bit)) = button_of(button) {
+            self.buttons |= bit;
+            self.grab = Some(Some(area));
+            self.press = Some(Press {
+                when: now,
+                at,
+                button,
+                clicks: 1,
+            });
+        }
+        self.enter(Some(area), modifiers, scale, &mut out);
         out
     }
 

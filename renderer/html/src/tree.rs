@@ -69,6 +69,7 @@ const FRAME: QName = QName::html(Name::FRAME);
 const DETAILS: QName = QName::html(Name::DETAILS);
 const META: QName = QName::html(Name::META);
 const BASE: QName = QName::html(Name::BASE);
+const BODY: QName = QName::html(Name::BODY);
 
 impl Step<'_> {
     /// HTML §13.2.6 "tree construction dispatcher", for a token that is no character.
@@ -756,7 +757,7 @@ impl Step<'_> {
             _ => false,
         };
         let is_container = matches!(name, IFRAME | FRAME);
-        if is_told && count > 0 || is_container {
+        if is_told && count > 0 || is_container || name == BODY {
             self.made = self.made.push(self.mem, Value::object(node));
         }
         let rests = is_container || name == LINK && count > 0;

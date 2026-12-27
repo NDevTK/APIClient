@@ -699,7 +699,9 @@ pub fn framed(s: &mut Step<'_, '_>) -> Next {
             let Some(next) = kept::candidate(s.mem, page) else {
                 return ends;
             };
-            if kept::focused(s.mem, page).is_some() {
+            // §6.6.7 "The autofocus attribute", the insertion steps.
+            let is_apart = !frames::has_own_around(s.interpreter, s.mem);
+            if is_apart || kept::focused(s.mem, page).is_some() {
                 kept::end_candidates(s.mem, page);
                 return ends;
             }

@@ -399,22 +399,23 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
 
 **Picture, size and input.**
 
-- The container says the size of the frame's content box as it asks for the document, and again when it changes, and the zone gives it to the
-  document as its window's. The document's own size, its scroll place and what it holds stay with the zone.
-- The container's `Drawn` has a list of places: a frame's number, above which layer it is, its content box, the clip with its four radii, and the
-  opacity of its element. A place is bound to no layer of its own, so two frames beside each other cost none; what the container paints above a
-  frame is in a later layer. The zone puts the frame's own tiles there, so neither renderer has a pixel of the other's or learns that it drew.
-- The window moves pictures by whole pixels and cuts them. So the zone tells a frame's renderer the scale that it is seen in, and it draws its
-  tiles in that. It also tells it which part of it is seen, behind all clips around it: a frame that is not seen draws nothing.
-- The tiles of a frame that changed mark their own area of the window. What the window filters below a layer reads what the frames show there,
-  and is counted for the whole page.
-- The zone decides by the frame that is shown which document a press, a move or a turn of the wheel is for, with the innermost first. With each
-  place come the boxes of the container's own things above it that take the pointer. Within these the container is asked, by the number of the
-  input: its hit test answers that the frame's element is hit, and the zone sends the input on, at the place that it computes itself. So a
-  container can cover a frame, as in Chrome, and can make up no input. From a press to its release all goes to the document that had the press.
-- Nobody waits for that answer but what is behind it at the same place: the browser's own window and the page's other documents have their input
-  meanwhile. A container that does not answer within the time after which the window says that the page does not respond has the press itself.
-- A turn of the wheel that a document does not use is its container's, with a number of its own there: turns are counted by channel.
+- The container says the size of the frame's content box and its color scheme as it asks for the document, and again when they change, and the
+  zone gives them to the document as its window's.
+- The box of the frame is a layer of the container's picture (`Embed`): the window's number, where the box is, what of it is seen, and whether
+  the alpha of the layer's tiles says how much, for a round corner or a mask. What the container paints above a frame is in a later layer. The
+  zone lays the frame's own layers there, so neither renderer has a pixel of the other's or learns that it drew. Each picture is laid once.
+- The window moves pictures by whole pixels and cuts them. It tells a frame's renderer which part of it is seen, behind all clips around it: a
+  frame that is not near to what is seen draws nothing, and its animations stand still.
+- The tiles of a frame that changed mark their own area of the window. What the window filters below a layer reads what the frames show there.
+  What is in frames is counted by itself, as much for all of it as for the page.
+- An act of the pointer goes to the page of the tab, with a number. Where the hit test of a document finds the box of a frame of another
+  renderer, that document says so (`Did::Passes`), with the place in the box, and the zone sends the same act on, once into each window. So a
+  container can cover a frame, as in Chrome, and can make up no act. The place is its word, as where the box is has to be. As Chrome's browser
+  process has it, a document around a frame hears of the pointer as that comes into the frame, and no more until it goes elsewhere.
+- A turn of the wheel that a document has no use for is its container's (`Did::Turns`). The zone tells a container by the frame's picture
+  whether it may have one at all (`Input::Holds`): where not, the window and the container have the turn at once, and the frame hears of it.
+- What comes next here: with each picture the boxes of the container's own things above a frame that take the pointer, so that the zone sends an
+  act beside these to the frame itself while the container is busy; and from a press to its release all to the document that had the press.
 - One document of a page has the keys. A press gives it them, and the zone tells each ancestor that the element of the frame has the focus. What
   the person does is noted in the record of that document and its ancestors (HTML 6.4.3), and each renderer hears it for its own documents.
 
@@ -456,9 +457,8 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
 
 **In which order the rest of it is built.** Each is whole for what it covers, and names at its site what the next adds.
 
-1. The picture, then the pointer and the wheel. Until then the frame runs, and its place is empty. Until a later one: an IntersectionObserver
-   sees no more than its own window; a frame that is turned or skewed, or that stands in a group with an opacity, a blending, a filter or a mask, is
-   named as a gap and is not shown wrongly.
+1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that is turned, skewed or scaled, or that stands in one
+   group with something else, by an opacity, a blending, a filter or a mask, has an empty place.
 2. Popups, whose windows are roots of the same tree with an opener, and the one session history of the page.
 3. The solver of such documents, forced worlds' messages and relays: the solver's unforced path has the visit's messages. Until then the
    results name the document as not solved.

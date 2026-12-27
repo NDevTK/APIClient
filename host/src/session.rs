@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
-    LONGEST, Opens, Policy, Size, Target, Window, Within,
+    LONGEST, Opens, Owner, Picks, Policy, Size, Target, Window, Within,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -46,6 +46,7 @@ use crate::panel_page::PanelPage;
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
 use crate::person_send::Speaker;
+use crate::picker::Picked;
 use crate::poc_page;
 use crate::poc_steps;
 use crate::pointer;
@@ -167,6 +168,7 @@ impl View {
             page: Size { width, height },
             whole: size(display.outer),
             screen: size(display.monitor),
+            owner: Owner::NONE,
         })
     }
 }
@@ -549,7 +551,7 @@ impl Session {
             let of = (
                 &framed.top_level_site[..],
                 within,
-                framed.size.clone(),
+                framed.sized.clone(),
                 Str::new(&framed.around.name[..])?,
             );
             self.opens(&framed.document, (kind, &[]), Some(of))
@@ -582,7 +584,7 @@ impl Session {
         &mut self,
         document: &visit::Document,
         (kind, state): (Str<256>, &[u8]),
-        of: Option<(&str, Within, Size, Str<LONGEST>)>,
+        of: Option<(&str, Within, (Size, Owner), Str<LONGEST>)>,
     ) -> Option<Opens> {
         let own = site_of_origin(&document.record.origin);
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
@@ -596,7 +598,9 @@ impl Session {
             None => (None, Str::new("").expect("it is short")),
         };
         match (&within, &mut self.view) {
-            (Some((_, size)), _) => window.page = size.clone(),
+            (Some((_, (size, owner))), _) => {
+                (window.page, window.owner) = (size.clone(), *owner);
+            }
             (None, Some(view)) => view.told = window.clone(),
             (None, None) => {}
         }
@@ -643,21 +647,24 @@ impl Session {
 
     /// Hands the window the pictures that are due. When the next one is.
     fn take_pictures(&mut self) -> Option<Instant> {
+        for root in self.solving.lost() {
+            if let Some(view) = &self.view {
+                (view.link.lets_go)(root);
+            }
+        }
         loop {
             match self.solving.next_picture(Instant::now()) {
                 Ok(picture) => match &self.view {
-                    Some(view) if view.panel_page.own.page() == Some(picture.page) => {
+                    Some(view) if view.panel_page.own.page() == Some(picture.of.0) => {
                         (view.link.show_panel)(Some(picture));
                     }
-                    Some(view) if view.title_page.own.page() == Some(picture.page) => {
+                    Some(view) if view.title_page.own.page() == Some(picture.of.0) => {
                         (view.link.show_title)(Some(picture));
                     }
                     Some(view) => (view.link.show_page)(Some(picture)),
                     // Nobody looks, and the next one may be drawn.
                     None => {
-                        let mut unseen = page_view::PageView::default();
-                        unseen.show(Some(picture));
-                        let sees = unseen.sees().expect("it has a picture now");
+                        let sees = page_view::Sees::nothing(&picture);
                         self.solving.sees(&sees);
                     }
                 },
@@ -689,6 +696,32 @@ impl Session {
             Did::Focuses { window, is_left } => return self.solving.focuses(page, window, is_left),
             Did::Tabs { window, is_on } => return self.solving.tabs(page, window, is_on),
             Did::Turns { by } => return self.solving.turns(page, of, by),
+            Did::Passes {
+                act,
+                window,
+                at,
+                enters,
+                leaves,
+            } => {
+                let passed = solving::Passed {
+                    act,
+                    window,
+                    at,
+                    enters,
+                    leaves,
+                };
+                return self.solving.passes((page, of), passed);
+            }
+            Did::Cursor { name } => return self.points(page, &name),
+            Did::Picks { picker } => return self.picks((page, of), &picker),
+            Did::PickerGone { picker } => {
+                if self.solving.picker_gone(page, picker)
+                    && let Some(view) = &self.view
+                {
+                    (view.link.pick)(None);
+                }
+                return;
+            }
             Did::Leaves { to } => return self.leaves((page, of), to, document, false),
             did => did,
         };
@@ -708,12 +741,6 @@ impl Session {
             Did::Icon { address } => {
                 let due = self.icon.is(address.to_string());
                 self.ask_icon(due, &document);
-            }
-            Did::Cursor { name } => {
-                let cursor = solving::cursor(&name).expect("no other was heard");
-                if let Some(view) = &self.view {
-                    (view.link.point)(pointer::Area::Page, cursor);
-                }
             }
             Did::Loaded => {
                 eprintln!("[host] @LOADED {}", json_object!("url": &document.url));
@@ -757,6 +784,10 @@ impl Session {
             | Did::Leaves { .. }
             | Did::Focuses { .. }
             | Did::Tabs { .. }
+            | Did::Passes { .. }
+            | Did::Cursor { .. }
+            | Did::Picks { .. }
+            | Did::PickerGone { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 if let Some((navigation, entry)) = self.history.traverse_by_delta(delta.0, false) {
@@ -766,7 +797,33 @@ impl Session {
         }
     }
 
-    /// The document that a frame shows did something. Its title, its icon and the pointer over it are nothing of the page's.
+    /// A document asks for the picker of a field, which the window has a place for where the person sees that page.
+    fn picks(&mut self, of: solving::Root, asked: &Picks) {
+        let is_seen = self.solved == Some(self.solving.top_of(of.0));
+        let offer = self.solving.picks(of, asked);
+        match (&self.view, offer) {
+            (Some(view), Some(offer)) if is_seen => (view.link.pick)(Some(offer)),
+            (view, offer) => {
+                if let Some(view) = view {
+                    (view.link.pick)(None);
+                }
+                if let Some(offer) = offer {
+                    self.solving.picked(Picked::Left(offer.of.0, offer.number));
+                }
+            }
+        }
+    }
+
+    /// The pointer looks so over a page, or over what is in its frames.
+    fn points(&self, page: solving::PageId, name: &str) {
+        let cursor = solving::cursor(name).expect("no other was heard");
+        let is_seen = self.solved == Some(self.solving.top_of(page));
+        if let Some(view) = self.view.as_ref().filter(|_| is_seen) {
+            (view.link.point)(pointer::Area::Page, cursor);
+        }
+    }
+
+    /// The document that a frame shows did something. Its title and its icon are nothing of the page's.
     ///
     /// Residual. Not covered: its entries are none of the page's session history, `history.back()` in it does nothing, and one that a form brought is
     /// loaded again without what the form sent. The next diff builds: the one history of all the documents of a page. Absence shows as: a person
@@ -1293,12 +1350,16 @@ impl Session {
     fn act(&mut self, act: PersonAct) {
         let view = self.view.as_mut().expect("the person acts in a window");
         // What they do to the page is seen in its next picture.
-        view.changed |= !matches!(act, PersonAct::Page(..) | PersonAct::Sees(_));
+        view.changed |= !matches!(
+            act,
+            PersonAct::Page(..) | PersonAct::Sees(_) | PersonAct::Picker(_)
+        );
         match act {
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Sees(sees) => self.solving.sees(&sees),
+            PersonAct::Picker(act) => self.solving.picked(act),
             PersonAct::Page(page, pointer) => {
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     view.editing = None;

@@ -389,7 +389,7 @@ fn nonzero(text: &str) -> Option<String> {
 }
 
 /// HTML §2.3.4.2: the rules for parsing non-negative integers.
-fn integer(text: &str) -> Option<u32> {
+pub fn integer(text: &str) -> Option<u32> {
     let text = text.trim_start();
     let text = text.strip_prefix('+').unwrap_or(text);
     let digits = text

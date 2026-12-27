@@ -74,7 +74,7 @@ p.style.cssText = 'font-family: Other; height: 77777px'; p.append('new'); docume
     let mut height = 0;
     loop {
         let waits = page.turn(10_000);
-        if let Some((_, Shown::Page(picture))) = page.paint(100) {
+        if let Some((_, _, Shown::Page(picture))) = page.paint(100) {
             height = picture.size[1];
         }
         let asks = faces.table().asks();
@@ -90,23 +90,4 @@ p.style.cssText = 'font-family: Other; height: 77777px'; p.append('new'); docume
         height > 77_777,
         "nothing comes any more, and the last picture is {height} pixels high"
     );
-}
-
-/// The heights of some go by a font all the same, which comes before they are laid out.
-#[test]
-fn controls_without_a_text_wait_for_what_they_are_measured_by() {
-    let store = renderer_page::asked_store();
-    let page = "<!doctype html><select size=3></select><textarea></textarea><button></button><select></select><input type=file>";
-    let mut page = Explorer::new(&store, page, &Visit::of(&[]));
-    let faces = Shared::default();
-    page.measures_with(Box::new(faces.clone()));
-    page.paints_with(faces.clone());
-    let mut pictures = 0;
-    for _ in 0..200 {
-        page.turn(10_000);
-        pictures += u32::from(page.paint(100_000).is_some());
-        answers(&faces);
-        page.hears();
-    }
-    assert!(pictures > 0, "no picture came");
 }

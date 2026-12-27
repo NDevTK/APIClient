@@ -14,6 +14,7 @@ use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::others;
 use crate::others::Posting;
+use crate::picker::Picker;
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
@@ -22,7 +23,7 @@ use crate::scheme;
 use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
-use crate::visit::{Browser, Window as Sizes};
+use crate::visit::{Browser, Framing, Window as Sizes};
 use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
@@ -142,7 +143,9 @@ record! {
         pub order: f64,
         /// How often something was drawn on a canvas.
         pub drawn: u32,
-        gap3: u32,
+        /// How many pickers were opened, and the one that is.
+        pub picked: u32,
+        pub picker: Ref<Picker>,
     }
 }
 
@@ -160,6 +163,8 @@ record! {
         screen: [u32; 2],
         /// How large the first was at the last frame, which told the page of it.
         pub framed: [u32; 2],
+        /// See `Framing`, of one whose container is in another renderer: each one more, or 0.
+        margins: [u32; 2],
     }
 }
 
@@ -186,6 +191,21 @@ pub fn holds(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 
 pub fn is_touched(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(site(interpreter, mem)).touched != 0
+}
+
+/// §6.4.2 "consume user activation" of the transient one.
+pub fn is_used(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    mem.edit(site).touched_at = f64::NEG_INFINITY;
+}
+
+/// The document whose realm runs, which `begin` just gave its window, is the browser's own: the outermost of a tree of its own, and none of the
+/// policies of the page that it was made for is about it.
+pub fn is_own_document(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    root::begin(interpreter, mem, None);
+    let own = window(interpreter, mem);
+    let of = mem.edit(own);
+    (of.container, of.policy) = (Ref::NONE, 0);
 }
 
 /// §6.4.1 "transient activation", which Chrome 159 lets last for five seconds.
@@ -875,13 +895,21 @@ impl Extent {
             outer: self.outer,
             screen: self.screen,
             prefers_dark: self.scheme & scheme::ASKED != 0,
+            owner: Framing {
+                is_dark: self.scheme & scheme::AROUND != 0,
+                has_bars: self.scheme & scheme::BARE == 0,
+                margins: self.margins.map(|margin| margin.checked_sub(1)),
+            },
         }
     }
 
     fn set(&mut self, of: Sizes) {
         (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
-        self.scheme &= !scheme::ASKED;
-        self.scheme |= u16::from(of.prefers_dark) * scheme::ASKED;
+        self.scheme = u16::from(of.prefers_dark) * scheme::ASKED;
+        self.scheme |= u16::from(of.owner.is_dark) * scheme::AROUND;
+        self.scheme |= u16::from(!of.owner.has_bars) * scheme::BARE;
+        let one_more = |margin: Option<u32>| margin.map_or(0, |of| of.saturating_add(1));
+        self.margins = of.owner.margins.map(one_more);
     }
 
     /// The window of a frame, whose container was looked at with this count, is so large inside, and its document is of an element of this
@@ -908,6 +936,7 @@ pub fn sizes(interpreter: &Interpreter<'_>, mem: &Mem) -> Sizes {
         false => Sizes {
             view: sizes.view,
             prefers_dark: sizes.prefers_dark,
+            owner: sizes.owner,
             ..mem.get(mem.get(of_realm(mem, top.realm)).extent).sizes()
         },
     }
@@ -930,10 +959,16 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
         view: pair(0),
         outer: pair(2),
         screen: pair(4),
-        ..was
+        prefers_dark: side(6) == Some(1.0),
+        owner: Framing {
+            is_dark: side(7) == Some(1.0),
+            has_bars: side(8) == Some(1.0),
+            ..was.owner
+        },
     };
     s.mem.edit(extent).set(new);
-    if (was.view, was.screen) != (new.view, new.screen) {
+    let look = |of: &Sizes| (of.view, of.screen, of.prefers_dark, of.owner);
+    if look(&was) != look(&new) {
         is_resized(s.interpreter, s.mem);
     }
     Next::Return(Value::UNDEFINED)
@@ -954,7 +989,9 @@ pub fn is_resized(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 
 /// Has the page's window take these sizes, in a task of its own.
 pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
+    let schemes = [to.prefers_dark, to.owner.is_dark, to.owner.has_bars].map(u32::from);
     let sides = [to.view, to.outer, to.screen].into_iter().flatten();
+    let sides = sides.chain(schemes);
     let sides = sides.map(|side| Value::number(side.into()));
     let sides = List::default().extend(mem, sides);
     let given = Row::value(Row::of(mem, sides));

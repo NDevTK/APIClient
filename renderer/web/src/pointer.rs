@@ -15,7 +15,7 @@ use crate::state::{States, is_disabled_control};
 use crate::target::{self, OUTSIDE};
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
-use crate::{frames, others, rendering, tasks, window};
+use crate::{frames, others, picker, rendering, tasks, window};
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
@@ -56,7 +56,8 @@ fn held(mem: &mut Mem, what: &Pointer) -> Value {
     let numbers = numbers.chain([what.at, what.screen, what.moved].concat());
     let numbers = numbers.chain([f64::from(what.buttons)]).map(Value::number);
     let keys = [alt, control, meta, shift].map(Value::boolean);
-    let cells: Vec<Value> = numbers.chain(keys).collect();
+    let own = Value::number(what.number.into());
+    let cells: Vec<Value> = numbers.chain(keys).chain([own]).collect();
     let cells = List::default().extend(mem, cells);
     Row::value(Row::of(mem, cells))
 }
@@ -65,6 +66,11 @@ fn held(mem: &mut Mem, what: &Pointer) -> Value {
 fn inside(s: &Step<'_, '_>, r: Option<Ref<Node>>) -> Option<Ref<Realm>> {
     let frame = frames::of_element(s.interpreter, s.mem, r?)?;
     frames::realm_here(s.mem, frame)
+}
+
+/// The window of this container, where another renderer has what it shows.
+fn elsewhere(s: &Step<'_, '_>, r: Option<Ref<Node>>) -> Option<u32> {
+    frames::far_at(s.interpreter, s.mem, r?)
 }
 
 /// Where a point of the window is in the document that the container shows.
@@ -89,6 +95,7 @@ fn act(s: &Step<'_, '_>) -> Pointer {
     let of = pair(1).map(|of| of as u32);
     let [alt, control, meta, shift] = [10, 11, 12, 13].map(|i| cell(i) == Value::TRUE);
     Pointer {
+        number: number(14) as u32,
         act: match number(0) as u32 {
             0 => Act::Move,
             1 => Act::Leave,
@@ -246,6 +253,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN + 2;
     /// What a press looks at for something that takes the focus.
     const LOOKS: usize = OWN + 3;
+    /// Whether the pointer came over the container that it is over with this act.
+    const ENTERED: usize = OWN + 4;
+    /// What a wheel is turned over, or a hole.
+    const TURNED: usize = OWN + 5;
     const TELLS: i32 = 1;
     const TOLD: i32 = 2;
     const TAKES: i32 = 3;
@@ -261,6 +272,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
     match s.stage() {
+        0 if picker::is_own(s.interpreter, s.mem) && !matches!(act.act, Act::Wheel(_)) => {
+            picker::points(s, &act)
+        }
         0 | LEFT => {
             let found = match act.act {
                 Act::Leave => None,
@@ -269,6 +283,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let old = pointed::over(s.mem, document);
             let cursor = found.map(|found| found.1);
             let found = found.map(|found| found.0);
+            let turned = found.filter(|_| matches!(act.act, Act::Wheel(_)));
+            s.set(TURNED, turned.map_or(Value::HOLE, Value::object));
+            // Nothing hears of the pointer coming or leaving by a wheel, though the page moved below it.
+            let old = if turned.is_some() { found } else { old };
             // The document of a frame hears first that the pointer left it.
             let left = inside(s, old).filter(|_| s.stage() == 0 && old != found);
             if let Some(left) = left {
@@ -280,8 +298,35 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 };
                 return goes_in(s, left, &leaves, GOT, LEFT);
             }
+            let far = elsewhere(s, old).filter(|_| old != found);
+            if let Some(window) = far {
+                let at = need!(at_in(s, old.expect("a container"), act.at));
+                happened(s.interpreter, s.mem, || Happened::Passes {
+                    act: act.number,
+                    window,
+                    at,
+                    enters: false,
+                    leaves: true,
+                });
+            }
+            s.set(ENTERED, Value::boolean(old != found));
             let inner = inside(s, found);
-            if let Some(cursor) = cursor.filter(|_| inner.is_none()) {
+            let is_far = elsewhere(s, found).is_some();
+            let is_inside = inner.is_some() || is_far;
+            // Chrome's RenderWidgetHostInputEventRouter: the document around one of another renderer hears of the pointer as that comes into it, and
+            // no more.
+            let comes = is_far && old != found;
+            let own = frames::current(s.interpreter, s.mem);
+            let is_root = s.mem.get(own).element.is_none();
+            if is_root && (act.act == Act::Move && !is_far || comes) {
+                let moved = pointed::moved(s.mem, document, act.screen);
+                let row = held(s.mem, &Pointer { moved, ..act });
+                s.set(A, row);
+            }
+            if act.act == Act::Leave {
+                pointed::is_left(s.mem, document);
+            }
+            if let Some(cursor) = cursor.filter(|_| !is_inside) {
                 happened(s.interpreter, s.mem, || Happened::Cursor(cursor));
             }
             let mut plan = Plan {
@@ -295,8 +340,12 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let is_off = |s: &Step<'_, '_>, r| is_off(States { store, mem: s.mem }, r);
             match (act.act, found) {
                 (Act::Leave, _) | (_, None) => {}
+                (_, Some(r)) if comes => {
+                    plan.has("pointermove", r, None);
+                    plan.has("mousemove", r, None);
+                }
                 // All else is what the document in there hears.
-                _ if inner.is_some() => {}
+                _ if is_inside => {}
                 (Act::Move, Some(r)) => {
                     plan.has("pointermove", r, None);
                     plan.has("mousemove", r, None);
@@ -343,11 +392,26 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 if matches!(act.act, Act::Release(..)) {
                     pointed::edit(s.mem, document).is_quiet = 0;
                 }
-                if matches!(act.act, Act::Wheel(_)) {
+                let turned = node::of_value(s.at(TURNED)).some();
+                let over = turned.or_else(|| pointed::over(s.mem, document));
+                let far = elsewhere(s, over).filter(|_| act.act != Act::Leave);
+                let far = match far {
+                    Some(window) => {
+                        let at = need!(at_in(s, over.expect("a container"), act.at));
+                        Some((window, at))
+                    }
+                    None => None,
+                };
+                if let Act::Wheel(delta) = act.act {
+                    let is_its = |r: &Ref<Node>| frames::is_free(s.interpreter, s.mem, *r);
+                    if let Some(r) = over.filter(|_| far.is_some()).filter(is_its)
+                        && !need!(view::turn(s, r, delta))
+                    {
+                        turns_around(s, delta);
+                    }
                     let frames = rendering::of(s.interpreter, s.mem);
                     s.mem.edit(frames).wheels += 1;
                 }
-                let over = pointed::over(s.mem, document);
                 if act.act != Act::Leave
                     && let Some(inner) = inside(s, over)
                 {
@@ -357,6 +421,16 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let is_new = pointed::over(s.mem, shown).is_none();
                     let moved = if is_new { [0.0; 2] } else { act.moved };
                     return goes_in(s, inner, &Pointer { at, moved, ..act }, GOT, ENTERS);
+                }
+                if let Some((window, at)) = far {
+                    let enters = s.at(ENTERED) == Value::TRUE;
+                    happened(s.interpreter, s.mem, || Happened::Passes {
+                        act: act.number,
+                        window,
+                        at,
+                        enters,
+                        leaves: false,
+                    });
                 }
                 return Next::Return(Value::UNDEFINED);
             };
@@ -476,6 +550,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     }
                 };
             }
+            let states = States { store, mem: s.mem };
+            if stage == PRESSES && select_type::is_select(states, at) && states.is_menu(at) {
+                return s.run(web(store).picker_opens, [Value::object(at)], GOT, TELLS);
+            }
             match stage {
                 PRESSES => need!(select_type::presses(s, at, act.keys)),
                 _ => need!(select_type::drags(s, at)),
@@ -530,10 +608,12 @@ fn turns_over(
     });
 }
 
-/// The same, of a document of another renderer: the container of this window is what the wheel was turned over.
+/// The same, of a document of another renderer: the container of this window is what the wheel was turned over. One that has no use for
+/// any turn says so of each, and what is around it has had them.
 pub fn turned(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, delta: [f64; 2]) {
     let frame = others::find(interpreter, mem, window);
-    if let Some(container) = frame.and_then(|frame| mem.get(frame).element.some()) {
+    let container = frame.and_then(|frame| mem.get(frame).element.some());
+    if let Some(container) = container.filter(|r| !frames::is_free(interpreter, mem, *r)) {
         turns_over(interpreter, mem, container, delta);
     }
 }

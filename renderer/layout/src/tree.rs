@@ -354,7 +354,7 @@ pub struct Boxes {
     pub lines: Vec<BoxId>,
     /// The page's own faces that their styles name.
     pub faces: Arc<PageFaces>,
-    /// The texts that were made since then and stand in no lines: those in drawings, and an empty one for a list whose rows go by its face.
+    /// The texts in drawings that were made since then, which stand in no lines.
     pub words: Vec<(One<TextStyle>, Vec<u16>)>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
@@ -2060,13 +2060,6 @@ impl Builder {
             Rows::Lines(_) => (!style.scrolls()).then_some(1),
             Rows::Items(_) => style.source,
         });
-        if field
-            .as_ref()
-            .is_some_and(|field| matches!(field.rows, Rows::Items(_)))
-        {
-            self.boxes.wants.text(&styled.text, &[]);
-            self.boxes.words.push((styled.text.clone(), Vec::new()));
-        }
         if let Some(source) = source.filter(|source| *source != style.source) {
             style = contents.styles.own(BoxStyle {
                 source,

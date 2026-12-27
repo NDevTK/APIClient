@@ -497,6 +497,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                         if refresh::is_meta(s.mem, next) {
                             refresh::meta(s.interpreter, s.mem, next);
                         }
+                        frames::has_body(s.interpreter, s.mem, next);
                         security_policy::enters(s.interpreter, s.mem, next);
                         if sheets::is_owner(s.mem, next) {
                             stylesheet::forget(s.interpreter.store, s.mem, next);

@@ -43,6 +43,8 @@ pub mod flag {
     pub const CLEANED: u16 = 1 << 10;
     /// Of a form: the parser gave it a control that does not lie in it, which stays that form's until one of them is moved.
     pub const GIVES: u16 = 1 << 11;
+    /// Of a select: its picker is open.
+    pub const OPEN: u16 = 1 << 12;
 }
 
 impl Control {
