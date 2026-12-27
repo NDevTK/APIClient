@@ -81,6 +81,16 @@ impl<T: ?Sized> Ref<T> {
         Ref::at(self.place)
     }
 
+    /// The handle as a number, for a record that names another without keeping it: `Mem::stands` says of the handle that `of_number` gives
+    /// back whether it still names one.
+    pub const fn number(self) -> u64 {
+        self.place
+    }
+
+    pub const fn of_number(number: u64) -> Ref<T> {
+        Ref::at(number)
+    }
+
     #[inline(always)]
     pub fn some(self) -> Option<Ref<T>> {
         (!self.is_none()).then_some(self)

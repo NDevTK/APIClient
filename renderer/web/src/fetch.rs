@@ -72,7 +72,7 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         None => {
             let said = text::whole(store, call.mem, input);
             let document = window::document(call.interpreter, call.mem);
-            let found = address::resolve(call.interpreter, call.mem, document, input);
+            let found = address::resolve_in_utf_8(call.interpreter, call.mem, document, input);
             let Resolved::Is(address) = found else {
                 return Err(type_error(
                     call,

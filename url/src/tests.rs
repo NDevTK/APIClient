@@ -1,4 +1,4 @@
-use super::{Origin, Url};
+use super::{Encoding, Origin, Url};
 use crate::parser::Parser;
 
 fn href(input: &str, base: Option<&str>) -> Option<String> {
@@ -127,4 +127,28 @@ fn an_origin_is_that_of_chrome() {
             "{text}"
         );
     }
+}
+
+/// What `href` is for the link of a page in windows-1251.
+#[test]
+fn a_query_is_written_in_the_encoding_of_the_document() {
+    let encoding = Encoding::of_label("windows-1251").expect("a label");
+    for (text, expected) in [
+        (
+            "http://h/а?a=а&b=中'\"<#а",
+            "http://h/%D0%B0?a=%E0&b=%26%2320013%3B%27%22%3C#%D0%B0",
+        ),
+        ("foo://h/?q=а", "foo://h/?q=%E0"),
+        ("wss://h/?а", "wss://h/?%E0"),
+        ("file:///a?а", "file:///a?%E0"),
+        ("mailto:a?q=а", "mailto:a?q=%D0%B0"),
+        ("blob:http://h/?а", "blob:http://h/?%D0%B0"),
+    ] {
+        let url = Url::parse_in(text, None, encoding).expect("an address");
+        assert_eq!(url.as_str(), expected);
+        assert!(!crate::places(text, &url, encoding).is_empty());
+    }
+    let japanese = Encoding::of_label("iso-2022-jp").expect("a label");
+    let url = Url::parse_in("http://h/?日a#本", None, japanese).expect("an address");
+    assert_eq!(url.as_str(), "http://h/?%1B$BF|%1B(Ba#%E6%9C%AC");
 }

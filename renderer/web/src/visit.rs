@@ -12,7 +12,8 @@ use crate::pointer;
 use crate::refresh;
 use crate::storage::{self, Kind};
 use crate::window;
-use renderer_dom::node::Node;
+use encoding::Encoding;
+use renderer_dom::node::{self, Node};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::date::Person;
 use renderer_js::interpret::Interpreter;
@@ -43,6 +44,8 @@ pub struct Visit<'a> {
     pub is_plain: bool,
     /// Whether who opened the page has no hold on its window, for whoever says what a page of another origin can do to it.
     pub is_apart: bool,
+    /// What its bytes were in.
+    pub encoding: Encoding,
 }
 
 /// What the page can ask of the browser and the machine, which is also what the browser's requests say.
@@ -326,6 +329,7 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let state = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);
+    node::set_encoding(mem, document, visit.encoding);
     refresh::plan(interpreter, mem, visit.refresh);
     document
 }

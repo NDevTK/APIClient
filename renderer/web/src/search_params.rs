@@ -7,6 +7,7 @@ use crate::member::{Act, Built, NEW, does, web};
 use crate::platform;
 use crate::url as object;
 use crate::url_record::{Part, answer, encodes, is_known, string, text_of};
+use encoding::Encoding;
 use renderer_content::code::Compare;
 use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -475,7 +476,12 @@ pub fn divide(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// URL §5.2 application/x-www-form-urlencoded serializing of the list whose `Row` is in `A`.
+/// URL §5.2 application/x-www-form-urlencoded serializing of the list whose `Row` is in `A`, in the encoding whose number is in `B`, or
+/// in UTF-8.
+///
+/// Residual. Not covered: an unknown in a form of another encoding, which is written in UTF-8: that is the same for all of its values in
+/// ASCII. The next diff builds: an encoder of each among the ways that a text is made. Absence shows as: an endpoint whose example has
+/// letters beyond ASCII in UTF-8 on a page that is not.
 pub fn write(s: &mut Step<'_, '_>) -> Next {
     const OUT: usize = OWN;
     const AT: usize = OWN + 1;
@@ -490,6 +496,12 @@ pub fn write(s: &mut Step<'_, '_>) -> Next {
         1 => {
             let (list, at) = (s.mem.get(s.row(A)).cells, s.number(AT) as u32);
             match list.get(s.mem, at) {
+                Some(v) if is_known(s.mem, v) && s.at(B).as_int().unwrap_or(0) != 0 => {
+                    let of = Encoding::of_number(s.at(B).as_int().unwrap_or(0) as u8);
+                    let written = form::encoded_in(&string(store, s.mem, v), of);
+                    let written = text::of_str(s.mem, &written);
+                    s.give(PART, written, 2)
+                }
                 Some(v) => {
                     let (machine, given) = encodes(store, v, Part::Form);
                     s.run(machine, given, PART, 2)

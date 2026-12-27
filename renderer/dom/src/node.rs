@@ -14,6 +14,7 @@ use crate::pointed::Pointed;
 use crate::raised::{Layers, Raised};
 use crate::ranges;
 use crate::shadow::{self, Root, Slot};
+use encoding::Encoding;
 use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -22,6 +23,8 @@ use renderer_js::object::{self, Class, ObjectValue, Row, tag};
 use renderer_js::realm::{self, Realm};
 use renderer_js::store::{ShapeId, Store};
 use renderer_js::text;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 /// The object that a node is. [`Tree`] has what one asks of it.
 pub type Node = object::Object;
@@ -85,6 +88,9 @@ record! {
         /// Whether a slot element was ever made in it or came into it, and whether an element with a shadow root.
         has_slots: u32,
                         has_shadows: u32,
+        /// §4.5 "encoding", by its number, which is 0 for UTF-8.
+        encoding: u32,
+        gap3: u32,
         /// HTML §6.8.2: whether its `designMode` is on.
         is_designed: u32,
         /// HTML §6.6: see `focus`.
@@ -100,28 +106,29 @@ record! {
 }
 
 record! {
-    /// Which nodes of a document changed last: `row[n % row.len()]` is the node whose children, attributes, text or state, or
-    /// what was loaded for it, the change number `n` changed. What is derived from the tree is not part of a world, so it remembers the number it was derived
-    /// at. A reader behind by more than the row takes the whole document as changed.
+    /// Which nodes of a document changed: their children, attributes, text or state, or what was loaded for them. What is derived from the
+    /// tree is not part of a world, so it remembers the number of the change it was derived at, and asks for those since.
     pub struct Changes = 19 {
         gap: u16,
         count: u32,
         /// How many of the changes were of children, attributes or text.
         tree: u32,
-        /// A bit for each place of the row whose change was of nothing but what the node's own style has beside the rules.
-        styled: u32,
+        /// The number that the last entry had before it got that of the last change, or 0 where it is new.
+        merged: u32,
+        /// How long the log is when it is gone through next.
+        full: u32,
+        more: u32,
+        /// Two words for each entry, by their numbers: the node, which it does not keep, and twice the number of its change, with one more
+        /// where nothing but what the node's own style has beside the rules changed. A node has its last change of either sort, and may have
+        /// earlier ones until the log is gone through: it is as long as so many nodes changed, however often they did.
+        log: List<u64>,
         /// Who observes nodes of the document, or none.
         watch: Ref<Watch>,
-        row: [Value],
     }
 }
 
-/// Changes a document remembers: the record fills its block, so a world copies one block for them however many it makes.
-const REMEMBERED: usize = 29;
-const _: () = assert!(
-    REMEMBERED <= u32::BITS as usize,
-    "`Changes::styled` has a bit for each"
-);
+/// The least length of a log that is gone through.
+const LOG: u32 = 128;
 
 /// DOM §4.4 Interface Node, nodeType.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -567,7 +574,7 @@ pub fn realm_of(mem: &Mem, document: Ref<Node>) -> Option<Ref<Realm>> {
 
 /// A document, which is its own node document, of a realm, or of none where no script runs.
 pub fn document(mem: &mut Mem, interface: Home, realm: Ref<Realm>) -> Ref<Node> {
-    let changes = mem.make::<Changes>(REMEMBERED).0;
+    let changes = mem.make::<Changes>(0).0;
     let (of, new) = mem.make::<State>(0);
     (new.interface, new.realm) = (interface as u32, realm);
     let (r, _) = make(mem, Class::Document, Home::Document, Ref::NONE);
@@ -620,6 +627,17 @@ pub(crate) fn ranges_mut(mem: &mut Mem, document: Ref<Node>) -> Ref<Map> {
 pub fn address(mem: &Mem, document: Ref<Node>) -> Value {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.get(of).address
+}
+
+/// §4.5 "encoding" of a document: that of its bytes.
+pub fn encoding(mem: &Mem, document: Ref<Node>) -> Encoding {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    Encoding::of_number(mem.get(of).encoding as u8)
+}
+
+pub fn set_encoding(mem: &mut Mem, document: Ref<Node>, encoding: Encoding) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).encoding = encoding.number().into();
 }
 
 pub fn set_address(mem: &mut Mem, document: Ref<Node>, address: Value) {
@@ -846,6 +864,7 @@ pub fn document_like(mem: &mut Mem, r: Ref<Node>) -> Ref<Node> {
     let (interface, realm) = (document_interface(mem, r), mem.get(of).realm);
     let new = document(mem, interface, realm);
     set_address(mem, new, address(mem, r));
+    set_encoding(mem, new, encoding(mem, r));
     for flag in [flag::QUIRKS, flag::LIMITED_QUIRKS] {
         let is_set = mem.get(r).has(flag);
         mem.edit(new).set_flag(flag, is_set);
@@ -1314,20 +1333,77 @@ impl Changes {
 
     /// Notes that a state of `r` changed, or that what it shows was loaded.
     pub fn note(mem: &mut Mem, r: Ref<Node>) {
-        let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
-        changes.count = changes.count.wrapping_add(1);
-        let at = changes.count as usize % changes.row.len();
-        changes.row[at] = value(r);
-        changes.styled &= !(1 << at);
+        let changes = Changes::of(mem, mem.get(r).owner());
+        let new = mem.edit(changes);
+        new.count = new.count.wrapping_add(1);
+        let (count, log) = (new.count, new.log);
+        let merged = match Changes::entry(mem, log, 0) {
+            Some((last, number, false)) if last == r => {
+                log.set(mem, log.len() - 1, u64::from(count) << 1);
+                number
+            }
+            _ => {
+                Changes::put(mem, changes, (r, count, false));
+                0
+            }
+        };
+        mem.edit(changes).merged = merged;
     }
 
     /// The last change, which was of `r`, was of its `style` attribute or of its animations alone: no selector may see it but by the name of
     /// that attribute.
     pub fn is_of_style(mem: &mut Mem, r: Ref<Node>) {
-        let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
-        let at = changes.count as usize % changes.row.len();
-        debug_assert_eq!(changes.row[at], value(r), "it was the last");
-        changes.styled |= 1 << at;
+        let changes = Changes::of(mem, mem.get(r).owner());
+        let &Changes {
+            count, merged, log, ..
+        } = mem.get(changes);
+        let last = Changes::entry(mem, log, 0);
+        debug_assert_eq!(last, Some((r, count, false)), "it was the last");
+        // It is taken back as it was noted.
+        let log = match merged {
+            0 => log.cut(mem, log.len() - 2),
+            merged => {
+                log.set(mem, log.len() - 1, u64::from(merged) << 1);
+                log
+            }
+        };
+        mem.edit(changes).log = log;
+        match Changes::entry(mem, log, 0) {
+            Some((last, _, true)) if last == r => {
+                log.set(mem, log.len() - 1, u64::from(count) << 1 | 1);
+            }
+            _ => Changes::put(mem, changes, (r, count, true)),
+        }
+    }
+
+    /// The entry of the log that so many stand behind: its node, the number of the change, and whether that was of its own style alone.
+    fn entry(mem: &Mem, log: List<u64>, behind: u32) -> Option<(Ref<Node>, u32, bool)> {
+        let at = log.len().checked_sub(2 * (behind + 1))?;
+        let [node, number] = [at, at + 1].map(|at| log.get(mem, at).expect("inside the log"));
+        Some((Ref::of_number(node), (number >> 1) as u32, number & 1 != 0))
+    }
+
+    fn put(mem: &mut Mem, changes: Ref<Changes>, (r, number, is_own): (Ref<Node>, u32, bool)) {
+        let &Changes { full, mut log, .. } = mem.get(changes);
+        if log.len() >= full.max(LOG) {
+            log = Changes::last_ones(mem, log);
+            mem.edit(changes).full = 2 * log.len();
+        }
+        let entry = [r.number(), u64::from(number) << 1 | u64::from(is_own)];
+        let log = log.extend(mem, entry);
+        mem.edit(changes).log = log;
+    }
+
+    /// The last entry of either sort for each node that there still is.
+    fn last_ones(mem: &mut Mem, log: List<u64>) -> List<u64> {
+        let mut seen = HashSet::new();
+        let entries = (0..log.len() / 2).filter_map(|behind| Changes::entry(mem, log, behind));
+        let entries = entries.filter(|(r, _, is_own)| seen.insert((*r, *is_own)) && mem.stands(*r));
+        let entries: Vec<_> = entries.collect();
+        let words = entries.into_iter().rev().flat_map(|(r, number, is_own)| {
+            [r.number(), u64::from(number) << 1 | u64::from(is_own)]
+        });
+        List::default().extend(mem, words)
     }
 
     /// Notes that the children, the attributes or the text of `r` changed.
@@ -1347,21 +1423,30 @@ impl Changes {
         mem.get(Changes::of(mem, document)).count
     }
 
-    /// The nodes changed since the change number `seen`, the last one first, or none where more changed than are remembered.
-    pub fn since(mem: &Mem, document: Ref<Node>, seen: u32) -> Option<Vec<Ref<Node>>> {
-        let told = Changes::told(mem, document, seen)?;
-        Some(told.into_iter().map(|(r, _)| r).collect())
+    /// The nodes changed since the change number `seen`, each once, the one that changed last first.
+    pub fn since(mem: &Mem, document: Ref<Node>, seen: u32) -> Vec<Ref<Node>> {
+        let told = Changes::told(mem, document, seen).into_iter();
+        told.map(|(r, _)| r).collect()
     }
 
-    /// The same, each with whether it was of the node's own style alone: see `is_of_style`.
-    pub fn told(mem: &Mem, document: Ref<Node>, seen: u32) -> Option<Vec<(Ref<Node>, bool)>> {
+    /// The same, each with whether nothing but its own style changed: see `is_of_style`.
+    pub fn told(mem: &Mem, document: Ref<Node>, seen: u32) -> Vec<(Ref<Node>, bool)> {
         let changes = mem.get(Changes::of(mem, document));
         let behind = changes.count.wrapping_sub(seen);
-        (behind as usize <= changes.row.len()).then(|| {
-            (0..behind)
-                .map(|i| changes.count.wrapping_sub(i) as usize % changes.row.len())
-                .map(|at| (of_value(changes.row[at]), changes.styled & 1 << at != 0))
-                .collect()
-        })
+        let is_new = |number: u32| changes.count.wrapping_sub(number) < behind;
+        let entries = (0..).map_while(|behind| Changes::entry(mem, changes.log, behind));
+        let entries = entries.take_while(|(_, number, _)| is_new(*number));
+        let mut all: Vec<(Ref<Node>, bool)> = Vec::new();
+        let mut at: HashMap<Ref<Node>, usize> = HashMap::new();
+        for (r, _, is_own) in entries.filter(|(r, ..)| mem.stands(*r)) {
+            match at.entry(r) {
+                Entry::Occupied(at) => all[*at.get()].1 &= is_own,
+                Entry::Vacant(new) => {
+                    new.insert(all.len());
+                    all.push((r, is_own));
+                }
+            }
+        }
+        all
     }
 }

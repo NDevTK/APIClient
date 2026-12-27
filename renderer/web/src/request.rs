@@ -23,9 +23,11 @@ use crate::sheets;
 use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
-use renderer_dom::node::Node;
+use encoding::Encoding;
+use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Record, Ref, Value, record};
+use renderer_html::encoding::Kind;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
@@ -1084,12 +1086,29 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             imports::begins(interpreter, mem, r);
         }
         _ => {
-            mem.edit(r).answer = match answer {
-                Value::NULL => Value::NULL,
-                reply => body::script_of(interpreter, mem, body::of(reply)),
-            };
+            let reply = (answer != Value::NULL).then(|| body::of(answer));
+            let reply = reply.filter(|reply| body::is_taken(mem, *reply));
+            mem.edit(r).answer = reply.map_or(Value::NULL, |reply| {
+                let around = Some(encoding_for(interpreter, mem, r));
+                body::text_of(interpreter.store, mem, reply, Kind::Text, around).0
+            });
             script::answered(interpreter, mem, me);
         }
+    }
+}
+
+/// HTML §4.12.1.1 step 25 "encoding" of a script and §4.2.4 that of a link: what the element's `charset` says, or else the document's.
+pub fn encoding_for(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Encoding {
+    let Some(element) = mem.get(r).element.some() else {
+        return node::encoding(mem, window::document(interpreter, mem));
+    };
+    let store = interpreter.store;
+    let label = attributes::get(mem, element, QName::plain(store.name("charset")));
+    let label = label.map(|label| text::whole(store, mem, label).to_string());
+    match label.filter(|label| !label.is_empty()) {
+        // Chrome 159 takes one that names none for windows-1252.
+        Some(label) => Encoding::of_label(&label).unwrap_or(Encoding::WINDOWS_1252),
+        None => node::encoding(mem, mem.get(element).owner()),
     }
 }
 

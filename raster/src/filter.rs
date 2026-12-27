@@ -1,7 +1,8 @@
 //! What a group's picture goes through before it is laid on what is below: colours by a matrix (`SkColorFilter_Matrix.cpp`), a blur
 //! (`SkBlurEngine.cpp`) and a shadow (`SkDropShadowImageFilter.cpp`). Measured in Chrome 159 drawing in software.
 
-use crate::list::Node;
+use crate::gauss;
+use crate::list::{Node, Shape};
 use crate::matrix::Matrix;
 use crate::path::{Area, Point};
 use crate::shadow::Boxes;
@@ -15,6 +16,14 @@ pub struct Filters {
     pub steps: Vec<Filter>,
 }
 
+/// filter-effects-2 §2.1 Filtering and Clipping: a group's picture begins as what is below it within a shape in the space of the filters,
+/// which goes through them.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Backdrop {
+    pub filters: Filters,
+    pub shape: Shape,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Filter {
     /// Four rows for red, green, blue and alpha of a colour that is not multiplied, each with what is added.
@@ -26,7 +35,7 @@ pub enum Filter {
 }
 
 /// The steps as they are on the screen.
-pub(crate) struct Made(Vec<Step>);
+pub struct Made(Vec<Step>);
 
 enum Step {
     Colors([[f32; 5]; 4]),
@@ -47,21 +56,6 @@ impl Blur {
     fn reach(&self) -> i32 {
         self.0.as_ref().map_or(0, |boxes| boxes.reach() as i32)
     }
-
-    /// A row of pixels, beside which there is nothing.
-    fn row(&self, row: &mut [Pixel]) {
-        let Some(boxes) = &self.0 else {
-            return;
-        };
-        let reach = boxes.reach();
-        for part in 0..4 {
-            let from: Vec<u8> = row.iter().map(|pixel| pixel[part]).collect();
-            let to = boxes.row(&from);
-            for (pixel, v) in row.iter_mut().zip(&to[reach..]) {
-                pixel[part] = *v;
-            }
-        }
-    }
 }
 
 /// Along the rows, and then down.
@@ -70,20 +64,14 @@ fn blur(tile: &mut Tile, [across, down]: &[Blur; 2]) {
     if width == 0 || tile.pixels.is_empty() {
         return;
     }
-    for row in tile.pixels.chunks_exact_mut(width) {
-        across.row(row);
+    if let Some(across) = &across.0 {
+        let mut turned = gauss::turned(&tile.pixels, width);
+        let height = tile.area.height() as usize;
+        gauss::down(across, &mut turned, height);
+        tile.pixels = gauss::turned(&turned, height);
     }
-    if down.0.is_none() {
-        return;
-    }
-    let mut column: Vec<Pixel> = Vec::with_capacity(tile.pixels.len() / width);
-    for x in 0..width {
-        column.clear();
-        column.extend(tile.pixels.iter().skip(x).step_by(width));
-        down.row(&mut column);
-        for (pixel, own) in tile.pixels.iter_mut().skip(x).step_by(width).zip(&column) {
-            *pixel = *own;
-        }
+    if let Some(down) = &down.0 {
+        gauss::down(down, &mut tile.pixels, width);
     }
 }
 
@@ -144,9 +132,11 @@ impl Coloring<'_> {
     }
 }
 
+const FAR: f32 = 1e8;
+
 impl Made {
     /// `matrix` leads to the screen.
-    pub(crate) fn new(steps: &[Filter], matrix: &Matrix) -> Made {
+    pub fn new(steps: &[Filter], matrix: &Matrix) -> Made {
         let zero = matrix.map(Point::default());
         let along = |x: f32, y: f32| matrix.map(Point::new(x, y)) - zero;
         let long = |by: Point| (by.x * by.x + by.y * by.y).sqrt();
@@ -157,7 +147,8 @@ impl Made {
             Filter::Blur(sigma) => Step::Blur(blur(*sigma)),
             Filter::Shadow([x, y], sigma, color) => {
                 let by = along(*x, *y);
-                let by = [by.x, by.y].map(|v| v.round() as i32);
+                // No picture is so large that one further away would be another.
+                let by = [by.x, by.y].map(|v| v.round().clamp(-FAR, FAR) as i32);
                 Step::Shadow(by, blur(*sigma), *color)
             }
         });
@@ -169,16 +160,22 @@ impl Made {
         let around = |area: Area, blur: &[Blur; 2]| {
             let [x, y] = [blur[0].reach(), blur[1].reach()];
             Area {
-                left: area.left - x,
-                top: area.top - y,
-                right: area.right + x,
-                bottom: area.bottom + y,
+                left: area.left.saturating_sub(x),
+                top: area.top.saturating_sub(y),
+                right: area.right.saturating_add(x),
+                bottom: area.bottom.saturating_add(y),
             }
+        };
+        let beside = |area: Area, [x, y]: [i32; 2]| Area {
+            left: area.left.saturating_sub(x),
+            top: area.top.saturating_sub(y),
+            right: area.right.saturating_sub(x),
+            bottom: area.bottom.saturating_sub(y),
         };
         self.0.iter().rev().fold(area, |area, step| match step {
             Step::Colors(_) => area,
             Step::Blur(blur) => around(area, blur),
-            Step::Shadow([x, y], blur, _) => area.with(around(area.shifted(-x, -y), blur)),
+            Step::Shadow(by, blur, _) => area.with(around(beside(area, *by), blur)),
         })
     }
 
@@ -221,6 +218,63 @@ impl Made {
                 *pixel = colors.lay(*own, *pixel);
             }
         }
+    }
+
+    /// How much work `behind` is for an area: its pixels with those that a blur or a shadow reaches, once for each step. A long blur is slower,
+    /// since its sums are, and a shadow is one with a picture more.
+    pub fn cost(&self, area: Area) -> u64 {
+        let all = self.needs(area);
+        let side = |from: i32, to: i32| u64::try_from(i64::from(to) - i64::from(from)).unwrap_or(0);
+        let pixels = side(all.left, all.right).saturating_mul(side(all.top, all.bottom));
+        let long = |of: &[Blur; 2]| {
+            let is_long = |of: &Blur| of.0.as_ref().is_some_and(gauss::is_long);
+            if of.iter().any(is_long) { 3 } else { 1 }
+        };
+        let steps = self.0.iter().map(|step| match step {
+            Step::Colors(_) => 1,
+            Step::Blur(of) => long(of),
+            Step::Shadow(_, of, _) => 1 + long(of),
+        });
+        pixels.saturating_mul(steps.sum::<u64>().max(1))
+    }
+
+    /// Which part of what is below is needed for what a backdrop shows in an area: the bounds of its shape are a mirror to each side.
+    pub(crate) fn needs_below(&self, area: Area, bounds: Area) -> Area {
+        match area.meet(bounds) {
+            area if area.is_empty() => area,
+            area => self.needs(area).meet(bounds),
+        }
+    }
+
+    /// What becomes of what is below in an area within the bounds of a backdrop, at whose sides it is mirrored.
+    pub fn behind(&self, below: &Tile, area: Area, bounds: Area) -> Tile {
+        let mut own = Tile::new(self.needs(area));
+        let mirrored = |at: i32, from: i32, to: i32| {
+            let size = to - from;
+            let within = (at - from).rem_euclid(2 * size);
+            from + within.min(2 * size - 1 - within)
+        };
+        let from = below.area;
+        let width = own.area.width() as usize;
+        let columns: Vec<Option<usize>> = (own.area.left..own.area.right)
+            .map(|x| mirrored(x, bounds.left, bounds.right))
+            .map(|x| {
+                (from.left..from.right)
+                    .contains(&x)
+                    .then(|| (x - from.left) as usize)
+            })
+            .collect();
+        for (y, row) in (own.area.top..).zip(own.pixels.chunks_exact_mut(width)) {
+            let y = mirrored(y, bounds.top, bounds.bottom);
+            if !(from.top..from.bottom).contains(&y) {
+                continue;
+            }
+            let below = &below.pixels[(y - from.top) as usize * from.width() as usize..];
+            for (pixel, x) in row.iter_mut().zip(&columns) {
+                *pixel = x.map_or([0; 4], |x| below[x]);
+            }
+        }
+        self.part(own, area)
     }
 
     /// What becomes of a picture in a part of its area.

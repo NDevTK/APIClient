@@ -27,6 +27,8 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | The Web IDL files of the web's standards, as W3C's `@webref/idl` extracts them | 3.81.3 | `renderer/idl/src/table.rs`, which `renderer/idl/idl.mjs` writes from them | WHATWG's: BSD-3-Clause for code; W3C's: the W3C Software and Document License, both under the texts below |
 | The definitions of properties of the CSS Working Group's and other W3C groups' drafts, as W3C's `@webref/css` extracts them | 8.8.4 | `renderer/css/src/properties.rs` and `renderer/css/src/types.rs`, whose syntaxes begin from theirs | the W3C Software and Document License, whose text is below |
 | HTML Living Standard, §15 Rendering | fetched 2026-12-24 | `renderer/css/src/browser.css`, whose rules are the section's, and `renderer/css/src/hints.rs` | BSD-3-Clause, as WHATWG licenses what goes into source code; the notice is below |
+| Encoding Standard: its table of names and labels and its indexes, as its `encodings.json` and `indexes.json` hold them | fetched 2026-12-27 | `encoding/src/tables.bin`, which `encoding/generate.mjs` writes from them, and the labels of `encoding/src/lib.rs` | BSD-3-Clause, as WHATWG licenses what goes into source code; the notice is below |
+| Chromium | 159.0.8154.112 | `renderer/html/src/encoding.rs`, from `third_party/blink/renderer/core/html/parser/{html_meta_charset_parser,text_resource_decoder}.cc` | BSD-3-Clause |
 | CSS Color Module Level 4, §19 Sample code for Color Conversions | fetched 2026-12-24 | the conversions of `renderer/css/src/color_space.rs` | the W3C Software and Document License, whose text is below |
 | WOFF File Format 2.0, §4.1 Table directory format and §5.2 Decoding of variable-length X and Y coordinates: its known table tags and the encoding of points | fetched 2026-12-26 | `fonts/src/unpack.rs` | the W3C Software and Document License, whose text is below |
 | Ahem (Todd Fahrner and Myles C. Maxfield), as web-platform-tests carries it | 1.50 | `renderer/layout/tests/Ahem.ttf` | public domain; CC0-1.0 where that is not recognised, as the font says itself |
@@ -85,7 +87,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-76 drafts of the CSS Working Group and other W3C groups, each
+77 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -145,6 +147,7 @@ Copyright © 2026 World Wide Web Consortium.
 - DOM Parsing and Serialization, <https://w3c.github.io/DOM-Parsing/> (fetched 2026-09-06)
 - File API, <https://w3c.github.io/FileAPI/> (fetched 2026-09-06)
 - Filter Effects Module Level 1, <https://drafts.csswg.org/filter-effects-1/> (fetched 2026-12-24)
+- Filter Effects Module Level 2, <https://drafts.csswg.org/filter-effects-2/> (fetched 2026-12-27)
 - Geometry Interfaces Module Level 1, <https://drafts.csswg.org/geometry-1/> (fetched 2026-12-24)
 - High Resolution Time, <https://w3c.github.io/hr-time/> (fetched 2026-09-03)
 - Indexed Database API, <https://w3c.github.io/IndexedDB/> (fetched 2026-09-03)
