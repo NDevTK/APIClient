@@ -1,15 +1,17 @@
-//! Whether a point is in a path: `SkPath::contains`, for which one on the line is.
+//! Whether a point is in a path: `SkPath::contains`, for which one on the line is, unless the line goes back along itself there.
 
 use crate::path::{Path, Piece, Point, Rule};
 
 /// How near a point is on a curve that it is taken to be on it.
 const NEAR: f32 = 1.0 / 4096.0;
+/// How far along a curve before and behind a point it is looked at for its way there.
+const BESIDE: f32 = 1.0 / 1024.0;
 
-/// How often the pieces wind around a point, and how often it is on one.
+/// How often the pieces wind around a point, and which way each goes that it is on.
 struct Around {
     point: Point,
     winds: i32,
-    lies_on: i32,
+    on: Vec<Point>,
 }
 
 fn between(v: f32, a: f32, b: f32) -> bool {
@@ -17,19 +19,20 @@ fn between(v: f32, a: f32, b: f32) -> bool {
 }
 
 impl Around {
-    /// A piece that goes only up or only down, `x` being where it is at the height of the point.
-    fn cross(&mut self, from: Point, to: Point, x: impl FnOnce(f32) -> f32) {
+    /// A piece that goes only up or only down, `x` being where it is at the height of the point and which way it goes there.
+    fn cross(&mut self, from: Point, to: Point, x: impl FnOnce(f32) -> (f32, Point)) {
         let p = self.point;
         if !between(p.y, from.y, to.y) {
             return;
         }
         if from.y == to.y {
-            self.lies_on += i32::from(between(p.x, from.x, to.x) && p != to);
+            let is_on = between(p.x, from.x, to.x) && p != to;
+            self.on.extend(is_on.then_some(to - from));
             return;
         }
-        let x = x(p.y);
+        let (x, way) = x(p.y);
         if (x - p.x).abs() <= NEAR && p != to {
-            self.lies_on += 1;
+            self.on.push(way);
             return;
         }
         // Its lower end belongs to the next piece.
@@ -39,7 +42,8 @@ impl Around {
     }
 
     fn line(&mut self, [a, b]: [Point; 2]) {
-        self.cross(a, b, |y| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
+        let x = |y: f32| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x);
+        self.cross(a, b, |y| (x(y), b - a));
     }
 
     /// A curve by where it is at each part of it, cut where its height turns.
@@ -60,9 +64,32 @@ impl Around {
                         false => high = middle,
                     }
                 }
-                at((low + high) / 2.0).x
+                let t = (low + high) / 2.0;
+                let [before, behind] = [(t - BESIDE).max(0.0), (t + BESIDE).min(1.0)].map(&at);
+                (at(t).x, behind - before)
             });
         }
+    }
+
+    /// Whether it is in for the pieces that it is on. Two that go there and back again are none.
+    fn is_on(&self, rule: Rule) -> bool {
+        if self.on.len() % 2 == 1 || rule == Rule::EvenOdd {
+            return self.on.len() % 2 == 1;
+        }
+        let mut left: Vec<Point> = Vec::new();
+        for way in &self.on {
+            let is_back = |of: &Point| {
+                let across = of.x * way.y - of.y * way.x;
+                across.abs() <= NEAR && of.x * way.x <= 0.0 && of.y * way.y <= 0.0
+            };
+            match left.iter().position(is_back) {
+                Some(at) => {
+                    left.swap_remove(at);
+                }
+                None => left.push(*way),
+            }
+        }
+        !left.is_empty()
     }
 }
 
@@ -75,7 +102,7 @@ impl Path {
         let mut around = Around {
             point,
             winds: 0,
-            lies_on: 0,
+            on: Vec::new(),
         };
         self.pieces(|piece| match piece {
             Piece::Line(points) => around.line(points),
@@ -99,10 +126,10 @@ impl Path {
                 around.curve(at, turns.into_iter());
             }
         });
-        match rule {
-            _ if around.lies_on > 0 => true,
+        let is_in = match rule {
             Rule::NonZero => around.winds != 0,
             Rule::EvenOdd => around.winds % 2 != 0,
-        }
+        };
+        is_in || around.is_on(rule)
     }
 }

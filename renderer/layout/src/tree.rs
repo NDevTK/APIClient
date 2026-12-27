@@ -11,6 +11,7 @@ mod fixup;
 pub mod letter;
 
 use crate::counters::{Begun, Counters, Passed};
+use crate::drawing::{self, Port};
 use crate::fields::{self, Control, Field};
 use crate::flow::Layouter;
 use crate::fragment::Way;
@@ -33,7 +34,7 @@ use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
 use renderer_dom::node::{self, Node};
 use renderer_dom::raised;
-use renderer_dom::{Kind, QName, Space, Tree, attributes, flag, shadow};
+use renderer_dom::{Kind, QName, Space, Tree, flag, shadow};
 use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -68,7 +69,8 @@ pub enum Content {
     Columns(Vec<BoxId>),
     /// An inline formatting context: css-inline-3 §2.
     Lines(Arc<Inline>),
-    Replaced(Natural),
+    /// The boxes are those of the `foreignObject`s of a drawing, which says where each stands: SVG 2 §12.4.
+    Replaced(Natural, Vec<BoxId>),
     /// css-conditional-5 §5 Container Queries: the styles of what is in the element go by the size of this box, so the boxes of these are
     /// made once layout knows it: see `Builder::inside`.
     Later(Later),
@@ -100,9 +102,10 @@ impl Content {
             | Content::Flex(kids)
             | Content::Grid(kids)
             | Content::Part(kids)
-            | Content::Columns(kids) => Some(kids),
+            | Content::Columns(kids)
+            | Content::Replaced(_, kids) => Some(kids),
             Content::Table(table) => Some(&table.kids),
-            Content::Lines(_) | Content::Replaced(_) | Content::Later(_) => None,
+            Content::Lines(_) | Content::Later(_) => None,
         }
     }
 }
@@ -657,6 +660,18 @@ enum How {
     Inline,
     /// What is around, as if it were not there.
     Nothing,
+    /// The box of a drawing: its `foreignObject`s.
+    Draws(Box<Drawing>),
+}
+
+/// A drawing whose boxes are being made.
+struct Drawing {
+    styled: Styled,
+    natural: Natural,
+    /// The viewport that each of them stands in.
+    ports: Vec<(Ref<Node>, Port)>,
+    kids: Vec<BoxId>,
+    shown: Vec<Option<ShownId>>,
 }
 
 /// A block container that is being filled.
@@ -827,6 +842,13 @@ pub fn places(units: &[u16], style: &TextStyle, count: u32) -> Vec<u32> {
     }
 }
 
+/// What was found of a drawing, and the node in it that is next.
+struct Looks {
+    next: Option<Ref<Node>>,
+    texts: Vec<(One<TextStyle>, Vec<u16>)>,
+    foreign: Vec<(Ref<Node>, Port)>,
+}
+
 /// Makes the boxes, a node at each step.
 pub struct Builder {
     boxes: Boxes,
@@ -854,6 +876,8 @@ pub struct Builder {
     /// Whose first letter comes next, and whether an element around sought its own in the box which is made next.
     seeks: Option<Seeks>,
     is_sought: bool,
+    /// The drawing that is being looked through, whose element comes again until that is done.
+    looks: Option<Box<Looks>>,
 }
 
 /// The elements of HTML that show something else than what is in them.
@@ -887,6 +911,7 @@ impl Builder {
             delivered: None,
             seeks: None,
             is_sought: false,
+            looks: None,
             root,
             is_quirky: document.has(flag::QUIRKS),
             counts_texts: document.has(flag::QUIRKS) || document.has(flag::LIMITED_QUIRKS),
@@ -1044,9 +1069,11 @@ impl Builder {
     ) -> Poll<()> {
         // The container whose content is made is met first of all.
         let is_itself = self.inside.is_some() && self.stack.is_empty();
+        let port = self.port_of(r);
         if let Some(own) = self.boxes.kept.get(r).cloned()
             && !is_itself
             && self.seeks.is_none()
+            && port.is_none()
             && own.holds.is_none_or(|of| of == self.inside)
             && self
                 .counters
@@ -1060,10 +1087,12 @@ impl Builder {
         let Poll::Ready(style) = source.style(r, work) else {
             return Poll::Pending;
         };
-        if source.mem().get(r).name() == QName::svg(Name::SVG)
-            && self.words(source, contents, r, work).is_pending()
-        {
-            return Poll::Pending;
+        let mut foreign = Vec::new();
+        if source.mem().get(r).name() == QName::svg(Name::SVG) {
+            match self.drawing(source, contents, r, work) {
+                Poll::Ready(found) => foreign = found,
+                Poll::Pending => return Poll::Pending,
+            }
         }
         let is_top = raised::is_on_top(source.mem(), r);
         let mut styled = match self.boxes.containers.get(r).filter(|_| is_itself) {
@@ -1073,6 +1102,9 @@ impl Builder {
                 self.styled(source, contents, (r, &style, is_top))
             }
         };
+        if let Some(port) = port.filter(|_| styled.own.outer != Outer::None) {
+            contents.styles.drawn(&mut styled, port);
+        }
         let is_top = is_top && styled.own.outer != Outer::None;
         let is_inline = styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow;
         let (first, listed) = flat(source.store(), source.mem(), r);
@@ -1095,7 +1127,8 @@ impl Builder {
         if is_later {
             self.counters.read_all();
         }
-        if is_replaced || is_break || is_later {
+        let has_foreign = is_replaced && !foreign.is_empty();
+        if (is_replaced || is_break || is_later) && !has_foreign {
             self.passed = self.counters.end(begun, level);
         }
         let ends = is_replaced || is_break || is_later || name.is_html() && tag == "wbr";
@@ -1113,6 +1146,30 @@ impl Builder {
                 let shown = self.show(Some(&style), r);
                 let clear = styled.own.clear;
                 self.run().put_break(shown, r, clear);
+                return Poll::Ready(());
+            }
+            _ if has_foreign => {
+                let mut listed: Vec<_> = foreign.iter().rev().map(|(of, _)| *of).collect();
+                let drawing = Drawing {
+                    natural: source.natural(r),
+                    styled,
+                    ports: foreign,
+                    kids: Vec::new(),
+                    shown: Vec::new(),
+                };
+                let open = Open {
+                    element: r,
+                    shown: self.show(Some(&style), r),
+                    style,
+                    next: listed.pop(),
+                    listed: Some(listed),
+                    how: How::Draws(Box::new(drawing)),
+                    outer: self.seeks.take(),
+                    is_sought: false,
+                    begun,
+                    met: self.met,
+                };
+                self.stack.push(open);
                 return Poll::Ready(());
             }
             _ if is_replaced && let Some(missing) = source.missing(r) => {
@@ -1143,7 +1200,8 @@ impl Builder {
                     }
                 };
                 let shown = self.show(Some(&style), r);
-                self.deliver(contents, Content::Replaced(natural), &styled, shown, r);
+                let content = Content::Replaced(natural, Vec::new());
+                self.deliver(contents, content, &styled, shown, r);
                 return Poll::Ready(());
             }
             Outer::Contents => How::Nothing,
@@ -1188,42 +1246,123 @@ impl Builder {
         Poll::Ready(())
     }
 
-    /// Notes the texts in an `svg`, whose faces are asked for with those of the lines. Who paints them places them: `renderer-svg`.
-    fn words(
+    /// The viewport of an element that the drawing on top has as a `foreignObject`.
+    fn port_of(&self, r: Ref<Node>) -> Option<Port> {
+        match &self.stack.last()?.how {
+            How::Draws(own) => own.ports.iter().find(|(of, _)| *of == r).map(|of| of.1),
+            _ => None,
+        }
+    }
+
+    /// Notes the texts in an `svg`, whose faces are asked for with those of the lines. Who paints them places them: `renderer-svg`. Gives the
+    /// `foreignObject`s in it that are rendered.
+    fn drawing(
         &mut self,
         source: &mut dyn Source,
         contents: &mut Contents,
         r: Ref<Node>,
         work: &mut Work,
-    ) -> Poll<()> {
-        let mut found = Vec::new();
-        let mut next = node::after(source.mem(), r, r).map(|next| next.0);
-        while let Some(at) = next {
-            next = node::after(source.mem(), r, at).map(|next| next.0);
+    ) -> Poll<Vec<(Ref<Node>, Port)>> {
+        let begins = || {
+            Box::new(Looks {
+                next: node::after(source.mem(), r, r).map(|next| next.0),
+                texts: Vec::new(),
+                foreign: Vec::new(),
+            })
+        };
+        let mut looks = self.looks.take().unwrap_or_else(begins);
+        while let Some(at) = looks.next {
+            if work.is_done()
+                || self
+                    .look(source, contents, (r, at), &mut looks, work)
+                    .is_pending()
+            {
+                self.looks = Some(looks);
+                return Poll::Pending;
+            }
+            // Behind the style, which needs what work is left to come any further.
             work.charge(1);
-            let of = source.mem().get(at);
-            if !matches!(of.kind(), Kind::Text | Kind::CDataSection) {
-                continue;
-            }
-            let (parent, data) = (of.parent(), of.data());
-            let name = source.mem().get(parent).name();
-            let tag = source.store().text(name.local()).to_string();
-            let is_text = matches!(&tag[..], "text" | "tspan" | "a" | "textPath");
-            if name.space() != Space::Svg || !is_text {
-                continue;
-            }
+        }
+        for (style, units) in &looks.texts {
+            self.boxes.wants.text(style, units);
+        }
+        self.boxes.words.extend(looks.texts);
+        Poll::Ready(looks.foreign)
+    }
+
+    /// Looks at one node of a drawing.
+    fn look(
+        &mut self,
+        source: &mut dyn Source,
+        contents: &mut Contents,
+        (root, at): (Ref<Node>, Ref<Node>),
+        looks: &mut Looks,
+        work: &mut Work,
+    ) -> Poll<()> {
+        let mem = source.mem();
+        let of = mem.get(at);
+        let foreign = QName::svg(source.store().name("foreignObject"));
+        if of.is_a(Kind::Element) && of.name() == foreign {
+            let next = node::behind(mem, root, at).map(|next| next.0);
+            let Poll::Ready(port) = self.stands(source, contents, (root, at), work) else {
+                return Poll::Pending;
+            };
+            looks.foreign.extend(port.map(|port| (at, port)));
+            looks.next = next;
+            return Poll::Ready(());
+        }
+        let next = node::after(mem, root, at).map(|next| next.0);
+        let parent = of.parent();
+        let name = mem.get(parent).name();
+        let tag = source.store().text(name.local()).to_string();
+        let is_text = matches!(of.kind(), Kind::Text | Kind::CDataSection)
+            && name.space() == Space::Svg
+            && matches!(&tag[..], "text" | "tspan" | "a" | "textPath");
+        if is_text {
             let Poll::Ready(style) = source.style(parent, work) else {
                 return Poll::Pending;
             };
             let style = contents.styles.of(source.store(), &style).text;
-            let units = text::units(source.store(), source.mem(), data);
-            found.push((style.clone(), transformed(&units, &style)));
+            let units = text::units(source.store(), source.mem(), source.mem().get(at).data());
+            looks
+                .texts
+                .push((style.clone(), transformed(&units, &style)));
         }
-        for (style, units) in &found {
-            self.boxes.wants.text(style, units);
-        }
-        self.boxes.words.extend(found);
+        looks.next = next;
         Poll::Ready(())
+    }
+
+    /// The viewport that an element in an `svg` stands in, or none where it is not rendered.
+    fn stands(
+        &mut self,
+        source: &mut dyn Source,
+        contents: &mut Contents,
+        (root, r): (Ref<Node>, Ref<Node>),
+        work: &mut Work,
+    ) -> Poll<Option<Port>> {
+        let mut way = Vec::new();
+        let mut at = r;
+        loop {
+            if at != root && !drawing::is_seen(source.store(), source.mem(), at) {
+                return Poll::Ready(None);
+            }
+            let Poll::Ready(style) = source.style(at, work) else {
+                return Poll::Pending;
+            };
+            if style.hides() {
+                return Poll::Ready(None);
+            }
+            way.push((at, style));
+            if at == root {
+                break;
+            }
+            at = source.mem().get(at).parent();
+        }
+        way.reverse();
+        // Its own size is not that of a viewport around it.
+        way.pop();
+        let port = drawing::port(source.store(), source.mem(), &mut contents.styles, &way);
+        Poll::Ready(Some(port))
     }
 
     /// What layout asks of the style of an element, by where it stands.
@@ -1424,7 +1563,7 @@ impl Builder {
             let sign = contents.put(BoxNode {
                 style: own,
                 text: styled.text.clone(),
-                content: Content::Replaced(natural),
+                content: Content::Replaced(natural, Vec::new()),
                 field: None,
                 span: None,
             });
@@ -1629,7 +1768,10 @@ impl Builder {
 
     /// The element on top has no more children.
     fn close(&mut self, source: &mut dyn Source, contents: &mut Contents) {
-        self.generated(source, contents, Pseudo::After);
+        let is_drawing = |open: &Open| matches!(open.how, How::Draws(_));
+        if !self.stack.last().is_some_and(is_drawing) {
+            self.generated(source, contents, Pseudo::After);
+        }
         let open = self.stack.pop().expect("an element is open");
         self.passed = self.counters.end(open.begun, self.depth());
         self.holds = self.met > open.met;
@@ -1644,6 +1786,19 @@ impl Builder {
                 (self.seeks, self.is_sought) = (open.outer, open.is_sought);
                 let of = (open.element, &*open.style, open.shown);
                 self.fill(source, contents, of, (*filled, open.element));
+            }
+            How::Draws(own) => {
+                let Drawing {
+                    styled,
+                    natural,
+                    kids,
+                    shown,
+                    ..
+                } = *own;
+                self.seeks = open.outer;
+                self.set_kids(open.shown, shown);
+                let content = Content::Replaced(natural, kids);
+                self.deliver(contents, content, &styled, open.shown, open.element);
             }
         }
     }
@@ -1704,7 +1859,7 @@ impl Builder {
             | Content::Flex(kids)
             | Content::Grid(kids) => kids.len(),
             Content::Table(table) => table.kids.len(),
-            Content::Replaced(_) | Content::Later(_) => 0,
+            Content::Replaced(..) | Content::Later(_) => 0,
         };
         debug_assert_eq!(count, kids.len(), "each child says what it shows");
         self.set_kids(shown, kids);
@@ -1793,6 +1948,20 @@ impl Builder {
         shown: ShownId,
         of: Ref<Node>,
     ) {
+        if let Some(open) = self.stack.last_mut()
+            && let How::Draws(drawing) = &mut open.how
+        {
+            let place = Place {
+                of: open.element,
+                at: Some(Path::Kid(drawing.kids.len() as u32)),
+                items: None,
+                inner: None,
+            };
+            drawing.kids.push(new);
+            drawing.shown.push(Some(shown));
+            self.boxes.place(of, place);
+            return;
+        }
         let own = &styled.own;
         let filled = self.filled();
         let run = &mut filled.run;
@@ -1945,10 +2114,7 @@ impl Filled {
 
 /// HTML §4.12.5 The canvas element and SVG 2 §8.6 The viewBox attribute: the size of what an element shows that its attributes say.
 pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
-    let of = |name: &str| {
-        let value = attributes::get(mem, element, QName::plain(store.name(name)))?;
-        Some(text::whole(store, mem, value).to_string())
-    };
+    let of = |name: &str| drawing::attribute(store, mem, element, name);
     let number = |name: &str| {
         let given = of(name)?;
         let given = given.trim_ascii().trim_end_matches("px");
@@ -1973,12 +2139,8 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
             Natural::of([side("width", 300), side("height", 150)])
         }
         "svg" => {
-            let view = of("viewBox").unwrap_or_default();
-            let view = view.split(|c: char| c == ',' || c.is_ascii_whitespace());
-            let view = view.filter(|part| !part.is_empty());
-            let view: Vec<f64> = view.filter_map(|part| part.parse().ok()).collect();
-            let ratio = match view[..] {
-                [_, _, width, height] if width > 0.0 && height > 0.0 => {
+            let ratio = match drawing::view_box(store, mem, element) {
+                Some([_, _, width, height]) if width > 0.0 && height > 0.0 => {
                     Some(Float::of(width / height))
                 }
                 _ => None,

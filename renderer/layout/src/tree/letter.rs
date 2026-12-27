@@ -133,7 +133,7 @@ impl Builder {
         let outer = self.seeks.take();
         let is_aside = own.is_floating() || own.is_out_of_flow();
         // In an inline box a block is in no line of the element around.
-        let is_first = !self.stack.is_empty() && self.run().depth == 0;
+        let is_first = outer.is_some() && self.run().depth == 0;
         let is_flow = matches!(own.inner, Inner::Flow | Inner::FlowRoot);
         let is_container = is_flow || matches!(own.inner, Inner::Part(Part::Cell | Part::Caption));
         if is_container && !r.is_none() && source.has_letter(r) {

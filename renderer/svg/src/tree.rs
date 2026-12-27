@@ -5,6 +5,7 @@ use renderer_dom::node::{self, Kind, Node};
 use renderer_dom::{QName, Space, Tree as _, attributes};
 use renderer_heap::Ref;
 use renderer_js::text;
+use renderer_layout::drawing;
 use renderer_layout::place::Laid;
 use std::sync::Arc;
 
@@ -26,9 +27,16 @@ impl Tree<'_> {
 
     /// The local name of an element of SVG, or none of another node.
     pub fn tag(&self, r: Ref<Node>) -> Option<String> {
-        let of = self.laid.mem.get(r);
-        let is_svg = of.is_a(Kind::Element) && of.name().space() == Space::Svg;
-        is_svg.then(|| self.laid.store.text(of.name().local()).to_string())
+        drawing::tag(self.laid.store, self.laid.mem, r)
+    }
+
+    /// Whether a node is an element that is rendered, unless its style says otherwise: where it is, or as the one that a `use` names.
+    pub fn is_seen(&self, r: Ref<Node>, is_named: bool) -> bool {
+        let Laid { store, mem, .. } = self.laid;
+        match is_named {
+            true => drawing::may_be_seen(store, mem, r),
+            false => drawing::is_seen(store, mem, r),
+        }
     }
 
     pub fn style(&self, element: Ref<Node>) -> Arc<Style> {
@@ -61,25 +69,3 @@ impl Tree<'_> {
         })
     }
 }
-
-/// Elements that are painted where something names them and not where they are.
-pub const UNSEEN: [&str; 18] = [
-    "clipPath",
-    "defs",
-    "desc",
-    "filter",
-    "linearGradient",
-    "marker",
-    "mask",
-    "metadata",
-    "pattern",
-    "radialGradient",
-    "script",
-    "stop",
-    "style",
-    "symbol",
-    "title",
-    "view",
-    "animate",
-    "set",
-];

@@ -57,6 +57,7 @@ pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod history;
+mod hits;
 pub mod html_element;
 pub mod hyperlink;
 pub mod image;
