@@ -10,7 +10,6 @@
 pub mod animation;
 mod color;
 pub mod crc32;
-pub mod emoji;
 pub mod exif;
 mod gif;
 mod jpeg;
