@@ -13,7 +13,7 @@ use crate::intersection::{self, Sides};
 use crate::select::Answers;
 use crate::sheets::Styled;
 use crate::view::rects_of;
-use crate::{tasks, window};
+use crate::{smil, tasks, window};
 use renderer_base::Text;
 use renderer_css::easing::Curve;
 use renderer_css::transform;
@@ -64,16 +64,29 @@ pub fn changing(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<[bool; 2]> {
     (changes != [false; 2]).then_some(changes)
 }
 
-/// Whether one of these animations is of this element.
-pub fn has(mem: &Mem, all: &[Value], r: Ref<Node>) -> bool {
-    all.iter().any(|of| target(mem, *of) == Some(r))
+/// What moves in the picture.
+#[derive(Clone, Copy, Debug)]
+pub enum Moves {
+    Animation(Value),
+    /// The row of an animation element of a drawing.
+    Drawing(Value),
 }
 
-/// The next moment of `next` for animations that were seen, as long as nothing else changes, in milliseconds from now on.
-pub fn goes_on(interpreter: &Interpreter<'_>, mem: &Mem, seen: &[Value]) -> Option<f64> {
-    let all = seen.iter();
-    let all = all.filter_map(|of| changes(interpreter, mem, *of));
-    all.map(|(next, _)| next).min_by(f64::total_cmp)
+/// Whether one of these is of this element.
+pub fn has(mem: &Mem, all: &[Moves], r: Ref<Node>) -> bool {
+    all.iter().any(|of| match of {
+        Moves::Animation(of) => target(mem, *of) == Some(r),
+        Moves::Drawing(of) => smil::animated(mem, *of).is_some_and(|[target, _]| target == r),
+    })
+}
+
+/// The next moment of `next` for those that were seen, as long as nothing else changes, in milliseconds from now on.
+pub fn goes_on(interpreter: &Interpreter<'_>, mem: &Mem, seen: &[Moves]) -> Option<f64> {
+    let all = seen.iter().filter_map(|of| match of {
+        Moves::Animation(of) => changes(interpreter, mem, *of).map(|(next, _)| next),
+        Moves::Drawing(of) => smil::changes(interpreter, mem, *of),
+    });
+    all.min_by(f64::total_cmp)
 }
 
 /// How many milliseconds from now on the document shows something else by an animation of it that is seen, and all of these. None where
@@ -83,7 +96,7 @@ pub fn next(
     mem: &Mem,
     styled: &Styled,
     faces: &mut dyn Faces,
-) -> Option<(f64, Vec<Value>)> {
+) -> Option<(f64, Vec<Moves>)> {
     let store = interpreter.store;
     let document = window::document(interpreter, mem);
     let mut all = Vec::new();
@@ -92,7 +105,10 @@ pub fn next(
             all.push((next, target, animation));
         }
     }
-    if all.is_empty() {
+    let drawings = smil::rows(interpreter, mem).into_iter();
+    let drawings = drawings.filter_map(|own| Some((smil::changes(interpreter, mem, own)?, own)));
+    let mut drawings: Vec<(f64, Value)> = drawings.collect();
+    if all.is_empty() && drawings.is_empty() {
         return None;
     }
     boxes::view(interpreter, mem, styled, |view| {
@@ -100,9 +116,13 @@ pub fn next(
         all.retain(|(_, target, animation)| {
             is_seen(store, mem, (&view, styled), (*target, *animation), faces)
         });
-        let next = all.iter().map(|(next, ..)| *next);
-        let next = next.min_by(f64::total_cmp)?;
-        Some((next, all.into_iter().map(|(.., of)| of).collect()))
+        drawings.retain(|(_, own)| is_drawing_seen(mem, &view, *own, faces));
+        let all = all.into_iter();
+        let all = all.map(|(next, _, of)| (next, Moves::Animation(of)));
+        let drawings = drawings.into_iter();
+        let all = all.chain(drawings.map(|(next, own)| (next, Moves::Drawing(own))));
+        let (next, all): (Vec<f64>, Vec<Moves>) = all.unzip();
+        Some((next.into_iter().min_by(f64::total_cmp)?, all))
     })
 }
 
@@ -171,6 +191,19 @@ fn stands(store: &Store, mem: &Mem, points: &[Point], progress: f64, is_forwards
         false => into - ((into / long - ROUND).ceil() - 1.0) * long,
     }
     .min(rest.max(0.0))
+}
+
+/// Whether the window shows something of the drawing that the element of a row animates: a gradient or a clip in it has no box.
+fn is_drawing_seen(mem: &Mem, view: &View<'_>, own: Value, faces: &mut dyn Faces) -> bool {
+    let Some([_, svg]) = smil::animated(mem, own) else {
+        return false;
+    };
+    let left = intersection::left_around(view, svg);
+    let rects = rects_of(view, svg, faces).filter(|rects| !rects.is_empty());
+    let (Some(left), Some(rects)) = (left, rects) else {
+        return false;
+    };
+    is_any(intersection::common(left, grown(boxes::around(&rects))))
 }
 
 /// Whether the window shows something of what an animation changes.

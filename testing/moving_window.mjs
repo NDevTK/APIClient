@@ -22,6 +22,8 @@ const MOVES = {
   shimmer: style('animation: runs 1.3s linear infinite'),
   steps: style('animation: turns 2.4s steps(8) infinite'),
   transition: style('transition: transform 60s linear') + '<script>setTimeout(() => { document.querySelector("div").style.transform = "translateX(900px)"; }, 200);</script>',
+  drawing: style('', '<svg width=90 height=90><rect width=60 height=20 x=10 y=30><animateTransform attributeName=transform type=rotate values="0 45 45;360 45 45" dur=1.7s repeatCount=indefinite /></rect></svg>'),
+  'steps of a drawing': style('', '<svg width=90 height=90><circle cx=45 cy=45 r=20><animate attributeName=r values="10;20;30;40" calcMode=discrete dur=1.7s repeatCount=indefinite /></circle></svg>'),
   script: style('', '<div></div><script>document.querySelector("div").animate([{ width: "80px" }, { width: "600px" }], 60000);</script>'),
 };
 const RESTS = {
@@ -30,6 +32,8 @@ const RESTS = {
   'not displayed': style(`${SPINS}; display: none`),
   hidden: style(`${SPINS}; visibility: hidden`),
   paused: style(`${SPINS}; animation-play-state: paused`),
+  'a drawing below the window': style('', '<p style="height:3000px"></p><svg width=90 height=90><circle cx=45 cy=45 r=20><animate attributeName=r values="10;40" dur=1.7s repeatCount=indefinite /></circle></svg>'),
+  'a drawing whose animation is over': style('', '<svg width=90 height=90><circle cx=45 cy=45 r=20><animate attributeName=r values="10;40" dur=.1s fill=freeze /></circle></svg>'),
   over: style('animation: turns .1s forwards'),
   'in its delay': style('animation: turns 1s 60s infinite'),
   'cut off': style(SPINS, '<section style="height:20px;overflow:hidden"><p style="height:300px"></p><div></div></section>'),

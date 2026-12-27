@@ -114,6 +114,14 @@ fn what_is_seen_to_move_has_frames() {
             1..4,
         ),
         (
+            "<svg width=90 height=90><circle r=20><animate attributeName=r to=90 dur=9s /></circle></svg>",
+            88..92,
+        ),
+        (
+            "<svg width=90 height=90><circle r=20><animate attributeName=r values=1;2;3;4 calcMode=discrete dur=2s repeatCount=indefinite /></circle></svg>",
+            2..4,
+        ),
+        (
             "<div style='transition: width 60s' id=d></div><script>setTimeout(() => { d.style.width = '900px' }, 100)</script>",
             88..92,
         ),
@@ -138,6 +146,9 @@ fn what_nobody_sees_move_has_none() {
         "<div></div>",
         "<p style='height: 5000px'></p><div class=turns></div>",
         "<div class=turns style='display: none'></div>",
+        "<svg width=90 height=90 style='display: none'><circle r=20><animate attributeName=r to=90 dur=9s /></circle></svg>",
+        "<svg width=90 height=90><circle r=20><set attributeName=r to=90 dur=9s /></circle></svg>",
+        "<svg width=90 height=90 onload=pauseAnimations()><circle r=20><animate attributeName=r to=90 dur=9s /></circle></svg>",
         "<div class=turns style='visibility: hidden'></div>",
         "<div class=turns style='animation-play-state: paused'></div>",
         "<div class=turns style='animation-iteration-count: 0.5; animation-fill-mode: both'></div>",
@@ -156,6 +167,9 @@ fn a_map_or_an_opacity_moves_without_another_painting() {
         "<div class=turns>text</div>",
         "<p style='margin: 20.3px; opacity: .7'><div style='animation: slides 3s linear infinite'><div class=turns></div></div></p>",
         "<div style='animation: fades 1s alternate infinite; overflow: hidden'>a<b>b</b></div>",
+        // The page has frames of its own, which change nothing.
+        "<div class=turns></div><script>new IntersectionObserver(() => {}).observe(document.querySelector('.turns'))</script>",
+        "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>",
         "<div style='transition: all 2s' id=d></div><script>setTimeout(() => { d.style.cssText = 'scale: 2 .5; opacity: 0; transition: all 2s' }, 505)</script>",
     ] {
         let own = run(page, true);

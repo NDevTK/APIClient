@@ -19,6 +19,7 @@ use crate::store::{
 use crate::text;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_content::code::Compare;
+use renderer_content::store::{Symbol, SymbolSort};
 use renderer_content::tree::FunctionKind;
 use renderer_heap::{List, Mem, Ref, Value};
 use std::cmp::Ordering;
@@ -1308,7 +1309,6 @@ impl Interpreter<'_> {
 
     /// Whether a key is one no script sees.
     pub fn is_private(&self, name: Name) -> bool {
-        use renderer_content::store::SymbolSort;
         name.is_symbol() && matches!(self.store.symbol(name).sort, SymbolSort::Private(_))
     }
 }
@@ -1335,6 +1335,13 @@ pub fn got(mem: &Mem, property: Property) -> Got {
 }
 
 /// The map of an object whose shape is `DICTIONARY`.
+/// A key that no script can spell, for what the engine keeps in an object as a property.
+pub fn own_key(store: &Store, name: &str) -> Name {
+    let description = Some(store.name(name));
+    let sort = SymbolSort::Private(None);
+    store.symbol_of(Symbol { description, sort })
+}
+
 /// The value under a key that no script has, which the engine put there: `Interpreter::own_name` for who only reads.
 pub fn kept(store: &Store, mem: &Mem, r: Ref<Object>, key: Name) -> Option<Value> {
     let shape = mem.get(r).shape();

@@ -100,24 +100,34 @@ impl Explorer<'_> {
 
     /// The visit is at a moment that its animations have a frame at.
     pub(crate) fn moved(&mut self) {
-        let (is_as_seen, motion) = match &mut self.pictures {
-            Some(of) => (of.seen == self.pages.shows(&self.world), of.motion.take()),
-            None => return,
-        };
-        let own = motion.as_ref().filter(|_| is_as_seen);
-        let moves = self.pages.moves(&mut self.world, own);
-        let (shows, at) = (self.pages.shows(&self.world), self.since());
-        let pictures = self.pictures.as_mut().expect("just seen");
-        let Some((moves, next)) = moves else {
+        self.pages.moves(&mut self.world);
+        if !self.follows()
+            && let Some(pictures) = &mut self.pictures
+        {
             // The next picture says when something moves, be the page the same or not.
             (pictures.moves, pictures.seen) = (None, None);
-            return;
-        };
-        pictures.seen = shows;
-        (pictures.motion, pictures.moves) = (motion, next.map(|later| frame_at(at, later)));
-        if moves != Moves::default() {
-            pictures.moved = Some((at, moves));
         }
+    }
+
+    /// Has the page shown by the last picture with other maps and opacities in it, if it is no more than that.
+    fn follows(&mut self) -> bool {
+        let motion = self.pictures.as_mut().and_then(|of| of.motion.take());
+        let Some(mut motion) = motion else {
+            return false;
+        };
+        let Some((moves, next)) = self.pages.follows(&mut self.world, &mut motion) else {
+            return false;
+        };
+        let (shows, at) = (self.pages.shows(&self.world), self.since());
+        let pictures = self.pictures.as_mut().expect("just seen");
+        pictures.seen = shows;
+        (pictures.motion, pictures.moves) = (Some(motion), next.map(|later| frame_at(at, later)));
+        if moves != Moves::default() {
+            let (_, mut all) = pictures.moved.take().unwrap_or_default();
+            all.follow(moves);
+            pictures.moved = Some((at, all));
+        }
+        true
     }
 
     /// Whether [`Explorer::paint`] has something to do.
@@ -146,9 +156,11 @@ impl Explorer<'_> {
         let Some(shows) = shows else {
             return;
         };
-        if pictures.seen.replace(shows) == Some(shows) {
+        if pictures.seen == Some(shows) || self.follows() {
             return;
         }
+        let pictures = self.pictures.as_mut().expect("just seen");
+        pictures.seen = Some(shows);
         (pictures.motion, pictures.moved) = (None, None);
         let moment = Moment {
             at,

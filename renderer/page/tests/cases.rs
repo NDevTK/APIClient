@@ -1379,6 +1379,16 @@ fn a_use_shows_what_another_file_has_as_in_chrome() {
 }
 
 #[test]
+fn animations_of_svg_are_as_in_chrome() {
+    check("svg-smil");
+}
+
+#[test]
+fn animations_of_svg_begin_by_each_other_as_in_chrome() {
+    check("svg-smil-events");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }
