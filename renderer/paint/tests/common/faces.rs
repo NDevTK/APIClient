@@ -2,10 +2,9 @@
 
 use fonts::Face;
 use renderer_faces::{Ask, FaceTable, Font, Question};
-use renderer_layout::lines::{Drawn, Faces, Metrics, There};
+use renderer_layout::lines::{Drawn, Faces, Metrics, Others, There, Units};
 use renderer_layout::style::TextStyle;
 use std::cell::RefCell;
-use std::ops::Range;
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -130,12 +129,18 @@ impl Faces for Machine {
         self.with(|faces| faces.metrics(style))
     }
 
-    fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
-        self.with(|faces| faces.advances(style, units, to));
+    fn advances(
+        &mut self,
+        style: &TextStyle,
+        text: &[u16],
+        units: Units,
+        to: &mut Vec<f32>,
+    ) -> Others {
+        self.with(|faces| faces.advances(style, text, units, to))
     }
 
-    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
-        self.with(|faces| faces.glyphs(style, units, range))
+    fn glyphs(&mut self, style: &TextStyle, text: &[u16], units: Units) -> Vec<Drawn> {
+        self.with(|faces| faces.glyphs(style, text, units))
     }
 
     fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {

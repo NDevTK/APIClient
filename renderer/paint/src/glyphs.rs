@@ -6,9 +6,8 @@ use raster::matrix::Matrix;
 use raster::path::{Path, Rect};
 use renderer_canvas::text::{Glyph, Set};
 use renderer_faces::FaceTable;
-use renderer_layout::lines::Faces;
+use renderer_layout::lines::{Faces, Units};
 use renderer_layout::style::TextStyle;
-use std::ops::Range;
 
 /// The glyphs of a range of a text.
 #[derive(Default)]
@@ -20,12 +19,12 @@ pub struct Glyphs {
     pub pictures: Vec<(Rect, Stretched)>,
 }
 
-/// Those that this range of a text has, from the left end of its baseline on. `alpha`: that of the text's colour.
+/// Those that these units of a text have, from the left end of its baseline on. `alpha`: that of the text's colour.
 pub fn drawn(
     (faces, pictures): (&mut FaceTable, Pictures<'_>),
     style: &TextStyle,
-    units: &[u16],
-    range: Range<usize>,
+    text: &[u16],
+    units: Units,
     at: [f32; 2],
     alpha: u8,
 ) -> Glyphs {
@@ -34,7 +33,7 @@ pub fn drawn(
         is_masked: set.is_masked,
         ..Glyphs::default()
     };
-    for glyph in faces.glyphs(style, units, range) {
+    for glyph in faces.glyphs(style, text, units) {
         let at = [at[0] + glyph.at[0], at[1] + glyph.at[1]];
         match set.glyph(&glyph.face, glyph.glyph, at) {
             None => {}
