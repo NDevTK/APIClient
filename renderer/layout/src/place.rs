@@ -193,7 +193,7 @@ pub fn text_places(
         _ => None,
     });
     let (first, _, style) = texts.clone().next()?;
-    let is_break = |item: &&Item| matches!(item, Item::Break);
+    let is_break = |item: &&Item| matches!(item, Item::Break(_));
     let breaks = items.iter().filter(is_break).count() as u32;
     let count = texts.map(|(start, end, _)| end - start).sum::<u32>() + breaks;
     let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
@@ -219,6 +219,7 @@ impl<'a> Laid<'a> {
             }
             false => staged(area, stages, corner),
         };
+        let mut lines = None;
         // Those that are next, the first one last.
         let mut open = vec![element];
         while let Some(r) = open.pop() {
@@ -235,6 +236,23 @@ impl<'a> Laid<'a> {
                 // What is out of the lines is no part of an inline box around it.
                 Some(Found::Box(Own { style, .. }, _))
                     if r != element && (style.is_floating() || style.is_out_of_flow()) => {}
+                // A block in an inline box is in a line of its own, which the box goes through from side to side.
+                Some(Found::Box(own, stages))
+                    if r != element && own.style.outer != Outer::Inline =>
+                {
+                    // Both go from the first to the last.
+                    let lines = lines.get_or_insert_with(|| {
+                        let lines = match self.find(element) {
+                            Some(Found::Inline(lines, ..)) => lines,
+                            _ => Vec::new(),
+                        };
+                        lines.into_iter()
+                    });
+                    let end = |[at, size]: Area| at[1] + size[1];
+                    let line = lines
+                        .find(|line| end(*line) == end(own.area) && line[0][1] <= own.area[0][1]);
+                    all.push(rect(line.unwrap_or(own.area), &stages));
+                }
                 Some(Found::Box(own, mut stages)) => {
                     stages.extend(self.stage(own.style, own.fragment, r, own.area[0], own.by));
                     all.push(rect(own.area, &stages));
@@ -288,7 +306,7 @@ impl<'a> Laid<'a> {
         for (piece, [at, size]) in texts.pieces.iter().zip(areas) {
             let (start, end, style) = match (piece.shows, &texts.of.items[piece.item as usize]) {
                 (Shows::Text(start, end), Item::Text(.., style)) => (start, end, style),
-                (Shows::Text(own, _), Item::Break) => {
+                (Shows::Text(own, _), Item::Break(_)) => {
                     if (from..to).contains(&own) {
                         full.push(rect([at, size]));
                     }

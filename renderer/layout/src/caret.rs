@@ -150,7 +150,7 @@ fn nearest<'a>(inline: &Inline, lines: &'a [Line], [x, y]: [f64; 2]) -> Option<(
         return Some((last.pieces.iter().rfind(is_one)?, Side::End));
     };
     let mut last = None;
-    let is_break = |piece: &Piece| matches!(inline.items[piece.item as usize], Item::Break);
+    let is_break = |piece: &Piece| matches!(inline.items[piece.item as usize], Item::Break(_));
     for piece in line.pieces.iter().filter(is_one) {
         if last.is_some() && is_break(piece) {
             break;

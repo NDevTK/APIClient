@@ -8,6 +8,7 @@
 //! block is given by an anchor. The next diff builds: the alignment of css-align-3 in what the insets leave. Absence shows as: a panel
 //! with `inset: 0; place-self: center` that fills the window.
 
+use crate::floats::BesideId;
 use crate::flow::{
     Frame, Layouter, Run, Set, Space, bars, bordered, edges, replaced_size, said_height,
 };
@@ -253,6 +254,8 @@ impl Layouter {
             fits: true,
             is_first: false,
             is_quirky: false,
+            beside: BesideId::NONE,
+            taken: LayoutUnit::ZERO,
             is_item: false,
             sets: [Set::Own; 2],
         };

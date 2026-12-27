@@ -767,6 +767,11 @@ fn grids_are_laid_out_as_in_chrome() {
 }
 
 #[test]
+fn floats_stand_where_they_do_in_chrome() {
+    check("floats");
+}
+
+#[test]
 fn boxes_are_aligned_by_their_baselines_as_in_chrome() {
     check("baselines");
 }

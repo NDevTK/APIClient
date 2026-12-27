@@ -5,6 +5,7 @@
 //! Residual. Not covered: `visibility: collapse`. The next diff builds: §9.4 step 10. Absence shows as: a folded part of a menu that keeps
 //! its place.
 
+use crate::floats::BesideId;
 use crate::flow::{
     Frame, Layouter, Set, Space, State, bordered, edges, reach, said_height, shifted,
 };
@@ -650,6 +651,8 @@ impl Layouter {
                 fits: false,
                 is_first: false,
                 is_quirky: false,
+                beside: BesideId::NONE,
+                taken: LayoutUnit::ZERO,
                 is_item: true,
                 sets: [Set::To(width), Set::Own],
             };
