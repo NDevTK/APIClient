@@ -165,6 +165,7 @@ pub fn request(
         streams: asked.wants != Wants::Whole,
         last_event_id,
         not_before,
+        is_behind: false,
         client: Some(client),
         user_activation: false,
         asker: role.into(),

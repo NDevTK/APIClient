@@ -3,8 +3,9 @@
  *
  *   node testing/apps_window.mjs <programs> <dir> [--seconds 12] [--slowly <parts>] [--pictures <dir>] [<app>...]
  *
- * <dir> keeps the archives. `--slowly`: each file comes in so many parts with 50 ms between them, as over a slow connection. An app fails
- * where the host, the network process, its page or its solver ended, or where the window shows one colour alone where the page is. */
+ * <dir> keeps the archives. `--slowly`: each file comes in so many parts with 50 ms between them, as over a slow connection: 45 seconds
+ * then, since NocoDB asks for 330 files, six at a time. An app fails where the host, the network process, its page or its solver ended, or
+ * where the window shows one colour alone where the page is. */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -14,11 +15,12 @@ import { APPS, die, prepared } from './published_apps.mjs';
 import { solverResult } from './solver_result.mjs';
 import { TOP, click, type } from './window_places.mjs';
 
-const opt = { seconds: 12, slowly: 1, pictures: null }, rest = [];
+const opt = { seconds: null, slowly: 1, pictures: null }, rest = [];
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   if (a.startsWith('--') && a.slice(2) in opt) opt[a.slice(2)] = process.argv[++i]; else rest.push(a);
 }
+opt.seconds ??= opt.slowly > 1 ? 45 : 12;
 const [programs, dir, ...names] = rest;
 if (!programs || !dir || !names.every((name) => name in APPS)) die(`usage: node testing/apps_window.mjs <programs> <dir> [--seconds n] [--slowly parts] [--pictures <dir>] [${Object.keys(APPS).join(' | ')}]...`);
 mkdirSync(dir, { recursive: true });
