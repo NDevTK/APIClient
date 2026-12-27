@@ -8,7 +8,7 @@ pub mod picture;
 pub mod source;
 
 use renderer_base::{Text, Work};
-use renderer_dom::{Changes, Node};
+use renderer_dom::{Changes, Node, Tree};
 use renderer_heap::{Heap, Kind, Mem, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
@@ -418,7 +418,8 @@ impl<'s> Pages<'s> {
         let (document, before, icon) = (of.document, of.title, of.icon);
         let changes = Changes::count(&world.mem, document);
         let is_other = of.titled_at != changes;
-        let looks = self.notes && (is_other || icon == Value::HOLE);
+        let is_new = || Self::is_head_new(&world.mem, document, of.titled_at);
+        let looks = self.notes && (icon == Value::HOLE || is_other && is_new());
         let icon_of = |interpreter: &mut Interpreter<'s>, mem: &mut Mem| {
             // While the document is parsed its icons come one by one.
             tasks::is_parsed(interpreter, mem).then(|| links::icon(interpreter, mem, document))
@@ -440,6 +441,18 @@ impl<'s> Pages<'s> {
             }
         }
         all
+    }
+
+    /// Whether the head of the document, or what stands in it, may be another since that change.
+    fn is_head_new(mem: &Mem, document: Ref<Node>, seen: u32) -> bool {
+        let head = document::head(mem, document);
+        let above = |r: &Ref<Node>| mem.get(*r).parent().some();
+        let is_its = |r: Ref<Node>| {
+            let is_top = r == document || above(&r) == Some(document);
+            is_top || std::iter::successors(Some(r), above).any(|r| r == head)
+        };
+        let changed = Changes::since(mem, document, seen);
+        changed.is_none_or(|changed| changed.into_iter().any(is_its))
     }
 
     /// The types of the events that the page listens for since this was asked last, on whatever path.

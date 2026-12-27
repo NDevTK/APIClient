@@ -149,7 +149,7 @@ These hold rules that bind one area. Before changing code in an area, read its f
 ## Build and testing
 
 - `node tools/host_build.mjs` builds the three programs and checks what revision each states. No fixture, corpus or gate blocks a push; `tools/publish.mjs`'s own checks over the range are the rest, and GitHub's runs read what landed.
-- The main agent owns publishing. A lane builds and tests its own commit in its own worktree with a target directory of its own, never in the shared checkout.
+- The main agent owns publishing. A lane builds and tests its own commit in its own worktree with a target directory of its own, never in the shared checkout. A test, scan or measurement runs only where its result can change what is done next, at the least size that shows it, and never twice: what GitHub runs for every landing is not run here.
 - The DCHECKs are the gate; corpora exercise code so the asserts can fire. test262 runs with features always on, under forced time travel, and reports engagement and coverage with their denominators, an uncollected test counting as an excluded one. The cases of each crate and the pages of `testing/findings` are for targeted testing.
 - Verify on the real thing early: a change to layout, style, the scheduler or the network is read on real sites in the release host before more is built on it, because fixtures and dev builds do not show how a release instance fails (testing/README.md names the command; one fresh profile per case). Real Chrome is the oracle for live verify and for spec-versus-Chromium measurements, never a host.
 - Measure work, never wall time; a wall-clock budget is a backstop with a distinct signal. A loaded box corrupts a CPU reading, so quote the load with it.

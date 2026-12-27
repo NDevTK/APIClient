@@ -271,6 +271,9 @@ const ACTS: [&str; 34] = [
     "wheel",
 ];
 
+/// How many turns the visit has for one of all other paths until its page is loaded: docs/scheduler-policy.md.
+const BEFORE_LOAD: u32 = 15;
+
 /// What ends a path that takes all the memory there is, with nothing left that could be let go.
 pub const NO_ROOM: &str = "more memory than there is for all paths together";
 
@@ -345,10 +348,14 @@ pub struct Explorer<'s> {
     beside: usize,
     /// The page before its first step.
     first: Option<Root>,
-    /// The path that a visit of the page takes, where it can go on, and whether it had the last turn. It has every second one: who
-    /// opened the page waits for it, and a script of it that never ends holds no other path.
+    /// The path that a visit of the page takes, where it can go on, and whether it had the last turn. It has every second one, and more
+    /// before its page is loaded: who opened the page waits for it, and a script of it that never ends holds no other path.
     pub(crate) visit: Option<Box<Waiting>>,
     had_visit: bool,
+    /// How many turns in a row it had.
+    visits: u32,
+    /// Whether the visit's page was loaded.
+    is_loaded: bool,
     spent: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
@@ -439,6 +446,8 @@ impl<'s> Explorer<'s> {
             first: Some(kept),
             visit: Some(first.into()),
             had_visit: false,
+            visits: 0,
+            is_loaded: false,
             spent: 0,
             queue: Queue::default(),
             again: VecDeque::new(),
@@ -562,7 +571,10 @@ impl<'s> Explorer<'s> {
             return Waits::Full;
         }
         let mut work = Work::new(quantum);
-        self.had_visit = self.visit.is_some() && (!self.had_visit || self.queue.is_empty());
+        let most = if self.is_loaded { 1 } else { BEFORE_LOAD };
+        let goes_on = self.visits < most || self.queue.is_empty();
+        self.had_visit = self.visit.is_some() && goes_on;
+        self.visits = if self.had_visit { self.visits + 1 } else { 0 };
         let next = match self.had_visit {
             true => self.visit.take().map(Item::World),
             false => self.queue.take(),
@@ -1035,6 +1047,7 @@ impl<'s> Explorer<'s> {
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
+                self.is_loaded |= self.pages.is_loaded(&self.world);
                 let at = self.since();
                 let all = self.pages.happened(&mut self.world);
                 self.did
