@@ -344,7 +344,10 @@ impl Walk {
         let (faces, pictures) = letters;
         let (within, port) = (place.within, place.around.port);
         let figure = match tag {
-            "image" => Some(Figure::Rect(place::boxed(tree, r, style, port))),
+            "image" => {
+                let own = place::boxed(tree, r, style, port);
+                (!own.is_empty()).then_some(Figure::Rect(own))
+            }
             _ => Figure::of(tree, r, style, port),
         };
         if figure.is_none() && !is_container(tag) && tag != "text" {
