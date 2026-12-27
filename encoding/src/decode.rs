@@ -82,6 +82,22 @@ impl Decoder {
         }
     }
 
+    /// The decoder where it finds the first error in `bytes`, with nothing kept of a character but the state of an ISO-2022-JP text.
+    pub fn at_error(mut self, bytes: &[u8]) -> Decoder {
+        let mut units = Vec::new();
+        for byte in bytes {
+            if !self.decode(std::slice::from_ref(byte), false, &mut units) {
+                break;
+            }
+            units.clear();
+        }
+        let mut new = Decoder::new(self.of);
+        if matches!(self.of.family(), Family::Iso2022Jp) {
+            (new.mode, new.shown) = (self.mode, self.shown);
+        }
+        new
+    }
+
     /// Whether nothing of a character was kept.
     pub fn is_between(&self) -> bool {
         self.kept == [0; 3] && self.high == 0
