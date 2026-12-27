@@ -3,6 +3,7 @@
 
 use crate::animation;
 use crate::convert::{self, Now};
+use crate::remote;
 use crate::request::ImageFile;
 use crate::security_policy;
 use crate::select::Queries;
@@ -679,8 +680,13 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         if call.this == Value::UNDEFINED || call.this == Value::NULL {
             call.this = Value::object(call.interpreter.intrinsic(call.mem, Intrinsic::Global));
         }
-        let is_one = |r: Ref<Object>| platform::implements(store, call.mem, r, bound.home);
-        if !call.this.as_object().is_some_and(is_one) {
+        let this = call.this.as_object();
+        let is_one = this.is_some_and(|r| platform::implements(store, call.mem, r, bound.home));
+        // Web IDL §3.7.7 has a security check besides, by which this one alone of a window's is one for those of other origins as well.
+        let is_far = bound.home == Home::Window
+            && bound.name == "postMessage"
+            && this.is_some_and(|r| remote::frame_of(call.interpreter, call.mem, r).is_some());
+        if !is_far && !is_one {
             if bound.flags & flag::LENIENT_THIS != 0 {
                 return Ok(Value::UNDEFINED);
             }

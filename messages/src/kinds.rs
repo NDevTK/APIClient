@@ -138,6 +138,13 @@ choice! {
         Socket { request: Request, took: u32, hears: Hears, } = 16,
         /// This came of the answer to a request that is wanted as it comes, so many milliseconds behind the asking.
         Stream { request: Request, took: u32, comes: Comes, } = 17,
+        /// The next bytes of a `windows::Posted` for the document, and whether they are the last, as `Content` has them.
+        Posted {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 19,
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,

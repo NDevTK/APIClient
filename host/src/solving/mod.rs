@@ -13,6 +13,7 @@ mod requests;
 mod rows;
 mod sockets;
 mod streams;
+mod windows;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -23,8 +24,9 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Act as OfPointer, Content, Did, Input, Opens, Size, Window};
+use apiclient_messages::windows::{Change, Post};
 use apiclient_messages::{
-    Destination, Document, Field, On, Paths, Request, ToHost, ToRenderer, Waits,
+    Destination, Document, Field, List, On, Paths, Request, Str, ToHost, ToRenderer, Waits,
 };
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
@@ -48,6 +50,7 @@ use requests::Namer;
 use rows::{AskedFor, Solved};
 use sockets::{Socket, Sockets};
 use streams::Streams;
+use windows::{Goes, Windows};
 
 /// The page's own document in each of its renderers.
 const DOCUMENT: Document = Document(1);
@@ -94,6 +97,10 @@ const BEHIND: usize = 8;
 /// What a visit takes of the machine at the least beside what its heap says: an idle one has 18 MB of its own and a megabyte or so in the
 /// processes around it (measured, a page of one line in the release build, Linux, 27 December 2026).
 const FRAME: u64 = 24 << 20;
+
+/// How many messages a renderer may have unread before it hears of nothing more that other renderers of its page did, and when to look again.
+const UNREAD: usize = 64;
+const LOOKS: Duration = Duration::from_millis(5);
 
 /// How many texts a page's searches may have been given in vain until it is taken to have none left that leads anywhere.
 ///
@@ -185,6 +192,8 @@ pub struct Heard {
     pub done: Option<u64>,
     /// Documents for frames of it that are to begin, for each of which `frame` is owed or `frame_loads`.
     pub framed: Vec<Framed>,
+    /// What it says of its windows.
+    windows: Vec<Change>,
     /// Those that show one and have another size now.
     sized: Vec<(PageId, Size)>,
     /// Those that no frame shows any more.
@@ -348,6 +357,16 @@ pub struct Solving {
     paused: Option<PageId>,
     /// `--disable-solver`: a page has its visit alone.
     pub is_disabled: bool,
+    windows: Windows,
+}
+
+/// So many bytes of what it posted went on.
+fn took_posts(renderer: &mut Renderer, at: u32, bytes: u32) {
+    renderer.say(&ToRenderer::Input {
+        document: DOCUMENT,
+        at,
+        input: Input::PostsTaken { bytes },
+    });
 }
 
 /// Milliseconds since 1970.
@@ -813,6 +832,9 @@ impl Solving {
         });
         self.last += 1;
         let id = PageId(self.last);
+        if page.opens.within.is_none() {
+            self.windows.opens(id, &page.opens.name);
+        }
         let from = page.from.and_then(|from| self.pages.get(&from));
         let new = Visited {
             address: page.document.url.clone(),
@@ -856,14 +878,20 @@ impl Solving {
     }
 
     /// The person left the page: what its visit did later never came to be. It is solved on. `is_its`: whether the page asked for that.
-    pub fn leave(&mut self, page: PageId, is_its: bool) {
-        if let Some(page) = self.pages.get_mut(&page) {
+    pub fn leave(&mut self, id: PageId, is_its: bool) {
+        if let Some(page) = self.pages.get_mut(&id) {
             page.is_left_so = is_its && page.goes_itself;
             page.visit.iter_mut().for_each(Worker::end);
             page.acts.clear();
             page.acts_size = 0;
             page.frames.clear();
-            for page in page.leaves_far() {
+            let container = page.within.as_ref().map(|(around, _)| around.page);
+            let inner = page.leaves_far();
+            match container {
+                Some(container) => self.windows.is_near(id, container),
+                None => self.windows.closes(id),
+            }
+            for page in inner {
                 self.leave(page, false);
             }
         }
@@ -1032,6 +1060,9 @@ impl Solving {
                 self.frame_loads(around.page, around.request);
             }
         }
+        for change in std::mem::take(&mut heard.windows) {
+            self.windows.changes(who.page, change);
+        }
         for page in std::mem::take(&mut heard.left) {
             self.leave(page, false);
         }
@@ -1073,11 +1104,11 @@ impl Solving {
 
     /// Gives a document for a frame to a renderer of its own, where all documents that the frames of the page show have room for one more.
     /// `room`: how many bytes the machine has left. Whether it is there: if not, its container shows nothing and is told that it is loaded.
-    pub fn frame(&mut self, pump: &Pump, framed: Framed, opens: Opens, room: u64) -> bool {
+    pub fn frame(&mut self, pump: &Pump, framed: Framed, mut opens: Opens, room: u64) -> bool {
         let Framed {
             around, document, ..
         } = framed;
-        let (of, request) = (around.page, around.request);
+        let (of, request, window) = (around.page, around.request, around.window);
         let is_wanted = |page: &Visited| {
             let is_live = page
                 .visit
@@ -1085,8 +1116,17 @@ impl Solving {
                 .is_some_and(|of| of.state != State::Ends);
             is_live && page.far.contains_key(&request)
         };
-        if !self.pages.get(&of).is_some_and(is_wanted) {
+        if !self.pages.get(&of).is_some_and(is_wanted) || !self.windows.has(of, window) {
             return false;
+        }
+        let has_room = self.has_room(of, room);
+        let id = PageId(self.last + 1);
+        let within = opens.within.as_mut().expect("what is around it was said");
+        if has_room {
+            let windows = List::new(self.windows.begins(id, (of, window)));
+            within.windows = windows.expect("the origins of as many were said");
+            let others = List::new(self.windows.news(id));
+            within.others = others.expect("a page has no more windows");
         }
         let page = Page {
             document: document.record,
@@ -1098,17 +1138,19 @@ impl Solving {
         };
         let window = page.opens.window.clone();
         let nothing = page_view::first([0; 2]);
-        let begun = self
-            .has_room(of, room)
-            .then(|| self.begin(pump, page, nothing, None));
+        let begun = has_room.then(|| self.begin(pump, page, nothing, None));
         let begun = begun.and_then(|begun| begun.map_err(|why| crate::refused(&why)).ok());
         let shown = match begun {
-            Some(id) => {
+            Some(begun) => {
+                debug_assert_eq!(begun, id, "its windows are those of another");
                 let page = self.pages.get_mut(&id).expect("it began");
                 page.within = Some((around, window));
                 Far::Is(id, Some(Instant::now()))
             }
-            None => Far::Nothing,
+            None => {
+                self.windows.is_near(id, of);
+                Far::Nothing
+            }
         };
         let container = self.pages.get_mut(&of).expect("just seen");
         container.far.insert(request, shown);
@@ -1116,6 +1158,59 @@ impl Solving {
             container.far_is_loaded(request, 0);
         }
         begun.is_some()
+    }
+
+    /// It posts a message to a window of another renderer.
+    pub fn posts(&mut self, page: PageId, post: Post, document: &DocumentRecord) {
+        let origins = |page: PageId| {
+            let page = self.pages.get(&page)?;
+            Some(frames::shown(&page.document.origin))
+        };
+        // One that no message holds is none.
+        let origin = Str::cut(&frames::shown(&document.origin));
+        if let Some(bytes) = self.windows.posts(page, post, origin, origins) {
+            self.does(page, |renderer, at| took_posts(renderer, at, bytes));
+        }
+    }
+
+    /// Tells the visits what is new of the windows of their pages' other renderers, and what was posted to them. When there is more to say than a
+    /// renderer reads, the next moment to look.
+    pub fn tells_windows(&mut self) -> Option<Instant> {
+        let mut is_all = true;
+        for page in self.windows.waiting() {
+            loop {
+                let is_live = |of: &Visited| of.visit.as_ref().map(|of| of.renderer.unsent());
+                let unsent = self.pages.get(&page).and_then(is_live);
+                if unsent.is_some_and(|unsent| unsent > UNREAD) {
+                    is_all = false;
+                    break;
+                }
+                let Some(goes) = self.windows.next(page) else {
+                    break;
+                };
+                self.goes(page, goes);
+            }
+        }
+        (!is_all).then(|| Instant::now() + LOOKS)
+    }
+
+    fn goes(&mut self, page: PageId, goes: Goes) {
+        match goes {
+            Goes::Window(change) => {
+                self.does(page, |renderer, at| {
+                    renderer.say(&ToRenderer::Input {
+                        document: DOCUMENT,
+                        at,
+                        input: Input::Windows { change },
+                    });
+                });
+            }
+            Goes::Message { posted, by } => {
+                let bytes = posted.value.len() as u32;
+                self.does(page, |renderer, at| renderer.brings(DOCUMENT, at, &posted));
+                self.does(by, |renderer, at| took_posts(renderer, at, bytes));
+            }
+        }
     }
 
     /// Whether the visits of the documents in the frames of this page may be one more: they have together the same share of the machine as
@@ -1777,6 +1872,14 @@ impl Visited {
                 Long::Sighting { .. } => return None,
                 // Nothing shows them yet: see the residual of `rows.rs`.
                 Long::Text { .. } | Long::Question { .. } => return None,
+                // A document that a frame of it is to show comes with no moment, so neither do the windows.
+                Long::Did {
+                    did: Did::Windows { change },
+                    ..
+                } => {
+                    heard.windows.push(change);
+                    return None;
+                }
                 Long::Did { at, did } => {
                     let done = self.did(document, at, did);
                     return done.err().and_then(|why| self.breaks(is_visits, &why));

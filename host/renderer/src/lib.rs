@@ -14,6 +14,7 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Content, Opens};
+use apiclient_messages::windows::Posted;
 use apiclient_messages::{Bytes, Document, Paths, Request, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::region::Region;
@@ -146,6 +147,21 @@ impl Renderer {
             bytes,
             last,
         });
+    }
+
+    /// Brings a document a message of another renderer's.
+    pub fn brings(&mut self, document: Document, at: u32, posted: &Posted) {
+        self.pieces(&posted.bytes(), |bytes, last| ToRenderer::Posted {
+            document,
+            at,
+            bytes,
+            last,
+        });
+    }
+
+    /// How many messages to it the channel has not taken whole.
+    pub fn unsent(&self) -> usize {
+        self.peer.unsent()
     }
 
     /// Says bytes in as many messages as they take, one where there are none.
