@@ -77,7 +77,8 @@ fn main() {
             | Rest::Goes { .. }
             | Rest::Leaves(_)
             | Rest::Fired(_)
-            | Rest::Acts(_) => None,
+            | Rest::Acts(_)
+            | Rest::Gave => None,
             Rest::Ask(asked) => {
                 let address = pages.sent(&world, asked).address;
                 let answer = match files.iter().find(|file| file.0 == address) {
