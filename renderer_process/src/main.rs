@@ -1,8 +1,9 @@
 //! The renderer process (docs/renderer-design.md §12): it seals itself, and then solves the documents that the zone sends. One
-//! thread reads the channel; this one runs the documents and says what comes of them. It ends where the channel does.
+//! thread reads the channel; this one runs the documents and says what comes of them, and where one is seen others draw it. It ends where the channel does.
 
 mod document;
 mod faces;
+mod hands;
 mod images;
 mod layers;
 mod raster;
@@ -12,9 +13,11 @@ mod sockets;
 mod vectors;
 mod visit;
 
+use ::raster::spare as raster_memory;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
+use hands::Hands;
 use images::Files;
 use raster::Told as Draws;
 use renderer_faces::Shared;
@@ -22,6 +25,7 @@ use renderer_solver::{Came, Counting};
 use requests::{Asks, News, Requests};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
+use std::num::NonZero;
 use std::process::exit;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -36,6 +40,9 @@ static MEMORY: Counting = Counting;
 const QUANTUM: u32 = 1000;
 /// The same of the person's visit, which is one path: docs/scheduler-policy.md, "The turn".
 const VISITS: u32 = 3000;
+
+/// How many pixels a thread that draws keeps memory for: those of a window of 1920 by 1080 pixels, four times.
+const KEPT: usize = 1 << 23;
 
 static CHANNEL: OnceLock<Channel> = OnceLock::new();
 /// Held while a message is sent, since two threads do.
@@ -308,7 +315,18 @@ fn main() {
         let (tell, drawn) = channel();
         draw = Some(tell);
         let files = files.clone();
-        threads.push(Box::new(move || raster::run(&drawn, &memory, files, &say)));
+        let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
+        let (hands, others) = Hands::new(hands::count(processors) - 1);
+        threads.push(Box::new(move || {
+            raster_memory::keep(KEPT);
+            raster::run(&drawn, &Arc::new(memory), &hands, files, &say);
+        }));
+        for other in others {
+            threads.push(Box::new(move || {
+                raster_memory::keep(KEPT);
+                other();
+            }));
+        }
     }
     let listens = draw.clone();
     threads.push(Box::new(move || listen(&to, listens.as_ref())));

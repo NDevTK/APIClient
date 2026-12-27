@@ -270,8 +270,7 @@ impl Builder {
     pub(super) fn fix_up(
         &mut self,
         contents: &mut Contents,
-        element: Ref<Node>,
-        style: &Style,
+        (element, style, placed): (Ref<Node>, &Style, Ref<Node>),
         filled: &mut Filled,
     ) {
         let own = filled.styled.own.inner;
@@ -330,6 +329,10 @@ impl Builder {
             }
             filled.kids.push(kid.id);
             filled.shown.push(kid.shown);
+        }
+        // A pseudo-element has no children that are looked for.
+        if placed.is_none() {
+            return;
         }
         ways.sort_unstable();
         self.boxes.move_placed(element, |old| {

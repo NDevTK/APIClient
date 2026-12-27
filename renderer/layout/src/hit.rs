@@ -11,7 +11,7 @@ use crate::fragment::{Line, Point, Shows};
 use crate::order::{Eye, Found, Order, PieceOf, Unit};
 use crate::place::Laid;
 use crate::shape::{self, Cut, Edges, Shape};
-use crate::style::{LEFT, Position, TOP};
+use crate::style::Position;
 use crate::tree::ShownId;
 use renderer_base::Work;
 use renderer_css::style::Style;
@@ -140,10 +140,8 @@ impl Places {
                 into: of.map.inverse(),
             }));
         places.clips.extend(found.clips.iter().map(|clip| {
-            let (border, size) = (clip.of.style(laid).border, clip.of.fragment(laid).size);
-            let [top, right, bottom, left] = border;
-            let size = [size[0] - left - right, size[1] - top - bottom];
-            let area = Area::of(clip.of, [border[LEFT], border[TOP]], size);
+            let [corner, size] = clip.of.fragment(laid).port(clip.of.style(laid));
+            let area = Area::of(clip.of, corner, size);
             (area, clip.parent)
         }));
         places.scrolled = scrolled.take();
@@ -165,7 +163,8 @@ impl Places {
             return false;
         }
         if let Some(still) = self.still {
-            let by = Flat::shift(window.map(|side| side.pixels()));
+            let [corner, _] = laid.outside(laid.document()).port;
+            let by = Flat::shift(corner.map(|side| side.pixels()));
             self.spaces[still as usize].into = by.inverse();
         }
         self.window = window;

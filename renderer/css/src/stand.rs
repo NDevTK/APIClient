@@ -7,7 +7,7 @@ use crate::containers::Size;
 use crate::matching::Matching;
 use crate::properties::LONGHANDS;
 use crate::recalc::{Past, children};
-use crate::resolver::{Maker, Resolver, Subject};
+use crate::resolver::{How, Maker, Resolver, Subject};
 use crate::scopes::Scopes;
 use crate::style::Style;
 use crate::value_text;
@@ -130,7 +130,7 @@ impl Resolver {
             containers: &|| self.sizes(of, element, false),
         };
         let over = [(maker.over_all(of.store, text), Origin::Transition)];
-        Some(maker.made_over(&subject, &over, false).0)
+        Some(maker.made_over(&subject, &over, How::Past).0)
     }
 
     /// What a park has beside it of the styles in this node. It is asked of a copy, which it follows the changes up in.

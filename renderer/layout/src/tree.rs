@@ -302,6 +302,8 @@ pub struct Boxes {
     pub lines: Vec<BoxId>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
+    /// css-writing-modes-4 §8 "principal writing mode", which the body says, or the root without one: whether its text goes from the right.
+    pub is_rtl: bool,
     /// What was laid out as something else, since it is not built.
     pub gaps: BTreeSet<&'static str>,
     pub wants: Wants,
@@ -378,6 +380,7 @@ impl Boxes {
             named: Arc::default(),
             lines: Vec::new(),
             window: [Overflow::Visible; 2],
+            is_rtl: false,
             gaps: BTreeSet::new(),
             wants: Wants::default(),
         }
@@ -1164,6 +1167,9 @@ impl Builder {
         let is_page = self.inside.is_none();
         let is_root = is_page && self.stack.is_empty();
         let is_body = is_page && self.stack.len() == 1 && self.is_body(source, r);
+        if is_root || is_body {
+            self.boxes.is_rtl = styled.text.is_rtl;
+        }
         if (is_root || is_body) && self.boxes.window[0] == Overflow::Visible {
             self.boxes.window = styled.own.overflow;
             contents.styles.without_overflow(&mut styled);
@@ -1515,15 +1521,14 @@ impl Builder {
             run.put(Item::Close, None, Ref::NONE);
             return;
         }
-        let mut run = Run::default();
-        run.put_text(&units, &styled.text, shown);
-        self.set_kids(shown, std::mem::take(&mut run.shown));
-        let content = if run.is_filled {
-            self.lines(run.lines)
-        } else {
-            Content::Blocks(Vec::new())
-        };
-        self.deliver(contents, content, &styled, shown, Ref::NONE);
+        let mut filled = Filled::new(&styled, &mut self.boxes.gaps);
+        filled.run.put_text(&units, &styled.text, shown);
+        self.fill(
+            source,
+            contents,
+            (element, &style, shown),
+            (filled, Ref::NONE),
+        );
     }
 
     /// css-position-4 §3.3 The ::backdrop Pseudo-Element. Its box stands in that of the element, and is painted right below it: see `Order`.
@@ -1558,75 +1563,86 @@ impl Builder {
                 run.put(Item::Close, None, Ref::NONE);
                 run.depth -= 1;
             }
-            How::Fills(mut filled) => {
-                let is_empty = filled.kids.is_empty() && !filled.run.is_lines();
-                if filled.marker.is_some() && is_empty && filled.run.lines.items.is_empty() {
-                    // As in Chrome 159 an item without anything in it has a line that its marker stands on.
-                    filled.run.put_break(open.shown, Ref::NONE, [false; 2]);
-                }
-                self.flush(&mut filled, open.element, contents, true);
-                self.fix_up(contents, open.element, &open.style, &mut filled);
-                if let Some((marker, shown)) = filled.marker {
-                    match filled.run.is_lines() {
-                        true => filled.run.put(Item::Aside(marker), Some(shown), Ref::NONE),
-                        false => {
-                            filled.kids.push(marker);
-                            filled.shown.push(Some(shown));
-                        }
-                    }
-                }
-                let (content, kids) = match filled.run.is_lines() {
-                    true => (self.lines(filled.run.lines), filled.run.shown),
-                    false if filled.styled.own.inner == Inner::Table => {
-                        let own = &filled.styled.own;
-                        let table = Table::new(contents, own, std::mem::take(&mut filled.kids));
-                        // Of one whose borders are collapsed the table has the halves of the widest.
-                        if table.lines.is_some() {
-                            filled.styled.own = contents.styles.own(BoxStyle {
-                                border: table.border,
-                                ..BoxStyle::clone(own)
-                            });
-                        }
-                        (Content::Table(Arc::new(table)), filled.shown)
-                    }
-                    false if filled.styled.own.columns.is_some() => {
-                        (Content::Columns(filled.kids), filled.shown)
-                    }
-                    false if fixup::has_parts_alone(&filled.styled.own) => {
-                        (Content::Part(filled.kids), filled.shown)
-                    }
-                    false if filled.styled.own.flex.is_some() => {
-                        (Content::Flex(filled.kids), filled.shown)
-                    }
-                    false if filled.styled.own.grid.is_some() => {
-                        (Content::Grid(filled.kids), filled.shown)
-                    }
-                    false => (Content::Blocks(filled.kids), filled.shown),
-                };
-                let count = match &content {
-                    Content::Lines(inline) => inline.items.len(),
-                    Content::Blocks(kids)
-                    | Content::Part(kids)
-                    | Content::Columns(kids)
-                    | Content::Flex(kids)
-                    | Content::Grid(kids) => kids.len(),
-                    Content::Table(table) => table.kids.len(),
-                    Content::Replaced(_) | Content::Later(_) => 0,
-                };
-                debug_assert_eq!(count, kids.len(), "each child says what it shows");
-                self.set_kids(open.shown, kids);
-                let field = field_of(source, open.element, &filled.styled);
-                let styled = &filled.styled;
-                self.span = fixup::span(
-                    source.store(),
-                    source.mem(),
-                    open.element,
-                    &styled.own,
-                    self.is_quirky,
-                );
-                self.deliver_field(contents, (content, field), styled, open.shown, open.element);
+            How::Fills(filled) => {
+                let of = (open.element, &*open.style, open.shown);
+                self.fill(source, contents, of, (*filled, open.element));
             }
         }
+    }
+
+    /// The box of an element or of a pseudo-element of it, whose content is whole. Only that of the element itself is `placed` as its own.
+    fn fill(
+        &mut self,
+        source: &dyn Source,
+        contents: &mut Contents,
+        (element, style, shown): (Ref<Node>, &Style, ShownId),
+        (mut filled, placed): (Filled, Ref<Node>),
+    ) {
+        let is_empty = filled.kids.is_empty() && !filled.run.is_lines();
+        if filled.marker.is_some() && is_empty && filled.run.lines.items.is_empty() {
+            // As in Chrome 159 an item without anything in it has a line that its marker stands on.
+            filled.run.put_break(shown, Ref::NONE, [false; 2]);
+        }
+        self.flush(&mut filled, element, contents, true);
+        self.fix_up(contents, (element, style, placed), &mut filled);
+        if let Some((marker, shown)) = filled.marker {
+            match filled.run.is_lines() {
+                true => filled.run.put(Item::Aside(marker), Some(shown), Ref::NONE),
+                false => {
+                    filled.kids.push(marker);
+                    filled.shown.push(Some(shown));
+                }
+            }
+        }
+        let (content, kids) = match filled.run.is_lines() {
+            true => (self.lines(filled.run.lines), filled.run.shown),
+            false if filled.styled.own.inner == Inner::Table => {
+                let own = &filled.styled.own;
+                let table = Table::new(contents, own, std::mem::take(&mut filled.kids));
+                // Of one whose borders are collapsed the table has the halves of the widest.
+                if table.lines.is_some() {
+                    filled.styled.own = contents.styles.own(BoxStyle {
+                        border: table.border,
+                        ..BoxStyle::clone(own)
+                    });
+                }
+                (Content::Table(Arc::new(table)), filled.shown)
+            }
+            false if filled.styled.own.columns.is_some() => {
+                (Content::Columns(filled.kids), filled.shown)
+            }
+            false if fixup::has_parts_alone(&filled.styled.own) => {
+                (Content::Part(filled.kids), filled.shown)
+            }
+            false if filled.styled.own.flex.is_some() => (Content::Flex(filled.kids), filled.shown),
+            false if filled.styled.own.grid.is_some() => (Content::Grid(filled.kids), filled.shown),
+            false => (Content::Blocks(filled.kids), filled.shown),
+        };
+        let count = match &content {
+            Content::Lines(inline) => inline.items.len(),
+            Content::Blocks(kids)
+            | Content::Part(kids)
+            | Content::Columns(kids)
+            | Content::Flex(kids)
+            | Content::Grid(kids) => kids.len(),
+            Content::Table(table) => table.kids.len(),
+            Content::Replaced(_) | Content::Later(_) => 0,
+        };
+        debug_assert_eq!(count, kids.len(), "each child says what it shows");
+        self.set_kids(shown, kids);
+        let styled = &filled.styled;
+        let mut field = None;
+        if !placed.is_none() {
+            field = field_of(source, element, styled);
+            self.span = fixup::span(
+                source.store(),
+                source.mem(),
+                element,
+                &styled.own,
+                self.is_quirky,
+            );
+        }
+        self.deliver_field(contents, (content, field), styled, shown, placed);
     }
 
     /// Puts a box that is done where it belongs in what is around.

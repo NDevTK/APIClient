@@ -359,8 +359,8 @@ enum Progress {
 
 /// ConnectJob: a connection that is being made for a group, which serves the first of its requests once it stands.
 struct ConnectJob {
-    /// Its number, which names it to the zone and which no other has.
-    number: u64,
+    /// Its number, which names it to the zone, once that knows of it. Each is greater than those before it.
+    number: Cell<Option<u64>>,
     group: GroupId,
     /// What a tunnel's CONNECT states of the profile, which is the User-Agent of the request that began the job.
     user_agent: Vec<u8>,
@@ -373,10 +373,15 @@ struct ConnectJob {
     tunnel_restarted: Cell<bool>,
     /// Why the job's next Connect is asked, which the zone's controller follows.
     connect_cause: Cell<ConnectCause>,
-    /// Whether the zone knows of it.
-    is_known: Cell<bool>,
     /// Why the zone made no connection.
     refusal: RefCell<Option<String>>,
+}
+
+impl ConnectJob {
+    fn number(&self) -> u64 {
+        let number = self.number.get();
+        number.expect("the zone was asked for its connection")
+    }
 }
 
 struct Group {
@@ -810,17 +815,15 @@ impl Pool {
 
     /// CreateConnectJob and AddJob: the zone is asked its connection next.
     fn add_job(&self, group: &GroupId, request_info: &HttpRequestInfo) {
-        self.last_job.set(self.last_job.get() + 1);
         let user_agent = request_info.extra_headers.get_header(b"User-Agent");
         let job = Rc::new(ConnectJob {
-            number: self.last_job.get(),
+            number: Cell::new(None),
             group: group.clone(),
             user_agent: user_agent.unwrap_or_default().to_vec(),
             progress: Cell::new(Progress::ResolvingHost),
             tls_fallback: Cell::new(true),
             tunnel_restarted: Cell::new(false),
             connect_cause: Cell::new(ConnectCause::Job),
-            is_known: Cell::new(false),
             refusal: RefCell::default(),
         });
         self.with_group(group, |g| g.jobs.push(job.clone()));
@@ -988,16 +991,20 @@ impl Pool {
                 continue;
             };
             let cause = job.connect_cause.replace(ConnectCause::Job);
-            job.is_known.set(true);
-            let was = self.asked.borrow_mut().insert(job.number, job.clone());
+            let number = job.number.get().unwrap_or_else(|| {
+                self.last_job.set(self.last_job.get() + 1);
+                self.last_job.get()
+            });
+            job.number.set(Some(number));
+            let was = self.asked.borrow_mut().insert(number, job.clone());
             assert!(was.is_none(), "a job asks one connection at a time");
-            return Some((job.number, send, cause));
+            return Some((number, send, cause));
         }
     }
 
     /// Whether the job of a WebSocket waits for the lock on its host, which the zone's Connects hold from the first on.
     fn is_locked(&self, job: &Rc<ConnectJob>) -> bool {
-        let holds = |of: &Rc<ConnectJob>| of.is_known.get() && !Rc::ptr_eq(of, job);
+        let holds = |of: &Rc<ConnectJob>| of.number.get().is_some() && !Rc::ptr_eq(of, job);
         job.group.is_websocket
             && self.with_group(&job.group, |g| {
                 let mut jobs = g.jobs.iter().chain(g.bound.iter().map(|(of, _)| of));
@@ -1016,8 +1023,8 @@ impl Pool {
 
     /// The zone is told that the job is over, where it knows of it.
     fn job_ended(&self, job: &ConnectJob) {
-        if job.is_known.get() {
-            let ended = PoolNotice::JobEnded { job: job.number };
+        if let Some(job) = job.number.get() {
+            let ended = PoolNotice::JobEnded { job };
             self.to_zone.borrow_mut().push_back(ended);
         }
     }
@@ -1065,7 +1072,7 @@ impl Pool {
         assert!(
             tunnels || proxy_authorization.is_none(),
             "the zone computed a Proxy-Authorization for the connection of job {}, which carries no CONNECT",
-            job.number
+            job.number()
         );
         let (socket, record) = match socket {
             Ok(Handed {
@@ -1110,7 +1117,7 @@ impl Pool {
                 assert!(
                     no.error < 0 && no.error != ERR_IO_PENDING,
                     "the zone answered job {}'s connection with {}, which is no error",
-                    job.number,
+                    job.number(),
                     no.error
                 );
                 *job.refusal.borrow_mut() = Some(no.why);
@@ -1222,7 +1229,7 @@ impl Pool {
             self.to_zone
                 .borrow_mut()
                 .push_back(PoolNotice::ProxyAuthChallenge {
-                    job: job.number,
+                    job: job.number(),
                     send,
                     head,
                 });
@@ -1261,7 +1268,7 @@ impl Pool {
         let mut live = self.live.borrow_mut();
         let index = live
             .iter()
-            .position(|l| matches!(&l.owner, Owner::TunnelAuth(of, _) if of.number == job))
+            .position(|l| matches!(&l.owner, Owner::TunnelAuth(of, _) if of.number() == job))
             .unwrap_or_else(|| panic!("the zone answered a challenge job {job} did not state"));
         let entry = live.remove(index);
         let Owner::TunnelAuth(job, tunnel) = entry.owner else {
@@ -1810,7 +1817,11 @@ impl Pool {
             return;
         }
         drop(queue);
-        if self.asked.borrow_mut().remove(&job.number).is_some() {
+        if job
+            .number
+            .get()
+            .is_some_and(|of| self.asked.borrow_mut().remove(&of).is_some())
+        {
             return;
         }
         let entry = {
@@ -1834,7 +1845,7 @@ impl Pool {
             Owner::Tunnel(_, tunnel, ..) => tunnel.borrow_mut().disconnect(),
             Owner::TunnelAuth(_, tunnel) => {
                 tunnel.borrow_mut().disconnect();
-                self.abandoned_challenges.borrow_mut().insert(job.number);
+                self.abandoned_challenges.borrow_mut().insert(job.number());
             }
             Owner::Socks(..)
             | Owner::Ssl(..)
@@ -2520,6 +2531,27 @@ mod tests {
         );
     }
 
+    /// The zone hears of jobs by ever greater numbers, also where one that began before waited for the lock on its host.
+    #[test]
+    fn a_job_that_waited_has_the_next_number() {
+        let pool = pool();
+        for (send, is_websocket) in [(1, true), (2, true), (3, false)] {
+            let request = request_of("a.test", send, RequestPriority::Medium);
+            let mut request = Rc::into_inner(request).expect("nobody else has it");
+            request.group.is_websocket = is_websocket;
+            pool.request_socket(Rc::new(request));
+        }
+        assert_eq!(asks(&pool), [(1, 1), (2, 3)]);
+        pool.on_connected(
+            1,
+            Err(NoConnection {
+                error: ERR_CONNECTION_REFUSED,
+                why: "refused".to_owned(),
+            }),
+        );
+        assert_eq!(asks(&pool), [(3, 2)]);
+    }
+
     /// ClientSocketPoolBaseTest's BackupSocketConnect and BackupSocketWaitForHostResolution: 250 ms after a host's first job began, and
     /// not while its name resolves, another is made beside it. The first that stands serves the request, and the other is idle.
     #[test]
@@ -2611,10 +2643,10 @@ mod tests {
         assert_eq!(asks(&pool), []);
         let request = request_of("a.test", 2, RequestPriority::Medium);
         pool.request_socket(request.clone());
-        assert_eq!(asks(&pool), [(2, 2)]);
+        assert_eq!(asks(&pool), [(1, 2)]);
         request.cancelled.set(true);
         pool.run();
-        let _server_2 = stands(&pool, 2);
+        let _server = stands(&pool, 1);
         pool.request_socket(request_of("a.test", 3, RequestPriority::Medium));
         assert_eq!(served(&pool).len(), 1, "it was idle");
         assert_eq!(asks(&pool), []);

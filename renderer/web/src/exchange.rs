@@ -984,7 +984,8 @@ fn reads_text(s: &mut Step<'_, '_>, r: Ref<Exchange>, then: i32) -> Early<Option
         body::was_read(s.mem, reply, text);
         return Err(s.to(then));
     }
-    match body::asks(s, reply, OWN, READ) {
+    let of = s.mem.get(reply).body;
+    match body::asks(s, reply, of, OWN, READ) {
         Some(next) => Err(next),
         None => Ok(body::read_text(s.mem, reply)),
     }

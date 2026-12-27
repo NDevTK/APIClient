@@ -195,10 +195,11 @@ pub fn definition(
     name: QName,
     is: Value,
 ) -> Option<Ref<Definition>> {
+    let name = name.apart(store).0;
     let registry = node::customs(mem, document).some()?;
     if mem.get(mem.get(registry).agent).count == 0
         || !node::has_registry(mem, document)
-        || !name.is_in_html(store)
+        || !name.is_html()
     {
         return None;
     }
@@ -498,7 +499,7 @@ impl Agent {
 /// Whether an element is one that a new definition is for.
 fn is_candidate(store: &Store, mem: &Mem, r: Ref<Node>, new: Ref<Definition>) -> bool {
     let (name, of) = (mem.get(r).name(), mem.get(new));
-    let is_named = name.is_in_html(store) && name.local_name(store) == of.local();
+    let is_named = name.is_html() && name.local_name(store) == of.local();
     is_named && (of.name == of.local || is(mem, r) == of.is())
 }
 

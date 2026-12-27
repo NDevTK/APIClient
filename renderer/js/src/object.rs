@@ -412,6 +412,14 @@ impl Object {
         Some(more.expect("an object with more cells names them"))
     }
 
+    /// What its cells hold, those of its properties and of its class.
+    pub fn values<'m>(&'m self, mem: &'m Mem) -> impl Iterator<Item = Value> + 'm {
+        let more = self.more().map(|more| mem.get(more).cells);
+        let more = more.into_iter();
+        let more = more.flat_map(move |of| (0..of.len()).filter_map(move |i| of.get(mem, i)));
+        (0..).map_while(|i| self.near(i)).chain(more)
+    }
+
     #[cold]
     fn far(&self, mem: &Mem, index: u32) -> Value {
         let Some(more) = self.more() else {

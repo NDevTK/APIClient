@@ -519,8 +519,8 @@ impl Conversation {
             .get_mut(&page)
             .ok_or(Broken::Unknown(document))?;
         match (*state, message) {
-            // A page is painted at rest as well, and its picture may lack something.
-            (State::Resting, ToHost::Gap { .. }) => Ok(()),
+            // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
+            (State::Resting, ToHost::Gap { .. } | ToHost::FrameGone { .. }) => Ok(()),
             (State::Resting, _) | (State::Opening | State::Loading, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
             }
@@ -540,7 +540,7 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::picture::Area;
+    use apiclient_messages::picture::{Area, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
     use apiclient_messages::{
@@ -797,14 +797,18 @@ mod tests {
         let mut conversation = conversation();
         let said = |number| frame(&drawn(1, number, 0));
         assert_eq!(conversation.hear(&[said(1), said(2)].concat()).1, Ok(()));
+        let all = Area {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        };
         conversation.say(&ToRenderer::Shown {
             document: Document(1),
             frame: 1,
-            wants: Area {
-                left: 0,
-                top: 0,
-                right: 1,
-                bottom: 1,
+            wants: Wanted {
+                seen: all.clone(),
+                all,
             },
         });
         assert_eq!(conversation.hear(&said(3)).1, Ok(()));
