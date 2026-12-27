@@ -207,6 +207,34 @@ fn an_argument_stands_in_a_path_that_goes_up() {
     assert_eq!(all, expected);
 }
 
+/// The first record of a page whose script this is.
+fn first_record(script: &str) -> renderer_solver::record::Record {
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+    for _ in 0..200 {
+        explorer.turn(1000);
+        if !explorer.records.is_empty() {
+            return explorer.records.swap_remove(0);
+        }
+    }
+    panic!("it asks for nothing");
+}
+
+/// The method, the address and the body, with an unknown as `{}`.
+fn parts(record: &renderer_solver::record::Record) -> [String; 3] {
+    let spelled = |runs: &renderer_solver::record::Runs| -> String {
+        let runs = runs.iter();
+        let runs = runs.map(|run| run.text.as_deref().filter(|_| run.from.is_empty()));
+        runs.map(|text| text.unwrap_or("{}")).collect()
+    };
+    let body = match &record.body {
+        Some(renderer_solver::record::Body::Text { runs, .. }) => spelled(runs),
+        body => format!("{body:?}"),
+    };
+    [spelled(&record.method), spelled(&record.address), body]
+}
+
 /// Whoever calls a function gives it what it takes: the first request of a call has all the parts that it can have, by answers that agree.
 #[test]
 fn the_first_request_of_a_call_has_all_its_parts() {
@@ -214,30 +242,22 @@ fn the_first_request_of_a_call_has_all_its_parts() {
             const ids = []; for (let i = 0; i < of.items.length; i++) ids.push(of.items[i].id);
             const body = of.data ? of.data : null; const sent = body === undefined ? 'none' : { data: body ?? 'null', ids };
             return fetch(to, { method: of.method === undefined ? 'GET' : 'POST', body: JSON.stringify(sent) }); };";
-    let store = renderer_page::store();
-    let markup = format!("<!doctype html><script>{script}</script>");
-    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
-    let mut turns = 0..200;
-    turns.find(|_| {
-        explorer.turn(1000);
-        !explorer.records.is_empty()
-    });
-    let first = explorer.records.first().expect("it asks");
-    let spelled = |runs: &renderer_solver::record::Runs| -> String {
-        let runs = runs.iter();
-        let runs = runs.map(|run| run.text.as_deref().filter(|_| run.from.is_empty()));
-        runs.map(|text| text.unwrap_or("{}")).collect()
-    };
-    let Some(renderer_solver::record::Body::Text { runs: body, .. }) = &first.body else {
-        panic!("it has no body: {first:?}");
-    };
-    let all = [&first.method, &first.address, body].map(spelled);
     let expected = [
         "POST",
         "https://a.test/p/x/{}?sort={}",
         r#"{"data":{},"ids":[{}]}"#,
     ];
-    assert_eq!(all, expected);
+    assert_eq!(parts(&first_record(script)), expected);
+}
+
+/// ECMAScript §25.5.2 JSON.stringify: what it gives is no empty text, so a page that sends a body where it has one sends this.
+#[test]
+fn a_body_of_json_is_there() {
+    let script = "const save = of => { const body = JSON.stringify(of); return fetch('save', { method: 'POST', ...body && { body } }); };";
+    assert_eq!(
+        parts(&first_record(script)),
+        ["POST", "https://a.test/p/save", "{}"]
+    );
 }
 
 /// What is said of a request does not go through the whole path that makes it, which a build with checks counts.
