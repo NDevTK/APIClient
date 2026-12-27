@@ -713,6 +713,11 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     queue(interpreter, mem, r, ANSWERED, Value::HOLE);
 }
 
+/// It is ended by the browser: the same with the event `abort`.
+pub fn is_canceled(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    queue(interpreter, mem, r, ABORTED, Value::HOLE);
+}
+
 fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, what: i32, with: Value) {
     let given = [
         mem.get(r).promise,
