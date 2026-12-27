@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/10px Ahem;width:400px}b{display:block;font:inherit;width:20px;height:10px}i{font:inherit;display:inline-block;width:10px;height:10px}table{border-spacing:2px;font:inherit}td{padding:1px}button,textarea,fieldset,input,select{font:inherit;margin:0;padding:2px;border:1px solid}h1{font:inherit;margin:0}</style>
+<div id=r></div>
+<script>/*print*/
+// css-align-3 §5.1.1 Block Containers (Including Table Cells): what is in a block goes down as one by align-content.
+const rects = () => [...r.querySelectorAll("*")].map(e => { const a = e.getBoundingClientRect(), n = v => +v.toFixed(2); return e.localName[0] + [n(a.x), n(a.y), n(a.width), n(a.height)].join() + (e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY != "visible" ? "s" + e.scrollHeight : ""); }).join(" ");
+const lays = (name, html) => { r.innerHTML = html; print(name, "=>", rects()); };
+const V = ["normal", "start", "center", "end", "flex-start", "flex-end", "baseline", "last baseline", "stretch", "space-between", "space-around", "space-evenly", "safe center", "safe end", "unsafe center", "unsafe end"];
+for (const v of V) {
+  lays(v + " more", `<div style="align-content:${v};height:50px"><b></b><b></b></div>`);
+  lays(v + " less", `<div style="align-content:${v};height:15px"><b></b><b></b></div>`);
+  for (const o of ["auto", "hidden", "clip"]) lays(`${v} ${o}`, `<div style="align-content:${v};height:15px;overflow:${o};width:100px"><b></b><b></b></div>`);
+  lays(v + " cell", `<table><tr><td style="align-content:${v};vertical-align:bottom"><b></b></td><td><b style="height:40px"></b></td><td>x</td></tr></table>`);
+}
+const C = "align-content:center;height:50px;", E = "align-content:end;height:50px;";
+for (const s of [C, E]) {
+  lays("margins", `<div style="${s}"><b style="margin:3px 0 7px"></b><b style="margin:9px"></b></div><b></b>`);
+  lays("margins out", `<b></b><div style="${s}height:auto"><b style="margin:3px 0 7px"></b></div><b></b>`);
+  lays("normal margins", `<b></b><div style="height:50px"><b style="margin:3px 0 7px"></b></div><b></b>`);
+  lays("floats", `<div style="${s}"><i style="float:left"></i><i style="float:right;height:20px"></i></div><b></b>`);
+  lays("floats beside", `<i style="float:left;height:70px"></i><div style="${s}"><b></b></div>`);
+  lays("floats with a block", `<div style="${s}"><i style="float:left;height:30px"></i><b></b></div>`);
+  lays("lines", `<div style="${s}">x <i></i> x<br>x <i style="height:20px"></i></div>`);
+  lays("lines over", `<div style="${s}height:12px;width:30px">x <i></i> x<br>x <i style="height:20px"></i></div>`);
+  lays("static", `<div style="${s}position:relative"><b></b><b style="position:absolute"></b></div>`);
+  lays("static in the window", `<div style="${s}"><b></b><b style="position:absolute"></b><b></b></div>`);
+  lays("static in lines", `<div style="${s}">x<i style="position:absolute"></i> x</div>`);
+  lays("static alone", `<div style="${s}position:relative"><b style="position:absolute"></b></div>`);
+  lays("static deep", `<div style="${s}"><h1><b></b><b style="position:absolute"></b></h1></div>`);
+  lays("abspos", `<div style="${s}position:relative"><b></b><b style="position:absolute;top:0"></b><b style="position:absolute;bottom:0;right:0"></b></div>`);
+  lays("relative", `<div style="${s}"><b style="position:relative;top:3px"></b></div>`);
+  lays("inline-block", `x<div style="${s}display:inline-block;width:30px">x</div>x`);
+  lays("inline-block of blocks", `x<div style="${s}display:inline-block;width:30px"><b></b><h1>x</h1></div>x`);
+  lays("least", `<div style="${s}height:auto;min-height:40px"><b></b></div>`);
+  lays("most", `<div style="${s}height:auto;max-height:15px"><b></b><b></b></div>`);
+  lays("most scrolls", `<div style="${s}height:auto;max-height:15px;overflow:auto"><b></b><b></b></div>`);
+  lays("edges", `<div style="${s}padding:3px 0 9px;border:solid;border-width:1px 0 2px"><b></b></div>`);
+  lays("border-box", `<div style="${s}padding:3px 0 9px;box-sizing:border-box"><b></b></div>`);
+  lays("percent", `<div style="${s}"><b style="height:50%"></b></div>`);
+  lays("percent of the padding", `<div style="${s}height:auto;min-height:40px;padding:1%"><b style="height:50%"></b></div>`);
+  lays("nothing", `<div style="${s}"></div>`);
+  lays("list item", `<div style="${s}display:list-item;margin-left:30px">x</div>`);
+  lays("flex item", `<div style="display:flex;height:50px"><div style="${s}height:auto"><b></b></div></div>`);
+  lays("flex column", `<div style="display:flex;flex-direction:column;height:50px"><div style="${s}height:auto;flex:1"><b></b></div></div>`);
+  lays("grid item", `<div style="display:grid;height:50px"><div style="${s}height:auto"><b></b></div></div>`);
+  lays("abspos itself", `<div style="${s}height:auto;position:absolute;top:5px;bottom:500px"><b></b></div>`);
+  lays("ratio", `<div style="${s}height:auto;width:50px;aspect-ratio:1"><b></b></div>`);
+  lays("float itself", `<div style="${s}float:left"><b></b></div>`);
+  lays("fieldset", `<fieldset style="${s}"><legend style="width:20px;height:6px;padding:0"></legend><b></b></fieldset>`);
+  lays("columns", `<div style="${s}columns:2;gap:0"><b></b><b></b><b></b></div>`);
+  lays("button", `<button style="${s}"><b></b></button>`);
+  lays("textarea", `<textarea style="${s}">x</textarea>`);
+  lays("input", `<input style="${s}">`);
+  lays("details", `<details open style="${s}"><summary>x</summary><b></b></details>`);
+  lays("caption", `<table><caption style="${s}"><b></b></caption><tr><td><b></b></td></tr></table>`);
+  lays("table", `<table style="${s}"><tr><td><b></b></td></tr></table>`);
+  lays("nested", `<div style="${s}"><div style="${s}height:30px"><b></b></div></div>`);
+  lays("inline", `<span style="${s}">x</span>`);
+  lays("inner box of a line", `<div style="${s}"><h1 style="margin:2px">x</h1>x<h1>x</h1></div>`);
+  lays("contain", `<div style="${s}contain:size"><b></b></div>`);
+  lays("place-content", `<div style="place-content:${s.slice(14)}"><b></b></div>`);
+  lays("wide", `<div style="${s}overflow:auto;width:15px"><b></b></div>`);
+  lays("scrolls", `<div style="${s}overflow:auto;width:80px"><b style="height:80px"></b><b style="position:absolute"></b></div>`);
+  lays("scrolls across", `<div style="${s}overflow:auto;width:80px;padding:4px"><b style="width:100px"></b></div>`);
+}
+for (const a of ["top", "middle", "baseline"]) for (const c of ["normal", "end", "center", "baseline", "start"])
+  lays(`cells ${a} ${c}`, `<table><tr><td style="align-content:${c};vertical-align:${a}">x</td><td style="font-size:20px;line-height:20px">x</td><td rowspan=2 style="align-content:${c};vertical-align:${a}"><b></b></td></tr><tr><td style="height:30px;align-content:${c};vertical-align:${a}"><b></b></td></tr></table>`);
+// What is asked of one that scrolls, and a change.
+r.innerHTML = `<div id=s style="align-content:unsafe end;height:15px;overflow:auto;width:100px"><b></b><b id=k></b></div>`;
+print(s.scrollTop, s.scrollHeight, k.offsetTop); s.scrollTop = 100; print(s.scrollTop); s.scrollTop = -100; print(s.scrollTop); s.style.alignContent = "normal"; print(s.scrollTop, k.offsetTop, s.scrollHeight);
+r.innerHTML = `<div id=s style="height:55px"><b id=k></b></div>`; const at = []; for (const v of ["center", "", "end", "normal"]) { s.style.alignContent = v; at.push(k.offsetTop); s.style.height = "80px"; at.push(k.offsetTop); k.style.height = "20px"; at.push(k.offsetTop); s.style.height = "55px"; k.style.height = ""; } print(at.join());
+</script>

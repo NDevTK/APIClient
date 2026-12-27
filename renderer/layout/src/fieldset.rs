@@ -38,6 +38,7 @@ impl BoxStyle {
             holds: self.holds,
             skips: self.skips,
             justify_items: self.justify_items,
+            standing: self.standing,
             ..BoxStyle::anonymous()
         };
         let own = BoxStyle {
