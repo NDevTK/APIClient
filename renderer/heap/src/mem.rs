@@ -24,6 +24,8 @@ const HANDLES_END: u64 = 1 << 48;
 
 /// Blocks whose address a thread remembers.
 const WAYS: usize = if cfg!(miri) { 16 } else { 512 };
+/// The same for what goes over bytes, which has addresses of its own: it reads far more blocks than records lie in.
+const BYTE_WAYS: usize = if cfg!(miri) { 16 } else { 2048 };
 /// Bits of a remembered block's tag below its number: that it may be written, that it is packed, and above those which
 /// run of a world remembered it.
 const RUN_BITS: u32 = 21;
@@ -69,6 +71,8 @@ pub struct Mem {
     pub(crate) units: Units,
     pub(crate) table: Table,
     near: Box<[Cell<Near>; WAYS]>,
+    /// Those of `load` and `store`. Where both rows remember a block a write puts the new address into both.
+    near_bytes: Box<[Cell<Near>; BYTE_WAYS]>,
     copies: Copies,
     /// The run number above `MAY_WRITE`: the tag of a writable block without its number.
     run: u64,
@@ -131,6 +135,7 @@ impl Mem {
             units: Units::default(),
             table: Table::default(),
             near: Box::new([const { Cell::new(NONE) }; WAYS]),
+            near_bytes: Box::new([const { Cell::new(NONE) }; BYTE_WAYS]),
             copies: Copies::default(),
             run: ONE_RUN | MAY_WRITE,
             next: PLACES,
@@ -155,6 +160,7 @@ impl Mem {
         if self.run >> RUN_BITS != 0 {
             self.run = ONE_RUN | MAY_WRITE;
             self.near.fill(Cell::new(NONE));
+            self.near_bytes.fill(Cell::new(NONE));
         }
         self.at = null();
         self.left = 0;
@@ -166,26 +172,38 @@ impl Mem {
         block << RUN_BITS | self.run
     }
 
+    /// Where a block is remembered, for bytes or for all else. Of bytes the higher bits count too: two arrays that lie far apart are read by
+    /// turns, and do not take each other's place.
+    #[inline(always)]
+    fn row<const BYTES: bool>(&self, block: u64) -> &Cell<Near> {
+        if BYTES {
+            let folded = block ^ block >> BYTE_WAYS.ilog2();
+            &self.near_bytes[folded as usize % BYTE_WAYS]
+        } else {
+            &self.near[block as usize % WAYS]
+        }
+    }
+
     /// The words from `place` on, for reading until the next `&mut self`: at least one, and for a `RECORD` as many as the
     /// head there says, or those of the rest of a whole block.
     #[inline(always)]
-    fn read<const RECORD: bool>(&self, place: u64) -> *const AtomicU64 {
+    fn read<const RECORD: bool, const BYTES: bool>(&self, place: u64) -> *const AtomicU64 {
         let block = place / PLACES;
-        let near = self.near[block as usize % WAYS].get();
+        let near = self.row::<BYTES>(block).get();
         if near.tag | MAY_WRITE == self.tag(block) {
             // SAFETY: a remembered block that is not packed has a word for each of its places.
             unsafe { near.at.add((place % PLACES) as usize) }
         } else {
-            self.read_far::<RECORD>(place)
+            self.read_far::<RECORD, BYTES>(place)
         }
     }
 
     #[inline(never)]
-    fn read_far<const RECORD: bool>(&self, place: u64) -> *const AtomicU64 {
+    fn read_far<const RECORD: bool, const BYTES: bool>(&self, place: u64) -> *const AtomicU64 {
         let (block, offset) = (place / PLACES, (place % PLACES) as usize);
         let arena = &self.heap.arena;
         let unit = self.table.find(arena, block);
-        let near = &self.near[block as usize % WAYS];
+        let near = self.row::<BYTES>(block);
         let mut now = Near {
             tag: self.tag(block) & !MAY_WRITE,
             at: null(),
@@ -243,17 +261,17 @@ impl Mem {
     /// The first word of `block` as this world's alone. An absent block of the run `run` is made, of zeros; any other
     /// stays the zero unit, whose kind no record has.
     #[inline(always)]
-    fn write(&mut self, block: u64, run: Option<u64>) -> *const AtomicU64 {
-        let near = self.near[block as usize % WAYS].get();
+    fn write<const BYTES: bool>(&mut self, block: u64, run: Option<u64>) -> *const AtomicU64 {
+        let near = self.row::<BYTES>(block).get();
         if near.tag == self.tag(block) {
             near.at
         } else {
-            self.write_far(block, run)
+            self.write_far::<BYTES>(block, run)
         }
     }
 
     #[inline(never)]
-    fn write_far(&mut self, block: u64, run: Option<u64>) -> *const AtomicU64 {
+    fn write_far<const BYTES: bool>(&mut self, block: u64, run: Option<u64>) -> *const AtomicU64 {
         let (mut unit, copied) = self.table.own(&self.heap.arena, &mut self.units, block);
         if unit == ZERO {
             let Some(run) = run else {
@@ -279,7 +297,7 @@ impl Mem {
             arena.set_state(unit, state | WRITTEN);
             self.written.push(block);
         }
-        self.remember(block, unit)
+        self.remember::<BYTES>(block, unit)
     }
 
     /// Has the world rest soon where the heap is short of memory: called wherever a step may have taken some.
@@ -291,11 +309,19 @@ impl Mem {
     }
 
     /// Remembers `block`, whose unit is whole and this world's alone, as one that may be written.
-    fn remember(&mut self, block: u64, unit: u32) -> *const AtomicU64 {
+    fn remember<const BYTES: bool>(&mut self, block: u64, unit: u32) -> *const AtomicU64 {
         self.heed();
         let at = self.heap.arena.words(unit).as_ptr();
         let tag = self.tag(block);
-        self.near[block as usize % WAYS].set(Near { tag, at });
+        self.row::<BYTES>(block).set(Near { tag, at });
+        let other = if BYTES {
+            self.row::<false>(block)
+        } else {
+            self.row::<true>(block)
+        };
+        if other.get().tag >> RUN_BITS == block {
+            other.set(Near { tag, at });
+        }
         at
     }
 
@@ -307,7 +333,7 @@ impl Mem {
     #[inline(always)]
     pub fn get<T: Record + ?Sized>(&self, r: Ref<T>) -> &T {
         let place = r.place();
-        let at = self.read::<true>(place);
+        let at = self.read::<true, false>(place);
         // SAFETY: `read` gives as many words as the first says as a head, or those up to the end of a block, past which
         // `sound` lets no record reach. Any bits are a `T`, and nobody writes the block until a `&mut self`.
         unsafe {
@@ -324,7 +350,7 @@ impl Mem {
     pub fn edit<T: Record + ?Sized>(&mut self, r: Ref<T>) -> &mut T {
         let place = r.place();
         let offset = (place % PLACES) as usize;
-        let at = self.write(place / PLACES, None);
+        let at = self.write::<false>(place / PLACES, None);
         // SAFETY: `write` gives the first word of a whole block that this world alone holds, or of the zero unit, whose
         // zeros `sound` refuses. The rest is as in `get`.
         unsafe {
@@ -385,7 +411,7 @@ impl Mem {
         let used = (self.next % PLACES) as usize;
         if used != 0 && self.at.is_null() {
             let block = self.next / PLACES;
-            self.write(block, None);
+            self.write::<false>(block, None);
             let arena = &self.heap.arena;
             let unit = self.table.find(arena, block);
             // A packed block kept nothing of the dead records before `next`, which the walk to the next one goes over.
@@ -431,7 +457,7 @@ impl Mem {
         );
         set_entry(arena, Entry { node, index }, unit);
         self.fresh += 1;
-        self.remember(block, unit)
+        self.remember::<false>(block, unit)
     }
 
     /// The heap it is a world of, for what is derived from its records.
@@ -509,12 +535,12 @@ impl Mem {
     #[inline(always)]
     pub(crate) fn word(&self, place: u64) -> u64 {
         // SAFETY: `read` gives at least one word, of a block that stays until a `&mut self`.
-        unsafe { (*self.read::<false>(place)).load(Relaxed) }
+        unsafe { (*self.read::<false, false>(place)).load(Relaxed) }
     }
 
     #[inline(always)]
     fn set_word(&mut self, place: u64, run: Option<u64>, word: u64) {
-        let at = self.write(place / PLACES, run);
+        let at = self.write::<false>(place / PLACES, run);
         // SAFETY: `write` gives the first word of a whole block that this world alone holds: a run of `run`, or one the
         // caller has just begun.
         unsafe { (*at.add((place % PLACES) as usize)).store(word, Relaxed) };
@@ -524,6 +550,26 @@ impl Mem {
     #[inline(always)]
     pub(crate) fn set_run_word(&mut self, first: u64, index: u32, word: u64) {
         self.set_word(first + u64::from(index), Some(first), word);
+    }
+
+    /// The word `index` places behind `first`, as `set_run_word` has it, for who goes over many.
+    #[inline(always)]
+    pub(crate) fn far_word(&self, first: u64, index: u32) -> u64 {
+        let at = self.read::<false, true>(first + u64::from(index));
+        // SAFETY: as in `word`.
+        unsafe { (*at).load(Relaxed) }
+    }
+
+    /// Writes these bits of that word.
+    #[inline(always)]
+    pub(crate) fn set_far_bits(&mut self, first: u64, index: u32, mask: u64, bits: u64) {
+        let place = first + u64::from(index);
+        let at = self.write::<true>(place / PLACES, Some(first));
+        // SAFETY: as in `set_word`.
+        unsafe {
+            let word = &*at.add((place % PLACES) as usize);
+            word.store(word.load(Relaxed) & !mask | bits & mask, Relaxed);
+        }
     }
 
     /// The kind and the size in blocks of the run whose first place behind the head is `place`; anything else where that
@@ -622,7 +668,7 @@ mod tests {
             packed += usize::from(heap.arena.class(unit) < WHOLE);
             let r = Ref::<Wide>::at(place);
             // SAFETY: `read` gives at least one word.
-            let head = Head::of(unsafe { (*world.mem.read::<true>(place)).load(Relaxed) });
+            let head = Head::of(unsafe { (*world.mem.read::<true, false>(place)).load(Relaxed) });
             if sound::<Wide>(head, (place % PLACES) as usize) {
                 found += 1;
                 let cells = &world.mem.get(r).cells;
