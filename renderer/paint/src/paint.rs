@@ -35,7 +35,7 @@ use renderer_layout::fields::Look;
 use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
-use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
+use renderer_layout::order::{Clip, ClipTo, Eye, Found, Order, PieceOf, Space, Unit};
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{self, is, is_visible, opacity};
@@ -423,7 +423,7 @@ fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Opt
     found.clips.push(Clip {
         parent: of.clip,
         of,
-        is_of_content: true,
+        to: ClipTo::Content,
     });
     Some(found.clips.len() as u32 - 1)
 }
@@ -494,22 +494,32 @@ impl Painter {
                 Some(style) => Rounded::of(style, area, size.map(LayoutUnit::float)),
                 None => Rounded::square(area),
             };
-            let edges = [0, 1, 2, 3].map(|side| match clip.is_of_content {
-                true => own.border[side] + fragment.padding[side],
-                false => {
-                    let [[left, top], [wide, high]] = fragment.port(own);
-                    [top, size[0] - left - wide, size[1] - top - high, left][side]
+            let inside = |edges: [LayoutUnit; 4]| outer.inside(edges.map(LayoutUnit::float));
+            let shape = match clip.to {
+                ClipTo::Content => {
+                    let edge = |side: usize| own.border[side] + fragment.padding[side];
+                    inside([0, 1, 2, 3].map(edge)).shape()
                 }
-            });
+                ClipTo::Port => {
+                    let [[left, top], [wide, high]] = fragment.port(own);
+                    inside([top, size[0] - left - wide, size[1] - top - high, left]).shape()
+                }
+                ClipTo::Sides([left, top, right, bottom]) => {
+                    let [x, y] = clip.of.at;
+                    let sides = pixels([x + left, y + top], [right - left, bottom - top]);
+                    Shape::Rect(sides)
+                }
+            };
             list::Clip {
                 parent: clip.parent,
                 transform: clip.of.space.transform,
-                shape: outer.inside(edges.map(LayoutUnit::float)).shape(),
+                shape,
             }
         };
         drawing.fold();
         let painted = &mut drawing.painted;
-        let cuts = order.found.clips.iter().filter(|clip| !clip.is_of_content);
+        let cuts = order.found.clips.iter();
+        let cuts = cuts.filter(|clip| clip.to == ClipTo::Port);
         painted.cuts = cuts
             .map(|clip| {
                 let (of, size) = (
@@ -1157,7 +1167,7 @@ impl Drawing {
                 found.clips.push(Clip {
                     parent: clip,
                     of: unit,
-                    is_of_content: true,
+                    to: ClipTo::Content,
                 });
                 Some(found.clips.len() as u32 - 1)
             }
