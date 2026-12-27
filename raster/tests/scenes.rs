@@ -3,7 +3,7 @@
 mod scene;
 
 use raster::filter::{Backdrop, Coloring, Effect, Filter, Filters, Mix, Step};
-use raster::list::{Group, Item, List, Paint, Picture, Shape};
+use raster::list::{Group, Item, List, Paint, Picture, Place, Shape};
 use raster::mode::Mode;
 use raster::path::{Area, Rect};
 use raster::{Pixel, Tile};
@@ -104,7 +104,7 @@ fn draw_in_tiles(list: &List, area: Area, size: i32, text: &str) {
                 bottom: top + size,
             };
             let part = part.meet(area);
-            let mut tile = Tile::new(picture.drawn_for(&(0..list.items.len()), part));
+            let mut tile = Tile::new(picture.drawn_for(&(0..list.runs.len()), part));
             picture.draw(&mut tile);
             let tile = tile.part(part);
             for (y, row) in (part.top..).zip(tile.pixels.chunks(part.width() as usize)) {
@@ -223,7 +223,7 @@ fn tiles_of_what_is_filtered_are_parts_of_the_picture() {
             };
             list.groups.push(group);
         }
-        list.items.iter_mut().for_each(|item| item.group = Some(1));
+        list.change(|place, _| place.group = Some(1));
         draw_in_tiles(&list, area, 11, text);
     }
 }
@@ -263,14 +263,17 @@ fn tiles_of_backdrops_are_parts_of_the_picture() {
         ]);
         for (at, rect) in [(0, [3.0, 4.0, 40.5, 30.0]), (1, [20.0, -9.0, 33.0, 90.0])] {
             let [left, top, right, bottom] = rect;
-            list.items.push(Item {
-                transform: None,
-                clip: None,
-                group: Some(at),
-                shape: Shape::Rect(Rect::new(left, top, right, bottom)),
-                paint: Paint::Color([10, 200, 30, 40]),
-                mode: Mode::SrcOver,
-            });
+            list.put(
+                Place {
+                    group: Some(at),
+                    ..Place::default()
+                },
+                Item {
+                    shape: Shape::Rect(Rect::new(left, top, right, bottom)),
+                    paint: Paint::Color([10, 200, 30, 40]),
+                    mode: Mode::SrcOver,
+                },
+            );
         }
         draw_in_tiles(&list, area, 11, text);
     }

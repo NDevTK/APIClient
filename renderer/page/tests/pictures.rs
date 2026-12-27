@@ -178,7 +178,7 @@ fn a_focus_that_moves_draws_two_rings_again() {
         right: SIZE[0],
         bottom: SIZE[1],
     };
-    let [old, new] = [&old, &new].map(|list| (Picture::new(list, window), 0..list.items.len()));
+    let [old, new] = [&old, &new].map(|list| (Picture::new(list, window), 0..list.runs.len()));
     let changes = new.0.changes(&new.1, (&old.0, &old.1));
     let mut changed = Vec::new();
     for (row, column) in (0..12).flat_map(|row| (0..10).map(move |column| (row, column))) {

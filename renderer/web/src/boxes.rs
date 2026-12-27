@@ -301,6 +301,7 @@ impl Making {
                         style_in: &|_, _| unreachable!("nothing is drawn"),
                         drawn: |_, _, _| unreachable!("no transform is asked for at rest"),
                         file: &|_| unreachable!("nothing is drawn"),
+                        named: &|_, _| unreachable!("nothing is drawn"),
                         natural: &|_| unreachable!("nothing is drawn"),
                         scrolled: &|_| Point::default(),
                         base: Point::default(),
@@ -854,6 +855,7 @@ pub fn view<R>(
     let kept = |r| kept(store, mem, scrolled, r);
     let (image, drawing) = (thread(interpreter).image, thread(interpreter).drawing);
     let file = |r| svg_files::document(store, mem, r, drawing);
+    let named = |near, id: &str| styled.named(&answers, near, id);
     let natural = |r| image::in_drawing(store, mem, r, image);
     let view = View {
         laid: Laid {
@@ -867,6 +869,7 @@ pub fn view<R>(
             style_in: &style_in,
             drawn: renderer_svg::place::foreign,
             file: &file,
+            named: &named,
             natural: &natural,
             scrolled: &kept,
             base: Point::default(),

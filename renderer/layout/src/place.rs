@@ -51,6 +51,8 @@ pub struct Laid<'a> {
     pub drawn: Drawn,
     /// The document of the file that a `use` names, once it is there.
     pub file: &'a dyn Fn(Ref<Node>) -> Option<Ref<Node>>,
+    /// The element of an id in the tree of another.
+    pub named: &'a dyn Fn(Ref<Node>, &str) -> Option<Ref<Node>>,
     /// What an `image` in a drawing shows, once it is there.
     pub natural: &'a dyn Fn(Ref<Node>) -> Option<Natural>,
     /// How far what is in an element's box was scrolled, asked of those that scroll.

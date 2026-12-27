@@ -78,10 +78,10 @@ impl Swatches {
     }
 }
 
-/// Which items were taken out of a list, and the numbers that its transforms, clips and groups had, by which each has another.
+/// Which runs were taken out of a list, and the numbers that its transforms, clips and groups had, by which each has another.
 #[derive(Default)]
 pub struct Taken {
-    items: Vec<usize>,
+    runs: Vec<usize>,
     transforms: HashMap<u32, u32, Seeded>,
     clips: HashMap<u32, u32, Seeded>,
     groups: HashMap<u32, u32, Seeded>,
@@ -100,9 +100,9 @@ impl Taken {
         of.map(|of| self.groups.get(&of).copied().unwrap_or(of))
     }
 
-    /// How many items stand before one that had so many before it.
+    /// How many runs stand before one that had so many before it.
     pub fn before(&self, at: usize) -> usize {
-        at - self.items.partition_point(|own| *own < at)
+        at - self.runs.partition_point(|own| *own < at)
     }
 }
 
@@ -177,7 +177,8 @@ fn taken_out(
         to.push(of);
     }
     let mut taken = Vec::new();
-    for (at, mut of) in std::mem::take(&mut list.items).into_iter().enumerate() {
+    for (at, mut run) in std::mem::take(&mut list.runs).into_iter().enumerate() {
+        let of = &mut run.place;
         let (own, group) = place(&grouped, of.group);
         debug_assert_eq!(moved.list(of.transform), own, "each stands in its own");
         (of.transform, of.clip) = (moved.node(of.transform), cut.node(of.clip));
@@ -185,7 +186,7 @@ fn taken_out(
         if own > 0 {
             taken.push(at);
         }
-        all[own].items.push(of);
+        all[own].runs.push(run);
     }
     let mut all = all.into_iter();
     *list = all.next().expect("the page's is the first");
@@ -194,13 +195,13 @@ fn taken_out(
             transforms: of.transforms,
             clips: of.clips,
             groups: of.groups,
-            items: of.items,
+            runs: of.runs,
         })
         .collect();
     let groups = (0..).zip(&grouped);
     let groups = groups.filter_map(|(at, (own, to))| Some((at, to.filter(|_| *own == 0)?)));
     Taken {
-        items: taken,
+        runs: taken,
         transforms: moved.numbers(),
         clips: cut.numbers(),
         groups: groups.collect(),

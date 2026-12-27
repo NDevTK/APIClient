@@ -4,7 +4,7 @@
 use crate::images::Files;
 use raster::Tile;
 use raster::image::{Pixels, Source, Stretched};
-use raster::list::{Group, Item, List, Paint, Picture, Shape};
+use raster::list::{Group, Item, List, Paint, Picture, Place, Run, Shape};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Area, Rect};
@@ -115,74 +115,101 @@ impl Vectors {
             },
             _ => None,
         };
-        if list.items.iter().all(|item| vector_of(item).is_none()) {
+        let has_one = |run: &Run| {
+            run.part.names_images() && run.part.iter().any(|of| vector_of(of).is_some())
+        };
+        if !list.runs.iter().any(has_one) {
             return list;
         }
         let mut new = List {
-            items: Vec::with_capacity(list.items.len()).into(),
+            runs: Vec::with_capacity(list.runs.len()).into(),
             ..list
         };
-        for item in list.items {
-            match (vector_of(&item), item.paint, item.shape) {
-                (Some(name), Paint::Image(of), Shape::Rect(to)) => {
-                    let (size, [left, top]) = whole(&of, to);
-                    let Some(inner) = self.list(files, name, size) else {
-                        continue;
-                    };
-                    let mut group = item.group;
-                    if of.alpha < 255 || item.mode != Mode::SrcOver {
-                        new.groups.push(Group {
-                            parent: group,
-                            opacity: f32::from(of.alpha) / 255.0,
-                            begins_below: false,
-                            is_light: false,
-                            filters: None,
-                            backdrop: None,
-                            mode: item.mode,
-                            clip: item.clip,
-                        });
-                        group = Some(new.groups.len() as u32 - 1);
-                    }
-                    let place = (item.transform, item.clip, group);
-                    let matrix = Matrix::shift(left, top);
-                    new.lay(List::clone(&inner), place, Shape::Rect(to), matrix);
-                }
-                (Some(name), Paint::Repeated(of), shape) => {
-                    let Repeated { tile, step, motif } = *of;
-                    let Motif::Image(motif) = motif else {
-                        unreachable!("it is one of an image");
-                    };
-                    let size = sides(tile).map(|side| (side.round() as i32).max(1));
-                    let own = size.map(|side| side as f32);
-                    let Some(list) = self.list(files, name, own) else {
-                        continue;
-                    };
-                    let key = (name, own.map(f32::to_bits));
-                    let made = self.pixels.get(key, || Some(pixels(&list, size)));
-                    let motif = Motif::Image(Stretched {
-                        image: Source::Own(made.expect("it was just made")),
-                        size: own,
-                        from: Rect::new(0.0, 0.0, own[0], own[1]),
-                        ..motif
-                    });
-                    let paint = Paint::Repeated(Box::new(Repeated { tile, step, motif }));
-                    new.items.push(Item {
-                        shape,
-                        paint,
-                        ..item
-                    });
-                }
-                (name, paint, shape) => {
-                    debug_assert!(name.is_none(), "an image is drawn over a rectangle");
-                    new.items.push(Item {
-                        shape,
-                        paint,
-                        ..item
-                    });
-                }
+        for run in list.runs {
+            if !has_one(&run) {
+                new.runs.push(run);
+                continue;
+            }
+            for item in run.part.iter().cloned() {
+                let vector = vector_of(&item);
+                self.puts(files, &mut new, (run.place, item), vector);
             }
         }
         new
+    }
+
+    /// Puts an item behind the others of a list, or what the image shows that it is of, by its number.
+    fn puts(
+        &mut self,
+        files: &Files,
+        new: &mut List,
+        (place, item): (Place, Item),
+        vector: Option<u32>,
+    ) {
+        match (vector, item.paint, item.shape) {
+            (Some(name), Paint::Image(of), Shape::Rect(to)) => {
+                let (size, [left, top]) = whole(&of, to);
+                let Some(inner) = self.list(files, name, size) else {
+                    return;
+                };
+                let mut group = place.group;
+                if of.alpha < 255 || item.mode != Mode::SrcOver {
+                    new.groups.push(Group {
+                        parent: group,
+                        opacity: f32::from(of.alpha) / 255.0,
+                        begins_below: false,
+                        is_light: false,
+                        filters: None,
+                        backdrop: None,
+                        mode: item.mode,
+                        clip: place.clip,
+                    });
+                    group = Some(new.groups.len() as u32 - 1);
+                }
+                let place = Place { group, ..place };
+                let matrix = Matrix::shift(left, top);
+                new.lay(List::clone(&inner), place, Shape::Rect(to), matrix);
+            }
+            (Some(name), Paint::Repeated(of), shape) => {
+                let Repeated { tile, step, motif } = *of;
+                let Motif::Image(motif) = motif else {
+                    unreachable!("it is one of an image");
+                };
+                let size = sides(tile).map(|side| (side.round() as i32).max(1));
+                let own = size.map(|side| side as f32);
+                let Some(list) = self.list(files, name, own) else {
+                    return;
+                };
+                let key = (name, own.map(f32::to_bits));
+                let made = self.pixels.get(key, || Some(pixels(&list, size)));
+                let motif = Motif::Image(Stretched {
+                    image: Source::Own(made.expect("it was just made")),
+                    size: own,
+                    from: Rect::new(0.0, 0.0, own[0], own[1]),
+                    ..motif
+                });
+                let paint = Paint::Repeated(Box::new(Repeated { tile, step, motif }));
+                new.put(
+                    place,
+                    Item {
+                        shape,
+                        paint,
+                        ..item
+                    },
+                );
+            }
+            (name, paint, shape) => {
+                debug_assert!(name.is_none(), "an image is drawn over a rectangle");
+                new.put(
+                    place,
+                    Item {
+                        shape,
+                        paint,
+                        ..item
+                    },
+                );
+            }
+        }
     }
 }
 
@@ -198,17 +225,13 @@ mod tests {
 
     fn item(shape: Rect, paint: Paint) -> List {
         let item = Item {
-            transform: None,
-            clip: None,
-            group: None,
             shape: Shape::Rect(shape),
             paint,
             mode: Mode::SrcOver,
         };
-        List {
-            items: vec![item].into(),
-            ..List::default()
-        }
+        let mut list = List::default();
+        list.put(Place::default(), item);
+        list
     }
 
     /// Whether each of these pixels is red and not empty.
@@ -281,7 +304,7 @@ mod tests {
             })),
         );
         let mut shown = item(Rect::new(0.0, 0.0, 4.0, 2.0), whole);
-        shown.items[0].transform = Some(0);
+        shown.runs[0].place.transform = Some(0);
         list.swatches.push(Swatch {
             transforms: vec![Transform {
                 parent: None,
@@ -289,7 +312,7 @@ mod tests {
             }],
             clips: Vec::new(),
             groups: Vec::new(),
-            items: shown.items,
+            runs: shown.runs,
         });
         let all = vectors.laid(&files, list);
         assert_eq!(

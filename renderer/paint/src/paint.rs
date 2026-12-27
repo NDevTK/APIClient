@@ -170,7 +170,7 @@ impl Moving {
 #[derive(Clone, Debug)]
 pub struct Hole {
     pub of: Ref<Node>,
-    /// How many items of the list are painted before it.
+    /// How many runs of the list are painted before it.
     before: usize,
     place: In,
     /// Its content box.
@@ -200,10 +200,10 @@ impl Painted {
     /// port is from the corner of the hole.
     pub fn fill(&mut self, filled: Vec<(Hole, Painted, Seen)>) {
         let list = &mut self.list;
-        let mut own = std::mem::take(&mut list.items).into_iter();
+        let mut own = std::mem::take(&mut list.runs).into_iter();
         let mut done = 0;
         for (hole, mut inner, mut seen) in filled {
-            list.items.extend(own.by_ref().take(hole.before - done));
+            list.runs.extend(own.by_ref().take(hole.before - done));
             done = hole.before;
             self.gaps.extend(inner.gaps);
             let Hole { place, area, .. } = hole;
@@ -218,19 +218,15 @@ impl Painted {
             seen.port[0] = [0, 1].map(|axis: usize| corner[axis] + start[axis]);
             let port = pixels(seen.port[0], size);
             let matrix = Matrix::shift(area.left - at[0].float(), area.top - at[1].float());
-            let place = (space.transform, clip, space.group);
+            let place = place_of((space, clip));
             list.lay(inner.list, place, Shape::Rect(port), matrix);
-            let bars = seen.shapes().into_iter();
-            list.items.extend(bars.map(|(shape, color)| Item {
-                transform: space.transform,
-                clip,
-                group: space.group,
-                shape,
-                paint: Paint::Color(color),
-                mode: Mode::SrcOver,
-            }));
+            for (shape, color) in seen.shapes() {
+                let paint = Paint::Color(color);
+                let mode = Mode::SrcOver;
+                list.put(place, Item { shape, paint, mode });
+            }
         }
-        list.items.extend(own);
+        list.runs.extend(own);
     }
 }
 
@@ -258,6 +254,8 @@ pub(crate) struct Drawing {
     /// The transforms and the clips that no box has, by which an SVG has more.
     transforms: Vec<list::Transform>,
     clips: Vec<list::Clip>,
+    /// A part that has more than one owner takes no other item.
+    sealed: Option<Arc<list::Part>>,
 }
 
 /// Those that `will-change` makes a backdrop root by, beside those whose group is drawn as one picture.
@@ -442,13 +440,26 @@ struct Held {
 #[derive(Clone, Copy)]
 enum Has {
     Nothing,
-    Item(usize),
+    /// The one of this run and this number in it.
+    Item(usize, usize),
     More,
 }
 
 /// LayoutUnit::Round: the whole pixel nearest to a place.
 fn snapped(v: LayoutUnit) -> f32 {
     (v + LayoutUnit::whole(1).half()).floor().float()
+}
+
+fn place_of((space, clip): In) -> list::Place {
+    list::Place {
+        transform: space.transform,
+        clip,
+        group: space.group,
+    }
+}
+
+fn faded(alpha: u8, by: f32) -> u8 {
+    (f32::from(alpha) * by).round() as u8
 }
 
 /// ToPixelSnappedRect: the whole pixels of a box, whose edges are rounded each.
@@ -745,8 +756,8 @@ impl Painter {
                 filters.transform = moved.of(filters.transform);
             }
         }
-        for item in &mut list.items {
-            (item.transform, item.clip) = (moved.of(item.transform), cut.of(item.clip));
+        for list::Run { place, .. } in &mut list.runs {
+            (place.transform, place.clip) = (moved.of(place.transform), cut.of(place.clip));
         }
         for Hole { place, .. } in &mut painted.holes {
             (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
@@ -1125,8 +1136,8 @@ impl Drawing {
             });
         }
         let settled = |group: list::Node| group.and_then(|group| settled[group as usize]);
-        for item in &mut list.items {
-            item.group = settled(item.group);
+        for run in &mut list.runs {
+            run.place.group = settled(run.place.group);
         }
         for hole in &mut self.painted.holes {
             let (space, _) = &mut hole.place;
@@ -1140,11 +1151,12 @@ impl Drawing {
                 true => self.grouped(space, layer.mode, true),
                 false => space,
             };
-            self.put_with((space, clip), layer.shape, layer.paint);
-            if !layer.is_light {
-                let last = self.painted.list.items.last_mut();
-                last.expect("just put").mode = layer.mode;
-            }
+            let mode = match layer.is_light {
+                true => Mode::SrcOver,
+                false => layer.mode,
+            };
+            let Layer { shape, paint, .. } = layer;
+            self.put_item((space, clip), Item { shape, paint, mode });
         }
     }
 
@@ -1190,8 +1202,16 @@ impl Drawing {
         self.put_with(place, shape, Paint::Color(color));
     }
 
-    pub(crate) fn put_with(&mut self, (space, clip): In, shape: Shape, paint: Paint) {
-        let item = Has::Item(self.painted.list.items.len());
+    pub(crate) fn put_with(&mut self, place: In, shape: Shape, paint: Paint) {
+        let mode = Mode::SrcOver;
+        self.put_item(place, Item { shape, paint, mode });
+    }
+
+    fn put_item(&mut self, (space, clip): In, item: Item) {
+        let list = &mut self.painted.list;
+        list.put(place_of((space, clip)), item);
+        let run = list.runs.len() - 1;
+        let item = Has::Item(run, list.runs[run].part.len() - 1);
         let around = self.drawn(space.group);
         if let Some(group) = around {
             let own = Space {
@@ -1204,14 +1224,12 @@ impl Drawing {
             };
             self.holds(around, has);
         }
-        self.painted.list.items.push(Item {
-            transform: space.transform,
-            group: space.group,
-            clip,
-            shape,
-            paint,
-            mode: Mode::SrcOver,
-        });
+    }
+
+    /// What is put next is in no run with what is there.
+    fn seal(&mut self) {
+        let last = self.painted.list.runs.last();
+        self.sealed = last.map(|run| run.part.clone());
     }
 
     /// The nearest group from this one out that is drawn as one picture.
@@ -1259,7 +1277,7 @@ impl Drawing {
             }
         }
         for (held, group) in self.held.iter().zip(&list.groups) {
-            let Has::Item(item) = held.has else {
+            let Has::Item(run, item) = held.has else {
                 continue;
             };
             if held.is_faded {
@@ -1268,19 +1286,17 @@ impl Drawing {
             if group.mode != Mode::SrcOver || group.filters.is_some() || group.clip.is_some() {
                 continue;
             }
-            let item = &mut list.items[item];
-            let alpha = match &mut item.paint {
-                Paint::Pattern(of) => {
-                    of.alpha *= group.opacity;
-                    item.group = group.parent;
-                    continue;
-                }
-                Paint::Color([.., alpha]) => alpha,
-                Paint::Image(picture) => &mut picture.alpha,
+            let run = &mut list.runs[run];
+            let mut own = run.part[item].clone();
+            match &mut own.paint {
+                Paint::Pattern(of) => of.alpha *= group.opacity,
+                Paint::Color([.., alpha]) => *alpha = faded(*alpha, group.opacity),
+                Paint::Image(picture) => picture.alpha = faded(picture.alpha, group.opacity),
                 _ => continue,
-            };
-            *alpha = (f32::from(*alpha) * group.opacity).round() as u8;
-            item.group = group.parent;
+            }
+            debug_assert_eq!(run.part.len(), 1, "it is all that the group has");
+            run.part = Arc::new(list::Part::from_iter([own]));
+            run.place.group = group.parent;
         }
     }
 
@@ -1608,9 +1624,10 @@ impl Drawing {
             }
             (None, Pictured::Document) => {
                 self.holds(unit.space.group, Has::More);
+                self.seal();
                 self.painted.holes.push(Hole {
                     of: unit.shown(laid).of,
-                    before: self.painted.list.items.len(),
+                    before: self.painted.list.runs.len(),
                     place: (unit.space, clip),
                     area: pixels(at, size),
                 });
