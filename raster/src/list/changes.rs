@@ -85,11 +85,22 @@ impl<L: Deref<Target = List>> Picture<L> {
             let has_filter = |of: u32| self.filters.get(of as usize).is_some_and(Option::is_some);
             let is_plain = !is_below && !self.list.chain(group).any(has_filter);
             let mut behind = self.list.chain(group).filter_map(|of| self.behind(of));
-            if self.list.reaches_outside(group)
-                || self.fills(group, seen)
-                || behind.any(|of| !of.bounds.meet(seen).is_empty())
-            {
+            if self.fills(group, seen) || behind.any(|of| !of.bounds.meet(seen).is_empty()) {
                 return Some(area);
+            }
+            // A mask changes all that its group is laid on.
+            let is_wide = |at: &u32| self.list.groups[*at as usize].mode.reaches_outside();
+            if let Some(mask) = self.list.chain(group).filter(is_wide).last() {
+                let around = self.list.groups[mask as usize].parent;
+                match around.and_then(|around| self.extents[around as usize]) {
+                    Some(own) if !is_near(own, self.needed(around, seen)) => {}
+                    Some(own) if is_plain => {
+                        let own = near_to(own).meet(area);
+                        all = Some(all.map_or(own, |all| all.with(own)));
+                    }
+                    _ => return Some(area),
+                }
+                continue;
             }
             let needed = self.needed(group, seen);
             if self.bounds[*at].is_some_and(|own| !is_near(own, needed)) {
