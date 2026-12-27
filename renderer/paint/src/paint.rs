@@ -5,7 +5,7 @@
 //! empty.
 
 use crate::background::{self, Ground, Kind, Layer, has_mask};
-use crate::bars;
+use crate::bars::{self, Seen};
 use crate::border;
 use crate::columns;
 use crate::control;
@@ -124,21 +124,39 @@ impl Hole {
 }
 
 impl Painted {
-    /// Lays what other documents show into the holes that they are of, in the order of those, each with how far it is scrolled.
-    pub fn fill(&mut self, filled: Vec<(Hole, Painted, [u32; 2])>) {
+    /// Lays what other documents show into the holes that they are of, in the order of those, each with what its window shows of it: the
+    /// port is from the corner of the hole.
+    pub fn fill(&mut self, filled: Vec<(Hole, Painted, Seen)>) {
         let list = &mut self.list;
         let mut own = std::mem::take(&mut list.items).into_iter();
         let mut done = 0;
-        for (hole, inner, scrolled) in filled {
+        for (hole, mut inner, mut seen) in filled {
             list.items.extend(own.by_ref().take(hole.before - done));
             done = hole.before;
             self.gaps.extend(inner.gaps);
             let Hole { place, area, .. } = hole;
             let (space, clip) = place;
-            let [x, y] = scrolled.map(|by| by as f32);
-            let matrix = Matrix::shift(area.left - x, area.top - y);
+            let ([start, size], at) = (seen.port, seen.at);
+            let from = [0, 1].map(|axis: usize| (at[axis] + start[axis]).float());
+            if let Some(still) = inner.still {
+                // It stands still in this window, and not in that of the page.
+                inner.list.transforms[still as usize].matrix = Matrix::shift(from[0], from[1]);
+            }
+            let corner = [area.left, area.top].map(LayoutUnit::of);
+            seen.port[0] = [0, 1].map(|axis: usize| corner[axis] + start[axis]);
+            let port = pixels(seen.port[0], size);
+            let matrix = Matrix::shift(area.left - at[0].float(), area.top - at[1].float());
             let place = (space.transform, clip, space.group);
-            list.lay(inner.list, place, Shape::Rect(area), matrix);
+            list.lay(inner.list, place, Shape::Rect(port), matrix);
+            let bars = seen.shapes().into_iter();
+            list.items.extend(bars.map(|(shape, color)| Item {
+                transform: space.transform,
+                clip,
+                group: space.group,
+                shape,
+                paint: Paint::Color(color),
+                mode: Mode::SrcOver,
+            }));
         }
         list.items.extend(own);
     }
@@ -394,7 +412,7 @@ impl Painter {
         let clip = |clip: &Clip| {
             let (own, fragment) = (clip.of.style(page.laid), clip.of.fragment(page.laid));
             let size = fragment.size;
-            // css-overflow-3 §3.2: the edge of the padding box, round where the border is, or of the content box.
+            // css-overflow-3 §3.2: the edge of the padding box without its scroll bars, round where the border is, or of the content box.
             let area = pixels(clip.of.at, size);
             let outer = match &clip.of.shown(page.laid).style {
                 Some(style) => Rounded::of(style, area, size.map(LayoutUnit::float)),
@@ -402,7 +420,10 @@ impl Painter {
             };
             let edges = [0, 1, 2, 3].map(|side| match clip.is_of_content {
                 true => own.border[side] + fragment.padding[side],
-                false => own.border[side],
+                false => {
+                    let [[left, top], [wide, high]] = fragment.port(own);
+                    [top, size[0] - left - wide, size[1] - top - high, left][side]
+                }
             });
             list::Clip {
                 parent: settled(clip.parent, order.found.clips.len()),
@@ -909,6 +930,7 @@ impl Drawing {
         let laid = page.laid;
         let fragment = laid.layouter.get(laid.run.fragment());
         let corner = laid.run.corner(laid.contents, fragment);
+        let corner = [0, 1].map(|axis: usize| laid.base[axis] + corner[axis]);
         let ground = Ground {
             area: Rounded::square(pixels(corner, fragment.size)),
             border: border::widths(style),
@@ -995,7 +1017,7 @@ impl Drawing {
             }
         }
         if fragment.bars != [LayoutUnit::ZERO; 2] {
-            let scrolled = (laid.scrolled)(shown.of);
+            let scrolled = laid.gone(shown.of, unit.style(laid), fragment);
             for (shape, color) in bars::shapes(unit.style(laid), fragment, unit.at, scrolled) {
                 self.put(place_in, shape, color);
             }

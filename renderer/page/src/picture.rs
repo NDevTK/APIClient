@@ -14,9 +14,10 @@ use renderer_faces::Shared;
 use renderer_heap::{Mem, Ref, World};
 use renderer_js::interpret::Interpreter;
 use renderer_layout::lines::There;
+use renderer_layout::place::Laid;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
-use renderer_paint::{Caret, Hole, Page, Painted, Painter};
+use renderer_paint::{Caret, Hole, Page, Painted, Painter, Seen};
 use renderer_web::boxes::{self, View};
 use renderer_web::{canvas, document, frames, member, sheets, window};
 use std::task::Poll;
@@ -31,6 +32,8 @@ pub struct Picture {
     pub scrolled: [u32; 2],
     /// How wide the window's scroll bar at its right is, and how high the one below.
     pub bars: [u32; 2],
+    /// The same for a window that is a frame in another.
+    seen: Seen,
     /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
     /// window: left, top, right and bottom of each part.
     pub wheels: u32,
@@ -105,7 +108,18 @@ impl One {
                 return Poll::Ready(There::Yes);
             };
             let window = view.window();
-            let size = [0, 1].map(|axis: usize| whole(window.area[axis].max(window.size[axis])));
+            // Its left end is that of what the window can go to.
+            let [first, _] = window.ends();
+            let base = first.map(|side| LayoutUnit::ZERO - side);
+            let size = window.whole().map(whole);
+            let seen = Seen {
+                port: [window.start, window.size],
+                whole: window.whole(),
+                at: [0, 1].map(|axis: usize| window.at[axis] - first[axis]),
+                bars: view.laid().run.bars(),
+                is_left: window.start[0] != LayoutUnit::ZERO,
+            };
+            let corner = window.start.map(|side| whole(side) as f32);
             let caret = boxes::caret(store, mem, self.document);
             let page = Page {
                 caret: caret.map(|(of, at)| Caret { of, at }),
@@ -114,9 +128,17 @@ impl One {
                 },
                 pictures: &|of| reads.as_ref()?.glyph(of),
                 look: &|r| boxes::look(store, mem, r),
-                laid: view.laid(),
+                laid: Laid {
+                    base,
+                    ..view.laid()
+                },
                 body: document::body(mem, self.document).some(),
-                canvas: Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32),
+                canvas: Rect::new(
+                    corner[0],
+                    corner[1],
+                    corner[0] + size[0] as f32,
+                    corner[1] + size[1] as f32,
+                ),
                 canvases: &self.canvases,
             };
             let painter = self.painter.get_or_insert_with(|| Painter::new(page));
@@ -131,8 +153,9 @@ impl One {
                     painted,
                     size,
                     window: window.size.map(whole),
-                    scrolled: window.at.map(whole),
-                    bars: view.laid().run.bars().map(whole),
+                    scrolled: seen.at.map(whole),
+                    bars: seen.bars.map(whole),
+                    seen,
                 });
                 There::Yes
             })
@@ -154,8 +177,8 @@ fn holding(view: &View<'_>, painted: &Painted, size: [u32; 2]) -> Vec<[u32; 4]> 
             let axis = word(&style, axis);
             matches!(axis, "auto" | "scroll")
         });
-        let most = view.scroller(r).map(|port| port.most());
-        most.is_some_and(|most| (0..2).any(|axis| is_open[axis] && most[axis] > LayoutUnit::ZERO))
+        let goes = view.scroller(r).map(|port| port.goes());
+        goes.is_some_and(|goes| (0..2).any(|axis| is_open[axis] && goes[axis]))
     };
     let cuts = painted.cuts.iter().filter(|(r, _)| scrolls(*r));
     cuts.map(|(_, at)| cut(*at, size)).collect()
@@ -262,7 +285,7 @@ impl Painting {
                     if is_larger || !inner.holds.is_empty() {
                         of.holds.push(cut(hole.area, of.size));
                     }
-                    (hole, inner.painted, inner.scrolled)
+                    (hole, inner.painted, inner.seen)
                 });
                 of.painted.fill(filled.collect());
                 of

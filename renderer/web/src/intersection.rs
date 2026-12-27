@@ -4,7 +4,7 @@
 //! `clip-path`; and targets in the documents of frames. The next diffs build: the painting order, which says what covers what; and each
 //! of the others with what makes it. Absence shows as: an advertisement that counts itself as never seen.
 
-use crate::boxes::{self, Rect, View, client_size, corner};
+use crate::boxes::{self, Rect, View, client_size};
 use crate::given::Given;
 use crate::member::{Built, NEW, does, thread, web};
 use crate::request::{self, Use};
@@ -24,6 +24,7 @@ use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
 use renderer_layout::style::Overflow;
+use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
 
 /// The cells of an observer's `Row`: its callback, `root`, the margins of the root and of what scrolls, each a `Row` of its numbers and
@@ -332,7 +333,7 @@ fn port(view: &View<'_>, r: Ref<Node>, margin: Option<&Margin>) -> Option<Rect> 
     if cuts == [false; 2] {
         return None;
     }
-    let (at, border, size) = (view.rect(r), corner(own.style), client_size(&own));
+    let (at, border, size) = (view.rect(r), boxes::client_corner(&own), client_size(&own));
     let rect = [
         at[0] + border[0].pixels(),
         at[1] + border[1].pixels(),
@@ -438,8 +439,10 @@ fn seen(view: &View<'_>, asks: &Asks, target: Ref<Node>, known: &mut Left) -> Se
 }
 
 fn window(view: &View<'_>) -> Rect {
-    let size = view.window().size;
-    [0.0, 0.0, size[0].pixels(), size[1].pixels()]
+    let window = view.window();
+    let [[left, top], [width, height]] =
+        [window.start, window.size].map(|of| of.map(LayoutUnit::pixels));
+    [left, top, width, height]
 }
 
 /// How far from what the window shows a lazy image and a lazy frame are asked for, as Chrome 159 has it on a fast connection.
