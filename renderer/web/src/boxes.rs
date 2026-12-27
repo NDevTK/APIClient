@@ -508,7 +508,8 @@ impl Source for Sized<'_> {
         if count != 1 && states.has(element, "multiple") {
             return format!("{count} selected").encode_utf16().collect();
         }
-        let place = selected.iter().position(|is| *is);
+        let looked_at = states.looked_at(element).filter(|at| *at < options.len());
+        let place = looked_at.or_else(|| selected.iter().position(|is| *is));
         let label = |place: usize| fields::label(states.store, states.mem, options[place]);
         place.map_or(Vec::new(), label)
     }
@@ -990,6 +991,7 @@ pub fn look(store: &Store, mem: &Mem, r: Ref<Node>, part: Option<Drawn>) -> Opti
         is_on: is_marked && states.is_checked(r),
         is_mixed: kind == Drawn::Checkbox && states.is_indeterminate(r),
         is_disabled: states.is_disabled(r),
+        is_open: kind == Drawn::Select && states.has_open_picker(r),
         share: match kind {
             Drawn::Range => Some(states.share(r) as f32),
             Drawn::Progress => gauges::position(states, r).map(|share| share as f32),

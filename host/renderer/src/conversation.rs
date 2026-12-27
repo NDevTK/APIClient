@@ -260,14 +260,18 @@ impl Conversation {
                 *self.inputs.entry(page).or_default() += 1;
                 return;
             }
-            ToRenderer::Joins { document, page, .. } => {
+            ToRenderer::Joins { document, page, .. }
+            | ToRenderer::Picker { document, page, .. } => {
                 let is_known =
                     self.documents.contains_key(document) || self.pages.contains_key(document);
                 assert!(!is_known, "{document:?} is known");
                 let is_visit = self.paths.get(page) == Some(&Paths::Visit);
                 assert!(is_visit, "{page:?} has no person before it");
                 self.pages.insert(*document, *page);
-                self.opening.insert(*document);
+                match message {
+                    ToRenderer::Picker { .. } => *self.inputs.entry(*page).or_default() += 1,
+                    _ => _ = self.opening.insert(*document),
+                }
                 return;
             }
             ToRenderer::Opens { document, last, .. } if self.opening.contains(document) => {

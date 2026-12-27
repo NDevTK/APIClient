@@ -365,6 +365,7 @@ impl Elements for States<'_> {
                 pointed::is_around(self.store, self.mem, r, active)
             }
             State::Target => fragment::of(self.mem, self.mem.get(r).owner()) == Some(r),
+            State::Open if self.is_one(r, &["select"]) => self.has_open_picker(r),
             State::Open => self.is_one(r, &["details", "dialog"]) && self.has(r, "open"),
             State::Modal => raised::has(self.mem, r, raised::flag::MODAL),
             State::PopoverOpen => raised::has(self.mem, r, raised::flag::SHOWS),

@@ -12,8 +12,8 @@ use crate::trusted_types::{self, Takes};
 use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
-    named, platform, popover, reflect, rendering, resize, script, search_params, sheets, storage,
-    svg, tasks, toggling, url_record, window,
+    named, picker, platform, popover, reflect, rendering, resize, script, search_params, sheets,
+    storage, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -231,6 +231,12 @@ pub struct Web {
     pub refocus: Machine,
     pub choice_tells: Machine,
     pub choice_shows: Machine,
+    /// See `picker`.
+    pub picker_opens: Machine,
+    pub picker_fits: Machine,
+    pub picker_shows: Machine,
+    pub picker_chosen: Machine,
+    pub picker_chose: Machine,
     pub attends: Machine,
     pub loses_focus: Machine,
     pub gets_focus: Machine,
@@ -1146,6 +1152,11 @@ pub fn tables(is_asked: bool) -> Tables {
         1,
         crate::select_type::shows_end,
     );
+    let picker_opens = machine(&mut tables, "picker_opens", 0, picker::opens);
+    let picker_fits = machine(&mut tables, "picker_fits", 0, picker::fits);
+    let picker_shows = machine(&mut tables, "picker_shows", 1, picker::shows_chosen);
+    let picker_chosen = machine(&mut tables, "picker_chosen", 2, picker::brings_chosen);
+    let picker_chose = machine(&mut tables, "picker_chose", 1, picker::chose);
     let attends = machine(&mut tables, "attends", 1, crate::page_focus::attends);
     let loses_focus = machine(&mut tables, "loses_focus", 1, crate::page_focus::loses);
     let gets_focus = machine(&mut tables, "gets_focus", 1, crate::page_focus::gains);
@@ -1388,6 +1399,11 @@ pub fn tables(is_asked: bool) -> Tables {
         refocus,
         choice_tells,
         choice_shows,
+        picker_opens,
+        picker_fits,
+        picker_shows,
+        picker_chosen,
+        picker_chose,
         attends,
         loses_focus,
         gets_focus,

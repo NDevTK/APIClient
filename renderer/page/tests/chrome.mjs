@@ -57,7 +57,7 @@ async function act(browser, acts) {
   let modifiers = 0;
   const BUTTONS = { left: 1, right: 2, middle: 4 }, MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
   const KEYS = { Tab: [9, "\t"], Enter: [13, "\r"], Space: [32, " "], Escape: [27], Backspace: [8], Delete: [46], ArrowLeft: [37], ArrowUp: [38],
-    ArrowRight: [39], ArrowDown: [40], Home: [36], End: [35], PageUp: [33], PageDown: [34], Alt: [18], Control: [17], Meta: [91], Shift: [16] };
+    ArrowRight: [39], ArrowDown: [40], Home: [36], End: [35], F4: [115], PageUp: [33], PageDown: [34], Alt: [18], Control: [17], Meta: [91], Shift: [16] };
   const mouse = (type, more) => send("Input.dispatchMouseEvent", { type, ...pointer, modifiers, pointerType: "mouse", ...more }, sessionId);
   const key = (type, name) => {
     const [code, text] = KEYS[name] ?? [name.toUpperCase().charCodeAt(0), name];

@@ -3,7 +3,7 @@
 use crate::images::{Asked, Files};
 use crate::records::Texts;
 use crate::visit::{Found, Told, did, done, filled, posted};
-use apiclient_messages::visit::{Content, Input as Given, Opens};
+use apiclient_messages::visit::{Content, Input as Given, Opens, Size};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use encoding::{Decoder, Encoding};
@@ -11,7 +11,7 @@ use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Question, Record, Sighting};
-use renderer_solver::{Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit};
+use renderer_solver::{Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit, picker};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -217,6 +217,25 @@ impl<'s> Document<'s> {
         };
         let was = self.beside.insert(document, beside);
         assert!(was.is_none(), "{document:?} stands here already");
+    }
+
+    /// The picker that it said by the number `picker` is shown as a document beside it: see `ToRenderer::Picker`.
+    pub fn picks(&mut self, document: Number, (picker, number): (u32, u32), at: u32, size: &Size) {
+        let window = picker::WINDOWS | document.0;
+        let beside = Beside {
+            window,
+            number,
+            coming: Coming::Whole,
+        };
+        let was = self.beside.insert(document, beside);
+        assert!(was.is_none(), "{document:?} stands here already");
+        let shown = Input::Picker {
+            number: picker,
+            window,
+            document: number,
+            size: [size.width, size.height],
+        };
+        self.does(at, shown);
     }
 
     /// Takes the next bytes of what it finds, or what one beside it does.

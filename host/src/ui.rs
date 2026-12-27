@@ -10,13 +10,14 @@ use std::time::Instant;
 use apiclient_messages::visit;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::Waker;
-use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Part, Shell};
+use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Part, Shell};
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
 use crate::embeds::TabView;
 use crate::lettering::{Sheet, plain};
 use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::panel::ConfirmLink;
+use crate::picker::{Offer, Open, Picked};
 use crate::pointer::{Area, Pointer, PointerInput};
 use crate::quit_watch::QuitWatch;
 use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
@@ -41,6 +42,7 @@ pub enum PersonAct {
     Areas([[u32; 2]; 3]),
     /// The window shows this of the page.
     Sees(Sees),
+    Picker(Picked),
 }
 
 /// The zone's end of the window.
@@ -51,6 +53,8 @@ pub struct Link {
     pub show_page: Box<dyn Fn(Picture) + Send>,
     pub show_panel: Box<dyn Fn(Option<Picture>) + Send>,
     pub show_title: Box<dyn Fn(Option<Picture>) + Send>,
+    /// Shows the picker of a field over the page, or none.
+    pub pick: Box<dyn Fn(Option<Offer>) + Send>,
     /// This document, of a tab or of a frame in one, is there no more.
     pub lets_go: Box<dyn Fn(Root) + Send>,
     /// Says why nothing else is shown yet.
@@ -72,6 +76,7 @@ enum Told {
     Page(Picture),
     Panel(Option<Picture>),
     Title(Option<Picture>),
+    Picks(Option<Offer>),
     Gone(Root),
     Says(&'static str),
     /// The pointer looks so over the page or the panel.
@@ -114,6 +119,8 @@ pub struct Ui {
     cursors: [Cursor; 2],
     /// The pointer as the page and what is around it hear of it.
     hand: Pointer,
+    /// The same of the picker, while there is one.
+    picker_hand: Pointer,
     /// Where the window's inside begins on the screen, in logical pixels.
     origin: (f64, f64),
     confirming: Option<Confirming>,
@@ -159,6 +166,7 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         held: None,
         cursors: [PLAIN, PLAIN],
         hand: Pointer::default(),
+        picker_hand: Pointer::default(),
         origin: (0.0, 0.0),
         confirming: None,
         is_other: true,
@@ -174,12 +182,13 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
-    let (goes, raises) = (teller(), window.clone());
+    let (goes, raises, picks) = (teller(), window.clone(), teller());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
         show_panel: Box::new(move |picture| panels(Told::Panel(picture))),
         show_title: Box::new(move |picture| titles(Told::Title(picture))),
+        pick: Box::new(move |offer| picks(Told::Picks(offer))),
         lets_go: Box::new(move |root| goes(Told::Gone(root))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
@@ -287,6 +296,7 @@ impl Ui {
         let places = [parts.page(is_open), parts.panel(), parts.title(0, count)];
         if places != self.places {
             self.places = places;
+            self.leaves_picker();
             self.panel.place(places[1]);
             let sizes = places.map(|place| [place.width, place.height]);
             self.act(PersonAct::Areas(sizes));
@@ -359,6 +369,7 @@ impl Ui {
         match of {
             Area::Page => self.page().map(|of| &mut of.page),
             Area::Panel => Some(&mut self.panel),
+            Area::Picker => self.picker().map(Open::view),
             Area::Browser => None,
         }
     }
@@ -385,6 +396,9 @@ impl Ui {
                 self.drag_tab(held);
                 return false;
             }
+        }
+        if self.confirming.is_none() && self.has_picker() && self.picks(&input) {
+            return self.is_other;
         }
         if self.confirming.is_none() && self.edge().is_none() && self.dragged.is_none() {
             self.point(&input);
@@ -443,7 +457,7 @@ impl Ui {
                 let moved = match over {
                     Area::Page => self.page().is_some_and(|of| of.turn(at, pixels)),
                     Area::Panel => self.panel.turn(at, pixels),
-                    Area::Browser => false,
+                    Area::Picker | Area::Browser => false,
                 };
                 let act = self.hand.wheel(at, delta, modifiers, scale);
                 self.tell(over, &act);
@@ -510,8 +524,145 @@ impl Ui {
             return;
         };
         let (corner, page) = (view.corner(), view.page());
-        if let Some(page) = page {
-            self.act(PersonAct::Page(page, act.person(corner, scale, origin)));
+        let Some(page) = page else {
+            return;
+        };
+        let act = act.person(corner, scale, origin);
+        let number = self.picker().map(|picker| picker.offer.number);
+        self.act(match number.filter(|_| area == Area::Picker) {
+            Some(number) => PersonAct::Picker(Picked::Pointer(page, number, act)),
+            None => PersonAct::Page(page, act),
+        });
+    }
+}
+
+/// The picker of a field, which has the pointer as long as it is open.
+impl Ui {
+    fn picker(&mut self) -> Option<&mut Open> {
+        self.page()?.picker.as_mut()
+    }
+
+    fn has_picker(&self) -> bool {
+        let page = self.front.and_then(|of| self.pages.get(&of));
+        page.is_some_and(|of| of.picker.is_some())
+    }
+
+    /// An input while there is one. Whether nobody else hears of it: as in Chrome 159 on Linux the press that closes the picker does nothing
+    /// else to the page, and neither does a turn of the wheel.
+    fn picks(&mut self, input: &Input) -> bool {
+        let (at, scale) = (self.pointer, self.scale);
+        let is_over = self.picker().is_some_and(|of| of.holds(at));
+        let mut hand = std::mem::take(&mut self.picker_hand);
+        let area = |_| is_over.then_some(Area::Picker);
+        let acts = match *input {
+            Input::Key(_) => None,
+            Input::Left => {
+                self.leaves_picker();
+                self.page_has_pointer();
+                None
+            }
+            Input::PointerMoved { x, y, modifiers } => {
+                Some(hand.moved((x, y), modifiers, scale, area))
+            }
+            Input::PointerLeft { modifiers } => Some(hand.left(modifiers, scale)),
+            Input::PointerButton {
+                button,
+                pressed: true,
+                modifiers,
+            } if !is_over => {
+                self.leaves_picker();
+                let over = self.over(at);
+                match over {
+                    Area::Page => {
+                        let now = Instant::now();
+                        let hand = &mut self.hand;
+                        let acts = hand.after_picker(at, button, modifiers, scale, now, over);
+                        for (area, act) in acts {
+                            self.tell(area, &act);
+                        }
+                        Some(Vec::new())
+                    }
+                    _ => None,
+                }
+            }
+            Input::PointerButton {
+                button,
+                pressed,
+                modifiers,
+            } => {
+                let now = Instant::now();
+                Some(hand.button(button, pressed, modifiers, scale, now, area))
+            }
+            Input::Wheel { delta, modifiers } => {
+                if !is_over {
+                    self.leaves_picker();
+                    self.page_has_pointer();
+                    return true;
+                }
+                if let Some(picker) = self.picker() {
+                    let pixels = (delta.0 * scale, delta.1 * scale);
+                    let is_moved = picker.view().turn(at, pixels);
+                    self.is_other |= is_moved;
+                }
+                Some(vec![(
+                    Area::Picker,
+                    hand.wheel(at, delta, modifiers, scale),
+                )])
+            }
+        };
+        if self.has_picker() {
+            self.picker_hand = hand;
+        }
+        let is_taken = acts.is_some();
+        for (area, act) in acts.into_iter().flatten() {
+            self.tell(area, &act);
+        }
+        self.sees();
+        is_taken
+    }
+
+    /// The page has the pointer again, which moved over it meanwhile.
+    fn page_has_pointer(&mut self) {
+        let mut hand = std::mem::take(&mut self.hand);
+        let area = |at| Some(self.over(at));
+        let acts = hand.moved(self.pointer, Modifiers::default(), self.scale, area);
+        self.hand = hand;
+        for (area, act) in acts {
+            self.tell(area, &act);
+        }
+    }
+
+    /// The person is done with it: they pressed something else, or the window is another.
+    fn leaves_picker(&mut self) {
+        if let Some(picker) = self.page().and_then(|page| page.picker.take()) {
+            self.is_other = true;
+            let left = Picked::Left(picker.offer.of.0, picker.offer.number);
+            self.act(PersonAct::Picker(left));
+        }
+    }
+
+    /// A page asks for one, or says that it is closed.
+    fn is_picked(&mut self, offer: Option<Offer>) {
+        self.is_other = true;
+        let of = offer.as_ref().map(|offer| (offer.of.0, offer.number));
+        let front = self.front;
+        let had_one = self.has_picker();
+        // One that is asked for meanwhile a confirmation is shown would be over that.
+        let offer = offer
+            .filter(|_| self.confirming.is_none() && self.shows_page())
+            .filter(|offer| front == Some(offer.top));
+        let size = self.page().and_then(|page| page.pick(offer));
+        if let Some((page, number)) = of {
+            let act = match size {
+                Some(size) => {
+                    self.picker_hand = self.hand.handed();
+                    Picked::Shown(page, number, size)
+                }
+                None => Picked::Left(page, number),
+            };
+            self.act(PersonAct::Picker(act));
+        } else if had_one {
+            self.page_has_pointer();
         }
     }
 }
@@ -537,6 +688,7 @@ impl Shell for Ui {
                 Told::Shows(shown) => {
                     let screen = Screen::of(&shown, self.parts);
                     if self.front != shown.front {
+                        self.leaves_picker();
                         self.front = shown.front;
                         // Another page says its own once the pointer moves over it.
                         self.cursors[0] = PLAIN;
@@ -569,6 +721,7 @@ impl Shell for Ui {
                     self.title.show(picture);
                     self.sees();
                 }
+                Told::Picks(offer) => self.is_picked(offer),
                 Told::Gone(root) => {
                     self.is_other |= self.front.is_some_and(|front| front == root.0);
                     let is_its = |_: &PageId, of: &mut TabView| of.page.root() == Some(root);
@@ -581,6 +734,7 @@ impl Shell for Ui {
                 }
                 Told::Confirm(asked) => {
                     // A press in progress lands nowhere: a surface came over the window.
+                    self.leaves_picker();
                     self.dragged = None;
                     self.hand.dropped();
                     self.confirming = asked.map(|asked| Confirming::new(asked, Instant::now()));
@@ -665,10 +819,10 @@ impl Shell for Ui {
             return Cursor::Named(CursorIcon::EwResize);
         }
         match self.over(self.pointer) {
-            _ if self.confirming.is_some() => PLAIN,
+            _ if self.confirming.is_some() || self.has_picker() => PLAIN,
             Area::Page => self.cursors[0].clone(),
             Area::Panel => self.cursors[1].clone(),
-            Area::Browser => PLAIN,
+            Area::Picker | Area::Browser => PLAIN,
         }
     }
 

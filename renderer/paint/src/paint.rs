@@ -974,7 +974,12 @@ impl Eye for Hand<'_> {
         debug_assert!(self.drawing.outline.is_none(), "one is painted at a time");
         let style = laid.boxes.shown(of.shown(laid)).style.as_deref();
         let style = style.expect("what has an outline has a style");
-        if is_visible(style) {
+        // LayoutTheme::ShouldDrawDefaultFocusRing.
+        let shown = laid.boxes.shown(of.shown(laid));
+        let look = (self.page.look)(shown.of, shown.drawn);
+        let is_open = look.is_some_and(|look| look.is_open);
+        let is_ring = is(style.named("outline-style"), "auto");
+        if is_visible(style) && !(is_open && is_ring) {
             self.drawing.outline = Tracing::new(laid, of, style, work);
         }
     }
