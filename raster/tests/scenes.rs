@@ -2,7 +2,7 @@
 
 mod scene;
 
-use raster::filter::{Backdrop, Filter, Filters};
+use raster::filter::{Backdrop, Coloring, Effect, Filter, Filters, Mix, Step};
 use raster::list::{Group, Item, List, Paint, Picture, Shape};
 use raster::mode::Mode;
 use raster::path::{Area, Rect};
@@ -127,6 +127,63 @@ fn tiles_are_parts_of_the_picture() {
     }
 }
 
+/// One of each effect, with a use of what is drawn, of nothing, of one step twice and of one within another area.
+fn of_element() -> Filter {
+    let within = |left, top, right, bottom| Some(Rect::new(left, top, right, bottom));
+    let step = |effect, from: &[Option<u32>], within| Step {
+        effect,
+        from: from.to_vec(),
+        within,
+    };
+    let steps = [
+        step(Effect::Colors(Coloring::ToLinear), &[None], None),
+        step(
+            Effect::Blur([3.0, 0.4]),
+            &[Some(0)],
+            within(4.0, 6.0, 40.0, 44.0),
+        ),
+        step(
+            Effect::Offset([5.0, -3.0]),
+            &[Some(1)],
+            within(9.5, 0.0, 60.0, 30.0),
+        ),
+        step(
+            Effect::Flood([0.1, 0.4, 0.8, 0.4]),
+            &[],
+            within(30.0, 20.0, 70.0, 60.0),
+        ),
+        step(
+            Effect::Tile(Rect::new(6.0, 8.0, 19.0, 21.0)),
+            &[Some(1)],
+            within(2.0, 2.0, 50.0, 50.0),
+        ),
+        step(Effect::Spread(true, [2.0, 1.0]), &[Some(4)], None),
+        step(
+            Effect::Mix(Mix::Mode(Mode::SrcAtop)),
+            &[Some(3), Some(5)],
+            None,
+        ),
+        step(
+            Effect::Mix(Mix::Sum([0.2, 0.5, 0.4, 0.05])),
+            &[Some(6), Some(2)],
+            within(1.0, 1.0, 63.0, 61.0),
+        ),
+        step(Effect::Spread(false, [1.0, 3.0]), &[Some(7)], None),
+        step(
+            Effect::Shadow([4.0, 4.0], [1.0, 2.0], [0.0, 0.2, 0.0, 0.5]),
+            &[Some(8)],
+            None,
+        ),
+        step(
+            Effect::Merge,
+            &[Some(9), Some(3), None],
+            within(0.0, 0.0, 64.0, 58.0),
+        ),
+        step(Effect::Colors(Coloring::ToSrgb), &[Some(10)], None),
+    ];
+    Filter::Element(steps.into())
+}
+
 /// So it is where what is beside a tile shows in it.
 #[test]
 fn tiles_of_what_is_filtered_are_parts_of_the_picture() {
@@ -146,7 +203,11 @@ fn tiles_of_what_is_filtered_are_parts_of_the_picture() {
         if !list.groups.is_empty() {
             continue;
         }
-        for steps in [steps.clone(), steps[..2].to_vec()] {
+        for steps in [
+            steps.clone(),
+            steps[..2].to_vec(),
+            vec![Filter::Blur(1.2), of_element()],
+        ] {
             let group = Group {
                 parent: list.groups.len().checked_sub(1).map(|at| at as u32),
                 opacity: 0.9,

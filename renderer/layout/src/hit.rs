@@ -8,7 +8,7 @@
 //! at the point beside its corner.
 
 use crate::fragment::{Line, Point, Shows};
-use crate::order::{Eye, Found, Order, PieceOf, Unit};
+use crate::order::{ClipTo, Eye, Found, Order, PieceOf, Unit};
 use crate::place::Laid;
 use crate::shape::{self, Cut, Edges, Shape};
 use crate::style::Position;
@@ -171,7 +171,13 @@ impl Places {
                 into: of.map.inverse(),
             }));
         places.clips.extend(found.clips.iter().map(|clip| {
-            let [corner, size] = clip.of.fragment(laid).port(clip.of.style(laid));
+            let port = || clip.of.fragment(laid).port(clip.of.style(laid));
+            let [corner, size] = match clip.to {
+                ClipTo::Sides([left, top, right, bottom]) => {
+                    [[left, top], [right - left, bottom - top]]
+                }
+                ClipTo::Port | ClipTo::Content => port(),
+            };
             let area = Area::of(clip.of, corner, size);
             (area, clip.parent)
         }));
@@ -295,7 +301,7 @@ impl Places {
 }
 
 impl Eye for Places {
-    fn enter(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+    fn enter(&mut self, laid: Laid<'_>, _: &mut Found, unit: Unit) -> Option<Unit> {
         let style = unit.own_shown(laid).style.as_deref();
         let edges = || Edges::of(laid, unit);
         let cut = style.filter(|_| unit.part.is_none());
@@ -311,7 +317,7 @@ impl Eye for Places {
         Some(Unit { clip, ..unit })
     }
 
-    fn block(&mut self, laid: Laid<'_>, unit: Unit) {
+    fn block(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
         self.sticks |= unit.style(laid).position == Position::Sticky;
         // As in Chrome 159 an image is where it is painted, and a drawing where its background is, with its elements where they are.
         let content = &laid.contents.get(unit.of).content;

@@ -57,6 +57,15 @@ impl Tile {
         to
     }
 
+    /// Has the pixels of another picture that lies in its area.
+    pub fn put(&mut self, part: &Tile) {
+        let rows = part.pixels.chunks_exact(part.area.width().max(1) as usize);
+        for (y, row) in (part.area.top..).zip(rows) {
+            let place = self.within(y, part.area.left, part.area.right);
+            self.pixels[place].copy_from_slice(row);
+        }
+    }
+
     /// Its pixels, which are gone from it.
     pub fn take(mut self) -> Vec<Pixel> {
         std::mem::take(&mut self.pixels)
@@ -82,6 +91,16 @@ impl Tile {
     pub(crate) fn row(&mut self, y: i32, left: i32, right: i32) -> &mut [Pixel] {
         let within = self.within(y, left, right);
         &mut self.pixels[within]
+    }
+
+    /// The same to be read.
+    pub(crate) fn seen(&self, y: i32, left: i32, right: i32) -> &[Pixel] {
+        &self.pixels[self.within(y, left, right)]
+    }
+
+    /// The pixel at a place inside.
+    pub(crate) fn at(&self, x: i32, y: i32) -> Pixel {
+        self.pixels[self.within(y, x, x).start]
     }
 
     fn within(&self, y: i32, left: i32, right: i32) -> Range<usize> {

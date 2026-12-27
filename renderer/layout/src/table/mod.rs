@@ -89,8 +89,7 @@ fn percent(size: &Size) -> Option<f32> {
 /// The share that a width asks for, which a greatest width may lessen: §3.8.2 "percentage contributions".
 fn share(style: &BoxStyle) -> Option<f32> {
     let own = percent(&style.size[0])?;
-    let own = percent(&style.most[0]).map_or(own, |most| own.min(most));
-    (own > 0.0).then_some(own)
+    Some(percent(&style.most[0]).map_or(own, |most| own.min(most)))
 }
 
 fn says(style: &BoxStyle) -> &TableStyle {
@@ -377,13 +376,18 @@ impl Layouter {
         let own = length(&style.size[0]).map(|width| bordered(style, width, around));
         let [least, most] = [&style.least[0], &style.most[0]]
             .map(|size| length(size).map(|width| bordered(style, width, around)));
-        let percent = share(style);
+        let percent = share(style).filter(|own| is_fixed || *own > 0.0);
+        let beside = match percent.is_some() && cell.wide == 1 && !style.by_border {
+            true => sides[LEFT] + sides[RIGHT],
+            false => ZERO,
+        };
         if is_fixed {
             let own = own.map(|own| most.map_or(own, |most| own.min(most)));
             return Some(Want {
                 least: own.unwrap_or(ZERO),
                 most: own.unwrap_or(ZERO),
                 percent,
+                beside,
                 is_fixed: own.is_some(),
             });
         }
@@ -401,6 +405,7 @@ impl Layouter {
             least: smallest,
             most: largest.max(smallest),
             percent,
+            beside,
             is_fixed: own.is_some(),
         })
     }
@@ -427,7 +432,8 @@ impl Layouter {
                     least
                 },
                 most: own.unwrap_or(least),
-                percent: share(style),
+                percent: share(style).filter(|own| *own > 0.0),
+                beside: ZERO,
                 is_fixed: own.is_some(),
             }
         };
