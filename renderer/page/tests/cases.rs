@@ -826,6 +826,11 @@ fn observers_hear_scripts_and_the_parser_as_in_chrome() {
 }
 
 #[test]
+fn a_noscript_has_no_box_where_scripts_run() {
+    check("noscript");
+}
+
+#[test]
 fn boxes_are_where_chrome_has_them() {
     check("boxes");
 }
