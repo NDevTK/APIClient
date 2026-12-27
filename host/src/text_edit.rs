@@ -1,6 +1,7 @@
 //! A line of text a person edits with the keyboard, in a surface the zone draws: the omnibox and the solver panel's fields.
 
 use apiclient_window::Key;
+use apiclient_window::clipboard::{self, Selection};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextEdit {
@@ -42,8 +43,28 @@ impl TextEdit {
         self.text.split_at(self.at(self.caret))
     }
 
+    /// The command of a key that is pressed with Control: all of it is chosen, or what is chosen goes to the clipboard. Whether it is one of
+    /// these. A paste comes as a key that enters its text.
+    fn command(&mut self, key: &str) -> bool {
+        match key {
+            "a" => self.all = !self.text.is_empty(),
+            "c" | "x" if self.all => {
+                let on = Selection::Clipboard;
+                // Where the system has it not, what was chosen stays.
+                if clipboard::write_text(on, &self.text).is_ok() && key == "x" {
+                    *self = TextEdit::default();
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// The pressed key `k` taken by the edit; whether it was one the edit has a use for.
     pub fn key(&mut self, k: &Key) -> bool {
+        if k.modifiers.control || k.modifiers.meta {
+            return self.command(&k.key.to_ascii_lowercase());
+        }
         let mut n = self.text.chars().count();
         let selected = std::mem::take(&mut self.all);
         if selected {

@@ -1,0 +1,55 @@
+# Google Chrome for Testing 159.0.8154.112
+c
+copy line true true true ClipboardEvent  "" false none uninitialized
+x
+cut line true true true ClipboardEvent  "" false none uninitialized
+  beforeinput line deleteByCut null null true "one two"
+  input line deleteByCut null null false " two"
+v
+paste area true true true ClipboardEvent text/plain "one" true none uninitialized
+  beforeinput area insertFromPaste "one" null true "x\ny"
+  input area insertFromPaste "one" null false "xone\ny"
+c
+copy B true true true ClipboardEvent  "" false none uninitialized
+x
+cut B true true true ClipboardEvent  "" false none uninitialized
+v
+paste B true true true ClipboardEvent text/plain "text" true none uninitialized
+v
+paste line true true true ClipboardEvent text/plain "text" true none uninitialized
+  beforeinput line insertFromPaste "text" null true " two"
+  input line insertFromPaste "text" null false " texttwo"
+c
+copy own true true true ClipboardEvent  "" false none uninitialized
+v
+paste stops true true true ClipboardEvent text/plain "set by the page" true none uninitialized
+  stops 1
+c
+x
+v
+paste stops true true true ClipboardEvent text/plain "set by the page" true none uninitialized
+  stops 1
+c
+copy read true true true ClipboardEvent  "" false none uninitialized
+x
+cut read true true true ClipboardEvent  "" false none uninitialized
+v
+paste read true true true ClipboardEvent text/plain "read" true none uninitialized
+c
+copy BODY true true true ClipboardEvent  "" false none uninitialized
+v
+paste BODY true true true ClipboardEvent text/plain "read" true none uninitialized
+c
+copy lines true true true ClipboardEvent  "" false none uninitialized
+v
+paste line true true true ClipboardEvent text/plain "two\n" true none uninitialized
+  beforeinput line insertFromPaste "two\n" null true " texttwo"
+  input line insertFromPaste "two" null false " twotexttwo"
+v
+paste short true true true ClipboardEvent text/plain "two\n" true none uninitialized
+  beforeinput short insertFromPaste "two\n" null true "ab"
+  input short insertFromPaste "tw" null false "atwb"
+v
+paste number true true true ClipboardEvent text/plain "two\n" true none uninitialized
+  beforeinput number insertFromPaste "two\n" null true "1"
+  input number insertFromPaste null null false "1"
