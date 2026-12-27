@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}.f{display:flex}b,i{font:inherit}b{float:left;width:30px;height:10px}p,div{margin:0}</style><body><div id=r></div>
+<script>/*print*/
+const num = n => +n.toFixed(3);
+const show = (css, html) => {
+  r.innerHTML = `<div class=f style="${css}">${html}</div>`;
+  const all = [...r.querySelectorAll("*")].map(e => { const q = e.getBoundingClientRect(); return e.localName + " " + [q.x, q.y, q.width, q.height].map(num); });
+  print(css, "|", html, "=>", all.join("; "));
+};
+// An item is as high as in the container's width, and as wide as its line lets it be.
+const two = "<b></b><b></b>", words = "xx xx xx";
+for (const wrap of ["column wrap", "column wrap-reverse", "column", "column nowrap"]) for (const align of ["start", "end", "center", "stretch", ...(wrap.includes("reverse") ? [] : ["baseline"])]) {
+  show(`flex-flow:${wrap};width:40px`, `<p style="align-self:${align}">${two}</p><p style="width:70px;height:5px"></p>`);
+  show(`flex-flow:${wrap};width:40px`, `<p style="align-self:${align}">${words}</p><p style="width:70px;height:5px"></p>`);
+}
+show("flex-flow:column wrap;width:40px;align-content:start", `<p style="align-self:start">${two}</p><p style="width:70px;height:5px"></p>`);
+show("flex-flow:column wrap;width:120px", `<p style="align-self:start">${two}${two}</p>`);
+show("flex-flow:column wrap;width:40px", `<p style="align-self:start;margin:0 5px">${two}</p><p style="width:70px;height:5px"></p>`);
+show("flex-flow:column wrap;width:40px", `<p style="align-self:start;max-width:50px">${two}</p><p style="width:70px;height:5px"></p>`);
+show("flex-flow:column wrap;width:40px", `<p style="align-self:start"><div style="display:flow-root">${two}</div></p><p style="width:70px;height:5px"></p>`);
+show("flex-flow:column wrap;width:40px;height:25px", `<p style="align-self:start">${two}</p><p style="width:70px;height:15px"></p>`);
+show("flex-flow:column wrap;width:40px", `<p style="align-self:start;width:fit-content">${words}</p><p style="width:min-content">${words}</p><p style="width:70px;height:5px"></p>`);
+</script>

@@ -1434,3 +1434,8 @@ fn the_first_letter_of_a_text_is_that_of_chrome() {
 fn columns_in_columns_break_where_they_do_in_chrome() {
     check("columns-nested");
 }
+
+#[test]
+fn an_item_fits_in_its_line_as_in_chrome() {
+    check("flex-lines");
+}
