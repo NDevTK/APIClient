@@ -139,6 +139,7 @@ pub mod url_record;
 pub mod validity;
 pub mod view;
 pub mod visit;
+pub mod web_socket;
 pub mod window;
 pub mod xpath;
 
@@ -187,6 +188,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<url::Of>(),
     Kind::of::<search_params::Params>(),
     Kind::of::<exchange::Exchange>(),
+    Kind::of::<web_socket::Socket>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
@@ -638,6 +640,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         focus::WINDOW,
         view::WINDOW,
     ]),
+    (Home::WebSocket, &[web_socket::MEMBERS]),
         (Home::WheelEvent, &[event::NEW_ONE, keyboard::WHEEL]),
     (Home::WritableStream, &[streams::WRITABLE]),
     (Home::WritableStreamDefaultController, &[streams::SINK_CONTROLLER]),
