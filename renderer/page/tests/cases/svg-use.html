@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>body { margin: 0 } svg { display: block } .s { stroke: blue; fill: green }</style>
+<svg id="a" width="200" height="100"><use id="one" href="sprite.svg?20#icon" width="20" height="20" onload="told(event)" onerror="told(event)" /><use id="two" xlink:href="sprite.svg?20#group" x="30" onload="told(event)" onerror="told(event)" /><use id="again" href="sprite.svg?20#again" y="30" onload="told(event)" onerror="told(event)" /><use id="whole" href="sprite.svg?20" x="100" onload="told(event)" onerror="told(event)" />
+<use id="nothing" href="sprite.svg?20#nothing" onload="told(event)" onerror="told(event)" /><use id="missing" href="missing.svg?40#icon" onload="told(event)" onerror="told(event)" /><use id="plain" href="scroll.txt?50#icon" onload="told(event)" onerror="told(event)" /><g id="local"><rect width="7" height="8" /></g><use id="own" href="#local" x="150" onload="told(event)" /></svg>
+<script>
+  // Chrome tells them in the order of a set of addresses.
+  let heard = []; const told = (event) => heard.push(`${event.type} ${event.target.id} ${event.bubbles}`), say = () => { print(heard.sort().join(' | ')); heard = []; };
+  const id = (name) => document.getElementById(name), box = (r) => { const { x, y, width, height } = r.getBBox(); return [x, y, width, height].map((v) => +v.toFixed(2)).join(); };
+  const make = (name, href) => { const r = document.createElementNS('http://www.w3.org/2000/svg', 'use'); r.id = name; r.onload = r.onerror = told; r.setAttribute('href', href); return r; };
+  const lone = make('lone', 'sprite.svg?60#icon');
+  addEventListener('load', () => {
+    print('window', window.ran); setTimeout(() => {
+      say();
+      for (const name of ['one', 'two', 'again', 'whole', 'nothing', 'missing', 'plain', 'own']) print(name, box(id(name)));
+      print([[5, 10], [35, 5], [25, 35], [105, 5], [1, 1], [152, 2]].map(([x, y]) => document.elementFromPoint(x, y).id).join());
+      id('a').append(lone); lone.setAttribute('width', 10); lone.setAttribute('height', 10); print(box(lone));
+      id('one').setAttribute('href', '#local'); print(box(id('one'))); id('one').setAttribute('href', 'sprite.svg?20#group'); id('two').setAttributeNS('http://www.w3.org/1999/xlink', 'href', 'missing.svg?5');
+      setTimeout(() => { print(box(id('one')), box(id('two'))); say(); }, 100);
+    }, 50);
+  });
+</script>

@@ -94,9 +94,19 @@ impl Vectors {
     }
 
     /// The list with what its images of such files show.
-    pub fn laid(&mut self, files: &Files, list: List) -> List {
+    pub fn laid(&mut self, files: &Files, mut list: List) -> List {
         self.lists.turn();
         self.pixels.turn();
+        for swatch in 0..list.swatches.len() {
+            list.swap(swatch);
+            list = self.filled(files, list);
+            list.swap(swatch);
+        }
+        self.filled(files, list)
+    }
+
+    /// The same but for what is in its swatches.
+    fn filled(&mut self, files: &Files, list: List) -> List {
         let vector_of = |item: &Item| match &item.paint {
             Paint::Image(of) => vector(files, of),
             Paint::Repeated(of) => match &of.motif {
@@ -180,6 +190,8 @@ impl Vectors {
 mod tests {
     use super::*;
     use raster::image::Album;
+    use raster::list::{Swatch, Transform};
+    use raster::pattern::Pattern;
     use renderer_faces::Shared;
 
     const FILE: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 1'><rect width='1' height='1' fill='red'/></svg>";
@@ -241,10 +253,12 @@ mod tests {
         let alone = vectors.laid(&files, item(Rect::new(4.0, 2.0, 16.0, 10.0), alone));
         let places = [[3, 5], [4, 5], [7, 9], [8, 5]];
         assert_eq!(reds(&files, &alone, places), [false, true, true, false]);
-        let motif = Motif::Image(Stretched {
+        let of = Stretched {
             from: Rect::new(0.0, 0.0, 300.0, 150.0),
             ..of
-        });
+        };
+        let whole = Paint::Image(Box::new(of.clone()));
+        let motif = Motif::Image(of);
         let tile = Rect::new(0.0, 0.0, 4.0, 2.0);
         let paint = Paint::Repeated(Box::new(Repeated {
             tile,
@@ -255,6 +269,32 @@ mod tests {
         assert_eq!(
             reds(&files, &all, [[1, 1], [2, 1], [9, 13], [11, 13]]),
             [true, false, true, false]
+        );
+        // The same within what a pattern repeats each four pixels.
+        let mut list = item(
+            Rect::new(0.0, 0.0, 20.0, 20.0),
+            Paint::Pattern(Box::new(Pattern {
+                swatch: 0,
+                size: [4.0, 2.0],
+                matrix: Matrix::shift(1.0, 0.0),
+                alpha: 1.0,
+            })),
+        );
+        let mut shown = item(Rect::new(0.0, 0.0, 4.0, 2.0), whole);
+        shown.items[0].transform = Some(0);
+        list.swatches.push(Swatch {
+            transforms: vec![Transform {
+                parent: None,
+                matrix: Matrix::IDENTITY,
+            }],
+            clips: Vec::new(),
+            groups: Vec::new(),
+            items: shown.items,
+        });
+        let all = vectors.laid(&files, list);
+        assert_eq!(
+            reds(&files, &all, [[1, 1], [2, 1], [9, 13], [11, 13]]),
+            [true, true, true, false]
         );
     }
 

@@ -1,6 +1,6 @@
 //! What differs between two pictures, so that only the tiles are drawn again that show some of it.
 
-use super::{Clip, Group, Item, List, Node, Picture, Transform, is_near};
+use super::{Clip, Group, Item, List, Node, Paint, Picture, Transform, is_near};
 use crate::filter::{Backdrop, Filters};
 use crate::path::Area;
 use std::ops::{Deref, Range};
@@ -106,6 +106,8 @@ struct Same {
     transforms: Vec<bool>,
     clips: Vec<bool>,
     groups: Vec<bool>,
+    /// Whether all swatches are.
+    swatches: bool,
 }
 
 /// Which nodes of a tree are as those of another: each by itself, and all that are around it. A node may stand before its parent.
@@ -151,6 +153,7 @@ impl Same {
             transforms: Vec::new(),
             clips: Vec::new(),
             groups: Vec::new(),
+            swatches: own.swatches == other.swatches,
         };
         let all = [&own.transforms[..], &other.transforms];
         same.transforms = within(
@@ -226,6 +229,7 @@ impl Same {
             && *mode == of.mode
             && *shape == of.shape
             && *paint == of.paint
+            && (self.swatches || !matches!(paint, Paint::Pattern(_)))
     }
 
     fn transform(&self, own: Node, of: Node) -> bool {

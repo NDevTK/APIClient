@@ -482,7 +482,7 @@ fn asking(
         destination: match *destination {
             For::None => Destination::None,
             For::Script => Destination::Script,
-            For::Image => Destination::Image,
+            For::Image | For::Drawing => Destination::Image,
             For::Style => Destination::Style,
             For::Json => Destination::Json,
             For::Text => Destination::Text,

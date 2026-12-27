@@ -15,7 +15,7 @@ use crate::style::tokenized;
 use crate::tree::is_connected;
 use crate::visit::Window;
 use crate::{address, body, document, fonts, imports, media};
-use crate::{platform, script, stylesheet, tasks, window};
+use crate::{platform, script, stylesheet, svg_files, tasks, window};
 use ::fonts::Face;
 use encoding::Encoding;
 use renderer_base::hash::Seeded;
@@ -729,7 +729,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         }
         None => None,
     };
-    let trees = match node::has_shadows(mem, document) {
+    let mut trees = match node::has_shadows(mem, document) {
         true => {
             let from = (document, base.as_ref());
             let old = changed.as_deref().zip(old.as_deref());
@@ -737,6 +737,11 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         }
         false => Vec::new(),
     };
+    let files = svg_files::documents(interpreter, mem);
+    let files = files
+        .into_iter()
+        .map(|root| of_file(interpreter, mem, root, sizes));
+    trees.extend(files.collect::<Vec<_>>());
     let layouts = &mut thread(interpreter).sheets.layouts;
     // Each text is another where its face is.
     let kept = old.as_ref().filter(|old| old.faces == faces);
@@ -802,6 +807,36 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     new
 }
 
+/// Has the rules of the browser alone ready, behind which those of a tree stand.
+fn make_browsers(interpreter: &mut Interpreter<'_>, sizes: Window) {
+    if thread(interpreter).sheets.browser.is_none() {
+        let sheet = browsers(interpreter);
+        let used = Used::whole(Origin::Browser, sheet, None);
+        let rules = Rules::new(vec![used], &media::machine(sizes));
+        thread(interpreter).sheets.browser = Some(Arc::new(rules));
+    }
+}
+
+/// The rules of the document of a file that `use` elements name: see `svg_files`.
+fn of_file(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    root: Ref<Node>,
+    sizes: Window,
+) -> Within {
+    make_browsers(interpreter, sizes);
+    let address = text::whole(interpreter.store, mem, node::address(mem, root)).to_string();
+    let base = Base::of(&address, node::encoding(mem, root)).map(Arc::new);
+    let (mut used, owners) = sheets(interpreter, mem, root, base.as_ref());
+    used.remove(0);
+    Within {
+        root,
+        rules: tree_rules(interpreter, used, sizes),
+        owners: owners.into(),
+        adopted: stylesheet::adopted(interpreter.store, mem, root),
+    }
+}
+
 /// The shadow trees that are connected to the document, with the sheets of each. `old`: what was there before these nodes changed.
 fn within(
     interpreter: &mut Interpreter<'_>,
@@ -810,12 +845,7 @@ fn within(
     sizes: Window,
     old: Option<(&[Ref<Node>], &Styled)>,
 ) -> Vec<Within> {
-    if thread(interpreter).sheets.browser.is_none() {
-        let sheet = browsers(interpreter);
-        let used = Used::whole(Origin::Browser, sheet, None);
-        let rules = Rules::new(vec![used], &media::machine(sizes));
-        thread(interpreter).sheets.browser = Some(Arc::new(rules));
-    }
+    make_browsers(interpreter, sizes);
     // Each root with what is known of it.
     let mut all: Vec<(Ref<Node>, Option<Within>)> = Vec::new();
     let mut open = match old {
@@ -823,6 +853,8 @@ fn within(
         Some((changed, old)) => {
             let kept = old.trees.iter();
             let kept = kept.filter(|of| mem.stands(of.root));
+            // Those of files are `of_file`'s.
+            let kept = kept.filter(|of| !mem.get(of.root).is_a(Kind::Document));
             let kept = kept.filter(|of| is_connected(mem, mem.get(of.root).host()));
             for of in kept {
                 let known = (&of.owners[..], &of.adopted[..]);

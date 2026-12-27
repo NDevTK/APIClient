@@ -1,0 +1,29 @@
+# Google Chrome for Testing 159.0.8154.112
+before none 3px rgb(0, 0, 0) 0px / none 3px rgb(0, 0, 0) 0px
+outline a true solid 9px rgb(255, 0, 0) 4px
+outline s true solid 9px rgb(255, 0, 0) 4px
+outline i true solid 9px rgb(255, 0, 0) 4px
+outline b true solid 9px rgb(255, 0, 0) 4px
+outline c true solid 9px rgb(255, 0, 0) 4px
+outline m true solid 9px rgb(255, 0, 0) 4px
+outline d true solid 9px rgb(255, 0, 0) 4px
+outline w true solid 9px rgb(255, 0, 0) 4px
+focus b b true auto 1px rgb(16, 16, 16) 0px / none 3px rgb(0, 0, 0) 0px
+focus c c true auto 1px rgb(16, 16, 16) 1px / none 3px rgb(0, 0, 0) 0px
+focus d d true auto 1px rgb(16, 16, 16) 0px / none 3px rgb(0, 0, 0) 0px
+dark auto 1px rgb(238, 238, 238) 0px
+blur none 3px rgb(255, 255, 255) 0px true
+thick dashed / dashed 5px rgb(0, 0, 0) 0px
+1.6px auto / auto 1px rgb(0, 0, 0) 0px
+""
+red / none 3px rgb(255, 0, 0) 0px
+solid 3px rgb(0, 0, 0) -2px
+input true auto 1px rgb(16, 16, 16) 0px
+checkbox true auto 1px rgb(16, 16, 16) 2px
+radio true auto 1px rgb(16, 16, 16) 2px
+select true auto 1px rgb(16, 16, 16) 0px
+textarea true auto 1px rgb(16, 16, 16) 0px
+iframe true none 3px rgb(0, 0, 0) 0px
+summary true auto 1px rgb(16, 16, 16) 0px
+body true none 3px rgb(0, 0, 0) 0px
+hit  a

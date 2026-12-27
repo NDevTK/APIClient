@@ -118,9 +118,11 @@ impl Scopes {
         trees.filter(|(_, set)| self.get(*set).asks_context)
     }
 
-    /// Those for the element's own tree.
+    /// Those for the element's own tree: a shadow tree, or that of another document, whose elements a `use` shows: SVG 2 §5.6.
     pub(crate) fn of(&self, mem: &Mem, r: Ref<Node>) -> Sets {
-        let Some(root) = shadow::tree_of(mem, r) else {
+        let document = mem.get(r).owner();
+        let other = || self.trees.contains_key(&document).then_some(document);
+        let Some(root) = shadow::tree_of(mem, r).or_else(other) else {
             return Sets {
                 row: [DOCUMENT; 2],
                 count: 1,

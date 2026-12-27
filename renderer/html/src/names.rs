@@ -48,6 +48,8 @@ pub struct Names {
     /// The attribute that makes an element of HTML a custom one: HTML §4.13.1.
     pub is: QName,
     pub style: QName,
+    /// SVG 2 §5.6 The use element, which may ask for a file.
+    pub uses: QName,
 }
 
 impl Names {
@@ -81,6 +83,7 @@ impl Names {
             ),
             is: QName::plain(store.name("is")),
             style: QName::plain(store.name("style")),
+            uses: QName::svg(store.name("use")),
         }
     }
 

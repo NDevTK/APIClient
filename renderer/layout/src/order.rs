@@ -6,6 +6,7 @@
 
 use crate::apart::{self, Apart};
 use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
+use crate::outline::is_ringed;
 use crate::place::{Laid, Within};
 use crate::shape;
 use crate::stacking::{is, is_decorated, is_out, stacks};
@@ -164,6 +165,28 @@ pub struct Group {
     /// The groups of what floats.
     pub floats: Vec<u32>,
     pub contents: Vec<Contents>,
+    /// What has an outline, each behind those in it, as PaintPhase::kOutline comes to them.
+    pub outlines: Vec<Ringed>,
+}
+
+/// A box with an outline, or by its item an inline box in the lines of one, whose corner is then that of what is in the box.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Ringed {
+    pub unit: Unit,
+    pub item: Option<u32>,
+}
+
+impl Ringed {
+    /// The one whose style has the outline.
+    pub fn shown(self, laid: Laid<'_>) -> ShownId {
+        match self.item {
+            Some(item) => {
+                let kid = self.unit.shown(laid).kids[item as usize];
+                kid.expect("an inline box shows something")
+            }
+            None => self.unit.shown,
+        }
+    }
 }
 
 /// What stands before the blocks and floats.
@@ -214,6 +237,8 @@ enum Of {
     Rules(u32),
     /// An inline box that is painted by itself.
     Part,
+    /// One whose outline lies on those of all that is in it.
+    Outline(u32),
 }
 
 impl Unit {
@@ -276,6 +301,11 @@ impl Walk {
             self.part(laid, found, unit);
             return None;
         }
+        if let Of::Outline(group) = of {
+            let outlines = &mut self.context.groups[group as usize].outlines;
+            outlines.push(Ringed { unit, item: None });
+            return None;
+        }
         if unit.part.is_some() {
             self.lines(laid, found, unit, 0);
             return None;
@@ -284,6 +314,9 @@ impl Walk {
         let unit = found.clipped(laid, unit);
         let blocks = &mut self.context.groups[group as usize].blocks;
         blocks.push(Block::Own(unit));
+        if is_ringed(laid, unit.shown) {
+            self.open.push((unit, Of::Outline(group)));
+        }
         let (style, fragment) = (unit.style(laid), unit.fragment(laid));
         if style.skips {
             return None;
@@ -394,8 +427,9 @@ impl Walk {
                             decorations,
                             of: None,
                         }));
-                        let pieces = lines.iter().flat_map(|line| &line.pieces);
-                        self.boxes(laid, found, &around, group, pieces);
+                        let pieces = || lines.iter().flat_map(|line| &line.pieces);
+                        self.outlines(laid, around, group, pieces());
+                        self.boxes(laid, found, &around, group, pieces());
                     }
                     Some(all) => {
                         let apart = Apart { all, decorations };
@@ -434,6 +468,7 @@ impl Walk {
         };
         let start = self.open.len();
         let piece = |[line, piece]: &[u32; 2]| &lines[*line as usize].pieces[*piece as usize];
+        self.outlines(laid, unit, group, own.pieces.iter().map(piece));
         self.boxes(laid, found, &unit, group, own.pieces.iter().map(piece));
         let kids = &unit.shown(laid).kids;
         self.open.extend(own.within.iter().map(|number| {
@@ -454,6 +489,49 @@ impl Walk {
             };
             std::cmp::Reverse(item)
         });
+    }
+
+    /// Puts those inline boxes into the group that have an outline and a part among these pieces.
+    fn outlines<'a>(
+        &mut self,
+        laid: Laid<'_>,
+        unit: Unit,
+        group: u32,
+        pieces: impl Iterator<Item = &'a Piece>,
+    ) {
+        let kids = &unit.shown(laid).kids;
+        let is_one = |item: &u32| {
+            let kid = kids[*item as usize];
+            is_ringed(laid, kid.expect("an inline box shows something"))
+        };
+        let parts = pieces.filter(|piece| matches!(piece.shows, Shows::Inline(_)));
+        let mut own: Vec<u32> = parts.map(|piece| piece.item).filter(is_one).collect();
+        if own.is_empty() {
+            return;
+        }
+        own.sort_unstable();
+        own.dedup();
+        // One that began earlier than another and has not ended is around it.
+        let mut open = Vec::new();
+        let mut next = own.into_iter().peekable();
+        let first = *next.peek().expect("there is one");
+        let outlines = &mut self.context.groups[group as usize].outlines;
+        for (at, item) in (first..).zip(&unit.inline(laid).items[first as usize..]) {
+            match item {
+                Item::Open(..) => open.push(next.next_if_eq(&at)),
+                Item::Close => {
+                    let ended = open.pop().flatten();
+                    outlines.extend(ended.map(|item| Ringed {
+                        unit,
+                        item: Some(item),
+                    }));
+                    if open.is_empty() && next.peek().is_none() {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Opens those of the pieces of the lines that were put into the group last that are boxes.
@@ -784,6 +862,9 @@ pub trait Eye {
 
     /// A piece of a line that is no box of its own.
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
+
+    /// An outline, above all else that is in the group and is not positioned: css-ui-4 §3.
+    fn outline(&mut self, _laid: Laid<'_>, _of: Ringed, _work: &mut Work) {}
 }
 
 #[derive(Clone, Copy)]
@@ -805,6 +886,7 @@ enum Task {
     Floats(Rc<Context>, u32, usize),
     /// Of a group the box with lines, the line and the piece.
     Lines(Rc<Context>, u32, [usize; 3]),
+    Outlines(Rc<Context>, u32, usize),
     Positioned(Rc<Context>, Range<usize>),
     /// The root, one of the top layer, or one that a drawing has.
     Context(Unit),
@@ -966,6 +1048,13 @@ impl Order {
                     self.group(context, of);
                 }
             }
+            Task::Outlines(context, group, outline) => {
+                let outlines = &context.groups[group as usize].outlines;
+                if let Some(of) = outlines.get(outline).copied() {
+                    self.tasks.push(Task::Outlines(context, group, outline + 1));
+                    eye.outline(laid, of, work);
+                }
+            }
             Task::Positioned(context, mut range) => {
                 let Some(next) = range.next() else {
                     return;
@@ -1070,6 +1159,7 @@ impl Order {
         let (blocks, all) = (context.groups[0].blocks.len(), context.positioned.len());
         self.tasks.extend([
             Task::Positioned(context.clone(), below..all),
+            Task::Outlines(context.clone(), 0, 0),
             Task::Lines(context.clone(), 0, [0; 3]),
             Task::Floats(context.clone(), 0, 0),
             Task::Blocks(context.clone(), 0, 1..blocks),
@@ -1082,6 +1172,7 @@ impl Order {
     fn group(&mut self, context: Rc<Context>, group: u32) {
         let blocks = context.groups[group as usize].blocks.len();
         self.tasks.extend([
+            Task::Outlines(context.clone(), group, 0),
             Task::Lines(context.clone(), group, [0; 3]),
             Task::Floats(context.clone(), group, 0),
             Task::Blocks(context, group, 0..blocks),

@@ -110,6 +110,8 @@ pub enum Ink<'s> {
     Image(&'s Made),
     Repeated(&'s repeat::Made),
     Tiled(&'s tiled::Made<'s>),
+    /// The same, whose colours are no bytes before they are laid on what is below.
+    Pattern(&'s tiled::Made<'s>, f32),
     Shadow(&'s shadow::Made),
     /// The picture of a group, with a part of its alpha.
     Layer(&'s Tile, u8),
@@ -317,6 +319,8 @@ pub struct Painter<'t> {
     pub mode: Mode,
     /// The colour of a flat ink before it was one of bytes, which is what some modes are computed with.
     pub exact: Laid,
+    /// Whether all is laid by SkRasterPipeline's stages, as in a picture whose bytes are in another order than those of the screen.
+    pub has_stages: bool,
 }
 
 impl Painter<'_> {
@@ -341,12 +345,25 @@ impl Painter<'_> {
                         .for_each(|pixel| *pixel = pixel.map(|v| product(v, alpha)));
                 }
             }
-            Ink::Shades(..) => unreachable!("its colours are laid as they are made"),
+            Ink::Shades(..) | Ink::Pattern(..) => {
+                unreachable!("its colours are laid as they are made")
+            }
         }
         own
     }
 
     fn span(&mut self, y: i32, [left, right]: [i32; 2], first: i32, cover: u8) {
+        if let Ink::Pattern(made, alpha) = self.ink {
+            let ([x, down], mode) = ([left - self.origin[0], y - self.origin[1]], self.mode);
+            let cover = f32::from(cover) * PART;
+            for (x, pixel) in (x..).zip(self.tile.row(y, left, right)) {
+                let below = pixel.map(|v| f32::from(v) * PART);
+                *pixel = mode
+                    .lay_floats(made.exact([x, down], alpha), cover, below)
+                    .map(rounded);
+            }
+            return;
+        }
         let is_layer = matches!(self.ink, Ink::Layer(..));
         if (self.mode != Mode::SrcOver || is_layer) && !matches!(self.ink, Ink::Shades(..)) {
             if !self.mode.is_short() && matches!(self.ink, Ink::Flat(_)) {
@@ -374,17 +391,20 @@ impl Painter<'_> {
         }
         let pixels = self.tile.row(y, left, right);
         match self.ink {
-            Ink::Layer(..) => unreachable!("it was laid above"),
+            Ink::Layer(..) | Ink::Pattern(..) => unreachable!("it was laid above"),
+            Ink::Flat(color) | Ink::Glyph(color) if self.has_stages => {
+                lay_turned(&vec![color; pixels.len()], cover, pixels);
+            }
             Ink::Flat(color) => cover_with(color, cover, pixels),
             Ink::Glyph(color) => pixels.iter_mut().for_each(|p| mask_one(color, cover, p)),
             Ink::Image(made) => {
                 let mut own = vec![[0; 4]; pixels.len()];
                 let [x, y] = [left - self.origin[0], y - self.origin[1]];
-                if cover == 255 && made.lay([x, y], pixels) {
+                if cover == 255 && !self.has_stages && made.lay([x, y], pixels) {
                     return;
                 }
                 made.row([x, y], first, &mut own);
-                match made.is_straight() {
+                match made.is_straight() && !self.has_stages {
                     true => lay_row(&own, cover, pixels),
                     false => lay_turned(&own, cover, pixels),
                 }
@@ -451,7 +471,7 @@ impl Sink for Painter<'_> {
 
     fn small(&mut self, x: i32, y: i32, cover: &[u8]) {
         let made = match self.ink {
-            Ink::Image(made) if self.mode == Mode::SrcOver => made,
+            Ink::Image(made) if self.mode == Mode::SrcOver && !self.has_stages => made,
             _ => return self.row(x, y, cover),
         };
         if let Some((left, down, cover)) = self.part(x, y, cover) {
@@ -480,7 +500,7 @@ impl Sink for Painter<'_> {
 
     fn one(&mut self, x: i32, y: i32, cover: u8) {
         let color = match self.ink {
-            Ink::Flat(color) if self.mode == Mode::SrcOver => color,
+            Ink::Flat(color) if self.mode == Mode::SrcOver && !self.has_stages => color,
             _ => return self.row(x, y, &[cover]),
         };
         if let Some((x, y, _)) = self.part(x, y, &[cover]) {

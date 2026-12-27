@@ -1,14 +1,10 @@
 //! css-backgrounds-3 §3 Borders: the four sides of a box, whose widths are whole pixels.
 //!
-//! Residual. Not covered: a ring of one width whose corners are quarters of circles, which GraphicsContext::FillDRRect strokes and does not
-//! fill. The next diff builds: the stroker of `raster`, SkPathStroker. Absence shows as: a few pixels at such corners that are off
-//! Chrome's by up to twenty of 255.
-//!
 //! Residual. Not covered: a clip without smooth edges in an element that is turned or made larger, which is one of whole pixels of the
 //! element here. The next diff builds: such a clip in `raster`. Absence shows as: steps at a corner of a groove that is turned.
 
 use crate::corners::Rounded;
-use crate::line::{along, through};
+use crate::line::{along, pen, through};
 use crate::style::{Color, Line, color, line, word};
 use raster::list::Shape;
 use raster::path::{Path, Point, Rect, Rule};
@@ -65,7 +61,7 @@ fn ink_of(style: &Style, name: &str, line: Line) -> Option<Color> {
 }
 
 /// BorderEdge::EffectiveStyle: a line that has no room for its parts is a solid one.
-fn effective(line: Line, width: f32) -> Line {
+pub(crate) fn effective(line: Line, width: f32) -> Line {
     match line {
         Line::Double if width < 3.0 => Line::Solid,
         Line::Ridge | Line::Groove if width <= 1.0 => Line::Solid,
@@ -89,8 +85,28 @@ pub fn widths(style: &Style) -> [f32; 4] {
     })
 }
 
-/// The area between two contours, of which one is in the other.
+/// GraphicsContext::FillDRRect: the area between two contours, of which one is in the other. Where its width is the same everywhere and its
+/// corners are parts of circles, it is a line along its middle.
 fn ring(outer: Rounded, inner: Rounded) -> Shape {
+    let width = inner.rect.left - outer.rect.left;
+    let is_even = [
+        inner.rect.top - outer.rect.top,
+        outer.rect.right - inner.rect.right,
+        outer.rect.bottom - inner.rect.bottom,
+    ];
+    // WebCoreFloatNearlyEqual.
+    let is_near = |a: f32, b: f32| (a - b).abs() < f32::EPSILON * a.abs().max(b.abs()).max(1.0);
+    let is_simple = |corner: usize| {
+        let (outer, inner) = (outer.radius(corner), inner.radius(corner));
+        [outer, inner] == [[0.0; 2]; 2]
+            || is_near(outer[0], outer[1])
+                && is_near(inner[0], inner[1])
+                && is_near(outer[0], inner[0] + width)
+    };
+    if !outer.is_square() && is_even.iter().all(|by| *by == width) && (0..4).all(is_simple) {
+        let middle = outer.inside([width / 2.0; 4]);
+        return Shape::Line(middle.line(), pen(width, true));
+    }
     let mut path = Path::new();
     outer.add_to(&mut path);
     if !inner.rect.is_empty() {
@@ -120,7 +136,7 @@ fn meets([a, b]: [Point; 2], [c, d]: [Point; 2]) -> Option<Point> {
 }
 
 /// The rows of whole pixels whose middles lie in a polygon: a clip that is not smooth.
-fn rough(polygon: &[Point]) -> Shape {
+pub(crate) fn rough(polygon: &[Point]) -> Shape {
     let mut path = Path::new();
     let all = polygon.iter().map(|p| p.y);
     let (top, bottom) = all.fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
@@ -257,7 +273,7 @@ fn lighter(color: Color) -> Color {
     }
 }
 
-fn darker(color: Color) -> Color {
+pub(crate) fn darker(color: Color) -> Color {
     scaled(color, |greatest| (greatest - 0.33).max(0.0))
 }
 
@@ -379,6 +395,16 @@ impl Borders {
         let mut sides = [None; 4];
         sides[if is_down { 3 } else { 0 }] = own;
         Borders(sides)
+    }
+
+    /// Four of one kind, as an outline has them.
+    pub fn alike(line: Line, width: f32, color: Color) -> Borders {
+        let side = Side {
+            width,
+            line: effective(line, width),
+            color,
+        };
+        Borders([Some(side); 4])
     }
 
     /// Each side's width, or so much of it.

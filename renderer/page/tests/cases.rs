@@ -1254,6 +1254,11 @@ fn images_of_drawings_load_as_in_chrome() {
 }
 
 #[test]
+fn a_use_shows_what_another_file_has_as_in_chrome() {
+    check("svg-use");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }
@@ -1488,6 +1493,11 @@ fn a_fixed_table_has_the_columns_that_it_has_in_chrome() {
 #[test]
 fn the_units_of_a_font_come_to_what_they_do_in_chrome() {
     check("font-units");
+}
+
+#[test]
+fn an_outline_changes_no_layout() {
+    check("outlines");
 }
 
 #[test]
