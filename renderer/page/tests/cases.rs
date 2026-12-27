@@ -1273,6 +1273,11 @@ fn images_of_drawings_load_as_in_chrome() {
 }
 
 #[test]
+fn a_use_shows_what_another_file_has_as_in_chrome() {
+    check("svg-use");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }
@@ -1502,4 +1507,14 @@ fn a_text_has_the_case_that_it_has_in_chrome() {
 #[test]
 fn a_fixed_table_has_the_columns_that_it_has_in_chrome() {
     check("table-fixed");
+}
+
+#[test]
+fn the_units_of_a_font_come_to_what_they_do_in_chrome() {
+    check("font-units");
+}
+
+#[test]
+fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
+    check("scroll-bars-by-a-part");
 }

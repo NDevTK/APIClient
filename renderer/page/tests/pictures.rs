@@ -137,3 +137,10 @@ fn the_top_layer_is_painted_over_all_else() {
     let markup = include_str!("pictures/layers.html");
     check(markup, include_str!("pictures/layers.txt"), 0);
 }
+
+/// Of a box that a sibling's background is over: what a replaced element shows is in front of that, and its own background is not.
+#[test]
+fn what_replaced_elements_show_is_before_backgrounds() {
+    let markup = include_str!("pictures/front.html");
+    check(markup, include_str!("pictures/front.txt"), 0);
+}

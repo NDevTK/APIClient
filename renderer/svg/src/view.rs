@@ -34,8 +34,12 @@ pub fn aligned(text: &str) -> Option<([f32; 2], bool)> {
 
 /// The map from a view box to its viewport: SVGPreserveAspectRatio::ComputeTransform.
 pub fn fitted(tree: &Tree<'_>, element: Ref<Node>, view: [f64; 4], port: [f64; 2]) -> Flat {
+    fitted_as(tree.attribute(element, "preserveAspectRatio"), view, port)
+}
+
+/// The same by the text of the attribute.
+pub fn fitted_as(text: Option<String>, view: [f64; 4], port: [f64; 2]) -> Flat {
     let [x, y, width, height] = view;
-    let text = tree.attribute(element, "preserveAspectRatio");
     let scales = [port[0] / width, port[1] / height];
     let Some((shares, is_slice)) = aligned(&text.unwrap_or_default()) else {
         return scaled(scales).after(&Flat::shift([-x, -y]));

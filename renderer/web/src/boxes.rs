@@ -16,7 +16,7 @@ use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{image, platform, rendering, window};
+use crate::{image, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -299,6 +299,7 @@ impl Making {
                         style: &|_| unreachable!("no transform is asked for at rest"),
                         style_in: &|_, _| unreachable!("nothing is drawn"),
                         drawn: |_, _, _| unreachable!("no transform is asked for at rest"),
+                        file: &|_| unreachable!("nothing is drawn"),
                         natural: &|_| unreachable!("nothing is drawn"),
                         scrolled: &|_| Point::default(),
                         base: Point::default(),
@@ -547,6 +548,13 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
         sheets::forget(s.mem);
         return Err(Next::More);
     }
+    // Those that it has of a font that was not measured are half an em for the time being.
+    if sheets::measures(s.interpreter, &styled) == There::Comes {
+        return Err(Next::Outside);
+    }
+    if styled.is_old() {
+        return Err(Next::More);
+    }
     if styled.boxes.is_done() {
         return Ok(styled);
     }
@@ -561,6 +569,7 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
         }
         Ok(Poll::Ready(There::Comes)) => Err(Next::Outside),
         Ok(Poll::Ready(There::Never)) => Err(Next::Gap(NO_FONT)),
+        Ok(Poll::Ready(There::Yes)) if styled.asks_fonts() => Err(Next::More),
         Ok(Poll::Ready(There::Yes)) => Ok(styled),
     }
 }
@@ -573,14 +582,22 @@ pub fn for_picture(
     work: &mut Work,
 ) -> Poll<There> {
     animation::tick(interpreter, mem);
-    let styled = sheets::styled(interpreter, mem);
-    while !styled.boxes.is_done() {
+    loop {
+        let styled = sheets::styled(interpreter, mem);
+        if sheets::measures(interpreter, &styled) == There::Comes {
+            return Poll::Ready(There::Comes);
+        }
+        if styled.is_old() {
+            continue;
+        }
+        if styled.boxes.is_done() {
+            return Poll::Ready(There::Yes);
+        }
         match go_on(interpreter, mem, &styled, Until::Lines, work) {
             Err(_) | Ok(Poll::Ready(There::Yes)) => {}
             Ok(step) => return step,
         }
     }
-    Poll::Ready(There::Yes)
 }
 
 /// Has a world that was forked from another make its own boxes, unless those of that one are made: the other's go on by its answers.
@@ -834,7 +851,8 @@ pub fn view<R>(
     let style = |r| styled.whole_style(&answers, r, None);
     let style_in = |r, around: &Arc<Style>| styled.style_in(&answers, r, around);
     let kept = |r| kept(store, mem, scrolled, r);
-    let image = thread(interpreter).image;
+    let (image, drawing) = (thread(interpreter).image, thread(interpreter).drawing);
+    let file = |r| svg_files::document(store, mem, r, drawing);
     let natural = |r| image::in_drawing(store, mem, r, image);
     let view = View {
         laid: Laid {
@@ -847,6 +865,7 @@ pub fn view<R>(
             style: &style,
             style_in: &style_in,
             drawn: renderer_svg::place::foreign,
+            file: &file,
             natural: &natural,
             scrolled: &kept,
             base: Point::default(),

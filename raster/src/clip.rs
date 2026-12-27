@@ -4,6 +4,7 @@
 use crate::fill::fill;
 use crate::list::Shape;
 use crate::matrix::Matrix;
+use crate::middle;
 use crate::path::{Area, Path, Rect, Rule};
 use crate::rows::Sink;
 use crate::tile::product;
@@ -71,7 +72,10 @@ impl Region {
         let around = path.bounds().map_or(Area::default(), Rect::outside);
         let area = self.area.meet(around);
         let mut builder = Builder::new(area);
-        fill(path, rule, area, true, &mut builder);
+        match shape {
+            Shape::Whole(of) => middle::fill(of.corners(matrix), area, &mut builder),
+            _ => fill(path, rule, area, true, &mut builder),
+        }
         let (area, mask) = match &self.mask {
             None => builder.mask(),
             Some(before) => {

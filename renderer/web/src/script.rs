@@ -13,6 +13,7 @@ use crate::member::{Act, Built, attribute, does, web};
 use crate::module;
 use crate::player;
 use crate::request::{self, How, Request, Use, request};
+use crate::svg_files;
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
 use crate::window;
@@ -90,6 +91,7 @@ pub fn changed(
     }
     links::changed(interpreter, mem, r, name);
     image::changed(interpreter, mem, r, name);
+    svg_files::changed(interpreter, mem, r, name);
     frames::changed(interpreter, mem, r, name);
     player::changed(interpreter, mem, r, name, is_set);
     canvas::changed(interpreter, mem, r, name);
@@ -340,7 +342,7 @@ pub fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<
             let deferred = of.deferred.push(mem, me);
             mem.edit(all).deferred = deferred;
         }
-        Use::Image | Use::Backdrop => of.images += 1,
+        Use::Image | Use::Backdrop | Use::Drawing => of.images += 1,
         _ => {}
     }
 }

@@ -1,0 +1,18 @@
+# Google Chrome for Testing 159.0.8154.112
+ | ex 240px ch 299.984px cap 240px ic 299.984px rex 160px rch 199.984px rcap 160px ric 199.984px em 300px rem 200px
+font-size: 16px | ex 128px ch 160px cap 128px ic 160px rex 160px rch 199.984px rcap 160px ric 199.984px em 160px rem 200px
+font-size: 2ex | ex 384px ch 480px cap 384px ic 480px rex 160px rch 199.984px rcap 160px ric 199.984px em 480px rem 200px
+font-size: 2cap | ex 384px ch 480px cap 384px ic 480px rex 160px rch 199.984px rcap 160px ric 199.984px em 480px rem 200px
+font-size: 2rex | ex 256px ch 320px cap 256px ic 320px rex 160px rch 199.984px rcap 160px ric 199.984px em 320px rem 200px
+font-size: 13.3px | ex 106.391px ch 132.953px cap 106.391px ic 132.953px rex 160px rch 199.984px rcap 160px ric 199.984px em 133px rem 200px
+font-size: 0 | ex 0px ch 0px cap 0px ic 0px rex 160px rch 199.984px rcap 160px ric 199.984px em 0px rem 200px
+width: calc(3ch + 1ex) | 113.984px 30px undefined 0px 0px none 0px normal
+line-height: 2ex; width: 1lh | 48px 48px undefined 0px 0px none 0px normal
+--l: 3ch; width: var(--l) | 89.9844px 30px undefined 0px 0px none 0px normal
+--l: 3ch; font-size: 5px; width: var(--l) | 15px 5px undefined 0px 0px none 0px normal
+margin-left: -2ex; width: 5px | 5px 30px undefined -48px 0px none 0px normal
+border: 1ex solid | 1232px 30px undefined 0px 24px none 0px normal
+transform: translate(1ex, 2ch) | 1280px 30px undefined 0px 0px matrix(1, 0, 0, 1, 24, 59.9999) 0px normal
+text-indent: 3ex | 1280px 30px undefined 0px 0px none 72px normal
+letter-spacing: .1ch | 1280px 30px undefined 0px 0px none 0px 3px
+2px

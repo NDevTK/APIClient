@@ -22,6 +22,7 @@ pub mod matrix;
 mod middle;
 pub mod mode;
 pub mod path;
+pub mod pattern;
 mod rect;
 pub mod repeat;
 mod root;

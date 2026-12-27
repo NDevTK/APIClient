@@ -263,6 +263,8 @@ pub struct Web {
     pub player: Machine,
     /// `image::updates`.
     pub image_updates: Machine,
+    /// `svg_files::drawn`.
+    pub drawn: Machine,
     /// Those of `own_page`.
     pub fill: Machine,
     pub nears: Machine,
@@ -379,6 +381,8 @@ pub struct Thread {
     pub request: Name,
     /// The key under which an element keeps its `image::Loader`.
     pub image: Name,
+    /// The key under which a `use` keeps its `svg_files::File`.
+    pub drawing: Name,
     /// The key under which a video or a sound keeps its `player::Player`.
     pub player: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
@@ -1115,6 +1119,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let fill = machine(&mut tables, "fill", 1, crate::own_page::fill);
     let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
+    let drawn = machine(&mut tables, "drawn", 1, crate::svg_files::drawn);
     let decode = machine(&mut tables, "decode", 3, crate::image::decode);
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
         crate::node::clone(s, false)
@@ -1266,6 +1271,7 @@ pub fn tables(is_asked: bool) -> Tables {
         clone_node,
         player,
         image_updates,
+        drawn,
         fill,
         nears,
         decode,
@@ -1380,6 +1386,7 @@ pub fn tables(is_asked: bool) -> Tables {
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),
             image: platform::own_name(store, "image"),
+            drawing: platform::own_name(store, "drawing"),
             player: platform::own_name(store, "player"),
             scrolled: platform::own_name(store, "scrolled"),
             canvas: platform::own_name(store, "canvas"),

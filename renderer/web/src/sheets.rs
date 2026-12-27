@@ -15,12 +15,13 @@ use crate::style::tokenized;
 use crate::tree::is_connected;
 use crate::visit::Window;
 use crate::{address, body, document, fonts, imports, media};
-use crate::{platform, script, stylesheet, tasks, window};
+use crate::{platform, script, stylesheet, svg_files, tasks, window};
+use ::fonts::Face;
 use encoding::Encoding;
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
-use renderer_css::compute::Environment;
+use renderer_css::compute::{Environment, Fonts, Shares, Wide};
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
 use renderer_css::keyframes;
@@ -46,7 +47,8 @@ use renderer_js::object::{Object, Row, tag};
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_layout::style::PageFaces;
+use renderer_layout::lines::There;
+use renderer_layout::style::{PageFaces, TextStyle};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -77,6 +79,8 @@ pub struct Read {
     /// The browser's rules alone, and those of shadow trees by the places of their sheets in memory and the size of the window.
     browser: Option<Arc<Rules>>,
     trees: HashMap<(Vec<Place>, [u32; 2]), Arc<Rules>, Seeded>,
+    /// What the units of fonts are, by the page's own faces, which stand before those of the system.
+    fonts: HashMap<Arc<PageFaces>, Arc<Fonts>, Seeded>,
     layouts: Option<Arc<Mutex<Layouts>>>,
 }
 
@@ -105,6 +109,7 @@ pub struct Styled {
     owners: Arc<[Ref<Node>]>,
     /// The page's own faces.
     faces: Arc<PageFaces>,
+    fonts: Arc<Fonts>,
     /// The sheets that the document has adopted, whose array a script writes without a change of the document.
     adopted: Vec<Ref<Object>>,
 }
@@ -652,6 +657,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             of.adopted == adopted
         };
         let is_so = (old.seen, old.sizes) == (seen, sizes) && old.adopted == adopted;
+        let is_so = is_so && !old.fonts.is_old();
         is_so && old.trees.iter().all(is_same)
     };
     if let Some(all) = mem.derived::<All>()
@@ -683,9 +689,12 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let base = text::whole(interpreter.store, mem, base).to_string();
     let base = Base::of(&base, node::encoding(mem, document));
     let is_quirky = mem.get(document).has(flag::QUIRKS);
+    let faces = fonts::of_page(interpreter, mem);
+    let fonts = fonts_of(interpreter, &faces);
     let stand = changed.as_ref().zip(old.as_ref()).filter(|(changed, old)| {
         old.base.as_deref() == base.as_ref()
             && old.is_quirky == is_quirky
+            && old.fonts == fonts
             && old.adopted == adopted
             && !old.has_other_sheets(mem, None, (&old.owners, &old.adopted), changed)
     });
@@ -699,7 +708,14 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         None => {
             let base = base.map(Arc::new);
             let (used, owners) = sheets(interpreter, mem, document, base.as_ref());
-            let (rules, maker) = set(interpreter, used, (base.clone(), is_quirky), sizes);
+            let environment = Environment {
+                viewport: sizes.view.map(f64::from),
+                quirks: is_quirky,
+                base: base.clone(),
+                fonts: fonts.clone(),
+                ..Environment::default()
+            };
+            let (rules, maker) = set(interpreter, used, environment, sizes);
             (rules, maker, base, owners.into())
         }
     };
@@ -713,7 +729,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         }
         None => None,
     };
-    let trees = match node::has_shadows(mem, document) {
+    let mut trees = match node::has_shadows(mem, document) {
         true => {
             let from = (document, base.as_ref());
             let old = changed.as_deref().zip(old.as_deref());
@@ -721,7 +737,11 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         }
         false => Vec::new(),
     };
-    let faces = fonts::of_page(interpreter, mem);
+    let files = svg_files::documents(interpreter, mem);
+    let files = files
+        .into_iter()
+        .map(|root| of_file(interpreter, mem, root, sizes));
+    trees.extend(files.collect::<Vec<_>>());
     let layouts = &mut thread(interpreter).sheets.layouts;
     // Each text is another where its face is.
     let kept = old.as_ref().filter(|old| old.faces == faces);
@@ -779,11 +799,42 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         is_quirky,
         owners,
         faces,
+        fonts,
         adopted,
     });
     all.push((document, Of::Now(new.clone())));
     mem.keep_derived(Arc::new(All(all)));
     new
+}
+
+/// Has the rules of the browser alone ready, behind which those of a tree stand.
+fn make_browsers(interpreter: &mut Interpreter<'_>, sizes: Window) {
+    if thread(interpreter).sheets.browser.is_none() {
+        let sheet = browsers(interpreter);
+        let used = Used::whole(Origin::Browser, sheet, None);
+        let rules = Rules::new(vec![used], &media::machine(sizes));
+        thread(interpreter).sheets.browser = Some(Arc::new(rules));
+    }
+}
+
+/// The rules of the document of a file that `use` elements name: see `svg_files`.
+fn of_file(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    root: Ref<Node>,
+    sizes: Window,
+) -> Within {
+    make_browsers(interpreter, sizes);
+    let address = text::whole(interpreter.store, mem, node::address(mem, root)).to_string();
+    let base = Base::of(&address, node::encoding(mem, root)).map(Arc::new);
+    let (mut used, owners) = sheets(interpreter, mem, root, base.as_ref());
+    used.remove(0);
+    Within {
+        root,
+        rules: tree_rules(interpreter, used, sizes),
+        owners: owners.into(),
+        adopted: stylesheet::adopted(interpreter.store, mem, root),
+    }
 }
 
 /// The shadow trees that are connected to the document, with the sheets of each. `old`: what was there before these nodes changed.
@@ -794,12 +845,7 @@ fn within(
     sizes: Window,
     old: Option<(&[Ref<Node>], &Styled)>,
 ) -> Vec<Within> {
-    if thread(interpreter).sheets.browser.is_none() {
-        let sheet = browsers(interpreter);
-        let used = Used::whole(Origin::Browser, sheet, None);
-        let rules = Rules::new(vec![used], &media::machine(sizes));
-        thread(interpreter).sheets.browser = Some(Arc::new(rules));
-    }
+    make_browsers(interpreter, sizes);
     // Each root with what is known of it.
     let mut all: Vec<(Ref<Node>, Option<Within>)> = Vec::new();
     let mut open = match old {
@@ -807,6 +853,8 @@ fn within(
         Some((changed, old)) => {
             let kept = old.trees.iter();
             let kept = kept.filter(|of| mem.stands(of.root));
+            // Those of files are `of_file`'s.
+            let kept = kept.filter(|of| !mem.get(of.root).is_a(Kind::Document));
             let kept = kept.filter(|of| is_connected(mem, mem.get(of.root).host()));
             for of in kept {
                 let known = (&of.owners[..], &of.adopted[..]);
@@ -870,19 +918,81 @@ fn tree_rules(interpreter: &mut Interpreter<'_>, used: Vec<Used>, window: Window
         .clone()
 }
 
-/// The rules of some sheets for a document with the base address, in quirks mode or not, and what makes styles of them.
+/// How many sets of a page's own faces are kept.
+const FONTS: usize = 1 << 8;
+
+fn fonts_of(interpreter: &mut Interpreter<'_>, faces: &Arc<PageFaces>) -> Arc<Fonts> {
+    let all = &mut thread(interpreter).sheets.fonts;
+    if all.len() >= FONTS && !all.contains_key(faces) {
+        all.clear();
+    }
+    all.entry(faces.clone()).or_default().clone()
+}
+
+/// Measures the fonts by whose units the document has values, by which its styles are made again. Whether they are there: one that is not is
+/// asked for.
+pub fn measures(interpreter: &mut Interpreter<'_>, styled: &Styled) -> There {
+    let asked = match styled.fonts.is_old() {
+        true => Vec::new(),
+        false => styled.fonts.asked(),
+    };
+    if asked.is_empty() {
+        return There::Yes;
+    }
+    let store: &Store = interpreter.store;
+    let initial = held(&styled.maker).initial().clone();
+    let of = thread(interpreter);
+    let (mut found, mut there) = (Vec::new(), There::Yes);
+    for face in asked {
+        let style = TextStyle::with_face(store, &initial, &face, &styled.faces);
+        let shares = match &mut of.faces {
+            None => Shares::default(),
+            Some(faces) => match faces.there(&style, &[]) {
+                There::Yes => faces
+                    .first(&style)
+                    .map_or_else(Shares::default, |of| shares(&of)),
+                There::Never => Shares::default(),
+                There::Comes => {
+                    there = There::Comes;
+                    continue;
+                }
+            },
+        };
+        found.push((face, shares));
+    }
+    if !found.is_empty() {
+        let new = Arc::new(styled.fonts.with(found));
+        of.sheets.fonts.insert(styled.faces.clone(), new);
+    }
+    there
+}
+
+/// css-values-4 §6.1.1, of its size: a font that has no such character or measure is as one that says nothing.
+fn shares(face: &Face) -> Shares {
+    let metrics = face.metrics();
+    let of = |units: f32| f64::from(units / metrics.units_per_em);
+    let wide = |c: char| {
+        face.glyph(c).map(|glyph| Wide {
+            units: face.advance(glyph).max(0.0) as u32,
+            per_em: metrics.units_per_em as u32,
+        })
+    };
+    let default = Shares::default();
+    Shares {
+        ex: metrics.x_height.map_or(default.ex, of),
+        cap: of(metrics.cap_height.unwrap_or(metrics.ascent)),
+        ch: wide('0').unwrap_or(default.ch),
+        ic: wide('\u{6C34}').unwrap_or(default.ic),
+    }
+}
+
+/// The rules of some sheets for a document, and what makes styles of them.
 fn set(
     interpreter: &mut Interpreter<'_>,
     used: Vec<Used>,
-    (base, quirks): (Option<Arc<Base>>, bool),
+    environment: Environment,
     sizes: Window,
 ) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
-    let environment = Environment {
-        viewport: sizes.view.map(f64::from),
-        quirks,
-        base,
-        ..Environment::default()
-    };
     let sheets: Vec<_> = used.iter().map(place).collect();
     let store = interpreter.store;
     let sets = &mut thread(interpreter).sheets.sets;
@@ -907,6 +1017,16 @@ fn set(
 }
 
 impl Styled {
+    /// A font was measured that it asked for, by which the document has other styles.
+    pub fn is_old(&self) -> bool {
+        self.fonts.is_old()
+    }
+
+    /// It has a value by the units of a font that was not measured.
+    pub fn asks_fonts(&self) -> bool {
+        !self.fonts.is_old() && !self.fonts.asked().is_empty()
+    }
+
     pub fn rules(&self) -> &Rules {
         &self.rules
     }
