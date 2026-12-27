@@ -22,7 +22,7 @@ use apiclient_net::NetProcess;
 use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
-use apiclient_sandbox::{Exit, Refused};
+use apiclient_sandbox::{Exit, Refused, platform};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 use apiclient_window::Cursor;
 use url::Url;
@@ -43,6 +43,16 @@ const DOCUMENT: Document = Document(1);
 /// A placeholder: what a slice has to be for the choice between pages to be good was measured on no real site. It is far above what
 /// the messages around it cost.
 const SLICE: u32 = 4_000_000;
+
+/// The solvers have together one part in so many of the machine's memory at the most.
+///
+/// A placeholder: docs/scheduler-policy.md.
+const PART: u64 = 2;
+
+/// How many bytes each of `count` solvers may have of a machine with so much memory, where it has `free` for all of them.
+fn share(machine: u64, free: u64, count: u64) -> u64 {
+    (machine / PART).min(free) / count
+}
 
 /// How many texts a page's searches may have been given in vain until it is taken to have none left that leads anywhere.
 ///
@@ -142,6 +152,8 @@ struct Worker {
     /// How many slices of work it was given, and how many inputs of the person.
     slices: u64,
     inputs: u32,
+    /// How many bytes of memory it had as it rested last.
+    holds: u64,
     /// How many requests of it have no answer, and questions about fonts.
     open: usize,
     crashed: Option<String>,
@@ -247,7 +259,7 @@ pub fn selftest(pump: &Pump) -> Result<(), String> {
     let mut renderer = Renderer::start(pump, &program(), &[], Paths::All);
     let renderer = renderer.as_mut().map_err(|refused| refused.0.clone())?;
     let opens = Opens::at("https://a.test/").expect("it is short");
-    renderer.open(DOCUMENT, SLICE, &opens, b"<!doctype html>");
+    renderer.open(DOCUMENT, (SLICE, u64::MAX), &opens, b"<!doctype html>");
     loop {
         let Some(Next::Peer(_, event)) = pump.next_any(None) else {
             return Err("nothing came of it".to_owned());
@@ -293,27 +305,29 @@ fn is_near(a: &Url, b: &Url) -> bool {
 }
 
 impl Worker {
-    fn start(pump: &Pump, paths: Paths, page: &Page) -> Result<Worker, Refused> {
+    fn start(pump: &Pump, paths: Paths, memory: u64, page: &Page) -> Result<Worker, Refused> {
         let mut renderer = Renderer::start(pump, &program(), &[], paths)?;
-        renderer.open(DOCUMENT, SLICE, &page.opens, &page.body);
+        renderer.open(DOCUMENT, (SLICE, memory), &page.opens, &page.body);
         Ok(Worker {
             renderer,
             state: State::Runs,
             frames: HashMap::new(),
             slices: 1,
+            holds: 0,
             inputs: 0,
             open: 0,
             crashed: None,
         })
     }
 
-    /// Gives it the next slice of work, so many milliseconds after its page began.
-    fn runs(&mut self, at: u32) {
+    /// Gives it the next slice of work, so many milliseconds after its page began, and so many bytes of memory.
+    fn runs(&mut self, at: u32, memory: u64) {
         self.slices += 1;
         self.state = State::Runs;
         self.renderer.say(&ToRenderer::Solve {
             document: DOCUMENT,
             work: SLICE,
+            memory,
             at,
         });
     }
@@ -445,14 +459,22 @@ impl Worker {
 
 impl Solving {
     /// Gives the page that the person has before them from now on to two new renderers. `wants` is what of it the window shows first.
-    pub fn open(&mut self, pump: &Pump, page: Page, wants: Area) -> Result<PageId, Refused> {
-        let mut visit = Worker::start(pump, Paths::Visit, &page)?;
+    ///
+    /// `room`: how many bytes the machine has left for the solvers.
+    pub fn open(
+        &mut self,
+        pump: &Pump,
+        page: Page,
+        wants: Area,
+        room: u64,
+    ) -> Result<PageId, Refused> {
+        let mut visit = Worker::start(pump, Paths::Visit, u64::MAX, &page)?;
         visit.renderer.say(&ToRenderer::Shown {
             document: DOCUMENT,
             frame: 0,
             wants,
         });
-        let solver = Worker::start(pump, Paths::All, &page);
+        let solver = Worker::start(pump, Paths::All, self.memory(room, 1), &page);
         let new = Visited {
             document: page.document,
             top_level_site: page.top_level_site,
@@ -663,7 +685,7 @@ impl Solving {
             if let (Some(due), Some(visit)) = (due, &mut page.visit)
                 && due <= at
             {
-                visit.runs(at);
+                visit.runs(at, u64::MAX);
             }
         }
     }
@@ -681,11 +703,25 @@ impl Solving {
             .map(|(id, solver)| (id, solver.slices))
     }
 
-    /// Gives a page that is ready its next slice.
-    pub fn solve(&mut self, page: PageId) {
+    /// How many bytes each solver may have where the machine has `room` left for them and so many more are to come.
+    fn memory(&self, room: u64, more: u64) -> u64 {
+        let live = self.solvers().filter(|(_, of)| of.state != State::Ends);
+        let (holds, count) = live.fold((0u64, more), |(holds, count), (_, of)| {
+            (holds.saturating_add(of.holds), count + 1)
+        });
+        share(
+            platform::machine_memory(),
+            holds.saturating_add(room),
+            count,
+        )
+    }
+
+    /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers.
+    pub fn solve(&mut self, page: PageId, room: u64) {
+        let memory = self.memory(room, 0);
         let page = self.pages.get_mut(&page);
         let solver = page.and_then(|page| page.solver.as_mut());
-        solver.expect("a page that is ready").runs(u32::MAX);
+        solver.expect("a page that is ready").runs(u32::MAX, memory);
     }
 
     fn solvers(&self) -> impl Iterator<Item = (PageId, &Worker)> {
@@ -813,7 +849,11 @@ impl Visited {
                 Said::Threw(what.to_string(), on(at))
             }
             Event::Said(ToHost::Resting {
-                waits, at, inputs, ..
+                waits,
+                at,
+                inputs,
+                memory,
+                ..
             }) => {
                 if is_visits && let Waits::Time { at } = waits {
                     // It took longer than that already.
@@ -827,6 +867,7 @@ impl Visited {
                 }
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 let has_all = inputs == worker.inputs;
+                worker.holds = memory;
                 worker.state = State::Rests(if has_all { waits } else { Waits::Paths });
                 if is_visits {
                     self.replay.passes(at);
@@ -1040,5 +1081,18 @@ impl Visited {
             since,
         };
         Ok(Some((fetch, owed)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::share;
+
+    #[test]
+    fn the_solvers_share_a_part_of_the_machine_and_no_more_than_it_has_left() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(share(32 * GIB, 30 * GIB, 1), 16 * GIB);
+        assert_eq!(share(32 * GIB, 30 * GIB, 4), 4 * GIB);
+        assert_eq!(share(32 * GIB, 2 * GIB, 4), GIB / 2);
     }
 }

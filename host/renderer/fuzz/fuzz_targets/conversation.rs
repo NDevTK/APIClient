@@ -21,6 +21,7 @@ fn hear(stream: &[u8], cut: usize) -> (Vec<Heard>, Result<(), Broken>) {
                 Paths::All
             },
             work: 1,
+            memory: u64::MAX,
         });
         conversation.say(&ToRenderer::Opens {
             document: Document(number),
