@@ -15,6 +15,7 @@ use apiclient_view::unknown::{Unknown, spelled};
 use crate::plain_words;
 use crate::poc_page::{AttackPage, Look};
 use crate::poc_steps::{self, Actor};
+use crate::question_words;
 use crate::record_row::{self, counted};
 use crate::request_text::{Input, Mark, RequestText, unnamed_part};
 use crate::row_parts;
@@ -43,6 +44,8 @@ pub enum Act {
     Member(usize),
     /// The guess that a part of the endpoint's path, by its place, is a value split into its values, or put together again.
     Split(usize, bool),
+    /// The endpoint shown that likely lists a value of this one, by its place among `Detail::lists`.
+    List(usize),
 }
 
 /// What a line's colour says beside its words.
@@ -510,6 +513,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
         l.field("", "the page's code decides it as it runs");
     }
     reach(l, a);
+    question_words::lines(l, &a.asked, &a.partition);
     engine_record(l, a);
 }
 
@@ -922,6 +926,7 @@ pub fn tests_row() -> ApiRow {
         provenance: Provenance::Observed,
         made_up: vec![],
         uncalled: None,
+        asked: Default::default(),
         door: "fetch".to_owned(),
         attacker: None,
         credentials: vec![],
