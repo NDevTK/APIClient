@@ -130,8 +130,7 @@ fn pattern(
     };
     let own = all
         .iter()
-        .find(|r| tree.attribute(**r, "patternTransform").is_some());
-    let own = own.and_then(|r| transform::of(&tree.style(*r), [0.0; 2]));
+        .find_map(|r| transform::of(&tree.style(*r), [0.0; 2]));
     let own = matrix(&own.map_or(Flat::IDENTITY, |map| map.flat()));
     own.inverse()?;
     let within = Some(Arc::new(Used {
@@ -243,8 +242,7 @@ fn gradient(
     };
     let own = all
         .iter()
-        .find(|r| tree.attribute(**r, "gradientTransform").is_some());
-    let own = own.and_then(|r| transform::of(&tree.style(*r), [0.0; 2]));
+        .find_map(|r| transform::of(&tree.style(*r), [0.0; 2]));
     let own = own.map_or(Flat::IDENTITY, |map| map.flat());
     let map = match is_own {
         true => onto(bounds).after(&own),
