@@ -8,6 +8,7 @@ pub mod caret;
 pub mod columns;
 mod counters;
 pub mod drawing;
+pub mod ellipsis;
 mod features;
 pub mod fields;
 mod fieldset;

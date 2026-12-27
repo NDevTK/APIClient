@@ -58,6 +58,9 @@ struct Boxes {
     position: u16,
     float: u16,
     overlay: u16,
+    /// `-webkit-box-orient` and `-webkit-line-clamp`.
+    old_direction: u16,
+    line_clamp: u16,
     overflow: [u16; 2],
     /// The style and the width of each side.
     borders: [(u16, u16); 4],
@@ -98,6 +101,8 @@ fn ids() -> &'static Ids {
             position: longhand("position"),
             float: longhand("float"),
             overlay: longhand("overlay"),
+            old_direction: longhand("-webkit-box-orient"),
+            line_clamp: longhand("-webkit-line-clamp"),
             overflow: [longhand("overflow-x"), longhand("overflow-y")],
             borders: ["top", "right", "bottom", "left"].map(|side| {
                 let of = |what: &str| longhand(&format!("border-{side}-{what}"));
@@ -421,6 +426,7 @@ impl Styles {
             is_sized: making.is_sized,
             blockifies: false,
             was_inline: false,
+            is_clamped: false,
             is_styled: false,
             is_dark: making.context.dark,
             facts: Facts::default(),
@@ -474,6 +480,7 @@ impl Styles {
         }
         style.blockifies = making.blockifies;
         style.was_inline = making.was_inline;
+        style.is_clamped = making.is_clamped;
         for (row, made) in making.rows.into_iter().enumerate() {
             style.rows[row] = match made {
                 Ok(values) => self.rows.put(row, values),
@@ -768,6 +775,7 @@ struct Making<'a> {
     is_sized: bool,
     blockifies: bool,
     was_inline: bool,
+    is_clamped: bool,
     context: Context<'a>,
     /// None for that of the root itself.
     root: Option<&'a Style>,
@@ -829,6 +837,7 @@ impl<'a> Making<'a> {
             is_sized: parent.is_sized,
             blockifies: false,
             was_inline: false,
+            is_clamped: false,
             context: Context {
                 environment,
                 size: pixels(parent, ids.font_size),
@@ -1123,9 +1132,20 @@ impl Making<'_> {
             self.was_inline = is_inline(display);
             self.put_word(ids.display, block);
         }
+        // css-overflow-4 §5.4: as in Chrome 159 a box of the old kind that goes down and has its lines counted is a block.
+        let is_old = matches!(self.word(ids.display), "-webkit-box" | "-webkit-inline-box");
+        if is_old
+            && matches!(self.word(ids.old_direction), "vertical" | "block-axis")
+            && self.word(ids.line_clamp) != "none"
+        {
+            let is_line = self.word(ids.display) == "-webkit-inline-box";
+            let block = if is_line { "inline-block" } else { "flow-root" };
+            self.put_word(ids.display, block);
+            self.is_clamped = true;
+        }
+        // Chrome 159 leaves what is in one of the old kind as it is.
         self.blockifies = match display {
-            "flex" | "inline-flex" | "grid" | "inline-grid" | "-webkit-box"
-            | "-webkit-inline-box" => true,
+            "flex" | "inline-flex" | "grid" | "inline-grid" => true,
             "contents" => self.parent.blockifies,
             _ => false,
         };
@@ -1367,6 +1387,7 @@ fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
         is_sized: false,
         blockifies: false,
         was_inline: false,
+        is_clamped: false,
         is_styled: false,
         is_dark: false,
         facts: Facts::default(),

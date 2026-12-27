@@ -2,6 +2,7 @@
 //! alike in one space have one (docs/renderer-design.md §15).
 
 use crate::columns::page::Broke;
+use crate::ellipsis::Ellipsis;
 use crate::floats::Float;
 use crate::grid::Drawn;
 use crate::lines::Units;
@@ -133,6 +134,8 @@ pub struct Fragment {
     /// Of a box that columns cut, what part this one is.
     pub cut: Option<Cut>,
     pub broke: Broke,
+    /// Where `-webkit-line-clamp` counts the lines in it: how many were left before it, and how many are behind it.
+    pub clamp: Option<[i32; 2]>,
 }
 
 /// The box of a container with what is in it, and the size that its content box has: see `Content::Later`.
@@ -181,6 +184,7 @@ impl Fragment {
             grown: None,
             cut: None,
             broke: Broke::default(),
+            clamp: None,
         }
     }
 
@@ -440,6 +444,8 @@ pub struct Line {
     /// How its paragraph goes.
     pub is_rtl: bool,
     pub pieces: Vec<Piece>,
+    /// It is cut, and ends with a sign for that.
+    pub ellipsis: Option<Box<Ellipsis>>,
 }
 
 /// What a line has of an item.

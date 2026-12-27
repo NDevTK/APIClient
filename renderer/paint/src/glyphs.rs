@@ -7,7 +7,7 @@ use raster::matrix::Matrix;
 use raster::path::{Path, Rect};
 use renderer_canvas::text::{Glyph, Set};
 use renderer_faces::FaceTable;
-use renderer_layout::lines::{Faces, Units};
+use renderer_layout::lines::{self, Faces, Units};
 use renderer_layout::style::TextStyle;
 
 /// The glyphs of a range of a text.
@@ -29,12 +29,23 @@ pub fn drawn(
     at: [f32; 2],
     alpha: u8,
 ) -> Glyphs {
+    placed(faces.glyphs(style, text, units), style, pictures, at, alpha)
+}
+
+/// The same of glyphs that have their places.
+pub fn placed(
+    glyphs: Vec<lines::Drawn>,
+    style: &TextStyle,
+    pictures: Pictures<'_>,
+    at: [f32; 2],
+    alpha: u8,
+) -> Glyphs {
     let set = Set::new(style.font.size.get(), &Matrix::IDENTITY);
     let mut drawn = Glyphs {
         is_masked: set.is_masked,
         ..Glyphs::default()
     };
-    for glyph in faces.glyphs(style, text, units) {
+    for glyph in glyphs {
         let at = [at[0] + glyph.at[0], at[1] + glyph.at[1]];
         match set.glyph(&glyph.face, glyph.glyph, at) {
             None => {}
