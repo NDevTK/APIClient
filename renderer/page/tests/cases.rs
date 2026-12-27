@@ -172,7 +172,8 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
         "Delete" => (46, name),
         _ if one.is_ascii_digit() => (
             one as u32,
-            ["Digit0", "Digit1", "Digit2", "Digit3"][one as usize - 48],
+            &"Digit0Digit1Digit2Digit3Digit4Digit5Digit6Digit7Digit8Digit9"
+                [(one as usize - 48) * 6..][..6],
         ),
         _ => {
             let code = "KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX KeyY KeyZ";
@@ -1045,6 +1046,11 @@ fn a_select_is_chosen_in_as_in_chrome() {
     check("select-keys");
     check("list-acts");
     check("disabled-press");
+}
+
+#[test]
+fn the_fields_of_dates_have_the_keys_as_in_chrome() {
+    check("date-keys");
 }
 
 #[test]

@@ -40,7 +40,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
-use renderer_layout::fields::{self, Drawn, Look, PartName, Touch};
+use renderer_layout::fields::{self, Drawn, Held, Look, PartName, Touch};
 use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
 use renderer_layout::fragment::{Extent, Point};
 use renderer_layout::hit::On;
@@ -438,8 +438,21 @@ impl Source for Sized<'_> {
         self.styled.letter(self.answers, element, around)
     }
 
-    fn part(&mut self, element: Ref<Node>, name: PartName, around: &Arc<Style>) -> Arc<Style> {
-        self.styled.part(self.answers, element, name, around)
+    fn part(
+        &mut self,
+        element: Ref<Node>,
+        (name, number): (PartName, u32),
+        around: &Arc<Style>,
+    ) -> Arc<Style> {
+        let states = self.answers.states.of_part(element, number);
+        self.styled
+            .part(self.answers, element, (name, states), around)
+    }
+
+    fn holds(&mut self, element: Ref<Node>) -> Vec<Held> {
+        let states = self.answers.states;
+        let kind = states.temporal(element).expect("a control with parts");
+        states.holds_of_temporal(element, kind)
     }
 
     fn natural(&mut self, element: Ref<Node>) -> Natural {

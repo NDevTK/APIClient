@@ -144,6 +144,7 @@ pub mod svg_load;
 pub mod tables;
 pub mod target;
 pub mod tasks;
+mod temporal;
 pub mod timeline;
 mod toggling;
 pub mod tokens;
