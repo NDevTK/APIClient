@@ -918,14 +918,7 @@ pub(crate) fn draw_alone(
 fn draw_shape(shape: &Shape, matrix: &Matrix, area: Area, sums: bool, sink: &mut dyn Sink) {
     match shape {
         Shape::Whole(of) => {
-            let corners = [
-                (of.left, of.top),
-                (of.right, of.top),
-                (of.right, of.bottom),
-                (of.left, of.bottom),
-            ];
-            let corners = corners.map(|(x, y)| matrix.map(Point::new(x, y)));
-            middle::fill(corners, area, sink);
+            middle::fill(of.corners(matrix), area, sink);
         }
         Shape::Rect(of) if matrix.keeps_rects() => {
             rect::fill(matrix.map_rect(*of).meet(area.into()), sink);

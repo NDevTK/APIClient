@@ -1,7 +1,7 @@
 //! What an `svg` in a page shows: SVG 2 §3 Rendering Model, the elements in it painted in the order of the document, as Blink's
 //! SVGRootPainter and SVGShapePainter have them.
 //!
-//! Residual. Not covered: markers, patterns, masks that are images, and lines that do not
+//! Residual. Not covered: patterns, masks that are images, and lines that do not
 //! scale. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
 
 use crate::background;
@@ -33,8 +33,9 @@ use renderer_layout::stacking::{is, is_visible, opacity};
 use renderer_layout::tree::Pictured;
 use renderer_layout::unit::LayoutUnit;
 use renderer_svg::clip;
-use renderer_svg::figure::{Figure, moves, shape_of};
+use renderer_svg::figure::{Figure, moves, shape_of, vertices};
 use renderer_svg::length::measured;
+use renderer_svg::marker;
 use renderer_svg::place::{self, Around, Used, inside, is_container, scale};
 use renderer_svg::stroke::{dashes, pen, rule};
 use renderer_svg::text::Laid;
@@ -73,11 +74,15 @@ pub trait Canvas {
 #[derive(Clone)]
 struct Place {
     around: Around,
-    /// The masks whose shapes these are.
+    /// The masks and the markers whose shapes these are.
     masks: Option<Arc<Used>>,
+    context: Context,
     within: Within,
     clip: Option<u32>,
 }
+
+/// §13.2 "context paint": what the area and the line of the shape are painted with whose marker it is, but for how much is seen through.
+type Context = Option<Arc<[Option<Paint>; 2]>>;
 
 /// What letters are drawn from.
 pub type Letters<'a> = (&'a mut FaceTable, Pictures<'a>);
@@ -96,6 +101,8 @@ struct Level {
     place: Place,
     /// The mask of an element, the shapes in which come once the element is painted.
     behind: Option<Box<Masking>>,
+    /// The markers of a shape, which come before that, the first one last.
+    markers: Vec<Level>,
 }
 
 /// A `mask` for what has these bounds in this place.
@@ -151,6 +158,7 @@ impl Walk {
         let place = Place {
             around: Around { used: None, port },
             masks: None,
+            context: None,
             within,
             clip,
         };
@@ -159,6 +167,7 @@ impl Walk {
             has_others: true,
             place,
             behind: None,
+            markers: Vec::new(),
         }];
         let of = Some(of);
         Some(Walk { open, of })
@@ -181,6 +190,7 @@ impl Walk {
                 port: size,
             },
             masks: None,
+            context: None,
             within: canvas.moved(within, Flat::shift(corner)),
             clip: None,
         };
@@ -201,6 +211,10 @@ impl Walk {
             return false;
         };
         let Some(r) = level.next else {
+            if let Some(marker) = level.markers.pop() {
+                self.open.push(marker);
+                return true;
+            }
             let done = self.open.pop().expect("it was the last");
             let mask = done.behind.map(|mask| mask.begin(tree, canvas));
             self.open.extend(mask);
@@ -396,12 +410,23 @@ impl Walk {
                 has_others: inside.has_others,
                 place,
                 behind: None,
+                markers: Vec::new(),
             });
         };
         match tag {
             _ if !is_visible(style) => {}
             "image" => show(tree, (r, style), figure.bounds(), &place, canvas),
-            _ => paint(tree, r, style, &figure, &place, canvas),
+            _ => {
+                paint(tree, r, style, &figure, &place, canvas);
+                let markers = markers(tree, (r, style), &figure, &place, canvas);
+                return (!markers.is_empty()).then_some(Level {
+                    next: None,
+                    has_others: false,
+                    place,
+                    behind: None,
+                    markers,
+                });
+            }
         }
         None
     }
@@ -489,6 +514,7 @@ impl Masking {
             has_others: true,
             place,
             behind: None,
+            markers: Vec::new(),
         }
     }
 }
@@ -529,6 +555,7 @@ pub fn clip_box(
             port: size,
         },
         masks: None,
+        context: None,
         within: canvas.moved(within, Flat::shift(corner.map(f64::from))),
         clip,
     };
@@ -589,6 +616,81 @@ fn show(
     canvas.put(place.within, place.clip, Shape::Rect(to), paint);
 }
 
+/// §13.7.4 Rendering markers: SVGShapePainter::PaintMarkers. What is in each of them, the first one last.
+///
+/// Residual. Not covered: markers that `paint-order` has before the area or the line. The next diff builds: the parts of a shape as steps of the
+/// walk. Absence shows as: an arrow's head above the line that it was put below.
+fn markers(
+    tree: &Tree<'_>,
+    (r, style): (Ref<Node>, &Style),
+    figure: &Figure,
+    place: &Place,
+    canvas: &mut dyn Canvas,
+) -> Vec<Level> {
+    let of = ["marker-start", "marker-mid", "marker-end"].map(|name| {
+        let of = clip::named(tree, r, style, name)?;
+        let mut all = std::iter::successors(place.masks.as_deref(), |used| used.outer.as_deref());
+        // One that has itself in it is none.
+        let is_one = tree.tag(of).as_deref() == Some("marker") && !all.any(|used| used.of == of);
+        is_one.then_some(of)
+    });
+    if of == [None; 3] {
+        return Vec::new();
+    }
+    let all = vertices(tree, r, style, figure);
+    let context = ["fill", "stroke"].map(|name| {
+        ink(
+            tree,
+            (r, style),
+            (name, 1.0),
+            || figure.bounds(),
+            place,
+            canvas,
+        )
+    });
+    let context = Some(Arc::new(context));
+    let mut levels = Vec::new();
+    for (at, vertex) in all.iter().copied().enumerate() {
+        let which = match at {
+            0 => 0,
+            at if at + 1 == all.len() => 2,
+            _ => 1,
+        };
+        let Some(marker) = of[which] else {
+            continue;
+        };
+        let shape = (style, place.around.port);
+        let Some(stands) = marker::Stands::of(tree, marker, vertex, which == 0, shape) else {
+            continue;
+        };
+        let mut place = place.clone();
+        place.within = canvas.moved(place.within, stands.map);
+        if let Some(area) = stands.area {
+            // As in Chrome 159 its edges cut whole pixels.
+            place.clip = canvas.clipped(place.within, place.clip, Shape::Whole(area));
+        }
+        if stands.inner != Flat::IDENTITY {
+            place.within = canvas.moved(place.within, stands.inner);
+        }
+        place.around = Around {
+            used: None,
+            port: stands.port,
+        };
+        let outer = place.masks.take();
+        place.masks = Some(Arc::new(Used { of: marker, outer }));
+        place.context = context.clone();
+        levels.push(Level {
+            next: tree.children(marker).next(),
+            has_others: true,
+            place,
+            behind: None,
+            markers: Vec::new(),
+        });
+    }
+    levels.reverse();
+    levels
+}
+
 /// §13 Painting: the area and the lines of a shape.
 fn paint(
     tree: &Tree<'_>,
@@ -598,24 +700,14 @@ fn paint(
     place: &Place,
     canvas: &mut dyn Canvas,
 ) {
-    for name in ["marker-start", "marker-mid", "marker-end"] {
-        if !is(style.named(name), "none") {
-            canvas.gap("markers in an SVG");
-        }
-    }
     if has(style, "shape-rendering", "crispEdges") || has(style, "shape-rendering", "optimizeSpeed")
     {
         canvas.gap("`shape-rendering`");
     }
     let part = |name: &'static str, canvas: &mut dyn Canvas| {
-        let Some(paint) = ink(
-            tree,
-            (r, style),
-            name,
-            || figure.bounds(),
-            place.around.port,
-            canvas,
-        ) else {
+        let share = share(style, name);
+        let bounds = || figure.bounds();
+        let Some(paint) = ink(tree, (r, style), (name, share), bounds, place, canvas) else {
             return;
         };
         if name == "fill" {
@@ -650,22 +742,37 @@ fn paint(
     }
 }
 
-/// What the area or the line of an element is painted with that has these bounds, or none.
+/// §13.4.3 `fill-opacity` and §13.5.3 `stroke-opacity`.
+fn share(style: &Style, name: &str) -> f32 {
+    let share = style.named(match name {
+        "stroke" => "stroke-opacity",
+        _ => "fill-opacity",
+    });
+    share.number().map_or(1.0, |(share, _)| share as f32)
+}
+
+/// What the area or the line of an element is painted with that has these bounds, seen by this share, or none.
+///
+/// Residual. Not covered: a gradient as the context of a marker, whose place is that of the shape. The next diff builds: the map between them.
+/// Absence shows as: an arrow's head of one colour of the gradient that its line has.
 fn ink(
     tree: &Tree<'_>,
     (r, style): (Ref<Node>, &Style),
-    name: &'static str,
+    (name, share): (&'static str, f32),
     bounds: impl Fn() -> Rect,
-    port: [f32; 2],
+    place: &Place,
     canvas: &mut dyn Canvas,
 ) -> Option<Paint> {
+    let port = place.around.port;
     let is_line = name == "stroke";
-    let share = style.named(if is_line {
-        "stroke-opacity"
-    } else {
-        "fill-opacity"
-    });
-    let share = share.number().map_or(1.0, |(share, _)| share as f32);
+    let words = ["context-fill", "context-stroke"];
+    if let Some(at) = words.iter().position(|word| style.has(name, word)) {
+        return Some(match place.context.as_ref()?[at].clone()? {
+            Paint::Color(color) => Paint::Color(shared(color, share)),
+            Paint::Gradient(gradient, _) => Paint::Gradient(gradient, share),
+            other => other,
+        });
+    }
     let value = style.named(name);
     if value.is(kw::NONE) {
         return None;
@@ -731,7 +838,9 @@ fn write(
             false => ["fill", "stroke"],
         };
         for name in order {
-            let Some(paint) = ink(tree, (part.of, style), name, || bounds, port, canvas) else {
+            let of = (part.of, &**style);
+            let seen = (name, share(style, name));
+            let Some(paint) = ink(tree, of, seen, || bounds, place, canvas) else {
                 continue;
             };
             let pen = pen(style, port).filter(|_| name == "stroke");
