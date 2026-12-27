@@ -2259,3 +2259,12 @@ fn a_function_has_as_much_of_everything_as_it_wants() {
         assert_eq!(lines(&interpreter), expected);
     }
 }
+
+/// V8's `Error.stackTraceLimit` may be any number.
+#[test]
+fn a_stack_of_no_most_calls_is_shown_whole() {
+    check(
+        "Error.stackTraceLimit = Infinity; let f = n => n ? f(n - 1) : new Error('deep').stack.split('\\n').length; print(f(40));",
+        &["43"],
+    );
+}
