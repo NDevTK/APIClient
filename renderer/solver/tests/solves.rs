@@ -1701,3 +1701,14 @@ fn a_long_path_is_asked_as_fast_as_a_short_one() {
     let (ends, _) = explore_for(&source, 1000, 1000);
     assert!(!ends.is_empty(), "the visit came to its end");
 }
+
+/// A text that a page puts together piece by piece is one of a few pieces to whoever seeks another.
+#[test]
+fn a_text_of_many_pieces_is_solved() {
+    check(
+        "let s = 'x' + 'y' + unknown('h', ''); for (let i = 0; i < 40; i++) s = (i % 9 ? '' : '<') + s + 'k' + i;
+        if (s.includes('yQk0k1k2')) print('found');",
+        &[("", ""), ("Q", "found")],
+        1,
+    );
+}
