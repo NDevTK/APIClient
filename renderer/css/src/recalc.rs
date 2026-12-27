@@ -273,6 +273,14 @@ impl Resolver {
         round.nodes.extend(new);
     }
 
+    /// Of these nothing changed but their `style` attribute, which no rule asks, or what animations make of them: they keep their rules.
+    pub fn restyled(&mut self, nodes: impl IntoIterator<Item = Ref<Node>>) {
+        for r in nodes {
+            self.round.tell(r);
+            self.mark(r, false);
+        }
+    }
+
     /// The shadow tree of the root goes by other rules from now on. `renewed`: the number that those have, if others had it before.
     pub fn restyles(&mut self, mem: &Mem, root: Ref<Node>, renewed: Option<u16>) {
         if let Some(set) = renewed {

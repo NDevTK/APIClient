@@ -47,6 +47,11 @@ impl Sets {
 }
 
 impl Scopes {
+    /// Whether a selector of any of them asks an attribute of this name.
+    pub fn asks(&self, name: Name) -> bool {
+        self.all.iter().any(|rules| rules.asked.contains(&name))
+    }
+
     pub fn new(document: Arc<Rules>) -> Scopes {
         Scopes {
             all: vec![document],

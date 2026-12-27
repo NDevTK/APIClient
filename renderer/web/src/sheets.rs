@@ -599,7 +599,14 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let sound = old
         .as_ref()
         .filter(|old| old.sizes == sizes && !old.boxes.took_examples());
-    let changed = sound.and_then(|old| Changes::since(mem, document, old.seen));
+    let told = sound.and_then(|old| Changes::told(mem, document, old.seen));
+    // Those of which nothing but their own style changed, apart.
+    let (mut changed, mut restyled) = (None, Vec::new());
+    if let Some(told) = told {
+        let (own, others): (Vec<_>, Vec<_>) = told.into_iter().partition(|(_, is_own)| *is_own);
+        let [own, others] = [own, others].map(|all| all.into_iter().map(|(r, _)| r).collect());
+        (changed, restyled) = (Some(others), own);
+    }
     let base = address::base_of(interpreter, mem, document);
     let base = Url::parse(&text::whole(interpreter.store, mem, base).to_string(), None);
     let is_quirky = mem.get(document).has(flag::QUIRKS);
@@ -661,7 +668,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         }
     }
     let resolver = match changed.zip(old) {
-        Some((changed, old)) => {
+        Some((mut changed, old)) => {
             let mut resolver = match Arc::try_unwrap(old) {
                 Ok(old) => old
                     .resolver
@@ -669,7 +676,11 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                     .unwrap_or_else(PoisonError::into_inner),
                 Err(old) => held(&old.resolver).clone(),
             };
+            if scopes.asks(interpreter.store.name("style")) {
+                changed.append(&mut restyled);
+            }
             resolver.changed(changed);
+            resolver.restyled(restyled);
             for (root, renewed) in others {
                 resolver.restyles(mem, root, renewed);
             }
