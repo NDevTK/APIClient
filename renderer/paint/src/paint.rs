@@ -17,7 +17,8 @@ use crate::image;
 use crate::marks;
 use crate::shadow;
 use crate::style::{color, has, unpainted, word};
-use crate::svg::{self, Canvas};
+use crate::svg::{self, Aside, Canvas};
+use crate::swatches::Swatches;
 use crate::table;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
@@ -180,6 +181,7 @@ struct Drawing {
     walk: Option<svg::Walk>,
     foreign: Option<Unit>,
     waits: Vec<Option<svg::Walk>>,
+    swatches: Swatches,
     /// The transforms and the clips that no box has, by which an SVG has more.
     transforms: Vec<list::Transform>,
     clips: Vec<list::Clip>,
@@ -323,6 +325,20 @@ impl Canvas for Drawing {
         self.foreign = Some(unit);
     }
 
+    fn swatch(&mut self, of: Aside) -> u32 {
+        self.swatches.number(of)
+    }
+
+    fn next_swatch(&mut self) -> Option<(Aside, Space)> {
+        let next = self.swatches.next()?;
+        let space = self.moved(Space::default(), next.map);
+        let space = Drawing::grouped(self, space, Mode::SrcOver, false);
+        let (group, transform) = (space.group, space.transform);
+        self.swatches
+            .begin(group.expect("just made"), transform.expect("just made"));
+        Some((next, space))
+    }
+
     fn gap(&mut self, what: &'static str) {
         self.painted.gaps.insert(what);
     }
@@ -414,6 +430,25 @@ fn background(style: &Style) -> Option<[u8; 4]> {
 }
 
 /// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
+/// LayoutHTMLCanvas::DrawsBackgroundOntoContentLayer: the colour behind what was drawn on a canvas, where that is no box's but one with it, so
+/// that nothing comes between them.
+fn below_canvas(page: Page<'_>, unit: Unit, style: &Style) -> Option<[u8; 4]> {
+    let (own, fragment) = (unit.style(page.laid), unit.fragment(page.laid));
+    let is_drawn = matches!(page.canvases.get(&unit.shown(page.laid).of), Some(Some(_)));
+    let is_even = |sides: &[LayoutUnit; 4]| sides.iter().all(|side| *side == LayoutUnit::ZERO);
+    let has_none = |name: &&str| is(style.named(name), "none");
+    let area = pixels(unit.at, fragment.size);
+    let fits = has(style, "object-fit", "fill") || has(style, "object-fit", "cover");
+    let is_plain = is_even(&own.border)
+        && is_even(&fragment.padding)
+        && ["background-image", "box-shadow", "filter"]
+            .iter()
+            .all(has_none)
+        && Rounded::of(style, area, fragment.size.map(LayoutUnit::float)) == Rounded::square(area);
+    let color = background(style)?;
+    (is_drawn && fits && is_plain).then_some(color)
+}
+
 fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Option<u32> {
     let size = of.fragment(laid).size;
     let shape = Rounded::of(style, pixels(of.at, size), size.map(LayoutUnit::float));
@@ -620,6 +655,12 @@ impl Painter {
             (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
         }
         painted.still = moved.of(painted.still);
+        let swatches = std::mem::take(&mut drawing.swatches);
+        let to = |of| moved.of(Some(of)).expect("it has a place");
+        let taken = swatches.split(&mut painted.list, to);
+        for Hole { before, .. } in &mut painted.holes {
+            *before -= taken.partition_point(|at| *at < *before);
+        }
         Poll::Ready(std::mem::take(&mut drawing.painted))
     }
 }
@@ -1034,6 +1075,11 @@ impl Drawing {
             }
             let item = &mut list.items[item];
             let alpha = match &mut item.paint {
+                Paint::Pattern(of) => {
+                    of.alpha *= group.opacity;
+                    item.group = group.parent;
+                    continue;
+                }
                 Paint::Color([.., alpha]) => alpha,
                 Paint::Image(picture) => &mut picture.alpha,
                 _ => continue,
@@ -1114,6 +1160,9 @@ impl Drawing {
         }
         let is_canvas = self.canvas == Some(Some(shown.of));
         let place_in = (unit.space, unit.clip);
+        if below_canvas(page, unit, style).is_some() {
+            return;
+        }
         let own = unit.style(laid);
         if own.part().is_some_and(table::is_track) {
             let attached = attached(laid, found, unit, style);
@@ -1307,6 +1356,10 @@ impl Drawing {
             return;
         };
         let picture = Paint::Image(Box::new(picture));
+        if let Some(color) = below_canvas(page, unit, style) {
+            let area = Shape::Rect(pixels(at, size));
+            self.put((unit.space, clip), area, color);
+        }
         self.put_with((unit.space, clip), Shape::Rect(to), picture);
     }
 

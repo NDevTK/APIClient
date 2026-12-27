@@ -740,6 +740,7 @@ impl Step<'_> {
         let is_told = match name {
             IMAGE | SVG_IMAGE | INPUT | VIDEO | AUDIO | SOURCE | LINK | DETAILS | META => true,
             BASE | SCRIPT | SVG_SCRIPT => self.has(flag::AHEAD),
+            _ if name == self.names.uses => !self.has(flag::AHEAD),
             // Its style may ask for something.
             _ if count > 0 && !self.has(flag::AHEAD) => {
                 let attributes = node::attributes(self.mem, node);

@@ -186,6 +186,7 @@ impl Behind {
             | Use::Image
             | Use::LazyImage
             | Use::Backdrop
+            | Use::Drawing
             | Use::Font
             | Use::Track
             | Use::Media => Behind::File,

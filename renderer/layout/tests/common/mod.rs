@@ -159,6 +159,7 @@ pub fn laid_out<R>(
         style: &style,
         style_in: &style_in,
         drawn: |_, _, _| None,
+        file: &|_| None,
         natural: &|r| Some(source.borrow_mut().natural(r)),
         scrolled: &|_| Default::default(),
         base: Default::default(),

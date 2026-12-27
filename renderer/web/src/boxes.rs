@@ -16,7 +16,7 @@ use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{image, platform, rendering, window};
+use crate::{image, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -299,6 +299,7 @@ impl Making {
                         style: &|_| unreachable!("no transform is asked for at rest"),
                         style_in: &|_, _| unreachable!("nothing is drawn"),
                         drawn: |_, _, _| unreachable!("no transform is asked for at rest"),
+                        file: &|_| unreachable!("nothing is drawn"),
                         natural: &|_| unreachable!("nothing is drawn"),
                         scrolled: &|_| Point::default(),
                         base: Point::default(),
@@ -834,7 +835,8 @@ pub fn view<R>(
     let style = |r| styled.whole_style(&answers, r, None);
     let style_in = |r, around: &Arc<Style>| styled.style_in(&answers, r, around);
     let kept = |r| kept(store, mem, scrolled, r);
-    let image = thread(interpreter).image;
+    let (image, drawing) = (thread(interpreter).image, thread(interpreter).drawing);
+    let file = |r| svg_files::document(store, mem, r, drawing);
     let natural = |r| image::in_drawing(store, mem, r, image);
     let view = View {
         laid: Laid {
@@ -847,6 +849,7 @@ pub fn view<R>(
             style: &style,
             style_in: &style_in,
             drawn: renderer_svg::place::foreign,
+            file: &file,
             natural: &natural,
             scrolled: &kept,
             base: Point::default(),
