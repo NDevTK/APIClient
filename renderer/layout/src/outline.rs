@@ -310,9 +310,9 @@ impl Around {
         {
             let shares = shares[(piece.item - range.start) as usize];
             match piece.shows {
-                Shows::Text(..) | Shows::Inline(_) if shares == Shares::No => {}
+                Shows::Text(..) | Shows::Hyphen(_) | Shows::Inline(_) if shares == Shares::No => {}
                 Shows::Inline(_) if has_block => {}
-                Shows::Text(..) | Shows::Inline(_) => {
+                Shows::Text(..) | Shows::Hyphen(_) | Shows::Inline(_) => {
                     if piece.size != Point::default() {
                         self.add([moved(spot.at, piece.at), piece.size], spot.map);
                     }

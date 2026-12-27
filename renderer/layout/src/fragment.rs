@@ -5,6 +5,7 @@ use crate::columns::page::Broke;
 use crate::ellipsis::Ellipsis;
 use crate::floats::Float;
 use crate::grid::Drawn;
+use crate::justify::Spread;
 use crate::lines::Units;
 use crate::place::Area;
 use crate::store::BoxId;
@@ -443,6 +444,10 @@ pub struct Line {
     pub shown: Option<[LayoutUnit; 2]>,
     /// How its paragraph goes.
     pub is_rtl: bool,
+    /// The first of its units in the text of the box.
+    pub unit: u32,
+    /// What its letters are wider by, where it is justified.
+    pub spread: Option<Box<Spread>>,
     pub pieces: Vec<Piece>,
     /// It is cut, and ends with a sign for that.
     pub ellipsis: Option<Box<Ellipsis>>,
@@ -489,6 +494,8 @@ impl Piece {
 pub enum Shows {
     /// Units of the text from the one to before the other.
     Text(u32, u32),
+    /// What the line has behind this unit, where a word is parted.
+    Hyphen(u32),
     /// A part of an inline box, and whether its left and its right edge are there.
     Inline([bool; 2]),
     Box(FragmentId),
