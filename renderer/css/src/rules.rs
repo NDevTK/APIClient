@@ -1,6 +1,7 @@
 //! The style rules of the sheets a document uses, by what an element must have for them to match, and which of them do.
 
 use crate::cascade::{NO_LAYER, Origin};
+use crate::counter_style::CounterStyles;
 use crate::invalidation::{Ask, Invalidation};
 use crate::matching::{Matcher, Matching};
 use crate::media::Machine;
@@ -267,6 +268,8 @@ pub struct Rules {
     pub(crate) keyframes: HashMap<Name, (u32, u32), Seeded>,
     /// The `@font-face` rules, each by its sheet and its place among those of it.
     pub faces: Vec<(u32, u32)>,
+    /// The last `@counter-style` of each name.
+    pub counters: CounterStyles,
     /// Some declaration may name an image, and once somebody asks, the addresses of these with `Used::from` of the first sheet that
     /// names each.
     pub names_images: bool,
@@ -506,6 +509,14 @@ impl Rules {
                         let nth = sheet.faces.iter().position(|face| face.rule == at);
                         let nth = nth.expect("each such rule was read");
                         rules.faces.push((number as u32, nth as u32));
+                        false
+                    }
+                    RuleKind::CounterStyle(_) => {
+                        // One that says too little is none.
+                        if let Some((_, name, style)) = sheet.counters.iter().find(|of| of.0 == at)
+                        {
+                            rules.counters.own.insert(name.clone(), style.clone());
+                        }
                         false
                     }
                     RuleKind::Keyframes(name) => {

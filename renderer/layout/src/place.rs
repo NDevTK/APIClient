@@ -9,6 +9,7 @@ use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
 use crate::tree::{self, Boxes, Content, Inline, Item, Path};
 use crate::unit::LayoutUnit;
+use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
 use renderer_css::transform::{self, Flat};
 use renderer_dom::node::Node;
@@ -16,6 +17,7 @@ use renderer_dom::{Kind, Tree, shadow};
 use renderer_heap::{Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -178,6 +180,12 @@ enum Found<'a> {
     Inline(Vec<Area>, Vec<Stage>, Texts<'a>),
 }
 
+/// What is in an inline box: a child, or items of what it generates itself, where only the first counts if that has a box.
+enum Inside {
+    Node(Ref<Node>),
+    Own(Ref<Node>, (u32, u32)),
+}
+
 /// The text that a node in lines is of, its items there, and the pieces whose areas were found.
 struct Texts<'a> {
     of: &'a Inline,
@@ -226,16 +234,30 @@ impl<'a> Laid<'a> {
         };
         let mut lines = None;
         // Those that are next, the first one last.
-        let mut open = vec![element];
-        while let Some(r) = open.pop() {
-            let is_text = self.mem.get(r).is_a(Kind::Text);
-            let mut enters = |r: Ref<Node>| {
-                let start = open.len();
-                open.extend(shadow::flat_children(self.store, self.mem, r));
-                open[start..].reverse();
+        let mut open = vec![Inside::Node(element)];
+        while let Some(next) = open.pop() {
+            let r = match next {
+                Inside::Node(r) => r,
+                Inside::Own(r, items) => {
+                    if let Some(Found::Inline(own, stages, texts)) = self.find_in(r, Some(items)) {
+                        let is_text = |piece: &Piece| matches!(piece.shows, Shows::Text(from, to) if from < to);
+                        let has_text = texts.pieces.iter().any(|piece| is_text(piece));
+                        let own = own.into_iter().zip(texts.pieces);
+                        let own = own.filter(|(_, piece)| is_text(piece) == has_text);
+                        all.extend(own.map(|(area, _)| rect(area, &stages)));
+                    }
+                    continue;
+                }
+            };
+            let begins = |texts: &Texts<'_>| {
+                matches!(texts.of.items[texts.items.0 as usize], Item::Open(..))
             };
             match self.find(r) {
-                Some(Found::Inline(..)) if !is_text && !self.has_box(r) => enters(r),
+                Some(Found::Inline(_, _, texts)) if begins(&texts) && !self.has_box(r) => {
+                    let start = open.len();
+                    open.extend(self.in_lines(r, &texts));
+                    open[start..].reverse();
+                }
                 Some(Found::Inline(own, stages, _)) => {
                     all.extend(own.into_iter().map(|area| rect(area, &stages)));
                 }
@@ -263,8 +285,6 @@ impl<'a> Laid<'a> {
                     stages.extend(self.stage(own.style, own.fragment, r, own.area[0], own.by));
                     all.push(rect(own.area, &stages));
                 }
-                // One in it that is `contents`: what is in that stands in the lines all the same.
-                None if r != element && !is_text => enters(r),
                 None => {}
             }
         }
@@ -347,6 +367,60 @@ impl<'a> Laid<'a> {
         }
     }
 
+    /// What an inline box has in its lines, in their order.
+    fn in_lines(self, r: Ref<Node>, texts: &Texts<'_>) -> Vec<Inside> {
+        let children = |r: Ref<Node>| shadow::flat_children(self.store, self.mem, r);
+        let mut kids: HashMap<u32, Ref<Node>, Seeded> = HashMap::default();
+        let mut open: Vec<Ref<Node>> = children(r).collect();
+        while let Some(kid) = open.pop() {
+            if let Some(items) = self.boxes.items(kid) {
+                kids.insert(items.start, kid);
+            } else if self.mem.get(kid).is_a(Kind::Element)
+                && BoxStyle::of(&(self.style)(kid)).outer == Outer::Contents
+            {
+                // What is in it stands in the lines all the same.
+                open.extend(children(kid));
+            }
+        }
+        let shown = self.boxes.shown_in_lines(r);
+        let items = &texts.of.items;
+        // Behind the end of the inline box that begins at an item.
+        let end = |at: u32| {
+            let mut depth = 0;
+            let ends = |item: &Item| {
+                match item {
+                    Item::Open(..) => depth += 1,
+                    Item::Close => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            };
+            let count = items[at as usize..].iter().position(ends);
+            at + 1 + count.expect("what begins ends") as u32
+        };
+        let mut all = Vec::new();
+        let mut at = texts.items.0 + 1;
+        loop {
+            let kid = kids.get(&at);
+            all.extend(kid.map(|kid| Inside::Node(*kid)));
+            let next = match &items[at as usize] {
+                Item::Close => return all,
+                Item::Open(..) => end(at),
+                _ => kid.map_or(at + 1, |kid| {
+                    self.boxes.items(*kid).expect("it has some").end
+                }),
+            };
+            if kid.is_none() && next > at + 1 {
+                let shown = shown[at as usize].expect("an inline box shows something");
+                let style = self.boxes.shown(shown).style.as_deref();
+                let has_box = style::shows(style.expect("it has a style of its own"));
+                let last = if has_box { at + 1 } else { next };
+                all.push(Inside::Own(r, (at, last)));
+            }
+            at = next;
+        }
+    }
+
     /// Whether Chrome 159 makes a box for an inline element. One without is where what is in it is.
     fn has_box(self, r: Ref<Node>) -> bool {
         let style = (self.style)(r);
@@ -377,6 +451,11 @@ impl<'a> Laid<'a> {
     }
 
     fn find(self, r: Ref<Node>) -> Option<Found<'a>> {
+        self.find_in(r, None)
+    }
+
+    /// The same, or of these items among the lines that the node is in.
+    fn find_in(self, r: Ref<Node>, own: Option<(u32, u32)>) -> Option<Found<'a>> {
         // From its own out to that of the root, which is in none.
         let mut way = self.boxes.way(r)?;
         way.pop();
@@ -401,6 +480,7 @@ impl<'a> Laid<'a> {
             let Some((first, last)) = place.items else {
                 continue;
             };
+            let (first, last) = own.filter(|_| left == 0).unwrap_or((first, last));
             let (Parts::Lines(lines), Content::Lines(inline)) =
                 (&stand.fragment.parts, &self.contents.get(stand.id).content)
             else {

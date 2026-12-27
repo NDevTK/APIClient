@@ -12,7 +12,7 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
-use renderer_page::{Answer, Pages, Reply, Rest, Use, Visit};
+use renderer_page::{Answer, ImageFile, Pages, Reply, Rest, Use, Visit};
 use std::path::{Path, PathBuf};
 
 const HOST: &str = "http://web-platform.test:8000";
@@ -64,7 +64,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(ahem::Ahem::read()));
-    pages.reads_images_with(Box::new(|_| Some(([1; 2], 1))));
+    pages.reads_images_with(Box::new(|_, _| Some(ImageFile::of([1; 2], 1))));
     let heap = renderer_page::heap(1 << 31);
     let mut world = World::new(&heap);
     let address = format!(
@@ -120,10 +120,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                 let is_far = sent.loads != 0 || sent.frame.is_some() && sent.is_far(HOST);
                 let answer = match found {
                     _ if is_far => Answer::Elsewhere,
-                    Ok(_) if asked.purpose == Use::Image => Answer::Image {
-                        size: [1; 2],
-                        name: 1,
-                    },
+                    Ok(_) if asked.purpose == Use::Image => Answer::Image(ImageFile::of([1; 2], 1)),
                     Ok(body) if asked.purpose == Use::Media => media(&body),
                     Ok(body) => Answer::Reply(Reply {
                         url: sent.address.clone(),

@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments, report } from './host_session.mjs';
+import { TOP } from './window_places.mjs';
 
 const args = hostArguments('page_acts_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
 const PAGE = `<!doctype html><title>acts</title><style>body { margin: 0; height: 3000px; background: #ffffff }
@@ -36,7 +37,7 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const dir = mkdtempSync(join(tmpdir(), 'window-'));
 // The page begins below the two lines of the title and the toolbar.
-const TOP = 44, to = (x, y) => `move ${x} ${TOP + y}`, seen = (name) => `picture ${join(dir, name + '.ppm')}`;
+const to = (x, y) => `move ${x} ${TOP + y}`, seen = (name) => `picture ${join(dir, name + '.ppm')}`;
 const script = join(dir, 'script');
 writeFileSync(script, ['wait 3000', to(50, 25), 'wait 700', seen('over'), to(50, 85), 'wait 500', seen('left'), 'press', 'release', 'wait 500',
   to(5, 130), 'press', 'release', 'wait 500', to(200, 75), 'press', 'release', ...['h', 'e', 'y'].map((c) => `key ${c} Key${c.toUpperCase()} ${c.toUpperCase().charCodeAt()} ${c}`),

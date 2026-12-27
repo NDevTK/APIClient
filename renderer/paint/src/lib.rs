@@ -11,11 +11,12 @@ mod decoration;
 mod glyphs;
 mod gradient;
 mod image;
+mod marks;
 mod paint;
 mod server;
 mod shadow;
 mod style;
-mod svg;
+pub mod svg;
 mod table;
 
 pub use paint::{Canvases, Caret, Hole, Page, Painted, Painter};

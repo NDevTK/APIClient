@@ -203,10 +203,11 @@ impl Requests {
                     }
                     End::Unsent => return Some((open.document, open.number, Came::Unsent)),
                     End::Failed => Answer::Failed,
-                    End::Whole if open.is_image => match self.files.read(open.reply.body) {
-                        Some((size, name)) => Answer::Image { size, name },
-                        None => Answer::Failed,
-                    },
+                    End::Whole if open.is_image => {
+                        let is_svg = open.reply.is_drawing();
+                        let file = self.files.read(open.reply.body, is_svg);
+                        file.map_or(Answer::Failed, Answer::Image)
+                    }
                     End::Whole if open.is_media => played(&open.reply),
                     End::Whole => Answer::Reply(open.reply),
                 };

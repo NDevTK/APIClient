@@ -11,12 +11,14 @@ fn media(body: &[u8]) -> Answer {
 
 use ahem::Ahem;
 use renderer_base::{Text, Work};
+use renderer_faces::Shared;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
+use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Key, Keys, Leaves, Pages, Pointer, Reply, Rest, Sent, Use, Visit,
-    Window,
+    Act, Answer, Asked, Changed, ImageFile, Key, Keys, Leaves, Pages, Pointer, Reply, Rest, Sent,
+    Use, Visit, Window,
 };
 use std::path::{Path, PathBuf};
 
@@ -231,7 +233,10 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     // As any image that comes over the network.
-    pages.reads_images_with(Box::new(|_| Some(([3, 4], 1))));
+    pages.reads_images_with(Box::new(|file: Vec<u8>, is_svg| match is_svg {
+        true => Drawings::new(Shared::default()).image(&file),
+        false => Some(ImageFile::of([3, 4], 1)),
+    }));
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -328,13 +333,13 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             })
                         }
                         Err(_) => Answer::Failed,
-                        Ok(_) if is_image => Answer::Image {
-                            size: match address.starts_with("wide") {
+                        Ok(_) if is_image => Answer::Image(ImageFile::of(
+                            match address.starts_with("wide") {
                                 true => [120, 60],
                                 false => [3, 4],
                             },
-                            name: 1,
-                        },
+                            1,
+                        )),
                         Ok(body) if asked.purpose == Use::Media => media(&body),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
@@ -404,8 +409,23 @@ fn the_keys_do_to_a_page_what_they_do_in_chrome() {
 }
 
 #[test]
+fn xml_is_read_as_in_chrome() {
+    check("xml");
+}
+
+#[test]
 fn a_sheet_in_the_body_holds_the_parser_as_in_chrome() {
     check("body_sheets");
+}
+
+#[test]
+fn lists_are_numbered_and_change_as_in_chrome() {
+    check("lists");
+}
+
+#[test]
+fn svg_files_have_the_sizes_that_chrome_has() {
+    check("drawings");
 }
 
 #[test]

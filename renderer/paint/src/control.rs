@@ -19,7 +19,7 @@ const FACE: Color = [0xef, 0xef, 0xef, 255];
 /// What is over the page's own colour where the control is disabled.
 const FAINT: u8 = 0x4d;
 
-fn polygon(points: &[[f32; 2]]) -> Shape {
+pub fn polygon(points: &[[f32; 2]]) -> Shape {
     let mut path = Path::new();
     let mut points = points.iter().map(|[x, y]| Point::new(*x, *y));
     path.move_to(points.next().expect("it has corners"));

@@ -27,6 +27,10 @@ pub fn place(tables: &Tables, given: &[([u8; 4], f32)]) -> Vec<i16> {
     }
 }
 
+pub fn has(tables: &Tables, tag: [u8; 4]) -> bool {
+    axes(tables).iter().any(|axis| axis.tag == tag)
+}
+
 fn short(v: i32) -> i16 {
     (v.wrapping_add(2) >> 2) as i16
 }
