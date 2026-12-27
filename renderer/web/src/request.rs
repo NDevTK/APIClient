@@ -5,6 +5,7 @@ use crate::address::{self, Resolved};
 use crate::base64;
 use crate::blob;
 use crate::body;
+use crate::event_source;
 use crate::exchange;
 use crate::fonts;
 use crate::frames;
@@ -19,6 +20,7 @@ use crate::player;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
+use crate::web_socket::{self, Heard};
 use crate::window;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes};
@@ -49,7 +51,8 @@ record! {
         pub sheet: Ref<Request>,
         /// The number of the request that left for it: its own, or that of the one whose answer it has.
         out: u32,
-        gap: u32,
+        /// Of what a page does with a socket, `Says`, packed.
+        says: u32,
         /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
         /// The module script that waits for it, or a hole.
@@ -146,6 +149,47 @@ pub enum Use {
     Import,
     /// An image that a style names: see `shown`.
     Backdrop,
+    /// WebSockets Standard §3.1 "establish a WebSocket connection", and no request but what the page does with the one of the request
+    /// `sheet`: see `web_socket`.
+    Socket,
+    Says,
+    /// HTML §9.2.2 The `EventSource` interface, whose answer comes in pieces: see `event_source`.
+    Events,
+}
+
+/// What a page does with a socket that is open, or with any request ([`Says::Drops`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Says {
+    /// A message, whose bytes are the body.
+    Text,
+    Bytes,
+    /// It begins the closing handshake with this code, and the body is the reason.
+    Closes(Option<u16>),
+    /// It wants no answer any more, or no connection that was not made yet.
+    Drops,
+}
+
+impl Says {
+    fn packed(self) -> u32 {
+        match self {
+            Says::Text => 1,
+            Says::Bytes => 2,
+            Says::Drops => 3,
+            Says::Closes(None) => 4,
+            Says::Closes(Some(code)) => 5 | u32::from(code) << 16,
+        }
+    }
+
+    fn of(packed: u32) -> Option<Says> {
+        Some(match packed & 0xFFFF {
+            0 => return None,
+            1 => Says::Text,
+            2 => Says::Bytes,
+            3 => Says::Drops,
+            4 => Says::Closes(None),
+            _ => Says::Closes(Some((packed >> 16) as u16)),
+        })
+    }
 }
 
 impl Use {
@@ -157,7 +201,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 26] = [
+const USES: [Use; 29] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -184,6 +228,9 @@ const USES: [Use; 26] = [
     Use::Shown,
     Use::Import,
     Use::Backdrop,
+    Use::Socket,
+    Use::Says,
+    Use::Events,
 ];
 
 /// What record answers a request.
@@ -233,7 +280,7 @@ pub struct How {
 }
 
 /// §2.2.5 "mode", "credentials mode", "cache mode" and "redirect mode".
-pub const MODES: [&str; 4] = ["navigate", "same-origin", "no-cors", "cors"];
+pub const MODES: [&str; 5] = ["navigate", "same-origin", "no-cors", "cors", "websocket"];
 pub const CREDENTIALS: [&str; 3] = ["omit", "same-origin", "include"];
 pub const CACHES: [&str; 6] = [
     "default",
@@ -256,6 +303,20 @@ impl How {
         credentials: 1,
         cache: 0,
         redirect: 0,
+    };
+
+    /// WebSockets Standard §3.1 "establish a WebSocket connection".
+    pub const SOCKET: How = How {
+        mode: 4,
+        credentials: 2,
+        cache: 1,
+        redirect: 1,
+    };
+
+    /// HTML §9.2.2 The `EventSource` interface, without its credentials.
+    pub const EVENTS: How = How {
+        cache: 1,
+        ..How::FETCH
     };
 
     /// HTML §2.5.4 CORS settings attributes, "create a potential-CORS request": of an element whose attribute `crossorigin` says so.
@@ -399,12 +460,48 @@ pub struct Reply {
 }
 
 impl Reply {
-    /// Whether its body is an SVG file where an image was asked for, which Chrome 159 goes by the type alone for.
-    pub fn is_drawing(&self) -> bool {
+    /// Fetch §3.5 "extract a MIME type", of one Content-Type alone, or an empty text.
+    pub fn kind_of_content(&self) -> String {
         let mut kinds = self.headers.iter();
         let kind = kinds.find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
-        let kind = kind.and_then(|(_, value)| Mime::parse(value));
+        kind.map(|(_, value)| value.clone()).unwrap_or_default()
+    }
+
+    /// Whether its body is an SVG file where an image was asked for, which Chrome 159 goes by the type alone for.
+    pub fn is_drawing(&self) -> bool {
+        let kind = Mime::parse(&self.kind_of_content());
         kind.is_some_and(|kind| kind.essence == "image/svg+xml")
+    }
+}
+
+/// How an answer in pieces ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ends {
+    Whole,
+    /// The connection was not made, or was lost.
+    Failed,
+    /// It is a network error by a rule of Fetch's own, as the CORS check is.
+    Refused,
+}
+
+/// What comes of a request that has more than one answer, one after another.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Comes {
+    Socket(Heard),
+    /// The head of a reply, without its body.
+    Head(Reply),
+    Bytes(Vec<u8>),
+    Ends(Ends),
+}
+
+impl Comes {
+    /// Whether nothing comes behind it.
+    pub fn is_last(&self) -> bool {
+        match self {
+            Comes::Socket(heard) => heard.is_last(),
+            Comes::Ends(_) => true,
+            Comes::Head(_) | Comes::Bytes(_) => false,
+        }
     }
 }
 
@@ -592,7 +689,10 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
 
 /// Whether anything of the page waits for its answer.
 fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
-    !matches!(mem.get(r).purpose(), Use::Navigation | Use::Beacon)
+    !matches!(
+        mem.get(r).purpose(),
+        Use::Navigation | Use::Beacon | Use::Says
+    )
 }
 
 /// Whether the browser answers it itself, or another one's answer is its own.
@@ -696,25 +796,73 @@ pub fn request(v: Value) -> Ref<Request> {
     v.as_handle::<{ tag::STATE }, _>().expect("a request")
 }
 
+/// The request that a value is, if it is one.
+pub fn of_value(mem: &Mem, v: Value) -> Option<Ref<Request>> {
+    let r = v.as_handle::<{ tag::STATE }, Request>()?;
+    (mem.kind_of(r) == Request::KIND).then_some(r)
+}
+
 pub fn value(r: Ref<Request>) -> Value {
     Value::handle::<{ tag::STATE }, _>(r)
 }
 
-/// Nobody waits for the answer of the request any more.
-///
-/// Residual: who sends it is not told, so its answer still comes and is let go. It comes with `Cancel` of the messages.
+/// The bytes of a message that a socket sent are told, and nobody needs them any more.
+pub fn is_said(mem: &mut Mem, r: Ref<Request>) {
+    mem.edit(r).body = Value::NULL;
+}
+
+/// Nobody waits for the answer of the request any more, and who sends it is told so. The answer of an image is for others that ask for
+/// the same.
 pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    let of = mem.edit(r);
-    if of.answer == Value::HOLE && of.is_left == 0 {
-        match of.purpose() {
-            Use::Image | Use::LazyImage => of.is_left = 1,
-            _ => of.answer = Value::FALSE,
-        }
-        if of.id != 0 && of.is_here != JOINED {
-            let site = window::site(interpreter, mem);
-            mem.edit(site).open -= 1;
-        }
+    if is_left(interpreter, mem, r) {
+        does(interpreter, mem, r, Says::Drops, Value::NULL);
     }
+}
+
+/// The same as the document that asked for it goes away, which one whose "keepalive" is set outlives.
+pub fn orphans(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    if is_left(interpreter, mem, r) && mem.get(r).keepalive == 0 {
+        does(interpreter, mem, r, Says::Drops, Value::NULL);
+    }
+}
+
+/// Its answer is taken by nobody any more. Whether who sends it is to end it.
+fn is_left(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    if of.answer != Value::HOLE || of.is_left != 0 || !is_heard(mem, r) {
+        return false;
+    }
+    let of = mem.edit(r);
+    let is_images = matches!(of.purpose(), Use::Image | Use::LazyImage);
+    match is_images {
+        true => of.is_left = 1,
+        false => of.answer = Value::FALSE,
+    }
+    let (is_out, is_joined) = (of.id != 0, of.is_here == JOINED);
+    if is_out && !is_joined {
+        let site = window::site(interpreter, mem);
+        mem.edit(site).open -= 1;
+    }
+    is_out && !is_images && is_told(mem, r)
+}
+
+/// Has who runs the page hear what the page does with the request `r`. A message over a socket has no method: `SEND` tells it from the
+/// opening in what is said of a page's requests.
+pub fn does(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Request>,
+    says: Says,
+    bytes: Value,
+) {
+    let of = mem.get(r);
+    let new = Request::new(interpreter, mem, of.address, of.how());
+    let of = mem.edit(new);
+    of.set_purpose(Use::Says);
+    of.method = Value::name(interpreter.store.name("SEND").0);
+    (of.sheet, of.body) = (r, bytes);
+    of.says = says.packed();
+    ask(interpreter, mem, new);
 }
 
 /// The request of the page with this number, or none for 0.
@@ -754,6 +902,28 @@ pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer:
     let (home, realm) = (interpreter.realm, mem.get(request(me)).realm);
     interpreter.enter_realm(mem, realm);
     take(interpreter, mem, me, answer);
+    interpreter.enter_realm(mem, home);
+}
+
+/// This comes of the request of this number, which has more than one answer.
+pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &Comes) {
+    let r = by_number(interpreter, mem, id);
+    if mem.get(r).answer != Value::HOLE {
+        return;
+    }
+    let (home, realm) = (interpreter.realm, mem.get(r).realm);
+    interpreter.enter_realm(mem, realm);
+    match comes {
+        Comes::Socket(heard) => web_socket::hears(interpreter, mem, r, heard),
+        Comes::Head(reply) => event_source::begins(interpreter, mem, r, reply),
+        Comes::Bytes(bytes) => event_source::goes_on(interpreter, mem, r, bytes),
+        Comes::Ends(how) => event_source::ends(interpreter, mem, r, *how),
+    }
+    if comes.is_last() {
+        mem.edit(r).answer = Value::TRUE;
+        let site = window::site(interpreter, mem);
+        mem.edit(site).open -= 1;
+    }
     interpreter.enter_realm(mem, home);
 }
 
@@ -801,8 +971,13 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
-        Use::Navigation | Use::Beacon | Use::Shown => {
+        Use::Navigation | Use::Beacon | Use::Shown | Use::Says | Use::Socket => {
             unreachable!("nothing waits for its answer")
+        }
+        Use::Events => {
+            mem.edit(r).answer = answer;
+            let answer = (answer != Value::NULL).then(|| body::of(answer));
+            event_source::answered(interpreter, mem, r, answer);
         }
         Use::Media => {
             mem.edit(r).answer = answer;
@@ -896,6 +1071,10 @@ pub enum Destination {
     Frame,
     Audio,
     Video,
+    /// The empty one, of a WebSocket.
+    Socket,
+    /// The empty one, of an EventSource.
+    Events,
 }
 
 /// The parts of a request as who sends it reads them.
@@ -924,6 +1103,8 @@ pub struct Sent {
     /// The number of the request for a document that another renderer has, where nothing is asked for but when that is loaded: 0 for a
     /// request.
     pub loads: u32,
+    /// Of what the page does with a socket or another request, the number of that by the page's own count, and what it is.
+    pub says: Option<(u32, Says)>,
 }
 
 /// What the container of a frame and its navigation say of the document that comes: HTML §7.4.2.2 "navigate".
@@ -991,12 +1172,18 @@ impl Sent {
                 Use::FrameLoads => of.number,
                 _ => 0,
             },
-            sheet: of.sheet.some().and_then(|sheet| mem.get(sheet).left()),
+            sheet: match of.purpose() {
+                Use::Says => None,
+                _ => of.sheet.some().and_then(|sheet| mem.get(sheet).left()),
+            },
+            says: Says::of(of.says).map(|says| (mem.get(of.sheet).id, says)),
             is_prefetch: of.purpose() == Use::Prefetch,
             destination: match of.purpose() {
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
                     Destination::None
                 }
+                Use::Socket | Use::Says => Destination::Socket,
+                Use::Events => Destination::Events,
                 Use::Font => Destination::Font,
                 Use::Track => Destination::Track,
                 Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,

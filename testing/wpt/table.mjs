@@ -21,7 +21,7 @@ for (const page of pages) {
   if (page.end === 'MEMORY') large.push(page);
   const theirs = chrome[page.test];
   if (!theirs) { sum.unknown++; continue; }
-  const want = page.crash ? Number(theirs.s === 'P') : theirs.c[0], have = Math.min(page.passed, want);
+  const want = page.crash || page.picture ? Number(theirs.s === 'P') : theirs.c[0], have = Math.min(page.passed, want);
   sum.want += want; sum.have += have;
   const area = areas.get(areaOf(page.test)) ?? { want: 0, have: 0, pages: 0 };
   area.want += want; area.have += have; area.pages++;

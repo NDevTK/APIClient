@@ -83,6 +83,7 @@ mod tests {
             opacity: 0.5,
             begins_below: false,
             is_light: false,
+            filters: None,
             mode: Mode::SrcOver,
             clip: None,
         };

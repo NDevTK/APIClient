@@ -56,9 +56,10 @@ the DOM's crate declares a word. Attributes are one record of names and values. 
 it is one only if it is at least a quarter of it, so a node keeps no more than four times its own length alive. An element, a text
 or a value made of an unknown says which of its units made it.
 
-Each document remembers which nodes changed last, about thirty, and the number of the last change, in one block. What is derived
-from the tree remembers the number it was derived at, and one that fell behind the row takes the whole document as changed. So the
-first change behind a fork costs a world one block more, however deep the node lies.
+Each document remembers the last change of each node that changed, by its number, in a log that grows with how many nodes changed and
+does not keep them. What is derived from the tree remembers the number it was derived at and asks for those behind it. So the
+first change behind a fork costs a world two blocks more, however deep the node lies, and a change of any size leaves what it does
+not reach to be shared.
 
 A handle means nothing outside its world and its build. The panel, the messages (section 12) and any memo key on the world and the handle; a
 journal entry, a recipe and a finding name things as `docs/spec/time-travel-resume.md` says, never by handle.
@@ -222,7 +223,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 | Family | To the renderer | To the host |
 |---|---|---|
 | Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
-| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, and the request of the style sheet that names it; `AskHeader`, `AskBytes`; `Cancel` |
+| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, and the request of the style sheet that names it; `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |

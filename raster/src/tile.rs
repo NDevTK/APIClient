@@ -32,6 +32,18 @@ impl Tile {
         }
     }
 
+    /// What it has of an area that lies in its own.
+    pub(crate) fn part(self, area: Area) -> Tile {
+        if area == self.area {
+            return self;
+        }
+        let rows = (area.top..area.bottom).map(|y| self.within(y, area.left, area.right));
+        Tile {
+            area,
+            pixels: rows.flat_map(|row| &self.pixels[row]).copied().collect(),
+        }
+    }
+
     /// Lays this picture on another of the same area with an alpha, as SkBlendARGB32 does.
     pub(crate) fn lay_on(&self, below: &mut Tile, opacity: f32) {
         let part = (opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u32 + 1;
@@ -45,7 +57,7 @@ impl Tile {
     }
 
     /// The pixels of a row between two places, which lie inside.
-    fn row(&mut self, y: i32, left: i32, right: i32) -> &mut [Pixel] {
+    pub(crate) fn row(&mut self, y: i32, left: i32, right: i32) -> &mut [Pixel] {
         let within = self.within(y, left, right);
         &mut self.pixels[within]
     }

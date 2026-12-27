@@ -10,6 +10,8 @@ mod kinds;
 pub mod picture;
 pub mod records;
 mod requests;
+pub mod sockets;
+pub mod streams;
 pub mod visit;
 
 pub use field::{Bytes, Field, List, Piece, Str, Wrong};

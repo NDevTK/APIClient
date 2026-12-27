@@ -20,6 +20,7 @@ pub mod http_network_transaction;
 pub mod http_proxy_client_socket;
 pub mod http_request_headers;
 pub mod http_request_info;
+pub mod http_response_body_drainer;
 pub mod http_response_headers;
 pub mod http_response_info;
 pub mod http_server_properties;

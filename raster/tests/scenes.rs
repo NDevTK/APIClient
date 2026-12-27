@@ -2,7 +2,9 @@
 
 mod scene;
 
-use raster::list::Picture;
+use raster::filter::{Filter, Filters};
+use raster::list::{Group, List, Picture};
+use raster::mode::Mode;
 use raster::path::Area;
 use raster::{Pixel, Tile};
 use std::fmt::Write;
@@ -88,32 +90,78 @@ fn pixels_are_those_of_chrome() {
     }
 }
 
+/// Draws a picture in tiles of this size and expects what is drawn at once.
+fn draw_in_tiles(list: &List, area: Area, size: i32, text: &str) {
+    let picture = Picture::new(list, area);
+    let mut all = Tile::new(area);
+    picture.draw(&mut all);
+    for top in (0..area.bottom).step_by(size as usize) {
+        for left in (0..area.right).step_by(size as usize) {
+            let part = Area {
+                left,
+                top,
+                right: left + size,
+                bottom: top + size,
+            };
+            let part = part.meet(area);
+            let mut tile = Tile::new(part);
+            picture.draw(&mut tile);
+            for (y, row) in (part.top..).zip(tile.pixels.chunks(part.width() as usize)) {
+                let from = (y * area.right + left) as usize;
+                let expected = &all.pixels[from..from + row.len()];
+                assert_eq!(row, expected, "at {left} {y} of {text}");
+            }
+        }
+    }
+}
+
 /// A picture drawn in tiles of any size is the one that is drawn at once.
 #[test]
 fn tiles_are_parts_of_the_picture() {
     for text in scenes() {
         let (area, list) = scene::read(&text);
-        let picture = Picture::new(&list, area);
-        let (_, all) = whole(&text);
         for size in [7, 32] {
-            for top in (0..area.bottom).step_by(size as usize) {
-                for left in (0..area.right).step_by(size as usize) {
-                    let part = Area {
-                        left,
-                        top,
-                        right: left + size,
-                        bottom: top + size,
-                    };
-                    let part = part.meet(area);
-                    let mut tile = Tile::new(part);
-                    picture.draw(&mut tile);
-                    for (y, row) in (part.top..).zip(tile.pixels.chunks(part.width() as usize)) {
-                        let from = (y * area.right + left) as usize;
-                        assert_eq!(row, &all[from..from + row.len()], "at {left} {y} of {text}");
-                    }
-                }
-            }
+            draw_in_tiles(&list, area, size, &text);
         }
+    }
+}
+
+/// So it is where what is beside a tile shows in it.
+#[test]
+fn tiles_of_what_is_filtered_are_parts_of_the_picture() {
+    let steps = vec![
+        Filter::Blur(1.7),
+        Filter::Shadow([9.0, -5.0], 3.0, [200, 0, 90, 180]),
+        Filter::Colors([
+            [0.2, 0.7, 0.1, 0.0, 0.0],
+            [0.0, -1.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 0.5, 0.0, 0.25],
+            [0.0, 0.0, 0.0, 0.8, 0.0],
+        ]),
+        Filter::Blur(2.5),
+    ];
+    for text in scenes().iter().step_by(9) {
+        let (area, mut list) = scene::read(text);
+        if !list.groups.is_empty() {
+            continue;
+        }
+        for steps in [steps.clone(), steps[..2].to_vec()] {
+            let group = Group {
+                parent: list.groups.len().checked_sub(1).map(|at| at as u32),
+                opacity: 0.9,
+                begins_below: false,
+                mode: Mode::SrcOver,
+                clip: None,
+                is_light: false,
+                filters: Some(Box::new(Filters {
+                    transform: None,
+                    steps,
+                })),
+            };
+            list.groups.push(group);
+        }
+        list.items.iter_mut().for_each(|item| item.group = Some(1));
+        draw_in_tiles(&list, area, 11, text);
     }
 }
 

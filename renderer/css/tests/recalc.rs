@@ -167,7 +167,7 @@ fn styles_follow_changes() {
             let nodes = Changes::told(&page.world.mem, page.document, seen);
             seen = Changes::count(&page.world.mem, page.document);
             let asks = rules.asks(page.store.name("style"));
-            let nodes = nodes.expect("few enough").into_iter();
+            let nodes = nodes.into_iter();
             let (own, others): (Vec<_>, Vec<_>) = nodes.partition(|(_, is_own)| *is_own && !asks);
             resolver.changed(others.into_iter().map(|(r, _)| r));
             resolver.restyled(own.into_iter().map(|(r, _)| r));
