@@ -600,14 +600,14 @@ fn directives(mem: &Mem, r: Ref<Request>) -> &'static [&'static str] {
         Async, Backdrop, Beacon, BlockingStyle, Blocks, Deferred, Drawing, Events, Exchange, Fetch,
         Font, Frame, FrameLoads, Image, Import, Imported, JsonModule, LazyImage, Media, Module,
         Navigation, Ordered, Pauses, Prefetch, RenderBlockingStyle, Report, Says, Shown, Socket,
-        Style, TextModule, Track, Worker,
+        Style, StyleModule, TextModule, Track, Worker,
     };
     let of = mem.get(r);
     match of.purpose() {
         Module if of.is_of_a_worker() => &["worker-src"],
         Blocks | Deferred | Async | Ordered | Module | Imported => &["script-src-elem"],
         Image | LazyImage | Backdrop | Drawing => &["img-src"],
-        Style | BlockingStyle | RenderBlockingStyle | Import => &["style-src-elem"],
+        Style | BlockingStyle | RenderBlockingStyle | Import | StyleModule => &["style-src-elem"],
         Fetch | Exchange | Pauses | Beacon | Socket | Events | JsonModule | TextModule => {
             &["connect-src"]
         }

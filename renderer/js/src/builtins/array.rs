@@ -9,7 +9,7 @@ use crate::convert::Unary;
 use crate::machine::native::{A, ARGUMENTS, B, C, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{self, Early, Machine, Next, Step};
 use crate::need;
-use crate::object::{Class, Object, ObjectValue, Row, flag};
+use crate::object::{Class, Elements, Object, ObjectValue, Row, flag};
 use crate::operate;
 use crate::property::{self, Got, Key, array_elements};
 use crate::reads;
@@ -21,7 +21,8 @@ use crate::store::{HIDDEN, Name};
 use crate::text;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_content::code::Compare;
-use renderer_heap::{List, Ref, Value};
+use renderer_heap::{List, Mem, Ref, Value};
+use std::cmp::Ordering;
 
 pub const NATIVES: &[Native] = &[
     steps(Global, "Array", 1, 2, construct).constructor(OF, PROTOTYPE),
@@ -65,7 +66,7 @@ pub const NATIVES: &[Native] = &[
     steps(PROTOTYPE, "reduce", 1, 5, |s| reduce(s, false)),
     steps(PROTOTYPE, "reduceRight", 1, 5, |s| reduce(s, true)),
     steps(PROTOTYPE, "reverse", 0, 5, reverse),
-    steps(PROTOTYPE, "shift", 0, 4, shift),
+    quick(PROTOTYPE, "shift", 0, shift_quickly, 4, shift),
     steps(PROTOTYPE, "slice", 2, 6, slice),
     steps(PROTOTYPE, "some", 1, 6, |s| visit(s, Visit::Some)),
     steps(PROTOTYPE, "sort", 1, 5, sort),
@@ -1151,13 +1152,13 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// An array that is nothing but its list, which a method may cut or lengthen at once.
-fn plain_array(call: &super::Call<'_, '_>) -> Option<Ref<Object>> {
-    let r = call.this.as_object()?;
-    let object = call.mem.get(r);
+fn plain_array(mem: &Mem, v: Value) -> Option<Ref<Object>> {
+    let r = v.as_object()?;
+    let object = mem.get(r);
     if !object.is(Class::Array) || object.has(flag::FIXED) {
         return None;
     }
-    let of = call.mem.get(array_elements(object));
+    let of = mem.get(array_elements(object));
     let plain = of.sparse.is_none()
         && of.spot.is_none()
         && of.lost == 0
@@ -1168,13 +1169,13 @@ fn plain_array(call: &super::Call<'_, '_>) -> Option<Ref<Object>> {
 }
 
 /// Whether the prototypes of an array say something of indices.
-fn above_has_indices(call: &super::Call<'_, '_>, r: Ref<Object>) -> bool {
-    let mut at = call.mem.get(r).prototype;
+fn above_has_indices(mem: &Mem, r: Ref<Object>) -> bool {
+    let mut at = mem.get(r).prototype;
     while let Some(above) = at.some() {
-        let object = call.mem.get(above);
-        let empty = crate::property::elements(call.mem, above)
-            .is_none_or(|of| call.mem.get(of).length == 0);
-        if !empty || object.is(Class::Proxy) {
+        let object = mem.get(above);
+        let empty = crate::property::elements(mem, above).is_none_or(|of| mem.get(of).length == 0);
+        let has_own = [Class::Proxy, Class::Text, Class::TypedArray];
+        if !empty || has_own.into_iter().any(|class| object.is(class)) {
             return true;
         }
         at = object.prototype;
@@ -1183,8 +1184,8 @@ fn above_has_indices(call: &super::Call<'_, '_>, r: Ref<Object>) -> bool {
 }
 
 fn push_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
-    let r = plain_array(call)?;
-    if above_has_indices(call, r) {
+    let r = plain_array(call.mem, call.this)?;
+    if above_has_indices(call.mem, r) {
         return None;
     }
     let of = array_elements(call.mem.get(r));
@@ -1199,7 +1200,7 @@ fn push_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
 }
 
 fn pop_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
-    let r = plain_array(call)?;
+    let r = plain_array(call.mem, call.this)?;
     let of = array_elements(call.mem.get(r));
     let list = call.mem.get(of).list;
     let Some(last) = list.len().checked_sub(1) else {
@@ -1210,6 +1211,76 @@ fn pop_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
     let elements = call.mem.edit(of);
     (elements.list, elements.length) = (list, last);
     Some(v)
+}
+
+/// A hole that nothing above gives a value moves like any other element, so every element does what the steps say.
+fn shift_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
+    let r = plain_array(call.mem, call.this).filter(|r| !above_has_indices(call.mem, *r))?;
+    let of = array_elements(call.mem.get(r));
+    let list = call.mem.get(of).list;
+    let first = list.get(call.mem, 0).filter(|v| *v != Value::HOLE);
+    let list = list.without_first(call.mem, 1);
+    let elements = call.mem.edit(of);
+    (elements.list, elements.length) = (list, list.len());
+    Some(first.unwrap_or(Value::UNDEFINED))
+}
+
+/// Puts `items` in the place of `gone` elements of an array from `start` on, and those into the array `out` if there is one. The elements
+/// that move are charged as words are, eight to a unit. `false` where the steps of the standard have to do it.
+fn replaced_at_once(
+    s: &mut Step<'_, '_>,
+    [start, gone]: [u32; 2],
+    items: &[Value],
+    out: Option<Value>,
+) -> bool {
+    let (v, length) = (s.at(O), s.number(LENGTH));
+    let Some(r) = plain_array(s.mem, v).filter(|r| !above_has_indices(s.mem, *r)) else {
+        return false;
+    };
+    let of = array_elements(s.mem.get(r));
+    let list = s.mem.get(of).list;
+    if f64::from(list.len()) != length || length + items.len() as f64 > f64::from(u32::MAX) {
+        return false;
+    }
+    if let Some(out) = out {
+        let Some(out) = out.as_object().filter(|out| *out != r) else {
+            return false;
+        };
+        let object = s.mem.get(out);
+        if !object.is(Class::Array) || object.has(flag::FIXED) {
+            return false;
+        }
+        let into = array_elements(object);
+        let is_new = |of: &Elements| {
+            of.sparse.is_none() && of.fixed_length == 0 && of.lost == 0 && of.list.is_empty()
+        };
+        if !is_new(s.mem.get(into)) {
+            return false;
+        }
+        let taken = (start..start + gone).map(|i| list.get(s.mem, i).expect("inside the list"));
+        let taken: Vec<Value> = taken.collect();
+        let taken = List::default().extend(s.mem, taken);
+        let elements = s.mem.edit(into);
+        (elements.list, elements.length) = (taken, gone);
+    }
+    let (count, behind) = (items.len() as u32, list.len() - start - gone);
+    let list = match count.cmp(&gone) {
+        Ordering::Less => list.closed(s.mem, start, gone - count),
+        Ordering::Equal => list,
+        Ordering::Greater => list.opened(s.mem, start, count - gone),
+    };
+    for (i, item) in (start..).zip(items) {
+        list.set(s.mem, i, *item);
+    }
+    let moved = match count.cmp(&gone) {
+        Ordering::Equal => 0,
+        _ => start.min(behind),
+    };
+    s.work
+        .charge(1 + u64::from(moved + gone) / 8 + u64::from(count));
+    let elements = s.mem.edit(of);
+    (elements.list, elements.length) = (list, list.len());
+    true
 }
 
 /// §23.1.3.22 Array.prototype.pop ( ).
@@ -1503,6 +1574,14 @@ fn splice(s: &mut Step<'_, '_>) -> Next {
         // What is taken out.
         6 => {
             let at = s.number(AT);
+            if at == 0.0 {
+                let places = [s.number(START) as u32, s.number(GONE) as u32];
+                let items: Vec<Value> = (2..given).map(|i| s.argument(i)).collect();
+                let out = s.at(OUT);
+                if length <= f64::from(u32::MAX) && replaced_at_once(s, places, &items, Some(out)) {
+                    return Next::Return(out);
+                }
+            }
             if at >= s.number(GONE) {
                 return s.set_length(s.object(OUT), at, 8);
             }
@@ -1601,6 +1680,10 @@ fn unshift(s: &mut Step<'_, '_>) -> Next {
             let length = s.number(LENGTH);
             if length + count > MOST {
                 return s.type_error(TOO_LONG);
+            }
+            let items: Vec<Value> = (0..s.count()).map(|i| s.argument(i)).collect();
+            if replaced_at_once(s, [0, 0], &items, None) {
+                return Next::Return(Value::number(length + count));
             }
             s.set_number(AT, if count > 0.0 { length } else { 0.0 });
             s.to(3)

@@ -263,6 +263,108 @@ impl<T: Item> List<T> {
     }
 }
 
+impl List<Value> {
+    /// The list without its first `count` values: its place moves behind them, so that costs what is let go and not what stays. A
+    /// short list moves its values.
+    #[must_use]
+    pub fn without_first(self, mem: &mut Mem, count: u32) -> List<Value> {
+        if count == 0 || count >= self.len {
+            return self.cut(mem, if count == 0 { self.len } else { 0 });
+        }
+        let left = self.len - count;
+        if self.room <= ROW {
+            for index in 0..left {
+                let v = self.read(mem, index + count);
+                self.write(mem, index, v);
+            }
+            return self.cut(mem, left);
+        }
+        mem.trim_run(self.place, count);
+        List {
+            place: self.place + u64::from(count),
+            len: left,
+            room: self.room - count,
+            ..self
+        }
+    }
+}
+
+impl List<Value> {
+    /// The list without the `count` values from `at` on, which lie inside: the fewer that stay on one side of them move.
+    #[must_use]
+    pub fn closed(self, mem: &mut Mem, at: u32, count: u32) -> List<Value> {
+        let behind = self.len - at - count;
+        if at < behind {
+            for index in (0..at).rev() {
+                let v = self.read(mem, index);
+                self.write(mem, index + count, v);
+            }
+            return self.without_first(mem, count);
+        }
+        for index in at..at + behind {
+            let v = self.read(mem, index + count);
+            self.write(mem, index, v);
+        }
+        self.cut(mem, at + behind)
+    }
+
+    /// The list with `count` holes before what stood at `at`: the fewer that stay on one side of them move.
+    #[must_use]
+    pub fn opened(self, mem: &mut Mem, at: u32, count: u32) -> List<Value> {
+        if at < self.len - at && self.len >= ROW {
+            let list = self.with_more_before(mem, count);
+            for index in 0..at {
+                let v = list.read(mem, index + count);
+                list.write(mem, index, v);
+            }
+            for index in at..at + count {
+                list.write(mem, index, Value::HOLE);
+            }
+            return list;
+        }
+        let list = self.extend(mem, (0..count).map(|_| Value::HOLE));
+        for index in (at..self.len).rev() {
+            let v = list.read(mem, index);
+            list.write(mem, index + count, v);
+        }
+        for index in at..(at + count).min(self.len) {
+            list.write(mem, index, Value::HOLE);
+        }
+        list
+    }
+
+    /// The list with so many places before its first, whatever stands in them: those that it let go of, or else in a run with room before
+    /// it for as many as it has, so that one that grows at its front moves as seldom as one that grows at its end.
+    fn with_more_before(self, mem: &mut Mem, count: u32) -> List<Value> {
+        /// Places before a run, of which its head knows no more.
+        const MOST: u32 = 1 << 16;
+        if count == 0 {
+            return self;
+        }
+        if self.room > ROW && mem.widen_run(self.place, count) {
+            return List {
+                place: self.place - u64::from(count),
+                len: self.len + count,
+                room: self.room + count,
+                ..self
+            };
+        }
+        let before = self.len.min(MOST);
+        let room = before
+            .checked_add(count)
+            .and_then(|sum| sum.checked_add(self.room));
+        let new = List::with_room(mem, room.expect("a list of 2^32 items"));
+        for index in 0..self.len {
+            let v = self.read(mem, index);
+            if v != Value::HOLE {
+                new.write(mem, before + count + index, v);
+            }
+        }
+        let len = before + count + self.len;
+        List { len, ..new }.without_first(mem, before)
+    }
+}
+
 /// Bytes, eight to a word, the lowest first.
 impl List<u64> {
     /// The list with so many words, those behind its end zeros, where it has room for them. Nothing was ever cut off it.

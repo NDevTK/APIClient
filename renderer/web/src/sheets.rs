@@ -448,7 +448,7 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, a
     };
     let of = mem.edit(r);
     of.answer = sheet;
-    let (element, is_own) = (of.element, of.by.is_none());
+    let (element, is_own) = (of.element, of.purpose() != Use::Import);
     if is_own {
         // It has another sheet than the one until now.
         stylesheet::forget(interpreter.store, mem, element);

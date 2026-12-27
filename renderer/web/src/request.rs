@@ -143,10 +143,11 @@ pub enum Use {
     Style,
     BlockingStyle,
     RenderBlockingStyle,
-    /// HTML §8.1.4.2 "fetch a single module script", and one of JSON or of plain text.
+    /// HTML §8.1.4.2 "fetch a single module script", and one of JSON, of plain text or of a sheet.
     Module,
     JsonModule,
     TextModule,
+    StyleModule,
     /// HTML §7.4.2 Navigating: another document for the page's place. Nothing of this one hears of the answer.
     Navigation,
     /// The same for the place of a document in a frame, which is the request's element.
@@ -233,7 +234,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 33] = [
+const USES: [Use; 34] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -246,6 +247,7 @@ const USES: [Use; 33] = [
     Use::Module,
     Use::JsonModule,
     Use::TextModule,
+    Use::StyleModule,
     Use::Navigation,
     Use::Frame,
     Use::FrameLoads,
@@ -296,6 +298,7 @@ impl Use {
             Use::Image | Use::Backdrop => 2,
             Use::Module => 3,
             Use::JsonModule => 8,
+            Use::StyleModule => 9,
             Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => 4,
             Use::Fetch | Use::Exchange => 5,
             Use::Font => 6,
@@ -1230,7 +1233,7 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             mem.edit(r).answer = answer;
             exchange::answered(interpreter, mem, r);
         }
-        Use::Module | Use::JsonModule | Use::TextModule => {
+        Use::Module | Use::JsonModule | Use::TextModule | Use::StyleModule => {
             mem.edit(r).answer = answer;
             module::answered(interpreter, mem, r, answer);
         }
@@ -1538,9 +1541,11 @@ impl Sent {
                 Use::Track => Destination::Track,
                 Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,
                 Use::Drawing => Destination::Drawing,
-                Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => {
-                    Destination::Style
-                }
+                Use::Style
+                | Use::BlockingStyle
+                | Use::RenderBlockingStyle
+                | Use::Import
+                | Use::StyleModule => Destination::Style,
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation => Destination::Document,

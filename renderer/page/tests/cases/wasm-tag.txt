@@ -1,0 +1,126 @@
+# Google Chrome for Testing 159.0.8154.112
+CompileError,Exception,Global,Instance,JSTag,LinkError,Memory,Module,RuntimeError,Symbol(Symbol.toStringTag),Table,Tag,compile,compileStreaming,instantiate,instantiateStreaming,validate
+Tag length number1 0 0 1
+Tag name stringTag 0 0 1
+Tag prototype object[object WebAssembly.Tag] 0 0 0
+Tag.prototype constructor Tag/1true 1 0 1
+Tag.prototype Symbol(Symbol.toStringTag) stringWebAssembly.Tag 0 0 1
+true false true false
+Exception length number2 0 0 1
+Exception name stringException 0 0 1
+Exception prototype object[object WebAssembly.Exception] 0 0 0
+Exception.prototype constructor Exception/2true 1 0 1
+Exception.prototype getArg getArg/2false 1 1 1
+Exception.prototype is is/1false 1 1 1
+Exception.prototype stack get stack/0false 0 1 1
+Exception.prototype Symbol(Symbol.toStringTag) stringWebAssembly.Exception 0 0 1
+true false true false
+[object WebAssembly.Tag] true {"value":{},"writable":false,"enumerable":false,"configurable":true}
+()=>W.Tag() ! TypeError WebAssembly.Tag(): WebAssembly.Tag must be invoked with 'new'
+()=>new W.Tag() ! TypeError WebAssembly.Tag(): Argument 0 must be a tag type
+()=>new W.Tag({}) ! TypeError WebAssembly.Tag(): Argument 0 must be a tag type with 'parameters'
+()=>new W.Tag({parameters:1}) ! TypeError WebAssembly.Tag(): Argument 0 must be a tag type with 'parameters'
+()=>new W.Tag({parameters:['x']}) ! TypeError WebAssembly.Tag(): Argument 0 parameter type at index #0 must be a value type
+()=>new W.Tag({parameters:[]}) => [object WebAssembly.Tag]
+()=>new W.Tag({parameters:{length:1,0:'i32'}}) => [object WebAssembly.Tag]
+()=>new W.Tag({parameters:new Set(['i32'])}) ! TypeError WebAssembly.Tag(): Argument 0 contains parameters without 'length'
+()=>new W.Tag({parameters:['v128']}) => [object WebAssembly.Tag]
+()=>new W.Tag({parameters:Array(1001).fill('i32')}) ! TypeError WebAssembly.Tag(): Argument 0 contains too many parameters
+()=>W.Exception() ! TypeError WebAssembly.Exception(): WebAssembly.Exception must be invoked with 'new'
+()=>new W.Exception() ! TypeError WebAssembly.Exception(): Argument 0 must be a WebAssembly tag
+()=>new W.Exception(1) ! TypeError WebAssembly.Exception(): Argument 0 must be a WebAssembly tag
+()=>new W.Exception(T) ! TypeError WebAssembly.Exception(): Exception values must be an iterable object
+()=>new W.Exception(T,1) ! TypeError WebAssembly.Exception(): Exception values must be an iterable object
+()=>new W.Exception(T,[1]) ! TypeError WebAssembly.Exception(): Number of exception values does not match signature length
+()=>new W.Exception(T,[1,2,3]) ! TypeError WebAssembly.Exception(): Number of exception values does not match signature length
+()=>new W.Exception(T,[1,{}]) => [object WebAssembly.Exception]
+()=>new W.Exception(T,new Set([1,2])) ! TypeError WebAssembly.Exception(): Exception values argument has no length
+()=>new W.Exception(tag('v128'),[1]) ! TypeError WebAssembly.Exception(): Invalid type v128
+()=>new W.Exception(tag('i64'),[1]) ! TypeError Cannot convert 1 to a BigInt
+()=>new W.Exception(tag('i64'),[1n]).getArg(tag('i64'),0) ! TypeError WebAssembly.Exception.getArg(): First argument does not match the exception tag
+()=>new W.Exception(T2,[]) => [object WebAssembly.Exception]
+()=>new W.Exception(T2) ! TypeError WebAssembly.Exception(): Exception values must be an iterable object
+()=>new W.Exception(W.JSTag,[1]) ! TypeError WebAssembly.Exception(): Argument 0 cannot be WebAssembly.JSTag
+()=>new W.Exception(T,[1.7,'a']).getArg(T,0) => 1
+()=>new W.Exception(T,[1.7,'a']).getArg(T,1) => a
+()=>new W.Exception(T,[1,2]).getArg(T,2) ! RangeError WebAssembly.Exception.getArg(): Index out of range
+()=>new W.Exception(T,[1,2]).getArg(T,-1) ! TypeError WebAssembly.Exception.getArg(): Index must be non-negative
+()=>new W.Exception(T,[1,2]).getArg(T2,0) ! TypeError WebAssembly.Exception.getArg(): First argument does not match the exception tag
+()=>new W.Exception(T,[1,2]).getArg(1,0) ! TypeError WebAssembly.Exception.getArg(): Argument 0 must be a WebAssembly.Tag
+()=>new W.Exception(T,[1,2]).getArg(T) ! TypeError WebAssembly.Exception.getArg(): Index must be convertible to a valid number
+()=>new W.Exception(T,[1,2]).getArg() ! TypeError WebAssembly.Exception.getArg(): Argument 0 must be a WebAssembly.Tag
+()=>new W.Exception(T,[1,2]).is(T) => true
+()=>new W.Exception(T,[1,2]).is(T2) => false
+()=>new W.Exception(T,[1,2]).is() ! TypeError WebAssembly.Exception.is(): Argument 0 must be a WebAssembly.Tag
+()=>W.Exception.prototype.is.call({},T) ! TypeError WebAssembly.Exception.is(): Receiver is not a WebAssembly.Exception
+()=>W.Exception.prototype.getArg.call({},T,0) ! TypeError WebAssembly.Exception.getArg(): Receiver is not a WebAssembly.Exception
+()=>new W.Exception(T,[1,2]).stack => undefined
+()=>typeof new W.Exception(T,[1,2],{traceStack:true}).stack => string
+()=>new W.Exception(T,[1,2],{traceStack:true}).stack.split('\n')[0] => Error
+()=>new W.Exception(T,[1,2],{traceStack:0}).stack => undefined
+()=>new W.Exception(T,[1,2],1).stack ! TypeError WebAssembly.Exception(): Argument 2 is not an object
+()=>Reflect.ownKeys(new W.Exception(T,[1,2],{traceStack:true})) => stack
+()=>Reflect.ownKeys(new W.Exception(T,[1,2])) => 
+()=>new W.Exception(T,[1,2]) instanceof Error => false
+()=>Object.prototype.toString.call(new W.Exception(T,[1,2])) => [object WebAssembly.Exception]
+()=>new W.Exception(T,[1,2]).message => undefined
+()=>Reflect.ownKeys(T) => 
+()=>Error.isError(new W.Exception(T,[1,2])) => false
+()=>structuredClone(T) ! DOMException Failed to execute 'structuredClone' on 'Window': #<Tag> could not be cloned.
+()=>structuredClone(new W.Exception(T,[1,2])) ! DOMException Failed to execute 'structuredClone' on 'Window': #<Exception> could not be cloned.
+()=>W.Tag.prototype.type => undefined
+type parameters,parameter length,parameter 0,text,parameter 1,value length,value 0,number,value 1,option traceStack,index
+() => new W.Exception(tag("exnref"), [null]) ! TypeError WebAssembly.Exception(): invalid type (ref null exn)
+() => new W.Exception(tag("exnref"), [1]) ! TypeError WebAssembly.Exception(): invalid type (ref exn)
+() => tag("exnref", "noexnref") ! TypeError WebAssembly.Tag(): Argument 0 parameter type at index #1 must be a value type
+() => tag("anyref") => [object WebAssembly.Tag]
+() => tag("eqref") => [object WebAssembly.Tag]
+() => tag("funcref") ! TypeError WebAssembly.Tag(): Argument 0 parameter type at index #0 must be a value type
+() => tag("I32") ! TypeError WebAssembly.Tag(): Argument 0 parameter type at index #0 must be a value type
+() => tag(undefined) ! TypeError WebAssembly.Tag(): Argument 0 parameter type at index #0 must be a value type
+() => tag("anyfunc") => [object WebAssembly.Tag]
+() => new W.Exception(tag("anyfunc"), [1]) ! TypeError WebAssembly.Exception(): function-typed object must be null (if nullable) or a Wasm function object
+() => new W.Exception(tag("i32"), [Symbol()]) ! TypeError Cannot convert a Symbol value to a number
+() => new W.Exception(tag("i32"), [1n]) ! TypeError Cannot convert a BigInt value to a number
+() => new W.Exception(tag("externref"), [undefined]).getArg(1) ! TypeError WebAssembly.Exception.getArg(): Argument 0 must be a WebAssembly.Tag
+() => new W.Tag({ parameters: "ab" }) ! TypeError WebAssembly.Tag(): Argument 0 must be a tag type with 'parameters'
+() => new W.Tag({ parameters: { length: -1 } }) ! TypeError WebAssembly.Tag(): Argument 0 contains parameters without 'length'
+() => new W.Tag({ parameters: { length: "x" } }) ! TypeError WebAssembly.Tag(): Argument 0 contains parameters without 'length'
+() => new W.Tag(1) ! TypeError WebAssembly.Tag(): Argument 0 must be a tag type
+() => new W.Tag(null) ! TypeError WebAssembly.Tag(): Argument 0 must be a tag type
+() => new W.Tag(() => 1) ! TypeError WebAssembly.Tag(): Argument 0 must be a tag type with 'parameters'
+() => new W.Exception(T, () => 1) ! TypeError WebAssembly.Exception(): Number of exception values does not match signature length
+() => new W.Exception(T, [1, 2], null).stack => undefined
+() => new W.Exception(T, "ab") ! TypeError WebAssembly.Exception(): Exception values must be an iterable object
+() => new W.Exception(T, { length: 2, 0: 4, 1: 5 }).getArg(T, 1) => 5
+() => W.Exception.prototype.stack ! TypeError WebAssembly.Exception.stack(): Receiver is not a WebAssembly.Exception
+() => Object.getOwnPropertyDescriptor(W.Exception.prototype, "stack").get.call({}) ! TypeError WebAssembly.Exception.stack(): Receiver is not a WebAssembly.Exception
+() => JSON.stringify(Object.entries(Object.getOwnPropertyDescriptor(new W.Exception(T, [1, 2], { traceStack: true }), "stack")).map(([key, v]) => [key, typeof v])) => [["get","function"],["set","function"],["enumerable","boolean"],["configurable","boolean"]]
+() => Object.getPrototypeOf(new (class A extends W.Exception { })(T, [1, 2])).constructor.name => A
+() => Object.getPrototypeOf(new (class B extends W.Tag { })({ parameters: [] })).constructor.name => B
+() => new W.Exception(T, [1, 2]).getArg(T, 1.9) => 2
+() => new W.Exception(T, [1, 2]).getArg(T, 2 ** 32) ! TypeError WebAssembly.Exception.getArg(): Index must be in the unsigned long range
+() => new W.Exception(T, [1, 2]).getArg(T, NaN) ! TypeError WebAssembly.Exception.getArg(): Index must be convertible to a valid number
+() => new W.Exception(T, [1, 2]).getArg(T, 1n) ! TypeError Cannot convert a BigInt value to a number
+() => { try { throw new W.Exception(T, [1, 2]); } catch (error) { return error.is(T); } } => true
+() => new W.Exception(T2, { length: 0 }).is(T2) => true
+() => W.JSTag === W.JSTag => true
+() => { W.JSTag = 1; return W.JSTag; } => [object WebAssembly.Tag]
+() => new W.Exception(T, [1, 2]).is(W.JSTag) => false
+i32 1 1 0 1 1 0
+v128 1 0 0 0 0 0
+anyfunc 1 1 1 1 0 1
+funcref 0 0 0 0 0 0
+externref 1 1 1 1 1 1
+anyref 1 1 1 1 1 1
+eqref 1 1 1 1 1 1
+i31ref 1 1 1 1 1 1
+structref 1 1 1 1 0 1
+arrayref 1 1 1 1 0 1
+exnref 1 1 0 0 0 0
+nullref 0 0 0 0 0 0
+nullfuncref 0 0 0 0 0 0
+nullexternref 0 0 0 0 0 0
+nullexnref 0 0 0 0 0 0
+stringref 0 0 0 0 0 0
+i8 0 0 0 0 0 0

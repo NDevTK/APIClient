@@ -1376,7 +1376,7 @@ fn replacement(s: &mut Step<'_, '_>, cells: [usize; 6]) -> Result<Value, Next> {
     if of.iter().all(|v| unknown::known(s.mem, *v).is_some()) {
         return Ok(made);
     }
-    Ok(unknown::derived(s.mem, &of, made))
+    Ok(unknown::derived_text(s.mem, &of, made))
 }
 
 /// §22.2.6.14 RegExp.prototype [ %Symbol.split% ] ( string, limit ).

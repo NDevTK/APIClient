@@ -37,6 +37,19 @@ const ONE_RUN: u64 = 4;
 pub(crate) const RUN_VALUES: u8 = 255;
 pub(crate) const RUN_PLAIN: u8 = 254;
 
+/// The head of a run has its kind, its blocks, and how many blocks before it were its own and are let go of.
+const DEAD_SHIFT: u32 = 36;
+const MOST_DEAD: u64 = (1 << (48 - DEAD_SHIFT)) - 1;
+
+const fn run_head_word(kind: u8, blocks: u64, dead: u64) -> u64 {
+    kind as u64 | blocks << 8 | dead << DEAD_SHIFT
+}
+
+/// The blocks of the run that this word is the head of.
+pub(crate) const fn run_blocks(head: u64) -> u64 {
+    head << (u64::BITS - DEAD_SHIFT) >> (u64::BITS - DEAD_SHIFT + 8)
+}
+
 /// What the blocks of a run hold, by the kind in its head.
 fn content(kind: u8) -> u32 {
     if kind == RUN_VALUES { VALUES } else { PLAIN }
@@ -278,7 +291,8 @@ impl Mem {
                 return self.heap.arena.words(ZERO).as_ptr();
             };
             let (kind, blocks) = self.run_head(run);
-            let first = run / PLACES;
+            // The head of a run whose first values were let go may be the last word of its block.
+            let first = (run - 1) / PLACES;
             assert!(
                 kind >= RUN_PLAIN && (first..first + blocks).contains(&block),
                 "a write to block {block} of a list whose room was reclaimed or is another world's"
@@ -519,12 +533,12 @@ impl Mem {
         let blocks = (places + 1).div_ceil(PLACES);
         let first = self.next.div_ceil(PLACES);
         assert!(
-            blocks < 1 << 40 && (first + blocks) * PLACES < HANDLES_END,
+            blocks < 1 << (DEAD_SHIFT - 8) && (first + blocks) * PLACES < HANDLES_END,
             "a run past a path's 2^48 places"
         );
         self.begin(first, content(kind));
         // The head as a value is none that names a record.
-        self.set_word(first * PLACES, None, u64::from(kind) | blocks << 8);
+        self.set_word(first * PLACES, None, run_head_word(kind, blocks, 0));
         self.next = (first + blocks) * PLACES;
         self.at = null();
         self.left = 0;
@@ -576,13 +590,79 @@ impl Mem {
     /// stands no more.
     pub(crate) fn run_head(&self, place: u64) -> (u8, u64) {
         let head = self.word(place - 1);
-        (head as u8, head >> 8)
+        (head as u8, run_blocks(head))
+    }
+
+    /// Lets go of the first `count` places of a run of values, whose first place is `first` and which has more: the last of them is its head
+    /// from now on. A sweep finds the head of a run in the first word of its first block, so that word says it too, there and
+    /// where the blocks begin that nobody names any more.
+    pub(crate) fn trim_run(&mut self, first: u64, count: u32) {
+        let (old, new) = (first - 1, first - 1 + u64::from(count));
+        let (kind, blocks) = self.run_head(first);
+        let (from, to) = (old / PLACES, new / PLACES);
+        assert!(
+            kind == RUN_VALUES && to - from < blocks,
+            "a run of kind {kind} with {blocks} blocks lets go of {count} places"
+        );
+        let before = self.dead_before(first);
+        for index in 0..count - 1 {
+            if self.word(first + u64::from(index)) != 0 {
+                self.set_run_word(first, index, 0);
+            }
+        }
+        // What was let go of before is one run with this, so that it can be taken back as one.
+        let dead = Some(before + to - from).filter(|dead| *dead <= MOST_DEAD);
+        let left = run_head_word(kind, blocks - (to - from), dead.unwrap_or(0));
+        self.set_run_word(first, count - 1, left);
+        if from != to {
+            self.set_word(to * PLACES, Some(first), left);
+            self.set_word(from * PLACES, None, run_head_word(kind, to - from, 0));
+            if let Some(dead) = dead.filter(|_| before > 0) {
+                self.set_word((from - before) * PLACES, None, run_head_word(kind, dead, 0));
+            }
+        }
+    }
+
+    /// The blocks right before a run that it let go of and that no sweep has reclaimed yet.
+    fn dead_before(&self, first: u64) -> u64 {
+        let head = self.word(first - 1);
+        let (block, before) = ((first - 1) / PLACES, head >> DEAD_SHIFT);
+        let is_there = before > 0
+            && self.word((block - before) * PLACES) == run_head_word(head as u8, before, 0);
+        if is_there { before } else { 0 }
+    }
+
+    /// Takes back so many of the places that a run let go of, right before its first place `first`: whether they were still there. The place
+    /// of its head is one of them, and they say anything.
+    pub(crate) fn widen_run(&mut self, first: u64, count: u32) -> bool {
+        let (kind, blocks) = self.run_head(first);
+        let (old, before) = (first - 1, self.dead_before(first));
+        let start = (old / PLACES - before) * PLACES;
+        let Some(new) = old.checked_sub(count.into()).filter(|new| *new >= start) else {
+            return false;
+        };
+        debug_assert!(kind == RUN_VALUES, "a run of numbers lets go of nothing");
+        let taken = old / PLACES - new / PLACES;
+        let head = run_head_word(kind, blocks + taken, before - taken);
+        // Until now the block that it begins in is one of the run of what was let go of.
+        let run = if taken > 0 { start + 1 } else { first };
+        self.set_word(new / PLACES * PLACES, Some(run), head);
+        self.set_word(new, Some(run), head);
+        if taken > 0 {
+            if before > taken {
+                self.set_word(start, None, run_head_word(kind, before - taken, 0));
+            }
+            // The block that the run began with is one among its others.
+            self.set_word(old / PLACES * PLACES, None, 0);
+        }
+        true
     }
 
     /// Packs what this world made, copied or lost records of since the last fork, for the next one to share.
     pub(crate) fn pack(&mut self) {
         let loose = std::mem::take(&mut self.loose);
-        let made = self.unpacked..self.next.div_ceil(PLACES);
+        let end = self.next.div_ceil(PLACES);
+        let made = self.table.those_there(&self.heap.arena, self.unpacked, end);
         for block in loose.into_iter().chain(made) {
             self.table.pack(&self.heap.arena, &mut self.units, block);
         }

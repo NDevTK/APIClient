@@ -5,6 +5,7 @@ use crate::assumed::Assumed;
 use crate::builtins::map::among_numbers;
 use crate::bytes::Window;
 use crate::call::{Args, Invoke, is_constructor};
+use crate::codes;
 use crate::interpret::Interpreter;
 use crate::machine::{self, A, B, C, D, Machine, Next, OWN, Step, flatten};
 use crate::measure;
@@ -1116,6 +1117,10 @@ impl Interpreter<'_> {
 
     /// The operator, on values of which some may be unknown but none is an object.
     pub fn math(&mut self, mem: &mut Mem, math: Math, a: Value, b: Value) -> Result<Value, Fault> {
+        // An object says its own primitive value, whatever is unknown of the other.
+        if a.as_object().is_some() || b.as_object().is_some() {
+            return Err(Fault::Object);
+        }
         let store = self.store;
         let mut of = [a, b];
         // What is known of the whole stays so beside a part that no text is known of.
@@ -1152,6 +1157,16 @@ impl Interpreter<'_> {
                 by.checked_neg()
             };
             by.into_iter().for_each(|by| measure::added(mem, v, a, by));
+        }
+        for (of, with, is_left) in [(a, b, false), (b, a, true)] {
+            let with = unknown::known(mem, with).filter(|v| match operate::kind(*v) {
+                Kind::Object(_) | Kind::BigInt(_) | Kind::Symbol(_) => false,
+                Kind::Text(_) => math != Math::Add,
+                _ => true,
+            });
+            if let Some(with) = with.and_then(|with| operate::number(store, mem, with).ok()) {
+                codes::stepped(mem, v, of, math, with, is_left);
+            }
         }
         if math == Math::Add {
             // An operand whose text comes from outside makes this a join.

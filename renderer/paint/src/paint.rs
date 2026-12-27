@@ -34,6 +34,7 @@ use renderer_css::transform::{self, Flat};
 use renderer_dom::Node;
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
+use renderer_layout::ellipsis;
 use renderer_layout::fields::Look;
 use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
@@ -1787,7 +1788,7 @@ impl Drawing {
             unit.at[1] + line.baseline - ascent,
         ];
         let from = [at[0].float(), (at[1] + ascent).float()];
-        let (drawn, _) = faces.line(text, &ellipsis.text);
+        let (drawn, _) = ellipsis::sign(faces, text, &ellipsis.text, line.is_rtl);
         let glyphs = glyphs::placed(drawn, text, page.pictures, from, current[3]);
         let along = (at, ellipsis.width, ascent);
         self.paint_glyphs(laid, found, own, (style, unit.decoration), glyphs, along);

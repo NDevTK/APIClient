@@ -2,9 +2,10 @@
 //! compiled at once by an `Emitter`.
 
 use crate::emit::{Emitter, Fix, Label, TooMany};
-use crate::module::{Function, Module};
+use crate::module::{Caught, Function, Module};
 use crate::op::{Found, Op, What, found, saturation};
 use crate::reader::{Invalid, Reader, wrong};
+use crate::simd::{self, Shape};
 use crate::types::{Heap, Signature, Type, are};
 use renderer_base::Work;
 use std::sync::Arc;
@@ -18,6 +19,33 @@ pub(crate) struct Around<'a> {
     pub data: Option<u32>,
 }
 
+/// The instructions for exceptions that a module has. V8 takes no module with both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Exceptions {
+    /// `try`, which the standard has no more.
+    Try,
+    /// `try_table`, and the type of exceptions.
+    TryTable,
+}
+
+impl Exceptions {
+    fn joins(self, at: usize, all: &mut Option<Exceptions>) -> Checked {
+        if *all.get_or_insert(self) == self {
+            return Ok(());
+        }
+        let why = "module uses a mix of legacy and new exception handling instructions";
+        wrong(at, why)
+    }
+
+    /// The same for a type that ends where the reader stands.
+    fn of_type(of: Type, reader: &Reader<'_>, all: &mut Option<Exceptions>) -> Checked {
+        match of {
+            Type::Ref(Heap::Exn | Heap::NoExn, _) => Exceptions::TryTable.joins(reader.at - 1, all),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// An operand's type, or none where the code behind it is never reached and it may be any.
 type Known = Option<Type>;
 
@@ -29,6 +57,11 @@ enum Opened {
     /// With the place of the branch around its first part, where it is compiled.
     If(Option<usize>),
     Else,
+    /// `try`, and behind it its `catch` and its `catch_all`.
+    Try,
+    Catch,
+    CatchAll,
+    TryTable,
 }
 
 /// A control frame of that algorithm.
@@ -41,6 +74,9 @@ struct Control {
     is_over: bool,
     /// Its label, where the code it stands in is compiled: that is not where nothing reaches it.
     label: Option<Label>,
+    /// The number of its handler, and the register of the exception that it caught, where it is compiled.
+    handler: Option<usize>,
+    exception: Option<u16>,
     /// How many of `Body::set` were set before it began: those behind are not, once it ends.
     set: usize,
 }
@@ -55,6 +91,8 @@ pub(crate) struct Body {
     operands: Vec<Known>,
     controls: Vec<Control>,
     emitter: Emitter,
+    /// Those that the module has up to here.
+    pub exceptions: Option<Exceptions>,
 }
 
 const MOST_LOCALS: u32 = 50_000;
@@ -65,7 +103,12 @@ type Checked = Result<(), Invalid>;
 
 impl Body {
     /// Reads the locals of a function whose code lies there.
-    pub fn new(bytes: &[u8], (at, end): (usize, usize), kind: &Signature) -> Result<Body, Invalid> {
+    pub fn new(
+        bytes: &[u8],
+        (at, end): (usize, usize),
+        kind: &Signature,
+        mut exceptions: Option<Exceptions>,
+    ) -> Result<Body, Invalid> {
         let mut reader = Reader::new(bytes, at, end);
         let mut locals = kind.params.to_vec();
         let mut emitter = Emitter::new(&kind.params);
@@ -76,6 +119,7 @@ impl Body {
                 return wrong(at, "local count too large");
             }
             let of = value_type(&mut reader)?;
+            Exceptions::of_type(of, &reader, &mut exceptions)?;
             for _ in 0..count {
                 locals.push(of);
                 emitter.local(of);
@@ -88,6 +132,8 @@ impl Body {
             height: 0,
             is_over: false,
             label: Some(label),
+            handler: None,
+            exception: None,
             set: 0,
         };
         let params = kind.params.len();
@@ -102,6 +148,7 @@ impl Body {
             operands: Vec::new(),
             controls: vec![function],
             emitter,
+            exceptions,
         })
     }
 
@@ -155,6 +202,9 @@ impl Body {
         self.operands.push(Some(of));
     }
 
+    /// Residual. Not covered: the instruction and the operand's number and origin in the words of a CompileError about operands, as V8 has
+    /// them ("throw_ref[0] expected type exnref, found i32.const of type i32"). The next diff builds: the names of the instructions, and
+    /// of each operand the place of the one that gave it. Absence shows as: a CompileError with shorter words than Chrome's.
     fn pop_any(&mut self, at: usize) -> Result<Known, Invalid> {
         let top = self.controls.last().expect("the function's own ends last");
         if self.operands.len() == top.height {
@@ -250,12 +300,17 @@ impl Body {
             }
             _ => (Some(self.emitter.block(params, results)), opened),
         };
+        let guards = runs && matches!(opened, Opened::Try | Opened::TryTable);
+        let depth = self.controls.len() as u32;
+        let handler = guards.then(|| self.emitter.guard(depth));
         self.controls.push(Control {
             opened,
             kind,
             height,
             is_over: false,
             label,
+            handler,
+            exception: None,
             set: self.set.len(),
         });
         Ok(())
@@ -268,9 +323,9 @@ impl Body {
             self.has_value[index as usize] = false;
         }
         let results = self.top().kind.results.clone();
-        self.pop_all(at, &results)?;
-        if self.operands.len() != self.top().height {
-            let found = self.operands.len() - self.top().height + results.len();
+        let found = self.operands.len() - self.top().height;
+        let is_over = self.top().is_over;
+        if found > results.len() || !is_over && found < results.len() {
             return wrong(
                 at,
                 format!(
@@ -279,7 +334,7 @@ impl Body {
                 ),
             );
         }
-        Ok(())
+        self.pop_all(at, &results)
     }
 
     fn otherwise(&mut self, at: usize) -> Checked {
@@ -301,10 +356,116 @@ impl Body {
         Ok(())
     }
 
+    /// The next part of a `try`: the tag of a `catch`, or none for `catch_all`.
+    fn catches(&mut self, at: usize, tag: Option<u32>, module: &Module) -> Checked {
+        let word = if tag.is_some() { "catch" } else { "catch-all" };
+        match (self.top().opened, tag) {
+            (Opened::Try | Opened::Catch, _) => {}
+            (Opened::CatchAll, Some(_)) => return wrong(at, "catch after catch-all for try"),
+            (Opened::CatchAll, None) => return wrong(at, "catch-all already present for try"),
+            _ => return wrong(at, format!("{word} does not match a try")),
+        }
+        let runs = self.runs();
+        self.ends(at)?;
+        let values = tag.map_or(Arc::new([]) as Arc<[Type]>, |tag| {
+            module.tag(tag).params.clone()
+        });
+        let top = self.controls.last_mut().expect("the `try`");
+        top.is_over = false;
+        top.opened = match tag {
+            Some(_) => Opened::Catch,
+            None => Opened::CatchAll,
+        };
+        if let (Some(label), Some(handler)) = (&mut top.label, top.handler) {
+            let of = tag.map_or(Caught::All, Caught::Tag);
+            let emitter = &mut self.emitter;
+            top.exception = Some(emitter.catches(label, handler, (of, &values), runs));
+        }
+        values.iter().for_each(|of| self.push(*of));
+        Ok(())
+    }
+
+    fn delegate(&mut self, at: usize, depth: u32) -> Checked {
+        // It counts from the block around this one.
+        let target = self.controls.len().checked_sub(depth as usize + 2);
+        let Some(target) = target else {
+            return wrong(at + 1, format!("invalid branch depth: {depth}"));
+        };
+        if self.top().opened != Opened::Try {
+            return wrong(at, "delegate does not match a try");
+        }
+        if let Some(handler) = self.top().handler {
+            self.emitter.delegates(handler, target as u32);
+        }
+        self.end(at)
+    }
+
+    /// `try_table`: the tag, the label and whether the exception goes there too, for each of its catches.
+    fn try_table(&mut self, at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Checked {
+        let module = around.module;
+        Exceptions::TryTable.joins(at, &mut self.exceptions)?;
+        let kind = block_type(reader, module, &mut self.exceptions)?;
+        let mut catches = Vec::new();
+        for _ in 0..reader.count("catches count", MOST_ENTRIES)? {
+            let code = reader.byte("catch kind")?;
+            let tag = match code {
+                0 | 1 => Some(tag_index(reader, module, at)?),
+                2 | 3 => None,
+                _ => return wrong(at, "invalid catch kind in try table"),
+            };
+            let depth = reader.number("branch depth")?;
+            let target = self.controls.len().checked_sub(depth as usize + 1);
+            let Some(target) = target else {
+                // V8 counts the block itself.
+                return wrong(at, format!("invalid branch depth: {}", depth + 1));
+            };
+            let mut values = tag.map_or(Vec::new(), |tag| module.tag(tag).params.to_vec());
+            let count = values.len();
+            if code % 2 == 1 {
+                values.push(Type::Ref(Heap::Exn, false));
+            }
+            let wants = self.brings(target);
+            if values.len() != wants.len() {
+                let (gives, wants) = (values.len(), wants.len());
+                let ending = if gives == 1 { "" } else { "s" };
+                return wrong(
+                    at,
+                    format!(
+                        "catch kind generates {gives} operand{ending}, target block expects {wants}"
+                    ),
+                );
+            }
+            let mut pairs = values.iter().zip(wants.iter()).enumerate();
+            if let Some((i, (found, wanted))) = pairs.find(|(_, (of, wants))| !of.is(**wants)) {
+                let (wanted, found) = (wanted.name(), found.name());
+                return wrong(
+                    at,
+                    format!("type error in branch[{i}] (expected {wanted}, got {found})"),
+                );
+            }
+            catches.push((tag, target, values, count));
+        }
+        self.open(at, Opened::TryTable, kind)?;
+        if let Some(handler) = self.top().handler {
+            for (tag, target, values, count) in catches {
+                let of = tag.map_or(Caught::All, Caught::Tag);
+                let label = self.controls[target].label.as_mut();
+                let label = label.expect("what runs stands in what is compiled");
+                let keeps = values.len() > count;
+                self.emitter
+                    .catches_to(label, handler, (of, &values[..count]), keeps);
+            }
+        }
+        Ok(())
+    }
+
     fn end(&mut self, at: usize) -> Checked {
         let runs = self.runs();
         self.ends(at)?;
         let control = self.controls.pop().expect("the one that ended");
+        if let Some(handler) = control.handler {
+            self.emitter.guards_no_more(handler);
+        }
         let around = match control.opened {
             Opened::If(around) => {
                 if !are(&control.kind.params, &control.kind.results) {
@@ -415,19 +576,55 @@ impl Body {
             }
             0x01 => {}
             0x02 => {
-                let kind = block_type(reader, module)?;
+                let kind = block_type(reader, module, &mut self.exceptions)?;
                 self.open(at, Opened::Block, kind)?;
             }
             0x03 => {
-                let kind = block_type(reader, module)?;
+                let kind = block_type(reader, module, &mut self.exceptions)?;
                 self.open(at, Opened::Loop, kind)?;
             }
             0x04 => {
-                let kind = block_type(reader, module)?;
+                let kind = block_type(reader, module, &mut self.exceptions)?;
                 self.pop(at, Type::I32)?;
                 self.open(at, Opened::If(None), kind)?;
             }
             0x05 => self.otherwise(at)?,
+            // try, catch, catch_all, delegate, rethrow and throw, and try_table and throw_ref.
+            0x06 => {
+                Exceptions::Try.joins(at, &mut self.exceptions)?;
+                let kind = block_type(reader, module, &mut self.exceptions)?;
+                self.open(at, Opened::Try, kind)?;
+            }
+            0x07 => {
+                let tag = tag_index(reader, module, at + 1)?;
+                self.catches(at, Some(tag), module)?;
+            }
+            0x19 => self.catches(at, None, module)?,
+            0x18 => self.delegate(at, reader.number("branch depth")?)?,
+            0x09 => {
+                let target = self.target(at + 1, reader.number("branch depth")?)?;
+                let control = &self.controls[target];
+                if !matches!(control.opened, Opened::Catch | Opened::CatchAll) {
+                    return wrong(at, "rethrow not targeting catch or catch-all");
+                }
+                let exception = control.exception;
+                self.emit(|to| to.throw_again(exception));
+                self.over();
+            }
+            0x08 => {
+                let tag = tag_index(reader, module, at + 1)?;
+                let params = module.tag(tag).params.clone();
+                self.pop_all(at, &params)?;
+                self.emit(|to| to.throw(tag, params.len()));
+                self.over();
+            }
+            0x1F => self.try_table(at, reader, around)?,
+            0x0A => {
+                Exceptions::TryTable.joins(at, &mut self.exceptions)?;
+                self.pop(at, Type::EXN)?;
+                self.emit(|to| to.throw_again(None));
+                self.over();
+            }
             0x0B => self.end(at)?,
             // br, br_if, br_table and return.
             0x0C => {
@@ -495,6 +692,7 @@ impl Body {
                     );
                 }
                 let of = value_type(reader)?;
+                Exceptions::of_type(of, reader, &mut self.exceptions)?;
                 self.pop_all(at, &[of, of, Type::I32])?;
                 self.emit(Emitter::select);
                 self.push(of);
@@ -531,10 +729,10 @@ impl Body {
                 };
                 let is_reference = global.of.is_reference();
                 if byte == 0x23 {
-                    let what = if is_reference {
-                        What::GetGlobalReference
-                    } else {
-                        What::GetGlobal
+                    let what = match global.of {
+                        Type::V128 => What::GetGlobalVector,
+                        _ if is_reference => What::GetGlobalReference,
+                        _ => What::GetGlobal,
                     };
                     self.emit(|to| to.none(what, global.of, index.into()));
                     self.push(global.of);
@@ -542,10 +740,10 @@ impl Body {
                     if !global.is_mutable {
                         return wrong(at, format!("immutable global #{index} cannot be assigned"));
                     }
-                    let what = if is_reference {
-                        What::SetGlobalReference
-                    } else {
-                        What::SetGlobal
+                    let what = match global.of {
+                        Type::V128 => What::SetGlobalVector,
+                        _ if is_reference => What::SetGlobalReference,
+                        _ => What::SetGlobal,
                     };
                     self.takes(at, what, &[global.of], index.into())?;
                 }
@@ -594,6 +792,7 @@ impl Body {
             // ref.null, ref.is_null and ref.func.
             0xD0 => {
                 let of = Type::Ref(heap_type(reader)?, true);
+                Exceptions::of_type(of, reader, &mut self.exceptions)?;
                 self.emit(|to| to.none(What::Null, of, 0));
                 self.push(of);
             }
@@ -618,6 +817,7 @@ impl Body {
                 self.push(of);
             }
             0xFC => self.more(at, reader, around)?,
+            0xFD => self.vector(at, reader, around)?,
             _ => return wrong(at, format!("invalid opcode 0x{byte:x}")),
         }
         Ok(())
@@ -668,6 +868,92 @@ impl Body {
             self.emitter.branch_table(&mut labels, &entries);
         }
         self.over();
+        Ok(())
+    }
+
+    /// §5.4.8 "Vector Instructions", those behind the byte 0xFD.
+    fn vector(&mut self, at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Checked {
+        const V: Type = Type::V128;
+        let number = reader.number("prefixed opcode index")?;
+        let Some(shape) = simd::shape(number) else {
+            return wrong(at, "invalid simd opcode");
+        };
+        let lane = |reader: &mut Reader<'_>, count: u32| {
+            let at = reader.at;
+            let lane = reader.byte("lane")?;
+            if u32::from(lane) >= count {
+                return wrong(at, "invalid lane index");
+            }
+            Ok(u64::from(lane))
+        };
+        let k = u64::from(number);
+        let (what, params, result, k): (_, &[Type], _, _) = match shape {
+            Shape::Load(size) => {
+                let offset = access(reader, around, size)?;
+                (What::VectorLoad, &[Type::I32], V, offset | k << 32)
+            }
+            Shape::Store => {
+                let offset = access(reader, around, 16)?;
+                return self.takes(at, What::VectorStore, &[Type::I32, V], offset);
+            }
+            Shape::LoadLane(size) => {
+                let offset = access(reader, around, size)?;
+                let lane = lane(reader, 16 / size)?;
+                let k = offset | k << 32 | lane << 48;
+                (What::VectorLoadLane, &[Type::I32, V], V, k)
+            }
+            Shape::StoreLane(size) => {
+                let offset = access(reader, around, size)?;
+                let lane = lane(reader, 16 / size)?;
+                let k = offset | k << 32 | lane << 48;
+                return self.takes(at, What::VectorStoreLane, &[Type::I32, V], k);
+            }
+            Shape::Constant => {
+                let (low, high) = (reader.f64()?, reader.f64()?);
+                self.emit(|to| to.constant_vector(low, high));
+                self.push(V);
+                return Ok(());
+            }
+            Shape::Shuffle => {
+                let begins = reader.at;
+                let mut lanes = [0; 4];
+                for entry in &mut lanes {
+                    *entry = reader.f32()?;
+                    if entry.to_le_bytes().iter().any(|lane| *lane >= 32) {
+                        return wrong(begins, "invalid shuffle mask");
+                    }
+                }
+                self.pop_all(at, &[V, V])?;
+                self.emit(|to| to.shuffle(lanes));
+                self.push(V);
+                return Ok(());
+            }
+            Shape::Splat(of) => {
+                self.pop(at, of)?;
+                self.emit(|to| to.vector(What::VectorSplat, 1, V, k));
+                self.push(V);
+                return Ok(());
+            }
+            Shape::Extract(count, of) => {
+                let lane = lane(reader, count.into())?;
+                (What::VectorExtract, &[V], of, k | lane << 32)
+            }
+            Shape::Replace(count, of) => {
+                let lane = lane(reader, count.into())?;
+                self.pop_all(at, &[V, of])?;
+                self.emit(|to| to.vector(What::VectorReplace, 2, V, k | lane << 32));
+                self.push(V);
+                return Ok(());
+            }
+            Shape::One => (What::VectorOne, &[V], V, k),
+            Shape::Two => (What::VectorTwo, &[V, V], V, k),
+            Shape::Three => (What::VectorThree, &[V, V, V], V, k),
+            Shape::Shift => (What::VectorShift, &[V, Type::I32], V, k),
+            Shape::Tests => (What::VectorTest, &[V], Type::I32, k),
+        };
+        self.pop_all(at, params)?;
+        self.emit(|to| to.vector(what, params.len(), result, k));
+        self.push(result);
         Ok(())
     }
 
@@ -780,6 +1066,7 @@ pub(crate) fn value_type(reader: &mut Reader<'_>) -> Result<Type, Invalid> {
         0x7E => Ok(Type::I64),
         0x7D => Ok(Type::F32),
         0x7C => Ok(Type::F64),
+        0x7B => Ok(Type::V128),
         // §5.3.4 "Reference Types": may it be null or not, of the heap type behind it.
         byte @ (0x63 | 0x64) => Ok(Type::Ref(heap_type(reader)?, byte == 0x63)),
         byte => match Heap::of_byte(byte) {
@@ -799,7 +1086,11 @@ pub(crate) fn heap_type(reader: &mut Reader<'_>) -> Result<Heap, Invalid> {
 }
 
 /// §5.4.2 "Control Instructions", the type of a block: none, one result, or a type of the module.
-fn block_type(reader: &mut Reader<'_>, module: &Module) -> Result<Signature, Invalid> {
+fn block_type(
+    reader: &mut Reader<'_>,
+    module: &Module,
+    exceptions: &mut Option<Exceptions>,
+) -> Result<Signature, Invalid> {
     let (at, before) = (reader.at, *reader);
     let code = reader.s33()?;
     if code == -0x40 {
@@ -808,6 +1099,7 @@ fn block_type(reader: &mut Reader<'_>, module: &Module) -> Result<Signature, Inv
     if code < 0 {
         *reader = before;
         let result = value_type(reader)?;
+        Exceptions::of_type(result, reader, exceptions)?;
         return Ok(Signature {
             params: Arc::new([]),
             results: Arc::new([result]),
@@ -841,6 +1133,15 @@ fn function_index(reader: &mut Reader<'_>, module: &Module) -> Result<u32, Inval
     let index = reader.number("function index")?;
     if index as usize >= module.functions.len() {
         return wrong(at, format!("function index #{index} is out of bounds"));
+    }
+    Ok(index)
+}
+
+/// The number of a tag, whose error V8 has at the place `at`.
+fn tag_index(reader: &mut Reader<'_>, module: &Module, at: usize) -> Result<u32, Invalid> {
+    let index = reader.number("tag index")?;
+    if index as usize >= module.tags.len() {
+        return wrong(at, format!("Invalid tag index: {index}"));
     }
     Ok(index)
 }
