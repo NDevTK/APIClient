@@ -21,7 +21,7 @@ use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Content, Did, Input, Opens};
+use apiclient_messages::visit::{Act as OfPointer, Content, Did, Input, Opens};
 use apiclient_messages::{
     Destination, Document, Field, On, Paths, Request, ToHost, ToRenderer, Waits,
 };
@@ -75,6 +75,18 @@ fn share(machine: u64, free: u64) -> u64 {
 fn most(all: u64) -> usize {
     usize::try_from(all / LEAST).unwrap_or(usize::MAX)
 }
+
+/// How much work the solver of a page that its own script left goes on for without anything new: it is worth less than the page that the
+/// script went to, and a script may go on to ever new ones.
+///
+/// A placeholder, as the next is: how late a solver finds something behind so much work without was measured on no real site.
+const QUIET: u64 = 2 * SLICE as u64;
+
+/// HTML §6.4.1 "transient activation duration": 5 seconds in Chrome. What a page asks for so soon behind a press is the person's.
+const ACTIVE: Duration = Duration::from_secs(5);
+
+/// How many such pages one line of them has solvers for.
+const BEHIND: usize = 8;
 
 /// How many texts a page's searches may have been given in vain until it is taken to have none left that leads anywhere.
 ///
@@ -192,6 +204,8 @@ struct Worker {
     /// until nothing more comes of it on the visit, and for the solver, which is done with what came so far, until it is open.
     open: usize,
     crashed: Option<String>,
+    /// How much work it had done as it said a record or a finding last.
+    news: u64,
 }
 
 /// The page of the document that another page loaded again, whose solver goes on for both.
@@ -227,6 +241,11 @@ struct Visited {
     acts: VecDeque<(u32, Did, DocumentRecord)>,
     /// How many bytes these are.
     acts_size: usize,
+    /// When the person last pressed something in it.
+    pressed: Option<Instant>,
+    /// Whether its scripts asked for another page last without an act of the person, and whether that led away from it.
+    goes_itself: bool,
+    is_left_so: bool,
     /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
     frames: VecDeque<Frame>,
     /// What each request that the solver made was asked for, by its number.
@@ -410,6 +429,7 @@ impl Worker {
             open: (!is_whole).into(),
             is_told: false,
             crashed: None,
+            news: 0,
         })
     }
 
@@ -571,6 +591,12 @@ impl Worker {
         }
     }
 
+    /// Ends one that nobody wants anything more of, at once.
+    fn stop(&mut self) {
+        self.state = State::Ends;
+        self.renderer.stop();
+    }
+
     fn end(&mut self) {
         if self.state != State::Ends {
             self.state = State::Ends;
@@ -662,10 +688,7 @@ impl Solving {
 
     fn end_solver(&mut self, of: PageId) {
         let page = self.pages.get_mut(&of).expect("a page that has one");
-        if let Some(solver) = &mut page.solver {
-            solver.state = State::Ends;
-            solver.renderer.stop();
-        }
+        page.solver.iter_mut().for_each(Worker::stop);
     }
 
     /// Begins the solvers of the pages that were taken for others until all of their documents was there, where they are none of them.
@@ -776,6 +799,9 @@ impl Solving {
             stream: page.stream,
             acts: VecDeque::new(),
             acts_size: 0,
+            pressed: None,
+            goes_itself: false,
+            is_left_so: false,
             frames: VecDeque::new(),
             asked: BTreeMap::new(),
             namers: BTreeMap::new(),
@@ -787,9 +813,18 @@ impl Solving {
         Ok(id)
     }
 
-    /// The person left the page: what its visit did later never came to be. It is solved on.
-    pub fn leave(&mut self, page: PageId) {
+    /// The page asked for another in its place.
+    pub fn asks_to_go(&mut self, page: PageId) {
         if let Some(page) = self.pages.get_mut(&page) {
+            let is_persons = |pressed: Instant| pressed.elapsed() < ACTIVE;
+            page.goes_itself = !page.pressed.is_some_and(is_persons);
+        }
+    }
+
+    /// The person left the page: what its visit did later never came to be. It is solved on. `is_its`: whether the page asked for that.
+    pub fn leave(&mut self, page: PageId, is_its: bool) {
+        if let Some(page) = self.pages.get_mut(&page) {
+            page.is_left_so = is_its && page.goes_itself;
             page.visit.iter_mut().for_each(Worker::end);
             page.acts.clear();
             page.acts_size = 0;
@@ -853,6 +888,14 @@ impl Solving {
 
     /// The person does this to a page, now. Whether there is a visit that takes it.
     pub fn person(&mut self, id: PageId, input: Input) -> bool {
+        let is_press = match &input {
+            Input::Pointer { pointer } => matches!(pointer.act, OfPointer::Press { .. }),
+            Input::Key { .. } => true,
+            _ => false,
+        };
+        let page = self.pages.get_mut(&id).filter(|_| is_press);
+        page.into_iter()
+            .for_each(|page| page.pressed = Some(Instant::now()));
         self.does(id, |renderer, at| {
             renderer.say(&ToRenderer::Input {
                 document: DOCUMENT,
@@ -1155,14 +1198,25 @@ impl Solving {
         visit.is_some_and(|visit| visit.state != State::Ends)
     }
 
-    /// Ends the solvers that have nothing left, but for that of the page that is shown, which the person may yet ask for more.
+    /// Ends the solvers that have nothing left, but for that of the page that is shown, which the person may yet ask for more. Of the pages that
+    /// their own scripts left, those end too that found nothing new for `QUIET`, and in each line the oldest beyond `BEHIND`.
     pub fn end_done(&mut self, shown: Option<PageId>) {
-        for (id, page) in &mut self.pages {
-            if let Some(solver) = &mut page.solver
-                && Some(*id) != shown
-                && solver.is_done()
-            {
-                solver.end();
+        let mut lines: BTreeMap<PageId, usize> = BTreeMap::new();
+        for (id, page) in self.pages.iter_mut().rev() {
+            let Some(solver) = &mut page.solver else {
+                continue;
+            };
+            if solver.state == State::Ends || Some(*id) == shown {
+                continue;
+            }
+            let mut is_over = solver.is_done();
+            if page.is_left_so {
+                let behind = lines.entry(page.line).or_default();
+                *behind += 1;
+                is_over |= *behind > BEHIND || solver.done >= solver.news + QUIET;
+            }
+            if is_over {
+                solver.stop();
             }
         }
     }
@@ -1361,6 +1415,11 @@ impl Visited {
         };
         let worker = self.worker(is_visits);
         let worker = worker.as_mut().expect("a renderer that did not end");
+        if let Event::Long(_, long) = &event
+            && matches!(**long, Long::Record { .. } | Long::Finding { .. })
+        {
+            worker.news = worker.done;
+        }
         let said = match event {
             Event::Said(ToHost::Gap { what, on: at, .. }) => Said::Gap(rows::gap(&what), on(at)),
             Event::Said(ToHost::Threw { what, on: at, .. }) => {

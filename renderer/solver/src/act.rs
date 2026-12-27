@@ -26,6 +26,8 @@ pub(crate) enum Does {
     Click(Rc<Target>, Option<By>),
     /// Nobody does it: a function of the page is called that nothing in it was seen to call.
     Call(Rc<Called>),
+    /// The page goes on with what it was about to do before that call.
+    TakesUp,
     /// One of these, which the page takes there, each with its arm: the one that the path's rank has come for.
     Any(Rc<[(Does, Arm)]>),
 }
@@ -72,7 +74,10 @@ pub(crate) fn of_any(store: &Store, name: Name) -> Name {
 impl Act {
     /// Whether it is one that somebody can do.
     pub fn is_done(&self) -> bool {
-        !matches!(self.does, Does::Click(_, None) | Does::Call(_))
+        !matches!(
+            self.does,
+            Does::Click(_, None) | Does::Call(_) | Does::TakesUp
+        )
     }
 
     /// The act as a step of a path on which it was done.
@@ -99,7 +104,9 @@ impl Act {
                     },
                 }
             }
-            Does::Call(_) => unreachable!("a finding is made of what somebody can do"),
+            Does::Call(_) | Does::TakesUp => {
+                unreachable!("a finding is made of what somebody can do")
+            }
             Does::Any(_) => unreachable!("a path has the act that was done"),
         }
     }
@@ -173,6 +180,11 @@ impl Explorer<'_> {
             Does::Call(called) => {
                 let called = called.clone();
                 self.call(here, &called)
+            }
+            Does::TakesUp => {
+                here.way.requests.takes_up();
+                self.pages.takes_aside(&mut self.world);
+                true
             }
             Does::Any(_) => unreachable!("one was found for it"),
         };

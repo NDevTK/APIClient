@@ -15,14 +15,13 @@ use crate::filter;
 use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
-use crate::server;
 use crate::shadow;
 use crate::style::{color, has, unpainted, word};
 use crate::svg::{self, Canvas};
 use crate::table;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
-use raster::list::{self, Item, List, Paint, Shape, pen_scale};
+use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Rect, Rule};
@@ -43,6 +42,8 @@ use renderer_layout::stacking::{self, is, is_visible, opacity};
 use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP};
 use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured};
 use renderer_layout::unit::LayoutUnit;
+use renderer_svg::figure::shape_of;
+use renderer_svg::tree::Tree;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::task::Poll;
@@ -175,8 +176,10 @@ struct Drawing {
     /// What each group of the list has.
     held: Vec<Held>,
     has_text: bool,
-    /// The `svg` that is being painted.
+    /// The `svg` that is being painted, the box that it met last, and those which wait for one, if there is more of them.
     walk: Option<svg::Walk>,
+    foreign: Option<Unit>,
+    waits: Vec<Option<svg::Walk>>,
     /// The transforms and the clips that no box has, by which an SVG has more.
     transforms: Vec<list::Transform>,
     clips: Vec<list::Clip>,
@@ -198,19 +201,59 @@ const ROOTS: [&str; 9] = [
 /// The number of a transform or a clip in `Drawing` has this bit until the others are counted.
 const OWN: u32 = 1 << 31;
 
-/// Its number behind so many others.
-fn settled(node: list::Node, others: usize) -> list::Node {
-    node.map(|at| match at & OWN {
-        0 => at,
-        _ => (at & !OWN) + others as u32,
-    })
+/// The numbers of transforms or clips in the list of a page, by which each stands behind the one that it is in. A drawing has some of its own in
+/// those of boxes, and boxes stand in drawings.
+struct Numbers {
+    /// How many are the page's, behind which the others came.
+    count: usize,
+    /// For each its new number.
+    new: Vec<u32>,
+    /// Which one comes there.
+    order: Vec<usize>,
+}
+
+impl Numbers {
+    fn new(count: usize, parents: Vec<list::Node>) -> Numbers {
+        let mut all = Numbers {
+            count,
+            new: vec![u32::MAX; parents.len()],
+            order: Vec::with_capacity(parents.len()),
+        };
+        for at in 0..parents.len() {
+            let is_open = |at: &usize| all.new[*at] == u32::MAX;
+            let up = |at: &usize| parents[*at].map(|of| all.place(of)).filter(is_open);
+            let way: Vec<usize> = std::iter::successors(Some(at).filter(is_open), up).collect();
+            for at in way.into_iter().rev() {
+                all.new[at] = all.order.len() as u32;
+                all.order.push(at);
+            }
+        }
+        all
+    }
+
+    fn place(&self, of: u32) -> usize {
+        match of & OWN {
+            0 => of as usize,
+            _ => (of & !OWN) as usize + self.count,
+        }
+    }
+
+    fn of(&self, node: list::Node) -> list::Node {
+        node.map(|of| self.new[self.place(of)])
+    }
+
+    fn sort<T>(&self, all: &mut Vec<T>) {
+        let mut own: Vec<Option<T>> = all.drain(..).map(Some).collect();
+        let next = |at: &usize| own[*at].take().expect("each comes once");
+        all.extend(self.order.iter().map(next));
+    }
 }
 
 impl Canvas for Drawing {
     fn moved(&mut self, within: Space, map: Flat) -> Space {
         self.transforms.push(list::Transform {
             parent: within.transform,
-            matrix: server::matrix(&map),
+            matrix: renderer_svg::view::matrix(&map),
         });
         let transform = Some((self.transforms.len() as u32 - 1) | OWN);
         Space {
@@ -219,14 +262,24 @@ impl Canvas for Drawing {
         }
     }
 
-    fn scale(&self, within: Space) -> f32 {
+    fn matrix(&self, within: Space) -> Matrix {
         let own = |at: Option<u32>| at.filter(|at| at & OWN != 0).map(|at| (at & !OWN) as usize);
         let all =
             std::iter::successors(own(within.transform), |at| own(self.transforms[*at].parent));
-        let matrix = all.fold(Matrix::IDENTITY, |inner, at| {
+        all.fold(Matrix::IDENTITY, |inner, at| {
             self.transforms[at].matrix.after(&inner)
-        });
-        pen_scale(&matrix)
+        })
+    }
+
+    fn outer(&self, within: Space) -> Space {
+        let mut at = within.transform;
+        while let Some(own) = at.filter(|at| at & OWN != 0) {
+            at = self.transforms[(own & !OWN) as usize].parent;
+        }
+        Space {
+            transform: at,
+            ..within
+        }
     }
 
     fn clipped(&mut self, within: Space, clip: Option<u32>, shape: Shape) -> Option<u32> {
@@ -263,6 +316,11 @@ impl Canvas for Drawing {
 
     fn put(&mut self, within: Space, clip: Option<u32>, shape: Shape, paint: Paint) {
         self.put_with((within, clip), shape, paint);
+    }
+
+    fn foreign(&mut self, unit: Unit) {
+        debug_assert!(self.foreign.is_none(), "each is painted as it is met");
+        self.foreign = Some(unit);
     }
 
     fn gap(&mut self, what: &'static str) {
@@ -372,7 +430,8 @@ fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Opt
 
 /// Where the window's corner is on the page for what is in this transform and stands still in the window.
 fn window(found: &Found, transform: Option<u32>) -> [f32; 2] {
-    let parent = |of: &u32| found.transforms[*of as usize].parent;
+    // Those of a drawing are none of the page's boxes, and nothing in one stands still in the window.
+    let parent = |of: &u32| found.transforms.get(*of as usize)?.parent;
     let mut around = std::iter::successors(transform, parent);
     match found.still.filter(|still| around.any(|of| of == *still)) {
         Some(still) => {
@@ -405,8 +464,15 @@ impl Painter {
             }
             if let Some(mut walk) = drawing.walk.take() {
                 work.charge(1);
-                if walk.step(&svg::Tree { laid: page.laid }, drawing) {
-                    drawing.walk = Some(walk);
+                let letters = (&mut *faces, page.pictures);
+                let has_more = walk.step(&Tree { laid: page.laid }, drawing, letters);
+                let walk = has_more.then_some(walk);
+                match drawing.foreign.take() {
+                    Some(unit) => {
+                        drawing.waits.push(walk);
+                        order.begin_drawn(unit);
+                    }
+                    None => drawing.walk = walk,
                 }
                 continue;
             }
@@ -436,7 +502,7 @@ impl Painter {
                 }
             });
             list::Clip {
-                parent: settled(clip.parent, order.found.clips.len()),
+                parent: clip.parent,
                 transform: clip.of.space.transform,
                 shape: outer.inside(edges.map(LayoutUnit::float)).shape(),
             }
@@ -478,31 +544,38 @@ impl Painter {
         if let Some(still) = painted.still {
             painted.list.transforms[still as usize].matrix = Matrix::IDENTITY;
         }
-        let others = [&painted.list.transforms.len(), &painted.list.clips.len()].map(|len| *len);
-        let own = drawing.transforms.drain(..).map(|of| list::Transform {
-            parent: settled(of.parent, others[0]),
-            ..of
-        });
-        painted.list.transforms.extend(own);
-        let own = drawing.clips.drain(..).map(|of| list::Clip {
-            parent: settled(of.parent, others[1]),
-            transform: settled(of.transform, others[0]),
-            ..of
-        });
-        painted.list.clips.extend(own);
-        for group in &mut painted.list.groups {
-            group.clip = settled(group.clip, others[1]);
+        let list = &mut painted.list;
+        let count = list.transforms.len();
+        list.transforms.append(&mut drawing.transforms);
+        let parents = list.transforms.iter().map(|of| of.parent);
+        let moved = Numbers::new(count, parents.collect());
+        moved.sort(&mut list.transforms);
+        let count = list.clips.len();
+        list.clips.append(&mut drawing.clips);
+        let cut = Numbers::new(count, list.clips.iter().map(|of| of.parent).collect());
+        cut.sort(&mut list.clips);
+        for of in &mut list.transforms {
+            of.parent = moved.of(of.parent);
+        }
+        for of in &mut list.clips {
+            (of.parent, of.transform) = (cut.of(of.parent), moved.of(of.transform));
+        }
+        for group in &mut list.groups {
+            group.clip = cut.of(group.clip);
             if let Some(filters) = &mut group.filters {
-                filters.transform = settled(filters.transform, others[0]);
+                filters.transform = moved.of(filters.transform);
             }
             if let Some(Backdrop { filters, .. }) = group.backdrop.as_deref_mut() {
-                filters.transform = settled(filters.transform, others[0]);
+                filters.transform = moved.of(filters.transform);
             }
         }
-        for item in &mut painted.list.items {
-            item.transform = settled(item.transform, others[0]);
-            item.clip = settled(item.clip, others[1]);
+        for item in &mut list.items {
+            (item.transform, item.clip) = (moved.of(item.transform), cut.of(item.clip));
         }
+        for Hole { place, .. } in &mut painted.holes {
+            (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
+        }
+        painted.still = moved.of(painted.still);
         Poll::Ready(std::mem::take(&mut drawing.painted))
     }
 }
@@ -518,8 +591,12 @@ impl Eye for Hand<'_> {
         unit
     }
 
-    fn block(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
-        self.drawing.paint_block(self.page, found, unit);
+    fn block(&mut self, _: Laid<'_>, unit: Unit) {
+        self.drawing.paint_block(self.page, unit);
+    }
+
+    fn whole(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
+        self.drawing.paint_whole(self.page, found, unit);
     }
 
     fn rules(&mut self, laid: Laid<'_>, unit: Unit) {
@@ -531,6 +608,12 @@ impl Eye for Hand<'_> {
 
     fn leave(&mut self, _: Laid<'_>, unit: Unit) {
         self.drawing.mask(self.page, unit, unit.space);
+    }
+
+    fn back(&mut self) {
+        debug_assert!(self.drawing.walk.is_none(), "what is in it is painted");
+        let walk = self.drawing.waits.pop();
+        self.drawing.walk = walk.expect("the one that met it waits");
     }
 
     fn piece(&mut self, _: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
@@ -687,12 +770,12 @@ impl Drawing {
         }
         Some(match shape::cut(style, || Edges::of(laid, unit)) {
             None => clip,
-            Some(Cut::Shape(of) | Cut::Box(of)) => self.clipped(space, clip, svg::shape_of(&of)),
+            Some(Cut::Shape(of) | Cut::Box(of)) => self.clipped(space, clip, shape_of(&of)),
             Some(Cut::Named(address)) => {
                 let of = (unit.shown(laid).of, &*address);
                 let size = unit.fragment(laid).size;
                 let area = [unit.at, size].map(|at| at.map(LayoutUnit::float));
-                svg::clip_box(&svg::Tree { laid }, of, area, (space, clip), self)?
+                svg::clip_box(&Tree { laid }, of, area, (space, clip), self)?
             }
         })
     }
@@ -730,7 +813,7 @@ impl Drawing {
         self.lay((space, None), layers);
         if let Some(of) = background::element(style, ground) {
             debug_assert!(self.walk.is_none(), "one drawing is painted at a time");
-            let tree = &svg::Tree { laid };
+            let tree = &Tree { laid };
             self.walk = svg::Walk::masks(tree, unit.shown(laid).of, &of, space, self);
         }
     }
@@ -954,7 +1037,7 @@ impl Drawing {
         Some(of)
     }
 
-    fn paint_block(&mut self, page: Page<'_>, found: &mut Found, unit: Unit) {
+    fn paint_block(&mut self, page: Page<'_>, unit: Unit) {
         let laid = page.laid;
         let shown = unit.shown(laid);
         let Some(style) = shown.style.as_deref() else {
@@ -1032,20 +1115,33 @@ impl Drawing {
                 self.put(place_in, shape, color);
             }
         }
-        if let Content::Replaced(natural) = &laid.contents.get(unit.of).content {
-            let clip = image_clip(style, laid, found, unit);
-            let tree = svg::Tree { laid };
-            match tree.tag(shown.of).as_deref() {
-                Some("svg") => self.begin_svg(&tree, found, (unit, clip), shown.of),
-                _ => self.paint_image(page, (unit, clip), style, natural),
-            }
+    }
+
+    /// What a replaced element shows. The elements of a drawing say themselves whether they are visible.
+    fn paint_whole(&mut self, page: Page<'_>, found: &mut Found, unit: Unit) {
+        let (laid, shown) = (page.laid, unit.shown(page.laid));
+        let Content::Replaced(natural, _) = &laid.contents.get(unit.of).content else {
+            unreachable!("only a replaced element is shown as a whole");
+        };
+        let Some(style) = shown.style.as_deref() else {
+            return;
+        };
+        let tree = Tree { laid };
+        let is_drawing = tree.tag(shown.of).as_deref() == Some("svg");
+        if !is_drawing && !is_visible(style) {
+            return;
+        }
+        let clip = image_clip(style, laid, found, unit);
+        match is_drawing {
+            true => self.begin_svg(&tree, found, (unit, clip), shown.of),
+            false => self.paint_image(page, (unit, clip), style, natural),
         }
     }
 
     /// Has the elements of an `svg` painted next.
     fn begin_svg(
         &mut self,
-        tree: &svg::Tree<'_>,
+        tree: &Tree<'_>,
         found: &mut Found,
         (unit, clip): (Unit, Option<u32>),
         element: Ref<Node>,
@@ -1067,8 +1163,7 @@ impl Drawing {
             }
             false => clip,
         };
-        let boxes = ([unit.at, fragment.size], [corner, inner]);
-        self.walk = svg::Walk::new(tree, element, (unit.space, clip), boxes.0, boxes.1, self);
+        self.walk = svg::Walk::new(tree, element, (unit, clip), [corner, inner], self);
     }
 
     /// css-tables-3 §5.3.2 Drawing cell backgrounds: that of a row, a column or a group of them is seen in the cells that begin there.

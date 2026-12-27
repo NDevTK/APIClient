@@ -83,6 +83,13 @@ cargo build --release -p renderer-solver --example explore
 node testing/apps.mjs --explore <target directory>/release/examples/explore --dir <directory> [--list] [open-webui]
 ```
 
+`testing/apps_window.mjs` opens the same apps in the window as a person does, clicks, types and scrolls, and fails where a process ended or
+nothing is shown. Each build of `programs.yml` runs it, so it reads every landing on real pages:
+
+```
+node testing/apps_window.mjs <programs> <directory> [--pictures <directory>] [open-webui]
+```
+
 ## Proofs in real Chrome
 
 `testing/poc_chrome.mjs` opens the attacks a result calls proven in real Chrome, from an attacker's page and with

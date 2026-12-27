@@ -37,6 +37,9 @@ use renderer_js::object::{Row, tag};
 use renderer_js::realm::Realm;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use renderer_layout::style::Float;
+use renderer_layout::tree::{Natural, Pictured};
+use renderer_layout::unit::LayoutUnit;
 use url::{Url, percent};
 
 record! {
@@ -1465,6 +1468,18 @@ impl ImageFile {
             size: size.map(f64::from),
             name,
             sides: None,
+        }
+    }
+
+    /// The same as layout has it.
+    pub fn natural(&self) -> Natural {
+        let whole = self.size.map(|side| Some(side as f32));
+        let size = self.sides.map_or(whole, |sides| sides.size);
+        let ratio = self.sides.and_then(|sides| sides.ratio);
+        Natural {
+            shows: Pictured::Image(self.name),
+            ratio: ratio.map(|ratio| Float::of(ratio.into())),
+            ..Natural::of(size.map(|side| side.map(LayoutUnit::of)))
         }
     }
 

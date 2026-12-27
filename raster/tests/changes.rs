@@ -219,3 +219,21 @@ fn a_tile_that_nothing_changed_in_is_kept() {
     assert_eq!(kept(blur), [0; 2]);
     assert_eq!(kept(|list| drop(list.items.remove(13))), [0; 2]);
 }
+
+/// A clip of the page within one that the painter made, which stands behind those of the page.
+#[test]
+fn a_clip_may_stand_before_its_parent() {
+    let mut list = page();
+    let outer = Clip {
+        parent: None,
+        transform: None,
+        shape: rect([0.0, 0.0, 200.0, 160.0]),
+    };
+    list.clips[0].parent = Some(list.clips.len() as u32);
+    list.clips.push(outer);
+    let picture = Picture::new(&list, AREA);
+    let items = 0..list.items.len();
+    let changes = picture.changes(&items, (&picture, &items));
+    // It was not compared, so what it cuts is drawn again.
+    assert!(picture.is_changed(&picture, &changes, AREA));
+}

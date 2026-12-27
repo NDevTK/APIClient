@@ -1,0 +1,15 @@
+# Google Chrome for Testing 159.0.8154.112
+wide.png?10 wide.png?20 true
+load plain false 0,0,120,60
+load old false 0,0,30,15
+load made false 0,0,0,0
+load lazy false 0,0,0,0
+error none false 0,0,20,20
+window 0,0,120,60 0,0,30,15 0,0,20,20 120
+0,0,120,60
+0,0,20,10
+EncodingError
+EncodingError The source image cannot be decoded.
+load empty false 0,0,120,60
+error old false 0,0,30,0
+0,0,30,0 0,0,120,60

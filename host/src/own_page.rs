@@ -67,7 +67,7 @@ impl OwnPage {
     /// Its process ends, since nothing is to be shown in it. Whether there was one.
     pub fn leaves(&mut self, solving: &mut Solving) -> bool {
         let page = self.page.take();
-        page.inspect(|page| solving.leave(*page)).is_some()
+        page.inspect(|page| solving.leave(*page, false)).is_some()
     }
 
     /// The person asked for it anew.

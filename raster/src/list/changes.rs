@@ -209,8 +209,9 @@ fn both<T>(own: Option<T>, of: Option<T>, is_same: impl FnOnce(T, T) -> bool) ->
     }
 }
 
+/// One whose parent stands behind it in its list is taken for another, since that was not compared yet: more is drawn again than has to be.
 fn node(own: Node, of: Node, shift: i64, same: &[bool]) -> bool {
     both(own, of, |own, of| {
-        i64::from(own) + shift == i64::from(of) && same[own as usize]
+        i64::from(own) + shift == i64::from(of) && same.get(own as usize) == Some(&true)
     })
 }

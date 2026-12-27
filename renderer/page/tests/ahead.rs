@@ -94,9 +94,9 @@ fn check(parts: &[&str], asked: &[&str], printed: &[&str]) {
 fn what_the_markup_names_is_asked_for_before_a_script_runs() {
     check(
         &[
-            "<script>print('inline')</script><img src=i1><script src=a.js></script><script src=b.js></script><img src=i2 onload=\"print('loaded')\">",
+            "<script>print('inline')</script><img src=i1><script src=a.js></script><script src=b.js></script><img src=i2 onload=\"print('loaded')\"><svg><image href=i3 /></svg>",
         ],
-        &["0 i1", "0 a.js", "0 b.js", "0 i2"],
+        &["0 i1", "0 a.js", "0 b.js", "0 i2", "0 i3"],
         &["inline", "a.js", "b.js", "loaded"],
     );
 }

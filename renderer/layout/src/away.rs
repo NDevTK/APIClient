@@ -276,7 +276,7 @@ impl Layouter {
         let sums = [edges[LEFT] + edges[RIGHT], edges[TOP] + edges[BOTTOM]];
         let room =
             [0, 1].map(|axis: usize| (stands.room[axis] - stands.margins(axis)).max(sums[axis]));
-        if let Content::Replaced(natural) = &node.content {
+        if let Content::Replaced(natural, _) = &node.content {
             let size = replaced_size(style, *natural, space, &edges);
             space.sets = size.map(Set::To);
             return Some(space);

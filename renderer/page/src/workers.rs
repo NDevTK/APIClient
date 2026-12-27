@@ -39,7 +39,7 @@ impl Pages<'_> {
     }
 
     /// Whether the page has workers. Those that ended are let go here, with what stood on their stacks.
-    pub(super) fn has_workers(&mut self, world: &mut World) -> bool {
+    pub fn has_workers(&mut self, world: &mut World) -> bool {
         self.interpreter.stand(&world.mem, Self::own_path(world));
         let all = worker::all(&self.interpreter, &world.mem);
         let is_ended = |world: &World, r: Ref<Worker>| world.mem.get(r).is_ended();
