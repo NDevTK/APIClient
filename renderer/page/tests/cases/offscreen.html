@@ -129,7 +129,7 @@ const filled = (width, height, paint) => { const c = new OffscreenCanvas(width, 
   says("twice", () => { const e = new OffscreenCanvas(1, 1); structuredClone(e, { transfer: [e, e] }); });
   says("a clone of a context", () => structuredClone(c));
   // In a worker.
-  const worker = new Worker(URL.createObjectURL(new Blob([`onmessage = async e => {
+  const worker = new Worker(URL.createObjectURL(new Blob([`const fonts = self.fonts; onmessage = async e => {
     const says = (name, run) => { try { postMessage(name + " " + run()); } catch (e) { postMessage(name + " " + e.name + ": " + e.message); } };
     const c = e.data.canvas.getContext("2d");
     says("there", () => [typeof HTMLCanvasElement, typeof OffscreenCanvas, typeof CanvasRenderingContext2D, typeof OffscreenCanvasRenderingContext2D, typeof ImageBitmap, typeof createImageBitmap, typeof Path2D, typeof TextMetrics]);
@@ -137,6 +137,9 @@ const filled = (width, height, paint) => { const c = new OffscreenCanvas(width, 
     c.drawImage(e.data.bitmap, 0, 0); c.fillStyle = "red"; c.fillRect(0, 0, 1, 1);
     says("pixels", () => [...c.getImageData(0, 0, 2, 1).data]);
     c.font = "20px sans-serif"; says("text", () => c.font + " " + (c.measureText("a word").width > 20) + " " + c.direction);
+    says("fonts", () => [fonts, fonts.size, fonts.status, fonts === self.fonts]);
+    const face = new FontFace("none", "url(none.woff2)"); fonts.add(face); face.load().catch(e => postMessage("face " + e.name));
+    says("fonts then", () => [fonts.size, fonts.status]); await fonts.ready; says("fonts ready", () => [fonts.status, face.status]);
     const file = await c.canvas.convertToBlob(); says("file", () => file.type);
     const b = c.canvas.transferToImageBitmap(); postMessage(b, [b]);
     says("sent", () => b.width);
