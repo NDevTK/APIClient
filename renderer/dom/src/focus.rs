@@ -33,6 +33,8 @@ mod flag {
     pub const VISIBLE: u16 = 1;
     /// §6.6.7 "autofocus processed flag".
     pub const PROCESSED: u16 = 2;
+    /// See `is_pointed`.
+    pub const POINTED: u16 = 4;
 }
 
 fn of(mem: &Mem, document: Ref<Node>) -> Option<&Focus> {
@@ -90,6 +92,17 @@ pub fn set(mem: &mut Mem, document: Ref<Node>, new: Ref<Node>, is_visible: bool)
 /// Whether the element or the document's viewport has the focus so that a person is to see it.
 pub fn is_visible(mem: &Mem, document: Ref<Node>) -> bool {
     of(mem, document).is_some_and(|of| of.flags & flag::VISIBLE != 0)
+}
+
+/// Whether the person last gave the focus with the pointer, and pressed no key since. What a script then gives it to does not show it.
+pub fn is_pointed(mem: &Mem, document: Ref<Node>) -> bool {
+    of(mem, document).is_some_and(|of| of.flags & flag::POINTED != 0)
+}
+
+pub fn set_pointed(mem: &mut Mem, document: Ref<Node>, is_pointed: bool) {
+    if self::is_pointed(mem, document) != is_pointed {
+        edit(mem, document).flags ^= flag::POINTED;
+    }
 }
 
 /// Whether the focused element is this one, or is in its shadow tree: what `:focus` asks.

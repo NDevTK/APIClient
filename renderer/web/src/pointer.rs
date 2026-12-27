@@ -15,6 +15,7 @@ use crate::target::{self, OUTSIDE};
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
 use crate::{rendering, tasks, window};
+use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
 use renderer_dom::pointed;
@@ -372,6 +373,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let states = States { store, mem: s.mem };
             let is_seen = focus::takes_text(states, node::of_value(found));
             let flags = if is_seen { 0 } else { focus::UNSEEN };
+            kept::set_pointed(s.mem, document, true);
             s.run(web(store).refocus, [found, Value::int(flags)], GOT, TELLS)
         }
         _ => {

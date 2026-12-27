@@ -478,7 +478,7 @@ pub fn next_stop(s: &mut Step<'_, '_>, is_on: bool) -> Early<Option<Ref<Node>>> 
 /// What `refocus` is asked beside the element, a bit each: that the focus is not to be shown, and that the element is scrolled into view.
 pub const UNSEEN: i32 = 1;
 pub const SCROLLS: i32 = 2;
-/// A script moves the focus, which a person is to see where they saw who had it.
+/// A script moves the focus: see `kept::is_pointed`.
 pub const SCRIPTED: i32 = 4;
 
 /// §6.6.6 focus ( options ), whose members lie in the order of their names.
@@ -522,8 +522,6 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
     /// The element that had the focus.
     const OLD: usize = OWN;
     const GOT: usize = OWN + 1;
-    /// Whether a person was to see that it had it.
-    const SEEN: usize = OWN + 2;
     const LOST: i32 = 1;
     const LOST_OLD: i32 = 2;
     const TAKES: i32 = 3;
@@ -557,7 +555,6 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
                 return s.to(TAKES);
             };
             s.set(OLD, Value::object(old));
-            s.set(SEEN, Value::boolean(kept::is_visible(s.mem, page)));
             kept::set(s.mem, page, Ref::NONE, false);
             // §6.6.4 "focus update steps", step 2: what the person typed is committed.
             let store: &Store = s.interpreter.store;
@@ -586,7 +583,9 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
                 mem: s.mem,
             };
             let is_seen = flags & UNSEEN == 0
-                && (flags & SCRIPTED == 0 || s.at(SEEN) != Value::FALSE || takes_text(states, new));
+                && (flags & SCRIPTED == 0
+                    || !kept::is_pointed(s.mem, page)
+                    || takes_text(states, new));
             kept::set(s.mem, page, new, is_seen);
             kept::see(s.mem, page);
             if flags & SCROLLS == 0 {
