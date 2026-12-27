@@ -1,0 +1,543 @@
+# Google Chrome for Testing 159.0.8154.112
+ECDSA P-256 private true {"name":"ECDSA","namedCurve":"P-256"} sign
+ECDSA P-256 public true {"name":"ECDSA","namedCurve":"P-256"} verify
+ECDSA P-256 private raw threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-256 private raw-public threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-256 private raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-256 private raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-256 private spki threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-256 private pkcs8: 308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104200fbbdb20335eb75d4331090013c82191724b01986d565b1e0133710c1b0136b9a14403420004cd2b16dc0ceccc2323d62848d08977a9aa9a1c20f505b9e8e245750408afc6d1d6ad47b96521cf8d055da6526c78550bb1fd5aaf60964a8e56cfac22d578a3f2
+ECDSA P-256 private jwk: {"crv":"P-256","d":"D7vbIDNet11DMQkAE8ghkXJLAZhtVlseATNxDBsBNrk","ext":true,"key_ops":["sign"],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDSA P-256 public raw: 04cd2b16dc0ceccc2323d62848d08977a9aa9a1c20f505b9e8e245750408afc6d1d6ad47b96521cf8d055da6526c78550bb1fd5aaf60964a8e56cfac22d578a3f2
+ECDSA P-256 public raw-public: 04cd2b16dc0ceccc2323d62848d08977a9aa9a1c20f505b9e8e245750408afc6d1d6ad47b96521cf8d055da6526c78550bb1fd5aaf60964a8e56cfac22d578a3f2
+ECDSA P-256 public raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-256 public raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-256 public spki: 3059301306072a8648ce3d020106082a8648ce3d03010703420004cd2b16dc0ceccc2323d62848d08977a9aa9a1c20f505b9e8e245750408afc6d1d6ad47b96521cf8d055da6526c78550bb1fd5aaf60964a8e56cfac22d578a3f2
+ECDSA P-256 public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-256 public jwk: {"crv":"P-256","ext":true,"key_ops":["verify"],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDSA P-256 from raw: public true {"name":"ECDSA","namedCurve":"P-256"} verify {"crv":"P-256","ext":true,"key_ops":["verify"],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDSA P-256 cut raw threw DataError:  true
+ECDSA P-256 more raw threw DataError:  true
+ECDSA P-256 wrong raw threw DataError:  true
+ECDSA P-256 another curve raw threw DataError:  true
+ECDSA P-256 another use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-256 no use raw: public true {"name":"ECDSA","namedCurve":"P-256"} 
+ECDSA P-256 the other's use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-256 from raw-public: public true {"name":"ECDSA","namedCurve":"P-256"} verify {"crv":"P-256","ext":true,"key_ops":["verify"],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDSA P-256 cut raw-public threw DataError:  true
+ECDSA P-256 more raw-public threw DataError:  true
+ECDSA P-256 wrong raw-public threw DataError:  true
+ECDSA P-256 another curve raw-public threw DataError:  true
+ECDSA P-256 another use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-256 no use raw-public: public true {"name":"ECDSA","namedCurve":"P-256"} 
+ECDSA P-256 the other's use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-256 from spki: public true {"name":"ECDSA","namedCurve":"P-256"} verify {"crv":"P-256","ext":true,"key_ops":["verify"],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDSA P-256 cut spki threw DataError:  true
+ECDSA P-256 more spki threw DataError:  true
+ECDSA P-256 wrong spki threw DataError:  true
+ECDSA P-256 another curve spki threw DataError: The imported EC key specifies a different curve than requested true
+ECDSA P-256 another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-256 no use spki: public true {"name":"ECDSA","namedCurve":"P-256"} 
+ECDSA P-256 the other's use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-256 from pkcs8: private true {"name":"ECDSA","namedCurve":"P-256"} sign {"crv":"P-256","d":"D7vbIDNet11DMQkAE8ghkXJLAZhtVlseATNxDBsBNrk","ext":true,"key_ops":["sign"],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDSA P-256 cut pkcs8 threw DataError:  true
+ECDSA P-256 more pkcs8 threw DataError:  true
+ECDSA P-256 wrong pkcs8 threw DataError:  true
+ECDSA P-256 another curve pkcs8 threw DataError: The imported EC key specifies a different curve than requested true
+ECDSA P-256 another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-256 no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDSA P-256 the other's use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-256 verify: true
+ECDSA P-256 verify another: false
+ECDSA P-256 verify with another hash: false
+ECDSA P-256 verify a short one: false
+ECDSA P-256 sign SHA-1: [64,true]
+ECDSA P-256 sign SHA-256: [64,true]
+ECDSA P-256 sign SHA-384: [64,true]
+ECDSA P-256 sign SHA-512: [64,true]
+ECDSA P-256 sign without a hash threw TypeError: Failed to execute 'sign' on 'SubtleCrypto': EcdsaParams: hash: Missing or not an AlgorithmIdentifier false
+ECDSA P-256 sign with the public one threw InvalidAccessError: key.usages does not permit this operation true
+ECDSA P-256 verify with the private one threw InvalidAccessError: key.usages does not permit this operation true
+ECDSA P-256 made: [object Object] privateKey,publicKey public true {"name":"ECDSA","namedCurve":"P-256"} verify private false {"name":"ECDSA","namedCurve":"P-256"} sign 65
+ECDSA P-256 made without use threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDSA P-256 made for the public's use threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDSA P-256 not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+ECDSA P-256 cloned: private true {"name":"ECDSA","namedCurve":"P-256"} sign
+ECDSA P-384 private true {"name":"ECDSA","namedCurve":"P-384"} sign
+ECDSA P-384 public true {"name":"ECDSA","namedCurve":"P-384"} verify
+ECDSA P-384 private raw threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-384 private raw-public threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-384 private raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-384 private raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-384 private spki threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-384 private pkcs8: 3081b6020100301006072a8648ce3d020106052b8104002204819e30819b0201010430c9a830cffa5a8fc91959f47f13109b5aece56426c10c4fe1e9026496c26b4735353f07b615897ac7db47bf4f973190eda16403620004ad3f83d636aef911d9385ef8662dbb99e94529773dd675ea8186a97a00dd05f9578c4d7a571506e58ea406856b8e1ebc1f37aea75ffb586c9e3e217284d814b872c3196998d22198ea9a1a41d47eda708e26f8a758ce9a9af5e4cfb9810f306f
+ECDSA P-384 private jwk: {"crv":"P-384","d":"yagwz_paj8kZWfR_ExCbWuzlZCbBDE_h6QJklsJrRzU1Pwe2FYl6x9tHv0-XMZDt","ext":true,"key_ops":["sign"],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDSA P-384 public raw: 04ad3f83d636aef911d9385ef8662dbb99e94529773dd675ea8186a97a00dd05f9578c4d7a571506e58ea406856b8e1ebc1f37aea75ffb586c9e3e217284d814b872c3196998d22198ea9a1a41d47eda708e26f8a758ce9a9af5e4cfb9810f306f
+ECDSA P-384 public raw-public: 04ad3f83d636aef911d9385ef8662dbb99e94529773dd675ea8186a97a00dd05f9578c4d7a571506e58ea406856b8e1ebc1f37aea75ffb586c9e3e217284d814b872c3196998d22198ea9a1a41d47eda708e26f8a758ce9a9af5e4cfb9810f306f
+ECDSA P-384 public raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-384 public raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-384 public spki: 3076301006072a8648ce3d020106052b8104002203620004ad3f83d636aef911d9385ef8662dbb99e94529773dd675ea8186a97a00dd05f9578c4d7a571506e58ea406856b8e1ebc1f37aea75ffb586c9e3e217284d814b872c3196998d22198ea9a1a41d47eda708e26f8a758ce9a9af5e4cfb9810f306f
+ECDSA P-384 public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-384 public jwk: {"crv":"P-384","ext":true,"key_ops":["verify"],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDSA P-384 from raw: public true {"name":"ECDSA","namedCurve":"P-384"} verify {"crv":"P-384","ext":true,"key_ops":["verify"],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDSA P-384 cut raw threw DataError:  true
+ECDSA P-384 more raw threw DataError:  true
+ECDSA P-384 wrong raw threw DataError:  true
+ECDSA P-384 another curve raw threw DataError:  true
+ECDSA P-384 another use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-384 no use raw: public true {"name":"ECDSA","namedCurve":"P-384"} 
+ECDSA P-384 the other's use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-384 from raw-public: public true {"name":"ECDSA","namedCurve":"P-384"} verify {"crv":"P-384","ext":true,"key_ops":["verify"],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDSA P-384 cut raw-public threw DataError:  true
+ECDSA P-384 more raw-public threw DataError:  true
+ECDSA P-384 wrong raw-public threw DataError:  true
+ECDSA P-384 another curve raw-public threw DataError:  true
+ECDSA P-384 another use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-384 no use raw-public: public true {"name":"ECDSA","namedCurve":"P-384"} 
+ECDSA P-384 the other's use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-384 from spki: public true {"name":"ECDSA","namedCurve":"P-384"} verify {"crv":"P-384","ext":true,"key_ops":["verify"],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDSA P-384 cut spki threw DataError:  true
+ECDSA P-384 more spki threw DataError:  true
+ECDSA P-384 wrong spki threw DataError:  true
+ECDSA P-384 another curve spki threw DataError: The imported EC key specifies a different curve than requested true
+ECDSA P-384 another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-384 no use spki: public true {"name":"ECDSA","namedCurve":"P-384"} 
+ECDSA P-384 the other's use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-384 from pkcs8: private true {"name":"ECDSA","namedCurve":"P-384"} sign {"crv":"P-384","d":"yagwz_paj8kZWfR_ExCbWuzlZCbBDE_h6QJklsJrRzU1Pwe2FYl6x9tHv0-XMZDt","ext":true,"key_ops":["sign"],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDSA P-384 cut pkcs8 threw DataError:  true
+ECDSA P-384 more pkcs8 threw DataError:  true
+ECDSA P-384 wrong pkcs8 threw DataError:  true
+ECDSA P-384 another curve pkcs8 threw DataError: The imported EC key specifies a different curve than requested true
+ECDSA P-384 another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-384 no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDSA P-384 the other's use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-384 verify: true
+ECDSA P-384 verify another: false
+ECDSA P-384 verify with another hash: false
+ECDSA P-384 verify a short one: false
+ECDSA P-384 sign SHA-1: [96,true]
+ECDSA P-384 sign SHA-256: [96,true]
+ECDSA P-384 sign SHA-384: [96,true]
+ECDSA P-384 sign SHA-512: [96,true]
+ECDSA P-384 sign without a hash threw TypeError: Failed to execute 'sign' on 'SubtleCrypto': EcdsaParams: hash: Missing or not an AlgorithmIdentifier false
+ECDSA P-384 sign with the public one threw InvalidAccessError: key.usages does not permit this operation true
+ECDSA P-384 verify with the private one threw InvalidAccessError: key.usages does not permit this operation true
+ECDSA P-384 made: [object Object] privateKey,publicKey public true {"name":"ECDSA","namedCurve":"P-384"} verify private false {"name":"ECDSA","namedCurve":"P-384"} sign 97
+ECDSA P-384 made without use threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDSA P-384 made for the public's use threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDSA P-384 not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+ECDSA P-384 cloned: private true {"name":"ECDSA","namedCurve":"P-384"} sign
+ECDSA P-521 private true {"name":"ECDSA","namedCurve":"P-521"} sign
+ECDSA P-521 public true {"name":"ECDSA","namedCurve":"P-521"} verify
+ECDSA P-521 private raw threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-521 private raw-public threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-521 private raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-521 private raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-521 private spki threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-521 private pkcs8: 3081ee020100301006072a8648ce3d020106052b810400230481d63081d30201010442012f663e7cde499bc29f88838ea27e87360feadc03afd1abf81e74033ed190d4fd4b39a6859dd8a388a0e42b30eb0bbc99eb69b7aa1525abaeb4c2854fb90705243aa181890381860004010d89103b6e8f3c95b6ae8b1313e5db35864f9d70a0225c97fda57503fd451324dd6b517b9c4183ba36c6d3978be093e5e4975a3dc4f10a0b0b5d6729740ce9084001e45f478393a75f7f80bbdedf3a4b6055d9248f742f15d7db7dda56a0ca4b2ae6eeb199429bd18bcaa7226dde07480223bb3ac7cea487dedd6c7bb65d8253311e95
+ECDSA P-521 private jwk: {"crv":"P-521","d":"AS9mPnzeSZvCn4iDjqJ-hzYP6twDr9Gr-B50Az7RkNT9SzmmhZ3Yo4ig5Csw6wu8metpt6oVJauutMKFT7kHBSQ6","ext":true,"key_ops":["sign"],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDSA P-521 public raw: 04010d89103b6e8f3c95b6ae8b1313e5db35864f9d70a0225c97fda57503fd451324dd6b517b9c4183ba36c6d3978be093e5e4975a3dc4f10a0b0b5d6729740ce9084001e45f478393a75f7f80bbdedf3a4b6055d9248f742f15d7db7dda56a0ca4b2ae6eeb199429bd18bcaa7226dde07480223bb3ac7cea487dedd6c7bb65d8253311e95
+ECDSA P-521 public raw-public: 04010d89103b6e8f3c95b6ae8b1313e5db35864f9d70a0225c97fda57503fd451324dd6b517b9c4183ba36c6d3978be093e5e4975a3dc4f10a0b0b5d6729740ce9084001e45f478393a75f7f80bbdedf3a4b6055d9248f742f15d7db7dda56a0ca4b2ae6eeb199429bd18bcaa7226dde07480223bb3ac7cea487dedd6c7bb65d8253311e95
+ECDSA P-521 public raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-521 public raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDSA P-521 public spki: 30819b301006072a8648ce3d020106052b810400230381860004010d89103b6e8f3c95b6ae8b1313e5db35864f9d70a0225c97fda57503fd451324dd6b517b9c4183ba36c6d3978be093e5e4975a3dc4f10a0b0b5d6729740ce9084001e45f478393a75f7f80bbdedf3a4b6055d9248f742f15d7db7dda56a0ca4b2ae6eeb199429bd18bcaa7226dde07480223bb3ac7cea487dedd6c7bb65d8253311e95
+ECDSA P-521 public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+ECDSA P-521 public jwk: {"crv":"P-521","ext":true,"key_ops":["verify"],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDSA P-521 from raw: public true {"name":"ECDSA","namedCurve":"P-521"} verify {"crv":"P-521","ext":true,"key_ops":["verify"],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDSA P-521 cut raw threw DataError:  true
+ECDSA P-521 more raw threw DataError:  true
+ECDSA P-521 wrong raw threw DataError:  true
+ECDSA P-521 another curve raw threw DataError:  true
+ECDSA P-521 another use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-521 no use raw: public true {"name":"ECDSA","namedCurve":"P-521"} 
+ECDSA P-521 the other's use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-521 from raw-public: public true {"name":"ECDSA","namedCurve":"P-521"} verify {"crv":"P-521","ext":true,"key_ops":["verify"],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDSA P-521 cut raw-public threw DataError:  true
+ECDSA P-521 more raw-public threw DataError:  true
+ECDSA P-521 wrong raw-public threw DataError:  true
+ECDSA P-521 another curve raw-public threw DataError:  true
+ECDSA P-521 another use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-521 no use raw-public: public true {"name":"ECDSA","namedCurve":"P-521"} 
+ECDSA P-521 the other's use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-521 from spki: public true {"name":"ECDSA","namedCurve":"P-521"} verify {"crv":"P-521","ext":true,"key_ops":["verify"],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDSA P-521 cut spki threw DataError:  true
+ECDSA P-521 more spki threw DataError:  true
+ECDSA P-521 wrong spki threw DataError:  true
+ECDSA P-521 another curve spki threw DataError: The imported EC key specifies a different curve than requested true
+ECDSA P-521 another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-521 no use spki: public true {"name":"ECDSA","namedCurve":"P-521"} 
+ECDSA P-521 the other's use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-521 from pkcs8: private true {"name":"ECDSA","namedCurve":"P-521"} sign {"crv":"P-521","d":"AS9mPnzeSZvCn4iDjqJ-hzYP6twDr9Gr-B50Az7RkNT9SzmmhZ3Yo4ig5Csw6wu8metpt6oVJauutMKFT7kHBSQ6","ext":true,"key_ops":["sign"],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDSA P-521 cut pkcs8 threw DataError:  true
+ECDSA P-521 more pkcs8 threw DataError:  true
+ECDSA P-521 wrong pkcs8 threw DataError:  true
+ECDSA P-521 another curve pkcs8 threw DataError: The imported EC key specifies a different curve than requested true
+ECDSA P-521 another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-521 no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDSA P-521 the other's use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDSA P-521 verify: true
+ECDSA P-521 verify another: false
+ECDSA P-521 verify with another hash: false
+ECDSA P-521 verify a short one: false
+ECDSA P-521 sign SHA-1: [132,true]
+ECDSA P-521 sign SHA-256: [132,true]
+ECDSA P-521 sign SHA-384: [132,true]
+ECDSA P-521 sign SHA-512: [132,true]
+ECDSA P-521 sign without a hash threw TypeError: Failed to execute 'sign' on 'SubtleCrypto': EcdsaParams: hash: Missing or not an AlgorithmIdentifier false
+ECDSA P-521 sign with the public one threw InvalidAccessError: key.usages does not permit this operation true
+ECDSA P-521 verify with the private one threw InvalidAccessError: key.usages does not permit this operation true
+ECDSA P-521 made: [object Object] privateKey,publicKey public true {"name":"ECDSA","namedCurve":"P-521"} verify private false {"name":"ECDSA","namedCurve":"P-521"} sign 133
+ECDSA P-521 made without use threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDSA P-521 made for the public's use threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDSA P-521 not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+ECDSA P-521 cloned: private true {"name":"ECDSA","namedCurve":"P-521"} sign
+ECDH P-256 private true {"name":"ECDH","namedCurve":"P-256"} deriveKey,deriveBits
+ECDH P-256 public true {"name":"ECDH","namedCurve":"P-256"} 
+ECDH P-256 private raw threw InvalidAccessError: The key is not of the expected type true
+ECDH P-256 private raw-public threw InvalidAccessError: The key is not of the expected type true
+ECDH P-256 private raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-256 private raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-256 private spki threw InvalidAccessError: The key is not of the expected type true
+ECDH P-256 private pkcs8: 308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104200fbbdb20335eb75d4331090013c82191724b01986d565b1e0133710c1b0136b9a14403420004cd2b16dc0ceccc2323d62848d08977a9aa9a1c20f505b9e8e245750408afc6d1d6ad47b96521cf8d055da6526c78550bb1fd5aaf60964a8e56cfac22d578a3f2
+ECDH P-256 private jwk: {"crv":"P-256","d":"D7vbIDNet11DMQkAE8ghkXJLAZhtVlseATNxDBsBNrk","ext":true,"key_ops":["deriveKey","deriveBits"],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDH P-256 public raw: 04cd2b16dc0ceccc2323d62848d08977a9aa9a1c20f505b9e8e245750408afc6d1d6ad47b96521cf8d055da6526c78550bb1fd5aaf60964a8e56cfac22d578a3f2
+ECDH P-256 public raw-public: 04cd2b16dc0ceccc2323d62848d08977a9aa9a1c20f505b9e8e245750408afc6d1d6ad47b96521cf8d055da6526c78550bb1fd5aaf60964a8e56cfac22d578a3f2
+ECDH P-256 public raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-256 public raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-256 public spki: 3059301306072a8648ce3d020106082a8648ce3d03010703420004cd2b16dc0ceccc2323d62848d08977a9aa9a1c20f505b9e8e245750408afc6d1d6ad47b96521cf8d055da6526c78550bb1fd5aaf60964a8e56cfac22d578a3f2
+ECDH P-256 public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+ECDH P-256 public jwk: {"crv":"P-256","ext":true,"key_ops":[],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDH P-256 from raw: public true {"name":"ECDH","namedCurve":"P-256"}  {"crv":"P-256","ext":true,"key_ops":[],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDH P-256 cut raw threw DataError:  true
+ECDH P-256 more raw threw DataError:  true
+ECDH P-256 wrong raw threw DataError:  true
+ECDH P-256 another curve raw threw DataError:  true
+ECDH P-256 another use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-256 no use raw: public true {"name":"ECDH","namedCurve":"P-256"} 
+ECDH P-256 the other's use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-256 from raw-public: public true {"name":"ECDH","namedCurve":"P-256"}  {"crv":"P-256","ext":true,"key_ops":[],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDH P-256 cut raw-public threw DataError:  true
+ECDH P-256 more raw-public threw DataError:  true
+ECDH P-256 wrong raw-public threw DataError:  true
+ECDH P-256 another curve raw-public threw DataError:  true
+ECDH P-256 another use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-256 no use raw-public: public true {"name":"ECDH","namedCurve":"P-256"} 
+ECDH P-256 the other's use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-256 from spki: public true {"name":"ECDH","namedCurve":"P-256"}  {"crv":"P-256","ext":true,"key_ops":[],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDH P-256 cut spki threw DataError:  true
+ECDH P-256 more spki threw DataError:  true
+ECDH P-256 wrong spki threw DataError:  true
+ECDH P-256 another curve spki threw DataError: The imported EC key specifies a different curve than requested true
+ECDH P-256 another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-256 no use spki: public true {"name":"ECDH","namedCurve":"P-256"} 
+ECDH P-256 the other's use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-256 from pkcs8: private true {"name":"ECDH","namedCurve":"P-256"} deriveKey,deriveBits {"crv":"P-256","d":"D7vbIDNet11DMQkAE8ghkXJLAZhtVlseATNxDBsBNrk","ext":true,"key_ops":["deriveKey","deriveBits"],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+ECDH P-256 cut pkcs8 threw DataError:  true
+ECDH P-256 more pkcs8 threw DataError:  true
+ECDH P-256 wrong pkcs8 threw DataError:  true
+ECDH P-256 another curve pkcs8 threw DataError: The imported EC key specifies a different curve than requested true
+ECDH P-256 another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-256 no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDH P-256 the other's use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDH P-256 derive undefined: e8981e1ce040782f995001064105486bcc0da1b4cca63732335593f61d9a05ae
+ECDH P-256 derive null: e8981e1ce040782f995001064105486bcc0da1b4cca63732335593f61d9a05ae
+ECDH P-256 derive 0: 
+ECDH P-256 derive 7: e8
+ECDH P-256 derive 8: e8
+ECDH P-256 derive 9: e880
+ECDH P-256 derive 128: e8981e1ce040782f995001064105486b
+ECDH P-256 derive 200: e8981e1ce040782f995001064105486bcc0da1b4cca6373233
+ECDH P-256 derive 255: e8981e1ce040782f995001064105486bcc0da1b4cca63732335593f61d9a05ae
+ECDH P-256 derive 256: e8981e1ce040782f995001064105486bcc0da1b4cca63732335593f61d9a05ae
+ECDH P-256 derive 257 threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 256 bits true
+ECDH P-256 derive 521 threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 256 bits true
+ECDH P-256 derive 528 threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 256 bits true
+ECDH P-256 derive 600 threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 256 bits true
+ECDH P-256 derive for a cipher: secret true {"name":"AES-GCM","length":256} encrypt e8981e1ce040782f995001064105486bcc0da1b4cca63732335593f61d9a05ae
+ECDH P-256 derive for a kdf: secret false {"name":"HKDF"} deriveBits
+ECDH P-256 derive for a code threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 256 bits true
+ECDH P-256 without a public one threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': EcdhKeyDeriveParams: public: Missing required property false
+ECDH P-256 with no key threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': EcdhKeyDeriveParams: public: Must be a CryptoKey false
+ECDH P-256 with a private one threw InvalidAccessError: The public parameter for ECDH key derivation is not a public EC key true
+ECDH P-256 from the public one threw InvalidAccessError: key.usages does not permit this operation true
+ECDH P-256 another kind of key threw InvalidAccessError: The public parameter for ECDH key derivation must be for ECDH true
+ECDH P-256 another curve threw InvalidAccessError: The public parameter for ECDH key derivation is for a different named curve true
+ECDH P-256 made: [object Object] privateKey,publicKey public true {"name":"ECDH","namedCurve":"P-256"}  private false {"name":"ECDH","namedCurve":"P-256"} deriveKey,deriveBits 65
+ECDH P-256 made without use threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDH P-256 made for the public's use threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-256 not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+ECDH P-256 cloned: private true {"name":"ECDH","namedCurve":"P-256"} deriveKey,deriveBits
+ECDH P-384 private true {"name":"ECDH","namedCurve":"P-384"} deriveKey,deriveBits
+ECDH P-384 public true {"name":"ECDH","namedCurve":"P-384"} 
+ECDH P-384 private raw threw InvalidAccessError: The key is not of the expected type true
+ECDH P-384 private raw-public threw InvalidAccessError: The key is not of the expected type true
+ECDH P-384 private raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-384 private raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-384 private spki threw InvalidAccessError: The key is not of the expected type true
+ECDH P-384 private pkcs8: 3081b6020100301006072a8648ce3d020106052b8104002204819e30819b0201010430c9a830cffa5a8fc91959f47f13109b5aece56426c10c4fe1e9026496c26b4735353f07b615897ac7db47bf4f973190eda16403620004ad3f83d636aef911d9385ef8662dbb99e94529773dd675ea8186a97a00dd05f9578c4d7a571506e58ea406856b8e1ebc1f37aea75ffb586c9e3e217284d814b872c3196998d22198ea9a1a41d47eda708e26f8a758ce9a9af5e4cfb9810f306f
+ECDH P-384 private jwk: {"crv":"P-384","d":"yagwz_paj8kZWfR_ExCbWuzlZCbBDE_h6QJklsJrRzU1Pwe2FYl6x9tHv0-XMZDt","ext":true,"key_ops":["deriveKey","deriveBits"],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDH P-384 public raw: 04ad3f83d636aef911d9385ef8662dbb99e94529773dd675ea8186a97a00dd05f9578c4d7a571506e58ea406856b8e1ebc1f37aea75ffb586c9e3e217284d814b872c3196998d22198ea9a1a41d47eda708e26f8a758ce9a9af5e4cfb9810f306f
+ECDH P-384 public raw-public: 04ad3f83d636aef911d9385ef8662dbb99e94529773dd675ea8186a97a00dd05f9578c4d7a571506e58ea406856b8e1ebc1f37aea75ffb586c9e3e217284d814b872c3196998d22198ea9a1a41d47eda708e26f8a758ce9a9af5e4cfb9810f306f
+ECDH P-384 public raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-384 public raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-384 public spki: 3076301006072a8648ce3d020106052b8104002203620004ad3f83d636aef911d9385ef8662dbb99e94529773dd675ea8186a97a00dd05f9578c4d7a571506e58ea406856b8e1ebc1f37aea75ffb586c9e3e217284d814b872c3196998d22198ea9a1a41d47eda708e26f8a758ce9a9af5e4cfb9810f306f
+ECDH P-384 public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+ECDH P-384 public jwk: {"crv":"P-384","ext":true,"key_ops":[],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDH P-384 from raw: public true {"name":"ECDH","namedCurve":"P-384"}  {"crv":"P-384","ext":true,"key_ops":[],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDH P-384 cut raw threw DataError:  true
+ECDH P-384 more raw threw DataError:  true
+ECDH P-384 wrong raw threw DataError:  true
+ECDH P-384 another curve raw threw DataError:  true
+ECDH P-384 another use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-384 no use raw: public true {"name":"ECDH","namedCurve":"P-384"} 
+ECDH P-384 the other's use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-384 from raw-public: public true {"name":"ECDH","namedCurve":"P-384"}  {"crv":"P-384","ext":true,"key_ops":[],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDH P-384 cut raw-public threw DataError:  true
+ECDH P-384 more raw-public threw DataError:  true
+ECDH P-384 wrong raw-public threw DataError:  true
+ECDH P-384 another curve raw-public threw DataError:  true
+ECDH P-384 another use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-384 no use raw-public: public true {"name":"ECDH","namedCurve":"P-384"} 
+ECDH P-384 the other's use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-384 from spki: public true {"name":"ECDH","namedCurve":"P-384"}  {"crv":"P-384","ext":true,"key_ops":[],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDH P-384 cut spki threw DataError:  true
+ECDH P-384 more spki threw DataError:  true
+ECDH P-384 wrong spki threw DataError:  true
+ECDH P-384 another curve spki threw DataError: The imported EC key specifies a different curve than requested true
+ECDH P-384 another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-384 no use spki: public true {"name":"ECDH","namedCurve":"P-384"} 
+ECDH P-384 the other's use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-384 from pkcs8: private true {"name":"ECDH","namedCurve":"P-384"} deriveKey,deriveBits {"crv":"P-384","d":"yagwz_paj8kZWfR_ExCbWuzlZCbBDE_h6QJklsJrRzU1Pwe2FYl6x9tHv0-XMZDt","ext":true,"key_ops":["deriveKey","deriveBits"],"kty":"EC","x":"rT-D1jau-RHZOF74Zi27melFKXc91nXqgYapegDdBflXjE16VxUG5Y6kBoVrjh68","y":"Hzeup1_7WGyePiFyhNgUuHLDGWmY0iGY6poaQdR-2nCOJvinWM6amvXkz7mBDzBv"}
+ECDH P-384 cut pkcs8 threw DataError:  true
+ECDH P-384 more pkcs8 threw DataError:  true
+ECDH P-384 wrong pkcs8 threw DataError:  true
+ECDH P-384 another curve pkcs8 threw DataError: The imported EC key specifies a different curve than requested true
+ECDH P-384 another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-384 no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDH P-384 the other's use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDH P-384 derive undefined: 4ab403f31df9eefd0e8316e23ed8cf6605cde8e9e2abfe280f20ec01910101e966a03a6464d8beb90fdc7c231288d670
+ECDH P-384 derive null: 4ab403f31df9eefd0e8316e23ed8cf6605cde8e9e2abfe280f20ec01910101e966a03a6464d8beb90fdc7c231288d670
+ECDH P-384 derive 0: 
+ECDH P-384 derive 7: 4a
+ECDH P-384 derive 8: 4a
+ECDH P-384 derive 9: 4a80
+ECDH P-384 derive 128: 4ab403f31df9eefd0e8316e23ed8cf66
+ECDH P-384 derive 200: 4ab403f31df9eefd0e8316e23ed8cf6605cde8e9e2abfe280f
+ECDH P-384 derive 255: 4ab403f31df9eefd0e8316e23ed8cf6605cde8e9e2abfe280f20ec01910101e8
+ECDH P-384 derive 256: 4ab403f31df9eefd0e8316e23ed8cf6605cde8e9e2abfe280f20ec01910101e9
+ECDH P-384 derive 257: 4ab403f31df9eefd0e8316e23ed8cf6605cde8e9e2abfe280f20ec01910101e900
+ECDH P-384 derive 521 threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 384 bits true
+ECDH P-384 derive 528 threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 384 bits true
+ECDH P-384 derive 600 threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 384 bits true
+ECDH P-384 derive for a cipher: secret true {"name":"AES-GCM","length":256} encrypt 4ab403f31df9eefd0e8316e23ed8cf6605cde8e9e2abfe280f20ec01910101e9
+ECDH P-384 derive for a kdf: secret false {"name":"HKDF"} deriveBits
+ECDH P-384 derive for a code threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 384 bits true
+ECDH P-384 without a public one threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': EcdhKeyDeriveParams: public: Missing required property false
+ECDH P-384 with no key threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': EcdhKeyDeriveParams: public: Must be a CryptoKey false
+ECDH P-384 with a private one threw InvalidAccessError: The public parameter for ECDH key derivation is not a public EC key true
+ECDH P-384 from the public one threw InvalidAccessError: key.usages does not permit this operation true
+ECDH P-384 another kind of key threw InvalidAccessError: The public parameter for ECDH key derivation must be for ECDH true
+ECDH P-384 another curve threw InvalidAccessError: The public parameter for ECDH key derivation is for a different named curve true
+ECDH P-384 made: [object Object] privateKey,publicKey public true {"name":"ECDH","namedCurve":"P-384"}  private false {"name":"ECDH","namedCurve":"P-384"} deriveKey,deriveBits 97
+ECDH P-384 made without use threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDH P-384 made for the public's use threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-384 not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+ECDH P-384 cloned: private true {"name":"ECDH","namedCurve":"P-384"} deriveKey,deriveBits
+ECDH P-521 private true {"name":"ECDH","namedCurve":"P-521"} deriveKey,deriveBits
+ECDH P-521 public true {"name":"ECDH","namedCurve":"P-521"} 
+ECDH P-521 private raw threw InvalidAccessError: The key is not of the expected type true
+ECDH P-521 private raw-public threw InvalidAccessError: The key is not of the expected type true
+ECDH P-521 private raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-521 private raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-521 private spki threw InvalidAccessError: The key is not of the expected type true
+ECDH P-521 private pkcs8: 3081ee020100301006072a8648ce3d020106052b810400230481d63081d30201010442012f663e7cde499bc29f88838ea27e87360feadc03afd1abf81e74033ed190d4fd4b39a6859dd8a388a0e42b30eb0bbc99eb69b7aa1525abaeb4c2854fb90705243aa181890381860004010d89103b6e8f3c95b6ae8b1313e5db35864f9d70a0225c97fda57503fd451324dd6b517b9c4183ba36c6d3978be093e5e4975a3dc4f10a0b0b5d6729740ce9084001e45f478393a75f7f80bbdedf3a4b6055d9248f742f15d7db7dda56a0ca4b2ae6eeb199429bd18bcaa7226dde07480223bb3ac7cea487dedd6c7bb65d8253311e95
+ECDH P-521 private jwk: {"crv":"P-521","d":"AS9mPnzeSZvCn4iDjqJ-hzYP6twDr9Gr-B50Az7RkNT9SzmmhZ3Yo4ig5Csw6wu8metpt6oVJauutMKFT7kHBSQ6","ext":true,"key_ops":["deriveKey","deriveBits"],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDH P-521 public raw: 04010d89103b6e8f3c95b6ae8b1313e5db35864f9d70a0225c97fda57503fd451324dd6b517b9c4183ba36c6d3978be093e5e4975a3dc4f10a0b0b5d6729740ce9084001e45f478393a75f7f80bbdedf3a4b6055d9248f742f15d7db7dda56a0ca4b2ae6eeb199429bd18bcaa7226dde07480223bb3ac7cea487dedd6c7bb65d8253311e95
+ECDH P-521 public raw-public: 04010d89103b6e8f3c95b6ae8b1313e5db35864f9d70a0225c97fda57503fd451324dd6b517b9c4183ba36c6d3978be093e5e4975a3dc4f10a0b0b5d6729740ce9084001e45f478393a75f7f80bbdedf3a4b6055d9248f742f15d7db7dda56a0ca4b2ae6eeb199429bd18bcaa7226dde07480223bb3ac7cea487dedd6c7bb65d8253311e95
+ECDH P-521 public raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-521 public raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+ECDH P-521 public spki: 30819b301006072a8648ce3d020106052b810400230381860004010d89103b6e8f3c95b6ae8b1313e5db35864f9d70a0225c97fda57503fd451324dd6b517b9c4183ba36c6d3978be093e5e4975a3dc4f10a0b0b5d6729740ce9084001e45f478393a75f7f80bbdedf3a4b6055d9248f742f15d7db7dda56a0ca4b2ae6eeb199429bd18bcaa7226dde07480223bb3ac7cea487dedd6c7bb65d8253311e95
+ECDH P-521 public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+ECDH P-521 public jwk: {"crv":"P-521","ext":true,"key_ops":[],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDH P-521 from raw: public true {"name":"ECDH","namedCurve":"P-521"}  {"crv":"P-521","ext":true,"key_ops":[],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDH P-521 cut raw threw DataError:  true
+ECDH P-521 more raw threw DataError:  true
+ECDH P-521 wrong raw threw DataError:  true
+ECDH P-521 another curve raw threw DataError:  true
+ECDH P-521 another use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-521 no use raw: public true {"name":"ECDH","namedCurve":"P-521"} 
+ECDH P-521 the other's use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-521 from raw-public: public true {"name":"ECDH","namedCurve":"P-521"}  {"crv":"P-521","ext":true,"key_ops":[],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDH P-521 cut raw-public threw DataError:  true
+ECDH P-521 more raw-public threw DataError:  true
+ECDH P-521 wrong raw-public threw DataError:  true
+ECDH P-521 another curve raw-public threw DataError:  true
+ECDH P-521 another use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-521 no use raw-public: public true {"name":"ECDH","namedCurve":"P-521"} 
+ECDH P-521 the other's use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-521 from spki: public true {"name":"ECDH","namedCurve":"P-521"}  {"crv":"P-521","ext":true,"key_ops":[],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDH P-521 cut spki threw DataError:  true
+ECDH P-521 more spki threw DataError:  true
+ECDH P-521 wrong spki threw DataError:  true
+ECDH P-521 another curve spki threw DataError: The imported EC key specifies a different curve than requested true
+ECDH P-521 another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-521 no use spki: public true {"name":"ECDH","namedCurve":"P-521"} 
+ECDH P-521 the other's use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-521 from pkcs8: private true {"name":"ECDH","namedCurve":"P-521"} deriveKey,deriveBits {"crv":"P-521","d":"AS9mPnzeSZvCn4iDjqJ-hzYP6twDr9Gr-B50Az7RkNT9SzmmhZ3Yo4ig5Csw6wu8metpt6oVJauutMKFT7kHBSQ6","ext":true,"key_ops":["deriveKey","deriveBits"],"kty":"EC","x":"AQ2JEDtujzyVtq6LExPl2zWGT51woCJcl_2ldQP9RRMk3WtRe5xBg7o2xtOXi-CT5eSXWj3E8QoLC11nKXQM6QhA","y":"AeRfR4OTp19_gLve3zpLYFXZJI90LxXX233aVqDKSyrm7rGZQpvRi8qnIm3eB0gCI7s6x86kh97dbHu2XYJTMR6V"}
+ECDH P-521 cut pkcs8 threw DataError:  true
+ECDH P-521 more pkcs8 threw DataError:  true
+ECDH P-521 wrong pkcs8 threw DataError:  true
+ECDH P-521 another curve pkcs8 threw DataError: The imported EC key specifies a different curve than requested true
+ECDH P-521 another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-521 no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDH P-521 the other's use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDH P-521 derive undefined: 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f4202f4874e9cb9ff9a864397be3bf72e8241b2d48d26d84aface14f4730bd14f15865ffc0d8a700f9df6d
+ECDH P-521 derive null: 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f4202f4874e9cb9ff9a864397be3bf72e8241b2d48d26d84aface14f4730bd14f15865ffc0d8a700f9df6d
+ECDH P-521 derive 0: 
+ECDH P-521 derive 7: 00
+ECDH P-521 derive 8: 01
+ECDH P-521 derive 9: 0180
+ECDH P-521 derive 128: 01a97f4284845fd03cb6d19839a1cab7
+ECDH P-521 derive 200: 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f420
+ECDH P-521 derive 255: 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f4202f4874e9cb9ff8
+ECDH P-521 derive 256: 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f4202f4874e9cb9ff9
+ECDH P-521 derive 257: 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f4202f4874e9cb9ff980
+ECDH P-521 derive 521: 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f4202f4874e9cb9ff9a864397be3bf72e8241b2d48d26d84aface14f4730bd14f15865ffc0d8a700f9df00
+ECDH P-521 derive 528: 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f4202f4874e9cb9ff9a864397be3bf72e8241b2d48d26d84aface14f4730bd14f15865ffc0d8a700f9df6d
+ECDH P-521 derive 600 threw OperationError: Length specified for ECDH key derivation is too large. Maximum allowed is 528 bits true
+ECDH P-521 derive for a cipher: secret true {"name":"AES-GCM","length":256} encrypt 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f4202f4874e9cb9ff9
+ECDH P-521 derive for a kdf: secret false {"name":"HKDF"} deriveBits
+ECDH P-521 derive for a code: secret true {"name":"HMAC","hash":{"name":"SHA-256"},"length":512} sign 01a97f4284845fd03cb6d19839a1cab7dee75cd9a8a918f4202f4874e9cb9ff9a864397be3bf72e8241b2d48d26d84aface14f4730bd14f15865ffc0d8a700f9
+ECDH P-521 without a public one threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': EcdhKeyDeriveParams: public: Missing required property false
+ECDH P-521 with no key threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': EcdhKeyDeriveParams: public: Must be a CryptoKey false
+ECDH P-521 with a private one threw InvalidAccessError: The public parameter for ECDH key derivation is not a public EC key true
+ECDH P-521 from the public one threw InvalidAccessError: key.usages does not permit this operation true
+ECDH P-521 another kind of key threw InvalidAccessError: The public parameter for ECDH key derivation must be for ECDH true
+ECDH P-521 another curve: 01
+ECDH P-521 made: [object Object] privateKey,publicKey public true {"name":"ECDH","namedCurve":"P-521"}  private false {"name":"ECDH","namedCurve":"P-521"} deriveKey,deriveBits 133
+ECDH P-521 made without use threw SyntaxError: Usages cannot be empty when creating a key. true
+ECDH P-521 made for the public's use threw SyntaxError: Cannot create a key using the specified key usages. true
+ECDH P-521 not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+ECDH P-521 cloned: private true {"name":"ECDH","namedCurve":"P-521"} deriveKey,deriveBits
+X25519 X25519 private true {"name":"X25519"} deriveKey,deriveBits
+X25519 X25519 public true {"name":"X25519"} 
+X25519 X25519 private raw threw InvalidAccessError: The key is not of the expected type true
+X25519 X25519 private raw-public threw InvalidAccessError: The key is not of the expected type true
+X25519 X25519 private raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+X25519 X25519 private raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+X25519 X25519 private spki threw InvalidAccessError: The key is not of the expected type true
+X25519 X25519 private pkcs8: 302e020100300506032b656e042204202873a0a0844ae7a735bb2fedf1b879100f9f0344f3aa162e0ca25c5c2edd457e
+X25519 X25519 private jwk: {"crv":"X25519","d":"KHOgoIRK56c1uy_t8bh5EA-fA0TzqhYuDKJcXC7dRX4","ext":true,"key_ops":["deriveKey","deriveBits"],"kty":"OKP","x":"w2PBx9lBes8SDIml26Y-KiZZwps422HicgR4ItyjDks"}
+X25519 X25519 public raw: c363c1c7d9417acf120c89a5dba63e2a2659c29b38db61e272047822dca30e4b
+X25519 X25519 public raw-public: c363c1c7d9417acf120c89a5dba63e2a2659c29b38db61e272047822dca30e4b
+X25519 X25519 public raw-private threw NotSupportedError: Unsupported export key format for algorithm true
+X25519 X25519 public raw-secret threw NotSupportedError: Unsupported export key format for algorithm true
+X25519 X25519 public spki: 302a300506032b656e032100c363c1c7d9417acf120c89a5dba63e2a2659c29b38db61e272047822dca30e4b
+X25519 X25519 public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+X25519 X25519 public jwk: {"crv":"X25519","ext":true,"key_ops":[],"kty":"OKP","x":"w2PBx9lBes8SDIml26Y-KiZZwps422HicgR4ItyjDks"}
+X25519 X25519 from raw: public true {"name":"X25519"}  {"crv":"X25519","ext":true,"key_ops":[],"kty":"OKP","x":"w2PBx9lBes8SDIml26Y-KiZZwps422HicgR4ItyjDks"}
+X25519 X25519 cut raw threw DataError: X25519 key data must be 256 bits true
+X25519 X25519 more raw threw DataError: X25519 key data must be 256 bits true
+X25519 X25519 wrong raw: public true {"name":"X25519"} 
+X25519 X25519 another curve raw threw DataError:  true
+X25519 X25519 another use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+X25519 X25519 no use raw: public true {"name":"X25519"} 
+X25519 X25519 the other's use raw threw SyntaxError: Cannot create a key using the specified key usages. true
+X25519 X25519 from raw-public: public true {"name":"X25519"}  {"crv":"X25519","ext":true,"key_ops":[],"kty":"OKP","x":"w2PBx9lBes8SDIml26Y-KiZZwps422HicgR4ItyjDks"}
+X25519 X25519 cut raw-public threw DataError: X25519 key data must be 256 bits true
+X25519 X25519 more raw-public threw DataError: X25519 key data must be 256 bits true
+X25519 X25519 wrong raw-public: public true {"name":"X25519"} 
+X25519 X25519 another curve raw-public threw DataError:  true
+X25519 X25519 another use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+X25519 X25519 no use raw-public: public true {"name":"X25519"} 
+X25519 X25519 the other's use raw-public threw SyntaxError: Cannot create a key using the specified key usages. true
+X25519 X25519 from spki: public true {"name":"X25519"}  {"crv":"X25519","ext":true,"key_ops":[],"kty":"OKP","x":"w2PBx9lBes8SDIml26Y-KiZZwps422HicgR4ItyjDks"}
+X25519 X25519 cut spki threw DataError:  true
+X25519 X25519 more spki threw DataError:  true
+X25519 X25519 wrong spki: public true {"name":"X25519"} 
+X25519 X25519 another curve spki threw DataError:  true
+X25519 X25519 another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+X25519 X25519 no use spki: public true {"name":"X25519"} 
+X25519 X25519 the other's use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+X25519 X25519 from pkcs8: private true {"name":"X25519"} deriveKey,deriveBits {"crv":"X25519","d":"KHOgoIRK56c1uy_t8bh5EA-fA0TzqhYuDKJcXC7dRX4","ext":true,"key_ops":["deriveKey","deriveBits"],"kty":"OKP","x":"w2PBx9lBes8SDIml26Y-KiZZwps422HicgR4ItyjDks"}
+X25519 X25519 cut pkcs8 threw DataError:  true
+X25519 X25519 more pkcs8 threw DataError:  true
+X25519 X25519 wrong pkcs8: private true {"name":"X25519"} deriveKey,deriveBits
+X25519 X25519 another curve pkcs8 threw DataError:  true
+X25519 X25519 another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+X25519 X25519 no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+X25519 X25519 the other's use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+X25519 X25519 derive undefined: be4dae6ed0a7318ed0c60aa49e68b5dba993519f4899c94c31ef808b369b9f48
+X25519 X25519 derive null: be4dae6ed0a7318ed0c60aa49e68b5dba993519f4899c94c31ef808b369b9f48
+X25519 X25519 derive 0: 
+X25519 X25519 derive 7: be
+X25519 X25519 derive 8: be
+X25519 X25519 derive 9: be00
+X25519 X25519 derive 128: be4dae6ed0a7318ed0c60aa49e68b5db
+X25519 X25519 derive 200: be4dae6ed0a7318ed0c60aa49e68b5dba993519f4899c94c31
+X25519 X25519 derive 255: be4dae6ed0a7318ed0c60aa49e68b5dba993519f4899c94c31ef808b369b9f48
+X25519 X25519 derive 256: be4dae6ed0a7318ed0c60aa49e68b5dba993519f4899c94c31ef808b369b9f48
+X25519 X25519 derive 257 threw OperationError: The length provided for X25519 is too large. true
+X25519 X25519 derive 521 threw OperationError: The length provided for X25519 is too large. true
+X25519 X25519 derive 528 threw OperationError: The length provided for X25519 is too large. true
+X25519 X25519 derive 600 threw OperationError: The length provided for X25519 is too large. true
+X25519 X25519 derive for a cipher: secret true {"name":"AES-GCM","length":256} encrypt be4dae6ed0a7318ed0c60aa49e68b5dba993519f4899c94c31ef808b369b9f48
+X25519 X25519 derive for a kdf: secret false {"name":"HKDF"} deriveBits
+X25519 X25519 derive for a code threw OperationError: The length provided for X25519 is too large. true
+X25519 X25519 without a public one threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': EcdhKeyDeriveParams: public: Missing required property false
+X25519 X25519 with no key threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': EcdhKeyDeriveParams: public: Must be a CryptoKey false
+X25519 X25519 with a private one threw InvalidAccessError: The public parameter for X25519 key derivation is not a public key true
+X25519 X25519 from the public one threw InvalidAccessError: key.usages does not permit this operation true
+X25519 X25519 another kind of key threw InvalidAccessError: The public parameter for X25519 key derivation must be for X25519 true
+X25519 X25519 another curve threw InvalidAccessError: The public parameter for X25519 key derivation must be for X25519 true
+X25519 X25519 made: [object Object] privateKey,publicKey public true {"name":"X25519"}  private false {"name":"X25519"} deriveKey,deriveBits 32
+X25519 X25519 made without use threw SyntaxError: Usages cannot be empty when creating a key. true
+X25519 X25519 made for the public's use threw SyntaxError: Cannot create a key using the specified key usages. true
+X25519 X25519 not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+X25519 X25519 cloned: private true {"name":"X25519"} deriveKey,deriveBits
+no curve threw TypeError: Failed to execute 'generateKey' on 'SubtleCrypto': EcKeyGenParams: namedCurve: Missing or not a string false
+another curve threw NotSupportedError: Failed to execute 'generateKey' on 'SubtleCrypto': EcKeyGenParams: Unrecognized namedCurve true
+a small letter threw NotSupportedError: Failed to execute 'generateKey' on 'SubtleCrypto': EcKeyGenParams: Unrecognized namedCurve true
+a number as curve threw NotSupportedError: Failed to execute 'importKey' on 'SubtleCrypto': EcKeyImportParams: Unrecognized namedCurve true
+K-256 threw NotSupportedError: Failed to execute 'importKey' on 'SubtleCrypto': EcKeyImportParams: Unrecognized namedCurve true
+no kty threw DataError: The required JWK member "kty" was missing true
+another kty threw DataError: The JWK "kty" member was not "EC" true
+another crv threw DataError: The JWK's "crv" member specifies a different curve than requested true
+an unknown crv threw DataError: The JWK's "crv" member specifies a different curve than requested true
+no crv threw DataError: The required JWK member "crv" was missing true
+no x threw DataError: The required JWK member "x" was missing true
+no y threw DataError: The required JWK member "y" was missing true
+a short x threw DataError: The JWK's "x" member defines an octet string of length 3 bytes but should be 32 true
+x no base64 threw DataError: The JWK member "x" could not be base64url decoded or contained padding true
+a wrong point threw DataError:  true
+a short d threw DataError: The JWK's "d" member defines an octet string of length 3 bytes but should be 32 true
+d of another threw DataError: The imported EC key is invalid true
+d of 0 threw OperationError:  true
+alg: public true {"name":"ECDSA","namedCurve":"P-256"} verify
+another alg threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+alg of ECDH: public true {"name":"ECDH","namedCurve":"P-256"} 
+use sig: public true {"name":"ECDSA","namedCurve":"P-256"} verify
+use enc threw DataError: The JWK "use" member was inconsistent with that specified by the Web Crypto call. The JWK usage must be a superset of those requested true
+ops: public true {"name":"ECDSA","namedCurve":"P-256"} verify
+other ops threw DataError: The JWK "key_ops" member was inconsistent with that specified by the Web Crypto call. The JWK usage must be a superset of those requested true
+ext threw DataError: The "ext" member of the JWK dictionary is inconsistent what that specified by the Web Crypto call true
+public for sign threw SyntaxError: Cannot create a key using the specified key usages. true
+private for verify threw SyntaxError: Cannot create a key using the specified key usages. true
+private for nothing threw SyntaxError: Usages cannot be empty when creating a key. true
+public for nothing: public true {"name":"ECDSA","namedCurve":"P-256"} 
+okp of another kty threw DataError: The JWK "kty" member was not "OKP" true
+okp of another crv threw DataError: The JWK's "crv" member specifies a different curve than requested true
+okp without x threw DataError: The required JWK member "x" was missing true
+okp of a short x threw DataError: The JWK's "x" member defines an octet string of length 3 bytes but should be 32 true
+okp of a short d threw DataError: The JWK's "d" member defines an octet string of length 3 bytes but should be 32 true
+okp with alg: public true {"name":"X25519"} 
+okp of another d threw DataError:  true
+a compressed point: 04cd2b16dc0ceccc2323d62848d08977a9aa9a1c20f505b9e8e245750408afc6d1d6ad47b96521cf8d055da6526c78550bb1fd5aaf60964a8e56cfac22d578a3f2
+an empty point threw DataError:  true
+a point of zeros: public true {"name":"X25519"} 
+with a point of zeros threw OperationError:  true
+wrapped pkcs8: private true {"name":"ECDSA","namedCurve":"P-256"} sign
+wrapped jwk: private true {"name":"ECDSA","namedCurve":"P-256"} sign {"crv":"P-256","d":"D7vbIDNet11DMQkAE8ghkXJLAZhtVlseATNxDBsBNrk","ext":true,"key_ops":["sign"],"kty":"EC","x":"zSsW3AzszCMj1ihI0Il3qaqaHCD1Bbno4kV1BAivxtE","y":"1q1HuWUhz40FXaZSbHhVC7H9Wq9glkqOVs-sItV4o_I"}
+name
+namedCurve
+the order of generateKey: [true,true,true]

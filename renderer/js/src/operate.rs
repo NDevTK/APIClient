@@ -206,7 +206,8 @@ pub fn truthy(store: &Store, mem: &Mem, v: Value) -> bool {
         Kind::Number(v) => v != 0.0 && !v.is_nan(),
         Kind::Text(v) => v != Value::name(Name::EMPTY.0) && text::len(store, mem, v) != 0,
         Kind::BigInt(r) => !bigint::is_zero(mem, r),
-        Kind::Object(_) | Kind::Symbol(_) => true,
+        Kind::Object(r) => !mem.get(r).is_undetectable(),
+        Kind::Symbol(_) => true,
         Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),
     }
 }
@@ -288,6 +289,8 @@ fn texts_equal(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
 fn loosely_equal(store: &Store, mem: &Mem, a: Value, b: Value) -> Result<bool, Fault> {
     Ok(match (kind(a), kind(b)) {
         (Kind::Undefined | Kind::Null, Kind::Undefined | Kind::Null) => true,
+        (Kind::Undefined | Kind::Null, Kind::Object(r))
+        | (Kind::Object(r), Kind::Undefined | Kind::Null) => mem.get(r).is_undetectable(),
         (Kind::Undefined | Kind::Null, _) | (_, Kind::Undefined | Kind::Null) => false,
         (Kind::Number(_), Kind::Number(_))
         | (Kind::Text(_), Kind::Text(_))
@@ -359,6 +362,7 @@ pub fn type_of(mem: &Mem, v: Value) -> Value {
             Kind::Text(_) => Name::STRING,
             Kind::Symbol(_) => Name::SYMBOL,
             Kind::BigInt(_) => Name::BIGINT,
+            Kind::Object(r) if mem.get(r).is_undetectable() => Name::UNDEFINED,
             Kind::Object(r) if mem.get(r).is_callable() => Name::FUNCTION,
             Kind::Object(_) => Name::OBJECT,
             Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),

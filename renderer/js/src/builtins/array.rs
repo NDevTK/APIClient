@@ -16,6 +16,7 @@ use crate::property::{self, Got, Key, array_elements};
 use crate::realm::Intrinsic::{
     ArrayConstructor as OF, ArrayFrom, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
 };
+use crate::spot::{self, Sort};
 use crate::store::{HIDDEN, Name};
 use crate::text;
 use crate::unknown::{self, Question, as_unknown};
@@ -106,6 +107,7 @@ fn begin(s: &mut Step<'_, '_>, name: &str, then: i32) -> Next {
         0 => {
             let r = need!(s.to_object(s.frame[THIS], name));
             s.set(O, Value::object(r));
+            need!(s.ask_end(r));
             if s.mem.get(r).is(Class::Array) {
                 let length = s.mem.get(array_elements(s.mem.get(r))).length;
                 return s.give(LENGTH, Value::number(f64::from(length)), then);
@@ -129,6 +131,7 @@ impl Step<'_, '_> {
         let r = of.as_object().expect("an object with elements");
         match self.interpreter.get(self.mem, r, key) {
             Got::Value(v) => self.give(into, v, then),
+            Got::Ask(question) => Next::Ask(question),
             // An element that a typed array lost on the way is undefined to its own methods.
             Got::Absent if typed_array::is_method(self) => self.give(into, Value::UNDEFINED, then),
             Got::Absent => self.give(into, Value::HOLE, then),
@@ -206,7 +209,7 @@ impl Step<'_, '_> {
 /// ECMAScript §7.3.12 HasProperty and then §7.3.2 Get: a hole if the object has no such property.
 pub fn get_if_has(s: &mut Step<'_, '_>) -> Next {
     use machine::{A, B, C};
-    let key = Key::from_kept(s.at(B));
+    let key = s.key(B);
     match s.stage() {
         0 => s.has(s.object(A), key, C, 1),
         1 if s.at(C) == Value::FALSE => Next::Return(Value::HOLE),
@@ -218,7 +221,12 @@ pub fn get_if_has(s: &mut Step<'_, '_>) -> Next {
 /// ECMAScript §7.2.2 IsArray ( argument ): one proxy a step.
 pub fn is_array(s: &mut Step<'_, '_>) -> Next {
     use machine::A;
-    need!(s.take_examples(&[A], Assumed::IsArray));
+    if spot::of(s.mem, s.at(A)).is_some() {
+        let is_list = Question::Is(s.at(A), Sort::List);
+        let is_list = unknown::fixed(s.interpreter.store, s.mem, is_list).ok_or(Next::Ask(is_list));
+        return s.return_boolean(need!(is_list));
+    }
+    need!(s.take_sort(A, false, Assumed::IsArray));
     let Some(r) = s.at(A).as_object() else {
         return Next::Return(Value::FALSE);
     };
@@ -243,8 +251,13 @@ pub fn array_species(s: &mut Step<'_, '_>) -> Next {
         1 if made == Value::FALSE => s.give(C, Value::UNDEFINED, 3),
         1 => s.get_name(s.at(A), Name::CONSTRUCTOR, C, 2),
         2 => {
-            if made.as_object().is_none() {
+            let Some(r) = made.as_object() else {
                 return s.to(3);
+            };
+            // Step 4: the Array of another realm stands for this one's.
+            let of = s.mem.get(r);
+            if s.interpreter.leaves_realm(s.mem, of) && s.interpreter.is_own(s.mem, r, OF) {
+                return s.give(C, Value::UNDEFINED, 3);
             }
             s.get_name(made, Name::SPECIES, C, 3)
         }
@@ -277,8 +290,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             s.get_name(from, Name::PROTOTYPE, OWN, 1)
         }
         _ => {
-            let above = s.at(OWN).as_object();
-            let above = above.unwrap_or(s.mem.get(s.interpreter.realm).array_prototype);
+            let above = s.class_above(OWN);
             let count = s.count();
             let mut one = s.at(A);
             if count == 1 && unknown::example(s.mem, one).is_some_and(|v| v.as_number().is_some()) {
@@ -329,14 +341,20 @@ fn from(s: &mut Step<'_, '_>) -> Next {
             }
             s.set(AT, Value::int(0));
             s.set(DIRECT, Value::FALSE);
-            need!(s.take_examples(&[A], Assumed::Iterated));
+            need!(s.take_iterable(A));
             let items = s.at(A);
+            if as_unknown(items).is_some() {
+                return s.to(20);
+            }
             s.get_name(items, Name::ITERATOR, NOW, 1)
         }
         1 => match need!(s.method(NOW)) {
             None => s.to(10),
             Some(_) => make(s, None, 2),
         },
+        // An unknown text.
+        20 => make(s, None, 21),
+        21 => s.run(Machine::GetIterator, [items, Value::FALSE], ITERATOR, 3),
         2 => {
             if s.interpreter.iterates_itself(s.mem, items) {
                 s.set(DIRECT, Value::TRUE);
@@ -988,8 +1006,8 @@ pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
     }
 }
 
-/// The elements as one text: the object, its length, the text between two of them, and whether each is asked for its
-/// `toLocaleString`. An array that is being joined already, further out, gives no text, as in Chromium.
+/// The elements as one text: the object, its length, the text between two of them, and false, or an array of what the
+/// `toLocaleString` of each is given. An array that is being joined already, further out, gives no text, as in Chromium.
 pub fn join_all(s: &mut Step<'_, '_>) -> Next {
     use machine::{A, B, C, D, OWN};
     const AT: usize = OWN;
@@ -1038,7 +1056,7 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
                 // The text of an unknown is one, and what it is joined into is.
                 return s.text_of(NOW, 5);
             }
-            if s.at(D) != Value::TRUE {
+            if s.at(D) == Value::FALSE {
                 return s.text_of(NOW, 5);
             }
             let name = s.interpreter.store.name("toLocaleString");
@@ -1046,7 +1064,9 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
         }
         3 => {
             let method = need!(s.callable(s.frame[OWN + 3]));
-            s.call(method, s.at(NOW), &[], NOW, 4)
+            let asked = s.object(D);
+            let given = [0, 1].map(|i| s.interpreter.get_now(s.mem, asked, Key::Index(i)));
+            s.call(method, s.at(NOW), &given, NOW, 4)
         }
         4 => s.convert(Unary::Text, NOW, 5),
         5 => {
@@ -1091,7 +1111,11 @@ pub fn to_locale_text(s: &mut Step<'_, '_>) -> Next {
         0 | 1 => begin(s, "Array.prototype.toLocaleString", 2),
         2 => {
             let comma = Value::name(s.interpreter.store.name(",").0);
-            let given = [s.at(O), s.at(LENGTH), comma, Value::TRUE];
+            // ECMA-402 §20.5.1 Array.prototype.toLocaleString ( [ locales [ , options ] ] ).
+            let asked = [s.argument(0), s.argument(1)];
+            let asked = List::default().extend(s.mem, asked);
+            let asked = s.array(asked);
+            let given = [s.at(O), s.at(LENGTH), comma, asked];
             s.run(Machine::JoinAll, given, NOW, 3)
         }
         _ => Next::Return(s.at(NOW)),
@@ -1127,8 +1151,11 @@ fn plain_array(call: &super::Call<'_, '_>) -> Option<Ref<Object>> {
         return None;
     }
     let of = call.mem.get(array_elements(object));
-    let plain =
-        of.sparse.is_none() && of.lost == 0 && of.fixed_length == 0 && of.list.len() == of.length;
+    let plain = of.sparse.is_none()
+        && of.spot.is_none()
+        && of.lost == 0
+        && of.fixed_length == 0
+        && of.list.len() == of.length;
     // A setter above for an index that is new is met by nobody who does not look.
     plain.then_some(r)
 }

@@ -37,8 +37,8 @@ pub fn identifier(s: &str, file: bool) -> Option<(&str, &str)> {
 pub enum Piece {
     Text(String),
     Hole {
-        /// The engine's spelling of it, `{…}`.
-        text: String,
+        /// The member that it was read from, where it was from one.
+        name: Option<String>,
         values: Vec<String>,
     },
 }
@@ -83,16 +83,6 @@ impl Names {
             format!("{} {what}", self.after)
         }
     }
-}
-
-/// The member the unknown spelled `text` is read from last, or None where its spelling ends in no name: `{state}.user.id`
-/// is called `id`.
-fn member(text: &str) -> Option<&str> {
-    let t = text.trim_end_matches('}');
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || c == '-';
-    let at = t.rfind(|c| !word(c))?;
-    let name = &t[at + 1..];
-    (t[..at + 1].ends_with('.') && !name.is_empty()).then_some(name)
 }
 
 /// The template of a path of `pieces`, a file's or not, and the values it holds at each of its params, in their order. A
@@ -164,9 +154,7 @@ fn computed(segment: &[Piece], names: &mut Names) -> (Part, Vec<String>) {
     let around = (bytes(&segment[..first]), bytes(&segment[last + 1..]));
     let called = segment[first..=last].iter().map(|p| match p {
         Piece::Text(t) => t.clone(),
-        Piece::Hole { text, .. } => {
-            member(text).map_or_else(|| names.after("value"), str::to_owned)
-        }
+        Piece::Hole { name, .. } => name.clone().unwrap_or_else(|| names.after("value")),
     });
     let name = called.collect();
     let values = match &segment[first] {
@@ -272,21 +260,21 @@ mod tests {
 
     #[test]
     fn a_segment_with_an_unknown_is_a_computed_param() {
-        let hole = |t: &str, v: &[&str]| Piece::Hole {
-            text: t.to_owned(),
+        let hole = |name: Option<&str>, v: &[&str]| Piece::Hole {
+            name: name.map(str::to_owned),
             values: v.iter().map(|s| (*s).to_owned()).collect(),
         };
         let text = |t: &str| Piece::Text(t.to_owned());
         let (t, v) = of_pieces(
             &[
                 text("api/u/"),
-                hole("{state}.user.id", &["7", "9"]),
+                hole(Some("id"), &["7", "9"]),
                 text(".json/"),
-                hole("{orphan#1}", &[]),
+                hole(None, &[]),
                 text("/"),
-                hole("{a.x}", &["1"]),
+                hole(Some("x"), &["1"]),
                 text("-"),
-                hole("{a.y}", &["2"]),
+                hole(Some("y"), &["2"]),
             ],
             false,
         );

@@ -1,13 +1,13 @@
 //! A style sheet as a content: what its text says, and nothing of the document that uses it. Its rules stand in one row in the order of
 //! the text, each before what it holds.
 //!
-//! Residual. Not covered: container conditions, what `@import` says behind its address, and the descriptors but for those of
-//! `@property`, which stand here as places in the text. The next diffs build: conditions over a container, with layout, which knows its
+//! Residual. Not covered: container conditions, and the descriptors but for those of `@property`, which stand here as places in the text. The next diffs build: conditions over a container, with layout, which knows its
 //! size; the fonts' descriptors with the fonts. Absence shows as: a rule in `@container` never holds, and a `@font-face` without a
 //! `src` is kept.
 
 use crate::block::{Declaration, Of, ValueReader};
 use crate::compute::{Context, Environment};
+use crate::counter_style::CounterStyle;
 use crate::media::Media;
 use crate::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};
 use crate::registered::{Registered, Syntax};
@@ -35,12 +35,37 @@ pub struct Sheet {
     pub values: Values,
     pub descriptors: Vec<Descriptor>,
     pub media: Vec<Media>,
+    pub imports: Vec<Import>,
+    pub faces: Vec<FontFace>,
     pub registered: Vec<Registered>,
+    /// css-counter-styles-3 §3 The @counter-style Rule: the index of each, its name, and what it says.
+    pub counters: Vec<(u32, String, Arc<CounterStyle>)>,
     pub selectors: Selectors,
     /// The names of layers, a part each (css-cascade-5 §6.4.2 Declaring Cascade Layers).
     pub layers: Vec<Box<[Name]>>,
     /// The places of keyframes, from 0 to 1.
-    pub offsets: Vec<f32>,
+    pub offsets: Vec<f64>,
+}
+
+/// css-cascade-5 §2 Importing Style Sheets: what a rule says that names another sheet.
+#[derive(Clone, Debug)]
+pub struct Import {
+    /// The index of the rule.
+    pub rule: u32,
+    pub address: renderer_base::Text,
+    /// Where its rules stand in a layer, that one, or none for one without a name.
+    pub layer: Option<Option<Box<[Name]>>>,
+    /// Whether the condition of its `supports()` holds, if it has one.
+    pub is_supported: bool,
+    pub media: Media,
+}
+
+/// css-fonts-4 §4.1 The @font-face rule: what it says, each as it stands in the text.
+#[derive(Clone, Debug)]
+pub struct FontFace {
+    /// The index of the rule.
+    pub rule: u32,
+    pub descriptors: Vec<(Name, renderer_base::Text)>,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +80,11 @@ pub struct Rule {
     pub descriptors: Place,
     /// One of its declarations is important.
     pub important: bool,
+    /// All of it, and what stands in its block. Declarations that are a rule are told where they begin alone.
+    pub place: Place,
+    pub block: Place,
+    /// It is closed, and with it all that is in it, where another one may end with the text.
+    pub is_closed: bool,
 }
 
 /// The rules that Chrome 159 has. What it does not know is left out of the row.
@@ -145,6 +175,13 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// That of the browser's own counter styles.
+    pub(crate) fn of_counters() -> Reader {
+        let mut new = Reader::new(false);
+        new.maker.is_browsers = true;
+        new
+    }
+
     /// `quirks`: it is a sheet of a document in quirks mode.
     pub fn new(quirks: bool) -> Reader {
         let context = In {
@@ -187,16 +224,42 @@ impl Reader {
     }
 }
 
-/// css-properties-values-api-1 §3 The @property Rule: reads what each says. One without a syntax or without `inherits` says nothing, and
-/// so does one whose initial value is not of its syntax or needs an element.
+/// Reads what those rules say whose descriptors are used: `@font-face`, `@counter-style` and `@property`. Of css-properties-values-api-1 §3
+/// "The @property Rule" one without a syntax or without `inherits` says nothing, and so does one whose initial value is not of its syntax or
+/// needs an element.
 fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
     let Sheet {
         rules,
         registered,
         descriptors,
+        faces,
+        counters,
         ..
     } = sheet;
-    for rule in rules {
+    for (number, rule) in rules.iter_mut().enumerate() {
+        if rule.kind == RuleKind::FontFace {
+            let own = rule.descriptors.start as usize..rule.descriptors.end as usize;
+            let text = |of: &Descriptor| {
+                let units = &text.source.units[of.value.start as usize..of.value.end as usize];
+                (of.name, U::text(units))
+            };
+            faces.push(FontFace {
+                rule: number as u32,
+                descriptors: descriptors[own].iter().map(text).collect(),
+            });
+        }
+        if let RuleKind::CounterStyle(name) = rule.kind {
+            let own = rule.descriptors.start as usize..rule.descriptors.end as usize;
+            let text = |of: &Descriptor| {
+                let units = &text.source.units[of.value.start as usize..of.value.end as usize];
+                (of.name, U::text(units))
+            };
+            let own: Vec<_> = descriptors[own].iter().map(text).collect();
+            if let Some(style) = CounterStyle::read(store, &own) {
+                let name = store.text(name).to_string();
+                counters.push((number as u32, name, Arc::new(style)));
+            }
+        }
         let RuleKind::Property(name, says) = &mut rule.kind else {
             continue;
         };
@@ -245,6 +308,8 @@ fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
 struct Maker {
     sheet: Sheet,
     quirks: bool,
+    /// It is the browser's own, which defines the counter styles that no other sheet can.
+    is_browsers: bool,
     namespaces: Namespaces,
     stage: Stage,
     /// The selectors that a prelude is being read as.
@@ -253,6 +318,8 @@ struct Maker {
     scope: Option<ListId>,
     /// The value that a declaration is being read as.
     value: Option<ValueReader>,
+    /// Where the item begins that is being read.
+    start: u32,
 }
 
 struct Making<'a> {
@@ -278,6 +345,9 @@ impl Maker {
             declarations: next..next,
             descriptors: described..described,
             important: false,
+            place: self.start..self.start,
+            block: self.start..self.start,
+            is_closed: true,
         });
         self.scope = None;
         In { rule, style, holds }
@@ -436,6 +506,53 @@ impl Making<'_> {
         Some(start as u32..self.maker.sheet.layers.len() as u32)
     }
 
+    /// What an import says that is about to become a rule.
+    fn import<U: Unit>(&mut self, text: Text<'_, U>, prelude: &Span) {
+        let first = text.tokens[prelude.start as usize];
+        let inside = |at: u32| at + 1..text.tokens[at as usize].link.min(prelude.end);
+        let address = match first.kind {
+            Kind::Function => {
+                let at = text.skip_spaces(prelude.start + 1);
+                text.get(at).filter(|t| t.kind == Kind::String)
+            }
+            _ => Some(first),
+        };
+        let units = address.map(|token| text.source.text(token));
+        let (mut layer, mut supports) = (None, None);
+        let mut at = text.skip_spaces(text.behind(prelude.start));
+        while let Some(token) = text.get(at).filter(|_| at < prelude.end) {
+            let is = |name: &str| text.source.is(token, name);
+            match token.kind {
+                Kind::Ident if is("layer") && layer.is_none() => layer = Some(None),
+                Kind::Function if is("layer") && layer.is_none() => {
+                    let names = self.layer_names(text, &text.trimmed(inside(at)));
+                    let layers = &mut self.maker.sheet.layers;
+                    let mut names =
+                        names.map_or(Vec::new(), |names| layers.split_off(names.start as usize));
+                    // Something else than one name is a media query that holds for nothing.
+                    let Some(name) = names.pop().filter(|_| names.is_empty()) else {
+                        break;
+                    };
+                    layer = Some(Some(name));
+                }
+                Kind::Function if is("supports") && supports.is_none() => {
+                    let span = text.trimmed(inside(at));
+                    supports = Some(supports::imported(self.store, text, span));
+                }
+                _ => break,
+            }
+            at = text.skip_spaces(text.behind(at));
+        }
+        let rest = at.min(prelude.end)..prelude.end;
+        self.maker.sheet.imports.push(Import {
+            rule: self.maker.sheet.rules.len() as u32,
+            address: renderer_base::Text::from_units(&units.unwrap_or_default()),
+            layer,
+            is_supported: supports.unwrap_or(true),
+            media: Media::read(self.store, text, rest),
+        });
+    }
+
     /// css-animations-1 §3: `<keyframe-selector>#`.
     fn offsets<U: Unit>(&mut self, text: Text<'_, U>, prelude: &Span) -> Option<Place> {
         let start = self.maker.sheet.offsets.len();
@@ -453,7 +570,7 @@ impl Making<'_> {
             };
             // Chrome 159 leaves one outside of the range, and `-0%`, out of the list, where css-animations-1 §3 ignores its keyframe.
             if (0.0..=1.0).contains(&offset) && offset.is_sign_positive() {
-                self.maker.sheet.offsets.push(offset as f32);
+                self.maker.sheet.offsets.push(offset);
             }
             at = text.skip_spaces(at + 1);
             if at >= prelude.end {
@@ -552,6 +669,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 _ => None,
             };
             if let Some(kind) = kind {
+                self.maker.start = text.tokens[declared.name as usize].start;
                 self.maker.begin(kind, context, Holds::Declarations);
             }
         }
@@ -593,6 +711,9 @@ impl<U: Unit> Grammar<U> for Making<'_> {
         prelude: Span,
         work: &mut Work,
     ) -> Poll<Begun<In>> {
+        if let Some(first) = text.get(prelude.start) {
+            self.maker.start = first.start;
+        }
         match context.holds {
             Holds::Sheet | Holds::Rules => {
                 let nested = context.style;
@@ -625,6 +746,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
         work: &mut Work,
     ) -> Poll<Begun<In>> {
         let token = text.tokens[name as usize];
+        self.maker.start = token.start;
         let known = text.source.name(token);
         let known: String = char::decode_utf16(known)
             .map(|c| c.map_or(char::REPLACEMENT_CHARACTER, |c| c.to_ascii_lowercase()))
@@ -638,7 +760,8 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 Kind::Ident => Some(self.name(text, prelude.start)),
                 Kind::String if known.ends_with("keyframes") => {
                     let text = renderer_base::Text::from_units(&text.source.text(token));
-                    Some(self.store.intern(text))
+                    // Chrome 159 takes none without a letter.
+                    (!text.is_empty()).then(|| self.store.intern(text))
                 }
                 _ => None,
             }
@@ -666,6 +789,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 };
                 of.is_some_and(url).then(|| {
                     self.maker.stage = Stage::Imports;
+                    self.import(text, &prelude);
                     (RuleKind::Import(at), Holds::Rules)
                 })
             }
@@ -752,7 +876,8 @@ impl<U: Unit> Grammar<U> for Making<'_> {
             }
             "counter-style" if global => {
                 let predefined = |w: &&str| text.source.is(text.tokens[prelude.start as usize], w);
-                let name = ident().filter(|_| !PREDEFINED.iter().any(predefined));
+                let may = || self.maker.is_browsers || !PREDEFINED.iter().any(predefined);
+                let name = ident().filter(|_| may());
                 name.map(|name| (RuleKind::CounterStyle(name), Holds::Declarations))
             }
             "property" if global => {
@@ -794,6 +919,11 @@ impl<U: Unit> Grammar<U> for Making<'_> {
         }
         let context = self.maker.begin(kind, context, holds);
         if !block {
+            let close = text.get(text.skip_spaces(prelude.end));
+            let whole = text.source.units.len() as u32;
+            let rule = self.maker.sheet.rules.last_mut().expect("it was begun");
+            rule.place.end = close.map_or(whole, |token| token.end);
+            (rule.block, rule.is_closed) = (rule.place.end..rule.place.end, close.is_some());
             // What it says, it says itself.
             return Poll::Ready(Some((context, Contents::Declarations)));
         }
@@ -806,9 +936,17 @@ impl<U: Unit> Grammar<U> for Making<'_> {
         Poll::Ready(Some((context, contents)))
     }
 
-    fn end(&mut self, context: In) {
+    fn end(&mut self, text: Text<'_, U>, context: In, block: Span) {
         let rules = &mut self.maker.sheet.rules;
-        rules[context.rule as usize].behind = rules.len() as u32;
+        let whole = text.source.units.len() as u32;
+        let start = text.get(block.start).map_or(whole, |token| token.start);
+        let close = text.get(block.end);
+        let behind = rules.len() as u32;
+        let rule = &mut rules[context.rule as usize];
+        rule.behind = behind;
+        rule.block = start..close.map_or(whole, |token| token.start);
+        rule.place.end = close.map_or(whole, |token| token.end);
+        rule.is_closed = close.is_some();
     }
 }
 

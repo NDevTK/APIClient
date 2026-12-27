@@ -142,6 +142,8 @@ rows! {
     Column "column" SCROLL_MARKER,
     Cue "cue" WITHIN | USER,
     CuePart "cue" 0,
+    // The summary that the browser has for a details element without one. No text has its name: `browser_sheet` puts it into its rules.
+    DefaultSummary "" 0,
     DetailsContent "details-content" ELEMENT | BOXED,
     FileSelectorButton "file-selector-button" WITHIN | USER | BOXED,
     FirstLetter "first-letter" 0,

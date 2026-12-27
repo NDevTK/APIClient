@@ -1,20 +1,31 @@
 //! DOM §4.2.3 Mutation algorithms, as machines: how far one is lies in its frame, and a piece of a walk is one step.
 
+use crate::animation;
 use crate::control;
 use crate::details;
 use crate::exception;
+use crate::focus;
+use crate::frames;
+use crate::image;
+use crate::imports;
 use crate::links;
 use crate::member::web;
 use crate::node::name_of;
+use crate::player;
 use crate::refresh;
 use crate::script::{self, Prepared};
+use crate::sheets;
+use crate::stylesheet;
 use crate::window;
 use renderer_dom::custom::{self, Registry, Walk};
+use renderer_dom::focus as kept;
 pub use renderer_dom::node::is_connected;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, Tree, observe};
+use renderer_dom::{Kind, Tree, observe, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
-use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::machine::{A, B, C, D, Next, OWN, Step, operands};
+use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::store::Store;
 
@@ -39,7 +50,7 @@ pub enum Mode {
 }
 
 /// The name of the DOMException and why.
-type Refusal = (&'static str, String);
+pub type Refusal = (&'static str, String);
 
 const HIERARCHY: &str = "HierarchyRequestError";
 
@@ -96,7 +107,7 @@ fn check(
         return Err(("NotFoundError", why.to_owned()));
     }
     let kind = mem.get(node).kind();
-    if matches!(kind, Kind::Document | Kind::Attribute) || mem.get(node).is(Class::ShadowRoot) {
+    if matches!(kind, Kind::Document | Kind::Attribute) {
         return misplaced(node);
     }
     if !mem.get(parent).is_a(Kind::Document) {
@@ -158,6 +169,90 @@ fn check(
             Ok(())
         }
     }
+}
+
+/// The node that `insert` is about to take from its place with the element that has the focus in it.
+fn loses(
+    mem: &Mem,
+    new: Ref<Node>,
+    parent: Ref<Node>,
+    child: Ref<Node>,
+    mode: i32,
+) -> Option<Ref<Node>> {
+    let found = kept::focused(mem, mem.get(parent).owner())?;
+    let is = |of: Mode| mode == of as i32;
+    if is(Mode::Move) {
+        return None;
+    }
+    if is(Mode::ReplaceAll) || is(Mode::ReplaceAllUnchecked) {
+        let above = |r: &Ref<Node>| above(mem, *r, false).some();
+        let mut path = std::iter::successors(Some(found), above);
+        return path.find(|r| mem.get(*r).parent() == parent);
+    }
+    let replaced = child.some().filter(|_| is(Mode::Replace));
+    let mut going = [new.some(), replaced].into_iter().flatten();
+    going.find(|r| kept::leaves_with(mem, *r))
+}
+
+/// Removes the node in `A` from the parent in `B`, which gives `C`, for the member whose `context` is in `D`: first it loses the focus, and
+/// a listener of that may take it away itself.
+pub fn removes(s: &mut Step<'_, '_>) -> Next {
+    let (r, parent) = (s.object(A), s.object(B));
+    if s.stage() == 0 {
+        need!(focus::lose(s, r, OWN, 1));
+    }
+    if s.mem.get(r).parent() != parent {
+        let context = s.at(D).as_int().expect("a number");
+        let why = "The node to be removed is no longer a child of this node. Perhaps it was moved in a 'blur' event handler?";
+        return exception::next_of(s, context, "NotFoundError", why);
+    }
+    remove(s.interpreter.store, s.mem, r);
+    image::moved(s.interpreter, s.mem, parent, r);
+    Next::Return(s.at(C))
+}
+
+/// The operands of `removes` for a node that has a parent and what its removal gives, for the member whose machine runs.
+pub fn removal(s: &Step<'_, '_>, r: Ref<Node>, result: Value) -> [Value; 4] {
+    let store = s.interpreter.store;
+    let context = web(store).context_of(store, s.mem, s.object(A));
+    let parent = Value::object(s.mem.get(r).parent());
+    [Value::object(r), parent, result, Value::int(context)]
+}
+
+/// remove() and removeChild() of a node that has a parent, which give `result`.
+pub fn remove_for(call: &mut Call<'_, '_>, r: Ref<Node>, result: Value) -> Result<Value, Stop> {
+    let store = call.interpreter.store;
+    if kept::leaves_with(call.mem, r) {
+        let context = web(store).context_of(store, call.mem, call.callee);
+        let parent = Value::object(call.mem.get(r).parent());
+        let given = operands([Value::object(r), parent, result, Value::int(context)]);
+        return Err(Stop::Run(web(store).removes, given));
+    }
+    let parent = call.mem.get(r).parent();
+    remove(store, call.mem, r);
+    image::moved(call.interpreter, call.mem, parent, r);
+    Ok(result)
+}
+
+/// "Ensure pre-insert validity" of a node before a child of a parent, in one step.
+pub fn refusal(
+    store: &Store,
+    mem: &Mem,
+    new: Ref<Node>,
+    parent: Ref<Node>,
+    before: Ref<Node>,
+) -> Option<Refusal> {
+    let of = mem.get(parent);
+    if !of.has_children() {
+        let why = "This node type does not support this method.";
+        return Some((HIERARCHY, why.to_owned()));
+    }
+    let up = |r: &Ref<Node>| above(mem, *r, true).some();
+    if std::iter::successors(Some(parent), up).any(|r| r == new) {
+        let why = "The new child element contains the parent.";
+        return Some((HIERARCHY, why.to_owned()));
+    }
+    check(store, mem, new, parent, before, None, |_| false).err()
 }
 
 /// The value of a node, or null.
@@ -241,6 +336,10 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             {
                 return exception::next_of(s, context, name, &why);
             }
+            if let Some(going) = loses(s.mem, new, parent, child, mode) {
+                // A listener may change the tree, so all is looked at again.
+                need!(focus::lose(s, going, AT, 0));
+            }
             if is(Mode::ReplaceAll) || is(Mode::ReplaceAllUnchecked) {
                 node::children_leave(s.mem, parent);
                 return s.to(3);
@@ -257,11 +356,11 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             // As Chrome 159 has it, a new node leaves its place before the old one does: replacing a child with itself or with
             // its sibling is two changes.
             if is(Mode::Replace) && !s.mem.get(new).parent().is_none() {
-                remove(s.mem, new);
+                remove(s.interpreter.store, s.mem, new);
             }
             if is(Mode::Replace) && child != new {
                 note(s.mem, child, s.row(REMOVED));
-                leaves(s.mem, child);
+                leaves(s.interpreter.store, s.mem, child);
                 node::unlink(s.mem, child);
             }
             s.to(4)
@@ -272,7 +371,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 match s.mem.get(parent).first().some() {
                     Some(first) => {
                         note(s.mem, first, s.row(REMOVED));
-                        leaves(s.mem, first);
+                        leaves(s.interpreter.store, s.mem, first);
                         node::unlink_told(s.mem, first);
                     }
                     None => {
@@ -299,11 +398,17 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 return s.to(6);
             };
             if s.mem.get(next).parent() == new && !new.is_none() {
+                if s.mem.get(new).is(Class::ShadowRoot) {
+                    leaves(s.interpreter.store, s.mem, next);
+                }
                 node::unlink(s.mem, next);
             } else if is(Mode::Move) {
+                let store = s.interpreter.store;
+                shadow::child_changes(store, s.mem, next);
+                shadow::leaves(store, s.mem, next);
                 node::remove(s.mem, next);
             } else if !s.mem.get(next).parent().is_none() {
-                remove(s.mem, next);
+                remove(s.interpreter.store, s.mem, next);
             }
             let added = s.row(ADDED);
             Row::push(s.mem, added, Value::object(next));
@@ -318,6 +423,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let list = s.mem.get(s.row(ADDED)).cells;
             let next = node::of_value(list.get(s.mem, list.len() - 1).expect("pushed just now"));
             node::link(s.mem, parent, next, child);
+            shadow::child_changes(s.interpreter.store, s.mem, next);
+            shadow::enters(s.interpreter.store, s.mem, next);
             if s.at(CONNECTED) == Value::TRUE
                 && let Some(registry) = custom::of(s.mem, next)
             {
@@ -330,16 +437,16 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             }
             control::inserted(s.interpreter.store, s.mem, next);
             details::inserted(s.interpreter, s.mem, next);
+            image::moved(s.interpreter, s.mem, parent, next);
+            player::inserted(s.interpreter, s.mem, parent, next);
             s.work.charge(1);
             s.to(4)
         }
         // What the custom elements that went and came react to is noted before a script moves them again.
-        6 if custom::of(s.mem, parent).is_some_and(|of| s.mem.get(of).has_walks()) => {
-            s.run(web(s.interpreter.store).walks, [], AT, 6)
-        }
+        6 if has_walks(s.mem, parent) => s.run(web(s.interpreter.store).walks, [], AT, 6),
         6 => {
             tell(s.mem, new, (parent, child), s.row(ADDED), s.row(REMOVED));
-            node::Changes::note(s.mem, parent);
+            node::Changes::note_tree(s.mem, parent);
             let is_ours = s.mem.get(parent).owner() == window::document(s.interpreter, s.mem);
             if s.at(CONNECTED) != Value::TRUE || !is_ours {
                 return Next::Return(s.at(D));
@@ -348,6 +455,9 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let scripts = Row::of(s.mem, List::default());
             if script::may_start(s.mem, parent) && !is(Mode::Move) {
                 Row::push(s.mem, scripts, Value::object(parent));
+            }
+            if sheets::is_style(s.mem, parent) {
+                imports::update(s.interpreter, s.mem, parent, false);
             }
             s.set(SCRIPTS, Row::value(scripts));
             s.set_number(PLACE, 0.0);
@@ -374,10 +484,17 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                             s.set(AT, Value::object(next));
                             continue;
                         }
+                        kept::register(s.mem, next);
                         if refresh::is_meta(s.mem, next) {
                             refresh::meta(s.interpreter, s.mem, next);
                         }
-                        if script::may_start(s.mem, next) {
+                        if sheets::is_owner(s.mem, next) {
+                            stylesheet::forget(s.interpreter.store, s.mem, next);
+                        }
+                        if sheets::is_style(s.mem, next) {
+                            imports::update(s.interpreter, s.mem, next, false);
+                        }
+                        if script::may_start(s.mem, next) || frames::is_container(s.mem, next) {
                             Row::push(s.mem, scripts, Value::object(next));
                         } else if links::may_load(s.mem, next) {
                             links::load(s.interpreter, s.mem, next, false);
@@ -403,6 +520,14 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let next = node::of_value(next);
             if !is_connected(s.mem, next) {
                 return Next::More;
+            }
+            if frames::is_container(s.mem, next) {
+                if !frames::enters(s.interpreter, s.mem, next) {
+                    return Next::More;
+                }
+                let kind = Value::name(s.interpreter.store.name("load").0);
+                let fire = web(s.interpreter.store).fire;
+                return s.run(fire, [Value::object(next), kind], AT, 9);
             }
             match script::prepare(s.interpreter, s.mem, next, false) {
                 Prepared::Nothing => Next::More,
@@ -456,6 +581,9 @@ pub fn adopt(
             }
         };
         node::set_owner(s.interpreter.store, s.mem, at, owner);
+        if image::may_show(s.mem, at) {
+            image::update(s.interpreter, s.mem, at);
+        }
         at = node::inclusive_after(s.mem, root, at)?;
     }
     s.work.charge(PIECE as u64);
@@ -499,13 +627,22 @@ fn tell(
 }
 
 /// "Remove" a node that has a parent.
-pub fn remove(mem: &mut Mem, r: Ref<Node>) {
-    leaves(mem, r);
+pub fn remove(store: &Store, mem: &mut Mem, r: Ref<Node>) {
+    leaves(store, mem, r);
     node::remove(mem, r);
 }
 
-/// Notes that a node is to leave its parent, for the custom elements in it.
-pub fn leaves(mem: &mut Mem, r: Ref<Node>) {
+/// Whether something of a subtree that went or came is still to be looked at.
+fn has_walks(mem: &Mem, r: Ref<Node>) -> bool {
+    let registry = node::customs(mem, mem.get(r).owner()).some();
+    registry.is_some_and(|of| mem.get(of).has_walks())
+}
+
+/// Notes that a node is to leave its parent, for the custom elements and the slots in it, and for the slot that shows it.
+pub fn leaves(store: &Store, mem: &mut Mem, r: Ref<Node>) {
+    animation::css::left(store, mem, r);
+    shadow::child_changes(store, mem, r);
+    shadow::leaves(store, mem, r);
     if let Some(registry) = custom::of(mem, r)
         && is_connected(mem, r)
     {

@@ -11,14 +11,15 @@
 use crate::given::Given;
 use crate::member::{Built, steps, thread};
 use crate::state::States;
-use crate::{collection, exception};
+use crate::{animation, collection, exception, style};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_content::code::Compare;
+use renderer_css::effects::Layer;
 use renderer_css::matching::{Elements, Matcher, Matching, UnknownTest};
 use renderer_css::memo::Memo;
 use renderer_css::parser;
-use renderer_css::pseudo::State;
+use renderer_css::pseudo::{Element as Pseudo, State};
 use renderer_css::selector::{ListId, Namespaces, Selectors, Test};
 use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
 use renderer_css::token::Source;
@@ -29,6 +30,7 @@ use renderer_dom::{Kind, QName, Tree, attributes, flag};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, OWN, Step};
+use renderer_js::object::Class;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{self, Question};
@@ -250,6 +252,17 @@ impl<'a> Answers<'a> {
 }
 
 impl Elements for Answers<'_> {
+    fn exact_style(&self, element: Ref<Node>) -> Option<Text> {
+        style::exactly(self.states.store, self.states.mem, element)
+    }
+
+    fn effects(&self, element: Ref<Node>, pseudo: Option<Pseudo>) -> Vec<Layer> {
+        match pseudo {
+            None => animation::effects(self.states.store, self.states.mem, element),
+            Some(_) => Vec::new(),
+        }
+    }
+
     fn is(&self, element: Ref<Node>, state: State) -> bool {
         self.states.is(element, state)
     }
@@ -315,6 +328,8 @@ struct Asking<'a> {
     store: &'a Store,
     mem: &'a Mem,
     answers: Answers<'a>,
+    /// The host of the shadow tree that is asked, or none.
+    host: Ref<Node>,
     scope: Ref<Node>,
     html: bool,
     quirks: bool,
@@ -325,7 +340,13 @@ struct Asking<'a> {
 impl<'a> Asking<'a> {
     fn new(store: &'a Store, mem: &'a Mem, query: &'a Query, this: Ref<Node>) -> Asking<'a> {
         let owner = mem.get(this).owner();
+        let up = |r: &Ref<Node>| mem.get(*r).parent().some();
+        let root = node::has_shadows(mem, owner)
+            .then(|| std::iter::successors(Some(this), up).last())
+            .flatten();
+        let root = root.filter(|root| mem.get(*root).is(Class::ShadowRoot));
         Asking {
+            host: root.map_or(Ref::NONE, |root| mem.get(root).host()),
             query,
             store,
             mem,
@@ -357,6 +378,7 @@ impl<'a> Asking<'a> {
             selectors: &self.query.selectors,
             sheet: 0,
             elements: &self.answers,
+            host: self.host,
             scope: self.scope,
             html: self.html,
             quirks: self.quirks,

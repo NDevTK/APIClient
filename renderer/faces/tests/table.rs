@@ -20,6 +20,8 @@ fn style(families: &[&str]) -> TextStyle {
             weight: Float::of(700.0),
             stretch: Float::of(80.0),
             is_italic: true,
+            is_optical: true,
+            axes: Vec::new(),
         },
         line_height: LineHeight::Normal,
         letter_spacing: Float::of(1.0),

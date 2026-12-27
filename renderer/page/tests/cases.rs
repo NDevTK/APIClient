@@ -3,12 +3,23 @@
 #[path = "../../layout/tests/common/ahem.rs"]
 mod ahem;
 
+/// What a file of sound or video says of itself.
+fn media(body: &[u8]) -> Answer {
+    let facts = media::facts(body);
+    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+}
+
 use ahem::Ahem;
 use renderer_base::{Text, Work};
+use renderer_faces::Shared;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Answer, Asked, Leaves, Pages, Reply, Rest, Sent, Use, Visit};
+use renderer_page::drawing::Drawings;
+use renderer_page::{
+    Act, Answer, Asked, Changed, ImageFile, Key, Keys, Leaves, Pages, Pointer, Reply, Rest, Sent,
+    Use, Visit, Window,
+};
 use std::path::{Path, PathBuf};
 
 fn file(name: &str) -> PathBuf {
@@ -100,14 +111,132 @@ fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
     }
 }
 
+/// The key of this name, as chrome.mjs presses it.
+fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
+    let one = name.chars().next().expect("a key");
+    let (number, code) = match name {
+        "Backspace" => (8, name),
+        "Tab" => (9, name),
+        "Enter" => (13, name),
+        "Shift" => (16, "ShiftLeft"),
+        "Control" => (17, "ControlLeft"),
+        "Space" => (32, name),
+        "End" => (35, name),
+        "Home" => (36, name),
+        "ArrowLeft" => (37, name),
+        "ArrowUp" => (38, name),
+        "ArrowRight" => (39, name),
+        "ArrowDown" => (40, name),
+        "Delete" => (46, name),
+        _ if one.is_ascii_digit() => (
+            one as u32,
+            ["Digit0", "Digit1", "Digit2", "Digit3"][one as usize - 48],
+        ),
+        _ => {
+            let code = "KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX KeyY KeyZ";
+            let place = one.to_ascii_uppercase() as usize - 65;
+            (place as u32 + 65, &code[place * 5..place * 5 + 4])
+        }
+    };
+    match name {
+        "Shift" => keys.shift = is_down,
+        "Control" => keys.control = is_down,
+        _ => {}
+    }
+    let types = is_down && !keys.control;
+    Changed::Key(Key {
+        is_down,
+        key: if name == "Space" { " " } else { name },
+        code,
+        number,
+        location: 0,
+        repeats: false,
+        text: match name {
+            _ if !types => "",
+            "Enter" => "\r",
+            "Space" => " ",
+            _ if name.len() == 1 => name,
+            _ => "",
+        },
+        keys: *keys,
+    })
+}
+
+/// What the person does to the page one after the other, once it has nothing left to do, as `chrome.mjs` has it.
+fn acts(markup: &str) -> Vec<Changed<'_>> {
+    let named = markup.split_once("<!-- person ");
+    let named = named.and_then(|(_, rest)| rest.split_once(" -->"));
+    let number = |of: &str| of.parse::<f64>().expect("a number");
+    // `button` and `buttons` of each: UI Events §3.4.3.
+    let button = |name: Option<&&str>| match name {
+        None | Some(&"left") => (0, 1),
+        Some(&"middle") => (1, 4),
+        Some(&"right") => (2, 2),
+        name => panic!("no button is {name:?}"),
+    };
+    let mut pointer = Pointer {
+        act: Act::Move,
+        at: [0.0; 2],
+        screen: [0.0; 2],
+        moved: [0.0; 2],
+        buttons: 0,
+        keys: Keys::default(),
+    };
+    let mut was = None;
+    let mut act = |act| {
+        let act: &str = act;
+        let words: Vec<&str> = act.split_whitespace().collect();
+        let clicks = words.get(2).map_or(1, |clicks| number(clicks) as u32);
+        pointer.act = match words[0] {
+            "size" => {
+                let (width, height) = words[1].split_once('x').expect("two sides");
+                let view = [width, height].map(|side| number(side) as u32);
+                return Changed::Window(Window {
+                    view,
+                    ..Window::default()
+                });
+            }
+            "move" => {
+                let at = [number(words[1]), number(words[2])];
+                let from: [f64; 2] = was.replace(at).unwrap_or(at);
+                (pointer.at, pointer.moved) = (at, [at[0] - from[0], at[1] - from[1]]);
+                Act::Move
+            }
+            "press" => {
+                let (button, bit) = button(words.get(1));
+                pointer.buttons |= bit;
+                Act::Press(button, clicks)
+            }
+            "release" => {
+                let (button, bit) = button(words.get(1));
+                pointer.buttons &= !bit;
+                Act::Release(button, clicks)
+            }
+            "wheel" => Act::Wheel([number(words[1]), number(words[2])]),
+            "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
+            name => panic!("nobody does {name}"),
+        };
+        Changed::Pointer(pointer)
+    };
+    named.map_or(Vec::new(), |(all, _)| {
+        all.split(';').map(&mut act).collect()
+    })
+}
+
 /// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest, and with
 /// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
 fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let markup = std::fs::read_to_string(file(&format!("{name}.html"))).expect("a page");
+    let mut acts = acts(&markup).into_iter();
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
+    // As any image that comes over the network.
+    pages.reads_images_with(Box::new(|file: Vec<u8>, is_svg| match is_svg {
+        true => Drawings::new(Shared::default()).image(&file),
+        false => Some(ImageFile::of([3, 4], 1)),
+    }));
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -136,7 +265,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             Rest::Script(interpret::Rest::Pattern(id)) => {
                 renderer_js::pattern::make(&store, id, u32::MAX >> 1)
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             Rest::Ask(asked) => {
@@ -181,15 +310,20 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         .next()
                         .expect("a first part")
                         .to_owned();
-                    let is_image = asked.purpose == Use::Image;
+                    let is_image = matches!(asked.purpose, Use::Image | Use::LazyImage);
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
+                        _ if sent.loads != 0 => Answer::Elsewhere,
+                        _ if sent.frame.is_some() && sent.is_far(origin) => Answer::Elsewhere,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
                         Err(_)
                             if asked.purpose == Use::Fetch
                                 || is_own
-                                    && matches!(asked.purpose, Use::Exchange | Use::Pauses) =>
+                                    && matches!(
+                                        asked.purpose,
+                                        Use::Exchange | Use::Pauses | Use::Frame
+                                    ) =>
                         {
                             Answer::Reply(Reply {
                                 url: sent.address,
@@ -199,31 +333,46 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             })
                         }
                         Err(_) => Answer::Failed,
-                        Ok(_) if is_image => Answer::Image(3, 4),
+                        Ok(_) if is_image => Answer::Image(ImageFile::of(
+                            match address.starts_with("wide") {
+                                true => [120, 60],
+                                false => [3, 4],
+                            },
+                            1,
+                        )),
+                        Ok(body) if asked.purpose == Use::Media => media(&body),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
                             Answer::Reply(good(url, &kind_of(&address), source))
                         }
                     };
                     pages.pass(&mut world, passes);
-                    pages.answer(&mut world, asked.id, answer);
+                    pages.answer(&mut world, asked.id, asked.id, answer);
                 }
             }
             Rest::Done => {
                 for threw in pages.threw() {
                     eprintln!("{name}: not caught: {threw}");
                 }
+                if let Some(act) = acts.next() {
+                    pages.changed(&mut world, &act);
+                    continue;
+                }
                 return pages.interpreter.printed;
             }
+            // These print no place of what layout does not build.
+            Rest::Missed(_) if ["focus", "keys", "pointer", "submits"].contains(&name) => {}
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
+        let beside = parks.then(|| pages.beside(&mut world));
         let other = world.fork();
         let stands = world.switch(other);
-        if parks {
+        if let Some(beside) = beside {
             let parked = stands.park(&opened);
             drop((stands, world.switch(opened)));
             let resumed = world.resume(&parked);
             opened = world.switch(resumed);
+            pages.back(&mut world, &beside);
         }
         world.collect_all();
     }
@@ -240,13 +389,68 @@ fn check(name: &str) {
             let found = found.get(i).map_or("nothing", |line| line);
             (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))
         });
-        let wrong: String = wrong.take(12).collect();
+        let wrong: String = wrong.take(40).collect();
         assert!(
             wrong.is_empty(),
             "lines of {name}, {quantum} units a turn, parked: {parks}\n{wrong}"
         );
         assert_eq!(found.len(), expected.len(), "lines of {name}");
     }
+}
+
+#[test]
+fn the_pointer_does_to_a_page_what_it_does_in_chrome() {
+    check("pointer");
+}
+
+#[test]
+fn the_keys_do_to_a_page_what_they_do_in_chrome() {
+    check("keys");
+}
+
+#[test]
+fn xml_is_read_as_in_chrome() {
+    check("xml");
+}
+
+#[test]
+fn a_sheet_in_the_body_holds_the_parser_as_in_chrome() {
+    check("body_sheets");
+}
+
+#[test]
+fn lists_are_numbered_and_change_as_in_chrome() {
+    check("lists");
+}
+
+#[test]
+fn svg_files_have_the_sizes_that_chrome_has() {
+    check("drawings");
+}
+
+#[test]
+fn sheets_import_others_as_in_chrome() {
+    check("imports");
+}
+
+#[test]
+fn a_page_hears_of_its_windows_size_as_in_chrome() {
+    check("resized");
+}
+
+#[test]
+fn a_fragment_is_scrolled_to_and_a_place_given_back() {
+    check("fragment");
+}
+
+#[test]
+fn a_document_that_loads_with_a_fragment_stays_at_its_target() {
+    check("fragment-loads");
+}
+
+#[test]
+fn a_frame_has_the_size_of_its_container_as_that_is_now() {
+    check("resized-frame");
 }
 
 #[test]
@@ -275,6 +479,181 @@ fn a_node_moves_as_in_chrome() {
 }
 
 #[test]
+fn shadow_trees_are_as_in_chrome() {
+    check("shadow");
+}
+
+#[test]
+fn attributes_are_nodes_as_in_chrome() {
+    check("attributes");
+}
+
+#[test]
+fn svg_reflects_as_in_chrome() {
+    check("svg");
+}
+
+#[test]
+fn a_page_finds_of_its_browser_what_it_does_in_chrome() {
+    check("browser");
+}
+
+#[test]
+fn events_have_the_members_of_chrome() {
+    check("events");
+}
+
+#[test]
+fn tables_and_gauges_are_those_of_chrome() {
+    check("tables");
+}
+
+#[test]
+fn an_element_says_its_text_as_in_chrome() {
+    check("inner-text");
+}
+
+#[test]
+fn global_attributes_are_read_as_in_chrome() {
+    check("html-element");
+}
+
+#[test]
+fn an_image_keeps_its_promises() {
+    check("decode");
+}
+
+#[test]
+fn a_digest_is_that_of_chrome() {
+    check("digest");
+}
+
+#[test]
+fn a_value_moves_through_those_of_chrome() {
+    check("animated-values");
+}
+
+#[test]
+fn transitions_and_animations_go_and_are_told_of_as_in_chrome() {
+    check("animations");
+}
+
+#[test]
+fn a_script_animates_as_in_chrome() {
+    check("web-animations");
+}
+
+#[test]
+fn no_frame_comes_before_the_sheets_of_the_head() {
+    check("transitions-load");
+}
+
+#[test]
+fn shadow_trees_and_frames_animate_as_in_chrome() {
+    check("animations-in-trees");
+}
+
+#[test]
+fn keys_are_those_of_chrome() {
+    check("idb-keys");
+}
+
+#[test]
+fn stores_have_what_they_have_in_chrome() {
+    check("idb-stores");
+}
+
+#[test]
+fn transactions_go_as_in_chrome() {
+    check("idb-transactions");
+}
+
+#[test]
+fn faces_are_those_of_chrome() {
+    check("fonts");
+}
+
+#[test]
+fn fonts_are_ready_when_they_are_in_chrome() {
+    check("fonts-ready");
+}
+
+#[test]
+fn caches_keep_what_they_do_in_chrome() {
+    check("caches");
+}
+
+#[test]
+fn keys_do_what_they_do_in_chrome() {
+    check("ciphers");
+}
+
+#[test]
+fn keys_of_two_parts_do_what_they_do_in_chrome() {
+    check("curves");
+}
+
+#[test]
+fn rsa_and_ed25519_do_what_they_do_in_chrome() {
+    check("signatures");
+}
+
+#[test]
+fn media_say_what_they_do_in_chrome() {
+    check("media");
+}
+
+#[test]
+fn expressions_find_what_they_do_in_chrome() {
+    check("xpath");
+}
+
+#[test]
+fn events_say_where_they_are_in_a_layer_as_in_chrome() {
+    check("layer");
+}
+
+#[test]
+fn a_part_of_a_text_has_the_place_that_it_has_in_chrome() {
+    check("places");
+}
+
+#[test]
+fn texts_have_the_direction_that_they_have_in_chrome() {
+    check("directions");
+}
+
+#[test]
+fn details_fold_as_in_chrome() {
+    check("folds");
+}
+
+#[test]
+fn a_point_is_beside_the_letter_that_it_is_in_chrome() {
+    check("caret");
+}
+
+#[test]
+fn ranges_live_as_in_chrome() {
+    check("ranges");
+}
+
+#[test]
+fn a_selection_is_that_of_chrome() {
+    check("selection");
+}
+
+#[test]
+fn the_focus_moves_as_in_chrome() {
+    check("focus");
+}
+
+#[test]
+fn microtasks_run_before_a_script_of_the_parser_as_in_chrome() {
+    check("script-checkpoint");
+}
+
+#[test]
 fn streams_carry_bodies_as_in_chrome() {
     check("streams");
 }
@@ -287,6 +666,16 @@ fn a_document_is_opened_again_as_in_chrome() {
 #[test]
 fn a_page_loads_in_the_order_of_chrome() {
     check("load");
+}
+
+#[test]
+fn sheets_and_rules_are_changed_as_in_chrome() {
+    check("sheets");
+}
+
+#[test]
+fn declarations_are_set_as_in_chrome() {
+    check("declarations");
 }
 
 #[test]
@@ -350,6 +739,22 @@ fn a_click_on_a_control_acts_as_in_chrome() {
     check("acts");
 }
 
+/// HTML §8.1.8.1 "getting the current value of the event handler": the names that the function of an attribute's text finds.
+#[test]
+fn an_inline_handler_stands_in_its_element_as_in_chrome() {
+    check("handlers");
+}
+
+#[test]
+fn document_all_is_undefined_as_in_chrome() {
+    check("all");
+}
+
+#[test]
+fn an_error_says_its_calls_as_in_chrome() {
+    check("stack");
+}
+
 #[test]
 fn a_click_follows_a_link_as_in_chrome() {
     check("click");
@@ -381,6 +786,42 @@ fn boxes_are_where_chrome_has_them() {
 }
 
 #[test]
+fn a_second_has_sixty_frames() {
+    check("frames");
+}
+
+#[test]
+fn positioned_boxes_are_where_chrome_has_them() {
+    check("placed");
+}
+
+#[test]
+fn transforms_move_boxes_as_in_chrome() {
+    check("transforms");
+}
+
+#[test]
+fn grids_are_laid_out_as_in_chrome() {
+    check("grid");
+    check("grid-items");
+}
+
+#[test]
+fn floats_stand_where_they_do_in_chrome() {
+    check("floats");
+}
+
+#[test]
+fn boxes_are_aligned_by_their_baselines_as_in_chrome() {
+    check("baselines");
+}
+
+#[test]
+fn a_ratio_gives_a_box_its_other_side_as_in_chrome() {
+    check("ratio");
+}
+
+#[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
 }
@@ -398,4 +839,75 @@ fn a_written_script_from_outside_holds_the_parser_up() {
 #[test]
 fn messages_and_timers_come_in_the_order_of_chrome() {
     check("messages");
+}
+
+#[test]
+fn tasks_have_their_turn_by_their_priority() {
+    check("scheduler");
+}
+
+#[test]
+fn locks_are_held_in_turn() {
+    check("locks");
+}
+
+#[test]
+fn a_channel_reaches_those_of_its_name() {
+    check("broadcast");
+}
+
+#[test]
+fn the_documents_of_iframes_are_what_chrome_has() {
+    check("iframes");
+    check("frames-far");
+}
+
+#[test]
+fn what_is_lazy_is_asked_for_where_chrome_does() {
+    check("lazy");
+}
+
+#[test]
+fn what_a_machine_at_rest_answers_is_what_chrome_says() {
+    check("small");
+}
+
+#[test]
+fn the_cookie_store_has_the_cookies_of_the_document() {
+    check("cookie-store");
+}
+
+#[test]
+fn a_picture_shows_the_source_that_chrome_chooses() {
+    check("pictures");
+}
+
+#[test]
+fn an_image_is_asked_for_once_a_script_is_done_with_it() {
+    check("sources");
+}
+
+#[test]
+fn a_point_finds_what_is_on_top_as_in_chrome() {
+    check("points");
+}
+
+#[test]
+fn a_shadow_tree_is_styled_as_in_chrome() {
+    check("shadow-styles");
+}
+
+#[test]
+fn a_canvas_shows_what_it_does_in_chrome() {
+    check("canvas");
+}
+
+#[test]
+fn a_canvas_has_the_state_that_it_has_in_chrome() {
+    check("canvas-state");
+}
+
+#[test]
+fn matrices_are_those_of_chrome() {
+    check("matrix");
 }

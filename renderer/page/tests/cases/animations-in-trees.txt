@@ -1,0 +1,20 @@
+# Google Chrome for Testing 159.0.8154.112
+names 1 0.3 0.4 2 0
+a name of nobody 1 0
+its rule first 1
+then that of its tree 0.6
+before rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) 0px 0,0,0
+begun rgb(0, 0, 0) rgb(0, 0, 0) rgb(0, 0, 0) 0px 1,1,0
+h1 transitionrun color 0
+h1 transitionstart color 0
+lit transitionrun margin-left 0
+lit transitionstart margin-left 0
+in a frame 10px
+beside it 1 1
+begun 10px 1 1 true
+half 60px
+still 60px 1
+end width 110px
+again 1
+gone 0 0 0
+without the frame 1

@@ -125,7 +125,7 @@ pub fn empty(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     target::erase(interpreter, mem, global);
     node::children_leave(mem, document);
     while let Some(first) = mem.get(document).first().some() {
-        tree::leaves(mem, first);
+        tree::leaves(interpreter.store, mem, first);
         node::unlink_told(mem, first);
     }
     node::Changes::note(mem, document);

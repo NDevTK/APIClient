@@ -53,18 +53,22 @@ fn sysctl<T: Copy + Default>(name: &std::ffi::CStr) -> T {
     v
 }
 
+/// The machine's memory in bytes.
+pub(crate) fn machine_memory() -> u64 {
+    sysctl(c"hw.memsize")
+}
+
 /// The bytes the system could still commit to this host's processes: the kernel's own available-memory figure,
 /// kern.memorystatus_level, which XNU's vm_pressure_response (osfmk/vm/vm_pageout.c) sets to the memorystatus
 /// available pages as a whole percentage of all pages, times hw.memsize. It is the macOS counterpart of Linux's
 /// MemAvailable, read in steps of one percent.
 pub(crate) fn commit_room() -> u64 {
     let level: u32 = sysctl(c"kern.memorystatus_level");
-    let memsize: u64 = sysctl(c"hw.memsize");
     assert!(
         level <= 100,
         "kern.memorystatus_level is a percentage and reads {level}"
     );
-    memsize / 100 * u64::from(level)
+    machine_memory() / 100 * u64::from(level)
 }
 
 extern "C" fn on_stop(sig: libc::c_int) {

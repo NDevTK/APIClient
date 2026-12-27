@@ -1,0 +1,37 @@
+sum 801
+objects 1428
+calls [267113,370]
+arrays 4950
+chains 268
+ends 11
+yield [1,205,1,"end",9]
+throws [300,302,"closed","caught 2",100,1,400,402,"closed","caught 2",200,2]
+assigns [1,1,2,[1,2,9],[1,2]]
+patterns [1,1,"d"]
+nested [103,52,48,10]
+rethrows [35,35,36]
+leaves 60
+close ["f","out shut","out shut","out shut"]
+names 788
+consts Assignment to constant variable.
+parameters [300,300,0,31,32,298,300]
+strict [299,32,300]
+few [33,31,32,null,true,true]
+defaults [35,36,303]
+rest [299,["a","b"],302]
+rest of none [null,1,2,1,{"d":2,"e":3},[]]
+same ["z","y",32]
+hoisted ["function","function",201]
+length [300,40]
+generator [299,32]
+many 4999
+tag [71,70,69,0,false]
+rest keys [{"z":1},0,299,1]
+class [0,299,5,300]
+classes [120,60]
+switch [0,150,299,"d"]
+template 1092
+eval 704
+super 364
+async 91
+async 389

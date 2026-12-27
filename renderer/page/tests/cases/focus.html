@@ -1,0 +1,107 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body><input id=first autofocus><input id=second autofocus>
+<script>
+let lines=[],heard=new AbortController();const log=(...a)=>lines.push(a.join(' '));const tell=n=>{print(n);for(const l of lines)print(l);lines=[];heard.abort();heard=new AbortController()};
+const nm=n=>n===null?'null':n===window?'window':n===document?'document':n===undefined?'undef':n.id?'#'+n.id:n.nodeName;
+const frame=()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r)));
+addEventListener('load',async()=>{
+await frame();await frame();log(nm(document.activeElement));tell('autofocus');
+try{
+document.body.innerHTML=`<input id=a><input id=b><div id=w tabindex=0><button id=c>c</button></div><div id=host></div><form id=f><input id=fi></form>`;
+const [a,b,w,c,fi]=['a','b','w','c','fi'].map(i=>document.getElementById(i));
+for (const t of ['focus','blur','focusin','focusout','change','DOMActivate','DOMFocusIn','DOMFocusOut']) window.addEventListener(t,e=>e.target!==window&&log(' ',e.type,nm(e.target),'rel',nm(e.relatedTarget),'act',nm(document.activeElement),'b',e.bubbles,'c',e.cancelable,'comp',e.composed,'view',e.view===window,'det',e.detail,'phase',e.eventPhase,e.isTrusted,e.constructor.name),{capture:true,signal:heard.signal});
+ log('a.focus'); a.focus(); log('b.focus'); b.focus(); log('b again'); b.focus(); log('a.blur'); a.blur(); log('b.blur'); b.blur();
+log('remove focused'); a.focus(); a.remove(); log(nm(document.activeElement)); await frame(); log('after frame',nm(document.activeElement));
+document.body.prepend(a); log('disable focused'); a.focus(); a.disabled=true; log(nm(document.activeElement),a.matches(':focus')); await frame(); log('after frame',nm(document.activeElement)); a.disabled=false;
+log('hide focused'); b.focus(); b.style.display='none'; log(nm(document.activeElement)); b.offsetWidth; log(nm(document.activeElement)); await frame(); log('after frame',nm(document.activeElement)); b.style.display='';
+
+log('inert'); w.focus(); w.inert=true; log(nm(document.activeElement)); await frame(); log('after frame',nm(document.activeElement)); w.inert=false;
+log('handler moves'); b.addEventListener('focus',()=>{log('->a');a.focus();log('<-a')},{once:true}); b.focus(); log(nm(document.activeElement));
+log('blur handler moves'); a.addEventListener('blur',()=>{log('->c');c.focus();log('<-c')},{once:true}); b.focus(); log(nm(document.activeElement));
+log('blur handler removes target'); b.focus(); b.addEventListener('blur',()=>{a.remove()},{once:true}); a.focus(); log(nm(document.activeElement)); document.body.prepend(a);
+log('focusin handler moves'); b.blur(); b.addEventListener('focusin',()=>{a.focus();},{once:true}); b.focus(); log(nm(document.activeElement));
+log('move'); c.focus(); document.body.append(w); log(nm(document.activeElement));
+log('moveBefore'); c.focus(); document.body.moveBefore(w,document.body.firstChild); log(nm(document.activeElement));
+log('value change then blur'); fi.focus(); fi.value='x'; fi.blur();
+log('window.focus'); a.focus(); window.focus(); log(nm(document.activeElement)); window.blur(); log(nm(document.activeElement));
+log('focus from non focusable'); b.focus(); document.body.focus(); log(nm(document.activeElement));
+log('innerHTML of parent'); c.focus(); w.innerHTML='<button id=c>c</button>'; log(nm(document.activeElement)); log('opts'); a.focus({get preventScroll(){log('ps');return 1}, get focusVisible(){log('fv');return false}}); log(a.matches(':focus-visible')); try{ a.focus(5) }catch(e){log(e.name,e.message)} try{ a.focus(null) }catch(e){log(e)}
+b.focus({focusVisible:false}); log('fv false',b.matches(':focus-visible')); w.focus({focusVisible:false}); log(w.matches(':focus-visible'));
+}catch(e){log(e.name,e.message)}
+tell('events');
+document.activeElement.blur();document.body.innerHTML='';document.body.removeAttribute('tabindex');document.documentElement.removeAttribute('tabindex');
+try{
+document.body.innerHTML=`<input id=a><div id=h1></div><div id=h2></div><select id=s><option>1</select>`;
+const $=i=>document.getElementById(i);
+const r1=$('h1').attachShadow({mode:'open'}); r1.innerHTML='<p>x</p><button id=s1>s</button><button id=s2>s</button><slot></slot>';
+const r2=$('h2').attachShadow({mode:'open',delegatesFocus:true}); r2.innerHTML='<p>x</p><button id=t1>s</button><button id=t2 autofocus>s</button>';
+for (const t of ['focus','blur','focusin','focusout']) window.addEventListener(t,e=>e.target!==window&&log(' ',e.type,nm(e.target),'rel',nm(e.relatedTarget),'path',e.composedPath().map(nm).join('>')),{capture:true,signal:heard.signal});
+for (const [n,r] of [['r1',r1],['r2',r2]]) for (const t of ['focus','blur']) r.addEventListener(t,e=>log(' ',n,e.type,nm(e.target),'rel',nm(e.relatedTarget)),true);
+const say=()=>log('active',nm(document.activeElement),'r1',nm(r1.activeElement),'r2',nm(r2.activeElement), 'h1',$('h1').matches(':focus'),$('h1').matches(':focus-within'),'h2',$('h2').matches(':focus'),$('h2').matches(':focus-within'), $('h2').tabIndex);
+log('s1');r1.getElementById('s1').focus();say(); log('s2');r1.getElementById('s2').focus();say(); log('h1');$('h1').focus();say();log('h2');$('h2').focus();say(); log('t1'); r2.getElementById('t1').focus();say(); log('h2 again');$('h2').focus();say(); log('h2 blur');$('h2').blur();say();
+log('h1 blur');r1.getElementById('s1').focus(); $('h1').blur(); say(); 
+log('click()'); $('s').click(); say(); r1.getElementById('s1').click(); say();
+document.body.tabIndex=0; document.body.focus(); say(); document.body.blur(); document.documentElement.tabIndex=0; document.documentElement.focus(); say(); 
+const u=document.createElement('input'); u.autofocus=true; u.id='u'; document.activeElement.blur(); document.body.append(u); say(); await frame(); say();
+const u2=document.createElement('input'); u2.autofocus=true; u2.id='u2'; u.blur(); document.body.append(u2); await frame(); say();
+}catch(e){log(e.name,e.message)}
+tell('shadow');
+document.activeElement.blur();document.body.innerHTML='';document.body.removeAttribute('tabindex');document.documentElement.removeAttribute('tabindex');
+try{
+document.body.innerHTML=`<div id=w><input id=a><p id=p></p></div><input id=b>`;
+const [w,a,b,p]=['w','a','b','p'].map(i=>document.getElementById(i));
+customElements.define('x-f',class extends HTMLElement{connectedCallback(){log(' connected')}disconnectedCallback(){log(' disconnected')}});
+a.addEventListener('blur',e=>log(' blur conn',a.isConnected,'parent',nm(a.parentNode),nm(w.parentNode),'act',nm(document.activeElement)));
+a.addEventListener('focusout',e=>log(' focusout conn',a.isConnected));
+const x=document.createElement('x-f'); w.append(x);
+const mo=new MutationObserver(r=>log(' mo',r.length)); mo.observe(document,{childList:true,subtree:true});
+log('a.remove'); a.focus(); a.remove(); log('done'); w.prepend(a);
+log('w.remove'); a.focus(); w.remove(); log('done'); document.body.append(w);
+log('body.append(w)'); a.focus(); document.body.append(w); log('done');
+log('w.textContent'); a.focus(); w.textContent=''; log('done'); w.append(a);
+log('w.innerHTML'); a.focus(); w.innerHTML='x'; log('done'); w.replaceChildren(a);
+log('replaceWith'); a.focus(); a.replaceWith('x'); log('done'); w.append(a);
+log('replaceChildren'); a.focus(); w.replaceChildren(); log('done'); w.append(a);
+log('outerHTML'); a.focus(); a.outerHTML='x'; log('done'); w.append(a);
+log('handler removes'); a.addEventListener('blur',()=>{log('  h');a.remove();log('  /h')},{once:true}); a.focus(); try{ a.remove() }catch(e){log(e.name+e.message)} log('done', a.isConnected); w.append(a);
+a.addEventListener('blur',()=>{log('  h');a.remove();log('  /h')},{once:true}); a.focus(); try{ w.removeChild(a) }catch(e){log(e.name+e.message)} log('done', a.isConnected); w.append(a);
+a.addEventListener('blur',()=>{b.append(a)},{once:true}); a.focus(); try{ w.removeChild(a) }catch(e){log(e.name+e.message)} log('done', nm(a.parentNode)); w.append(a);
+log('handler focuses in the same'); w.append(p);p.tabIndex=0; a.addEventListener('blur',()=>{p.focus()},{once:true}); a.focus(); w.remove(); log('done', nm(document.activeElement)); document.body.append(w);
+log('fragment'); a.focus(); document.createDocumentFragment().append(a); log('done'); w.append(a);
+log('normalize/observer'); a.focus(); await null; a.remove(); await null; w.append(a);
+}catch(e){log(e.name,e.message)}
+tell('leaving');
+document.activeElement.blur();document.body.innerHTML='';document.body.removeAttribute('tabindex');document.documentElement.removeAttribute('tabindex');
+try{
+document.body.innerHTML=`<button id=a>a</button><button id=b>b</button><input id=i><textarea id=t></textarea><input id=ck type=checkbox><div id=ce contenteditable>x</div><div id=w tabindex=0>w</div>`;
+const g=i=>document.getElementById(i);
+const fv=(e)=>nm(document.activeElement)+':'+document.activeElement.matches(':focus-visible');
+log('fv chain'); g('a').focus({focusVisible:false}); log(fv()); g('b').focus(); log(fv()); g('i').focus(); log(fv()); g('b').focus(); log(fv()); g('b').blur(); g('a').focus(); log(fv());
+g('a').focus({focusVisible:false}); log('same again', fv()); g('b').focus({focusVisible:false}); g('b').focus({focusVisible:true}); log('same true', fv());
+for (const x of ['i','t','ck','ce','w']) { g(x).focus({focusVisible:false}); log(fv()); g('a').focus({focusVisible:false}); g(x).focus(); log(' default after false', fv()); }
+g('a').focus({focusVisible:undefined}); log(fv());
+document.body.innerHTML=`<div style="display:none"><button id=n1>x</button></div><div style="visibility:hidden"><button id=n2>x</button><button id=n3 style="visibility:visible">x</button></div><details><summary>s</summary><button id=n4>x</button></details><div style="content-visibility:hidden"><button id=n5>x</button></div><video id=n6 src=x></video><video id=n7 controls></video><label id=n8>x</label><label id=n9><input id=n9i></label><label id=n10 tabindex=0><input></label><div id=s1 style="overflow:auto;height:20px"><div style="height:200px">k</div></div><div id=s2 style="overflow:auto;height:20px"><div style="height:200px"><button>k</button></div></div><div id=s3 style="overflow:hidden;height:20px"><div style="height:200px">k</div></div><div id=s4 style="overflow:auto;height:20px">a</div><div id=s5 style="overflow:scroll;height:0"><div style="height:200px">k</div></div><div id=s6 style="overflow:auto;height:20px"><div style="height:200px" tabindex=-1>k</div></div><textarea id=n11 disabled></textarea><fieldset id=n12 tabindex=0 disabled></fieldset><button id=n13 disabled tabindex=0>x</button><input id=n14 type=hidden tabindex=0><input id=n15 type=file><input id=n16 type=button disabled><option id=n17 tabindex=0>x</option><select id=sel><option id=n18 tabindex=0>x</option></select><img id=n19 tabindex=0><canvas id=n20><button id=n21>x</button></canvas><object id=n22><button id=n23>x</button></object><embed id=n24 src=x><iframe id=n25 style="display:none"></iframe><iframe id=n26 tabindex=-1></iframe><a id=n27 href="">x</a><a id=n28 href="x"></a><div id=n29 tabindex="3px">x</div><div id=n30 tabindex=" 2">x</div><div id=n31 tabindex="99999999999">x</div><div id=n32 tabindex="">x</div><div id=n33 tabindex="+1">x</div><div id=n34 contenteditable=false>x</div><div id=n35 contenteditable=plaintext-only>x</div><div inert><div id=n36 tabindex=0>x</div></div><summary id=n37>x</summary><audio id=n38 controls></audio><div id=n39 style="width:0;height:0" tabindex=0></div><span id=n40 tabindex=0></span><legend id=n41 tabindex=0></legend><select id=n42 multiple></select><progress id=n43></progress><svg><text id=n44 tabindex=0>x</text><defs><g id=n45 tabindex=0></g></defs><use id=n46 tabindex=0></use><rect id=n47 tabindex=0></rect></svg><script id=n48 tabindex=0></`+`script><br id=n49 tabindex=0><noscript id=n50 tabindex=0>x</noscript><td id=q></td><tr></tr><table id=n51 tabindex=0><tr id=n52 tabindex=0><td id=n53 tabindex=0></td></tr><col id=n54 tabindex=0></table>`;
+for (const e of document.querySelectorAll('[id]')) { document.activeElement.blur(); e.focus(); log(e.id, e.nodeName, e.tabIndex, nm(document.activeElement)); }
+}catch(e){log(e.name,e.message)}
+tell('able');
+document.activeElement.blur();document.body.innerHTML='';document.body.removeAttribute('tabindex');document.documentElement.removeAttribute('tabindex');
+try{
+document.body.style.margin=0;
+document.body.innerHTML=`<div id=sc tabindex=0 style="height:100px;overflow:auto;width:200px"><div style="width:1000px"><div style="height:500px"></div><div id=i1 tabindex=0 style="margin-left:500px;height:20px;width:20px"></div><div style="height:15px"></div><div id=i2 tabindex=0 style="margin-left:500px;height:20px;width:20px"></div><div style="height:500px"></div></div></div><div style="height:900px"></div><div id=b1 tabindex=0 style="height:20px"></div><div id=b2 tabindex=0 style="height:20px"></div><div style="height:960px"></div><div id=b3 tabindex=0 style="height:2000px"></div>`;
+const g=i=>document.getElementById(i);
+const h=innerHeight; 
+const at=()=>Math.round(scrollY)+','+Math.round(sc.scrollTop)+','+Math.round(sc.scrollLeft);
+const top=0;scrollTo(0,0);
+g('b1').addEventListener('focus',()=>log('in focus',at()),{once:true}); g('b1').addEventListener('blur',()=>log('in blur',at()),{once:true});
+g('b1').focus(); log('b1',at()); g('b2').focus(); log('b2',at()); 
+scrollTo(0,0); g('b1').focus({preventScroll:true}); log('prevent',at()); g('b1').focus(); log('again',at());
+scrollTo(0,top+1010); g('b1').blur(); g('b1').focus(); log('partly above',at()-0||at());
+scrollTo(0,top+1040-h); g('b2').focus(); log('b2 exactly at the bottom',at()); scrollTo(0,top+1010-h); g('b1').focus(); log('partly below',at());
+scrollTo(0,0); g('b3').focus(); log('b3',at());
+scrollTo(0,0); g('i1').focus(); log('i1',at()); g('i2').focus(); log('i2',at()); scrollTo(0,2000); g('i1').focus(); log('i1',at());
+}catch(e){log(e.name,e.message)}
+tell('scrolls');
+document.activeElement.blur();document.body.innerHTML='';document.body.removeAttribute('tabindex');document.documentElement.removeAttribute('tabindex');
+});
+</script>

@@ -1,10 +1,14 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
 use apiclient_messages::records::Long;
-use apiclient_messages::visit::{Area, Delta, Did, Header, How, Item, Opens, Target};
+use apiclient_messages::visit::{
+    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Size, Target,
+    Window as Sizes,
+};
 use apiclient_messages::{Bytes, List, Str};
 use renderer_solver::{
-    Aim, Area as Kind, Browser, Did as Done, Entry, Happened, How as Entered, Left, Sent, Visit,
+    Act, Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input,
+    Keys, Left, Noted, Pointer, Sent, Typed, Visit, Window,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -15,6 +19,7 @@ pub struct Found<'a> {
     local: Vec<(&'a str, &'a str)>,
     session: Vec<(&'a str, &'a str)>,
     languages: Vec<&'a str>,
+    brands: Vec<[&'a str; 3]>,
 }
 
 impl<'a> Found<'a> {
@@ -32,10 +37,18 @@ impl<'a> Found<'a> {
             local: items(&of.local).collect(),
             session: items(&of.session).collect(),
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
+            brands: of
+                .browser
+                .hints
+                .brands
+                .iter()
+                .map(|of| [&of.name[..], &of.version[..], &of.full_version[..]])
+                .collect(),
         }
     }
 
-    pub fn visit(&'a self) -> Visit<'a> {
+    /// `is_plain`: nothing of it is unknown.
+    pub fn visit(&'a self, is_plain: bool) -> Visit<'a> {
         Visit {
             sources: &self.sources,
             cookies: &self.cookies,
@@ -51,30 +64,131 @@ impl<'a> Found<'a> {
                 platform: &self.of.browser.platform,
                 languages: &self.languages,
                 time_zone: &self.of.browser.time_zone,
+                hints: Hints {
+                    brands: &self.brands,
+                    full_version: &self.of.browser.hints.full_version,
+                    platform: &self.of.browser.hints.platform,
+                    platform_version: &self.of.browser.hints.platform_version,
+                    architecture: &self.of.browser.hints.architecture,
+                    bitness: &self.of.browser.hints.bitness,
+                    model: &self.of.browser.hints.model,
+                    form_factors: &self.of.browser.hints.form_factors,
+                    mobile: self.of.browser.hints.mobile,
+                    wow64: self.of.browser.hints.wow64,
+                },
             },
+            window: sizes(&self.of.window),
             time: Some(self.of.time as f64),
             refresh: &self.of.refresh,
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
-            is_plain: false,
+            is_plain,
         }
     }
 }
 
-/// What the page did at this moment, or none where it is longer than there may be.
-pub fn did((at, did): (f64, Done)) -> Option<Long> {
-    let did = match did {
-        Done::Here(of) => happened(of),
-        Done::Left(of) => left(of),
+fn size(of: &Size) -> [u32; 2] {
+    [of.width, of.height]
+}
+
+fn sizes(of: &Sizes) -> Window {
+    Window {
+        view: size(&of.page),
+        outer: size(&of.whole),
+        screen: size(&of.screen),
+    }
+}
+
+/// What the person did.
+pub fn done(input: &Given) -> Input {
+    match input {
+        Given::Window { window } => Input::Window(sizes(window)),
+        Given::Pointer { pointer } => Input::Pointer(points(pointer)),
+        Given::Goes { delta } => Input::Goes(delta.0),
+        Given::Key { key } => Input::Key(Typed {
+            is_down: key.is_down,
+            key: key.key.to_string(),
+            code: key.code.to_string(),
+            number: key.number,
+            location: key.location,
+            repeats: key.repeats,
+            text: key.text.to_string(),
+            keys: held(&key.keys),
+        }),
+    }
+}
+
+fn held(of: &told::Keys) -> Keys {
+    let told::Keys {
+        alt,
+        control,
+        meta,
+        shift,
+    } = *of;
+    Keys {
+        alt,
+        control,
+        meta,
+        shift,
+    }
+}
+
+fn points(of: &told::Pointer) -> Pointer {
+    let pair = |of: Place| [of.0, of.1];
+    Pointer {
+        act: match of.act {
+            told::Act::Move => Act::Move,
+            told::Act::Leave => Act::Leave,
+            told::Act::Press { button, clicks } => Act::Press(button, clicks),
+            told::Act::Release { button, clicks } => Act::Release(button, clicks),
+            told::Act::Wheel { by } => Act::Wheel(pair(by)),
+        },
+        at: pair(of.at),
+        screen: pair(of.screen),
+        moved: pair(of.moved),
+        buttons: of.buttons,
+        keys: held(&of.keys),
+    }
+}
+
+/// What is said of a document, by the solver's number for it.
+pub enum Told {
+    /// None for what is longer than there may be.
+    Did(u32, Option<Box<Long>>),
+    /// No frame shows any more what the request of this number led to.
+    Gone(u32),
+}
+
+/// What the page did at this moment.
+pub fn did((at, did): (f64, Done)) -> Told {
+    let (document, did) = match did {
+        Done::Here(Noted {
+            what: Happened::FrameGone(number),
+            ..
+        }) => return Told::Gone(number),
+        Done::Here(of) => (of.document, happened(of.what)),
+        Done::Left(of) => {
+            let document = match &of {
+                Left::To { sent, .. } => sent.document,
+                _ => 0,
+            };
+            (document, left(of))
+        }
     };
     let at = at as u32;
-    did.map(|did| Long::Did { at, did })
+    Told::Did(document, did.map(|did| Box::new(Long::Did { at, did })))
 }
 
 fn happened(of: Happened) -> Option<Did> {
     Some(match of {
         Happened::Title(title) => Did::Title {
             title: Str::new(title)?,
+        },
+        Happened::Cursor(name) => Did::Cursor {
+            name: Str::new(name)?,
+        },
+        Happened::Icon(address) => Did::Icon {
+            address: Str::new(address)?,
         },
         Happened::Entry {
             address,
@@ -104,6 +218,7 @@ fn happened(of: Happened) -> Option<Did> {
             key: maybe(key)?,
             value: maybe(value)?,
         },
+        Happened::FrameGone(_) => unreachable!("it has a message of its own"),
     })
 }
 

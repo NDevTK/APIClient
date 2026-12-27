@@ -8,9 +8,8 @@
 //! The server's chain is verified by the caller's verifier (handshake.rs ssl_verify_peer_cert), and again on
 //! resumption, as Chrome's SSL_CTX_set_reverify_on_resume asks.
 
-use crate::crypto::fipsmodule::sha::sha256::sha256;
+use crypto::sha::sha256::sha256;
 
-use super::bytestring::{Cbb, Cbs};
 use super::cipher_suites::{KeyExchange, SslCipher, tls12_cipher};
 use super::client_hello::ext;
 use super::extensions::{
@@ -41,7 +40,8 @@ use super::tls13_both::{
 };
 use super::tls13_client::tls13_client_handshake;
 use super::tls13_enc::Direction;
-use crate::crypto::rsa::rsa_crypt::rsa_encrypt_pkcs1;
+use crypto::bytestring::{Cbb, Cbs};
+use crypto::rsa::rsa_crypt::rsa_encrypt_pkcs1;
 
 /// RFC 8446 §4 HandshakeType server_hello, and TLS 1.2's own types (RFC 5246 §7.4).
 pub const SSL3_MT_SERVER_HELLO: u8 = 2;
@@ -581,7 +581,7 @@ fn do_send_client_key_exchange(
             // hs->client_version: TLS 1.2 whenever TLS 1.2 is offered.
             pms[..2].copy_from_slice(&TLS1_2_VERSION.to_be_bytes());
             hs.rng.fill_bytes(&mut pms[2..]);
-            let encrypted = rsa_encrypt_pkcs1(rsa, &mut *hs.rng, &pms)
+            let encrypted = rsa_encrypt_pkcs1(rsa, |out| hs.rng.fill_bytes(out), &pms)
                 .expect("a key of 512 bits or more holds a 48-byte PKCS#1 v1.5 message");
             body.add_u16_length_prefixed(|c| c.add_bytes(&encrypted))
                 .expect("a ciphertext under a modulus of at most 16384 bits, the key parser's bound, fits a u16 prefix");
@@ -917,6 +917,7 @@ mod tests {
 #[cfg(test)]
 mod tls12_tests {
     use super::*;
+    use crate::base::rand_util::{CryptoRng, OsRng};
     use crate::ssl::client_hello::{Platform, client_hello};
     use crate::ssl::handshake::CertVerifyResult;
     use crate::ssl::ssl_aead_ctx::SslAeadContext;
@@ -926,26 +927,28 @@ mod tls12_tests {
         SSL_AD_CERTIFICATE_UNKNOWN, SSL_AD_NO_RENEGOTIATION, SSL_AD_UNSUPPORTED_EXTENSION,
     };
     use crate::ssl::{ParsedClientHello, test_vector};
-    use crate::test::rsa_private::RsaPrivateKey;
     use crate::test::tls12_server::{
         PRIME256V1, ServerKey, Tls12Server, certificate_der, der, ec_spki, p256_key, record, sealed,
     };
-    use rand_core::CryptoRng;
+    use crypto::ec::EcPrivateKeyP521;
+    use crypto::rsa::private::{RsaNumbers, RsaPrivateKey};
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
 
     fn rng() -> Box<dyn CryptoRng + Send> {
-        Box::new(rand_core::UnwrapErr(getrandom::SysRng))
+        Box::new(OsRng)
     }
 
     /// RFC 8448 §2's server RSA key.
     fn rsa_key() -> RsaPrivateKey {
         let n = |name| test_vector(MESSAGES, name);
-        RsaPrivateKey::new(
-            &n("server_rsa_modulus"),
-            &n("server_rsa_public_exponent"),
-            &n("server_rsa_private_exponent"),
-        )
+        let numbers = RsaNumbers {
+            n: n("server_rsa_modulus"),
+            e: n("server_rsa_public_exponent"),
+            d: n("server_rsa_private_exponent"),
+            crt: None,
+        };
+        RsaPrivateKey::new(&numbers).expect("the standard's key")
     }
 
     fn rsa_spki() -> Vec<u8> {
@@ -980,8 +983,8 @@ mod tls12_tests {
     const SECP521R1: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x23];
 
     fn p256_cert(compressed: bool) -> Vec<u8> {
-        let point = p256_key().verifying_key().to_sec1_point(compressed);
-        certificate_der(&ec_spki(PRIME256V1, point.as_bytes()), None)
+        let point = p256_key().public_key().to_bytes(compressed);
+        certificate_der(&ec_spki(PRIME256V1, &point), None)
     }
 
     /// One handshake: the client and its server.
@@ -1039,7 +1042,7 @@ mod tls12_tests {
             [
                 self.server_hello(0xc02f, extensions),
                 self.certificate(&[&cert]),
-                self.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
+                self.server_key_exchange(29, &ServerKey::Rsa(Box::new(rsa_key())), 0x0401, false),
                 self.server_hello_done(),
             ]
             .concat()
@@ -1765,9 +1768,9 @@ mod tls12_tests {
             );
         }
         let p521 = {
-            let k = p521::ecdsa::SigningKey::from_slice(&[1u8; 66]).unwrap();
-            let point = p521::ecdsa::VerifyingKey::from(&k).to_sec1_point(false);
-            certificate_der(&ec_spki(SECP521R1, point.as_bytes()), None)
+            let key = EcPrivateKeyP521::from_bytes(&[1u8; 66]).unwrap();
+            let point = key.public_key().to_bytes(false);
+            certificate_der(&ec_spki(SECP521R1, &point), None)
         };
         let mut p = Peer::new(false);
         let flight = [p.server_hello(0xc02b, &[]), p.certificate(&[&p521])].concat();
@@ -1922,7 +1925,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0x009c, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
+            p.server_key_exchange(29, &ServerKey::Rsa(Box::new(rsa_key())), 0x0401, false),
         ]
         .concat();
         assert_eq!(
@@ -1966,7 +1969,7 @@ mod tls12_tests {
             let flight = [
                 p.server_hello(0xc02f, &[]),
                 p.certificate(&[&cert]),
-                p.server_key_exchange(group, &ServerKey::Rsa(rsa_key()), sigalg, tamper),
+                p.server_key_exchange(group, &ServerKey::Rsa(Box::new(rsa_key())), sigalg, tamper),
             ]
             .concat();
             assert_eq!(
@@ -1992,8 +1995,11 @@ mod tls12_tests {
         assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
         let out = p.ssl.take_output();
         let cke = &out[5..5 + usize::from(u16::from_be_bytes([out[3], out[4]]))];
-        let pms = rsa_key().decrypt_pkcs1(&cke[6..]);
-        assert_eq!((pms.len(), &pms[..2]), (48, &[3u8, 3][..]));
+        // RFC 8017 §7.2.1's block, of which the premaster secret is the last 48 bytes.
+        let block = rsa_key().transform(&cke[6..]).expect("a number below n");
+        let (padding, pms) = block.split_last_chunk::<48>().expect("a longer key");
+        assert_eq!((&padding[..2], padding.last()), (&[0, 2][..], Some(&0)));
+        assert_eq!(pms[..2], [3, 3]);
 
         // KeyUsage { digitalSignature }: an RSA key that may not encipher.
         let ku = [
@@ -2029,7 +2035,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0xc02f, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
+            p.server_key_exchange(29, &ServerKey::Rsa(Box::new(rsa_key())), 0x0401, false),
             p.send(request.clone()),
             p.server_hello_done(),
         ]
@@ -2062,7 +2068,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0xc02f, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
+            p.server_key_exchange(29, &ServerKey::Rsa(Box::new(rsa_key())), 0x0401, false),
             p.send(request),
             p.server_hello_done(),
         ]

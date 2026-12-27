@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate G3 for host/net_stack: fetches the Wycheproof, NIST ACVP and BoringSSL vector files src/vectors.rs reads,
+# Gate G3 for crypto and host/net_stack: fetches the Wycheproof, NIST ACVP and BoringSSL vector files that their src/vectors.rs read,
 # at pinned commits, and NIST CAVP's SHAVS archive, checks each against testing/net_stack_vectors.sha256, and
 # runs the ignored vector tests on them. A file whose digest differs stops the run before any test. The tests
 # print each file's census.
@@ -24,7 +24,6 @@ while read -r digest path; do
   echo "$digest  $dir/$path" | sha256sum -c --quiet -
 done < "$here/net_stack_vectors.sha256"
 unzip -oq "$dir/cavp/shabytetestvectors.zip" -d "$dir/cavp"
-cd "$here/../host"
-APICLIENT_REVISION="$(node ../tools/host_build.mjs --revision)"
-export APICLIENT_REVISION
-NET_STACK_VECTORS="$dir" cargo test --locked --release -p apiclient-net-stack -- --ignored --nocapture vectors::
+cd "$here/.."
+export CRYPTO_VECTORS="$dir" NET_STACK_VECTORS="$dir"
+cargo test --locked --release -p crypto -p apiclient-net-stack --lib -- --ignored --nocapture vectors::

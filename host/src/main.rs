@@ -7,14 +7,15 @@
 //! The network process and the renderer are the programs beside this one.
 
 mod answer_record;
-mod bitmap_font;
 mod confirmation;
 mod egress_list;
 mod fetch;
 mod font_service;
 mod gap_list;
 mod grant_store;
+mod lettering;
 mod navigation_controller;
+mod page_view;
 mod panel;
 mod panel_state;
 mod panel_width;
@@ -22,6 +23,7 @@ mod person_send;
 mod plain_words;
 mod poc_page;
 mod poc_steps;
+mod pointer;
 mod process_singleton;
 mod profile;
 mod quit_watch;
@@ -33,8 +35,10 @@ mod screen;
 mod send_form;
 mod session;
 mod solving;
+mod tab_icon;
 mod text_edit;
 mod text_filter;
+mod toolbar;
 mod ui;
 mod visit;
 mod web_storage;
@@ -73,10 +77,10 @@ fn net_process() -> PathBuf {
 }
 
 fn main() {
-    // The source revision this binary was compiled from (build_revision.rs), which tools/host_build.mjs reads
-    // back after installing it.
+    // The source revision that tools/host_build.mjs built this program from, and reads back of it.
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("apiclient-host {}", env!("APICLIENT_REVISION"));
+        let revision = option_env!("APICLIENT_REVISION").unwrap_or("unknown");
+        println!("apiclient-host {revision}");
         return;
     }
     apiclient_sandbox::enter_reaper_if_requested();
@@ -270,6 +274,7 @@ fn network_selftest(net: &Path) -> bool {
         env: &[],
         read: &[net],
         channel: child,
+        region: None,
         priority: apiclient_sandbox::Priority::UserBlocking,
     })
     .unwrap_or_else(|r| refused(&r));

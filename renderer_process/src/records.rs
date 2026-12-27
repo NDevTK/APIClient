@@ -4,9 +4,10 @@
 //! reads a record as whole. It shows as a gap of that name where a page sends a body of more than two megabytes.
 
 use crate::document::gap;
+use crate::requests::credentials_mode;
 use apiclient_messages::records::{
-    At, Class, CodePlace, Content, HeaderOf, Held, Kept, Long, Need, PartOf, Place, Record, Run,
-    Runs, Sighting, SourceOf, Text, What,
+    At, Class, CodePlace, Content, Finding, HeaderOf, Held, Kept, Key, Left, Long, Need, PartOf,
+    Place, Record, Run, Runs, Sighting, SourceOf, Step, Text, TextsOf, What,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -156,8 +157,14 @@ pub fn record(of: &solver::Record, asked: Option<Request>) -> Option<Long> {
                     SourceClass::Address => Class::Address,
                     SourceClass::Other => Class::Other,
                 },
-                visit: text(&of.visit)?,
-                held: text(&of.held)?,
+                is_visits: of.is_visits,
+                texts: match &of.texts {
+                    None => None,
+                    Some((visit, held)) => Some(TextsOf {
+                        visit: text(visit)?,
+                        held: text(held)?,
+                    }),
+                },
             })
         }))?,
         method: runs(&of.method)?,
@@ -194,4 +201,55 @@ pub fn sighting(of: &solver::Sighting) -> Option<Long> {
         }))?,
     };
     Some(Long::Sighting { sighting })
+}
+
+pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
+    let step = |of: &renderer_solver::Step| {
+        Some(match of {
+            renderer_solver::Step::Open {
+                address,
+                name,
+                referrer,
+            } => Step::Open {
+                address: text(address)?,
+                name: maybe(name.as_ref(), |of| text(of))?,
+                referrer: maybe(referrer.as_ref(), |of| text(of))?,
+            },
+            renderer_solver::Step::Serve {
+                method,
+                address,
+                body,
+            } => Step::Serve {
+                method: text(method)?,
+                address: text(address)?,
+                body: text(body)?,
+            },
+            renderer_solver::Step::Post { data, from } => Step::Post {
+                data: text(data)?,
+                from: text(from)?,
+            },
+            renderer_solver::Step::Click { on } => Step::Click { on: text(on)? },
+            renderer_solver::Step::Press { on, key } => Step::Press {
+                on: text(on)?,
+                key: match key {
+                    renderer_solver::Key::Enter => Key::Enter,
+                    renderer_solver::Key::Space => Key::Space,
+                },
+            },
+        })
+    };
+    let finding = Finding {
+        sink: Str::new(of.sink.name())?,
+        sources: list(of.set.iter().map(|(source, _)| text(source)))?,
+        steps: list(of.steps.iter().map(step))?,
+        request: maybe(of.request.as_ref(), |sent| {
+            Some(Left {
+                method: text(&sent.method)?,
+                address: text(&sent.address)?,
+                credentials: credentials_mode(sent.credentials),
+            })
+        })?,
+        not_asked: of.not_asked,
+    };
+    Some(Long::Finding { finding })
 }

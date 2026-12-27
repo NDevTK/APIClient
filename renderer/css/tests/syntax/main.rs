@@ -298,7 +298,7 @@ impl<U: Unit> Grammar<U> for Plain {
         self.block(text, tag, &prelude)
     }
 
-    fn end(&mut self, (): ()) {
+    fn end(&mut self, _: Text<'_, U>, (): (), _: Span) {
         let rule = self.open.pop().expect("an open rule");
         self.put(Json::List(rule));
     }

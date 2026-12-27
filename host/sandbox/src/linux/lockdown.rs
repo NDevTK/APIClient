@@ -170,23 +170,8 @@ fn drop_capabilities(last_cap: u32) {
     );
 }
 
-/// The most a program may commit of private memory it can write, and never again more: SandboxLinux's
-/// GetProcessDataSizeLimit at Chromium 159.0.8154.112. A `page`'s program, as a renderer, has 8 GiB, 16 where the machine
-/// holds more than that and 32 where it holds more than 32; any other 4.
-fn limit_memory(page: bool) {
-    const GIB: u64 = 1 << 30;
-    // SAFETY: an all-zero sysinfo is a valid value of the C struct.
-    let mut machine: libc::sysinfo = unsafe { std::mem::zeroed() };
-    // SAFETY: a writable struct.
-    let r = unsafe { libc::sysinfo(&mut machine) };
-    rc(r.into(), "sysinfo");
-    let holds = machine.totalram * u64::from(machine.mem_unit);
-    let most = match (page, holds / GIB) {
-        (false, _) => 4 * GIB,
-        (true, 32..) => 32 * GIB,
-        (true, 16..) => 16 * GIB,
-        (true, _) => 8 * GIB,
-    };
+/// Has the program commit no more private memory than this that it can write, and never again more.
+fn limit_memory(most: u64) {
     let mut own = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -207,9 +192,9 @@ fn limit_memory(page: bool) {
     }
 }
 
-/// Confines this process to `grants`, a `page`'s program or another, keeping exactly the descriptors `kept` (each a target the spawner
+/// Confines this process to `grants`, which commits `most` bytes of memory, keeping exactly the descriptors `kept` (each a target the spawner
 /// placed). Must be called first in main, while the process has one thread, so every thread inherits it.
-pub fn lockdown(kept: &[RawFd], page: bool, grants: &Grants<'_>) {
+pub fn lockdown(kept: &[RawFd], most: u64, grants: &Grants<'_>) {
     assert!(
         threads() == 1,
         "lockdown runs before the process starts a thread, which would escape Landlock"
@@ -250,7 +235,7 @@ pub fn lockdown(kept: &[RawFd], page: bool, grants: &Grants<'_>) {
             "PR_SET_DUMPABLE 0",
         );
     }
-    limit_memory(page);
+    limit_memory(most);
     drop_capabilities(last_cap);
     landlock::restrict(grants);
 }

@@ -1,0 +1,29 @@
+# Google Chrome for Testing 159.0.8154.112
+0 [object Promise]
+a job behind it
+not an image refused TypeError: Failed to execute 'decode' on 'HTMLImageElement': Illegal invocation false
+none refused EncodingError: The source image cannot be decoded. true
+empty refused EncodingError: The source image cannot be decoded. true
+late refused EncodingError: The source image cannot be decoded. true
+without a window refused EncodingError: The source image cannot be decoded. true
+empty error
+another src
+changed refused EncodingError: The source image cannot be decoded. true
+no src true
+an empty src true
+emptied error
+good kept undefined
+good again kept undefined
+good load
+missing refused EncodingError: The source image cannot be decoded. true
+missing error
+late load
+changed later kept undefined
+changed load
+a job
+good at last kept undefined
+a timer
+both kept undefined
+both load
+the event
+within load kept undefined

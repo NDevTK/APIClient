@@ -885,13 +885,13 @@ pub(crate) static BINARY: &[(&str, u32)] = &[
 
 /// Binary properties of strings.
 pub(crate) static STRINGS: &[(&str, u32)] = &[
-    ("Basic_Emoji", 147768),
-    ("Emoji_Keycap_Sequence", 153821),
-    ("RGI_Emoji", 185416),
-    ("RGI_Emoji_Flag_Sequence", 153906),
-    ("RGI_Emoji_Modifier_Sequence", 155721),
-    ("RGI_Emoji_Tag_Sequence", 160348),
-    ("RGI_Emoji_ZWJ_Sequence", 160415),
+    ("Basic_Emoji", 163697),
+    ("Emoji_Keycap_Sequence", 169750),
+    ("RGI_Emoji", 201345),
+    ("RGI_Emoji_Flag_Sequence", 169835),
+    ("RGI_Emoji_Modifier_Sequence", 171650),
+    ("RGI_Emoji_Tag_Sequence", 176277),
+    ("RGI_Emoji_ZWJ_Sequence", 176344),
 ];
 
 pub(crate) const UPPERCASE: u32 = 54356;
@@ -904,9 +904,13 @@ pub(crate) const COMPATIBILITY: u32 = 85711;
 pub(crate) const CLASSES: u32 = 103183;
 pub(crate) const IDNA: u32 = 106933;
 /// Two code points and the one they become.
-pub(crate) const PAIRS: u32 = 142280;
+pub(crate) const PAIRS: u32 = 158209;
 /// Runs of code points: twice the number of a line breaking class, one more for East Asian ones, and how many.
 pub(crate) const BREAKS: u32 = 136558;
+/// Runs of the classes of UAX #29, and how many code points each has.
+pub(crate) const GRAPHEMES: u32 = 142280;
+pub(crate) const WORDS: u32 = 146693;
+pub(crate) const SENTENCES: u32 = 151403;
 /// Sets.
 pub(crate) const DISALLOWED: u32 = 48351;
 pub(crate) const BIDI_L: u32 = 49936;

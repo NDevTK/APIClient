@@ -8,7 +8,8 @@ use crate::unit::{LF, REPLACEMENT, Unit, is_space};
 use renderer_content::store::Name;
 use renderer_dom::custom::{self, Definition, Walk};
 use renderer_dom::{
-    Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, node, observe,
+    Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, focus, node,
+    observe, shadow,
 };
 use renderer_heap::{List, Ref, Value};
 use renderer_js::object::ObjectValue;
@@ -55,7 +56,12 @@ const NODE: u64 = 16;
 const SCRIPT: QName = QName::html(Name::SCRIPT);
 const SVG_SCRIPT: QName = QName::svg(Name::SCRIPT);
 const IMAGE: QName = QName::html(Name::IMG);
+const INPUT: QName = QName::html(Name::INPUT);
+const VIDEO: QName = QName::html(Name::VIDEO);
+const AUDIO: QName = QName::html(Name::AUDIO);
+const SOURCE: QName = QName::html(Name::SOURCE);
 const LINK: QName = QName::html(Name::LINK);
+const IFRAME: QName = QName::html(Name::IFRAME);
 const DETAILS: QName = QName::html(Name::DETAILS);
 const META: QName = QName::html(Name::META);
 const BASE: QName = QName::html(Name::BASE);
@@ -402,9 +408,11 @@ impl Step<'_> {
     fn link(&mut self, node: Ref<Node>, place: Place) {
         self.mem.lives(PLACES);
         node::link(self.mem, place.parent, node, place.before);
+        shadow::child_changes(self.store, self.mem, node);
         observe::added(self.mem, place.parent, node);
+        focus::register(self.mem, node);
         if !self.began.is_before(place.parent) {
-            Changes::note(self.mem, place.parent);
+            Changes::note_tree(self.mem, place.parent);
         }
     }
 
@@ -723,12 +731,27 @@ impl Step<'_> {
     /// Notes an element for `Parser::take_made`.
     fn is_told(&mut self, node: Ref<Node>, name: QName, count: u32) {
         let is_told = match name {
-            IMAGE | LINK | DETAILS | META => true,
+            IMAGE | INPUT | VIDEO | AUDIO | SOURCE | LINK | DETAILS | META => true,
             BASE | SCRIPT | SVG_SCRIPT => self.has(flag::AHEAD),
             _ => false,
         };
-        if is_told && count > 0 {
+        if is_told && count > 0 || name == IFRAME {
             self.made = self.made.push(self.mem, Value::object(node));
+        }
+        let rests = name == IFRAME || name == LINK && count > 0;
+        if rests && !self.has(flag::AHEAD) {
+            self.stopped = Some(Rest::Quantum);
+        }
+    }
+
+    /// Notes a style element that has its text for `Parser::take_made`: HTML §4.2.6, "popped off the stack".
+    pub fn tell_style(&mut self, node: Ref<Node>) {
+        let name = self.mem.get(node).name();
+        if [QName::html(Name::STYLE), QName::svg(Name::STYLE)].contains(&name) {
+            self.made = self.made.push(self.mem, Value::object(node));
+            if !self.has(flag::AHEAD) {
+                self.stopped = self.stopped.or(Some(Rest::Quantum));
+            }
         }
     }
 
@@ -831,6 +854,7 @@ impl Step<'_> {
         };
         if !is_second {
             self.link(node, place);
+            shadow::enters(self.store, self.mem, node);
         }
     }
 

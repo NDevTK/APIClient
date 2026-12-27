@@ -5,7 +5,7 @@
 #![no_main]
 
 use apiclient_net_stack::pki::extended_key_usage::parse_eku_extension;
-use apiclient_net_stack::ssl::bytestring::{CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb};
+use crypto::bytestring::{CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb};
 
 use libfuzzer_sys::fuzz_target;
 

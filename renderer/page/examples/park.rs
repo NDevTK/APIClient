@@ -1,5 +1,5 @@
 //! What a park of a loaded document costs: `park <file>...`. Each is loaded as `visit` does, and then the bytes of its world on the
-//! baseline of an opened page are said, with the time to write them and to stand on them again.
+//! baseline of an opened page are said, with the time to write them and to stand on them again, and the same of what it has beside it.
 
 use renderer_base::Work;
 use renderer_heap::{Value, World};
@@ -44,7 +44,7 @@ fn main() {
                 Rest::Script(Script::Pattern(id)) => {
                     renderer_js::pattern::make(&store, id, u32::MAX >> 1);
                 }
-                Rest::Script(Script::Read { text, entry }) => {
+                Rest::Script(Script::Read { text, entry, .. }) => {
                     if renderer_js::read(&store, &mut world, text, entry, u32::MAX >> 1).is_err() {
                         pages.abandon(&mut world);
                     }
@@ -54,7 +54,7 @@ fn main() {
                     world.mem.edit(path).answer(likely.unwrap_or(true));
                 }
                 Rest::Script(Script::Gap(_)) => pages.abandon(&mut world),
-                Rest::Ask(asked) => pages.answer(&mut world, asked.id, Answer::Failed),
+                Rest::Ask(asked) => pages.answer(&mut world, asked.id, 0, Answer::Failed),
                 Rest::Waits { .. } => left -= 1,
                 Rest::Done => break,
                 _ => {}
@@ -62,6 +62,12 @@ fn main() {
         }
         world.collect_all();
         let held = world.held();
+        let styles = processor();
+        let mut beside = pages.beside(&mut world);
+        for _ in 1..TURNS {
+            beside = pages.beside(&mut world);
+        }
+        let styles = processor() - styles;
         let next = world.fork();
         let stands = world.switch(next);
         let begin = processor();
@@ -76,6 +82,17 @@ fn main() {
             drop(world.resume(&parked));
         }
         let stood = processor();
+        let resumed = world.resume(&parked);
+        drop(world.switch(resumed));
+        let again = processor();
+        pages.back(&mut world, &beside);
+        let again = processor() - again;
+        let count: usize = beside.0.iter().map(|(_, of)| of.all.len()).sum();
+        let bytes: usize = beside.0.iter().map(|(_, of)| of.bytes()).sum();
+        println!(
+            "{file}: styles beside it: {count} elements in {bytes} bytes, {:.2} ms to ask, {again:.2} ms to stand again",
+            styles / f64::from(TURNS)
+        );
         println!(
             "{file}: {} KB held, {} KB parked, {:.2} ms to park, {:.2} ms to resume",
             held / 1024,

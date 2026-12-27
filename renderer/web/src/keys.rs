@@ -1,0 +1,304 @@
+//! What the person does with the keys: UI Events §3.5.5 "Keyboard Event Order" with Input Events 2 §4.1 for what a key writes, and then what a
+//! browser does with a key that no listener took: writes in a field (`typing`), goes on to the next stop, clicks, or scrolls. The orders
+//! are Chrome 159's.
+//!
+//! Residual. Not covered: typing into what is `contenteditable`, the fields of dates, the arrows on a radio button and on a select, composition,
+//! undoing, and the clipboard. The next diffs build: editing commands on ranges of the document; the parts of a date; the list of a select
+//! as something that is drawn; and the paste as an act of the person's of its own. Absence shows as: an editor whose keys are heard and
+//! write nothing, and a select that the arrows leave as it is.
+
+use crate::member::web;
+use crate::person;
+use crate::state::States;
+use crate::target::OUTSIDE;
+use crate::typing;
+use crate::visit::{Key, Keys};
+use crate::{control, document, event, focus, tasks, view, window};
+use renderer_dom::Node;
+use renderer_dom::focus as kept;
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::need;
+use renderer_js::object::{ObjectValue, Row};
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::Store;
+use renderer_js::text;
+
+/// Has the page do what a key of the person's leads to, in a task of its own.
+pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
+    let Keys {
+        alt,
+        control,
+        meta,
+        shift,
+    } = what.keys;
+    let texts = [what.key, what.code, what.text];
+    let texts = texts.map(|of| Value::name(interpreter.store.name(of).0));
+    let numbers = [what.number, what.location].map(|of| Value::int(of as i32));
+    let is = [what.is_down, what.repeats, alt, control, meta, shift].map(Value::boolean);
+    let cells: Vec<Value> = texts.into_iter().chain(numbers).chain(is).collect();
+    let cells = List::default().extend(mem, cells);
+    let given = Row::value(Row::of(mem, cells));
+    tasks::queue(interpreter, mem, web(interpreter.store).types, [given]);
+}
+
+/// The key that a task has.
+struct Given {
+    key: String,
+    code: String,
+    text: String,
+    number: i32,
+    location: i32,
+    is_down: bool,
+    repeats: bool,
+    keys: Keys,
+}
+
+fn given(s: &Step<'_, '_>) -> Given {
+    let cells = s.mem.get(s.row(A)).cells;
+    let cell = |i: u32| cells.get(s.mem, i).expect("`queue` gave it each");
+    let text = |i| text::whole(s.interpreter.store, s.mem, cell(i)).to_string();
+    let number = |i| cell(i).as_int().expect("a number");
+    let is = |i| cell(i) == Value::TRUE;
+    Given {
+        key: text(0),
+        code: text(1),
+        text: text(2),
+        number: number(3),
+        location: number(4),
+        is_down: is(5),
+        repeats: is(6),
+        keys: Keys {
+            alt: is(7),
+            control: is(8),
+            meta: is(9),
+            shift: is(10),
+        },
+    }
+}
+
+impl Given {
+    /// Whether it types what it stands for, and is no shortcut.
+    fn types(&self) -> bool {
+        !self.text.is_empty() && !self.keys.control && !self.keys.meta && !self.keys.alt
+    }
+
+    fn event(&self, s: &mut Step<'_, '_>, kind: &str) -> Value {
+        let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+        let store: &Store = s.interpreter.store;
+        let name = |of: &str| Value::name(store.name(of).0);
+        let character = self.text.chars().next().map_or(0, |c| c as i32);
+        let (number, character) = match kind {
+            "keypress" => (character, character),
+            _ => (self.number, 0),
+        };
+        let given = [
+            ("view", Value::object(global)),
+            ("key", name(&self.key)),
+            ("code", name(&self.code)),
+            ("location", Value::int(self.location)),
+            ("repeat", Value::boolean(self.repeats)),
+            ("keyCode", Value::int(number)),
+            ("charCode", Value::int(character)),
+            ("altKey", Value::boolean(self.keys.alt)),
+            ("ctrlKey", Value::boolean(self.keys.control)),
+            ("metaKey", Value::boolean(self.keys.meta)),
+            ("shiftKey", Value::boolean(self.keys.shift)),
+        ];
+        let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
+        let home = Home::KeyboardEvent;
+        Value::object(event::create(
+            s.interpreter,
+            s.mem,
+            home,
+            kind,
+            flags,
+            &given,
+        ))
+    }
+
+    /// How far the key scrolls, in pixels of a window of this height.
+    fn scrolls(&self, height: f64) -> Option<[f64; 2]> {
+        const LINE: f64 = 40.0;
+        // Further than any page goes.
+        const ALL: f64 = 1e9;
+        let page = (height * 0.875).max(1.0);
+        Some(match &self.key[..] {
+            "ArrowDown" => [0.0, LINE],
+            "ArrowUp" => [0.0, -LINE],
+            "ArrowRight" => [LINE, 0.0],
+            "ArrowLeft" => [-LINE, 0.0],
+            "PageDown" => [0.0, page],
+            "PageUp" => [0.0, -page],
+            " " if self.keys.shift => [0.0, -page],
+            " " => [0.0, page],
+            "End" => [0.0, ALL],
+            "Home" => [0.0, -ALL],
+            _ => return None,
+        })
+    }
+}
+
+/// The element that the keys go to: what has the focus, or else the body or the root.
+fn target(s: &Step<'_, '_>) -> Ref<Node> {
+    let of = window::document(s.interpreter, s.mem);
+    let body = || document::body(s.mem, of).some();
+    let root = || crate::node::document_element(s.mem, of).some();
+    let found = kept::focused(s.mem, of).or_else(body).or_else(root);
+    found.unwrap_or(of)
+}
+
+/// The click that a key makes of an element.
+fn clicks(s: &mut Step<'_, '_>, r: Ref<Node>, into: usize, then: i32) -> Next {
+    let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+    let given = [
+        ("view", Value::object(global)),
+        ("pointerId", Value::int(-1)),
+    ];
+    let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
+    let home = Home::PointerEvent;
+    let click = event::create(s.interpreter, s.mem, home, "click", flags, &given);
+    let given = [Value::object(click), Value::object(r), Value::int(OUTSIDE)];
+    s.run(web(s.interpreter.store).dispatch, given, into, then)
+}
+
+/// The task of a key: `A` has it, as `queue` wrote it.
+pub fn types(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const DOWN: i32 = 1;
+    const PRESSED: i32 = 2;
+    const DOES: i32 = 3;
+    const WRITES: i32 = 4;
+    const SUBMITS: i32 = 5;
+    const CHANGED: i32 = 6;
+    const UP: i32 = 7;
+    const DONE: i32 = 8;
+    let store: &Store = s.interpreter.store;
+    let dispatch = web(store).dispatch;
+    let of = given(s);
+    let at = target(s);
+    let states = States { store, mem: s.mem };
+    let by = person::key_of(states, at);
+    match s.stage() {
+        0 => {
+            let (kind, then) = if of.is_down {
+                ("keydown", DOWN)
+            } else {
+                ("keyup", UP)
+            };
+            let event = of.event(s, kind);
+            s.run(
+                dispatch,
+                [event, Value::object(at), Value::int(OUTSIDE)],
+                GOT,
+                then,
+            )
+        }
+        DOWN | PRESSED if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
+        DOWN if by == Some(person::Presses::Link) && of.key == "Enter" => clicks(s, at, GOT, DONE),
+        DOWN if of.types() => {
+            let event = of.event(s, "keypress");
+            s.run(
+                dispatch,
+                [event, Value::object(at), Value::int(OUTSIDE)],
+                GOT,
+                PRESSED,
+            )
+        }
+        DOWN | PRESSED => s.to(DOES),
+        DOES => {
+            if let Some(write) = typing::write_of(states, at, &of.key, &of.text, of.keys) {
+                let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
+                return s.run(
+                    dispatch,
+                    [event, Value::object(at), Value::int(OUTSIDE)],
+                    GOT,
+                    WRITES,
+                );
+            }
+            if typing::moves(store, s.mem, at, &of.key, of.keys) {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let is_free = !(of.keys.control || of.keys.meta || of.keys.alt);
+            match (&of.key[..], by) {
+                ("Tab", _) if is_free => {
+                    let next = need!(focus::next_stop(s, !of.keys.shift));
+                    let next = next.map_or(Value::HOLE, Value::object);
+                    s.run_last(web(store).refocus, [next, Value::int(focus::SCROLLS)])
+                }
+                ("Enter", Some(person::Presses::Button)) => clicks(s, at, GOT, DONE),
+                // It clicks as the key goes up.
+                (" ", Some(person::Presses::Button | person::Presses::Box)) => {
+                    Next::Return(Value::UNDEFINED)
+                }
+                _ if is_free || of.key == "Home" || of.key == "End" => {
+                    let height = window::sizes(s.interpreter, s.mem).view[1];
+                    if let Some(by) = of.scrolls(height.into()) {
+                        need!(view::turn(s, at, by));
+                    }
+                    Next::Return(Value::UNDEFINED)
+                }
+                _ => Next::Return(Value::UNDEFINED),
+            }
+        }
+        WRITES if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
+        WRITES => {
+            // The listener may have changed the field, or taken the focus from it.
+            let Some(write) = typing::write_of(states, at, &of.key, &of.text, of.keys) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            if write.is_line() && !states.is_one(at, &["textarea"]) {
+                // Input Events 2 §4.1.2: in a field of one line it submits, behind the event for what was written.
+                return s.to(SUBMITS);
+            }
+            if !write.goes_into(store, s.mem, at) {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let event = write.event(s, "input", 0);
+            s.run(
+                dispatch,
+                [event, Value::object(at), Value::int(OUTSIDE)],
+                GOT,
+                DONE,
+            )
+        }
+        SUBMITS => {
+            let page = window::document(s.interpreter, s.mem);
+            let is_changed = typing::is_changed(store, s.mem, page, at);
+            kept::note_before(s.mem, page, None);
+            if !is_changed {
+                return s.to(CHANGED);
+            }
+            let flags = event::flag::BUBBLES;
+            let event = event::create(s.interpreter, s.mem, Home::Event, "change", flags, &[]);
+            let given = [Value::object(event), Value::object(at), Value::int(OUTSIDE)];
+            s.run(dispatch, given, GOT, CHANGED)
+        }
+        // HTML §4.10.22.2 "Implicit submission".
+        CHANGED => {
+            let Some(form) = states.form(at) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            let controls = states.controls(form, |states, r| {
+                states.submits(r) || control::blocks_submission(states, r)
+            });
+            let button = controls.iter().copied().find(|r| states.submits(*r));
+            match button {
+                Some(button) if states.is_disabled(button) => Next::Return(Value::UNDEFINED),
+                Some(button) => clicks(s, button, GOT, DONE),
+                None if controls.len() > 1 => Next::Return(Value::UNDEFINED),
+                None => {
+                    let given = [Value::object(form), Value::NULL, Value::TRUE];
+                    s.run_last(web(store).submit, given)
+                }
+            }
+        }
+        UP if of.key == " " && s.at(GOT) != Value::FALSE => match by {
+            Some(person::Presses::Button | person::Presses::Box) => clicks(s, at, GOT, DONE),
+            _ => Next::Return(Value::UNDEFINED),
+        },
+        _ => Next::Return(Value::UNDEFINED),
+    }
+}

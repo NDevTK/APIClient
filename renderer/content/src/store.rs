@@ -76,6 +76,8 @@ symbols! {
     // ECMAScript §10.2 ECMAScript Function Objects: [[HomeObject]], and the initializers of a class's fields.
     own HOME_OBJECT = "home object",
     own FIELDS = "fields",
+    // The calls that an error was made in: `Trace`.
+    own TRACE = "trace",
 }
 
 macro_rules! known {
@@ -179,7 +181,6 @@ known! {
     UNICODE = "unicode",
     UNICODE_SETS = "unicodeSets",
     STICKY = "sticky",
-    FIRED = "fired",
     DECODE_URI_COMPONENT = "decodeURIComponent",
     CHAR_CODE_AT = "charCodeAt",
     SLICE = "slice",
@@ -238,6 +239,7 @@ known! {
     STATUS = "status",
     REASON = "reason",
     STACK = "stack",
+    STACK_TRACE_LIMIT = "stackTraceLimit",
     // HTML §13.2.6 Tree construction asks for these: elements, then attributes.
     SPAN = "span",
     A = "a",
@@ -365,7 +367,8 @@ known! {
     FACE = "face",
     SIZE = "size",
     XMLNS = "xmlns",
-    SHADOWROOTMODE = "shadowrootmode",
+        SHADOWROOTMODE = "shadowrootmode",
+    AUTOFOCUS = "autofocus",
     // The other elements that HTML gives an interface of their own, or HTMLElement.
     AUDIO = "audio",
     Q = "q",
@@ -396,6 +399,9 @@ known! {
     MARK = "mark",
     NOLAYER = "nolayer",
     SAMP = "samp",
+    // Attributes whose value holds for what is in the element.
+    LANG = "lang",
+    CONTENTEDITABLE = "contenteditable",
 }
 
 /// A text of the store, and what is asked of it often.

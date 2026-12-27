@@ -1,11 +1,13 @@
 //! The person's visit of an address: the request that asks for its document, and what came of it.
 
+use apiclient_messages::Credentials;
+use apiclient_net_stack::json_object;
 use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
-use fetch_metadata::Mode;
+use fetch_metadata::{Destination, Mode};
 use url::Url;
 
 use crate::fetch::{
@@ -54,10 +56,10 @@ pub fn request(to: To<'_>) -> FetchRequest {
         },
         method: form.method,
         url: to.address.to_owned(),
-        destination: "document".to_owned(),
+        destination: Destination::Document,
         mode: Mode::Navigate,
-        credentials: "include".to_owned(),
-        referrer: to.by.map_or("no-referrer".to_owned(), |by| by.url.clone()),
+        credentials: Credentials::Include,
+        referrer: to.by.map(|by| by.url.clone()),
         referrer_policy: to
             .by
             .map_or(ReferrerPolicy::UnsafeUrl, |by| by.referrer_policy),
@@ -88,6 +90,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
         user_activation: to.is_person,
         asker: Role::Person.into(),
         asks_redirects: false,
+        is_prefetch: false,
         keepalive: false,
     }
 }
@@ -123,8 +126,8 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
     let origin = origin_of_url(&Url::parse(&url, None).expect("the zone asked for it"));
     eprintln!(
         "[host] @SEED {}",
-        serde_json::json!({"seed": address, "url": url, "status": response.status,
-                           "computedType": response.computed_type, "bytes": response.body.len()})
+        json_object!("seed": address, "url": &url, "status": response.status,
+                           "computedType": &response.computed_type, "bytes": response.body.len())
     );
     if matches!(response.status, 204 | 205) || is_attachment(&response.headers) {
         return Ok(None);

@@ -225,7 +225,7 @@ impl Emitter<'_> {
     }
 
     /// Reads a cell that a class keeps in its scope.
-    pub(super) fn own_cell(&mut self, class: u32, index: u16, to: Reg) {
+    pub(super) fn own_cell(&mut self, class: u32, index: u32, to: Reg) {
         let up = self.up(self.script.classes[class as usize].scope);
         self.emit(Op::GetCell { to, up, index });
     }

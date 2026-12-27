@@ -11,12 +11,12 @@ use super::ct_serialization::{decode_sct_list, decode_signed_certificate_timesta
 use super::signed_certificate_timestamp::{Origin, SignedCertificateTimestamp, SignedEntryData};
 use super::x509_certificate::X509Certificate;
 use crate::base::time::{Time, TimeDelta};
-use crate::ssl::bytestring::Cbs;
 use crate::test::cert_test_util::create_certificate_list_from_file;
 use crate::test::ct_test_util::{
     get_default_issuer_key_hash, get_der_encoded_x509_cert, get_test_public_key,
     get_test_public_key_id, get_x509_cert_sct,
 };
+use crypto::bytestring::Cbs;
 
 /// CTObjectsExtractorTest's fixture.
 struct Fixture {

@@ -8,6 +8,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, D, Next, Step};
 use renderer_js::object::{Class, Object, ObjectValue};
 use renderer_js::property::{Got, Key};
 use renderer_js::realm::Realm;
@@ -131,6 +132,13 @@ pub fn is_names_of(mem: &Mem, r: Ref<Object>) -> Option<Ref<Object>> {
     is_one.then(|| object.own_cell(STATE).as_object()).flatten()
 }
 
+/// The interface of an object of the web that is no node.
+pub fn home(mem: &Mem, r: Ref<Object>) -> Option<Home> {
+    let object = mem.get(r);
+    debug_assert!(object.is(Class::Platform), "asked of an object of the web");
+    Some(Home::number(object.own_cell(HOME).as_int()? as usize))
+}
+
 /// What an object that is no node keeps for its interface.
 pub fn state(mem: &Mem, r: Ref<Object>) -> Value {
     let object = mem.get(r);
@@ -174,13 +182,32 @@ pub fn made(call: &mut Call<'_, '_>, r: Ref<Object>) -> Result<Value, Stop> {
             .get(call.mem, target, Key::Name(Name::PROTOTYPE))
         {
             Got::Value(v) => {
-                if let Some(prototype) = v.as_object() {
-                    call.mem.edit(r).prototype = prototype;
-                }
+                let prototype = v.as_object().unwrap_or_else(|| {
+                    let interpreter = &call.interpreter;
+                    interpreter.class_above(call.mem, call.callee, call.new_target)
+                });
+                call.mem.edit(r).prototype = prototype;
             }
             Got::Absent => {}
             _ => return Err(Stop::Gap("a new.target whose `prototype` runs code")),
         }
     }
     Ok(Value::object(r))
+}
+
+/// `made` of a constructor of several steps.
+pub fn made_by(s: &mut Step<'_, '_>, r: Ref<Object>) -> Next {
+    let mut call = Call {
+        interpreter: s.interpreter,
+        mem: s.mem,
+        this: s.frame[B],
+        arguments: &[],
+        new_target: s.frame[D],
+        callee: s.frame[A].as_object().expect("the member"),
+        with: Value::HOLE,
+    };
+    match made(&mut call, r) {
+        Ok(v) => Next::Return(v),
+        Err(stop) => crate::member::next(stop),
+    }
 }

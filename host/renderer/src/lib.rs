@@ -9,19 +9,22 @@ pub use conversation::{Broken, Conversation, Heard};
 pub use requests::{Answer, Asked, Reply};
 
 use apiclient_messages::fonts::File;
+use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::Opens;
-use apiclient_messages::{Bytes, Document, Request, ToHost, ToRenderer, frame};
+use apiclient_messages::{Bytes, Document, Paths, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
+use apiclient_sandbox::region::Region;
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
 use std::ffi::OsStr;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// What came of a renderer's event.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Event {
-    /// Each names a document that this renderer was given and that was not at rest.
+    /// Each names a document that this renderer was given and that was not at rest, but for a gap and a frame.
     Said(ToHost),
     /// A page asks for something: [`Renderer::answer`] is owed.
     Asked(Box<Asked>),
@@ -35,16 +38,25 @@ pub struct Renderer {
     peer: Peer,
     conversation: Conversation,
     is_broken: bool,
+    /// The greatest number that a document has here.
+    last: u32,
+    paths: Paths,
+    memory: Option<Arc<Region>>,
 }
 
 impl Renderer {
-    /// Starts `program`, which is the renderer, with these arguments behind its name.
+    /// Starts `program`, which is the renderer, with these arguments behind its name, for these paths of its documents. The one for the
+    /// visit has what the person waits for, and memory to draw in.
     pub fn start(
         pump: &Pump,
         program: &Path,
         args: &[&OsStr],
-        priority: Priority,
+        paths: Paths,
     ) -> Result<Renderer, Refused> {
+        let (priority, memory) = match paths {
+            Paths::Visit => (Priority::UserBlocking, Some(Region::new(MEMORY))),
+            Paths::All => (Priority::BestEffort, None),
+        };
         let (ours, theirs) = channel();
         let args: Vec<_> = [program.as_os_str()]
             .into_iter()
@@ -57,13 +69,23 @@ impl Renderer {
             env: &[],
             read: &[],
             channel: theirs,
+            region: memory.as_ref(),
             priority,
         })?;
         Ok(Renderer {
             peer: pump.add(child, ours),
             conversation: Conversation::default(),
             is_broken: false,
+            last: 0,
+            paths,
+            memory: memory.map(Arc::new),
         })
+    }
+
+    /// Where it draws its pages. What a frame names there stays until a later one is said to be shown, or the renderer spoils its own.
+    pub fn memory(&self) -> &Arc<Region> {
+        let memory = self.memory.as_ref();
+        memory.expect("the renderer of a visit draws")
     }
 
     /// The peer's id, by which the pump names it in what it reports.
@@ -76,9 +98,14 @@ impl Renderer {
         self.peer.send(frame(message));
     }
 
-    /// Gives it a document whole, with what that finds, to solve for as much work.
+    /// Gives it a document whole, with what that finds, to run for as much work.
     pub fn open(&mut self, document: Document, work: u32, opens: &Opens, body: &[u8]) {
-        self.say(&ToRenderer::Commit { document, work });
+        self.last = self.last.max(document.0);
+        self.say(&ToRenderer::Commit {
+            document,
+            paths: self.paths.clone(),
+            work,
+        });
         self.pieces(&opens.bytes(), |bytes, last| ToRenderer::Opens {
             document,
             bytes,
@@ -117,11 +144,19 @@ impl Renderer {
         }
     }
 
-    /// Answers a request of this renderer, which took so many milliseconds.
-    pub fn answer(&mut self, request: Request, answer: Answer, took: u32) {
+    /// Answers a request of this renderer, which took so many milliseconds. The number of the document, where the answer is one of a frame.
+    pub fn answer(&mut self, asked: &Asked, answer: Answer, took: u32) -> Option<Document> {
+        let request = asked.request;
+        let is_one = asked.frame.is_some() && matches!(answer, Answer::Reply(_));
+        let document = is_one.then(|| Document(self.last + 1));
+        if let Some(document) = document {
+            self.last = document.0;
+            self.say(&ToRenderer::FrameIs { request, document });
+        }
         for message in requests::messages(request, answer, took) {
             self.say(&message);
         }
+        document
     }
 
     /// What this event of its peer says.
@@ -134,7 +169,7 @@ impl Renderer {
         };
         let (said, broken) = heard;
         let said = said.into_iter().map(|heard| match heard {
-            Heard::Said(message) => Event::Said(message),
+            Heard::Said(message) => Event::Said(*message),
             Heard::Asked(asked) => Event::Asked(asked),
             Heard::Long(document, long) => Event::Long(document, long),
         });

@@ -19,6 +19,12 @@ impl<T> One<T> {
     }
 }
 
+impl<T> One<T> {
+    pub(crate) fn share(&self) -> Arc<T> {
+        self.0.clone()
+    }
+}
+
 impl<T> Clone for One<T> {
     fn clone(&self) -> One<T> {
         One(self.0.clone())

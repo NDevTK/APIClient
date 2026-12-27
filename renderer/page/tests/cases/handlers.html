@@ -1,0 +1,12 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<form onsubmit="print(typeof method, this === event.target); return false" name=ff action="/act" id=theform><input id=i1 value=vv onclick="print(value, form === theform, title, typeof method, URL === document.URL, body === document.body, id); var id2 = id; id = 'changed'; print(this.id, typeof id2); function inner() { return value } print(inner(), eval('value'), (() => name)())" name=nn title=tt><img id=im onclick="print(typeof method, typeof src, this === event.target)"><label id=la onclick="print(typeof method, htmlFor)">x</label><button id=bu type=button onclick="print(typeof method, type)"></button><object id=ob onclick="print(typeof method)"></object><output id=ou onclick="print(typeof method)"></output><option id=op onclick="print(typeof method, typeof text)"></option><div id=di onclick="print(typeof method, typeof URL, 'cookie' in document && typeof cookie, unscoped = 5)"></div></form>
+<svg><rect id=re onclick="print(typeof URL, typeof x, typeof tagName)"></rect></svg>
+<body onload="print('load', typeof title, typeof URL, typeof aLink, this === window)">
+<script>
+var i = document.querySelector('input'); i.click(); print(i.onclick.length, i.onclick.name, JSON.stringify(String(i.onclick).slice(0, 40))); for (const id of ['im','la','bu','ob','ou','op','di']) document.getElementById(id).click();
+print(globalThis.unscoped, typeof id2); document.getElementById('re').dispatchEvent(new Event('click'));
+var b = document.createElement('button'); b.setAttribute('onclick', 'print(typeof method, textContent)'); b.textContent = 'late'; b.click(); document.forms[0].append(b); b.click(); b.onclick(); b.remove(); b.click();
+var c = document.createElement('button'); c.setAttribute('onclick', 'print(typeof method, textContent)'); c.textContent = 'c'; document.forms[0].append(c); c.click(); c.remove(); c.click();
+b.setAttribute('onclick', "with ({ textContent: 'w' }) print(textContent, tagName)"); b.click(); b.setAttribute('onclick', "'use strict'; print(tagName, this === event.currentTarget, typeof onclick)"); b.click();
+</script>

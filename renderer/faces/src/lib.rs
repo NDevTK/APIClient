@@ -5,18 +5,21 @@
 //! A text is laid out once [`FaceTable::has`] says that its faces are there, and from then on nothing of it waits.
 //!
 //! Residual. Not covered: the language of a text, which a style does not have yet, so a character that no family has is asked for
-//! without one; and `@font-face`. The next diffs build: the language in `TextStyle`, and the faces of a page before those of the machine.
-//! Absence shows as: Chinese glyphs in a Japanese page, and a page's own font in the standard one.
+//! without one; a bold or slanted text whose family has no such face, for which Chrome makes one; and of a page's own face the axes
+//! of its width and its slant, `size-adjust` and the like. The next diffs build: the language in `TextStyle`; outlines that are made bold or slanted;
+//! and what its rule says of them. Absence shows as: Chinese glyphs in a Japanese page, and a bold text of a page's own font that
+//! looks as the others do.
 #![forbid(unsafe_code)]
 
 mod cluster;
 
-use fonts::{Face, Run};
+use fonts::{Face, Placed, Run};
 use renderer_base::hash::Seeded;
-use renderer_layout::lines::{Faces, Metrics, There};
-use renderer_layout::style::{Family, Font as Asked, TextStyle};
+use renderer_layout::lines::{Drawn, Faces, Metrics, There};
+use renderer_layout::style::{Family, Float, Font as Asked, PageFace, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// How a face looks: a weight from 1 to 1000, a width by the nine steps of `font-stretch` from 1 on, and whether it is slanted.
@@ -35,6 +38,17 @@ pub enum Question {
     Generic(&'static str, Look),
     /// A font that has a character which no family of the text's has, and whether it is to be an emoji.
     Character(char, bool),
+}
+
+/// Values of a variable font's axes, of which the last of a tag counts.
+type Axes = Vec<([u8; 4], Float)>;
+
+/// What a character is looked for in.
+#[derive(Clone, PartialEq, Debug)]
+enum Source {
+    Machine(Font),
+    /// With the values of its axes, if it is a variable font.
+    Page(PageFace, Axes),
 }
 
 /// A font of the machine: a number that stands for its bytes, and which named instance of a variable font it is, from 1 on, or 0.
@@ -66,6 +80,10 @@ pub struct FaceTable {
     files: HashMap<u32, File, Seeded>,
     /// None for bytes that are no font.
     faces: HashMap<Font, Option<Arc<Face>>, Seeded>,
+    /// Those of pages, by numbers that their bytes have, so that no page has another's.
+    own: HashMap<u64, Option<Arc<Face>>, Seeded>,
+    /// The same at these values.
+    placed: HashMap<(u64, Axes), Arc<Face>, Seeded>,
     asks: Vec<Ask>,
 }
 
@@ -90,6 +108,22 @@ impl Faces for Shared {
 
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
         self.table().advances(style, units, to);
+    }
+
+    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
+        self.table().glyphs(style, units, range)
+    }
+
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
+        self.table().first(style)
+    }
+
+    fn own(&mut self, number: u64, bytes: &mut dyn FnMut() -> Vec<u8>) -> bool {
+        self.table().own(number, bytes)
+    }
+
+    fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
+        self.table().wants(style, c)
     }
 }
 
@@ -180,29 +214,68 @@ impl FaceTable {
     }
 
     /// The fonts that the families have, the first one first, and the standard one last.
-    fn fonts(&mut self, font: &Asked) -> Result<Vec<Font>, Waits> {
+    fn fonts(&mut self, font: &Asked) -> Result<Vec<Source>, Waits> {
         let look = Look::of(font);
-        let own = font.families.iter().map(|family| match family {
-            Family::Named(name) => Question::Family(name.clone(), look),
-            Family::Generic(name) => Question::Generic(name, look),
-        });
-        let standard = Question::Generic("", look);
-        // All at once, so that a list of names takes one round and not one for each.
-        let answers: Vec<_> = own
-            .chain([standard])
-            .map(|question| self.ask(question))
-            .collect();
-        let mut fonts = Vec::new();
-        for answer in answers {
-            fonts.extend(answer?.filter(|font| !fonts.contains(font)));
+        let standard = Family::Generic("");
+        let mut fonts: Vec<Source> = Vec::new();
+        let mut waits = false;
+        for family in font.families.iter().chain([&standard]) {
+            let question = match family {
+                Family::Named(name) => Question::Family(name.clone(), look),
+                Family::Generic(name) => Question::Generic(name, look),
+                Family::Page(faces) => {
+                    fonts.extend(faces.iter().map(|face| {
+                        let [least, most] = face.weight.map(|weight| weight.get() as u16);
+                        let weight = look.weight.clamp(least, most.max(least));
+                        // css-fonts-4 §7.2 Feature and variation precedence: the style's own settings come last.
+                        let mut axes = vec![(*b"wght", Float::of(weight.into()))];
+                        axes.extend(font.is_optical.then_some((*b"opsz", font.size)));
+                        axes.extend(&font.axes);
+                        Source::Page(face.clone(), axes)
+                    }));
+                    continue;
+                }
+            };
+            // All at once, so that a list of names takes one round and not one for each.
+            match self.ask(question) {
+                Err(Waits) => waits = true,
+                Ok(answer) => {
+                    let font = answer.map(Source::Machine);
+                    fonts.extend(font.filter(|font| !fonts.contains(font)));
+                }
+            }
         }
-        Ok(fonts)
+        if waits { Err(Waits) } else { Ok(fonts) }
     }
 
-    /// The first face there is of the families.
-    fn first(&mut self, fonts: &[Font]) -> Result<Option<Arc<Face>>, Waits> {
+    /// The face of a font, for the character if it is for only some. None where the font is no font, or is not there yet.
+    fn face_of(&mut self, font: &Source, c: char) -> Result<Option<Arc<Face>>, Waits> {
+        match font {
+            Source::Machine(font) => self.face(*font),
+            Source::Page(face, axes) => {
+                let Some(file) = face.file.filter(|_| face.is_for(c)) else {
+                    return Ok(None);
+                };
+                let own = self.own.get(&file).cloned().flatten();
+                Ok(own.map(|own| {
+                    // Those that it does not have make no other face of it.
+                    let axes = axes.iter().filter(|(tag, _)| own.has_axis(*tag));
+                    let axes: Axes = axes.copied().collect();
+                    let at = || {
+                        let axes: Vec<_> = axes.iter().map(|(tag, v)| (*tag, v.get())).collect();
+                        Arc::new(own.instance(&axes))
+                    };
+                    let placed = self.placed.entry((file, axes.clone()));
+                    placed.or_insert_with(at).clone()
+                }))
+            }
+        }
+    }
+
+    /// §5.2 "first available font": the first face there is of the families that is for a space.
+    fn first_of(&mut self, fonts: &[Source]) -> Result<Option<Arc<Face>>, Waits> {
         for font in fonts {
-            if let Some(face) = self.face(*font)? {
+            if let Some(face) = self.face_of(font, ' ')? {
                 return Ok(Some(face));
             }
         }
@@ -212,13 +285,13 @@ impl FaceTable {
     /// css-fonts-4 §5.3 Cluster Matching: the first face that has a character, and else what the machine has for it.
     fn matching(
         &mut self,
-        fonts: &[Font],
+        fonts: &[Source],
         c: char,
         wants: bool,
     ) -> Result<Option<Arc<Face>>, Waits> {
         let has = |face: &Arc<Face>| face.glyph(c).is_some();
         for font in fonts {
-            if let Some(face) = self.face(*font)?.filter(has) {
+            if let Some(face) = self.face_of(font, c)?.filter(has) {
                 return Ok(Some(face));
             }
         }
@@ -240,7 +313,7 @@ impl FaceTable {
     /// The text cut where another face begins. A character that has a glyph nowhere stands in the first face, whose box it shows.
     fn parts(&mut self, font: &Asked, units: &[u16]) -> Result<Vec<Part>, Waits> {
         let fonts = self.fonts(font)?;
-        let first = self.first(&fonts)?;
+        let first = self.first_of(&fonts)?;
         let mut parts: Vec<Part> = Vec::new();
         let mut known: HashMap<(char, bool), Option<Arc<Face>>, Seeded> = HashMap::default();
         let mut waits = false;
@@ -297,13 +370,47 @@ impl FaceTable {
 
 const THERE: &str = "a text is measured once its faces are there";
 
+impl FaceTable {
+    /// Each glyph of a range of a text in its order, with how far the next one is from it.
+    fn shape(
+        &mut self,
+        style: &TextStyle,
+        units: &[u16],
+        range: Range<usize>,
+        mut each: impl FnMut(&Arc<Face>, Placed, f32),
+    ) {
+        // The faces of the range alone: what is around it may be of another style.
+        let parts = self.parts(&style.font, &units[range.clone()]);
+        for part in parts.unwrap_or_else(|Waits| panic!("{THERE}")) {
+            let range = range.start + part.start..range.start + part.end;
+            let Some(face) = part.face else {
+                continue;
+            };
+            let shaped = face.shape(&Run {
+                text: units,
+                range,
+                size: style.font.size.get(),
+                rounds: false,
+                features: &[],
+            });
+            for glyph in shaped.glyphs {
+                let word = match units[glyph.cluster as usize] {
+                    0x20 => style.word_spacing.get(),
+                    _ => 0.0,
+                };
+                let advance = glyph.advance[0] + style.letter_spacing.get() + word;
+                each(&face, glyph, advance);
+            }
+        }
+    }
+}
+
 impl Faces for FaceTable {
     fn there(&mut self, style: &TextStyle, units: &[u16]) -> There {
         if !self.has(style, units) {
             return There::Comes;
         }
-        let first = self.fonts(&style.font).and_then(|fonts| self.first(&fonts));
-        match first.unwrap_or_else(|Waits| panic!("{THERE}")) {
+        match Faces::first(self, style) {
             Some(_) => There::Yes,
             None => There::Never,
         }
@@ -311,13 +418,14 @@ impl Faces for FaceTable {
 
     /// In whole pixels, as Chrome 159 has them.
     fn metrics(&mut self, style: &TextStyle) -> Metrics {
-        let first = self.fonts(&style.font).and_then(|fonts| self.first(&fonts));
-        let Some(face) = first.unwrap_or_else(|Waits| panic!("{THERE}")) else {
+        let Some(face) = Faces::first(self, style) else {
             return Metrics {
                 ascent: LayoutUnit::ZERO,
                 descent: LayoutUnit::ZERO,
                 gap: LayoutUnit::ZERO,
                 x_height: 0.0,
+                average: 0.0,
+                span: 0.0,
             };
         };
         let own = face.metrics();
@@ -328,32 +436,65 @@ impl Faces for FaceTable {
             descent: whole(-own.descent),
             gap: whole(own.line_gap),
             x_height: own.x_height.unwrap_or(own.units_per_em / 2.0) * scale,
+            average: (own.average * scale).round(),
+            span: (own.span * scale).round(),
         }
+    }
+
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
+        let first = self
+            .fonts(&style.font)
+            .and_then(|fonts| self.first_of(&fonts));
+        first.unwrap_or_else(|Waits| panic!("{THERE}"))
+    }
+
+    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
+        let mut drawn = Vec::new();
+        let mut pen = 0.0;
+        self.shape(style, units, range, |face, glyph, advance| {
+            let at = [pen + glyph.offset[0], glyph.offset[1]];
+            drawn.push(Drawn {
+                face: face.clone(),
+                glyph: glyph.glyph,
+                at,
+            });
+            pen += advance;
+        });
+        drawn
     }
 
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
         let start = to.len();
         to.resize(start + units.len(), 0.0);
-        let parts = self.parts(&style.font, units);
-        for part in parts.unwrap_or_else(|Waits| panic!("{THERE}")) {
-            let Some(face) = part.face else {
+        self.shape(style, units, 0..units.len(), |_, glyph, advance| {
+            to[start + glyph.cluster as usize] += advance;
+        });
+    }
+
+    fn own(&mut self, number: u64, bytes: &mut dyn FnMut() -> Vec<u8>) -> bool {
+        let read = || Face::read(bytes().into(), 0).map(Arc::new);
+        self.own.entry(number).or_insert_with(read).is_some()
+    }
+
+    fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
+        let Ok(fonts) = self.fonts(&style.font) else {
+            return None;
+        };
+        for font in &fonts {
+            if let Source::Page(face, _) = font
+                && face.file.is_none()
+            {
+                if face.is_for(c) {
+                    return Some(Some(face.number));
+                }
                 continue;
-            };
-            let shaped = face.shape(&Run {
-                text: units,
-                range: part.start..part.end,
-                size: style.font.size.get(),
-                rounds: false,
-                features: &[],
-            });
-            for glyph in shaped.glyphs {
-                let at = glyph.cluster as usize;
-                let word = match units[at] {
-                    0x20 => style.word_spacing.get(),
-                    _ => 0.0,
-                };
-                to[start + at] += glyph.advance[0] + style.letter_spacing.get() + word;
+            }
+            match self.face_of(font, c) {
+                Err(Waits) => return None,
+                Ok(Some(face)) if face.glyph(c).is_some() => return Some(None),
+                Ok(_) => {}
             }
         }
+        Some(None)
     }
 }

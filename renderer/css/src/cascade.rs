@@ -6,7 +6,7 @@
 use crate::block::{Block, Declaration, Of};
 use crate::keywords::kw;
 use crate::properties::{LONGHANDS, Property, longhand};
-use crate::rules::Used;
+use crate::rules::{Used, context};
 use crate::value::{Item, Value, Values};
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
@@ -16,10 +16,13 @@ use url::Url;
 /// §3.1 and §3.2: whose sheet it is. What HTML's attributes say of the looks of an element is the author's, before all else of theirs.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug)]
 pub enum Origin {
+    /// Of css-transitions-1, whose declarations are all important, and stronger than any other that is.
+    Transition,
     #[default]
     Browser,
     Hints,
     Author,
+    Animation,
 }
 
 /// The layer of the rules in none, behind all others of their origin, and that of the element's own `style`.
@@ -31,6 +34,8 @@ pub const OWN_STYLE: u16 = u16::MAX;
 #[derive(Clone, Copy)]
 pub struct Declared<'a> {
     pub origin: Origin,
+    /// See `rules::context`.
+    pub context: u8,
     pub layer: u16,
     pub values: &'a Values,
     pub declarations: &'a [Declaration],
@@ -40,16 +45,18 @@ pub struct Declared<'a> {
 }
 
 impl<'a> Declared<'a> {
-    pub fn of_rule(of: &'a Used, rule: u32, layer: u16) -> Declared<'a> {
+    pub fn of_rule(of: &'a Used, rule: u32, (context, layer): (u8, u16)) -> Declared<'a> {
         let Used {
             origin,
             sheet,
             base,
+            ..
         } = of;
         let rule = &sheet.rules[rule as usize];
         let own = rule.declarations.start as usize..rule.declarations.end as usize;
         Declared {
             origin: *origin,
+            context,
             layer,
             values: &sheet.values,
             declarations: &sheet.declarations[own],
@@ -63,7 +70,7 @@ impl<'a> Declared<'a> {
         match value {
             [Item::Keyword(kw::REVERT)] => Some(Reverted::Origin(self.origin)),
             [Item::Keyword(kw::REVERT_LAYER | kw::REVERT_RULE)] => {
-                Some(Reverted::Layer(self.origin, self.layer))
+                Some(Reverted::Layer(self.origin, self.context, self.layer))
             }
             _ => None,
         }
@@ -72,6 +79,7 @@ impl<'a> Declared<'a> {
     pub fn of_block(block: &'a Block, origin: Origin, base: Option<&'a Url>) -> Declared<'a> {
         Declared {
             origin,
+            context: context::OWN,
             layer: OWN_STYLE,
             values: &block.values,
             declarations: &block.declarations,
@@ -95,7 +103,7 @@ pub struct Winner {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reverted {
     Origin(Origin),
-    Layer(Origin, u16),
+    Layer(Origin, u8, u16),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -195,13 +203,14 @@ impl Cascade {
         self.custom.clear();
         self.customs.clear();
         let mut strength = 0;
-        // §3.1: important ones go the other way round by their origins, and by their layers in each.
+        // §3.1: important ones go the other way round by their origins, by their contexts and by their layers in each.
         if all.iter().any(|of| of.important) {
             let mut order: Vec<usize> = (0..all.len()).filter(|at| all[*at].important).collect();
             let own = |of: &Declared<'_>| of.layer == OWN_STYLE;
             order.sort_by_key(|at| {
                 let of = &all[*at];
-                (of.origin, !own(of), of.layer, std::cmp::Reverse(*at))
+                let behind = std::cmp::Reverse(*at);
+                (of.origin, of.context, !own(of), of.layer, behind)
             });
             for at in order {
                 self.take(all, at, true, &mut strength);
@@ -284,7 +293,9 @@ fn is_passed(reverted: Reverted, of: &Declared<'_>) -> bool {
     match reverted {
         Reverted::Origin(Origin::Browser) => true,
         Reverted::Origin(origin) => author(of.origin) >= author(origin),
-        Reverted::Layer(origin, layer) => (of.origin, of.layer) == (origin, layer),
+        Reverted::Layer(origin, context, layer) => {
+            (of.origin, of.context, of.layer) == (origin, context, layer)
+        }
     }
 }
 

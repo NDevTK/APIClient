@@ -8,8 +8,10 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
+use apiclient_net_stack::base::json::json_reader::{ABSOLUTE_MAX_DEPTH, JSON_PARSE_RFC, read_dict};
+use apiclient_net_stack::base::values::Value;
+use apiclient_net_stack::json_object;
 use apiclient_view::endpoint::{Basis, GroupKey, Part};
-use serde_json::Value;
 
 use crate::template;
 
@@ -49,30 +51,29 @@ fn whole(k: &GroupKey) -> Whole {
 fn line((origin, t): &Whole, segment: usize, split: bool) -> String {
     let parts = t.iter().map(|p| match p {
         Part::Literal(s) => Value::from(s.as_str()),
-        Part::Param { before, behind, .. } => serde_json::json!([before, behind]),
+        Part::Param { before, behind, .. } => Value::from(vec![before.as_str(), behind.as_str()]),
     });
     let parts: Vec<Value> = parts.collect();
-    let v = serde_json::json!({"origin": origin, "template": parts, "segment": segment, "split": split});
-    format!("{v}\n")
+    json_object!("origin": origin, "template": parts, "segment": segment, "split": split) + "\n"
 }
 
 fn read(line: &str) -> Option<(Whole, usize, bool)> {
-    let v: Value = serde_json::from_str(line).ok()?;
+    let v = read_dict(line.as_bytes(), JSON_PARSE_RFC, ABSOLUTE_MAX_DEPTH)?;
     let part = |p: &Value| match p {
         Value::String(s) => Some(Part::Literal(s.clone())),
-        Value::Array(a) => match a.as_slice() {
+        Value::List(a) => match a.as_slice() {
             [Value::String(b), Value::String(e)] => Some(unknown(b.clone(), e.clone())),
             _ => None,
         },
         _ => None,
     };
-    let parts = v.get("template")?.as_array()?.iter().map(part);
+    let parts = v.find_list("template")?.iter().map(part);
     let whole = (
-        v.get("origin")?.as_str()?.to_owned(),
+        v.find_string("origin")?.to_owned(),
         parts.collect::<Option<_>>()?,
     );
-    let segment = usize::try_from(v.get("segment")?.as_u64()?).ok()?;
-    Some((whole, segment, v.get("split")?.as_bool()?))
+    let segment = usize::try_from(v.find_int("segment")?).ok()?;
+    Some((whole, segment, v.find_bool("split")?))
 }
 
 impl Splits {

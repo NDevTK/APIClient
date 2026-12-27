@@ -5,12 +5,17 @@ mod table;
 
 pub use table::{Home, INTERFACES, TYPES};
 
+/// The dictionary that `getContext()` takes for a context of the plane, which its own type does not say.
+pub const CANVAS_SETTINGS: TypeId = table::T::CanvasRenderingContext2DSettings as TypeId;
+
 /// Web IDL §2.5 Interfaces, with the members of the mixins it includes.
 pub struct Interface {
     pub name: &'static str,
     pub parent: Option<Home>,
     /// Web IDL §2.9 Callback interfaces: one that has constants alone for a page to see.
     pub is_callback: bool,
+    /// [LegacyNoInterfaceObject]: a page finds no property of its name.
+    pub is_nameless: bool,
     pub constructors: &'static [Arguments],
     /// Web IDL §3.4.12 [LegacyFactoryFunction]: another constructor, by a name of its own.
     pub factory: Option<(&'static str, Arguments)>,
@@ -70,10 +75,16 @@ pub type TypeId = u16;
 
 /// Those of `any` and of DOMString.
 pub const ANY: TypeId = table::T::Any as TypeId;
+pub const GET_ALL_OPTIONS: TypeId = table::T::IDBGetAllOptions as TypeId;
 pub const TEXT: TypeId = table::T::DOMString as TypeId;
 
 /// That of `sequence<DOMString>`, which `define` of custom elements makes of what the page's getters give.
 pub const TEXTS: TypeId = table::T::SequenceOfDOMString as TypeId;
+/// That of `double?`.
+pub const DOUBLE_OR_NULL: TypeId = table::T::DoubleOrNull as TypeId;
+
+/// Web Cryptography API §15 JsonWebKey dictionary, of a key that was sealed.
+pub const JSON_WEB_KEY: TypeId = table::T::JsonWebKey as TypeId;
 
 /// The dictionary that an algorithm of Streams makes of an object.
 pub const UNDERLYING_SOURCE: TypeId = table::T::UnderlyingSource as TypeId;
@@ -170,6 +181,8 @@ pub struct Special {
     /// The attribute that is its text, or none by name.
     pub stringifier: Option<&'static str>,
     pub iterable: Option<&'static [TypeId]>,
+    /// Web IDL §2.5.12 Setlike declarations: it iterates over single values.
+    pub is_set: bool,
 }
 
 impl Special {
@@ -183,6 +196,7 @@ impl Special {
         names_hidden: false,
         stringifier: None,
         iterable: None,
+        is_set: false,
     };
 }
 

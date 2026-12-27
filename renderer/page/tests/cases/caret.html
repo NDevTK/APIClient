@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>body { margin: 0; font: 10px/20px Ahem; } div { width: 100px; } #lines { margin: 5px 7px; padding: 3px; border: 2px solid; }</style>
+<div id=lines>ab  cd efgh
+ ij <b id=bold>kl mn</b> op<br>qr <span id=empty></span><i>st</i></div><div id=kept style="white-space: pre">a b
+ c  d
+</div><div id=blocks>x<p id=block style="margin: 4px">yy</p>z <span style="display: inline-block; width: 30px; height: 25px" id=box>in</span> w</div><div id=hollow style="height: 20px"></div><div id=end style="text-align: right">to end</div><div id=picture>a<img width=20 height=20 id=img>b</div><div id=none style="pointer-events: none">under</div><div id=chosen style="user-select: none">chosen</div>
+<script>
+const named = node => node === null ? "null" : node.nodeType === 3 ? JSON.stringify(node.data) : node.id || node.nodeName;
+const ask = (x, y) => { const at = document.caretPositionFromPoint(x, y); return at === null ? "null" : `${named(at.offsetNode)} ${at.offset}`; };
+const rows = {}; for (const div of document.querySelectorAll("div")) { const r = div.getBoundingClientRect(); for (let y = r.top + 1; y < r.bottom; y += 7) { let last = "", out = []; for (let x = 2; x < 130; x += x % 10 === 8 ? 4 : 2) { const said = ask(x, y); if (said !== last) out.push(x + " " + said); last = said; } print(div.id, Math.round(y - r.top), out.join(", ")); } }
+print("far", ask(5, 5000), ask(-1, 5), ask(700, 30), ask(5, document.documentElement.getBoundingClientRect().bottom + 20));
+const at = document.caretPositionFromPoint(37, 20), r = at.getClientRect(); print(String(at), [r.x, r.y, r.width, r.height].join(), Object.getOwnPropertyNames(CaretPosition.prototype).sort().join(), document.caretPositionFromPoint.length, typeof document.caretRangeFromPoint);
+const range = document.caretRangeFromPoint(37, 20); print(named(range.startContainer), range.startOffset, range.collapsed, document.caretRangeFromPoint(5, 5000));
+const host = document.createElement("div"); document.body.prepend(host); const root = host.attachShadow({ mode: "open" }); root.innerHTML = "shadow"; print(ask(5, 5), named(document.caretPositionFromPoint(25, 5, { shadowRoots: [root] }).offsetNode)); try { document.caretPositionFromPoint(NaN, 1); } catch (error) { print(error.message); }
+</script>

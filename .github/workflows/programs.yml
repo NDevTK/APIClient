@@ -27,15 +27,14 @@ jobs:
           ref: ${{ inputs.ref }}
       - name: Toolchain
         run: rustup toolchain install && cargo --version
-      # What the programs compile of others' code. An entry is written once for the lock files.
+      # What the programs compile of others' code. An entry is written once for a lock file, and none of another Rust is taken.
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
-            host/target
-            renderer_process/target
-          key: programs-${{ hashFiles('rust-toolchain.toml', 'host/Cargo.lock', 'renderer_process/Cargo.lock') }}
-          restore-keys: programs-
+            target
+          key: programs-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: programs-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Build
         run: |
           node tools/host_build.mjs

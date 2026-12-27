@@ -4,6 +4,7 @@ use renderer_compile::compiler;
 use renderer_heap::World;
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
+use renderer_js::text;
 use renderer_js::{finish, heap};
 
 fn main() {
@@ -24,7 +25,8 @@ fn main() {
                 continue;
             }
         };
-        interpreter.enter(&mut world.mem, &mut world.stack, path, code);
+        let script = text::of_str(&mut world.mem, &file);
+        interpreter.enter_script(&mut world.mem, &mut world.stack, path, code, script);
         let end = loop {
             match finish(&mut interpreter, &mut world, 100_000) {
                 // The path goes the way of its examples.

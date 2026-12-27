@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>:dir(rtl) { --dir: rtl } :dir(ltr) { --dir: ltr } .out:dir(rtl) .in { color: rgb(1, 2, 3) }</style>
+<div id="all"></div>
+<script>
+const all = document.getElementById("all");
+const HE = "\u05d0\u05d1", AR = "\u0627\u0628";
+const of = e => { const own = getComputedStyle(e); return `${e.matches(":dir(rtl)") ? "rtl" : "ltr"}/${own.getPropertyValue("--dir")}/${own.direction}`; };
+const tell = name => print(name, [...all.querySelectorAll("*")].map(e => `${e.localName} ${of(e)}`).join(", "));
+const set = (name, html) => { all.innerHTML = html; tell(name); };
+set("words", `<p dir=auto>a ${HE}</p><p dir=auto>${HE} a</p><p dir=auto>12 ${AR}</p><p dir=auto>12</p><p dir=auto></p><p dir=AUTO>${HE}</p><p dir=other>${HE}</p><p>${HE}</p>`);
+set("marks", `<p dir=auto>\u200e${HE}</p><p dir=auto>\u200fa</p><p dir=auto>\u061c</p><p dir=auto>\u202e a</p><p dir=auto>\u{1e900}</p><p dir=auto>\u{10ffff}${HE}</p><p dir=auto>\u0660${HE}</p>`);
+set("bdi", `<bdi>${HE}</bdi><bdi>a</bdi><bdi></bdi><bdi dir=ltr>${HE}</bdi><bdi dir=other>${HE}</bdi><div dir=rtl><bdi>1</bdi><bdi>a</bdi><i>a</i></div>`);
+set("apart", `<div dir=auto><bdi>${HE}</bdi>a</div><div dir=auto><b dir=rtl>a</b>b</div><div dir=auto><b dir=ltr>a</b>${HE}</div><div dir=auto><b dir=other>${HE}</b>a</div><div dir=auto><textarea>${HE}</textarea>a</div><div dir=auto><script type=x>${HE}<\/script>a</div><div dir=auto><style>/*${HE}*/</style>a</div><div dir=auto><!--${HE}-->a</div><div dir=auto><b><i>1 <u>${HE}</u></i></b>a</div><div dir=auto><input value="${HE}">a</div><div dir=auto><title>${HE}</title>a</div>`);
+set("fields", ["hidden", "text", "search", "tel", "url", "email", "password", "submit", "reset", "button", "number", "date", "checkbox", "image", "file", "range", "color", "other"].map(type => `<input type=${type} dir=auto value="${HE}"><input type=${type} dir=auto value="1"><input type=${type} dir=auto>`).join(""));
+set("in a right one", `<div dir=rtl>${["text", "tel", "button", "checkbox"].map(type => `<input type=${type}><input type=${type} dir=auto><input type=${type} dir=auto value=1><input type=${type} dir=auto value=a>`).join("")}<textarea></textarea><textarea dir=auto></textarea><textarea dir=auto>1</textarea><textarea dir=auto>${HE}</textarea><p dir=auto></p><p dir=auto>1</p></div>`);
+set("svg", `<svg dir=rtl><text dir=rtl>a</text></svg><math dir=rtl><mi>a</mi></math><p dir=auto><svg><text>${HE}</text></svg>a</p>`);
+all.innerHTML = `<p class=out dir=auto id=t>1<b id=b><i class=in id=i>2</i></b></p>`;
+const t = all.firstChild, b = t.lastChild, i = b.firstChild, color = () => getComputedStyle(i).color;
+const change = (name, act) => { act(); print(name, of(t), of(i), color()); };
+change("begins", () => {});
+change("a text", () => { i.firstChild.data = HE; });
+change("one before it", () => { t.firstChild.data = "a"; });
+change("away", () => { t.firstChild.remove(); });
+change("a node before", () => { t.prepend("b"); });
+change("gone", () => { t.firstChild.remove(); });
+change("apart", () => { b.setAttribute("dir", "ltr"); });
+change("again", () => { b.removeAttribute("dir"); });
+change("left", () => { t.dir = "ltr"; });
+change("right", () => { t.dir = "rtl"; i.textContent = "a"; });
+change("auto", () => { t.dir = "auto"; });
+change("none", () => { t.removeAttribute("dir"); });
+all.innerHTML = `<input id=f class=out dir=auto value=a><textarea id=g dir=auto></textarea>`;
+const f = all.firstChild, g = all.lastChild;
+print(of(f), of(g));
+f.value = HE; g.value = AR; print(of(f), of(g));
+f.setAttribute("value", "b"); print(of(f));
+f.value = ""; g.value = ""; print(of(f), of(g));
+f.type = "checkbox"; print(of(f));
+const shadow = (html, inner) => {
+  all.innerHTML = html;
+  const host = all.querySelector(".host"), root = host.attachShadow({ mode: "open" });
+  root.innerHTML = inner;
+  print([host, ...host.children, ...root.querySelectorAll("*")].map(e => `${e.localName} ${of(e)}`).join(", "));
+  return [host, root];
+};
+shadow(`<div class=host dir=rtl>a</div>`, `<p>a</p><p dir=auto>a</p><slot></slot><p dir=auto><slot></slot>a</p><bdi><slot></slot></bdi>`);
+shadow(`<div class=host>${HE}</div>`, `<slot dir=auto></slot><slot name=x dir=auto>a</slot><slot name=y dir=auto>${HE}</slot><p dir=auto><slot></slot></p>`);
+shadow(`<div class=host><b dir=ltr>a</b><i>${HE}</i></div>`, `<slot dir=auto></slot>`);
+shadow(`<div class=host><bdi>a</bdi><i>1</i><u><s dir=ltr>a</s>${HE}</u></div>`, `<slot dir=auto><p>a</p></slot>`);
+shadow(`<div class=host dir=auto>${HE}</div>`, `<p>a</p><p dir=auto><b><slot></slot></b>a</p>`);
+const [host, root] = shadow(`<div class=host>a</div>`, `<slot dir=auto></slot>`);
+host.firstChild.data = HE; print(of(root.firstChild)); host.textContent = "a"; print(of(root.firstChild));
+all.innerHTML = `<form><input name=a dirname=a.d dir=auto value="${HE}"><input name=b dirname=b.d dir=auto value=1><textarea name=c dirname=c.d dir=auto>${AR}</textarea><input type=tel name=d dirname=d.d value=1><input type=hidden name=e dirname=e.d dir=auto value="${HE}"><input type=password name=f dirname=f.d dir=rtl><input type=submit name=g dirname=g.d value=x></form>`;
+print([...new FormData(all.firstChild)].map(pair => pair.join("=")).join("&"));
+print([...new FormData(all.firstChild, all.firstChild.lastChild)].map(pair => pair.join("=")).join("&"));
+all.innerHTML = `<form><input type=number name=a dirname=a.d value=1><input type=checkbox checked name=b dirname=b.d><input type=button name=c dirname=c.d><input type=submit dirname=d.d><input name=e dirname="" value=2><input name=f dirname=f.d disabled><button name=g dirname=g.d></button><input type=submit name=h dirname="" value=3></form>`;
+print([...new FormData(all.firstChild)].map(pair => pair.join("=")).join("&"));
+document.dir = "auto"; print(document.dir, of(document.documentElement), of(document.body));
+document.body.prepend(HE); print(of(document.documentElement), of(document.body));
+</script>

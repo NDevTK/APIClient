@@ -1,0 +1,383 @@
+== ctor
+Error: ctor
+    at new A (<anonymous>:4:35)
+    at <anonymous>:6:15
+    at t (<anonymous>:3:36)
+    at <anonymous>:6:1
+== ctorB
+Error: ctor
+    at new A (<anonymous>:4:35)
+    at new B (<anonymous>:5:36)
+    at <anonymous>:6:42
+    at t (<anonymous>:3:36)
+    at <anonymous>:6:27
+== m
+Error: m
+    at A.m (<anonymous>:4:68)
+    at <anonymous>:6:73
+    at t (<anonymous>:3:36)
+    at <anonymous>:6:54
+== Bm
+Error: m
+    at B.m (<anonymous>:4:68)
+    at B.m (<anonymous>:5:65)
+    at <anonymous>:6:99
+    at t (<anonymous>:3:36)
+    at <anonymous>:6:79
+== static
+Error: s
+    at A.s (<anonymous>:4:105)
+    at <anonymous>:6:123
+    at t (<anonymous>:3:36)
+    at <anonymous>:6:105
+== getter
+Error: g
+    at get g (<anonymous>:4:139)
+    at <anonymous>:6:153
+    at t (<anonymous>:3:36)
+    at <anonymous>:6:129
+== private
+Error: p
+    at #p (<anonymous>:4:170)
+    at A.q (<anonymous>:4:207)
+    at <anonymous>:6:182
+    at t (<anonymous>:3:36)
+    at <anonymous>:6:157
+== computed
+Error: xy
+    at A.xy (<anonymous>:4:232)
+    at <anonymous>:6:214
+    at t (<anonymous>:3:36)
+    at <anonymous>:6:188
+== field
+Error: field
+    at A.f (<anonymous>:4:260)
+    at <anonymous>:6:244
+    at t (<anonymous>:3:36)
+    at <anonymous>:6:221
+== o.a
+Error: a
+    at Object.a (<anonymous>:7:23)
+    at <anonymous>:8:16
+    at t (<anonymous>:3:36)
+    at <anonymous>:8:1
+== o.b
+Error: b
+    at Object.b (<anonymous>:7:64)
+    at <anonymous>:8:37
+    at t (<anonymous>:3:36)
+    at <anonymous>:8:22
+== o.c
+Error: c
+    at Object.c (<anonymous>:7:90)
+    at <anonymous>:8:58
+    at t (<anonymous>:3:36)
+    at <anonymous>:8:43
+== o.d
+Error: d
+    at d e (<anonymous>:7:124)
+    at <anonymous>:8:85
+    at t (<anonymous>:3:36)
+    at <anonymous>:8:64
+== o.3
+Error: 3
+    at 3 (<anonymous>:7:155)
+    at <anonymous>:8:107
+    at t (<anonymous>:3:36)
+    at <anonymous>:8:90
+== o.h
+Error: h
+    at get h (<anonymous>:7:190)
+    at <anonymous>:8:127
+    at t (<anonymous>:3:36)
+    at <anonymous>:8:112
+== alias
+Error: a
+    at Object.a [as z] (<anonymous>:7:23)
+    at <anonymous>:9:40
+    at t (<anonymous>:3:36)
+    at <anonymous>:9:22
+== call undefined
+Error: a
+    at a (<anonymous>:7:23)
+    at <anonymous>:9:74
+    at t (<anonymous>:3:36)
+    at <anonymous>:9:46
+== call 5
+Error: a
+    at Number.a (<anonymous>:7:23)
+    at <anonymous>:9:112
+    at t (<anonymous>:3:36)
+    at <anonymous>:9:92
+== call str
+Error: a
+    at String.a (<anonymous>:7:23)
+    at <anonymous>:9:144
+    at t (<anonymous>:3:36)
+    at <anonymous>:9:122
+== call null proto
+Error: a
+    at Object.a (<anonymous>:7:23)
+    at <anonymous>:9:186
+    at t (<anonymous>:3:36)
+    at <anonymous>:9:157
+== call arr
+Error: a
+    at Array.a (<anonymous>:7:23)
+    at <anonymous>:9:235
+    at t (<anonymous>:3:36)
+    at <anonymous>:9:213
+== call fn
+Error: a
+    at zz.a (<anonymous>:7:23)
+    at <anonymous>:9:267
+    at t (<anonymous>:3:36)
+    at <anonymous>:9:246
+== map
+Error: map
+    at cb (<anonymous>:10:44)
+    at Array.map (<anonymous>)
+    at <anonymous>:10:18
+    at t (<anonymous>:3:36)
+    at <anonymous>:10:1
+== forEach arrow
+Error: fe
+    at <anonymous>:11:55
+    at Array.forEach (<anonymous>)
+    at <anonymous>:11:37
+    at t (<anonymous>:3:36)
+    at <anonymous>:11:1
+== sort
+Error: so
+    at <anonymous>:12:45
+    at Array.sort (<anonymous>)
+    at <anonymous>:12:30
+    at t (<anonymous>:3:36)
+    at <anonymous>:12:1
+== JSON threw
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+    at JSON.parse (<anonymous>)
+    at <anonymous>:13:20
+    at t (<anonymous>:3:36)
+    at <anonymous>:13:1
+== null read threw
+TypeError: Cannot read properties of null (reading 'x')
+    at <anonymous>:14:25
+    at t (<anonymous>:3:36)
+    at <anonymous>:14:1
+== undef call threw
+ReferenceError: undefinedFn is not defined
+    at <anonymous>:14:49
+    at t (<anonymous>:3:36)
+    at <anonymous>:14:29
+== native throw threw
+TypeError: Reduce of empty array with no initial value
+    at Array.reduce (<anonymous>)
+    at <anonymous>:14:90
+    at t (<anonymous>:3:36)
+    at <anonymous>:14:65
+== ctor native threw
+RangeError: Invalid array length
+    at <anonymous>:14:127
+    at t (<anonymous>:3:36)
+    at <anonymous>:14:106
+== sym threw
+TypeError: Cannot convert a Symbol value to a string
+    at <anonymous>:14:164
+    at t (<anonymous>:3:36)
+    at <anonymous>:14:143
+== eval
+Error: ev
+    at eval (eval at <anonymous> (:15:15), <anonymous>:1:1)
+    at <anonymous>:15:15
+    at t (<anonymous>:3:36)
+    at <anonymous>:15:1
+== eval fn
+Error: ev2
+    at ef (eval at <anonymous> (:15:58), <anonymous>:1:24)
+    at <anonymous>:15:108
+    at t (<anonymous>:3:36)
+    at <anonymous>:15:41
+== Function
+Error: fn
+    at eval (eval at <anonymous> (:15:131), <anonymous>:3:8)
+    at <anonymous>:15:169
+    at t (<anonymous>:3:36)
+    at <anonymous>:15:113
+== sourceURL
+Error: su
+    at eval (my.js:1:1)
+    at <anonymous>:16:20
+    at t (<anonymous>:3:36)
+    at <anonymous>:16:1
+== new f
+Error: F
+    at new F (<anonymous>:17:39)
+    at <anonymous>:17:64
+    at t (<anonymous>:3:36)
+    at <anonymous>:17:1
+== Reflect.construct
+Error: F
+    at new F (<anonymous>:18:51)
+    at <anonymous>:18:84
+    at t (<anonymous>:3:36)
+    at <anonymous>:18:1
+== bound
+Error: F
+    at F (<anonymous>:19:39)
+    at <anonymous>:19:76
+    at t (<anonymous>:3:36)
+    at <anonymous>:19:1
+== proxy
+Error: trap
+    at Object.get (<anonymous>:20:54)
+    at <anonymous>:20:77
+    at t (<anonymous>:3:36)
+    at <anonymous>:20:1
+== toString
+Error: ts
+    at Object.toString (<anonymous>:21:46)
+    at <anonymous>:21:30
+    at t (<anonymous>:3:36)
+    at <anonymous>:21:1
+== valueOf
+Error: vo
+    at Object.valueOf (<anonymous>:22:42)
+    at <anonymous>:22:27
+    at t (<anonymous>:3:36)
+    at <anonymous>:22:1
+== named expr
+Error: nm
+    at nm (<anonymous>:23:44)
+    at <anonymous>:23:63
+    at t (<anonymous>:3:36)
+    at <anonymous>:23:1
+== name changed
+Error: x
+    at other (<anonymous>:24:47)
+    at <anonymous>:24:122
+    at t (<anonymous>:3:36)
+    at <anonymous>:24:1
+== name var
+Error: vv
+    at vv (<anonymous>:25:49)
+    at <anonymous>:25:76
+    at t (<anonymous>:3:36)
+    at <anonymous>:25:1
+== assign member
+Error: s
+    at q.r.s (<anonymous>:26:73)
+    at <anonymous>:26:103
+    at t (<anonymous>:3:36)
+    at <anonymous>:26:1
+== proto member
+Error: w
+    at K.w (<anonymous>:27:75)
+    at <anonymous>:27:109
+    at t (<anonymous>:3:36)
+    at <anonymous>:27:1
+iter     at [Symbol.iterator] (<anonymous>:30:39)
+a-b     at a-b (<anonymous>:30:73)
+$x     at A.$x (<anonymous>:30:99)
+é     at A.é (<anonymous>:30:126)
+set     at set z (<anonymous>:30:158)
+sq     at #q (<anonymous>:30:191)
+sb     at <static_initializer> (<anonymous>:30:252)
+fld     at <instance_members_initializer> (<anonymous>:30:271)
+sf     at <static_initializer> (<anonymous>:30:294)
+true,true,1,2,true,CallSite,[object Object]
+true
+getColumnNumber number 24
+getColumnNumber number 61
+getEnclosingColumnNumber number 12
+getEnclosingColumnNumber number 1
+getEnclosingLineNumber number 38
+getEnclosingLineNumber number 1
+getEvalOrigin undefined undefined
+getEvalOrigin undefined undefined
+getFileName string 
+getFileName string 
+getFunction undefined undefined
+getFunction undefined undefined
+getFunctionName string m
+getFunctionName object null
+getLineNumber number 38
+getLineNumber number 38
+getMethodName string m
+getMethodName object null
+getPosition number 4267
+getPosition number 4304
+getPromiseIndex object null
+getPromiseIndex object null
+getScriptNameOrSourceURL string 
+getScriptNameOrSourceURL string 
+getThis undefined undefined
+getThis undefined undefined
+getTypeName string A4
+getTypeName object null
+isAsync boolean false
+isAsync boolean false
+isConstructor boolean false
+isConstructor boolean false
+isEval boolean false
+isEval boolean false
+isNative boolean false
+isNative boolean false
+isPromiseAll boolean false
+isPromiseAll boolean false
+isToplevel boolean false
+isToplevel boolean true
+toString string A4.m (<anonymous>:38:24)
+toString string <anonymous>:38:61
+A4.m (<anonymous>:38:24)
+<anonymous>:40:39
+Array.map (<anonymous>)
+<anonymous>:40:31
+false null null null map map Array false
+0
+1
+1 1
+1 2 2
+threw
+inside
+Error: five
+true
+L
+Error: u
+eval at <anonymous> (:46:7)
+true undefined undefined eval 1 1
+1 <anonymous>:50:7
+1 <anonymous>:50:7
+1 <anonymous>:50:7
+2 <anonymous>:51:3
+2 <anonymous>:51:3
+3 <anonymous>:52:3
+4 <anonymous>:52:54
+5 <anonymous>:52:102
+5 <anonymous>:52:102
+6 <anonymous>:53:33
+7 0
+7 0 <anonymous>:54:108 <anonymous>:54:108
+8 <anonymous>:55:3
+9 <anonymous>:55:74
+10 <anonymous>:56:3
+11 "<anonymous>:56:48"
+12 <anonymous>:57:3
+13 <anonymous>:57:59
+14 <anonymous>:58:37
+15 "<anonymous>:58:114"
+16 <anonymous>:58:183
+17 <anonymous>:58:246
+18 <anonymous>:59:30
+19 undefined false
+19 undefined undefined
+20 <anonymous>:61:84
+20 cap2 (<anonymous>:61:154),<anonymous>:61:198
+21 TypeError: invalid_argument
+22 TypeError: Cannot define property stack, object is not extensible
+undefined
+23 []
+24 <anonymous>:63:56 false stack,message
+25 stack,message,cause
+stack,message,errors
+26 <anonymous>:64:153

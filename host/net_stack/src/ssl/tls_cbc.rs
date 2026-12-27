@@ -3,22 +3,15 @@
 //! check, MAC extraction and MAC computation: how much of a record is padding is secret until the MAC verifies,
 //! so neither timing nor memory access may depend on it (the Lucky Thirteen countermeasure).
 
-use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
-use aes::{Aes128, Aes256};
-
-use crate::crypto::fipsmodule::digest::EvpMd;
-use crate::crypto::fipsmodule::hmac::HmacCtx;
-use crate::crypto::fipsmodule::sha::sha1::{
-    SHA_CBLOCK, SHA_DIGEST_LENGTH, ShaCtx, sha1_output_state,
-};
-use crate::crypto::internal::{
+use crypto::aes::{AES_BLOCK_SIZE, AesKey};
+use crypto::digest::EvpMd;
+use crypto::hmac::HmacCtx;
+use crypto::internal::{
     constant_time_eq_8, constant_time_eq_int, constant_time_eq_w, constant_time_ge_8,
     constant_time_ge_w, constant_time_lt_8, value_barrier_w,
 };
-use crate::crypto::mem::crypto_memcmp;
-
-/// AES's block length.
-const AES_BLOCK_SIZE: usize = 16;
+use crypto::mem::crypto_memcmp;
+use crypto::sha::sha1::{SHA_CBLOCK, SHA_DIGEST_LENGTH, ShaCtx, sha1_output_state};
 
 /// EVP_tls_cbc_remove_padding: for `input`, a record's last bytes whose final byte is the padding length,
 /// whether the padding is well formed (all ones or zero) and the length without it. Every one of the last 256
@@ -197,16 +190,10 @@ fn digest_record_sha1(
     Some(outer.sha1_final())
 }
 
-/// The block cipher of a CBC suite.
-enum Cipher {
-    Aes128(Box<Aes128>),
-    Aes256(Box<Aes256>),
-}
-
 /// One direction's AES-CBC-HMAC-SHA1 state (AEAD_TLS_CTX without an implicit IV): the MAC and encryption keys.
 pub struct TlsCbcSha1 {
     mac_key: [u8; SHA_DIGEST_LENGTH],
-    cipher: Cipher,
+    cipher: Box<AesKey>,
 }
 
 /// A record that does not open: bad_record_mac, whichever check failed.
@@ -217,55 +204,25 @@ impl TlsCbcSha1 {
     /// aead_tls_init for AES-128 or AES-256 with HMAC-SHA1: a 20-byte MAC key and a 16- or 32-byte AES key.
     pub fn new(mac_key: &[u8], enc_key: &[u8]) -> Self {
         let mac_key = mac_key.try_into().expect("an HMAC-SHA1 key is 20 bytes");
-        let cipher = match enc_key.len() {
-            16 => Cipher::Aes128(Box::new(Aes128::new_from_slice(enc_key).expect("16 bytes"))),
-            32 => Cipher::Aes256(Box::new(Aes256::new_from_slice(enc_key).expect("32 bytes"))),
-            n => panic!("a {n}-byte key is not AES-128's or AES-256's"),
-        };
-        Self { mac_key, cipher }
-    }
-
-    fn encrypt_block(&self, block: &mut [u8]) {
-        let block: &mut Array<u8, _> = block.try_into().expect("one AES block");
-        match &self.cipher {
-            Cipher::Aes128(c) => c.encrypt_block(block),
-            Cipher::Aes256(c) => c.encrypt_block(block),
+        let cipher = AesKey::new(enc_key).expect("an AES key is 16 or 32 bytes");
+        Self {
+            mac_key,
+            cipher: Box::new(cipher),
         }
     }
 
-    fn decrypt_block(&self, block: &mut [u8]) {
-        let block: &mut Array<u8, _> = block.try_into().expect("one AES block");
-        match &self.cipher {
-            Cipher::Aes128(c) => c.decrypt_block(block),
-            Cipher::Aes256(c) => c.decrypt_block(block),
-        }
-    }
-
-    /// AES-CBC encryption of whole blocks in place (NIST SP 800-38A §6.2), chained from `iv`.
+    /// AES-CBC encryption of whole blocks in place, chained from `iv`.
     pub(crate) fn cbc_encrypt(&self, iv: &[u8; AES_BLOCK_SIZE], buf: &mut [u8]) {
-        debug_assert!(buf.len().is_multiple_of(AES_BLOCK_SIZE), "whole blocks");
-        let mut prev = *iv;
-        for block in buf.chunks_mut(AES_BLOCK_SIZE) {
-            for (b, p) in block.iter_mut().zip(&prev) {
-                *b ^= p;
-            }
-            self.encrypt_block(block);
-            prev.copy_from_slice(block);
-        }
+        let (blocks, rest) = buf.as_chunks_mut();
+        debug_assert!(rest.is_empty(), "whole blocks");
+        self.cipher.cbc_encrypt(iv, blocks);
     }
 
     /// AES-CBC decryption of whole blocks in place, chained from `iv`.
     pub(crate) fn cbc_decrypt(&self, iv: &[u8; AES_BLOCK_SIZE], buf: &mut [u8]) {
-        debug_assert!(buf.len().is_multiple_of(AES_BLOCK_SIZE), "whole blocks");
-        let mut prev = *iv;
-        for block in buf.chunks_mut(AES_BLOCK_SIZE) {
-            let saved: [u8; AES_BLOCK_SIZE] = (&*block).try_into().expect("one block");
-            self.decrypt_block(block);
-            for (b, p) in block.iter_mut().zip(&prev) {
-                *b ^= p;
-            }
-            prev = saved;
-        }
+        let (blocks, rest) = buf.as_chunks_mut();
+        debug_assert!(rest.is_empty(), "whole blocks");
+        self.cipher.cbc_decrypt(iv, blocks);
     }
 
     /// The ciphertext length aead_tls_seal produces for `len` bytes: the MAC, then padding to the next whole
@@ -405,7 +362,7 @@ mod tests {
     /// whose bit count leaves no room for the suffix's is refused.
     #[test]
     fn secret_suffix_sha1() {
-        use crate::crypto::fipsmodule::sha::sha1::sha1;
+        use crypto::sha::sha1::sha1;
         let data: Vec<u8> = (0..300u32).map(|i| (i * 7) as u8).collect();
         for prefix in [0, 1, 55, 64, 100] {
             for len in [0, 1, 55, 56, 63, 64, 65, 119, 120, 200] {

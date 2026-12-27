@@ -121,6 +121,7 @@ impl Reader {
             density_corrected: exif.density_corrected(width, height),
             frames: 1,
             plays: 1,
+            is_multiplied: false,
         };
         self.frame = Some(frame);
         Ok(image)

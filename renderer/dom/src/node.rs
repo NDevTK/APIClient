@@ -5,10 +5,14 @@
 use crate::attributes::Attributes;
 use crate::control::Control;
 use crate::custom::{Custom, Registry};
+use crate::focus::Focus;
 use crate::interface::element_interface;
 use crate::iterators;
 use crate::name::QName;
 use crate::observe::{self, Watch};
+use crate::pointed::Pointed;
+use crate::ranges;
+use crate::shadow::{self, Root, Slot};
 use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -37,8 +41,12 @@ record! {
                 origin: Value,
         /// HTML §4.10: what a control has beside its attributes.
                 control: Ref<Control>,
+                /// The nodes that a script was given for attributes of it.
+        nodes: List<Value>,
         /// HTML §4.13: what it is as a custom element.
-        custom: Ref<Custom>,
+                custom: Ref<Custom>,
+        /// DOM §4.2.2.1: what it is as a slot.
+        slot: Ref<Slot>,
     }
 }
 
@@ -60,24 +68,40 @@ record! {
         /// so who looks for one asks here before it walks.
         names: Ref<Map>,
         /// See `iterators`: none as long as a script made none.
-        iterators: Ref<Map>,
+                iterators: Ref<Map>,
+        /// See `ranges`: none as long as a script made none.
+        ranges: Ref<Map>,
                 /// §4.5 "URL", a hole for about:blank.
         address: Value,
         /// HTML §4.13 Custom elements: the registry of the window whose elements it has or had, once a script asked for that.
         customs: Ref<Registry>,
         /// Whether that is the document's own "custom element registry".
-        has_registry: u32,
-        gap: u32,
+                has_registry: u32,
+        /// Whether a slot element was ever made in it or came into it, and whether an element with a shadow root.
+        has_slots: u32,
+                        has_shadows: u32,
+        /// HTML §6.8.2: whether its `designMode` is on.
+        is_designed: u32,
+        /// HTML §6.6: see `focus`.
+        focus: Ref<Focus>,
+        /// See `pointed`.
+        pointed: Ref<Pointed>,
+        /// See `fragment`.
+        target: Ref<Node>,
+        start: Ref<Node>,
     }
 }
 
 record! {
-    /// Which nodes of a document changed last: `row[n % row.len()]` is the node whose children, attributes or text the change
-    /// number `n` changed. What is derived from the tree is not part of a world, so it remembers the number it was derived
+    /// Which nodes of a document changed last: `row[n % row.len()]` is the node whose children, attributes, text or state, or
+    /// what was loaded for it, the change number `n` changed. What is derived from the tree is not part of a world, so it remembers the number it was derived
     /// at. A reader behind by more than the row takes the whole document as changed.
     pub struct Changes = 19 {
         gap: u16,
         count: u32,
+        /// How many of the changes were of children, attributes or text.
+        tree: u32,
+        gap2: u32,
         /// Who observes nodes of the document, or none.
         watch: Ref<Watch>,
         row: [Value],
@@ -85,7 +109,7 @@ record! {
 }
 
 /// Changes a document remembers: the record fills its block, so a world copies one block for them however many it makes.
-const REMEMBERED: usize = 30;
+const REMEMBERED: usize = 29;
 
 /// DOM §4.4 Interface Node, nodeType.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -117,6 +141,11 @@ mod cell {
     pub const ATTRIBUTES: u32 = 7;
     /// DOM §4.7 "host" of a shadow root, and of the fragment that a template's contents are.
     pub const HOST: u32 = 7;
+    /// An attribute: its element or a hole, and its value where it has none; its name is where an element's is.
+    pub const ELEMENT: u32 = 4;
+    pub const VALUE: u32 = 5;
+    /// A shadow root's `shadow::Root`.
+    pub const ROOT: u32 = 6;
     /// A document's `Changes`, and its `State`.
     pub const CHANGES: u32 = 6;
     pub const STATE: u32 = 7;
@@ -261,7 +290,7 @@ impl Tree for Node {
     #[inline(always)]
     fn name(&self) -> QName {
         let cell = match self.class() {
-            Class::Element | Class::NamedElement | Class::DocumentFragment | Class::ShadowRoot => {
+            Class::Element | Class::NamedElement | Class::DocumentFragment | Class::Attr => {
                 cell::NAME
             }
             Class::ProcessingInstruction => cell::TARGET,
@@ -350,6 +379,24 @@ pub fn has_data(node: &Node) -> bool {
     )
 }
 
+/// An element of a tree that the browser makes for its own use, which no page sees.
+pub(crate) fn browser_element(
+    store: &Store,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    name: Name,
+) -> Ref<Node> {
+    let name = QName::html(name);
+    let (r, new) = make(
+        mem,
+        Class::Element,
+        element_interface(store, name),
+        document,
+    );
+    new.set_own_cell(cell::NAME, name.value());
+    r
+}
+
 /// DOM §4.9 "create an element internal", of an element whose creation runs no script.
 pub fn element(
     store: &Store,
@@ -375,12 +422,56 @@ pub fn element(
     if name == QName::html(Name::BASE) {
         note_base(mem, document);
     }
+    if name == QName::html(Name::SLOT) {
+        note_shadows(mem, document, true, false);
+    }
     if name == QName::html(Name::TEMPLATE) {
         let inert = inert_document(mem, document);
         let contents = fragment(mem, inert, QName::plain(Name::EMPTY));
         set_contents(mem, r, contents);
     }
+    if name == QName::html(Name::DETAILS) {
+        shadow::fold(store, mem, r);
+    }
     r
+}
+
+/// DOM §4.9.2 "create an attribute", of no element.
+pub fn attribute(mem: &mut Mem, document: Ref<Node>, name: QName, value: Value) -> Ref<Node> {
+    let (r, new) = make(mem, Class::Attr, Home::Attr, document);
+    new.set_own_cell(cell::NAME, name.value());
+    new.set_own_cell(cell::VALUE, value);
+    r
+}
+
+/// The element that an attribute is of, or none.
+pub fn attribute_element(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
+    let of = mem.get(r);
+    debug_assert!(of.is_a(Kind::Attribute), "only an attribute is asked");
+    of_value(of.own_cell(cell::ELEMENT))
+}
+
+pub(crate) fn set_attribute_element(mem: &mut Mem, r: Ref<Node>, element: Ref<Node>) {
+    mem.edit(r)
+        .set_own_cell(cell::ELEMENT, self::value(element));
+}
+
+/// The value of an attribute without an element.
+pub(crate) fn attribute_value(mem: &Mem, r: Ref<Node>) -> Value {
+    mem.get(r).own_cell(cell::VALUE)
+}
+
+pub fn set_attribute_value(mem: &mut Mem, r: Ref<Node>, value: Value) {
+    mem.edit(r).set_own_cell(cell::VALUE, value);
+}
+
+/// The nodes that stand for attributes of an element.
+pub(crate) fn attribute_nodes(mem: &Mem, r: Ref<Node>) -> List<Value> {
+    extra(mem, r).map_or(List::default(), |extra| extra.nodes)
+}
+
+pub(crate) fn set_attribute_nodes(mem: &mut Mem, r: Ref<Node>, nodes: List<Value>) {
+    extra_mut(mem, r).nodes = nodes;
 }
 
 pub fn text(mem: &mut Mem, document: Ref<Node>, data: Value) -> Ref<Node> {
@@ -431,11 +522,18 @@ pub fn fragment(mem: &mut Mem, document: Ref<Node>, name: QName) -> Ref<Node> {
     r
 }
 
-/// DOM §4.8 Interface ShadowRoot, of the element `host`.
-pub fn shadow_root(mem: &mut Mem, host: Ref<Node>) -> Ref<Node> {
+/// DOM §4.9 "attach a shadow root" to an element that has none: the bits are those of `shadow::flag`. Styles and boxes hear of it by
+/// the change of the host.
+pub fn shadow_root(mem: &mut Mem, host: Ref<Node>, flags: u16) -> Ref<Node> {
     let document = mem.get(host).owner();
+    let state = Root::make(mem, flags);
     let (r, new) = make(mem, Class::ShadowRoot, Home::ShadowRoot, document);
     new.set_own_cell(cell::HOST, Value::object(host));
+    new.set_own_cell(cell::ROOT, Value::handle::<{ tag::STATE }, _>(state));
+    note_shadows(mem, document, false, true);
+    if let Some(registry) = customs(mem, document).some() {
+        Registry::begins(mem, registry);
+    }
     set_shadow(mem, host, r);
     r
 }
@@ -447,6 +545,12 @@ pub const fn prototype_home(of: Home) -> u16 {
 
 pub const fn constructor_home(of: Home) -> u16 {
     prototype_home(of) + 1
+}
+
+/// The realm of a document, or none of one that no script runs for.
+pub fn realm_of(mem: &Mem, document: Ref<Node>) -> Option<Ref<Realm>> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).realm.some()
 }
 
 /// A document, which is its own node document, of a realm, or of none where no script runs.
@@ -484,6 +588,22 @@ pub fn iterators_mut(mem: &mut Mem, document: Ref<Node>) -> Ref<Map> {
     new
 }
 
+/// The document's live ranges by the nodes that they begin and end in, or none.
+pub(crate) fn ranges(mem: &Mem, document: Ref<Node>) -> Ref<Map> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).ranges
+}
+
+pub(crate) fn ranges_mut(mem: &mut Mem, document: Ref<Node>) -> Ref<Map> {
+    if let Some(known) = ranges(mem, document).some() {
+        return known;
+    }
+    let new = Map::new(mem);
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).ranges = new;
+    new
+}
+
 /// §4.5 "URL" of a document: a hole for about:blank.
 pub fn address(mem: &Mem, document: Ref<Node>) -> Value {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
@@ -493,6 +613,17 @@ pub fn address(mem: &Mem, document: Ref<Node>) -> Value {
 pub fn set_address(mem: &mut Mem, document: Ref<Node>, address: Value) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).address = address;
+}
+
+/// HTML §6.8.2 "design mode enabled".
+pub fn is_designed(mem: &Mem, document: Ref<Node>) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).is_designed != 0
+}
+
+pub fn set_designed(mem: &mut Mem, document: Ref<Node>, is_on: bool) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).is_designed = is_on.into();
 }
 
 /// Whether the document may have a base element: HTML §4.2.3.
@@ -513,10 +644,84 @@ pub fn has_registry(mem: &Mem, document: Ref<Node>) -> bool {
     mem.get(of).has_registry != 0
 }
 
-pub fn set_registry(mem: &mut Mem, document: Ref<Node>, registry: Ref<Registry>) {
+/// Gives the document the registry of the window it is of, with `is_own` as its own.
+pub fn set_registry(mem: &mut Mem, document: Ref<Node>, registry: Ref<Registry>, is_own: bool) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     let of = mem.edit(of);
-    (of.customs, of.has_registry) = (registry, 1);
+    (of.customs, of.has_registry) = (registry, is_own.into());
+}
+
+/// Whether the document may have slots, and shadow roots.
+pub fn has_slots(mem: &Mem, document: Ref<Node>) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).has_slots != 0
+}
+
+pub fn has_shadows(mem: &Mem, document: Ref<Node>) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).has_shadows != 0
+}
+
+fn note_shadows(mem: &mut Mem, document: Ref<Node>, slots: bool, shadows: bool) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    let known = mem.get(of);
+    if slots && known.has_slots == 0 || shadows && known.has_shadows == 0 {
+        let of = mem.edit(of);
+        of.has_slots |= u32::from(slots);
+        of.has_shadows |= u32::from(shadows);
+    }
+}
+
+/// What the document has for `focus`, or none.
+pub(crate) fn focus(mem: &Mem, document: Ref<Node>) -> Ref<Focus> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).focus
+}
+
+pub(crate) fn set_focus(mem: &mut Mem, document: Ref<Node>, focus: Ref<Focus>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).focus = focus;
+}
+
+/// What the document has for `pointed`, or none.
+pub(crate) fn pointed(mem: &Mem, document: Ref<Node>) -> Ref<Pointed> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).pointed
+}
+
+pub(crate) fn set_pointed(mem: &mut Mem, document: Ref<Node>, pointed: Ref<Pointed>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).pointed = pointed;
+}
+
+/// What the document has for `fragment`: the node, wherever it is now, or none.
+pub(crate) fn target(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).target
+}
+
+pub(crate) fn set_target(mem: &mut Mem, document: Ref<Node>, target: Ref<Node>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).target = target;
+}
+
+pub(crate) fn start(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).start
+}
+
+pub(crate) fn set_start(mem: &mut Mem, document: Ref<Node>, start: Ref<Node>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).start = start;
+}
+
+/// What a shadow root has beside its tree.
+pub fn root_state(mem: &Mem, r: Ref<Node>) -> Ref<Root> {
+    debug_assert!(
+        mem.get(r).is(Class::ShadowRoot),
+        "only a shadow root is one"
+    );
+    state(mem.get(r).own_cell(cell::ROOT))
 }
 
 fn note_base(mem: &mut Mem, document: Ref<Node>) {
@@ -568,6 +773,9 @@ pub fn inert_document(mem: &mut Mem, r: Ref<Node>) -> Ref<Node> {
     }
     let (interface, realm) = (document_interface(mem, r), mem.get(of).realm);
     let inert = document(mem, interface, realm);
+    if let Some(customs) = customs(mem, r).some() {
+        set_registry(mem, inert, customs, false);
+    }
     mem.edit(of).inert = inert;
     let of: Ref<State> = state(mem.get(inert).own_cell(cell::STATE));
     mem.edit(of).inert = inert;
@@ -647,7 +855,7 @@ pub fn set_attributes(mem: &mut Mem, r: Ref<Node>, attributes: Ref<Attributes>) 
         };
         mem.edit(r).set_own_cell(cell::ATTRIBUTES, held);
     }
-    Changes::note(mem, r);
+    Changes::note_tree(mem, r);
 }
 
 /// HTML §4.12.3 "template contents", none for another element.
@@ -705,6 +913,22 @@ pub fn custom_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Custom {
     mem.edit(custom)
 }
 
+/// What the element has as a slot, once something of it was asked for.
+pub fn slot(mem: &Mem, r: Ref<Node>) -> Option<&Slot> {
+    let slot = extra(mem, r)?.slot.some();
+    slot.map(|slot| mem.get(slot))
+}
+
+pub fn slot_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Slot {
+    let held = extra(mem, r).and_then(|extra| extra.slot.some());
+    let slot = held.unwrap_or_else(|| {
+        let slot = mem.make::<Slot>(0).0;
+        extra_mut(mem, r).slot = slot;
+        slot
+    });
+    mem.edit(slot)
+}
+
 /// DOM §4.9 "shadow root", none for an element that is no host.
 pub fn shadow(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
     extra(mem, r).map_or(Ref::NONE, |extra| extra.shadow)
@@ -735,8 +959,15 @@ pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>
     if let Some(from) = iterators(mem, mem.get(r).owner()).some() {
         iterators::moves(mem, r, from, document);
     }
+    if let Some(from) = ranges(mem, mem.get(r).owner()).some() {
+        ranges::moves(mem, r, from, document);
+    }
     if has_bases(mem, mem.get(r).owner()) {
         note_base(mem, document);
+    }
+    let old = mem.get(r).owner();
+    if has_slots(mem, old) || has_shadows(mem, old) {
+        note_shadows(mem, document, has_slots(mem, old), has_shadows(mem, old));
     }
     if let Some(customs) = customs(mem, mem.get(r).owner()).some()
         && self::customs(mem, document).is_none()
@@ -746,6 +977,14 @@ pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>
     }
     mem.edit(r)
         .set_own_cell(cell::DOCUMENT, Value::object(document));
+    if mem.get(r).is_a(Kind::Element) {
+        let nodes = attribute_nodes(mem, r);
+        for i in 0..nodes.len() {
+            let of = of_value(nodes.get(mem, i).expect("inside the list"));
+            mem.edit(of)
+                .set_own_cell(cell::DOCUMENT, Value::object(document));
+        }
+    }
 }
 
 /// The number of changes the document had when a style was last asked for on this path.
@@ -795,14 +1034,14 @@ pub fn set_data(mem: &mut Mem, r: Ref<Node>, data: Value) {
     let old = mem.get(r).data();
     observe::changes(mem, r, None, old);
     mem.edit(r).set_own_cell(cell::DATA, data);
-    Changes::note(mem, r);
+    Changes::note_tree(mem, r);
 }
 
 /// DOM §4.2.3 "insert", of a node without a parent, before `before`, a child of `parent`, or behind the last.
 pub fn insert(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>, before: Ref<Node>) {
     link(mem, parent, node, before);
     observe::added(mem, parent, node);
-    Changes::note(mem, parent);
+    Changes::note_tree(mem, parent);
 }
 
 /// `insert` for who notes the change and tells it: a step that inserts many nodes into one parent does it once.
@@ -843,6 +1082,9 @@ pub fn link(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>, before: Ref<Node>
         None if before.is_none() => {}
         None => mem.edit(parent).set_own_cell(cell::FIRST, value(node)),
     }
+    if !ranges(mem, mem.get(parent).owner()).is_none() {
+        ranges::inserted(mem, parent, node, before);
+    }
 }
 
 pub fn append(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>) {
@@ -871,6 +1113,9 @@ fn iterators_leave(mem: &mut Mem, child: Ref<Node>) {
 /// `iterators_leave` for all children that go at once. The standard takes each out before it looks at the next; Chrome 159 looks at
 /// all while they stand, so an iterator may be left with one of them.
 pub fn children_leave(mem: &mut Mem, parent: Ref<Node>) {
+    if let Some(all) = ranges(mem, mem.get(parent).owner()).some() {
+        ranges::children_leave(mem, parent, all);
+    }
     if iterators(mem, mem.get(parent).owner()).is_none() {
         return;
     }
@@ -883,6 +1128,9 @@ pub fn children_leave(mem: &mut Mem, parent: Ref<Node>) {
 
 /// `remove` with "suppressObservers", for who tells the change.
 pub fn unlink(mem: &mut Mem, r: Ref<Node>) {
+    if let Some(all) = ranges(mem, mem.get(r).owner()).some() {
+        ranges::leaves(mem, r, all);
+    }
     iterators_leave(mem, r);
     unlink_told(mem, r);
 }
@@ -905,15 +1153,20 @@ pub fn unlink_told(mem: &mut Mem, r: Ref<Node>) {
         Some(next) => mem.edit(next).set_own_cell(cell::PREVIOUS, value(previous)),
         None => mem.edit(parent).set_own_cell(cell::LAST, value(previous)),
     }
-    Changes::note(mem, parent);
+    Changes::note_tree(mem, parent);
 }
 
 /// The node behind `at` in the order of a walk over `root` and what is in it, children before siblings, and how many levels it
 /// lies deeper (at most one) or higher.
 pub fn after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<(Ref<Node>, i32)> {
-    if let Some(first) = mem.get(at).first().some() {
-        return Some((first, 1));
+    match mem.get(at).first().some() {
+        Some(first) => Some((first, 1)),
+        None => behind(mem, root, at),
     }
+}
+
+/// The same behind all that is in `at`.
+pub fn behind(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<(Ref<Node>, i32)> {
     let (mut at, mut up) = (at, 0);
     while at != root {
         let node = mem.get(at);
@@ -1001,12 +1254,24 @@ impl Changes {
         mem.edit(changes).watch = watch;
     }
 
-    /// Notes that the children, the attributes or the text of `r` changed.
+    /// Notes that a state of `r` changed, or that what it shows was loaded.
     pub fn note(mem: &mut Mem, r: Ref<Node>) {
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
         changes.count = changes.count.wrapping_add(1);
         let at = changes.count as usize % changes.row.len();
         changes.row[at] = value(r);
+    }
+
+    /// Notes that the children, the attributes or the text of `r` changed.
+    pub fn note_tree(mem: &mut Mem, r: Ref<Node>) {
+        Changes::note(mem, r);
+        let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
+        changes.tree = changes.tree.wrapping_add(1);
+    }
+
+    /// The number of the last change that `note_tree` noted.
+    pub fn of_tree(mem: &Mem, document: Ref<Node>) -> u32 {
+        mem.get(Changes::of(mem, document)).tree
     }
 
     /// The number of the document's last change.

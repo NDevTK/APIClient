@@ -1,0 +1,36 @@
+# Google Chrome for Testing 159.0.8154.112
+[object CookieStore] true constructor,delete,get,getAll,onchange,set changed,constructor,deleted
+set "undefined"
+get "{\"domain\":null,\"expires\":null,\"name\":\"a\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"strict\",\"secure\":true,\"value\":\"1\"}"
+by options "{\"domain\":null,\"expires\":null,\"name\":\"a\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"strict\",\"secure\":true,\"value\":\"1\"}"
+all "[{\"domain\":null,\"expires\":null,\"name\":\"a\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"strict\",\"secure\":true,\"value\":\"1\"}]"
+a=1
+change "[\"[object CookieChangeEvent]\", [{\"domain\":null,\"expires\":null,\"name\":\"b\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"lax\",\"secure\":false,\"value\":\"2\"}], [], true, true]"
+delete "[[], [{\"domain\":null,\"name\":\"b\",\"partitioned\":false,\"path\":\"/\",\"secure\":false}]]"
+a=1
+none "null"
+nothing threw TypeError: Failed to execute 'get' on 'CookieStore': CookieStoreGetOptions must not be empty
+no options threw TypeError: Failed to execute 'get' on 'CookieStore': CookieStoreGetOptions must not be empty
+all of a name "[{\"domain\":null,\"expires\":null,\"name\":\"a\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"strict\",\"secure\":true,\"value\":\"1\"}]"
+all of options "[{\"domain\":null,\"expires\":null,\"name\":\"a\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"strict\",\"secure\":true,\"value\":\"1\"}]"
+of the page "{\"domain\":null,\"expires\":null,\"name\":\"a\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"strict\",\"secure\":true,\"value\":\"1\"}"
+of another threw TypeError: Failed to execute 'get' on 'CookieStore': URL must match the document URL
+semicolon threw TypeError: Failed to execute 'set' on 'CookieStore': Cookie was malformed and could not be stored, due to problem(s) while parsing.
+other domain threw TypeError: Failed to execute 'set' on 'CookieStore': Cookie domain must domain-match current host
+dot domain threw TypeError: Failed to execute 'set' on 'CookieStore': Cookie domain cannot start with "."
+no path threw TypeError: Failed to execute 'set' on 'CookieStore': Cookie path must start with "/"
+no name and value threw TypeError: Failed to execute 'set' on 'CookieStore': Cookie name and value both cannot be empty
+equals in the value threw TypeError: Failed to execute 'set' on 'CookieStore': Cookie value cannot contain '=' if the name is empty
+equals in the name threw TypeError: Failed to execute 'set' on 'CookieStore': Cookie name cannot contain '='
+host path threw TypeError: Failed to execute 'set' on 'CookieStore': Cookies with "__Host-" prefix cannot have a non-"/" path
+host domain threw TypeError: Failed to execute 'set' on 'CookieStore': Cookies with "__Host-" prefix cannot have a domain
+both ends threw TypeError: Failed to execute 'set' on 'CookieStore': Cookie expires and maxAge cannot both be specified
+no value threw TypeError: Failed to execute 'set' on 'CookieStore': Failed to read the 'value' property from 'CookieInit': Required member is undefined.
+no site threw TypeError: Failed to execute 'set' on 'CookieStore': Failed to read the 'sameSite' property from 'CookieInit': The provided value 'zz' is not a valid enum value of type CookieSameSite.
+over "\"a=1\""
+lasts "[true, {\"domain\":null,\"expires\":null,\"name\":\"y\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"lax\",\"secure\":true,\"value\":\"1\"}]"
+blanks "[{\"domain\":null,\"expires\":null,\"name\":\"a\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"strict\",\"secure\":true,\"value\":\"1\"}, {\"domain\":null,\"expires\":null,\"name\":\"n\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"strict\",\"secure\":true,\"value\":\"v\"}]"
+no name "[[{\"domain\":null,\"expires\":null,\"name\":\"\",\"partitioned\":false,\"path\":\"/\",\"sameSite\":\"strict\",\"secure\":true,\"value\":\"w\"}], \"a=1\"]"
+same value "1"
+event "[[{\"name\":\"a\",\"value\":\"b\"}], [], \"x\"]"
+path "\"a=2\""

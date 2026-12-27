@@ -1,0 +1,36 @@
+<!doctype html><style>.e{width:50px;height:10px;left:0;position:relative}
+@keyframes k{from{left:0}to{left:50px}}@keyframes m{50%{top:9px;opacity:.5}}@keyframes s{from{margin:1px;animation-timing-function:ease-in}30%,60%{width:70px;color:red!important}to{margin:var(--m)}}
+.t{transition:left 200ms linear,top 80ms 20ms}.n{animation:k 200ms 2 linear}.z{transition:left 0s 60ms}.q{animation:m 100s -50s linear infinite,k 200s 10s both paused}.v{animation:s 1000s -100s}
+.hid{display:none}.fade{transition:opacity 300ms,visibility 300ms;opacity:1}.fade.off{opacity:0;visibility:hidden}.inh{transition:color 300ms linear;color:rgb(0,0,0)}.inh.on{color:rgb(200,100,0)}</style><body>
+<div id=a class="e t"></div><div id=b class=e></div><div id=c class="e z"></div><div id=d class=e></div><div id=o class=e><i id=i class=q>x</i></div><div id=f class="fade off">f</div><div id=p class=inh><b id=in>x</b></div>
+<script>/*print*/
+const names=['transitionrun','transitionstart','transitionend','transitioncancel','animationstart','animationiteration','animationend','animationcancel'];
+const log=(...x)=>print(x.join(' '));
+for(const n of names)document.addEventListener(n,e=>{log(n,e.target.id,e.propertyName||e.animationName,/cancel/.test(n)?e.elapsedTime>=0:e.elapsedTime,e.bubbles,e.cancelable,JSON.stringify(e.pseudoElement),e.constructor.name,e.isTrusted,e.animation.constructor.name,e.animation.effect.target===e.target);Promise.resolve().then(()=>log(' micro',n))});
+const $=id=>document.getElementById(id), cs=id=>getComputedStyle($(id));
+const frame=()=>new Promise(r=>requestAnimationFrame(r)), rest=t=>new Promise(r=>setTimeout(r,t));
+const say=x=>x.constructor.name+' '+(x.transitionProperty||x.animationName||'-')+' '+x.playState+' '+x.pending+' '+x.replaceState+' '+JSON.stringify(x.id);
+const whole=x=>say(x)+' '+JSON.stringify(x.effect.getTiming())+' '+JSON.stringify(x.effect.getComputedTiming())+' '+JSON.stringify(x.effect.getKeyframes());
+(async()=>{await frame();await frame();
+log('before',cs('a').left,$('a').getAnimations().length,cs('i').top,(+cs('i').opacity).toFixed(1),cs('i').left);
+for(const x of $('i').getAnimations()){const t=x.effect.getComputedTiming();log(say(x),t.delay,t.iterations,t.fill,t.duration,t.easing,x.effect.composite,x.effect.pseudoElement,x.effect.target===$('i'),JSON.stringify(x.effect.getKeyframes().map(k=>Object.entries(k).sort().join(' '))))}
+$('a').style.left='100px';$('a').style.top='5px';log('set',$('a').getAnimations().length,'flushed',cs('a').left);
+let an=$('a').getAnimations()[0];log(whole(an),an.startTime,an.currentTime,an.timeline===document.timeline);
+an.ready.then(x=>log('ready',x===an,an.startTime!==null,an.pending));an.finished.then(x=>log('finished',x===an));an.onfinish=e=>log('onfinish',e.constructor.name,e.currentTime,e.bubbles,e.cancelable);
+await rest(400);log('ended',an.playState,$('a').getAnimations().length,cs('a').left);
+log('-- animation');$('b').className='e n';log(whole($('b').getAnimations()[0]));await rest(700);log('ended',$('b').getAnimations().length,cs('b').left);
+log('-- step');$('c').style.left='10px';log(cs('c').left);await rest(200);log(cs('c').left);
+log('-- reversed');$('a').style.left='0px';an=$('a').getAnimations()[0];await rest(50);an.pause();an.currentTime=100;log(cs('a').left);await frame();await frame();an.currentTime=150;log(cs('a').left);
+$('a').style.left='100px';let rev=$('a').getAnimations()[0];log(rev===an,rev.effect.getComputedTiming().duration,JSON.stringify(rev.effect.getKeyframes().map(k=>k.left)));await rest(400);
+log('-- same end');$('a').style.left='0px';an=$('a').getAnimations()[0];$('a').style.top='6px';log($('a').getAnimations().length,$('a').getAnimations()[0]===an);$('a').style.transition='none';log($('a').getAnimations().length,cs('a').left);await rest(100);$('a').style.transition='';
+log('-- hidden');$('a').style.left='50px';log($('a').getAnimations().length);await frame();await frame();$('a').style.display='none';log($('a').getAnimations().length,cs('a').left);$('a').style.left='70px';log($('a').getAnimations().length);$('a').style.display='';log($('a').getAnimations().length,cs('a').left);await rest(300);
+log('-- around');log(document.getAnimations().map(say).join());$('o').className='hid';log($('i').getAnimations().length,document.getAnimations().length);await rest(100);$('o').className='e';log($('i').getAnimations().length,$('o').getAnimations({subtree:true}).length,$('o').getAnimations().length);await rest(100);
+log('-- replaced');const old=$('i').getAnimations();$('i').style.animationName='k, m, s';log($('i').getAnimations().map((x,i)=>say(x)+old.indexOf(x)).join());$('i').style.animationPlayState='running';log($('i').getAnimations().map(say).join());$('i').style.animationDuration='7s';log($('i').getAnimations().map(x=>x.effect.getTiming().duration).join());$('i').remove();log(document.getAnimations().length);await rest(100);
+log('-- fades');$('f').classList.remove('off');log(cs('f').visibility,cs('f').opacity,$('f').getAnimations().map(x=>x.transitionProperty).join());await rest(500);$('f').classList.add('off');log(cs('f').visibility,cs('f').opacity);await rest(500);log(cs('f').visibility,cs('f').opacity);
+log('-- inherited');$('p').classList.add('on');log(cs('p').color,cs('in').color);an=$('p').getAnimations()[0];an.pause();an.currentTime=150;log(cs('p').color,cs('in').color);an.finish();log(cs('in').color);await rest(100);
+log('-- new');const g=document.createElement('div');g.className='e t';g.style.left='1px';document.body.append(g);log(g.getAnimations().length);g.style.left='9px';log(g.getAnimations().length,getComputedStyle(g).left);g.remove();document.body.append(g);g.style.left='20px';log(g.getAnimations().length,getComputedStyle(g).left);await rest(100);
+log('-- rules');const st=document.createElement('style');st.textContent='#d{transition:width 200ms;width:90px}';document.head.append(st);log($('d').getAnimations().length,cs('d').width);await rest(400);log(cs('d').width);const kf=$('d');kf.className='e v';kf.style.setProperty('--m','3px');log(JSON.stringify(kf.getAnimations()[0].effect.getKeyframes().map(k=>Object.entries(k).sort().join(' '))));
+log('-- wide');kf.style.transition='all 200ms';kf.style.cssText+=';padding:4px;border-top:3px solid red;display:inline';log(kf.getAnimations().map(x=>x.transitionProperty||x.animationName).join());await rest(400);
+document.body.remove();log(document.timeline.constructor.name,document.timeline===document.timeline,document.timeline.currentTime<=performance.now());
+})();
+</script>

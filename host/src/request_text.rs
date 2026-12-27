@@ -3,13 +3,16 @@
 //! its example, or, with none, as a placeholder `<name>` that says it has to be filled in; nothing is made up. The values
 //! are the page's and its servers' bytes, so every format quotes them.
 
+use apiclient_net_stack::base::base64::base64_encode;
+use apiclient_net_stack::base::json::json_writer::quoted;
 use std::fmt::Write as _;
 
-use apiclient_view::body::{
-    ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Span, Wire,
-};
+use apiclient_view::body::{ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Wire};
 use apiclient_view::endpoint::ObservedRequest;
-use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Header, Param, Provenance, Root};
+use apiclient_view::surface::{
+    ApiRow, Body, BodyContent, Domain, Header, Location, Param, Provenance,
+};
+use apiclient_view::unknown::{Span, Unknown};
 
 use crate::{plain_words, wire_body};
 
@@ -60,8 +63,8 @@ pub struct Line {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Payload {
     Text(String),
-    /// Base64 of bytes that are no text.
-    Bytes(String),
+    /// Bytes that are no text.
+    Bytes(Vec<u8>),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -74,20 +77,13 @@ pub struct RequestText {
     pub address_values: Vec<(String, String, Mark)>,
     /// Each header with its value and the value's mark.
     pub headers: Vec<(String, String, Mark)>,
-    /// Where the name of each header comes from that has none before the page's code runs, which no request here carries.
-    pub nameless: Vec<String>,
     pub body: Option<Payload>,
     pub body_lines: Vec<Line>,
     pub inputs: Vec<Input>,
     known: Mark,
     origin: String,
-    /// What each input was to be called and its source's spelling, beside `inputs`.
-    asked: Vec<(String, String)>,
-}
-
-/// `s` in a JSON string's quotes.
-fn quoted(s: &str) -> String {
-    serde_json::Value::from(s).to_string()
+    /// What each input was to be called and what it is, beside `inputs`.
+    asked: Vec<(String, Unknown)>,
 }
 
 /// `s` as it stands between a JSON string's quotes.
@@ -126,28 +122,6 @@ pub fn unnamed_part(part: &str) -> String {
     }
 }
 
-/// The spelling of what the code reads of the source `root` in an address's hole `text`, which spells the source without
-/// its braces and the read behind it: `{state.user.id}` of `{state}` is `{state}.user.id`.
-pub fn hole_source(text: &str, root: &str) -> String {
-    let bare = |s: &str| s.trim_start_matches('{').trim_end_matches('}').to_owned();
-    let source = bare(root);
-    match bare(text).strip_prefix(&source) {
-        Some(read) if !read.is_empty() => format!("{{{source}}}{read}"),
-        _ => root.to_owned(),
-    }
-}
-
-/// The last member a source's spelling names, or None: `{state}.user.id` ends in `id`, and a reply's percent-encoded
-/// address in none.
-fn last_member(shape: &str) -> Option<String> {
-    let at = shape.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == ']'))?;
-    if shape[at..].starts_with('%') {
-        return None;
-    }
-    let name = shape[at + 1..].trim_end_matches(']');
-    (!name.is_empty()).then(|| name.to_owned())
-}
-
 /// Whether `sent` can be what `spans` spell: it begins and ends with the page's own bytes there.
 pub fn fits(spans: &[Span], sent: &str) -> bool {
     let known = |s: Option<&Span>| -> String {
@@ -159,15 +133,14 @@ pub fn fits(spans: &[Span], sent: &str) -> bool {
 }
 
 impl RequestText {
-    /// The name of the input whose source is spelled `shape`, `wanted` unless another input has it: noted among the
-    /// inputs where it is a new one.
+    /// The name of the input that is `from`, `wanted` unless another input has it: noted among the inputs where it is a new one.
     fn input(
         &mut self,
         wanted: &str,
-        shape: &str,
+        unknown: &Unknown,
         make: impl FnOnce(String, String) -> Input,
     ) -> String {
-        let held = |(w, s): &(String, String)| w == wanted && s == shape;
+        let held = |(w, u): &(String, Unknown)| w == wanted && u == unknown;
         if let Some(k) = self.asked.iter().position(held) {
             return self.inputs[k].name.clone();
         }
@@ -177,9 +150,9 @@ impl RequestText {
             name = format!("{wanted}-{k}");
             k += 1;
         }
-        let from = plain_words::source(shape, &self.origin);
+        let from = plain_words::unknown(unknown, &self.origin);
         self.inputs.push(make(name.clone(), from));
-        self.asked.push((wanted.to_owned(), shape.to_owned()));
+        self.asked.push((wanted.to_owned(), unknown.clone()));
         name
     }
 
@@ -200,11 +173,11 @@ impl RequestText {
                 ));
                 continue;
             };
-            let name = self.input(wanted, &u.shape, |name, from| Input {
+            let name = self.input(wanted, u, |name, from| Input {
                 name,
                 kind: leaf.map(|l| l.kind),
                 from,
-                attacker: matches!(u.root, Root::Attacker(_)),
+                attacker: u.is_attackers(),
                 example: s.text.clone(),
                 domain: leaf.map(|l| l.domain.clone()).unwrap_or_default(),
                 others: leaf.map(|l| l.others.clone()).unwrap_or_default(),
@@ -389,12 +362,10 @@ impl RequestText {
 
     /// The bytes of a buffer, whose unknown ranges no text can stand in for: known where every range is.
     fn bytes(&mut self, spans: &[ByteSpan]) -> Payload {
-        use base64::Engine as _;
-        let b64 = base64::engine::general_purpose::STANDARD;
         let mut all = Some(Vec::new());
         let mut at = 0u64;
         for s in spans {
-            let bytes = s.base64.as_deref().and_then(|b| b64.decode(b).ok());
+            let bytes = s.bytes.as_deref();
             let end = at.saturating_add(s.length);
             let range = format!("bytes-{at}-{}", end.saturating_sub(1));
             let mark = match (&s.unknown, &bytes) {
@@ -410,12 +381,12 @@ impl RequestText {
                 text: hex.trim_end().to_owned(),
             });
             if let Some(u) = &s.unknown {
-                self.input(&range, &u.shape, |name, from| Input {
+                self.input(&range, u, |name, from| Input {
                     name,
                     kind: None,
                     from,
-                    attacker: matches!(u.root, Root::Attacker(_)),
-                    example: s.base64.is_some().then(|| hex.trim_end().to_owned()),
+                    attacker: u.is_attackers(),
+                    example: s.bytes.is_some().then(|| hex.trim_end().to_owned()),
                     domain: s.domain.clone(),
                     others: Vec::new(),
                 });
@@ -427,7 +398,7 @@ impl RequestText {
             at = end;
         }
         match all {
-            Some(v) => Payload::Bytes(b64.encode(v)),
+            Some(v) => Payload::Bytes(v),
             None => Payload::Text(
                 self.body_lines
                     .iter()
@@ -502,12 +473,10 @@ impl RequestText {
                 return;
             }
             (Encoding::Protobuf | Encoding::Grpc | Encoding::GrpcText, _) => {
-                use base64::Engine as _;
                 self.body_lines = self.wire(b);
-                let b64 = base64::engine::general_purpose::STANDARD;
                 self.body = Some(match (wire_body::encode(b), b.encoding) {
-                    (Some(v), Encoding::GrpcText) => Payload::Text(b64.encode(v)),
-                    (Some(v), _) => Payload::Bytes(b64.encode(v)),
+                    (Some(v), Encoding::GrpcText) => Payload::Text(base64_encode(&v)),
+                    (Some(v), _) => Payload::Bytes(v),
                     (None, _) => {
                         let lines = self.body_lines.iter().map(|l| l.text.as_str());
                         Payload::Text(lines.collect::<Vec<_>>().join("\n"))
@@ -561,60 +530,52 @@ impl RequestText {
         self.body = Some(Payload::Text(text));
     }
 
-    /// The value a param stands as, an unknown one with no example as its placeholder.
-    fn param(&mut self, p: &Param, wanted: &str, spelling: &str, attacker: bool) -> (String, Mark) {
-        let example = p.examples.first().map(|e| e.text.clone());
-        if p.value_class != "unknown" {
-            return (example.unwrap_or_default(), self.known);
-        }
-        let name = self.input(wanted, spelling, |name, from| Input {
+    /// The value a param of the query stands as.
+    fn param(&mut self, p: &Param) -> (String, Mark) {
+        let example = &p.examples.first().expect("a param has its value").text;
+        let Some(unknown) = &p.unknown else {
+            return (example.clone(), self.known);
+        };
+        self.input(&p.name, unknown, |name, from| Input {
             name,
             kind: None,
             from,
-            attacker,
-            example: example.clone(),
+            attacker: unknown.is_attackers(),
+            example: Some(example.clone()),
             domain: p.domain.clone(),
             others: p.examples.iter().skip(1).map(|e| e.text.clone()).collect(),
         });
-        match example {
-            Some(e) => (e, Mark::Example),
-            None => (format!("<{name}>"), Mark::Unknown),
-        }
+        (example.clone(), Mark::Example)
     }
 
-    /// The method: the one the page itself sends here by where the page's code takes it from elsewhere, else a placeholder.
+    /// The method: where the page's code takes it from elsewhere the one that the page itself sends here by, else its example or a
+    /// placeholder.
     fn compose_method(&mut self, a: &ApiRow) {
-        if a.method_known() {
+        let Some(unknown) = &a.method.unknown else {
+            self.method = a.method.spelled();
             return;
-        }
-        let sent = a.sent_here.method.clone();
-        let name = self.input("method", &a.method, |name, from| Input {
+        };
+        let known = a.sent_here.method.clone().or_else(|| a.method.text.clone());
+        let name = self.input("method", unknown, |name, from| Input {
             name,
             kind: None,
             from,
-            attacker: false,
-            example: sent.clone(),
+            attacker: unknown.is_attackers(),
+            example: known.clone(),
             domain: Domain::default(),
             others: Vec::new(),
         });
-        self.method = sent.unwrap_or_else(|| format!("<{name}>"));
+        self.method = known.unwrap_or_else(|| format!("<{name}>"));
     }
 
     /// The header `h` of `a`. One whose unknown has no value stands as the page itself sent it here, where it did.
     fn compose_header(&mut self, a: &ApiRow, h: &Header) {
-        if h.name.contains(['{', '(']) {
-            self.nameless
-                .push(plain_words::source(&h.name, &self.origin));
-            return;
-        }
         let own = |(n, _): &&(String, String)| n.eq_ignore_ascii_case(&h.name);
-        let root = a.attacker.iter().flat_map(|r| &r.headers).any(|r| own(&r));
         let sent = a.sent_here.headers.iter().find(own);
         let sent = sent.map(|(_, v)| v).filter(|v| fits(&h.value, v));
         let (value, mut mark) = self.spans(&h.value, &h.name, None, as_it_is);
-        for i in self.inputs.iter_mut().filter(|i| i.name == h.name) {
-            i.attacker |= root;
-            if mark == Mark::Unknown {
+        if mark == Mark::Unknown {
+            for i in self.inputs.iter_mut().filter(|i| i.name == h.name) {
                 i.example = sent.cloned();
             }
         }
@@ -632,44 +593,31 @@ impl RequestText {
         let (mut out, mut template) = (String::new(), String::new());
         // The last part of the path the page's own bytes name.
         let mut part = "address";
-        for s in &a.address_spans {
-            let (attacker, spelling) = match &s.root {
-                Root::Literal => {
-                    out.push_str(&s.text);
-                    template.push_str(&s.text);
-                    let named = |p: &&str| p.contains(char::is_alphanumeric);
-                    part = s.text.rsplit('/').find(named).unwrap_or(part);
-                    continue;
-                }
-                Root::Attacker(r) => (true, r.as_str()),
-                Root::Other(r) => (false, r.as_str()),
-                Root::Unsourced => (false, s.text.as_str()),
+        for s in &a.address {
+            let Some(unknown) = &s.unknown else {
+                let own = s.text.as_deref().expect("the page's own part has a text");
+                out.push_str(own);
+                template.push_str(own);
+                let named = |p: &&str| p.contains(char::is_alphanumeric);
+                part = own.rsplit('/').find(named).unwrap_or(part);
+                continue;
             };
-            let hole = s.text.trim_start_matches('{').trim_end_matches('}');
-            let spelling = &hole_source(&s.text, spelling);
-            // A hole is called by the member its source names, or else after the part of the path before it.
-            let argument = |m: &String| spelling.contains("orphan") && m.starts_with("arg");
-            let member = last_member(spelling).filter(|m| !argument(m));
+            // It is called by the member it was read from, or else after the part of the path before it.
+            let member = unknown.member().map(str::to_owned);
             let label = member.clone().unwrap_or_else(|| unnamed_part(part));
             let wanted = member.unwrap_or_else(|| format!("{part}-value"));
-            let of = |p: &&Param| p.location == "path" && p.name == hole;
-            let (text, mark) = match a.params.iter().find(of) {
-                Some(p) => self.param(p, &wanted, spelling, attacker),
-                None => (format!("<{wanted}>"), Mark::Unknown),
-            };
+            let (text, mark) = self.spans(std::slice::from_ref(s), &wanted, None, as_it_is);
             let _ = write!(template, "<{label}>");
             self.address_values.push((wanted, text.clone(), mark));
             out.push_str(&text);
         }
         let mut sep = if out.contains('?') { '&' } else { '?' };
-        for p in a.params.iter().filter(|p| p.location == "query") {
-            let (text, mark) =
-                self.param(p, &p.name, &format!("the query param {}", p.name), false);
+        for p in &a.params {
+            let (text, mark) = self.param(p);
             let _ = write!(out, "{sep}{}={text}", p.name);
-            let _ = if p.value_class == "unknown" {
-                write!(template, "{sep}{0}=<{0}>", p.name)
-            } else {
-                write!(template, "{sep}{}={text}", p.name)
+            let _ = match p.unknown.is_some() {
+                true => write!(template, "{sep}{0}=<{0}>", p.name),
+                false => write!(template, "{sep}{}={text}", p.name),
             };
             self.address_values.push((p.name.clone(), text, mark));
             sep = '&';
@@ -691,7 +639,6 @@ impl RequestText {
             template: String::new(),
             address_values: Vec::new(),
             headers: Vec::new(),
-            nameless: Vec::new(),
             body: None,
             body_lines: Vec::new(),
             inputs: Vec::new(),
@@ -712,7 +659,7 @@ impl RequestText {
         } else {
             Mark::Computed
         };
-        let mut r = RequestText::begun(&a.method, known, &a.partition);
+        let mut r = RequestText::begun("", known, &a.partition);
         r.compose_method(a);
         r.compose_address(a);
         for h in &a.headers {
@@ -736,7 +683,7 @@ impl RequestText {
             r.address_values
                 .push((p.name.clone(), value.clone(), Mark::Seen));
             // The address holds its path's own.
-            if p.location == "query" {
+            if p.location == Location::Query {
                 let _ = write!(r.address, "{sep}{}={value}", p.name);
                 sep = '&';
             }
@@ -764,7 +711,7 @@ impl RequestText {
             BodyContent::Sent(s) => {
                 r.body_lines.push(Line {
                     mark: Some(r.known),
-                    text: format!("base64 {s}"),
+                    text: format!("base64 {}", base64_encode(s)),
                 });
                 r.body = Some(Payload::Bytes(s.clone()));
             }
@@ -804,7 +751,7 @@ impl RequestText {
                 let _ = write!(
                     c,
                     " \\\n  --data-binary @<(printf %s {} | base64 -d)",
-                    shell(b)
+                    shell(&base64_encode(b))
                 );
             }
         }
@@ -833,7 +780,7 @@ impl RequestText {
                 let _ = write!(
                     c,
                     ",\n  body: Uint8Array.from(atob({}), (c) => c.charCodeAt(0))",
-                    script(b)
+                    script(&base64_encode(b))
                 );
             }
         }
@@ -915,24 +862,21 @@ fn script(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::body::{Name, Unknown};
-    use apiclient_view::surface::{Body, Example};
+    use crate::record_detail::tests_unknown;
+    use apiclient_view::body::Name;
+    use apiclient_view::surface::Example;
 
-    fn unknown(shape: &str, text: Option<&str>) -> Span {
+    /// What was read from `source`, or from the member `role` of one reply.
+    fn unknown(source: &str, text: Option<&str>) -> Span {
+        let path: &[&str] = if source == ROLE { &["role"] } else { &[] };
         Span {
             text: text.map(str::to_owned),
-            unknown: Some(Unknown {
-                root: Root::Other(shape.to_owned()),
-                shape: shape.to_owned(),
-            }),
+            unknown: Some(tests_unknown(false, source, path)),
         }
     }
 
     fn known(text: &str) -> Span {
-        Span {
-            text: Some(text.to_owned()),
-            unknown: None,
-        }
+        Span::own(text)
     }
 
     fn node(depth: usize, name: Option<&str>, value: NodeValue) -> Node {
@@ -965,7 +909,8 @@ mod tests {
 
     fn record(mime: &str, encoding: Encoding, nodes: Vec<Node>) -> ApiRow {
         let mut a = crate::record_detail::tests_row();
-        a.method = "POST".to_owned();
+        a.method = Span::own("POST");
+        a.address = vec![Span::own("/api/users/42")];
         a.body = Some(Body {
             mime: Some(mime.to_owned()),
             content: BodyContent::Composed(Composed { encoding, nodes }),
@@ -973,7 +918,7 @@ mod tests {
         a
     }
 
-    const ROLE: &str = "{http%3A%2F%2Fa.test%2Fapi%2Forders}.JSON.parse().role";
+    const ROLE: &str = "reply 1 to GET https://a.test/api/orders";
 
     /// A JSON body is written a value a line, an unknown with no example as a placeholder named after its member.
     #[test]
@@ -1030,15 +975,15 @@ mod tests {
     /// placeholder.
     #[test]
     fn a_form_body() {
-        let hole = |shape: &str| leaf(LeafKind::String, vec![unknown(shape, None)]);
+        let hole = |source: &str| leaf(LeafKind::String, vec![unknown(source, None)]);
         let a = record(
             "application/x-www-form-urlencoded",
             Encoding::Form,
             vec![
                 node(0, None, NodeValue::Fields(3)),
                 node(1, Some("a b"), leaf(LeafKind::String, vec![known("1&2")])),
-                node(1, Some("k"), hole("{location.hash}")),
-                node(1, Some("k"), hole("{window.name}")),
+                node(1, Some("k"), hole("location.hash")),
+                node(1, Some("k"), hole("window.name")),
             ],
         );
         let r = RequestText::new(&a);
@@ -1076,22 +1021,24 @@ mod tests {
         assert!(r.curl().contains("-H 'X-Empty;'"));
     }
 
-    /// No request spells the engine's name of an unknown: a header is the page's bytes and a placeholder, or what the page
-    /// itself sent here where that fits, and one with no name yet is told apart.
+    /// No request spells an unknown's source: a header is the page's bytes and a placeholder, or what the page itself sent here
+    /// where that fits.
     #[test]
     fn an_unknown_header_is_a_field() {
         let mut a = record("text/plain", Encoding::Text, Vec::new());
         a.body = None;
-        a.method = "{o(ob@1f#1).method}.normalize a method()".to_owned();
-        let unknown = |shape: &str| unknown(shape, None);
+        a.method = unknown("window.name", None);
+        let unknown = |source: &str| unknown(source, None);
         let header = |name: &str, value: Vec<Span>| Header {
             name: name.to_owned(),
             value,
         };
         a.headers = vec![
-            header("Authorization", vec![known("OAuth "), unknown("{f.arg0}")]),
-            header("Client-ID", vec![unknown("{o(ob@1f#1).id}")]),
-            header("{o(ob@1f#1)}.[[Keys]]", vec![unknown("{f.arg1}")]),
+            header(
+                "Authorization",
+                vec![known("OAuth "), unknown("location.hash")],
+            ),
+            header("Client-ID", vec![unknown("location.search")]),
         ];
         a.sent_here.headers = vec![
             ("client-id".to_owned(), "k1".to_owned()),
@@ -1109,9 +1056,12 @@ mod tests {
                 ("Client-ID: k1".to_owned(), Mark::Seen),
             ]
         );
-        assert_eq!((&r.method[..], r.nameless.len()), ("<method>", 1));
+        assert_eq!(r.method, "<method>");
         for copy in [r.curl(), r.fetch(), r.http().expect("a host")] {
-            assert!(!copy.contains("ob@") && !copy.contains("arg"), "{copy}");
+            assert!(
+                !copy.contains("location") && !copy.contains("window"),
+                "{copy}"
+            );
         }
         a.sent_here.method = Some("POST".to_owned());
         assert_eq!(RequestText::new(&a).method, "POST");
@@ -1133,42 +1083,23 @@ mod tests {
         }
     }
 
-    /// A value read out of a reply is called by its member, and never by a piece of the reply's address.
-    #[test]
-    fn a_reply_members_name() {
-        let reply = "http%3A%2F%2Fa.test%2Fapi%2Fme";
-        let read = hole_source(&format!("{{{reply}.JSON.parse().id}}"), reply);
-        assert_eq!(read, format!("{{{reply}}}.JSON.parse().id"));
-        assert_eq!(last_member(&read).as_deref(), Some("id"));
-        assert_eq!(hole_source(&format!("{{{reply}}}"), reply), reply);
-        assert_eq!(last_member(reply), None);
-        assert_eq!(
-            plain_words::source(&read, "http://a.test"),
-            "the reply of /api/me, field id"
-        );
-    }
-
     /// The query joins the address, each param's example in place, and a path hole is called by its member.
     #[test]
     fn an_address() {
         let mut a = record("text/plain", Encoding::Text, Vec::new());
         a.body = None;
-        let hole = "{{state}.user.id}";
-        a.address_spans = [
-            ("/api/users/", Root::Literal),
-            (hole, Root::Other("{state}.user.id".to_owned())),
-        ]
-        .into_iter()
-        .map(|(t, root)| apiclient_view::surface::Segment {
-            text: t.to_owned(),
-            provenance: Provenance::Observed,
-            root,
-        })
-        .collect();
+        let id = tests_unknown(false, ROLE, &["user", "id"]);
+        a.address = vec![
+            Span::own("/api/users/"),
+            Span {
+                text: None,
+                unknown: Some(id),
+            },
+        ];
         a.params = vec![Param {
             name: "limit".to_owned(),
-            location: "query".to_owned(),
-            value_class: "concrete".to_owned(),
+            location: Location::Query,
+            unknown: None,
             examples: vec![Example {
                 text: "20".to_owned(),
                 provenance: Provenance::Observed,

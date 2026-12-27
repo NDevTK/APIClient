@@ -10,8 +10,9 @@ use crate::map::Map;
 use crate::measure;
 use crate::object::{Accessor, Class, Environment, Object, ObjectValue, flag, function, tag};
 use crate::operate::{self, Fault, Kind};
-use crate::property::{Descriptor, Got, Key, Property, Put};
+use crate::property::{Descriptor, Got, Key, Property, Put, elements};
 use crate::realm::Intrinsic;
+use crate::spot::{self, Sort, Spot};
 use crate::store::{
     ACCESSOR, CONFIGURABLE, DICTIONARY, ENUMERABLE, HIDDEN, Name, PLAIN, Store, WRITABLE,
 };
@@ -32,9 +33,9 @@ record! {
 
 impl Lexical {
     /// Of a binding that another module exports, for the cell of the name that imports it.
-    pub fn of(mem: &mut Mem, home: Ref<Environment>, index: u16) -> Value {
+    pub fn of(mem: &mut Mem, home: Ref<Environment>, index: u32) -> Value {
         let (r, new) = mem.make::<Lexical>(0);
-        (new.constant, new.index, new.home) = (1, index.into(), home);
+        (new.constant, new.index, new.home) = (1, index, home);
         Value::handle::<{ tag::STATE }, _>(r)
     }
 }
@@ -46,7 +47,7 @@ pub fn imported(mem: &Mem, cell: Value) -> Value {
     match cell.as_handle::<{ tag::STATE }, Lexical>() {
         Some(r) => {
             let of = mem.get(r);
-            Environment::get(mem, of.home, of.index as u16)
+            Environment::get(mem, of.home, of.index)
         }
         None => cell,
     }
@@ -101,8 +102,25 @@ impl Interpreter<'_> {
     }
 
     pub fn unary(&mut self, mem: &mut Mem, how: Unary, a: Value) -> Result<Value, Fault> {
+        // A text is its own text and its own key, and an unknown one is found by its handle.
+        if matches!(how, Unary::Text | Unary::Key) && unknown::sort(mem, a) == Some(Sort::Text) {
+            return Ok(unknown::known(mem, a).unwrap_or(a));
+        }
         let store = self.store;
-        unknown::operate(mem, [a], |mem, [a]| convert::at_once(store, mem, how, a))
+        if how == Unary::Text
+            && let Some(is) = unknown::known(mem, a)
+        {
+            return convert::said_of(store, mem, a, is);
+        }
+        let v = unknown::operate(mem, [a], |mem, [a]| convert::at_once(store, mem, how, a))?;
+        match how {
+            Unary::Text => unknown::always(mem, v, Sort::Text),
+            // What is no BigInt for sure becomes a number.
+            Unary::BigInt | Unary::Key => {}
+            _ if unknown::sort(mem, a).is_some() => unknown::always(mem, v, Sort::Number),
+            _ => {}
+        }
+        Ok(v)
     }
 
     /// ECMAScript §13.4 Update Expressions: the number or the BigInt `a` with `by` added, which is 1 or -1.
@@ -184,6 +202,12 @@ impl Interpreter<'_> {
     #[inline(never)]
     pub fn property(&mut self, mem: &mut Mem, from: Value, name: Name, slot: usize) -> Slow<Value> {
         let got = if let Some(r) = from.as_object() {
+            if name == Name::LENGTH && spot::is_open(mem, r) {
+                return Err(Leave::Call(
+                    Machine::GetValue,
+                    operands([from, Value::name(name.0)]),
+                ));
+            }
             self.get_at(mem, r, name, slot)
         } else if text::is_text(from) {
             if name == Name::LENGTH {
@@ -202,14 +226,23 @@ impl Interpreter<'_> {
             let error = self.nothing_read(mem, from, Key::Name(name));
             return Err(Leave::Throw(error));
         };
-        self.reached(got, from, Key::Name(name))
+        self.reached(mem, got, from, Key::Name(name))
     }
 
     /// The value that reading came to, or the getter's or the proxy's turn.
-    fn reached(&self, got: Got, receiver: Value, key: Key) -> Slow<Value> {
+    fn reached(&self, mem: &mut Mem, got: Got, receiver: Value, key: Key) -> Slow<Value> {
         match got {
             Got::Value(v) => Ok(v),
-            Got::Absent => Ok(Value::UNDEFINED),
+            // The machine asks, and reads again.
+            Got::Ask(_) => {
+                let given = [receiver, key.kept(), receiver];
+                Err(Leave::Call(Machine::GetValue, operands(given)))
+            }
+            Got::Absent => {
+                let of = receiver.as_object();
+                let lacks = of.and_then(|r| Spot::lacks(mem, r, key));
+                Ok(lacks.unwrap_or(Value::UNDEFINED))
+            }
             Got::Getter(getter) => Err(call(getter, receiver, Args::NONE)),
             Got::Proxy(proxy) => {
                 let given = [Value::object(proxy), key.kept(), receiver];
@@ -230,9 +263,16 @@ impl Interpreter<'_> {
                 return Err(Leave::Throw(error));
             }
             let got = self.get_of(mem, known, key);
-            return self.reached(got, known, key);
+            return self.reached(mem, got, known, key);
         }
         let known = unknown::example(mem, from);
+        if self.may_be_another(mem, from, known, key) {
+            return Err(Leave::Call(Machine::OfSpot, operands([from, key.kept()])));
+        }
+        if let Some(any) = self.of_every(mem, from, key) {
+            let got = self.get_of(mem, any, key);
+            return self.reached(mem, got, from, key);
+        }
         let known = known.filter(|v| *v != Value::UNDEFINED && *v != Value::NULL);
         let example = match known.map(|v| self.get_of(mem, v, key)) {
             Some(Got::Value(v)) => v,
@@ -244,6 +284,18 @@ impl Interpreter<'_> {
             measure::measure(mem, v, from, None);
         }
         Ok(v)
+    }
+
+    /// Any value of the sort that an unknown is known to be of, where the property is one that all values of the sort have from their
+    /// prototype or lack: none of a text's own.
+    fn of_every(&self, mem: &Mem, from: Value, key: Key) -> Option<Value> {
+        let sort = unknown::sort(mem, from)?;
+        let is_own = match key {
+            Key::Name(name) => name == Name::LENGTH,
+            Key::Index(_) | Key::Open(_) => true,
+        };
+        (sort != Sort::Nothing && !(sort == Sort::Text && is_own))
+            .then(|| unknown::of_sort(mem, from))?
     }
 
     #[inline(never)]
@@ -284,7 +336,7 @@ impl Interpreter<'_> {
             Put::Refused(why) if strict => Err(Leave::Throw(self.refused(mem, why, key, into))),
             Put::Refused(_) => Ok(()),
             Put::Setter(setter) => Err(call(setter, into, Args::of_slice(mem, &[value]))),
-            Put::Proxy(_) | Put::Length | Put::Element(..) => {
+            Put::Proxy(_) | Put::Length | Put::Element(..) | Put::Ask(_) => {
                 Err(self.write_by_machine(into, key, value, strict))
             }
         }
@@ -309,7 +361,7 @@ impl Interpreter<'_> {
             return self.unit_at(mem, from, index);
         }
         let got = self.get_of(mem, from, key);
-        self.reached(got, from, key)
+        self.reached(mem, got, from, key)
     }
 
     fn unit_at(&mut self, mem: &mut Mem, v: Value, index: u32) -> Slow<Value> {
@@ -321,10 +373,17 @@ impl Interpreter<'_> {
     }
 
     /// `from[key]` where one of the two is unknown: of those the path has settled the property, and otherwise an unknown.
-    fn item_of_unknown(&mut self, mem: &mut Mem, from: Value, key: Value) -> Slow<Value> {
+    pub(crate) fn item_of_unknown(
+        &mut self,
+        mem: &mut Mem,
+        from: Value,
+        key: Value,
+    ) -> Slow<Value> {
         if let (Some(from), Some(key)) = (unknown::known(mem, from), unknown::known(mem, key)) {
             return Err(Leave::Call(Machine::GetValue, operands([from, key])));
         }
+        // What the path has settled one of them to be, an object as well.
+        let [from, key] = [from, key].map(|v| unknown::known(mem, v).unwrap_or(v));
         let known = unknown::example(mem, from).zip(unknown::example(mem, key));
         if known.is_some_and(|known| text::is_text(known.0))
             && let Some(at) = unknown::known(mem, key).and_then(Value::as_int)
@@ -336,12 +395,75 @@ impl Interpreter<'_> {
                 operands([from, Value::int(at)]),
             ));
         }
-        if let (Some(_), Some((_, example))) = (from.as_object(), known)
-            && text::is_text(example)
+        if let Some(key) =
+            unknown::known(mem, key).filter(|key| !matches!(operate::kind(*key), Kind::Object(_)))
+        {
+            let of = self.key(mem, key);
+            if self.may_be_another(mem, from, known.map(|known| known.0), of) {
+                return Err(Leave::Call(Machine::OfSpot, operands([from, of.kept()])));
+            }
+            if self.of_every(mem, from, of).is_some() {
+                return self.property_of_unknown(mem, from, of);
+            }
+        }
+        if let (Some(r), Some((_, example))) = (from.as_object(), known)
+            && (text::is_text(example) || self.has_objects(mem, r, example))
         {
             return Err(Leave::Call(Machine::MemberOf, operands([from, key])));
         }
         Ok(self.item_by_example(mem, from, key))
+    }
+
+    /// Whether the element at `index` or the first one is an object. Which of the objects an unknown number names is asked, since each is itself;
+    /// of other values the one there is an unknown made of the number, as a table of a cipher gives them.
+    fn has_objects(&self, mem: &Mem, r: Ref<Object>, index: Value) -> bool {
+        let Some(elements) = elements(mem, r).filter(|_| index.as_number().is_some()) else {
+            return false;
+        };
+        let elements = mem.get(elements);
+        if elements.sparse.some().is_some() {
+            return false;
+        }
+        let list = elements.list;
+        let at = index.as_int().and_then(|at| u32::try_from(at).ok());
+        let is_object = |at: u32| list.get(mem, at).is_some_and(|v| v.as_object().is_some());
+        at.is_some_and(is_object) || is_object(0)
+    }
+
+    /// Whether `from` stands in a JSON text whose value there has no such property, so that another may be what the page expects.
+    /// Of a text it does not say that, as pages look for members of theirs in any value that they are given, unless the text is all of the
+    /// JSON: that is as well one that holds what the page looks for.
+    fn may_be_another(
+        &mut self,
+        mem: &mut Mem,
+        from: Value,
+        example: Option<Value>,
+        key: Key,
+    ) -> bool {
+        let Some(spot) = spot::of(mem, from) else {
+            return false;
+        };
+        let is_whole = mem.get(spot).above.is_none();
+        let example = example.filter(|v| *v != Value::UNDEFINED && *v != Value::NULL);
+        example.is_none_or(|v| {
+            (is_whole || !text::is_text(v)) && matches!(self.get_of(mem, v, key), Got::Absent)
+        })
+    }
+
+    /// What a page that reads this property of a value takes it for: an array where arrays have it and texts do not, or both do.
+    pub fn expected(&mut self, mem: &mut Mem, key: Key) -> Sort {
+        let realm = mem.get(self.realm);
+        let (texts, lists) = (
+            realm.text_prototype,
+            self.intrinsic(mem, Intrinsic::ArrayPrototype),
+        );
+        let mut has = |r| self.own(mem, r, key).is_some();
+        match key {
+            Key::Index(_) => Sort::List,
+            key if has(lists) && key != Key::Name(Name::CONSTRUCTOR) => Sort::List,
+            key if has(texts) && key != Key::Name(Name::CONSTRUCTOR) => Sort::Text,
+            _ => Sort::Members,
+        }
     }
 
     /// `from[key]` of the examples, as an unknown made of the two.
@@ -357,7 +479,7 @@ impl Interpreter<'_> {
             match self.get_of(mem, from, key) {
                 Got::Value(v) => v,
                 Got::Absent => Value::UNDEFINED,
-                Got::Getter(_) | Got::Proxy(_) => Value::HOLE,
+                Got::Getter(_) | Got::Proxy(_) | Got::Ask(_) => Value::HOLE,
             }
         });
         unknown::derived(mem, &[from, key], example)
@@ -391,7 +513,7 @@ impl Interpreter<'_> {
             return false;
         }
         let key = self.key(mem, key);
-        self.delete(mem, r, key)
+        self.asks_name(mem, r, key).is_none() && self.delete(mem, r, key)
     }
 
     /// ECMAScript §13.10.1 Runtime Semantics: Evaluation of `key in of`, or none where a machine finds it.
@@ -401,7 +523,11 @@ impl Interpreter<'_> {
             return None;
         }
         let key = self.key(mem, key);
-        self.has(mem, r, key).ok()
+        let has = match self.get(mem, r, key) {
+            Got::Proxy(_) | Got::Ask(_) => return None,
+            got => !matches!(got, Got::Absent),
+        };
+        (has || !Spot::may_have(mem, r, key)).then_some(has)
     }
 
     /// Whether what a `for`-`in` walks still has a key.
@@ -427,7 +553,7 @@ impl Interpreter<'_> {
     ) -> Slow<Value> {
         if let Some(r) = self.lexical(mem, name) {
             let of = mem.get(r);
-            let value = Environment::get(mem, of.home, of.index as u16);
+            let value = Environment::get(mem, of.home, of.index);
             if value == Value::HOLE {
                 return Err(Leave::Throw(self.early(mem, Value::name(name.0))));
             }
@@ -446,7 +572,7 @@ impl Interpreter<'_> {
                 &text,
             )));
         }
-        self.reached(got, Value::object(global), Key::Name(name))
+        self.reached(mem, got, Value::object(global), Key::Name(name))
     }
 
     fn lexical(&self, mem: &Mem, name: Name) -> Option<Ref<Lexical>> {
@@ -473,7 +599,7 @@ impl Interpreter<'_> {
     ) -> Slow<()> {
         if let Some(r) = self.lexical(mem, name) {
             let of = mem.get(r);
-            let (home, index, constant) = (of.home, of.index as u16, of.constant != 0);
+            let (home, index, constant) = (of.home, of.index, of.constant != 0);
             if Environment::get(mem, home, index) == Value::HOLE {
                 return Err(Leave::Throw(self.early(mem, Value::name(name.0))));
             }
@@ -553,7 +679,7 @@ impl Interpreter<'_> {
         mem: &mut Mem,
         name: Name,
         home: Ref<Environment>,
-        index: u16,
+        index: u32,
         constant: bool,
     ) -> Slow<()> {
         let key = Key::Name(name);
@@ -565,7 +691,7 @@ impl Interpreter<'_> {
             return Err(self.declared(mem, name));
         }
         let (r, new) = mem.make::<Lexical>(0);
-        (new.constant, new.index, new.home) = (u16::from(constant), u32::from(index), home);
+        (new.constant, new.index, new.home) = (u16::from(constant), index, home);
         let lexicals = mem.get(self.realm).lexicals;
         let v = Value::handle::<{ tag::STATE }, _>(r);
         self.add(mem, lexicals, key, v, PLAIN);
@@ -582,12 +708,20 @@ impl Interpreter<'_> {
         value: Value,
         member: Member,
     ) -> Slow<()> {
-        let Some(key) = Assumed::Member.of(mem, self.path, key) else {
-            return gap(Assumed::Member.words());
-        };
         let r = object
             .as_object()
             .expect("a literal, a class or an instance");
+        let is_open = unknown::known(mem, key).is_none()
+            && unknown::sort(mem, key) == Some(Sort::Text)
+            && convert::takes_unknown_names(mem, r);
+        let key = if is_open {
+            Some(key)
+        } else {
+            Assumed::Member.of(mem, self.path, key)
+        };
+        let Some(key) = key else {
+            return gap(Assumed::Member.words());
+        };
         let key = self.key(mem, key);
         let accessor = |get, set, enumerable| Descriptor {
             get,
@@ -707,6 +841,9 @@ impl Interpreter<'_> {
             function::ENVIRONMENT,
             Value::handle::<{ tag::ENVIRONMENT }, _>(outer),
         );
+        if self.is_inner {
+            object.raise(flag::INNER);
+        }
         Object::set_cell(mem, r, function::PROTOTYPE, own_prototype);
         Object::set_cell(mem, prototype, 0, Value::object(r));
         self.set_field(mem, r, Name::HOME_OBJECT, own_prototype);

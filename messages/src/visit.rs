@@ -29,6 +29,7 @@ record! {
         pub before: u32,
         pub behind: u32,
         pub browser: Browser,
+        pub window: Window,
         /// When the page begins, in milliseconds since 1970, which its clock counts from.
         pub time: u64,
         /// The value of the response's header `Refresh`, or empty.
@@ -49,8 +50,71 @@ record! {
         /// `navigator.languages`, the most preferred first.
         pub languages: List<Str<64>, 64>,
         /// The IANA name of the machine's time zone.
-        pub time_zone: Str<64>,
+                pub time_zone: Str<64>,
+        pub hints: Hints,
     }
+}
+
+record! {
+    /// `navigator.userAgentData`: User-Agent Client Hints §3.
+    pub struct Hints {
+        /// Each with its version and its full version.
+        pub brands: List<Brand, 16>,
+        pub full_version: Str<64>,
+        pub platform: Str<64>,
+        pub platform_version: Str<64>,
+        pub architecture: Str<64>,
+        pub bitness: Str<64>,
+        pub model: Str<64>,
+        /// With a space between two.
+        pub form_factors: Str<256>,
+        pub mobile: bool,
+        pub wow64: bool,
+    }
+}
+
+record! {
+    pub struct Brand {
+        pub name: Str<64>,
+        pub version: Str<64>,
+        pub full_version: Str<64>,
+    }
+}
+
+record! {
+    /// What the person has the page in, in CSS pixels.
+    pub struct Window {
+        /// `innerWidth` and `innerHeight`.
+        pub page: Size,
+        /// `outerWidth` and `outerHeight`.
+        pub whole: Size,
+        pub screen: Size,
+    }
+}
+
+record! {
+    pub struct Size {
+        pub width: u32,
+        pub height: u32,
+    }
+}
+
+impl Window {
+    /// Chrome's window of 1280 by 720 on a common screen: for a page that no window shows.
+    pub const COMMON: Window = Window {
+        page: Size {
+            width: 1280,
+            height: 720,
+        },
+        whole: Size {
+            width: 1280,
+            height: 807,
+        },
+        screen: Size {
+            width: 1920,
+            height: 1080,
+        },
+    };
 }
 
 record! {
@@ -58,6 +122,97 @@ record! {
     pub struct Item {
         pub key: Text,
         pub value: Text,
+    }
+}
+
+choice! {
+    /// What the person does to the page that they have before them.
+    pub enum Input {
+        /// The window that the page is in has these sizes from now on.
+        Window { window: Window, } = 1,
+        Pointer { pointer: Pointer, } = 2,
+        Key { key: Key, } = 3,
+        /// They go to another entry of the session history that is of this document.
+        Goes { delta: Delta, } = 4,
+    }
+}
+
+record! {
+    /// Pointer Events 4 §11.1 MouseEvent interface, in CSS pixels.
+    pub struct Pointer {
+        pub act: Act,
+        /// Where it is in the page's window, and on the screen.
+        pub at: Place,
+        pub screen: Place,
+        /// How far it came since the act before.
+        pub moved: Place,
+        /// `buttons` behind the act.
+        pub buttons: u32,
+        pub keys: Keys,
+    }
+}
+
+choice! {
+    pub enum Act {
+        Move = 1,
+        /// It went out of the page.
+        Leave = 2,
+        /// `button`, and how many presses there were in a row with this one.
+        Press { button: u32, clicks: u32, } = 3,
+        Release { button: u32, clicks: u32, } = 4,
+        /// How far the wheel turns, to the right and down.
+        Wheel { by: Place, } = 5,
+    }
+}
+
+record! {
+    /// UI Events §3.5.1 Interface KeyboardEvent.
+    pub struct Key {
+        pub is_down: bool,
+        pub key: Str<32>,
+        pub code: Str<32>,
+        /// `keyCode` and `location`.
+        pub number: u32,
+        pub location: u32,
+        pub repeats: bool,
+        /// What it types, a carriage return for Enter, or nothing.
+        pub text: Str<32>,
+        pub keys: Keys,
+    }
+}
+
+record! {
+    /// The keys that are down and change what another key or the pointer does.
+    pub struct Keys {
+        pub alt: bool,
+        pub control: bool,
+        pub meta: bool,
+        pub shift: bool,
+    }
+}
+
+/// So far to the right and down, or so much further where it is a way: in pixels of any size, so either may have a fraction or be less
+/// than none.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct Place(pub f64, pub f64);
+
+// No place that is read is a NaN.
+impl Eq for Place {}
+
+impl Field for Place {
+    const MOST: usize = 2 * u64::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.to_bits().write(to);
+        self.1.to_bits().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Place, Wrong> {
+        let mut side = || {
+            let side = f64::from_bits(u64::read(from)?);
+            side.is_finite().then_some(side).ok_or(Wrong::Infinite)
+        };
+        Ok(Place(side()?, side()?))
     }
 }
 
@@ -81,6 +236,10 @@ choice! {
         Reloads = 8,
         /// It goes so many entries on, or back, to one of another document.
         Goes { delta: Delta, } = 9,
+        /// The page's icon is another, or it has none where the address is empty.
+        Icon { address: Text, } = 10,
+        /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`.
+        Cursor { name: Str<16>, } = 11,
     }
 }
 
@@ -164,7 +323,20 @@ impl Opens {
                 platform: Str::new("")?,
                 languages: List::new(Vec::new())?,
                 time_zone: Str::new("UTC")?,
+                hints: Hints {
+                    brands: List::new(Vec::new())?,
+                    full_version: Str::new("")?,
+                    platform: Str::new("")?,
+                    platform_version: Str::new("")?,
+                    architecture: Str::new("")?,
+                    bitness: Str::new("")?,
+                    model: Str::new("")?,
+                    form_factors: Str::new("")?,
+                    mobile: false,
+                    wow64: false,
+                },
             },
+            window: Window::COMMON,
             refresh: none(),
             seed: 0,
             secret: [0; 4],
@@ -221,6 +393,19 @@ mod tests {
         assert_eq!(Long::of(&bytes), Ok(title(LONGEST - 100)));
         assert_eq!(title(LONGEST).bytes(), None);
         assert!(Long::most(1) < Long::most(3));
+    }
+
+    #[test]
+    fn a_place_is_somewhere() {
+        let read = |place: Place| {
+            let mut bytes = Vec::new();
+            place.write(&mut bytes);
+            Piece::whole::<Place>(&bytes)
+        };
+        assert_eq!(read(Place(-1.5, 40.0)), Ok(Place(-1.5, 40.0)));
+        for nowhere in [f64::NAN, f64::INFINITY] {
+            assert_eq!(read(Place(0.0, nowhere)), Err(Wrong::Infinite));
+        }
     }
 
     #[test]

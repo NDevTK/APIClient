@@ -50,43 +50,33 @@ pub const LINK: &[Built] = &[
         |s| {
             let colon =
                 |s: &mut Step<'_, '_>| Next::Return(Value::name(s.interpreter.store.name(":").0));
-            read(s, |s| front(s, |front| front.protocol().into()), colon)
+            read(s, |s| front(s, |front| front.protocol()), colon)
         },
         |s| write(s, |s| url::write_front(s, Url::set_protocol)),
     ),
     part(
         "username",
-        |s| read(s, |s| front(s, |front| front.username().into()), none),
+        |s| read(s, |s| front(s, |front| front.username()), none),
         |s| write(s, |s| url::write_front(s, Url::set_username)),
     ),
     part(
         "password",
-        |s| read(s, |s| front(s, |front| front.password().into()), none),
+        |s| read(s, |s| front(s, |front| front.password()), none),
         |s| write(s, |s| url::write_front(s, Url::set_password)),
     ),
     part(
         "host",
-        |s| read(s, |s| front(s, |front| front.host().into()), none),
+        |s| read(s, |s| front(s, |front| front.host()), none),
         |s| write(s, |s| url::write_front(s, Url::set_host)),
     ),
     part(
         "hostname",
-        |s| read(s, |s| front(s, |front| front.host_name().into()), none),
+        |s| read(s, |s| front(s, |front| front.host_name()), none),
         |s| write(s, |s| url::write_front(s, Url::set_hostname)),
     ),
     part(
         "port",
-        |s| {
-            read(
-                s,
-                |s| {
-                    front(s, |front| {
-                        front.port().map_or(String::new(), |port| port.to_string())
-                    })
-                },
-                none,
-            )
-        },
+        |s| read(s, |s| front(s, |front| front.port()), none),
         |s| write(s, |s| url::write_front(s, Url::set_port)),
     ),
     part(
@@ -113,14 +103,14 @@ pub const TEXT: &[Built] = &[Built {
     sets: Some(Act::Steps(0, node::set_text_content)),
 }];
 
-fn front(s: &mut Step<'_, '_>, read: fn(Front<'_>) -> String) -> Next {
-    let text = url_record::front(s.interpreter.store, s.mem, url::address_of(s), read);
-    Next::Return(renderer_js::text::of_str(s.mem, &text))
+fn front(s: &mut Step<'_, '_>, read: for<'a> fn(Front<'a>) -> &'a str) -> Next {
+    let (store, address) = (s.interpreter.store, url::address_of(s));
+    Next::Return(url_record::part_of_front(store, s.mem, address, read))
 }
 
 fn origin(s: &mut Step<'_, '_>) -> Next {
-    let url = url_record::url(s.interpreter.store, s.mem, url::address_of(s));
-    Next::Return(renderer_js::text::of_str(s.mem, &url.origin().to_string()))
+    let (store, address) = (s.interpreter.store, url::address_of(s));
+    Next::Return(url_record::origin(store, s.mem, address))
 }
 
 fn none(_: &mut Step<'_, '_>) -> Next {

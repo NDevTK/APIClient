@@ -2,26 +2,27 @@
 //! waits for the answer, and what it was for goes on then.
 
 use crate::address::{self, Resolved};
+use crate::canvas;
 use crate::element;
+use crate::frames;
 use crate::given::{Given, GivenText};
+use crate::image;
+use crate::imports;
 use crate::links;
-use crate::member::{Act, Built, FACTORY, attribute, does, steps, thread, web};
+use crate::member::{Act, Built, attribute, does, web};
 use crate::module;
-use crate::platform;
+use crate::player;
 use crate::request::{self, How, Request, Use, request};
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
-use crate::{view, window};
+use crate::window;
 use renderer_dom::node::{self, Node, flag as node_flag};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
-use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
-use renderer_js::need;
-use renderer_js::object::{Class, ObjectValue, Row, tag};
+use renderer_js::object::{Class, ObjectValue};
 use renderer_js::operate::Fault;
-use renderer_js::property;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
@@ -36,7 +37,7 @@ pub enum Prepared {
     Blocks(Ref<Request>),
 }
 
-fn is_script(mem: &Mem, r: Ref<Node>) -> bool {
+pub fn is_script(mem: &Mem, r: Ref<Node>) -> bool {
     let node = mem.get(r);
     let is_named =
         |name: QName| name == QName::html(Name::SCRIPT) || name == QName::svg(Name::SCRIPT);
@@ -48,7 +49,7 @@ pub fn may_start(mem: &Mem, r: Ref<Node>) -> bool {
     is_script(mem, r) && !mem.get(r).has(node_flag::STARTED)
 }
 
-fn attribute_of(
+pub fn attribute_of(
     interpreter: &Interpreter<'_>,
     mem: &Mem,
     r: Ref<Node>,
@@ -107,10 +108,11 @@ pub fn changed(
 ) {
     const SRC: QName = QName::plain(Name::SRC);
     links::changed(interpreter, mem, r, name);
-    let is_image = mem.get(r).name() == QName::html(Name::IMG);
-    if name == SRC && is_image {
-        update_image(interpreter, mem, r);
-    } else if is_set && mem.get(r).name() == QName::html(Name::SCRIPT) {
+    image::changed(interpreter, mem, r, name);
+    frames::changed(interpreter, mem, r, name);
+    player::changed(interpreter, mem, r, name, is_set);
+    canvas::changed(interpreter, mem, r, name);
+    if is_set && mem.get(r).name() == QName::html(Name::SCRIPT) {
         if name == SRC && may_start(mem, r) && is_connected(mem, r) {
             let prepared = prepare(interpreter, mem, r, false);
             debug_assert!(
@@ -305,7 +307,7 @@ pub fn fail(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
 }
 
 /// Asks for what an element names, or tells it that the address is none.
-fn ask(
+pub fn ask(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
@@ -324,7 +326,7 @@ fn ask(
 }
 
 /// Puts a request where the page waits for its kind.
-fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<Request>) {
+pub fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<Request>) {
     let (all, me) = (tasks::of(interpreter, mem), request::value(r));
     let of = mem.edit(all);
     match purpose {
@@ -338,45 +340,8 @@ fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<Requ
             let deferred = of.deferred.push(mem, me);
             mem.edit(all).deferred = deferred;
         }
-        Use::Image => of.images += 1,
+        Use::Image | Use::Backdrop => of.images += 1,
         _ => {}
-    }
-}
-
-/// HTML §4.8.4.3.5 "update the image data" of an img element whose attribute `src` was set, or that was made with one.
-///
-/// Residual: `srcset`, `sizes` and a picture's sources choose among addresses by what layout knows; until layout is joined the
-/// attribute `src` is the one. What an image is, its size and its pixels, comes with the images of canvas.
-pub fn update_image(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
-    if mem.get(r).owner() != window::document(interpreter, mem) {
-        return;
-    }
-    let key = thread(interpreter).request;
-    // "Abort the image request" for what the element asked before.
-    if let Some(old) = interpreter.own_name(mem, r, key) {
-        let old = request(old.value);
-        if mem.get(old).answer == Value::HOLE {
-            let (all, purpose) = (tasks::of(interpreter, mem), mem.get(old).purpose());
-            request::cancel(interpreter, mem, old);
-            let of = mem.edit(all);
-            of.images -= u32::from(purpose == Use::Image);
-        }
-    }
-    let Some(src) = attribute_of(interpreter, mem, r, "src") else {
-        return;
-    };
-    let store: &Store = interpreter.store;
-    if trimmed(store, mem, src).is_empty() {
-        let error = Value::name(store.name("error").0);
-        let fire = web(store).fire;
-        tasks::queue(interpreter, mem, fire, [Value::object(r), error]);
-        return;
-    }
-    let loading = attribute_of(interpreter, mem, r, "loading");
-    let is_lazy = loading.is_some_and(|v| trimmed(store, mem, v) == "lazy");
-    let purpose = if is_lazy { Use::LazyImage } else { Use::Image };
-    if let Some(new) = ask(interpreter, mem, purpose, r, src) {
-        platform::keep(interpreter, mem, r, key, request::value(new));
     }
 }
 
@@ -394,100 +359,6 @@ pub fn waiting(
     (new.element, new.answer) = (element, source);
     r
 }
-
-/// The request that an image waits for or has the answer of, if it asked.
-fn image_request<'a>(call: &'a mut Call<'_, '_>) -> Option<&'a Request> {
-    let key = thread(call.interpreter).request;
-    let this = call.this_node();
-    let kept = call.interpreter.own_name(call.mem, this, key)?;
-    Some(call.mem.get(request(kept.value)))
-}
-
-/// The width and the height of the image that came for an element. `key`: `Thread::request`.
-pub fn size_of(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<[f64; 2]> {
-    let answer = mem.get(request(property::kept(store, mem, r, key)?)).answer;
-    let size = mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
-    let side = |i| size.get(mem, i).and_then(Value::as_number);
-    Some([side(0)?, side(1)?])
-}
-
-/// The width or the height of the image that came, or 0.
-fn natural(call: &mut Call<'_, '_>, i: usize) -> f64 {
-    let key = thread(call.interpreter).request;
-    let size = size_of(call.interpreter.store, call.mem, call.this_node(), key);
-    size.map_or(0.0, |size| size[i])
-}
-
-/// HTML §4.8.3, the getters of `width` and `height`: those of its box, or of an image without one what the attribute says or its own.
-///
-/// Residual. Not covered: decode(). The next diff builds: a promise that the image's answer keeps. Absence shows as: an image that a
-/// script waits for before it shows it is never shown.
-fn side(s: &mut Step<'_, '_>, name: &str, axis: usize) -> Next {
-    let r = s.this_node();
-    if let Some(side) = need!(view::image_side(s, axis)) {
-        return Next::Return(Value::number(side));
-    }
-    let given = attribute_of(s.interpreter, s.mem, r, name);
-    let given = given.map(|given| trimmed(s.interpreter.store, s.mem, given));
-    let digits = given.map(|given| {
-        let end = given.find(|c: char| !c.is_ascii_digit());
-        given[..end.unwrap_or(given.len())].to_owned()
-    });
-    let given = digits.and_then(|digits| digits.parse::<f64>().ok());
-    let key = thread(s.interpreter).request;
-    let own = || size_of(s.interpreter.store, s.mem, r, key).map_or(0.0, |size| size[axis]);
-    Next::Return(Value::number(given.unwrap_or_else(own)))
-}
-
-fn set_side(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
-    let (this, given) = (call.this_node(), call.given(0));
-    let given = given.as_number().filter(|given| *given <= 2147483647.0);
-    let text = renderer_js::operate::to_text(call.mem, Value::number(given.unwrap_or(0.0)));
-    let name = QName::plain(call.store().name(name));
-    element::change(call, this, name, Some(text));
-    Ok(Value::UNDEFINED)
-}
-
-/// The members of an img element that do not reflect, and `Image`.
-pub const IMAGE: &[Built] = &[
-    does(FACTORY, |call| {
-        let (store, document) = (
-            call.interpreter.store,
-            window::document(call.interpreter, call.mem),
-        );
-        let name = QName::html(Name::IMG);
-        let r = node::element(store, call.mem, document, name, Ref::NONE, 0);
-        for (i, name) in ["width", "height"].into_iter().enumerate() {
-            if call.given(i) != Value::HOLE {
-                let text = renderer_js::operate::to_text(call.mem, call.given(i));
-                let name = QName::plain(call.store().name(name));
-                attributes::set(store, call.mem, r, name, text);
-            }
-        }
-        platform::made(call, r)
-    }),
-    Built {
-        name: "width",
-        does: Act::Steps(0, |s| side(s, "width", 0)),
-        sets: Some(Act::Now(|call| set_side(call, "width"))),
-    },
-    Built {
-        name: "height",
-        does: Act::Steps(0, |s| side(s, "height", 1)),
-        sets: Some(Act::Now(|call| set_side(call, "height"))),
-    },
-    steps("x", 0, view::image_at::<0>),
-    steps("y", 0, view::image_at::<1>),
-    does("naturalWidth", |call| Ok(Value::number(natural(call, 0)))),
-    does("naturalHeight", |call| Ok(Value::number(natural(call, 1)))),
-    does("complete", |call| {
-        let this = call.this_node();
-        let src = attribute_of(call.interpreter, call.mem, this, "src");
-        let is_empty = src.is_none_or(|src| text::len(call.interpreter.store, call.mem, src) == 0);
-        let is_there = image_request(call).is_some_and(|request| request.answer != Value::HOLE);
-        Ok(Value::boolean(is_empty || is_there))
-    }),
-];
 
 /// The request of a script was answered: with its text, or with null.
 pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, me: Value) {
@@ -521,9 +392,14 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, me: Value) {
 /// The task of an image or a style sheet that was answered: its event, behind which it no longer delays the load event.
 pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     let r = request(s.at(A));
-    if s.stage() == 0 {
+    let is_sheet = s.mem.get(r).purpose().is_style();
+    // Of its sheet an element hears where it stands in a document alone, as Chrome 159 has it.
+    let hears = !is_sheet || crate::tree::is_connected(s.mem, s.mem.get(r).element);
+    if s.stage() == 0 && hears && image::is_content(s.interpreter, s.mem, r) {
         let of = s.mem.get(r);
-        let (is_good, element) = (of.answer != Value::NULL, Value::object(of.element));
+        let (is_there, node) = (of.answer != Value::NULL, of.element);
+        let is_good = is_there && (!is_sheet || imports::are_good(s.interpreter, s.mem, node));
+        let element = Value::object(node);
         let kind = if is_good { "load" } else { "error" };
         let kind = Value::name(s.interpreter.store.name(kind).0);
         let fire = web(s.interpreter.store).fire;
@@ -532,9 +408,26 @@ pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     let (all, purpose) = (tasks::of(s.interpreter, s.mem), s.mem.get(r).purpose());
     let of = s.mem.edit(all);
     of.images -= u32::from(purpose == Use::Image);
-    of.sheets -= u32::from(matches!(purpose, Use::Style | Use::BlockingStyle));
-    of.blocking -= u32::from(purpose == Use::BlockingStyle);
+    if purpose.is_style() {
+        of.sheet_ends(purpose);
+    }
     Next::Return(Value::UNDEFINED)
+}
+
+/// What the stack of an error says that an inline script's text was loaded as: the document's address where its parser made the script, and
+/// nothing where another did. A hole for a script from outside, whose own address is said.
+///
+/// Residual: lines are counted from the text's beginning, and an address that a path has as unknown is said as the visit has it. The diff
+/// that has the parser tell the line of each script adds that; until then an error of a document's second script says a line too low.
+fn shown(s: &mut Step<'_, '_>) -> Value {
+    if !matches!(s.at(C), Value::HOLE | Value::NULL) {
+        return Value::HOLE;
+    }
+    let r: Ref<Node> = s.object(A).cast();
+    if !s.mem.get(r).has(node_flag::NOT_ASYNC) {
+        return Value::UNDEFINED;
+    }
+    window::shown(s)
 }
 
 /// "Execute the script element" in `A`: `B` is its text, or null where it could not be had, and `C` the request of a script from
@@ -599,21 +492,25 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             s.work.charge(PIECE as u64);
             s.give(GOT, Value::object(at), ROOT)
         }
-        READ => match s.script_read(
-            GOT,
-            if is_outside {
-                address
-            } else {
-                Value::UNDEFINED
-            },
-        ) {
-            Ok(script) => {
-                s.catch_at(THREW);
-                let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
-                s.call(Value::object(script), Value::object(global), &[], GOT, RAN)
+        READ => {
+            let shown = shown(s);
+            match s.script_read(
+                GOT,
+                if is_outside {
+                    address
+                } else {
+                    Value::UNDEFINED
+                },
+                shown,
+            ) {
+                Ok(script) => {
+                    s.catch_at(THREW);
+                    let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+                    s.call(Value::object(script), Value::object(global), &[], GOT, RAN)
+                }
+                Err(error) => s.run(web(s.interpreter.store).report, [error], GOT, RAN),
             }
-            Err(error) => s.run(web(s.interpreter.store).report, [error], GOT, RAN),
-        },
+        }
         THREW => {
             let thrown = s.caught();
             s.run(web(s.interpreter.store).report, [thrown], GOT, RAN)
@@ -655,8 +552,9 @@ pub fn abandoned(interpreter: &Interpreter<'_>, mem: &mut Mem, running: Ref<Requ
     let of = mem.edit(all);
     of.scripts -= u32::from(matches!(purpose, Some(Use::Async | Use::Ordered)));
     of.images -= u32::from(purpose == Some(Use::Image));
-    of.sheets -= u32::from(matches!(purpose, Some(Use::Style | Use::BlockingStyle)));
-    of.blocking -= u32::from(purpose == Some(Use::BlockingStyle));
+    if let Some(purpose) = purpose.filter(|purpose| purpose.is_style()) {
+        of.sheet_ends(purpose);
+    }
     (of.script, of.keeps) = (Value::NULL, 0);
     let window = window::window(interpreter, mem);
     let window = mem.edit(window);

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>
+  body { margin: 0; font: 10px/1 Ahem; color: rgb(1, 1, 1); } .a { color: rgb(9, 9, 9); } p { color: rgb(8, 8, 8); margin: 0; } .theme { --main: rgb(3, 3, 3); }
+  x-one { width: 100px; } x-one::part(label) { color: rgb(4, 4, 4); padding-left: 1px; } x-one::part(label big) { width: 77px; } x-one::part(inner) { color: rgb(5, 5, 5); } x-one::part(strong) { width: 5px !important; }
+  .layered::part(label) { padding-left: 2px; }
+</style>
+<body class="theme">
+<x-one id=one class="a"><span id=light class="a">light</span><b id=named slot=named>named</b><i id=lost slot=zz>lost</i>text</x-one>
+<script>
+const color = (r, name = "color") => getComputedStyle(r)[name], box = r => { const at = r.getBoundingClientRect(); return [at.left, at.top, at.width, at.height].join(" "); };
+const attach = (host, html, options) => { const root = host.attachShadow({ mode: "open", ...options }); root.innerHTML = html; return root; };
+const tell = (name, ...values) => print(name + ":", ...values);
+const one = document.getElementById("one"), light = document.getElementById("light"), named = document.getElementById("named"), lost = document.getElementById("lost");
+tell("before", color(one), color(light), box(light), color(one, "display"));
+const root = attach(one, `<style>
+  :host { display: block; height: 50px; color: rgb(20, 0, 0); padding-top: 3px; width: 10px !important; } :host(.a) { opacity: 0.5; } :host(.none) { opacity: 0.1; } :host-context(.theme) { letter-spacing: 1px; } :host-context(.dark) { letter-spacing: 9px; }
+  p { color: rgb(30, 0, 0); } .a { margin-left: 2px; } :host .b { color: rgb(31, 0, 0); } :host(.a) .c { color: rgb(32, 0, 0); } :host > .d { color: rgb(33, 0, 0); } x-one .e { color: rgb(34, 0, 0); } .theme .e { color: rgb(35, 0, 0); } body { color: red; } * { text-indent: 1px; } :root { color: blue; }
+  ::slotted(*) { background-color: rgb(40, 0, 0); color: rgb(41, 0, 0); } ::slotted(.a) { height: 7px; color: rgb(42, 0, 0) !important; } #first::slotted(span) { width: 6px; display: block; } ::slotted(span .x) { width: 1px; }
+  [part=label] { color: rgb(50, 0, 0); padding-left: 9px; padding-right: 9px; } #strong { width: 6px !important; } .var { color: var(--main); }
+</style><slot id=first></slot><p class="a b" id=p>p</p><p class="c" id=c>c</p><p class="d" id=d>d</p><p class="e" id=e>e</p><slot name=named id=second>fallback</slot><slot name=empty><u id=u class=var>u</u></slot><div part=label id=label>l</div><div part="big label" id=big style="color: rgb(60, 0, 0)">b</div><div part=strong id=strong>s</div>`);
+const $ = id => root.getElementById(id);
+const all = name => { tell(name, color(one), color(one, "display"), color(one, "height"), color(one, "width"), color(one, "opacity"), color(one, "letterSpacing"), color(one, "textIndent"));
+  tell(" slotted", color(light), color(light, "backgroundColor"), color(light, "height"), color(light, "width"), color(light, "textIndent"), color(named), color(named, "backgroundColor"), color(lost, "display"), color(lost));
+  tell(" within", color($("p")), color($("p"), "marginLeft"), color($("c")), color($("d")), color($("e")), color($("u")), color($("p"), "textIndent"));
+  tell(" parts", color($("label")), color($("label"), "paddingLeft"), color($("label"), "paddingRight"), color($("big")), color($("big"), "width"), color($("strong"), "width"));
+  tell(" boxes", box(one), "|", box(light), "|", box(named), "|", box($("p")), "|", box($("u")), "|", box($("label")), "|", box(lost)); };
+all("first"); one.className = "none"; all("another class"); one.className = "a layered"; document.body.className = "dark"; all("dark"); document.body.className = "theme";
+light.className = ""; all("no class within"); light.slot = "named"; all("another slot"); light.slot = ""; $("second").name = "zz"; all("another name"); $("second").name = "named"; $("label").part = "other"; tell("no part", color($("label")), color($("label"), "paddingLeft")); $("label").part = "label";
+root.querySelector("style").append("p { color: rgb(70, 0, 0) } :host { height: 60px }"); all("more rules"); const sheet = new CSSStyleSheet; sheet.replaceSync("p { color: rgb(80, 0, 0) } ::slotted(b) { height: 9px }"); root.adoptedStyleSheets = [sheet]; all("adopted"); sheet.insertRule("p { color: rgb(81, 0, 0) }", 1); all("another rule"); root.adoptedStyleSheets.push(new CSSStyleSheet); root.adoptedStyleSheets = []; all("given back");
+const outer = document.createElement("div"); document.body.append(outer); const around = attach(outer, `<style>x-one::part(from) { color: rgb(90, 0, 0) } x-one { display: block } ::slotted(em) { color: rgb(91, 0, 0); height: 3px } </style><x-one id=in exportparts="label: from, big"><slot></slot></x-one>`); outer.innerHTML = "<em id=em>em</em>";
+const inside = attach(around.getElementById("in"), `<style>::slotted(*) { color: rgb(92, 0, 0); display: block; height: 4px; width: 5px } ::slotted(slot) { letter-spacing: 3px } :host { color: rgb(93, 0, 0) }</style><slot></slot><s part=label>x</s><s part=big>y</s>`), em = document.getElementById("em");
+tell("slot in a slot", color(em), color(em, "height"), color(em, "width"), color(em, "display"), color(em, "letterSpacing"), box(em)); tell("part of a part", color(inside.querySelectorAll("s")[0]), color(inside.querySelectorAll("s")[1]), color(around.getElementById("in")));
+const late = document.createElement("div"); late.innerHTML = "<p class=a>late</p>"; document.body.append(late); tell("late", color(late.firstChild), box(late)); attach(late, `<style>slot { display: block; padding-left: 4px } </style><slot></slot>`); tell("and then", color(late.firstChild), box(late.firstChild), box(late)); late.firstChild.remove(); tell("empty", box(late));
+{ const layers = document.createElement("div"); document.body.append(layers); const inner = attach(layers, `<style>@layer a { :host { width: 1px } } :host { width: revert-layer; height: revert; display: inline-block } @layer b { :host { width: 2px } } * { all: revert-layer }</style>`); tell("layers", color(layers, "width"), color(layers, "display")); layers.style.width = "9px"; tell("own", color(layers, "width")); inner.innerHTML += "<style>:host { width: 8px !important }</style>"; tell("important", color(layers, "width")); }
+{ const other = document.createElement("div"); document.body.append(other); const inner = attach(other, `<style>:host(:not(.x)) { width: 1px } :host:not(.x) { height: 2px } :is(:host, p) { top: 3px } :not(.x) { left: 4px } :host p, :host { right: 5px } * > p { bottom: 6px } :scope { z-index: 7 }</style><p>p</p>`); const p = inner.querySelector("p"); tell("selectors", ["width", "height", "top", "left", "right", "bottom", "zIndex"].map(name => color(other, name)), ["top", "left", "right", "bottom"].map(name => color(p, name))); tell("offset", p.offsetParent === null, other.offsetHeight); }
+</script>

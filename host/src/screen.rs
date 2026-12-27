@@ -1,17 +1,20 @@
-//! What the window shows, as lines of text in the zone's own bitmap font: the page's title, the toolbar, and below them the page's
-//! area with the solver panel at its right. It is laid out in cells of one glyph each, and a part of it that the person can act on
-//! keeps what an act on it asks.
+//! What the window shows: the page's title and the toolbar (toolbar.rs), and below them the page's area with the solver panel at its right.
+//! The panel is laid out in cells of one character each, and a part of the window that the person can act on keeps what an act on it asks.
 //!
-//! Residual. Not covered: the page's own picture, which the renderer does not draw yet. The next diff that has its pixels gives
-//! them the page's area. Absence shows as an area that says so in words.
+//! The page itself is drawn over its area (page_view.rs), so that here are only the words for a page that there is none of.
 
-use crate::bitmap_font::{self, COLUMNS, ROWS};
+use std::cell::RefCell;
+
+use raster::path::{Area as Pixels, Rect};
+
+use crate::lettering::{self, Sheet, Type, plain};
+use crate::page_view::Place;
 use crate::panel_state::{
     PanelIntent, PanelState, ROW, Room, RowTone, RowView, Solver, Sort, TABS, Tab,
 };
 use crate::record_detail::{COPY_FORMS, LABEL_COLUMNS, LABEL_GAP, Tone, columns};
-use crate::record_row::counted;
 use crate::text_edit::TextEdit;
+use crate::toolbar;
 
 /// What the window shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,19 +65,17 @@ pub enum Act {
     Panel(PanelIntent),
 }
 
-const PAPER: u32 = 0x00ff_ffff;
+pub const PAPER: u32 = 0x00ff_ffff;
 const BAR: u32 = 0x00f1_f3f4;
-const CHOSEN: u32 = 0x00e8_f0fe;
-const INK: u32 = 0x0020_2124;
-const MUTED: u32 = 0x005f_6368;
-const FAINT: u32 = 0x00bd_c1c6;
-const BLUE: u32 = 0x001a_73e8;
-const RED: u32 = 0x00b3_261e;
+pub const CHOSEN: u32 = 0x00e8_f0fe;
+pub const INK: u32 = 0x0020_2124;
+pub const MUTED: u32 = 0x005f_6368;
+pub const FAINT: u32 = 0x00bd_c1c6;
+pub const BLUE: u32 = 0x001a_73e8;
+pub const RED: u32 = 0x00b3_261e;
 const BROWN: u32 = 0x008a_4b00;
 const GREEN: u32 = 0x0018_8038;
 
-/// The lines above the page's area and the panel: the title's and the toolbar's.
-const BAND: usize = 2;
 /// The lines of the panel that are not the list's or the detail's: the tabs, the filter or the detail's title, what can be done
 /// with the detail, and the foot.
 const HEAD: usize = 3;
@@ -82,9 +83,8 @@ const FOOT: usize = 1;
 /// The columns before a row's text, which hold the method.
 const LEAD: usize = 9;
 
-/// The width of the panel in logical pixels where the person gave it none, and the least that it or the page's area is given: the
-/// panel's text is as wide as its cells, so it needs more than a document's would.
-const PANEL_WIDTH: f64 = 840.0;
+/// The width of the panel in logical pixels where the person gave it none, and the least that it or the page's area is given.
+const PANEL_WIDTH: f64 = 720.0;
 const LEAST_WIDTH: f64 = 320.0;
 
 /// The width that the panel has in a window `window` logical pixels wide where the person gave it `wanted`: it leaves the page's
@@ -95,11 +95,18 @@ pub fn panel_width(window: f64, wanted: Option<f64>) -> f64 {
     wanted.clamp(LEAST_WIDTH.min(most), most)
 }
 
-/// The cells of a window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The cells of a window, which begin below the toolbar.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grid {
-    /// Window pixels to one of the font's.
-    px: u32,
+    /// What stands in them.
+    own: Type,
+    /// The width and the height of a cell in window pixels.
+    cell: (u32, u32),
+    /// How wide the panel's edge is.
+    edge: u32,
+    /// The window pixel at which they begin.
+    top: u32,
+    scale: f64,
     pub columns: usize,
     pub lines: usize,
     /// The first column of the panel, which stands behind the one of its edge.
@@ -109,48 +116,61 @@ pub struct Grid {
 impl Grid {
     /// Of a window `width` by `height` pixels, `scale` of them to a logical pixel, whose panel the person gave this width.
     pub fn of(width: u32, height: u32, scale: f64, wanted: Option<f64>) -> Grid {
-        let px = ((2.0 * scale).round() as u32).max(1);
-        let cell = (COLUMNS + 1) * px;
+        let (own, cell, line) = lettering::code(scale);
         let panel = panel_width(f64::from(width) / scale, wanted) * scale;
         let columns = (width / cell) as usize;
         let left = (f64::from(width) - panel) / f64::from(cell);
+        let top = toolbar::height(scale);
         Grid {
-            px,
+            own,
+            cell: (cell, line),
+            edge: (scale.round() as u32).max(1),
+            top,
+            scale,
             columns,
-            lines: (height / ((ROWS + 3) * px)) as usize,
+            lines: (height.saturating_sub(top) / line) as usize,
             panel: (left.max(0.0) as usize + 1).min(columns),
         }
     }
 
     /// The room that the panel's list or detail has.
     pub fn room(self) -> Room {
-        let lines = self.lines.saturating_sub(BAND + HEAD + FOOT);
+        let lines = self.lines.saturating_sub(HEAD + FOOT);
         Room::of(self.columns - self.panel, lines)
     }
 
     /// The width and the height of a cell in window pixels.
     pub fn cell(self) -> (u32, u32) {
-        ((COLUMNS + 1) * self.px, (ROWS + 3) * self.px)
+        self.cell
     }
 
     /// The window pixel at which the panel's edge stands.
     fn edge(self) -> u32 {
-        (self.panel as u32 * self.cell().0).saturating_sub(self.px)
+        (self.panel as u32 * self.cell.0).saturating_sub(self.cell.0 / 2)
     }
 
-    fn whole(self) -> Area {
-        Area {
-            line: 0,
-            from: 0,
-            to: self.columns,
+    /// The page's area of a window `width` by `height` pixels.
+    pub fn page(self, width: u32, height: u32, is_panel_open: bool) -> Place {
+        let top = self.top.min(height);
+        let right = if is_panel_open { self.edge() } else { width };
+        Place {
+            left: 0,
+            top,
+            width: right.min(width),
+            height: height - top,
         }
+    }
+
+    /// The first window pixel of a line.
+    fn line_top(self, line: usize) -> u32 {
+        self.top + line as u32 * self.cell.1
     }
 }
 
 /// A part of the window that text is laid out in, by its own lines and columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Area {
-    /// The window's line that is its first, and its columns.
+    /// The line of the grid that is its first, and its columns.
     line: usize,
     from: usize,
     to: usize,
@@ -179,53 +199,41 @@ pub struct Screen {
     /// What an act anywhere on an area's line asks, where no run of it asks another.
     whole: Vec<(Area, Act)>,
     is_panel_open: bool,
-}
-
-/// A character as the font draws it. One that it has no glyph for is a hollow box, as a browser draws one that no font has.
-fn glyph(c: char) -> Option<char> {
-    Some(match c {
-        ' '..='~' => c,
-        '\u{B7}' => '-',
-        '\u{2013}' | '\u{2014}' | '\u{2212}' => '-',
-        '\u{2018}' | '\u{2019}' => '\'',
-        '\u{201C}' | '\u{201D}' => '"',
-        '\u{2190}' => '<',
-        '\u{2192}' => '>',
-        '\u{2026}' => '~',
-        '\u{25BE}' => 'v',
-        '\u{25B8}' => '>',
-        _ => return None,
-    })
+    /// The places of the toolbar.
+    bar: toolbar::Places,
+    sheet: Sheet,
+    /// Its pixels, once they were made for a window of a size.
+    drawn: RefCell<Option<([u32; 2], Vec<u32>)>>,
 }
 
 impl Screen {
-    pub fn of(shown: &Shown, grid: Grid) -> Screen {
+    /// Of a window so many pixels wide, whose cells are these.
+    pub fn of(shown: &Shown, grid: Grid, width: u32) -> Screen {
+        let mut sheet = Sheet::default();
+        let bar = toolbar::lay_out(shown, width, grid.scale, &mut sheet);
         let mut screen = Screen {
             grid,
-            area: grid.whole(),
+            area: Area {
+                line: 0,
+                from: grid.panel,
+                to: grid.columns,
+            },
             spans: Vec::new(),
             grounds: Vec::new(),
             whole: Vec::new(),
             is_panel_open: shown.is_panel_open,
+            bar,
+            sheet,
+            drawn: RefCell::default(),
         };
-        screen.strip(shown);
-        screen.toolbar(shown);
-        screen.area = Area {
-            line: BAND,
-            to: match shown.is_panel_open {
-                true => grid.panel.saturating_sub(1),
-                false => grid.columns,
-            },
-            from: 0,
+        let right = match shown.is_panel_open {
+            true => grid.edge(),
+            false => width,
         };
-        screen.page(&shown.page);
+        screen.page(&shown.page, right);
         if shown.is_panel_open {
-            screen.area = Area {
-                line: BAND,
-                from: grid.panel,
-                to: grid.columns,
-            };
             screen.panel(&shown.panel);
+            screen.lay_cells(width);
         }
         screen
     }
@@ -288,26 +296,13 @@ impl Screen {
         line + 1
     }
 
-    /// The page's title, or its address where it has none, with a mark while a document is on its way.
-    fn strip(&mut self, shown: &Shown) {
-        self.ground(0, CHOSEN);
-        let mark = if shown.loading { "~" } else { "" };
-        let title = match shown.title.trim() {
-            "" => &shown.address,
-            title => title,
-        };
-        let at = self.put(0, 1, mark, BLUE, None);
-        self.put(0, at.max(2) + 1, title, INK, None);
-    }
-
-    /// Residual. Not covered: the page's picture (see above).
-    fn page(&mut self, page: &Page) {
+    /// The words in the page's area, which goes to this window pixel, for a page that there is none of.
+    fn page(&mut self, page: &Page, right: u32) {
+        /// How wide the words are at the most, and how far they are from the edges of a narrower area.
+        const WIDTH: f32 = 600.0;
+        const APART: f32 = 24.0;
         let (title, said) = match page {
-            Page::None => return,
-            Page::Runs => (
-                "",
-                "This page runs here. The browser does not draw pages yet.".to_owned(),
-            ),
+            Page::None | Page::Runs => return,
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),
@@ -319,47 +314,24 @@ impl Screen {
             // Chrome's words for a refused connection.
             Page::Failed(why) => ("This site can\u{2019}t be reached", why.clone()),
         };
-        let line = match title {
-            "" => 1,
-            title => self.words(1, title, RED) + 1,
-        };
-        self.words(line, &said, MUTED);
+        let scale = self.grid.scale as f32;
+        let whole = right as f32;
+        let room = (whole - 2.0 * APART * scale).clamp(1.0, WIDTH * scale);
+        let left = ((whole - room) / 2.0).round();
+        let mut baseline = self.grid.top as f32 + 96.0 * scale;
+        for (text, size, high, ink) in [(title, 24.0, 32.0, INK), (&said, 15.0, 24.0, MUTED)] {
+            let own = plain(size * scale);
+            for line in own.lines(text, room) {
+                self.sheet.text(own, [left, baseline.round()], &line, ink);
+                baseline += high * scale;
+            }
+            baseline += 8.0 * scale;
+        }
     }
 
     /// A button, and the gap behind it.
     fn button(&mut self, line: usize, at: usize, word: &str, ink: u32, act: Act) -> usize {
         self.put(line, at, &format!("[{word}]"), ink, Some(act)) + 1
-    }
-
-    fn toolbar(&mut self, shown: &Shown) {
-        self.ground(1, BAR);
-        let ink = |can: bool| if can { INK } else { FAINT };
-        // What the solver has, beside the address on every page: the panel says the rest.
-        let [findings, requests, ..] = shown.panel.counts.map(|(held, _)| held);
-        let word = format!(
-            "[{findings} proven, {}]",
-            counted(requests as u64, "request")
-        );
-        let found = if findings > 0 { RED } else { BLUE };
-        let right = self.area.to.saturating_sub(word.chars().count() + 1);
-        self.put(1, right, &word, found, Some(Act::TogglePanel));
-        self.area.to = right.saturating_sub(1);
-        self.acts(1, Act::Address);
-        let at = self.button(1, 1, "<", ink(shown.can_back), Act::Back);
-        let at = self.button(1, at, ">", ink(shown.can_forward), Act::Forward);
-        let at = match shown.loading {
-            true => self.button(1, at, "stop", INK, Act::Stop),
-            false => self.button(1, at, "reload", INK, Act::Reload),
-        };
-        match &shown.editing {
-            None => {
-                let at = self.put(1, at, &shown.address, INK, None);
-                let why = shown.refused.as_deref().unwrap_or_default();
-                self.put(1, at + 2, why, RED, None)
-            }
-            Some(edit) if edit.all => self.put(1, at, &edit.text, BLUE, None),
-            Some(edit) => self.edited(1, at, edit.halves()),
-        };
     }
 
     /// A text that the person edits, with the caret between its halves.
@@ -396,6 +368,7 @@ impl Screen {
             Solver::Done => "the solver is done",
             Solver::Stopped => "the solver stopped",
             Solver::Paused => "the solver is paused",
+            Solver::Full => "solver out of memory",
         };
         self.put(0, at + 2, run, MUTED, None);
     }
@@ -545,8 +518,20 @@ impl Screen {
         if x < 0.0 || y < 0.0 {
             return None;
         }
-        let (width, height) = self.grid.cell();
-        let (column, line) = (x as usize / width as usize, y as usize / height as usize);
+        let holds = |area: &Rect| {
+            (f64::from(area.left)..f64::from(area.right)).contains(&x)
+                && (f64::from(area.top)..f64::from(area.bottom)).contains(&y)
+        };
+        let below = y - f64::from(self.grid.top);
+        if below < 0.0 {
+            let on = self.bar.iter().rfind(|(area, _)| holds(area));
+            return on.map(|(_, act)| *act);
+        }
+        let (width, height) = self.grid.cell;
+        let (column, line) = (
+            x as usize / width as usize,
+            below as usize / height as usize,
+        );
         let holds = |span: &&Span| {
             let to = span.at + span.text.chars().map(columns).sum::<usize>();
             let to = to.min(span.to);
@@ -560,81 +545,69 @@ impl Screen {
 
     /// How far the pointer is from the panel's edge, in window pixels, where it can take hold of it.
     pub fn edge_at(&self, (x, y): (f64, f64)) -> Option<f64> {
-        /// How near it has to be, in the font's pixels.
-        const NEAR: u32 = 2;
+        /// How near it has to be, in logical pixels.
+        const NEAR: f64 = 4.0;
         let from = x - f64::from(self.grid.edge());
-        let is_below = y >= f64::from(BAND as u32 * self.grid.cell().1);
-        let is_near = from.abs() <= f64::from(NEAR * self.grid.px);
+        let is_below = y >= f64::from(self.grid.top);
+        let is_near = from.abs() <= NEAR * self.grid.scale;
         (self.is_panel_open && is_below && is_near).then_some(from)
     }
 
-    /// Draws it over a window's pixels, `width` to a row.
-    pub fn paint(&self, target: &mut [u32], width: u32) {
-        target.fill(PAPER);
-        let (cell, height) = self.grid.cell();
-        let px = self.grid.px;
-        let shown = self
-            .grounds
-            .iter()
-            .filter(|(area, _)| area.line < self.grid.lines);
-        for (area, ground) in shown {
-            // The last column's goes on to the window's edge, where a part of a cell is left.
-            let to = match area.to == self.grid.columns {
-                true => width,
-                false => area.to as u32 * cell,
+    /// The panel as shapes: its grounds, its edge and its texts.
+    fn lay_cells(&mut self, width: u32) {
+        let grid = self.grid;
+        let (cell, high) = grid.cell;
+        let side = |of: u32| of as f32;
+        let is_seen = |line: usize| line < grid.lines;
+        for (area, ground) in self.grounds.iter().filter(|(area, _)| is_seen(area.line)) {
+            let top = grid.line_top(area.line);
+            let area = Rect {
+                left: side(grid.edge()),
+                top: side(top),
+                right: side(width),
+                bottom: side(top + high),
             };
-            for y in area.line as u32 * height..(area.line as u32 + 1) * height {
-                let row = (y * width) as usize;
-                target[row + (area.from as u32 * cell) as usize..row + to as usize].fill(*ground);
-            }
+            self.sheet.fill(area, *ground);
         }
-        if self.is_panel_open {
-            let from = (BAND as u32 * height * width) as usize;
-            for row in target
-                .chunks_exact_mut(width as usize)
-                .skip(from / width as usize)
-            {
-                for x in self.grid.edge()..self.grid.edge() + px {
-                    if let Some(pixel) = row.get_mut(x as usize) {
-                        *pixel = FAINT;
-                    }
-                }
-            }
-        }
-        let whole = |span: &&Span| span.line < self.grid.lines;
-        for span in self.spans.iter().filter(whole) {
-            let y = span.line as u32 * height + px;
+        for span in self.spans.iter().filter(|span| is_seen(span.line)) {
             let mut at = span.at;
-            for c in span.text.chars() {
-                let wide = columns(c);
-                if at + wide > span.to {
-                    break;
-                }
-                let x = at as u32 * cell;
-                match glyph(c) {
-                    Some(c) => {
-                        let text = c.encode_utf8(&mut [0; 4]).to_owned();
-                        bitmap_font::draw(target, width, x, y, px, span.ink, &text);
-                    }
-                    None => hollow(target, width, (x, y), wide as u32 * cell - px, px, span.ink),
-                }
-                at += wide;
-            }
+            let shown = span.text.chars().take_while(|c| {
+                at += columns(*c);
+                at <= span.to
+            });
+            let shown: String = shown.collect();
+            let top = grid.line_top(span.line);
+            let baseline = grid.own.baseline(side(top), side(top + high));
+            let place = [side(span.at as u32 * cell), baseline];
+            self.sheet.cells(grid.own, place, cell, &shown, span.ink);
         }
+        let edge = Rect {
+            left: side(grid.edge()),
+            top: side(grid.top),
+            right: side(grid.edge() + grid.edge),
+            bottom: side(grid.line_top(grid.lines + 1)),
+        };
+        self.sheet.fill(edge, FAINT);
     }
-}
 
-/// A hollow box of the font's height.
-fn hollow(target: &mut [u32], width: u32, (x, y): (u32, u32), wide: u32, px: u32, ink: u32) {
-    let tall = (ROWS - 1) * px;
-    for row in 0..tall {
-        for column in 0..wide {
-            let edge = row < px || column < px || row >= tall - px || column >= wide - px;
-            let at = ((y + row) * width + x + column) as usize;
-            if edge && at < target.len() {
-                target[at] = ink;
-            }
-        }
+    /// Draws it over a window's pixels, `width` to a row.
+    pub fn paint(&self, target: &mut [u32], width: u32, height: u32) {
+        let mut drawn = self.drawn.borrow_mut();
+        let made = drawn.take().filter(|(size, _)| *size == [width, height]);
+        let (size, pixels) = made.unwrap_or_else(|| {
+            let mut pixels = vec![PAPER; target.len()];
+            let side = |of: u32| i32::try_from(of).expect("a window's side");
+            let whole = Pixels {
+                left: 0,
+                top: 0,
+                right: side(width),
+                bottom: side(height),
+            };
+            self.sheet.draw(&mut pixels, width, whole);
+            ([width, height], pixels)
+        });
+        target.copy_from_slice(&pixels);
+        *drawn = Some((size, pixels));
     }
 }
 
@@ -651,6 +624,12 @@ fn empty(panel: &PanelState) -> String {
         }
         (Tab::Findings | Tab::Api, Solver::Paused) => {
             "The solver gave its memory back before it was done, so this says nothing about the page. Reload to go on."
+        }
+        (Tab::Findings, Solver::Full) => {
+            "The solver ran out of memory before it had run everything it could reach, and had proved nothing. That does not make the page safe."
+        }
+        (Tab::Api, Solver::Full) => {
+            "The solver ran out of memory before it had run everything it could reach, and had found no request."
         }
         (Tab::Findings, Solver::Done) => {
             "The solver has run everything it could reach and proved nothing. That does not make the page safe."
@@ -698,25 +677,33 @@ mod tests {
         }
     }
 
+    /// The middle of a cell of the panel.
     fn middle(grid: Grid, column: usize, line: usize) -> (f64, f64) {
         let (width, height) = grid.cell();
         let at = |n: usize, size: u32| (n as f64 + 0.5) * f64::from(size);
-        (at(column, width), at(line, height))
+        let down = f64::from(grid.top) + at(line, height);
+        (at(grid.panel + column, width), down)
     }
 
     /// An act on a row, on a button and on the address asks what stands there, and the page's area nothing.
     #[test]
     fn an_act_finds_what_it_is_on() {
         let grid = Grid::of(1200, 800, 1.0, None);
-        let screen = Screen::of(&shown(2), grid);
-        let at = |column, line| screen.at(middle(grid, column, line));
-        assert_eq!((at(2, 1), at(60, 1)), (Some(Act::Back), Some(Act::Address)));
-        assert_eq!(at(grid.columns - 4, 1), Some(Act::TogglePanel));
+        let screen = Screen::of(&shown(2), grid, 1200);
+        let bar = |x: f64| screen.at((x, 58.0));
+        assert_eq!(
+            (bar(20.0), bar(300.0)),
+            (Some(Act::Back), Some(Act::Address))
+        );
+        assert_eq!(
+            (bar(1150.0), screen.at((20.0, 20.0))),
+            (Some(Act::TogglePanel), None)
+        );
         let row = |k| Some(Act::Panel(PanelIntent::Row(k)));
-        let panel = |column, line| at(grid.panel + column, BAND + line);
+        let panel = |column, line| screen.at(middle(grid, column, line));
         assert_eq!((panel(50, HEAD), panel(3, HEAD + 1)), (row(0), row(0)));
         assert_eq!(panel(3, HEAD + 2), row(1));
-        assert_eq!((panel(3, HEAD + 4), at(3, BAND + HEAD)), (None, None));
+        assert_eq!((panel(3, HEAD + 4), screen.at((40.0, 300.0))), (None, None));
         let findings = Act::Panel(PanelIntent::Tab(Tab::Findings));
         assert_eq!(panel(3, 0), Some(findings));
         assert_eq!(screen.at((-1.0, 5.0)), None);
@@ -724,16 +711,16 @@ mod tests {
             is_panel_open: false,
             ..shown(2)
         };
-        let closed = Screen::of(&closed, grid);
-        assert_eq!(closed.at(middle(grid, grid.panel + 3, BAND + HEAD)), None);
+        let closed = Screen::of(&closed, grid, 1200);
+        assert_eq!(closed.at(middle(grid, 3, HEAD)), None);
     }
 
     /// The panel's edge is where the panel begins, and is taken hold of below the toolbar alone.
     #[test]
     fn the_panel_has_an_edge() {
         let grid = Grid::of(1200, 800, 1.0, Some(480.0));
-        assert_eq!((grid.columns, grid.panel), (100, 61));
-        let screen = Screen::of(&shown(2), grid);
+        assert_eq!((grid.columns, grid.panel), (150, 91));
+        let screen = Screen::of(&shown(2), grid, 1200);
         let edge = f64::from(grid.edge());
         assert_eq!(screen.edge_at((edge + 1.0, 300.0)), Some(1.0));
         assert_eq!(screen.edge_at((edge + 1.0, 30.0)), None);
@@ -743,17 +730,25 @@ mod tests {
         assert_eq!(panel_width(400.0, None), 200.0);
     }
 
-    /// A window of any size is painted, a character without a glyph too, and what lies beyond its edge is not.
+    /// A window of any size and scale is painted, and what was painted for another size is not shown.
     #[test]
     fn a_window_of_any_size_is_painted() {
-        for (width, height) in [(1200, 800), (90, 40), (3, 1)] {
-            let grid = Grid::of(width, height, 1.0, None);
+        for (width, height, scale) in [
+            (1200, 800, 1.0),
+            (1200, 800, 1.5),
+            (90, 40, 1.0),
+            (3, 1, 2.0),
+        ] {
+            let grid = Grid::of(width, height, scale, None);
             let mut shown = shown(3);
             shown.editing = Some(TextEdit::of("https://b.test/"));
             shown.panel.selected = Some(1);
-            let mut target = vec![0; (width * height) as usize];
-            Screen::of(&shown, grid).paint(&mut target, width);
-            assert!(!target.contains(&0), "{width}x{height}");
+            let screen = Screen::of(&shown, grid, width);
+            for height in [height, height + 7] {
+                let mut target = vec![0; (width * height) as usize];
+                screen.paint(&mut target, width, height);
+                assert!(!target.contains(&0), "{width}x{height}");
+            }
         }
     }
 

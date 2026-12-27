@@ -2,14 +2,18 @@
 //! `LocalFrameHost`, as far as they are built.
 
 use crate::cookie;
+use crate::frames;
 use crate::history;
 use crate::kept;
+use crate::keys;
 use crate::member::thread;
+use crate::pointer;
 use crate::refresh;
 use crate::storage::{self, Kind};
 use crate::window;
 use renderer_dom::node::Node;
 use renderer_heap::{Mem, Ref, Value};
+use renderer_js::date::Person;
 use renderer_js::interpret::Interpreter;
 
 /// What a page finds. Its default is a page of no address that was never there before.
@@ -27,6 +31,7 @@ pub struct Visit<'a> {
     /// The value of the header `Refresh`, or nothing.
     pub refresh: &'a str,
     pub browser: Browser<'a>,
+    pub window: Window,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
     pub time: Option<f64>,
     /// What its random numbers are drawn from, or none for the interpreter's own seed: Math.random's, and by a key that nothing of
@@ -47,6 +52,44 @@ pub struct Browser<'a> {
     pub languages: &'a [&'a str],
     /// The IANA name of the machine's time zone.
     pub time_zone: &'a str,
+    pub hints: Hints<'a>,
+}
+
+/// `navigator.userAgentData`: User-Agent Client Hints §3.
+#[derive(Clone, Copy, Debug)]
+pub struct Hints<'a> {
+    /// Each with its version and its full version.
+    pub brands: &'a [[&'a str; 3]],
+    pub full_version: &'a str,
+    pub platform: &'a str,
+    pub platform_version: &'a str,
+    pub architecture: &'a str,
+    pub bitness: &'a str,
+    pub model: &'a str,
+    /// With a space between two.
+    pub form_factors: &'a str,
+    pub mobile: bool,
+    pub wow64: bool,
+}
+
+impl Default for Hints<'_> {
+    fn default() -> Self {
+        Hints {
+            brands: &[
+                ["Chromium", "159", "159.0.8154.112"],
+                ["Not/A)Brand", "8", "8.0.0.0"],
+            ],
+            full_version: "159.0.8154.112",
+            platform: "Linux",
+            platform_version: "",
+            architecture: "x86",
+            bitness: "64",
+            model: "",
+            form_factors: "Desktop",
+            mobile: false,
+            wow64: false,
+        }
+    }
 }
 
 /// Chrome 159 on Linux, where who opens the page states none.
@@ -57,8 +100,76 @@ impl Default for Browser<'_> {
             platform: "Linux x86_64",
             languages: &["en-US", "en"],
             time_zone: "UTC",
+            hints: Hints::default(),
         }
     }
+}
+
+/// How large the page's window, the browser's around it and the screen are, in CSS pixels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Window {
+    pub view: [u32; 2],
+    pub outer: [u32; 2],
+    pub screen: [u32; 2],
+}
+
+impl Default for Window {
+    fn default() -> Window {
+        Window {
+            view: [1280, 720],
+            outer: [1280, 807],
+            screen: [1920, 1080],
+        }
+    }
+}
+
+/// Pointer Events 4 §11.1 MouseEvent interface, of what the person does: places are in CSS pixels, of the window and of the screen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pointer {
+    pub act: Act,
+    pub at: [f64; 2],
+    pub screen: [f64; 2],
+    /// How far it came since the last one.
+    pub moved: [f64; 2],
+    /// `buttons` behind the act.
+    pub buttons: u32,
+    pub keys: Keys,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Act {
+    Move,
+    /// It went out of the window.
+    Leave,
+    /// `button`, and how many presses there were in a row with this one.
+    Press(u32, u32),
+    Release(u32, u32),
+    /// `deltaX` and `deltaY`, in pixels.
+    Wheel([f64; 2]),
+}
+
+/// The keys that change what another one or the pointer does, which are down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Keys {
+    pub alt: bool,
+    pub control: bool,
+    pub meta: bool,
+    pub shift: bool,
+}
+
+/// UI Events §3.5.1 Interface KeyboardEvent, of a key that the person presses or lets go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Key<'a> {
+    pub is_down: bool,
+    pub key: &'a str,
+    pub code: &'a str,
+    /// `keyCode` and `location`.
+    pub number: u32,
+    pub location: u32,
+    pub repeats: bool,
+    /// What it types, a carriage return for Enter, or nothing.
+    pub text: &'a str,
+    pub keys: Keys,
 }
 
 /// HTML §7.4.1.1: the "session history entry" that the page is opened at.
@@ -101,6 +212,8 @@ impl How {
 pub enum Happened {
     /// `document.title` is another.
     Title(String),
+    /// The page's icon is another: its address, or nothing for a page that has none.
+    Icon(String),
     /// The page's document has this address and state now, without a new document.
     Entry {
         address: String,
@@ -110,6 +223,8 @@ pub enum Happened {
     /// Its DOMContentLoaded event and its load event were fired.
     ContentLoaded,
     Loaded,
+    /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`. Said at each act of it.
+    Cursor(&'static str),
     /// A script set a cookie by this set-cookie-string.
     Cookie(String),
     /// A script wrote an item, or took it away where there is no value, or all items where there is no key.
@@ -118,6 +233,15 @@ pub enum Happened {
         key: Option<String>,
         value: Option<String>,
     },
+    /// No frame shows any more what the request of this number led to in another renderer.
+    FrameGone(u32),
+}
+
+/// The same with the number of the document that did it: see `frames::number`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Noted {
+    pub document: u32,
+    pub what: Happened,
 }
 
 /// What changed outside of the page.
@@ -133,6 +257,11 @@ pub enum Changed<'a> {
         value: Option<&'a str>,
         by: Option<&'a str>,
     },
+    /// The person did something with the pointer, or with a key.
+    Pointer(Pointer),
+    Key(Key<'a>),
+    /// The person made the window larger or smaller, or what is around the page in it.
+    Window(Window),
 }
 
 /// Lets the page find what changed.
@@ -145,14 +274,18 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             value,
             by,
         } => storage::changed(interpreter, mem, kind, [key, value, by]),
+        Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
+        Changed::Key(what) => keys::queue(interpreter, mem, &what),
+        Changed::Window(sizes) => window::resize(interpreter, mem, sizes),
     }
 }
 
 /// Notes it for who runs the page, if that one asks for it.
-pub fn happened(interpreter: &mut Interpreter<'_>, what: impl FnOnce() -> Happened) {
-    let thread = thread(interpreter);
-    if thread.notes {
-        thread.happened.push(what());
+pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce() -> Happened) {
+    if thread(interpreter).notes {
+        let document = frames::number(interpreter, mem);
+        let what = what();
+        thread(interpreter).happened.push(Noted { document, what });
     }
 }
 
@@ -164,7 +297,15 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     of.time = visit.time.unwrap_or(of.time);
     of.draws = visit.seed.unwrap_or(of.draws);
     of.secret = visit.secret.unwrap_or(of.secret);
-    let document = window::open(interpreter, mem, visit.sources, &visit.browser);
+    let language = visit.browser.languages.first().unwrap_or(&"en-US");
+    interpreter.person = Person::of(language, visit.browser.time_zone);
+    let document = window::open(
+        interpreter,
+        mem,
+        visit.sources,
+        &visit.browser,
+        visit.window,
+    );
     cookie::fill(interpreter, mem, visit.cookies);
     storage::fill(interpreter, mem, Kind::Local, visit.local);
     storage::fill(interpreter, mem, Kind::Session, visit.session);

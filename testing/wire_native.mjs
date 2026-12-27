@@ -2,7 +2,7 @@
 // testing/native/net_send_replay.rs sends the same requests, in arrival order with the header lists Chrome sent,
 // through the sandboxed network process (host/net_process, driven over apiclient-net's protocol) in one
 // partition to a fresh endpoint on the same port, and the two captures are compared. Both binaries are built in
-// the host-dev profile, debug assertions on.
+// the dev profile, debug assertions on.
 //
 //   node testing/wire_native.mjs --chrome <binary>
 "use strict";

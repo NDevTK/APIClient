@@ -7,14 +7,17 @@
 //! Absence shows as: an Arabic page whose words stand in the wrong order, and a paragraph with a ragged edge.
 
 use crate::breaks::opportunities;
-use crate::fragment::{Fragment, FragmentId, Line, Piece, Shows};
+use crate::floats::{Floats, Mark};
+use crate::fragment::{Fragment, FragmentId, Line, Piece, Point, Shows};
+use crate::lists;
 use crate::store::One;
 use crate::style::{
-    BOTTOM, BoxStyle, Collapse, LEFT, Length, LineHeight, RIGHT, TOP, TextAlign, TextStyle,
-    VerticalAlign,
+    BOTTOM, BoxStyle, Collapse, Family, LEFT, Length, LineHeight, RIGHT, Side, TOP, TextAlign,
+    TextStyle, VerticalAlign,
 };
 use crate::tree::{Inline, Item};
 use crate::unit::LayoutUnit;
+use fonts::Face;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -25,6 +28,9 @@ pub struct Metrics {
     pub descent: LayoutUnit,
     pub gap: LayoutUnit,
     pub x_height: f32,
+    /// A character on the average, and from the leftmost point of any to the rightmost, in whole pixels.
+    pub average: f32,
+    pub span: f32,
 }
 
 /// Whether a text can be measured.
@@ -44,6 +50,37 @@ pub trait Faces {
     fn metrics(&mut self, style: &TextStyle) -> Metrics;
     /// How wide each of the units is, a character's whole width with its first one, put behind what is there.
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>);
+    /// The glyphs of a range of a text, each where `advances` has it.
+    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn>;
+    /// The first face that the style names, whose measures count for all of its text. None where there is no face at all.
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>>;
+    /// Takes the bytes of a face of the page's own by its number, unless it has them. Whether they are a font.
+    fn own(&mut self, _: u64, _: &mut dyn FnMut() -> Vec<u8>) -> bool {
+        false
+    }
+
+    /// Which face of the page's own, by its number there, a character waits for: none where one that is there has it, and nothing where
+    /// that is not known yet and was asked for.
+    fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
+        let mut own = style.font.families.iter().flat_map(|family| match family {
+            Family::Page(faces) => &faces[..],
+            _ => &[],
+        });
+        let first = own.find(|face| face.is_for(c));
+        Some(
+            first
+                .filter(|face| face.file.is_none())
+                .map(|face| face.number),
+        )
+    }
+}
+
+/// A glyph of a text, whose origin on the baseline is so many pixels right of the text's beginning and below its baseline.
+#[derive(Debug)]
+pub struct Drawn {
+    pub face: Arc<Face>,
+    pub glyph: u16,
+    pub at: [f32; 2],
 }
 
 /// Above and below a baseline.
@@ -73,6 +110,7 @@ pub fn line_height(metrics: Metrics, style: &TextStyle) -> LayoutUnit {
 }
 
 /// The lines of a box, from its content's corner.
+#[derive(Default)]
 pub struct Broken {
     pub lines: Vec<Line>,
     pub height: LayoutUnit,
@@ -88,12 +126,24 @@ pub struct Measured {
 impl Measured {
     pub fn new(inline: &Inline, faces: &mut dyn Faces) -> Measured {
         let mut advances = Vec::with_capacity(inline.units.len());
+        let mut place = 0;
         for item in &inline.items {
-            if let Item::Text(start, end, style) = item {
-                advances.resize(*start as usize, 0.0);
-                let units = &inline.units[*start as usize..*end as usize];
-                faces.advances(style, units, &mut advances);
-                debug_assert_eq!(advances.len(), *end as usize, "each unit has one");
+            match item {
+                Item::Text(start, end, style) => {
+                    advances.resize(*start as usize, 0.0);
+                    let units = &inline.units[*start as usize..*end as usize];
+                    faces.advances(style, units, &mut advances);
+                    debug_assert_eq!(advances.len(), *end as usize, "each unit has one");
+                    place = *end as usize;
+                }
+                Item::Mark(mark, style) => {
+                    let width = lists::width(*mark, faces.metrics(style), style.font.size.get());
+                    advances.resize(place, 0.0);
+                    advances.push(width.float());
+                    place += 1;
+                }
+                Item::Atomic(_) | Item::Block(_) | Item::Break(_) => place += 1,
+                Item::Open(..) | Item::Close | Item::Aside(_) => {}
             }
         }
         advances.resize(inline.units.len(), 0.0);
@@ -156,6 +206,86 @@ pub struct Boxed {
     pub fragment: Arc<Fragment>,
 }
 
+/// How far the text of a box is cut into lines.
+#[derive(Default)]
+pub struct Breaking {
+    broken: Broken,
+    /// The item and the unit that come next.
+    from: (usize, u32),
+    /// The inline boxes that are open there.
+    open: Vec<u32>,
+    /// How high the next line is thought to be: with that it may be beside more floats, and then it is gathered again.
+    high: LayoutUnit,
+    /// The floats at its beginning, which keep their places when it goes down.
+    kept: Vec<(usize, Point)>,
+    /// A block that stands next, and its place once that is known.
+    block: Option<(usize, Option<Point>)>,
+}
+
+impl Breaking {
+    /// The block whose place was asked for.
+    pub fn block(&self) -> Option<usize> {
+        self.block.map(|(item, _)| item)
+    }
+
+    /// Where its border box stands, from the corner of the lines.
+    pub fn put(&mut self, at: Point) {
+        self.block.as_mut().expect("it was asked for").1 = Some(at);
+    }
+
+    pub fn height(&self) -> LayoutUnit {
+        self.broken.height
+    }
+
+    pub fn done(&mut self) -> Broken {
+        std::mem::take(&mut self.broken)
+    }
+}
+
+/// The room of a line between floats, while the line is gathered.
+struct Beside<'a> {
+    floats: &'a mut Floats,
+    /// How far down the line begins, and how high it is thought to be.
+    top: LayoutUnit,
+    high: LayoutUnit,
+    within: [LayoutUnit; 2],
+    room: [LayoutUnit; 2],
+    /// Which floats there were before each item that is one of them.
+    before: Vec<(usize, Mark)>,
+    /// Where the margin boxes of floats are, how many of them stand before all else, and those that have no room before the line ends.
+    placed: Vec<(usize, Point)>,
+    first: usize,
+    /// The room that those leave.
+    first_room: [LayoutUnit; 2],
+    /// Something is in the line that has no room in it and could go to another one.
+    is_over: bool,
+    later: Vec<usize>,
+}
+
+impl Beside<'_> {
+    fn width(&self) -> LayoutUnit {
+        self.room[1] - self.room[0]
+    }
+
+    /// How much is put into a line: in Chrome 159 the least that there is more than it is wide, for sums of widths that are no whole ones.
+    fn most(&self) -> LayoutUnit {
+        self.width() + LayoutUnit::LEAST
+    }
+
+    /// The line ends before an item: the floats from there on are none of it.
+    fn undo(&mut self, item: usize) {
+        if let Some(first) = self.before.iter().position(|(own, _)| *own >= item) {
+            self.floats.back(self.before[first].1);
+            self.before.truncate(first);
+            self.placed.retain(|(own, _)| *own < item);
+            self.room = self
+                .floats
+                .room(self.top, self.top + self.high, self.within);
+        }
+        self.later.retain(|own| *own < item);
+    }
+}
+
 /// Cuts the text into lines of a width.
 pub struct Breaker<'a> {
     pub inline: &'a Inline,
@@ -163,7 +293,9 @@ pub struct Breaker<'a> {
     /// That of the box, whose text its lines begin with: CSS 2 §10.8.1 "strut".
     pub style: &'a TextStyle,
     pub width: LayoutUnit,
-    /// Those of the boxes among the items.
+    /// Where the lines begin, from the corner of the box, which floats are placed from.
+    pub corner: Point,
+    /// Those of the boxes among the items, but for one that is out of the flow.
     pub boxes: &'a [Option<Boxed>],
 }
 
@@ -184,34 +316,149 @@ impl Breaker<'_> {
         fragment.size[0] + margin(LEFT) + margin(RIGHT)
     }
 
-    /// All lines.
-    pub fn lines(&self, faces: &mut dyn Faces) -> Broken {
-        let mut broken = Broken {
-            lines: Vec::new(),
-            height: LayoutUnit::ZERO,
+    fn within(&self) -> [LayoutUnit; 2] {
+        [self.corner[0], self.corner[0] + self.width]
+    }
+
+    /// Puts a float as high as it may be from a height on.
+    fn float(&self, item: usize, from: LayoutUnit, floats: &mut Floats) -> Point {
+        let Boxed {
+            style, fragment, ..
+        } = self.boxed(item);
+        let margin = |side: usize| {
+            let margin = style.margin[side].as_ref();
+            margin.map_or(LayoutUnit::ZERO, |margin| margin.get(self.width))
         };
-        let (mut item, mut unit) = (0, 0);
-        // The inline boxes that are open where the line begins.
-        let mut open: Vec<u32> = Vec::new();
-        let mut indent = self.style.indent.get(self.width);
-        while item < self.inline.items.len() {
+        let size = [
+            self.wide(item),
+            fragment.size[1] + margin(TOP) + margin(BOTTOM),
+        ];
+        let below = floats.below(style.clear);
+        let from = below.map_or(from, |end| end.max(from));
+        floats.put(style.float == Side::Right, size, from, self.within())
+    }
+
+    /// Goes on to the end, or to a block whose place it asks for. `floats`: those beside the lines, to which those in them come.
+    pub fn step(
+        &self,
+        faces: &mut dyn Faces,
+        floats: &mut Floats,
+        breaking: &mut Breaking,
+    ) -> Option<usize> {
+        while let Some(item) = self.inline.items.get(breaking.from.0) {
+            let place = match (item, breaking.block) {
+                (Item::Block(_), Some((item, Some(at)))) if item == breaking.from.0 => Some(at),
+                (Item::Block(_), _) => {
+                    breaking.block = Some((breaking.from.0, None));
+                    return breaking.block();
+                }
+                _ => None,
+            };
+            let from = breaking.broken.height;
+            let top = self.corner[1] + from;
+            let room = floats.room(top, top + breaking.high, self.within());
+            let mut beside = Beside {
+                within: self.within(),
+                room,
+                first_room: room,
+                is_over: false,
+                floats,
+                top,
+                high: breaking.high,
+                before: Vec::new(),
+                first: breaking.kept.len(),
+                placed: std::mem::take(&mut breaking.kept),
+                later: Vec::new(),
+            };
+            let begun = breaking.open.clone();
+            let indent = match breaking.from {
+                (0, 0) if !self.inline.is_behind => self.style.indent.get(self.width),
+                _ => LayoutUnit::ZERO,
+            };
             let mut raw = Vec::new();
-            let begun = open.clone();
-            let (next, used) = self.line((item, unit), indent, &mut raw, &mut open);
-            debug_assert!(next != (item, unit), "a line takes something");
-            (item, unit) = next;
-            indent = LayoutUnit::ZERO;
+            let open = &mut breaking.open;
+            let (next, used) = self.line(breaking.from, indent, &mut raw, open, &mut beside);
+            debug_assert!(next != breaking.from, "a line takes something");
+            let Beside {
+                room,
+                before,
+                mut placed,
+                first,
+                first_room,
+                is_over,
+                later,
+                ..
+            } = beside;
+            let width = room[1] - room[0];
             let placing = Placing {
                 breaker: self,
                 faces,
-                top: broken.height,
+                top: from,
+                left: room[0] - self.corner[0],
+                width,
+                place,
             };
-            if let Some(line) = placing.line(&raw, &begun, used) {
-                broken.height += line.height;
-                broken.lines.push(line);
+            let line = placing.line(&raw, &begun, used);
+            let last = raw
+                .last()
+                .map(|last| &self.inline.items[last.item as usize]);
+            let clear = match last {
+                Some(Item::Break(clear)) => *clear,
+                _ => [false; 2],
+            };
+            let height = line.as_ref().map_or(LayoutUnit::ZERO, |line| line.height);
+            let first_width = (first_room[1] - first_room[0]).or_zero();
+            let is_narrow = is_over && first_room != self.within();
+            // §9.5: "if a shortened line box is too small to contain any content", it goes down, whatever floats came behind that content.
+            let goes_down =
+                is_narrow && used > first_width + LayoutUnit::LEAST && !height.is_zero();
+            let is_higher = place.is_none()
+                && height > breaking.high
+                && floats.room(top, top + height, self.within()) != room;
+            if goes_down || is_higher {
+                let kept = &placed[..first];
+                let is_new = |item: usize| kept.iter().all(|(own, _)| *own != item);
+                let was = before.iter().find(|(item, _)| is_new(*item));
+                was.into_iter().for_each(|(_, mark)| floats.back(*mark));
+                placed.truncate(first);
+                let next = floats.next(top).filter(|_| goes_down);
+                if let Some(next) = next {
+                    (breaking.broken.height, breaking.high) =
+                        (next - self.corner[1], LayoutUnit::ZERO);
+                } else {
+                    breaking.high = height;
+                }
+                (breaking.kept, breaking.open) = (placed, begun);
+                continue;
             }
+            (breaking.from, breaking.high) = (next, LayoutUnit::ZERO);
+            (breaking.block, breaking.broken.height) = (None, from + height);
+            for item in later {
+                placed.push((item, self.float(item, top + height, floats)));
+            }
+            if let Some(end) = floats.below(clear) {
+                breaking.broken.height = breaking.broken.height.max(end - self.corner[1]);
+            }
+            let Some(mut line) = line else {
+                continue;
+            };
+            for (item, at) in placed {
+                let Boxed {
+                    style, fragment, ..
+                } = self.boxed(item);
+                let own = |piece: &&mut Piece| piece.item as usize == item;
+                let own = line.pieces.iter_mut().find(own);
+                let own = own.expect("each float has a piece");
+                own.size = fragment.size;
+                own.at = [(0, LEFT), (1, TOP)].map(|(axis, side)| {
+                    let margin = style.margin[side].as_ref();
+                    let margin = margin.map_or(LayoutUnit::ZERO, |m| m.get(self.width));
+                    at[axis] - self.corner[axis] + margin
+                });
+            }
+            breaking.broken.lines.push(line);
         }
-        broken
+        None
     }
 
     /// Gathers one line from a place on, and says what comes next and how much of the width is used.
@@ -221,13 +468,15 @@ impl Breaker<'_> {
         indent: LayoutUnit,
         raw: &mut Vec<Raw>,
         open: &mut Vec<u32>,
+        beside: &mut Beside<'_>,
     ) -> ((usize, u32), LayoutUnit) {
         let items = &self.inline.items;
         let (mut item, mut unit) = from;
         let mut x = indent;
         let mut stop: Option<Stop> = None;
-        // Something is in the line that it cannot be without.
+        // Something is in the line that it cannot be without, or an edge of an inline box.
         let mut is_filled = false;
+        let mut has_edge = false;
         // The last place in the text that was gone by.
         let mut place = self.place(from);
         while let Some(next) = items.get(item) {
@@ -253,7 +502,9 @@ impl Breaker<'_> {
                         left: x,
                         width: LayoutUnit::ZERO,
                     });
-                    x += edge(style, LEFT, self.width);
+                    let edge = edge(style, LEFT, self.width);
+                    has_edge |= !edge.is_zero();
+                    x += edge;
                     open.push(item as u32);
                 }
                 Item::Close => {
@@ -261,7 +512,17 @@ impl Breaker<'_> {
                     let Item::Open(style, _) = &items[begun as usize] else {
                         unreachable!("only a beginning is open");
                     };
-                    x += edge(style, RIGHT, self.width);
+                    let edge = edge(style, RIGHT, self.width);
+                    if edge > LayoutUnit::ZERO
+                        && x - self.spaces(raw) + edge > beside.most()
+                        && let Some(stop) = stop
+                    {
+                        open.push(begun);
+                        beside.undo(stop.item);
+                        return self.back(stop, raw, open);
+                    }
+                    has_edge |= !edge.is_zero();
+                    x += edge;
                     raw.push(Raw {
                         item: item as u32,
                         units: (begun, begun),
@@ -269,13 +530,41 @@ impl Breaker<'_> {
                         width: LayoutUnit::ZERO,
                     });
                 }
-                Item::Aside(_) => raw.push(Raw {
-                    item: item as u32,
-                    units: (place, place),
-                    left: x,
-                    width: LayoutUnit::ZERO,
-                }),
-                Item::Break => {
+                Item::Aside(_) => {
+                    raw.push(Raw {
+                        item: item as u32,
+                        units: (place, place),
+                        left: x,
+                        width: LayoutUnit::ZERO,
+                    });
+                    let is_known = beside.placed.iter().any(|(own, _)| *own == item);
+                    let own = self.boxes[item].as_ref();
+                    let own = own.filter(|own| own.style.is_floating() && !is_known);
+                    if let Some(own) = own {
+                        // §9.5: beside what the line has already where there is room, and else below the line.
+                        let below = beside.floats.below(own.style.clear);
+                        let is_first = !is_filled && !has_edge;
+                        let is_there = beside.later.is_empty()
+                            && below.is_none_or(|end| end <= beside.top)
+                            && x - self.spaces(raw) + self.wide(item) <= beside.most();
+                        if is_first || is_there {
+                            beside.before.push((item, beside.floats.mark()));
+                            let at = self.float(item, beside.top, beside.floats);
+                            beside.placed.push((item, at));
+                            if is_first {
+                                beside.first = beside.placed.len();
+                            }
+                            let bottom = beside.top + beside.high;
+                            beside.room = beside.floats.room(beside.top, bottom, self.within());
+                            if is_first {
+                                beside.first_room = beside.room;
+                            }
+                        } else {
+                            beside.later.push(item);
+                        }
+                    }
+                }
+                Item::Break(_) => {
                     let used = self.used(raw, x);
                     raw.push(Raw {
                         item: item as u32,
@@ -297,16 +586,21 @@ impl Breaker<'_> {
                     });
                     return ((item + 1, place + 1), self.width);
                 }
-                Item::Atomic(_) => {
-                    let width = self.wide(item);
+                Item::Atomic(_) | Item::Mark(..) => {
+                    let width = match next {
+                        Item::Mark(..) => self.measured.width(place..place + 1),
+                        _ => self.wide(item),
+                    };
                     if may_end {
                         stop = Some(here);
                     }
-                    if x + width > self.width
+                    if x + width > beside.most()
                         && let Some(stop) = stop
                     {
+                        beside.undo(stop.item);
                         return self.back(stop, raw, open);
                     }
+                    beside.is_over |= x + width > beside.most() && self.style.wraps;
                     raw.push(Raw {
                         item: item as u32,
                         units: (place, place + 1),
@@ -341,18 +635,20 @@ impl Breaker<'_> {
                             stop = Some(here);
                         }
                         let width = self.measured.width(begins..shown);
-                        if x + width > self.width && style.wraps {
+                        if x + width > beside.most() && style.wraps {
                             if at > begins {
                                 raw.push(self.text(item, begins..at, x));
                                 return ((item, at), self.used(raw, x));
                             }
                             if let Some(stop) = stop {
+                                beside.undo(stop.item);
                                 return self.back(stop, raw, open);
                             }
+                            beside.is_over = true;
                             let breaks = style.overflow_wrap != "normal"
                                 || matches!(style.word_break, "break-all" | "break-word");
                             if breaks {
-                                let cut = self.cut(at..ends, x);
+                                let cut = self.cut(at..ends, x, beside.most());
                                 raw.push(self.text(item, begins..cut, x));
                                 if cut < ends {
                                     return ((item, cut), self.used(raw, x));
@@ -415,13 +711,13 @@ impl Breaker<'_> {
         ((stop.item, stop.unit), self.used(raw, stop.x))
     }
 
-    /// The first unit that no longer fits, one at least.
-    fn cut(&self, units: Range<u32>, x: LayoutUnit) -> u32 {
+    /// The first unit that no longer fits into so much, one at least.
+    fn cut(&self, units: Range<u32>, x: LayoutUnit, most: LayoutUnit) -> u32 {
         let mut cut = units.start + 1;
         while cut < units.end {
             let is_whole = self.measured.advances[cut as usize] > 0.0;
             let behind = cut + 1;
-            if is_whole && x + self.measured.width(units.start..behind) > self.width {
+            if is_whole && x + self.measured.width(units.start..behind) > most {
                 break;
             }
             cut = behind;
@@ -438,11 +734,31 @@ impl Breaker<'_> {
         }
     }
 
+    /// How wide the spaces at the end of what a line has are, which take nothing there.
+    fn spaces(&self, raw: &[Raw]) -> LayoutUnit {
+        for part in raw.iter().rev() {
+            match &self.inline.items[part.item as usize] {
+                Item::Text(_, _, style) if collapses(style) => {
+                    let (start, end) = part.units;
+                    let units = &self.inline.units[start as usize..end as usize];
+                    let shown = units.iter().rposition(|unit| *unit != SPACE);
+                    let shown = shown.map_or(start, |last| start + last as u32 + 1);
+                    return part.width - self.measured.width(start..shown);
+                }
+                Item::Close | Item::Open(..) | Item::Aside(_) => {}
+                _ => break,
+            }
+        }
+        LayoutUnit::ZERO
+    }
+
     /// Takes the spaces off the line's end, and says how far it goes then.
     fn used(&self, raw: &mut [Raw], x: LayoutUnit) -> LayoutUnit {
         let mut taken = LayoutUnit::ZERO;
         let mut end = x;
+        let mut last = raw.len();
         for part in raw.iter_mut().rev() {
+            last -= 1;
             match &self.inline.items[part.item as usize] {
                 Item::Text(_, _, style) => {
                     let before = part.width;
@@ -464,22 +780,33 @@ impl Breaker<'_> {
                 _ => break,
             }
         }
+        // What stands behind them moves up.
+        for part in raw.iter_mut().skip(last + 1) {
+            part.left -= taken;
+        }
         end - taken
     }
 }
 
 /// css-sizing-3 §4: how wide the lines are if each is cut wherever it may be, and if none is but where the author ends it. `boxes`: the
-/// widths of the boxes among the items.
+/// widths of the boxes among the items. `clear`: the sides at which one that floats is below others.
 pub fn intrinsic(
     inline: &Inline,
     measured: &Measured,
     style: &TextStyle,
     boxes: &[Option<[LayoutUnit; 2]>],
+    clear: &dyn Fn(usize) -> [bool; 2],
 ) -> [LayoutUnit; 2] {
     let zero = LayoutUnit::ZERO;
     let (mut least, mut most) = (zero, zero);
     // Those of the piece and of the line that are open, without the spaces at their ends, and those spaces.
-    let (mut piece, mut line, mut spaces) = (zero, style.indent.get(zero), zero);
+    let indent = match inline.is_behind {
+        true => zero,
+        false => style.indent.get(zero),
+    };
+    let (mut piece, mut line, mut spaces) = (zero, indent, zero);
+    // How wide the floats that the line is beside are: the widest of those that stand beside each other, and the last ones that do.
+    let (mut beside, mut row) = (zero, zero);
     let mut place = 0;
     let mut open: Vec<&BoxStyle> = Vec::new();
     for (at, item) in inline.items.iter().enumerate() {
@@ -487,6 +814,9 @@ pub fn intrinsic(
             piece = zero;
         }
         let mut put = |width: LayoutUnit| {
+            if width.is_zero() {
+                return;
+            }
             piece += width;
             line += spaces + width;
             spaces = zero;
@@ -506,15 +836,21 @@ pub fn intrinsic(
                 line += whole - own;
                 place += 1;
             }
-            Item::Block(_) => {
-                let [own, whole] = boxes[at].expect("it is measured first");
-                (least, most) = (least.max(own), most.max(whole).max(line));
-                (piece, line, spaces) = (zero, zero, zero);
+            Item::Mark(..) => {
+                put(measured.width(place as u32..place as u32 + 1));
                 place += 1;
             }
-            Item::Break => {
-                most = most.max(line);
+            Item::Block(_) => {
+                let [own, whole] = boxes[at].expect("it is measured first");
+                (least, most) = (least.max(own), most.max(whole).max(line + beside));
                 (piece, line, spaces) = (zero, zero, zero);
+                (beside, row) = (zero, zero);
+                place += 1;
+            }
+            Item::Break(_) => {
+                most = most.max(line + beside);
+                (piece, line, spaces) = (zero, zero, zero);
+                (beside, row) = (zero, zero);
                 place += 1;
             }
             Item::Text(start, end, own) => {
@@ -548,11 +884,31 @@ pub fn intrinsic(
                 spaces += measured.width(shown..*end);
                 place = *end as usize;
             }
-            Item::Aside(_) => {}
+            Item::Aside(_) => {
+                if let Some([own, whole]) = boxes[at] {
+                    if clear(at) != [false; 2] {
+                        row = zero;
+                    }
+                    least = least.max(own);
+                    row += whole;
+                    beside = beside.max(row);
+                }
+            }
         }
         least = least.max(piece);
     }
-    [least, most.max(line).max(least)]
+    [least, most.max(line + beside).max(least)]
+}
+
+/// css-text-3 §6.1 Text Alignment: how far a line stands from the left that leaves so much of the width.
+pub(crate) fn aligned(style: &TextStyle, rest: LayoutUnit) -> LayoutUnit {
+    match style.align {
+        TextAlign::Center => rest.half(),
+        TextAlign::Right => rest,
+        TextAlign::End if !style.is_rtl => rest,
+        TextAlign::Start | TextAlign::Justify if style.is_rtl => rest,
+        _ => LayoutUnit::ZERO,
+    }
 }
 
 /// A line whose parts are given their heights.
@@ -560,6 +916,11 @@ struct Placing<'a, 'b> {
     breaker: &'a Breaker<'b>,
     faces: &'a mut dyn Faces,
     top: LayoutUnit,
+    /// Where the room between the floats begins, and how wide it is.
+    left: LayoutUnit,
+    width: LayoutUnit,
+    /// That of the block which the line is made of.
+    place: Option<Point>,
 }
 
 /// An inline box while a line goes through it.
@@ -605,7 +966,7 @@ impl<'a> Placing<'a, '_> {
         };
         let is_shown = |raw: &Raw| match &items[raw.item as usize] {
             Item::Text(..) => raw.units.0 < raw.units.1,
-            Item::Atomic(_) | Item::Block(_) | Item::Break => true,
+            Item::Atomic(_) | Item::Block(_) | Item::Break(_) | Item::Mark(..) => true,
             Item::Open(..) => has_edge(raw.item, LEFT),
             Item::Close => has_edge(raw.units.0, RIGHT),
             Item::Aside(_) => false,
@@ -629,7 +990,8 @@ impl<'a> Placing<'a, '_> {
         if levels[0].is_counted {
             groups[0].take(LayoutUnit::ZERO, with_leading(metrics, self.breaker.style));
         }
-        let shift = self.shift(used);
+        let rest = (self.width - used).or_zero();
+        let shift = self.left + aligned(self.breaker.style, rest);
         let mut pieces: Vec<(Piece, usize)> = Vec::new();
         for item in begun {
             self.open(*item, shift, false, &mut levels, &mut groups, &mut pieces);
@@ -650,7 +1012,7 @@ impl<'a> Placing<'a, '_> {
                     let margin = margin.map_or(LayoutUnit::ZERO, |m| m.get(self.breaker.width));
                     piece.size[0] = part.left + shift - margin - piece.at[0];
                 }
-                Item::Text(..) | Item::Break => {
+                Item::Text(..) | Item::Break(_) | Item::Mark(..) => {
                     let level = levels.last_mut().expect("the line's own is always there");
                     if !level.is_counted && is_shown(part) {
                         level.is_counted = true;
@@ -671,21 +1033,19 @@ impl<'a> Placing<'a, '_> {
                     self.atomic(part.item, place, &levels, &mut groups, &mut pieces);
                 }
                 Item::Block(_) => {
-                    let Boxed {
-                        style,
-                        id,
-                        fragment,
-                    } = self.breaker.boxed(part.item as usize);
-                    let margin = style.margin[LEFT].as_ref();
-                    let margin = margin.map_or(LayoutUnit::ZERO, |m| m.get(self.breaker.width));
-                    let before = fragment.before.sum();
-                    let height = before + fragment.size[1] + fragment.behind.sum();
-                    let (at, size) = ([margin, self.top + before], fragment.size);
-                    // It goes through the inline boxes around it, each of which has a part there.
+                    let Boxed { id, fragment, .. } = self.breaker.boxed(part.item as usize);
+                    let at = self.place.expect("a block has its place before its line");
+                    let size = fragment.size;
+                    let height = at[1] - self.top + size[1] + fragment.behind.sum();
+                    // It goes through the inline boxes around it, each of which has a part there that is as wide as the line.
+                    let top = match at[1] == self.top + fragment.before.sum() {
+                        true => at[1],
+                        false => self.top,
+                    };
                     let around = begun.iter().map(|item| Piece {
                         item: *item,
-                        at,
-                        size,
+                        at: [LayoutUnit::ZERO, top],
+                        size: [self.breaker.width, at[1] + size[1] - top],
                         shows: Shows::Inline,
                     });
                     let mut pieces: Vec<Piece> = around.collect();
@@ -703,12 +1063,12 @@ impl<'a> Placing<'a, '_> {
                     });
                 }
                 Item::Aside(_) => {
-                    let Boxed { id, fragment, .. } = self.breaker.boxed(part.item as usize);
+                    let boxed = self.breaker.boxes[part.item as usize].as_ref();
                     let piece = Piece {
                         item: part.item,
                         at: [part.left + shift, LayoutUnit::ZERO],
-                        size: fragment.size,
-                        shows: Shows::Box(*id),
+                        size: boxed.map_or([LayoutUnit::ZERO; 2], |of| of.fragment.size),
+                        shows: boxed.map_or(Shows::Away, |of| Shows::Box(of.id)),
                     };
                     pieces.push((piece, usize::MAX));
                 }
@@ -738,12 +1098,15 @@ impl<'a> Placing<'a, '_> {
         }
         let height = |group: &Group| group.above + group.below;
         let whole = groups.iter().map(height).max().expect("the line's own");
-        let baseline = self.top + groups[0].above;
+        // As in Chrome 159 the line's own part stands at the lower end where the first of the highest boxes does.
+        let highest = groups.iter().find(|group| height(group) == whole);
+        groups[0].is_low = highest.is_some_and(|group| group.is_low);
         let place = |group: &Group| match group.is_low {
             true => self.top + whole - group.below,
             false => self.top + group.above,
         };
         let places: Vec<LayoutUnit> = groups.iter().map(place).collect();
+        let baseline = places[0];
         let pieces = pieces.into_iter().map(|(mut piece, group)| {
             piece.at[1] += places.get(group).copied().unwrap_or(self.top);
             piece
@@ -755,19 +1118,6 @@ impl<'a> Placing<'a, '_> {
             baseline,
             pieces,
         })
-    }
-
-    /// css-text-3 §6.1 Text Alignment: how far the line stands from the left.
-    fn shift(&self, used: LayoutUnit) -> LayoutUnit {
-        let rest = (self.breaker.width - used).or_zero();
-        let is_rtl = self.breaker.style.is_rtl;
-        match self.breaker.style.align {
-            TextAlign::Center => rest.half(),
-            TextAlign::Right => rest,
-            TextAlign::End if !is_rtl => rest,
-            TextAlign::Start | TextAlign::Justify if is_rtl => rest,
-            _ => LayoutUnit::ZERO,
-        }
     }
 
     /// An inline box goes on the line, `begins` with its left edge.
@@ -841,12 +1191,12 @@ impl<'a> Placing<'a, '_> {
             let margin = style.margin[side].as_ref();
             margin.map_or(LayoutUnit::ZERO, |margin| margin.get(self.breaker.width))
         };
-        // CSS 2 §10.8.1: the baseline of an inline-block is that of its last line, or its lower margin edge.
-        let last = fragment.baselines[1].filter(|_| !style.scrolls());
-        let height = match last {
-            Some(last) => Height {
-                ascent: margin(TOP) + last,
-                descent: fragment.size[1] - last + margin(BOTTOM),
+        // CSS 2 §10.8.1: without a baseline it stands on the line with its lower margin edge.
+        let own = style.source.and_then(|which| fragment.baselines[which]);
+        let height = match own {
+            Some(own) => Height {
+                ascent: margin(TOP) + own,
+                descent: fragment.size[1] - own + margin(BOTTOM),
             },
             None => Height {
                 ascent: margin(TOP) + fragment.size[1] + margin(BOTTOM),

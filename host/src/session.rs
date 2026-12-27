@@ -6,14 +6,21 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{Area, Browser, Did, How, Opens, Target};
-use apiclient_messages::{Bytes, List, Str};
+use apiclient_messages::visit::{
+    Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
+    Opens, Size, Target, Window,
+};
+use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
+use apiclient_net_stack::base::values::{DictValue, Value};
+use apiclient_net_stack::json_object;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
+use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
-use apiclient_window::Key;
+use apiclient_view::unknown::spelled;
+use apiclient_window::{Display, Key, Modifiers, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
@@ -27,13 +34,17 @@ use crate::fetch::{
 };
 use crate::font_service::FontService;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within};
+use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
 use crate::person_send::Speaker;
+use crate::poc_page;
+use crate::poc_steps;
 use crate::process_singleton::ProcessSingleton;
 use crate::screen::{Act, Page, Shown};
 use crate::solving::{self, Solving};
+use crate::tab_icon::{self, TabIcon};
 use crate::text_edit::TextEdit;
 use crate::ui::{Link, PersonAct};
 use crate::visit::{self, Form, To};
@@ -55,6 +66,8 @@ enum Then {
     Solving(solving::Owed),
     /// The reply to the person's send of this number.
     PersonSend(u64),
+    /// The icon at this address.
+    Icon(String),
 }
 
 /// What the window shows, and what the person does in it.
@@ -68,7 +81,14 @@ struct View {
     /// Why what the person asked for last was not done.
     refused: Option<String>,
     is_panel_open: bool,
+    /// The person clicked in the page last, and it has the keys.
+    is_in_page: bool,
     panel_width: PanelWidth,
+    /// The size of the page's area, in the window's pixels.
+    area: [u32; 2],
+    display: Option<Display>,
+    /// The window as the page was told of it last.
+    told: Window,
     /// The address that loads.
     loads: String,
     /// `document.title` of the page.
@@ -86,6 +106,7 @@ pub struct Session {
     solving: Solving,
     /// The page that the person has before them.
     solved: Option<solving::PageId>,
+    icon: TabIcon,
     history: NavigationController,
     storage: WebStorage,
     waiting: BTreeMap<FetchId, Then>,
@@ -96,6 +117,97 @@ pub struct Session {
     view: Option<View>,
     /// The hold on the profile, let go of as the session ends.
     singleton: Option<ProcessSingleton>,
+}
+
+impl View {
+    /// The window as a page is told of it, or none while it has no size.
+    ///
+    /// Residual. Not covered: more than one pixel of the screen to a CSS pixel. The next diff builds: the scale beside the sizes, and
+    /// tiles of that many pixels. Absence shows as: a page whose letters are small on a screen of many pixels.
+    fn window(&self) -> Option<Window> {
+        let [width, height] = self.area;
+        let display = self.display.filter(|_| width > 0 && height > 0)?;
+        let size = |of: Rect| Size {
+            width: of.width.round() as u32,
+            height: of.height.round() as u32,
+        };
+        Some(Window {
+            page: Size { width, height },
+            whole: size(display.outer),
+            screen: size(display.monitor),
+        })
+    }
+}
+
+/// An attack as a test reads it off the host's output: each of the attacker's steps with its bytes, and a person's with its sentence.
+fn stated(attack: &[Step]) -> Value {
+    let mut acts = 0u32;
+    let all = attack.iter().zip(poc_steps::said(attack));
+    let all = all.map(|(step, said)| match step {
+        Step::Serve {
+            method,
+            address,
+            body,
+        } => Value::from([
+            ("step", "serve".into()),
+            ("method", method.into()),
+            ("url", address.into()),
+            ("body", body.into()),
+        ]),
+        Step::Open {
+            address,
+            place,
+            from,
+        } => {
+            let mut open = DictValue::new();
+            open.set("step", "open".into());
+            open.set("address", address.into());
+            let placed = match place {
+                Place::Window(None) => None,
+                Place::Window(Some(name)) => Some(("name", &name[..])),
+                Place::Frame => Some(("in", "frame")),
+                Place::Same => Some(("in", "same")),
+            };
+            if let Some((key, of)) = placed {
+                open.set(key, of.into());
+            }
+            if let Some(from) = from {
+                open.set("referrer", from.into());
+            }
+            Value::Dict(open)
+        }
+        Step::Post { data, to, from } => {
+            let windows = to.as_ref().map_or(Vec::new(), |to| to.windows.clone());
+            let mut post = DictValue::new();
+            post.set("step", "post".into());
+            post.set("data", poc_page::tagged(data));
+            post.set("windows", windows.into());
+            post.set("after", acts.into());
+            if let Some(from) = from {
+                post.set("origin", (&from.origin).into());
+            }
+            Value::Dict(post)
+        }
+        Step::Act(act) => {
+            acts += 1;
+            // testing/poc_chrome.mjs does these three.
+            let (kind, key) = match act.gesture {
+                Gesture::Click => ("click", None),
+                Gesture::KeyClick(key) => ("press", Some(key.name())),
+                Gesture::Scroll => ("scroll", None),
+                _ => ("another", None),
+            };
+            Value::from([
+                ("step", "act".into()),
+                ("kind", kind.into()),
+                ("key", key.into()),
+                ("target", act.on.as_deref().into()),
+                ("frames", act.frames.clone().into()),
+                ("says", said.text.into()),
+            ])
+        }
+    });
+    Value::List(all.collect())
 }
 
 impl Session {
@@ -114,6 +226,7 @@ impl Session {
             fonts,
             solving: Solving::default(),
             solved: None,
+            icon: TabIcon::default(),
             history: NavigationController::default(),
             storage: WebStorage::default(),
             waiting: BTreeMap::new(),
@@ -142,7 +255,11 @@ impl Session {
             refused: None,
             // Until pages are drawn the panel is what there is to see.
             is_panel_open: true,
+            is_in_page: false,
             panel_width,
+            area: [0; 2],
+            display: None,
+            told: Window::COMMON,
             loads: String::new(),
             title: String::new(),
             changed: true,
@@ -241,7 +358,7 @@ impl Session {
                 self.unload();
                 eprintln!(
                     "[host] @ERRORDOCUMENT {}",
-                    serde_json::json!({"url": entry.address, "why": why})
+                    json_object!("url": &entry.address, "why": &why)
                 );
                 self.history.finalize(entry);
                 if let Some(view) = &mut self.view {
@@ -257,12 +374,14 @@ impl Session {
         if let Some(view) = &mut self.view {
             view.title.clear();
             view.page = Page::None;
+            (view.link.show_page)(None);
         }
         let Some(page) = self.solved.take() else {
             return;
         };
         self.solving.leave(page);
-        let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.page() == page);
+        self.icon.leaves();
+        let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page));
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
         let fetches = waiting.map(|(fetch, _)| *fetch).collect();
         self.zone.withdraw(&mut self.net, &fetches);
@@ -287,14 +406,15 @@ impl Session {
                 opens,
                 body: document.body,
             };
-            match self.solving.open(&self.pump, page) {
+            let area = self.view.as_ref().map_or([0; 2], |view| view.area);
+            match self.solving.open(&self.pump, page, page_view::first(area)) {
                 Ok(page) => self.solved = Some(page),
                 Err(why) => crate::refused(&why),
             }
         }
         eprintln!(
             "[host] @SOLVING {}",
-            serde_json::json!({"url": url, "solved": self.solved.is_some()})
+            json_object!("url": url, "solved": self.solved.is_some())
         );
     }
 
@@ -304,6 +424,11 @@ impl Session {
         let cookies = self.zone.document_cookies(&document.record);
         let (before, behind) = self.history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
+        let window = self.view.as_ref().and_then(View::window);
+        let window = window.unwrap_or(Window::COMMON);
+        if let Some(view) = &mut self.view {
+            view.told = window.clone();
+        }
         Some(Opens {
             referrer: Str::new(&document.referrer[..])?,
             cookies: List::new(cookies.into_iter().map(Str::new).collect::<Option<_>>()?)?,
@@ -313,6 +438,7 @@ impl Session {
             before: count(before),
             behind: count(behind),
             browser: browser()?,
+            window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
             seed: solving::random(),
@@ -331,6 +457,25 @@ impl Session {
         }
     }
 
+    /// Hands the window the pictures that are due. When the next one is.
+    fn take_pictures(&mut self) -> Option<Instant> {
+        loop {
+            match self.solving.next_picture(Instant::now()) {
+                Ok(picture) => match &self.view {
+                    Some(view) => (view.link.show_page)(Some(picture)),
+                    // Nobody looks, and the next one may be drawn.
+                    None => {
+                        let mut unseen = page_view::PageView::default();
+                        unseen.show(Some(picture));
+                        let sees = unseen.sees().expect("it has a picture now");
+                        self.solving.sees(&sees);
+                    }
+                },
+                Err(next) => return next,
+            }
+        }
+    }
+
     /// The page that the person has before them did something: its own act, which a browser does what it has to with.
     fn did(&mut self, act: solving::Act) {
         let solving::Act { did, document } = act;
@@ -343,10 +488,21 @@ impl Session {
                 }
             }
             Did::ContentLoaded => {}
-            Did::Loaded => eprintln!(
-                "[host] @LOADED {}",
-                serde_json::json!({"url": document.url})
-            ),
+            Did::Icon { address } => {
+                let due = self.icon.is(address.to_string());
+                self.ask_icon(due, &document);
+            }
+            Did::Cursor { name } => {
+                let cursor = solving::cursor(&name).expect("no other was heard");
+                if let Some(view) = &self.view {
+                    (view.link.point)(cursor);
+                }
+            }
+            Did::Loaded => {
+                eprintln!("[host] @LOADED {}", json_object!("url": &document.url));
+                let due = self.icon.loaded();
+                self.ask_icon(due, &document);
+            }
             Did::Cookie { cookie } => self.zone.document_sets_cookie(&document, &cookie),
             Did::Stored { area, key, value } => {
                 let (key, value) = (key.as_deref(), value.as_deref());
@@ -386,6 +542,16 @@ impl Session {
         }
     }
 
+    fn ask_icon(&mut self, due: Option<String>, document: &DocumentRecord) {
+        let Some(address) = due else {
+            return;
+        };
+        let request = tab_icon::request(&address, document);
+        let site = Some(site_of_origin(&document.origin));
+        let fetch = self.zone.begin(&mut self.net, request, site);
+        self.waiting.insert(fetch, Then::Icon(address));
+    }
+
     /// The page asks for another document in its place (HTML §7.4.2.2 Beginning navigation).
     ///
     /// Residual. Not covered: a download, a new window, and an address that is no server's (`about:blank`, `blob:`, one of another
@@ -403,7 +569,7 @@ impl Session {
         if let Some(why) = why {
             eprintln!(
                 "[host] @STAYS {}",
-                serde_json::json!({"url": document.url, "address": address, "why": why})
+                json_object!("url": &document.url, "address": address, "why": why)
             );
             return;
         }
@@ -427,29 +593,27 @@ impl Session {
                 ..document
             }),
             is_posted: to.body.is_some(),
+            document: None,
         };
         self.load(entry, CacheMode::Default, navigation, false, Some(form));
     }
 
-    /// What a page that is solved said.
-    fn hear_solver(&mut self, page: solving::PageId, event: PeerEvent) {
+    /// What one of a page's renderers said.
+    fn hear_renderer(&mut self, who: solving::Who, event: PeerEvent) {
         let mut zone = solving::Zone {
             net: &mut self.net,
             fetch: &mut self.zone,
         };
-        let document = self.solving.document(page).clone();
-        let heard = self.solving.hear(page, event, &mut zone);
+        let document = self.solving.document(who).clone();
+        let heard = self.solving.hear(who, event, &mut zone);
         for (fetch, owed) in heard.owed {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
         for asked in heard.fonts {
-            self.fonts.ask(page, asked);
+            self.fonts.ask(who, asked);
         }
-        if let Some(why) = heard.gone {
-            eprintln!(
-                "[host] @SOLVERGONE {}",
-                serde_json::json!({"url": document.url, "why": why})
-            );
+        if let Some(gone) = heard.gone {
+            self.says_gone(&document, &gone);
         }
         for said in heard.said {
             self.keep(document.clone(), said);
@@ -457,8 +621,20 @@ impl Session {
         if let Some(slices) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                serde_json::json!({"url": document.url, "slices": slices})
+                json_object!("url": &document.url, "slices": slices)
             );
+        }
+    }
+
+    /// A renderer ended before its time: that of the page, whose place says so then, or that of its solver, of which the panel does.
+    fn says_gone(&mut self, document: &DocumentRecord, gone: &solving::Gone) {
+        let what = if gone.is_visits { "PAGE" } else { "SOLVER" };
+        eprintln!(
+            "[host] @{what}GONE {}",
+            json_object!("url": &document.url, "why": &gone.why)
+        );
+        if let Some(view) = &mut self.view {
+            view.changed = true;
         }
     }
 
@@ -467,17 +643,17 @@ impl Session {
             solving::Said::Found(row) => {
                 eprintln!(
                     "[host] @FOUND {}",
-                    serde_json::json!({"url": document.url, "identity": row.identity.to_string(), "sink": row.sink, "source": row.source,
-                                       "poc": row.poc, "attack": row.attack, "notAsked": !row.not_asked.is_empty()})
+                    json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
+                                 "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty())
                 );
                 self.store.proven(*row);
             }
             solving::Said::Record(row) => {
                 eprintln!(
                     "[host] @RECORD {}",
-                    serde_json::json!({"url": document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
-                                       "method": row.method, "address": row.address, "resolved": row.resolved,
-                                       "provenance": format!("{:?}", row.provenance)})
+                    json_object!("url": &document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
+                                       "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
+                                       "provenance": format!("{:?}", row.provenance))
                 );
                 let speaker = Speaker {
                     top_level_site: site_of_origin(&document.origin),
@@ -487,24 +663,26 @@ impl Session {
                 let speaker = numbered(&mut self.speakers, speaker);
                 self.store.solved(*row, speaker);
             }
-            solving::Said::Gap(construct) => {
+            solving::Said::Gap(construct, on) => {
                 let partition = serialized_origin(&document.origin);
                 let what = construct.message.clone();
-                if self.store.lacks(&partition, construct) == 1 {
+                let on_visit = matches!(on, On::Visit | On::VisitToo);
+                let is_again = on == On::VisitToo;
+                if self.store.lacks(&partition, construct, on_visit, is_again) {
                     eprintln!(
                         "[host] @GAP {}",
-                        serde_json::json!({"url": document.url, "what": what})
+                        json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))
                     );
                 }
             }
-            solving::Said::Threw(what) => eprintln!(
+            solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
-                serde_json::json!({"url": document.url, "what": what})
+                json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))
             ),
         }
     }
 
-    /// Gives the pages that are solved their next work, as many at once as there are processors beside the one that the person's
+    /// Gives the solvers of the pages their next work, as many at once as there are processors beside the one that the person's
     /// page has: the page that they have before them first, and then the one that had least.
     fn give_work(&mut self) {
         self.solving.end_done(self.solved);
@@ -536,6 +714,7 @@ impl Session {
                 match then.expect("every fetch the session began waits in its table") {
                     Then::Solving(owed) => self.solving.answered(owed, outcome),
                     Then::Seed { entry, navigation } => self.loaded(entry, navigation, outcome),
+                    Then::Icon(address) => self.icon.came(address, &outcome),
                     Then::PersonSend(n) => {
                         let view = self.view.as_mut();
                         let view = view.expect("the person sends from a window");
@@ -553,21 +732,31 @@ impl Session {
             self.take_second_starts();
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
-            let next_send = self.zone.start_due(&mut self.net, Instant::now());
-            let due = next_act.into_iter().chain(next_send).min();
+            self.zone.start_due(&mut self.net, Instant::now());
+            let next_picture = self.take_pictures();
+            self.solving.run_visits(Instant::now());
             self.settle();
-            for (page, answer) in self.fonts.answers() {
-                if let Some(why) = self.solving.give_font(page, answer) {
-                    let url = &self.solving.document(page).url;
-                    eprintln!(
-                        "[host] @SOLVERGONE {}",
-                        serde_json::json!({"url": url, "why": why})
-                    );
+            let answers: Vec<_> = self.fonts.answers().collect();
+            for (who, answer) in answers {
+                if let Some(gone) = self.solving.give_font(who, answer) {
+                    let document = self.solving.document(who).clone();
+                    self.says_gone(&document, &gone);
                 }
+            }
+            let mut zone = solving::Zone {
+                net: &mut self.net,
+                fetch: &mut self.zone,
+            };
+            for (fetch, owed) in self.solving.replay(&mut zone) {
+                self.waiting.insert(fetch, Then::Solving(owed));
             }
             self.fold();
             self.take_person();
             self.give_work();
+            // What each of these left to another is due at once.
+            let (next_send, next_run) = (self.zone.next_due(), self.solving.next_run());
+            let due = [next_act, next_picture, next_send, next_run];
+            let due = due.into_iter().flatten().min();
             if self.view.is_none() && self.waiting.is_empty() && !self.solving.is_busy() {
                 break;
             }
@@ -596,9 +785,9 @@ impl Session {
                 self.zone.on_answer(&mut self.net, send, answer);
             }
         } else {
-            let page = self.solving.page(peer);
-            let page = page.expect("a peer is the network process or a page's renderer");
-            self.hear_solver(page, event);
+            let who = self.solving.who(peer);
+            let who = who.expect("a peer is the network process or a page's renderer");
+            self.hear_renderer(who, event);
         }
     }
 
@@ -641,6 +830,7 @@ impl Session {
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
             Some(solving::Standing::Paused) => Solver::Paused,
+            Some(solving::Standing::Full) => Solver::Full,
         }
     }
 
@@ -682,37 +872,71 @@ impl Session {
             self.navigate(&address);
         }
         self.settle();
+        self.resize();
         self.show_state();
+    }
+
+    /// Tells the page of the window's size where it is another.
+    fn resize(&mut self) {
+        let window = self.view.as_mut().and_then(|view| {
+            let window = view.window().filter(|window| *window != view.told)?;
+            view.told = window.clone();
+            Some(window)
+        });
+        if let (Some(page), Some(window)) = (self.solved, window) {
+            self.solving.person(page, Input::Window { window });
+        }
     }
 
     fn act(&mut self, act: PersonAct) {
         let view = self.view.as_mut().expect("the person acts in a window");
-        view.changed = true;
+        // What they do to the page is seen in its next picture.
+        view.changed |= !matches!(act, PersonAct::Page(..) | PersonAct::Sees(_));
         match act {
             PersonAct::Room(room) => view.panel.room = room,
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
             PersonAct::Wheel(lines) => view.panel.turned_wheel(lines),
+            PersonAct::Display(display) => view.display = Some(display),
+            PersonAct::Area(size) => view.area = size,
+            PersonAct::Sees(sees) => self.solving.sees(&sees),
+            PersonAct::Page(page, pointer) => {
+                if matches!(pointer.act, OfPointer::Press { .. }) {
+                    view.editing = None;
+                    view.panel.leave_field();
+                    (view.changed, view.is_in_page) = (true, true);
+                }
+                self.solving.person(page, Input::Pointer { pointer });
+            }
             // Chromium binds F12 to the developer tools' toggle before the page or the omnibox gets the key
             // (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 159.0.8154.112); the panel stands where
             // they dock.
-            PersonAct::Key(key) if key.key == "F12" => view.is_panel_open ^= true,
-            PersonAct::Key(key) => match view.editing.is_some() {
-                true => self.edit(&key),
-                false if view.is_panel_open => {
+            PersonAct::Key(key) if key.key == "F12" => view.is_panel_open ^= key.pressed,
+            PersonAct::Key(key) if view.editing.is_some() => {
+                if key.pressed {
+                    self.edit(&key);
+                }
+            }
+            PersonAct::Key(key) if view.is_in_page || !view.is_panel_open => {
+                if let (Some(page), Some(key)) = (self.solved, keyed(&key)) {
+                    self.solving.person(page, Input::Key { key });
+                }
+            }
+            PersonAct::Key(key) => {
+                if key.pressed {
                     view.panel.key(&key);
                 }
-                false => {}
-            },
+            }
             PersonAct::On(Act::Panel(intent), seen) => {
-                view.editing = None;
+                (view.editing, view.is_in_page) = (None, false);
                 if let Err(why) = view.panel.act(intent, &seen.panel) {
                     eprintln!(
                         "[host] @PANELREFUSED {}",
-                        serde_json::json!({"intent": format!("{intent:?}"), "why": why})
+                        json_object!("intent": format!("{intent:?}"), "why": why)
                     );
                 }
             }
             PersonAct::On(act, _) => {
+                view.is_in_page = false;
                 view.panel.leave_field();
                 self.toolbar(act);
             }
@@ -722,6 +946,11 @@ impl Session {
     fn toolbar(&mut self, act: Act) {
         let view = self.view.as_mut().expect("the person acts in a window");
         let traverse = |session: &mut Session, by| {
+            let page = session.solved.filter(|_| session.history.is_within(by));
+            let goes = Input::Goes { delta: Delta(by) };
+            if page.is_some_and(|page| session.solving.person(page, goes)) {
+                return;
+            }
             if let Some((navigation, entry)) = session.history.traverse_by_delta(by, true) {
                 session.load(entry, CacheMode::Default, navigation, true, None);
             }
@@ -778,10 +1007,9 @@ impl Session {
             true => &view.loads,
             false => self.history.current_url().unwrap_or_default(),
         };
-        let solved = self.solved.map(|page| self.solving.standing(page));
-        let page = match (&view.page, solved) {
-            (Page::None, Some(solving::Standing::Gone)) => Page::Crashed,
-            (Page::None, Some(_)) => Page::Runs,
+        let page = match (&view.page, self.solved) {
+            (Page::None, Some(page)) if self.solving.is_live(page) => Page::Runs,
+            (Page::None, Some(_)) => Page::Crashed,
             (page, _) => page.clone(),
         };
         let panel = view
@@ -802,6 +1030,32 @@ impl Session {
     }
 }
 
+/// The key as the page is told it, or none for one whose names are longer than there are any.
+fn keyed(key: &Key) -> Option<OfKey> {
+    let Modifiers {
+        alt,
+        control,
+        meta,
+        shift,
+        ..
+    } = key.modifiers;
+    Some(OfKey {
+        is_down: key.pressed,
+        key: Str::new(&key.key[..])?,
+        code: Str::new(&key.code[..])?,
+        number: key.key_code,
+        location: key.location,
+        repeats: key.repeat,
+        text: Str::new(&key.text[..])?,
+        keys: Keys {
+            alt,
+            control,
+            meta,
+            shift,
+        },
+    })
+}
+
 /// What a page can ask of this browser, which is what its requests say too.
 fn browser() -> Option<Browser> {
     let languages = chrome_request::LANGUAGES.into_iter().map(Str::new);
@@ -811,6 +1065,29 @@ fn browser() -> Option<Browser> {
         platform: Str::new(&identity.platform[..])?,
         languages: List::new(languages.collect::<Option<_>>()?)?,
         time_zone: Str::new(platform::time_zone())?,
+        hints: hints(&identity.hints)?,
+    })
+}
+
+fn hints(of: &followed_chromium::Hints) -> Option<Hints> {
+    let brands = of.brands.iter().map(|[name, version, full_version]| {
+        Some(Brand {
+            name: Str::new(&name[..])?,
+            version: Str::new(&version[..])?,
+            full_version: Str::new(&full_version[..])?,
+        })
+    });
+    Some(Hints {
+        brands: List::new(brands.collect::<Option<_>>()?)?,
+        full_version: Str::new(&of.full_version[..])?,
+        platform: Str::new(&of.platform[..])?,
+        platform_version: Str::new(&of.platform_version[..])?,
+        architecture: Str::new(&of.architecture[..])?,
+        bitness: Str::new(&of.bitness[..])?,
+        model: Str::new(&of.model[..])?,
+        form_factors: Str::new(of.form_factors.join(" "))?,
+        mobile: of.mobile,
+        wow64: of.wow64,
     })
 }
 
@@ -835,7 +1112,7 @@ fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
                     fetch: w.fetch.number(),
                     leg: w.leg.to_owned(),
                     redirect: w.redirect,
-                    destination: w.destination.clone(),
+                    destination: w.destination.name().to_owned(),
                     requester: w
                         .requester
                         .as_ref()
@@ -863,20 +1140,18 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Ve
                 .last()
                 .expect("a new shape is the last request");
             let status = match &r.outcome {
-                ObservedOutcome::Answered { status, .. } => Some(status),
+                ObservedOutcome::Answered { status, .. } => Some(*status),
                 ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
             };
             eprintln!(
                 "[host] @OBSERVED {}",
-                serde_json::json!({
-                    "kind": r.kind.token(),
-                    "method": row.key.method, "origin": row.key.origin,
+                json_object!("kind": r.kind.token(),
+                    "method": &row.key.method, "origin": &row.key.origin,
                     "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
                     "request": row.requests.len(), "status": status, "redirected": r.redirected,
-                    "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
+                    "params": r.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
                     "body": r.body.is_some(),
-                    "operation": row.key.operation.as_ref().map(|o| &o.value),
-                })
+                    "operation": row.key.operation.as_ref().map(|o| o.value.clone()))
             );
         }
     }

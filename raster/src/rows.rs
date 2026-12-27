@@ -6,10 +6,14 @@ use crate::path::Area;
 /// Takes the coverage of pixels, 255 for a whole one. A pixel is given twice only where two edges are close.
 pub trait Sink {
     fn row(&mut self, x: i32, y: i32, cover: &[u8]);
+    /// A row of a small shape, which Skia lays on as a mask and a picture by other numbers.
+    fn small(&mut self, x: i32, y: i32, cover: &[u8]) {
+        self.row(x, y, cover);
+    }
     /// The same coverage for a rectangle.
     fn block(&mut self, area: Area, cover: u8);
-    /// Two pixels beside each other, which Skia blends with a formula of their own.
-    fn pair(&mut self, x: i32, y: i32, cover: [u8; 2]);
+    /// One of two pixels beside each other, which Skia blends with a formula of their own.
+    fn one(&mut self, x: i32, y: i32, cover: u8);
 }
 
 /// How the pieces of a row are summed.
@@ -81,7 +85,10 @@ impl<'s> Rows<'s> {
             }
         }
         if self.row.iter().any(|cover| *cover != 0) {
-            self.sink.row(self.area.left, self.y, &self.row);
+            match self.sum {
+                Sum::Small => self.sink.small(self.area.left, self.y, &self.row),
+                _ => self.sink.row(self.area.left, self.y, &self.row),
+            }
             self.row.fill(0);
         }
         self.y = i32::MIN;
@@ -257,7 +264,11 @@ impl Rows<'_> {
     fn pair(&mut self, of: &Trapezoid, x: i32, cover: [u8; 2]) {
         if self.is_direct(of) && self.sum != Sum::Small {
             match self.pairs {
-                true => self.direct(of.y).pair(x, of.y, cover),
+                true => {
+                    let sink = self.direct(of.y);
+                    sink.one(x, of.y, cover[0]);
+                    sink.one(x + 1, of.y, cover[1]);
+                }
                 false => self.direct(of.y).row(x, of.y, &cover),
             }
         } else {

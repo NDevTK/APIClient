@@ -2,27 +2,35 @@
 //! processed (css-text-3 §4.1.1). A box is a content: it says how it is laid out and what is in it, and names no element. Beside the
 //! boxes stands where each element's own is.
 //!
-//! Residual. Not covered: a change that makes few boxes new, since all are made at each change; the marker of a list item, `::first-line`
-//! and `::first-letter`; what `content` has beside strings; and parts of a table and ruby, which are blocks and lines as others are. The
-//! next diffs build: boxes by the change that reached them, and each of the others with its layout. Absence shows as: a page that adds
-//! one element at a time takes time by its boxes for each, and a list whose markers stand inside is narrower than Chrome's.
+//! Behind a change the boxes of the elements that it reached are made again, and of those around them, which name them.
+//!
+//! Residual. Not covered: `::first-line` and `::first-letter`, and parts of a table and ruby, which are blocks and lines as others are. The
+//! next diffs build: each with its layout. Absence shows as: a paragraph whose first letter is as small as the others.
 
+use crate::counters::{Begun, Counters, Passed};
+use crate::fields::{self, Control, Field};
 use crate::lines::{Faces, There};
+use crate::lists;
 use crate::store::{BoxId, Contents, One};
-use crate::style::{BoxStyle, Collapse, Float, Inner, Outer, Overflow, Styled, TextStyle, word};
+use crate::style::{
+    BoxStyle, Collapse, Family, Float, Inner, Outer, Overflow, PageFace, PageFaces, Size, Styled,
+    TextStyle, word,
+};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
+use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
-use renderer_css::keywords::kw;
+use renderer_css::counter_style::{CounterStyles, Mark};
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, QName, Space, Tree, flag};
+use renderer_dom::{Kind, QName, Space, Tree, attributes, flag, shadow};
 use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::task::Poll;
 use unicode::texts::{lowercase, uppercase};
@@ -32,12 +40,17 @@ pub struct BoxNode {
     pub style: One<BoxStyle>,
     pub text: One<TextStyle>,
     pub content: Content,
+    /// For the box of a control that shows a text, which is in the one box in it.
+    pub field: Option<Field>,
 }
 
 #[derive(PartialEq, Eq, Hash, Debug)]
 pub enum Content {
     /// Boxes one below the other, none at all where it is empty.
     Blocks(Vec<BoxId>),
+    /// The items of a flex container, in the order of the document: css-flexbox-1 §4.
+    Flex(Vec<BoxId>),
+    Grid(Vec<BoxId>),
     /// An inline formatting context: css-inline-3 §2.
     Lines(Inline),
     Replaced(Natural),
@@ -49,11 +62,29 @@ pub struct Natural {
     pub size: [Option<LayoutUnit>; 2],
     /// Where it has one that does not follow from its size.
     pub ratio: Option<Float>,
+    pub shows: Pictured,
+    /// How far above the lower edge of its box its baseline is, where that is not its lower margin edge.
+    pub above: Option<LayoutUnit>,
+}
+
+/// What a replaced element shows.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub enum Pictured {
+    /// Nothing that can be drawn.
+    #[default]
+    Nothing,
+    /// An image, by the number that who draws it knows it by.
+    Image(u32),
+    /// Another document.
+    Document,
 }
 
 impl Natural {
     pub fn of(size: [Option<LayoutUnit>; 2]) -> Natural {
-        Natural { size, ratio: None }
+        Natural {
+            size,
+            ..Natural::default()
+        }
     }
 }
 
@@ -64,6 +95,8 @@ pub struct Inline {
     pub items: Vec<Item>,
     /// Quirks Mode §3.3 "The line height calculation quirk": a box without a text of its own does not make its line higher.
     pub counts_texts: bool,
+    /// Blocks stand before it, so its first line is not that of the block container: css-text-3 §7.1 First Line Indentation.
+    pub is_behind: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -79,8 +112,11 @@ pub enum Item {
     Block(BoxId),
     /// One that floats or is positioned, where it would have stood.
     Aside(BoxId),
-    /// A line ends here whatever is behind, for which one line feed stands in the text.
-    Break,
+    /// A line ends here whatever is behind, for which one line feed stands in the text. That is below the floats at these sides: CSS 2
+    /// §9.5.2 `clear`, which Chrome 159 has for a `br` as well.
+    Break([bool; 2]),
+    /// What a counter style draws and does not write, for which one `OBJECT` stands in the text.
+    Mark(Mark, One<TextStyle>),
 }
 
 /// U+FFFC OBJECT REPLACEMENT CHARACTER, which a box is to the text around it.
@@ -89,7 +125,8 @@ const LINE_FEED: u16 = 0x0A;
 const SPACE: u16 = 0x20;
 const TAB: u16 = 0x09;
 
-/// Where the box of an element is, or a text: in that of the element `of`, or of none for the root's.
+/// Where the box of an element is, or a text: in that of the element `of`, or of none for the root's. It holds as long as that box has
+/// a place, and so on up to the root's: see `Boxes::way`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Place {
     pub of: Ref<Node>,
@@ -108,31 +145,208 @@ pub trait Source {
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>>;
     /// The size of what an element that is replaced shows.
     fn natural(&mut self, element: Ref<Node>) -> Natural;
+    /// What stands in a control: the value of a field, or the label of the option that a select shows.
+    fn value(&mut self, element: Ref<Node>) -> Vec<u16>;
+    /// The page's own faces.
+    fn faces(&self) -> &Arc<PageFaces>;
+    /// The page's own counter styles.
+    fn counters(&self) -> &CounterStyles;
 }
 
 /// What painting asks of a box, an inline box or a text, beside its fragment: a colour changes this and no box.
+#[derive(Clone)]
 pub struct Shown {
     /// None for an anonymous box. A text has that of the element it is in.
     pub style: Option<Arc<Style>>,
     /// The element, or that of a pseudo-element.
     pub of: Ref<Node>,
-    /// The numbers in `Boxes::shown` of its children, or of the items of its lines but for where one ends.
-    pub kids: Vec<Option<u32>>,
+    /// Its children, or the items of its lines but for where one ends.
+    pub kids: Vec<Option<ShownId>>,
 }
 
-/// All boxes of a document.
+/// The name of a `Shown`: an element, and which of those that are made with its box, its own the first.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ShownId {
+    pub of: Ref<Node>,
+    pub part: u32,
+}
+
+/// What was made with the box of an element.
+#[derive(Clone, Default)]
+struct Row {
+    shown: Arc<Vec<Shown>>,
+    /// The elements and texts whose place is in it.
+    placed: Arc<Vec<Ref<Node>>>,
+}
+
+/// A box of an element that stands as long as no change reaches what is in it.
+#[derive(Clone)]
+struct Kept {
+    id: BoxId,
+    styled: Styled,
+    passed: Option<Arc<[Passed]>>,
+}
+
+/// All boxes of a document. A copy shares all of them.
+#[derive(Clone)]
 pub struct Boxes {
     pub root: Option<BoxId>,
-    pub shown: Vec<Shown>,
     /// That of the root's box.
-    pub first_shown: u32,
-    pub places: Derived<Node, Place>,
-    /// Those with lines of text.
+    pub first_shown: ShownId,
+    rows: Derived<Node, Row>,
+    places: Derived<Node, Place>,
+    kept: Derived<Node, Kept>,
+    /// Those with lines of text that were made since the last change.
     pub lines: Vec<BoxId>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
     /// What was laid out as something else, since it is not built.
     pub gaps: BTreeSet<&'static str>,
+    pub wants: Wants,
+}
+
+/// What the boxes show that the page has to ask for, as far as it is not known to be there: all that was made since the first of them.
+#[derive(Clone, Default, Debug)]
+pub struct Wants {
+    /// The characters of the texts in a style whose family is one of the page's own.
+    pub texts: Vec<(One<TextStyle>, BTreeSet<char>)>,
+    /// Where each style is among them.
+    places: HashMap<One<TextStyle>, usize, Seeded>,
+    /// The addresses of images that the styles of boxes name, and whether each is asked for by CORS, as css-masking-1 §7.1 has a mask.
+    pub images: Vec<(String, bool)>,
+    known: HashSet<(String, bool)>,
+}
+
+impl Wants {
+    fn image(&mut self, style: &Style) {
+        /// In the order in which Chrome 159 asks for those of one style.
+        const NAMES: [&str; 5] = [
+            "background-image",
+            "mask-image",
+            "cursor",
+            "border-image-source",
+            "list-style-image",
+        ];
+        for name in NAMES {
+            let value = style.named(name);
+            for item in value.items() {
+                let Value::Url(at) = item else { continue };
+                let address = value.values().texts[*at as usize].to_string();
+                let new = (address, name == "mask-image");
+                if self.known.insert(new.clone()) {
+                    self.images.push(new);
+                }
+            }
+        }
+    }
+
+    fn text(&mut self, style: &One<TextStyle>, units: &[u16]) {
+        let mut families = style.font.families.iter();
+        let is_out = |face: &PageFace| face.file.is_none();
+        let has_one = |family: &Family| match family {
+            Family::Page(faces) => faces.iter().any(is_out),
+            _ => false,
+        };
+        if families.any(has_one) {
+            let next = self.texts.len();
+            let place = *self.places.entry(style.clone()).or_insert(next);
+            if place == next {
+                self.texts.push((style.clone(), BTreeSet::new()));
+            }
+            let all = char::decode_utf16(units.iter().copied()).flatten();
+            self.texts[place]
+                .1
+                .extend(all.filter(|c| !c.is_whitespace()));
+        }
+    }
+}
+
+impl Boxes {
+    fn new(mem: &Mem) -> Boxes {
+        Boxes {
+            root: None,
+            first_shown: ShownId {
+                of: Ref::NONE,
+                part: 0,
+            },
+            rows: Derived::new(mem.heap()),
+            places: Derived::new(mem.heap()),
+            kept: Derived::new(mem.heap()),
+            lines: Vec::new(),
+            window: [Overflow::Visible; 2],
+            gaps: BTreeSet::new(),
+            wants: Wants::default(),
+        }
+    }
+
+    pub fn shown(&self, id: ShownId) -> &Shown {
+        let row = self.rows.get(id.of).expect("it was made");
+        &row.shown[id.part as usize]
+    }
+
+    /// What the items of the lines show that a node has its place in, one for each.
+    pub(crate) fn shown_in_lines(&self, r: Ref<Node>) -> &[Option<ShownId>] {
+        let place = self.places.get(r).expect("it stands in lines");
+        let own = |of: ShownId| &self.shown(of).kids;
+        let kids = own(ShownId {
+            of: place.of,
+            part: 0,
+        });
+        match place.at {
+            Some(at) => own(kids[at as usize].expect("a box shows something")),
+            None => kids,
+        }
+    }
+
+    /// The places of an element or a text and of what it is in, up to that of the root's box, or none where it has no box.
+    pub fn way(&self, r: Ref<Node>) -> Option<Vec<Place>> {
+        let get = |r: Ref<Node>| self.places.get(r).copied();
+        let way: Vec<Place> = std::iter::successors(get(r), |place| get(place.of)).collect();
+        // Where an element around has no box any longer it ends before the root's.
+        way.last()?.of.is_none().then_some(way)
+    }
+
+    /// The items of the lines around a node that are its own.
+    pub fn items(&self, r: Ref<Node>) -> Option<Range<u32>> {
+        let (first, last) = self.places.get(r)?.items?;
+        Some(first..last)
+    }
+
+    /// Lets go of what is of an element whose boxes are to be made again.
+    fn clear(&mut self, r: Ref<Node>) {
+        self.places.remove(r);
+        let row = self.rows.get(r).cloned().unwrap_or_default();
+        for placed in row.placed.iter() {
+            if self.places.get(*placed).is_some_and(|place| place.of == r) {
+                self.places.remove(*placed);
+            }
+        }
+        self.rows.remove(r);
+        self.kept.remove(r);
+    }
+
+    /// Lets go of what a change of these elements reaches: see `Resolver::take_told`.
+    pub fn changed(&mut self, store: &Store, mem: &Mem, told: &[Ref<Node>]) {
+        let mut seen: HashSet<Ref<Node>, Seeded> = HashSet::default();
+        for r in told {
+            self.clear(*r);
+            // One that is gone was taken out of its parent, which is told of as well.
+            let own = Some(*r).filter(|r| mem.stands(*r));
+            let above = std::iter::successors(own, |r| shadow::around(store, mem, *r));
+            for r in above.take_while(|r| seen.insert(*r)) {
+                self.kept.remove(r);
+            }
+        }
+        self.lines.clear();
+    }
+
+    fn place(&mut self, of: Ref<Node>, place: Place) {
+        *self.places.entry(of, || place) = place;
+        if !place.of.is_none() {
+            let row = self.rows.entry(place.of, Row::default);
+            Arc::make_mut(&mut row.placed).push(of);
+        }
+    }
 }
 
 /// Asks for the faces of the texts of a document, before its layout begins.
@@ -165,7 +379,7 @@ impl Asking {
                 Item::Text(start, end, style) => {
                     Some((&**style, &inline.units[*start as usize..*end as usize]))
                 }
-                Item::Open(_, style) => Some((&**style, &[][..])),
+                Item::Open(_, style) | Item::Mark(_, style) => Some((&**style, &[][..])),
                 _ => None,
             });
             for (style, units) in std::iter::once((&*node.text, &[][..])).chain(texts) {
@@ -190,9 +404,20 @@ struct Open {
     style: Arc<Style>,
     /// The child that is next; none once all are done, when `::after` comes.
     next: Option<Ref<Node>>,
+    /// Those behind that, the last one first, where they are no siblings: what a slot shows.
+    listed: Option<Vec<Ref<Node>>>,
     how: How,
-    /// Its place among the shown.
-    shown: u32,
+    shown: ShownId,
+    begun: Begun,
+}
+
+impl Open {
+    fn passes(&mut self, behind: Option<Ref<Node>>) {
+        self.next = behind;
+        if let Some(listed) = &mut self.listed {
+            listed.pop();
+        }
+    }
 }
 
 /// What an element's children go into.
@@ -209,8 +434,10 @@ enum How {
 struct Filled {
     styled: Styled,
     kids: Vec<BoxId>,
-    shown: Vec<Option<u32>>,
+    shown: Vec<Option<ShownId>>,
     run: Run,
+    /// The box beside it, of a list item.
+    marker: Option<(BoxId, ShownId)>,
     /// Its children are items, each of which is a block: css-flexbox-1 §4 and css-grid-2 §6.
     is_of_items: bool,
 }
@@ -219,8 +446,8 @@ struct Filled {
 #[derive(Default)]
 struct Run {
     lines: Inline,
-    /// For each item its place among the shown.
-    shown: Vec<Option<u32>>,
+    /// For each item what it shows.
+    shown: Vec<Option<ShownId>>,
     /// The elements and texts that items are of.
     of: Vec<((u32, u32), Ref<Node>)>,
     /// How many inline boxes are open.
@@ -238,7 +465,7 @@ impl Run {
         self.is_filled || self.lines.items.iter().any(begins)
     }
 
-    fn put(&mut self, item: Item, shown: Option<u32>, of: Ref<Node>) {
+    fn put(&mut self, item: Item, shown: Option<ShownId>, of: Ref<Node>) {
         if !of.is_none() {
             let at = self.lines.items.len() as u32;
             self.of.push(((at, at + 1), of));
@@ -247,37 +474,31 @@ impl Run {
         self.shown.push(shown);
     }
 
-    fn put_break(&mut self, shown: u32, of: Ref<Node>) {
+    fn put_break(&mut self, shown: ShownId, of: Ref<Node>, clear: [bool; 2]) {
         self.lines.units.push(LINE_FEED);
-        self.put(Item::Break, Some(shown), of);
+        self.put(Item::Break(clear), Some(shown), of);
         (self.is_filled, self.ends_with_space) = (true, true);
     }
 
-    /// css-text-3 §4.1.1 Phase I: Collapsing and Transformation.
-    fn put_text(&mut self, units: &[u16], style: &One<TextStyle>, shown: u32) {
+    fn put_text(&mut self, units: &[u16], style: &One<TextStyle>, shown: ShownId) {
         let begins = self.lines.units.len() as u32;
         let mut start = begins;
         let is_first = self.lines.units.is_empty();
         self.ends_with_space |= is_first;
-        let collapses = matches!(
-            style.collapse,
-            Collapse::Collapse | Collapse::PreserveBreaks
-        );
         for unit in units {
-            match *unit {
-                LINE_FEED if style.collapse != Collapse::Collapse => {
+            match becomes(*unit, style.collapse, self.ends_with_space) {
+                Becomes::Break => {
                     self.end_text(start, style, shown);
-                    self.put_break(shown, Ref::NONE);
+                    self.put_break(shown, Ref::NONE, [false; 2]);
                     start = self.lines.units.len() as u32;
                 }
-                SPACE | TAB | LINE_FEED | 0x0D | 0x0C if collapses => {
-                    if !self.ends_with_space {
-                        self.lines.units.push(SPACE);
-                        self.ends_with_space = true;
-                    }
+                Becomes::Space => {
+                    self.lines.units.push(SPACE);
+                    self.ends_with_space = true;
                 }
-                unit => {
-                    self.lines.units.push(unit);
+                Becomes::Nothing => {}
+                Becomes::Itself => {
+                    self.lines.units.push(*unit);
                     (self.is_filled, self.ends_with_space) = (true, false);
                 }
             }
@@ -285,12 +506,85 @@ impl Run {
         self.end_text(start, style, shown);
     }
 
-    fn end_text(&mut self, start: u32, style: &One<TextStyle>, shown: u32) {
+    /// What a marker shows, whose spaces all stand.
+    fn put_marker(&mut self, shows: &lists::Shows, style: &One<TextStyle>, shown: ShownId) {
+        match shows {
+            lists::Shows::Mark(mark) => {
+                self.lines.units.push(OBJECT);
+                self.put(Item::Mark(*mark, style.clone()), Some(shown), Ref::NONE);
+                // As in Chrome 159 the spaces behind it are as those at the beginning of a line.
+                (self.is_filled, self.ends_with_space) = (true, true);
+            }
+            lists::Shows::Text(units) => self.put_text(units, style, shown),
+        }
+    }
+
+    fn end_text(&mut self, start: u32, style: &One<TextStyle>, shown: ShownId) {
         let end = self.lines.units.len() as u32;
         if start < end {
             let text = Item::Text(start, end, style.clone());
             self.put(text, Some(shown), Ref::NONE);
         }
+    }
+}
+
+/// What a unit of a text is in the text of its lines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Becomes {
+    Itself,
+    Space,
+    Break,
+    Nothing,
+}
+
+/// css-text-3 §4.1.1 Phase I: Collapsing and Transformation, behind a space that takes in others or not.
+fn becomes(unit: u16, collapse: Collapse, ends_with_space: bool) -> Becomes {
+    match unit {
+        LINE_FEED if collapse != Collapse::Collapse => Becomes::Break,
+        SPACE | TAB | LINE_FEED | 0x0D | 0x0C
+            if matches!(collapse, Collapse::Collapse | Collapse::PreserveBreaks) =>
+        {
+            match ends_with_space {
+                true => Becomes::Nothing,
+                false => Becomes::Space,
+            }
+        }
+        _ => Becomes::Itself,
+    }
+}
+
+/// How many units of the text of its lines stand before each unit of a node's text, and behind the last. `count`: how many it has there,
+/// which says whether a space stood before it that takes in others.
+pub fn places(units: &[u16], style: &TextStyle, count: u32) -> Vec<u32> {
+    let counted = |mut ends_with_space: bool| {
+        let (mut places, mut at) = (Vec::with_capacity(units.len() + 1), 0);
+        for c in char::decode_utf16(units.iter().copied()) {
+            let is_pair = matches!(c, Ok(c) if c.len_utf16() == 2);
+            let own = match c {
+                Ok(c) => transformed(c.encode_utf16(&mut [0; 2]), style),
+                Err(half) => vec![half.unpaired_surrogate()],
+            };
+            places.push(at);
+            for (i, unit) in own.into_iter().enumerate() {
+                let what = becomes(unit, style.collapse, ends_with_space);
+                at += u32::from(what != Becomes::Nothing);
+                ends_with_space = match what {
+                    Becomes::Itself => false,
+                    Becomes::Space | Becomes::Break => true,
+                    Becomes::Nothing => ends_with_space,
+                };
+                if i == 0 && is_pair {
+                    places.push(at);
+                }
+            }
+        }
+        places.push(at);
+        places
+    };
+    let places = counted(false);
+    match places.last() == Some(&count) {
+        true => places,
+        false => counted(true),
     }
 }
 
@@ -303,6 +597,11 @@ pub struct Builder {
     is_quirky: bool,
     /// `Inline::counts_texts`.
     counts_texts: bool,
+    counters: Counters,
+    /// What the element that ended last had to do with them.
+    passed: Vec<Passed>,
+    /// How many boxes it made.
+    pub made: usize,
 }
 
 /// The elements of HTML that show something else than what is in them.
@@ -310,23 +609,22 @@ const REPLACED: [&str; 12] = [
     "audio", "canvas", "embed", "iframe", "img", "input", "meter", "object", "progress", "select",
     "textarea", "video",
 ];
-const CONTROLS: [&str; 5] = ["input", "meter", "progress", "select", "textarea"];
 
 impl Builder {
-    pub fn new(mem: &Mem, root: Ref<Node>) -> Builder {
+    /// Makes those of a document, all but those that stand among `boxes`, whom each change was told of.
+    pub fn new(mem: &Mem, root: Ref<Node>, boxes: Option<Boxes>) -> Builder {
         let document = mem.get(mem.get(root).owner());
         Builder {
             boxes: Boxes {
                 root: None,
-                shown: Vec::new(),
-                first_shown: 0,
-                places: Derived::new(mem.heap()),
-                lines: Vec::new(),
                 window: [Overflow::Visible; 2],
-                gaps: BTreeSet::new(),
+                ..boxes.unwrap_or_else(|| Boxes::new(mem))
             },
             stack: Vec::new(),
             begun: false,
+            counters: Counters::default(),
+            passed: Vec::new(),
+            made: 0,
             root,
             is_quirky: document.has(flag::QUIRKS),
             counts_texts: document.has(flag::QUIRKS) || document.has(flag::LIMITED_QUIRKS),
@@ -340,6 +638,8 @@ impl Builder {
         contents: &mut Contents,
         work: &mut Work,
     ) -> Poll<()> {
+        // Other worlds make boxes of the same contents between two steps.
+        contents.styles.with(source.faces());
         if !self.begun {
             if self.element(source, contents, self.root, work).is_pending() {
                 return Poll::Pending;
@@ -356,7 +656,10 @@ impl Builder {
                 continue;
             };
             let node = source.mem().get(next);
-            let behind = node.next().some();
+            let behind = match &open.listed {
+                Some(listed) => listed.last().copied(),
+                None => node.next().some(),
+            };
             match node.kind() {
                 Kind::Element => {
                     // The element may be open above this one behind the call.
@@ -364,7 +667,7 @@ impl Builder {
                     if self.element(source, contents, next, work).is_pending() {
                         return Poll::Pending;
                     }
-                    self.stack[at].next = behind;
+                    self.stack[at].passes(behind);
                     // Behind the style, which needs what work is left to come any further.
                     work.charge(1);
                 }
@@ -373,16 +676,18 @@ impl Builder {
                     work.charge(1 + units.len() as u64 / 16);
                     let style = contents.styles.of(source.store(), &open.style).text;
                     let shown = open.shown;
-                    self.stack.last_mut().expect("it is open").next = behind;
+                    self.stack.last_mut().expect("it is open").passes(behind);
+                    let units = transformed(&units, &style);
+                    self.boxes.wants.text(&style, &units);
                     let run = self.run();
                     let first = run.lines.items.len() as u32;
-                    run.put_text(&transformed(&units, &style), &style, shown);
+                    run.put_text(&units, &style, shown);
                     let last = run.lines.items.len() as u32;
                     if first < last {
                         run.of.push(((first, last), next));
                     }
                 }
-                _ => self.stack.last_mut().expect("it is open").next = behind,
+                _ => self.stack.last_mut().expect("it is open").passes(behind),
             }
         }
         Poll::Ready(())
@@ -399,13 +704,26 @@ impl Builder {
         self.boxes
     }
 
-    fn show(&mut self, style: &Arc<Style>, of: Ref<Node>) -> u32 {
-        self.boxes.shown.push(Shown {
-            style: Some(style.clone()),
+    fn show(&mut self, style: Option<&Arc<Style>>, of: Ref<Node>) -> ShownId {
+        if let Some(style) = style {
+            self.boxes.wants.image(style);
+        }
+        let row = self.boxes.rows.entry(of, Row::default);
+        let row = Arc::make_mut(&mut row.shown);
+        row.push(Shown {
+            style: style.cloned(),
             of,
             kids: Vec::new(),
         });
-        self.boxes.shown.len() as u32 - 1
+        ShownId {
+            of,
+            part: row.len() as u32 - 1,
+        }
+    }
+
+    fn set_kids(&mut self, shown: ShownId, kids: Vec<Option<ShownId>>) {
+        let row = self.boxes.rows.entry(shown.of, Row::default);
+        Arc::make_mut(&mut row.shown)[shown.part as usize].kids = kids;
     }
 
     /// Whether it is the body that says how the window scrolls: the first of the root.
@@ -437,9 +755,16 @@ impl Builder {
         r: Ref<Node>,
         work: &mut Work,
     ) -> Poll<()> {
+        if let Some(Kept { id, styled, passed }) = self.boxes.kept.get(r).cloned()
+            && self.counters.pass(passed.as_deref().unwrap_or_default())
+        {
+            self.put_box(contents, id, &styled, ShownId { of: r, part: 0 }, r);
+            return Poll::Ready(());
+        }
         let Poll::Ready(style) = source.style(r, work) else {
             return Poll::Pending;
         };
+        self.boxes.clear(r);
         let mut styled = contents.styles.of(source.store(), &style);
         let is_body = self.stack.len() == 1 && self.is_body(source, r);
         if (self.stack.is_empty() || is_body) && self.boxes.window[0] == Overflow::Visible {
@@ -449,36 +774,57 @@ impl Builder {
         if self.is_quirky && (self.stack.is_empty() || is_body) {
             contents.styles.filling(&mut styled);
         }
-        let transforms = ["transform", "translate", "rotate", "scale"];
-        let is_shown = styled.own.outer != Outer::None;
-        if is_shown && transforms.iter().any(|name| word(&style, name) != "none") {
-            self.boxes
-                .gaps
-                .insert("a transform, which moves what is in a box");
-        }
         let is_inline = styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow;
-        let first = source.mem().get(r).first().some();
+        let (first, listed) = flat(source.store(), source.mem(), r);
         let name = source.mem().get(r).name();
         let tag = source.store().text(name.local()).to_string();
+        if styled.own.outer == Outer::None {
+            return Poll::Ready(());
+        }
+        let is_replaced = is_replaced(name, &tag) && styled.own.outer != Outer::Contents;
+        let is_break = name.is_html() && tag == "br";
+        let (level, begun) = (self.stack.len() as u32, self.counters.begin());
+        self.count(source, r, &styled, level);
+        if is_replaced || is_break {
+            self.passed = self.counters.end(begun, level);
+        }
         let how = match styled.own.outer {
-            Outer::None => return Poll::Ready(()),
-            _ if name.is_html() && tag == "br" => {
-                let shown = self.show(&style, r);
-                self.run().put_break(shown, r);
+            _ if is_break => {
+                let shown = self.show(Some(&style), r);
+                let clear = styled.own.clear;
+                self.run().put_break(shown, r, clear);
                 return Poll::Ready(());
             }
-            _ if is_replaced(name, &tag) && styled.own.outer != Outer::Contents => {
-                if CONTROLS.contains(&&*tag) {
-                    self.boxes.gaps.insert("the size of a form control");
-                }
-                let natural = source.natural(r);
-                let shown = self.show(&style, r);
+            _ if is_replaced => {
+                let value = match &tag[..] {
+                    "input" | "textarea" | "select" => source.value(r),
+                    _ => Vec::new(),
+                };
+                let natural = match fields::control(source.store(), source.mem(), r, || value) {
+                    None => source.natural(r),
+                    Some(Control::Other(natural)) => {
+                        let is_unsized = styled.own.size.contains(&Size::Auto);
+                        if is_unsized && natural.size == [Some(LayoutUnit::ZERO); 2] {
+                            self.boxes.gaps.insert("the size of a form control");
+                        }
+                        natural
+                    }
+                    Some(Control::Text { units, field }) => {
+                        self.field(source, contents, (r, &style, &styled), units, field);
+                        return Poll::Ready(());
+                    }
+                    Some(Control::Choice(all)) => {
+                        self.choice(contents, (r, &style, &styled), all);
+                        return Poll::Ready(());
+                    }
+                };
+                let shown = self.show(Some(&style), r);
                 self.deliver(contents, Content::Replaced(natural), &styled, shown, r);
                 return Poll::Ready(());
             }
             Outer::Contents => How::Nothing,
             _ if is_inline && !self.stack.is_empty() => {
-                let shown = self.show(&style, r);
+                let shown = self.show(Some(&style), r);
                 let item = Item::Open(styled.own.clone(), styled.text.clone());
                 let run = self.run();
                 run.put(item, Some(shown), r);
@@ -489,18 +835,199 @@ impl Builder {
         };
         // An inline box has its own already, and its texts are shown as it is.
         let shown = match how {
-            How::Inline => self.boxes.shown.len() as u32 - 1,
-            _ => self.show(&style, r),
+            How::Inline => ShownId { of: r, part: 0 },
+            _ => self.show(Some(&style), r),
         };
         self.stack.push(Open {
             element: r,
             style,
             next: first,
+            listed,
             how,
             shown,
+            begun,
         });
+        if styled.own.is_list_item {
+            self.marker(source, contents, r);
+        }
         self.generated(source, contents, Pseudo::Before);
         Poll::Ready(())
+    }
+
+    /// Has the counters of an element that is so deep.
+    fn count(&mut self, source: &dyn Source, r: Ref<Node>, styled: &Styled, level: u32) {
+        let said = styled.counts.as_deref().map_or(&[][..], Vec::as_slice);
+        let is_item = styled.own.is_list_item;
+        let all = lists::does(
+            source.store(),
+            source.mem(),
+            r,
+            is_item,
+            said,
+            &self.counters,
+        );
+        for of in all {
+            let level = level + u32::from(of.is_inside);
+            self.counters.say(of.name, of.says, level, Some(of.step));
+        }
+    }
+
+    /// css-lists-3 §3 Markers: that of the element on top, in its lines or beside it.
+    fn marker(&mut self, source: &mut dyn Source, contents: &mut Contents, r: Ref<Node>) {
+        let Some(style) = source.pseudo(r, Pseudo::Marker) else {
+            return;
+        };
+        let item = self.stack.last().expect("the item is open").style.clone();
+        if word(&item, "list-style-image") != "none" {
+            self.boxes.gaps.insert("`list-style-image`");
+        }
+        let text = contents.styles.of(source.store(), &style).text;
+        let text = contents.styles.text(fields::in_line(&text));
+        let (mark, shows) = match word(&style, "content") {
+            "none" => return,
+            "normal" => match lists::marker(source, &item, &mut self.counters) {
+                None => return,
+                Some(shows @ lists::Shows::Mark(mark)) => (Some(mark), shows),
+                Some(shows) => (None, shows),
+            },
+            _ => {
+                let (units, gap) = lists::content(source, &style, &mut self.counters);
+                self.boxes.gaps.extend(gap);
+                (None, lists::Shows::Text(transformed(&units, &text)))
+            }
+        };
+        if let lists::Shows::Text(units) = &shows {
+            self.boxes.wants.text(&text, units);
+        }
+        let is_inline = matches!(
+            self.stack.last(),
+            Some(Open {
+                how: How::Inline,
+                ..
+            })
+        );
+        let shown = self.show(Some(&style), r);
+        if is_inline || word(&item, "list-style-position") == "inside" {
+            let own = contents
+                .styles
+                .own(lists::inside(mark, text.font.size.get()));
+            let run = self.run();
+            run.put(Item::Open(own, text.clone()), Some(shown), Ref::NONE);
+            run.put_marker(&shows, &text, shown);
+            run.put(Item::Close, None, Ref::NONE);
+            return;
+        }
+        let mut run = Run::default();
+        run.put_marker(&shows, &text, shown);
+        let style = contents.styles.own(BoxStyle {
+            is_marker: true,
+            ..BoxStyle::anonymous()
+        });
+        let new = contents.put(BoxNode {
+            style,
+            text,
+            content: self.lines(run.lines),
+            field: None,
+        });
+        self.boxes.lines.push(new);
+        let around = self.show(None, r);
+        self.set_kids(around, run.shown);
+        self.filled().marker = Some((new, around));
+    }
+
+    /// A control with a text in it, which is that of the page or its placeholder.
+    fn field(
+        &mut self,
+        source: &mut dyn Source,
+        contents: &mut Contents,
+        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
+        mut units: Vec<u16>,
+        field: Field,
+    ) {
+        let shown = self.show(Some(style), r);
+        let (mut own, mut text) = (shown, styled.text.clone());
+        let placeholder = match units.is_empty() && field.columns.is_some() {
+            true => fields::placeholder(source.store(), source.mem(), r),
+            false => None,
+        };
+        if let Some(placeholder) = placeholder
+            && let Some(style) = source.pseudo(r, Pseudo::Placeholder)
+        {
+            text = contents.styles.of(source.store(), &style).text;
+            (own, units) = (self.show(Some(&style), r), placeholder);
+        }
+        if field.rows.is_none() {
+            text = contents.styles.text(fields::in_line(&text));
+        }
+        let inside = contents.styles.anonymous();
+        let new = self.lines_of(contents, inside, &text, &[&units], own);
+        self.put_field(contents, (new, field), styled, shown, r);
+    }
+
+    /// A select, which shows the first of the texts.
+    fn choice(
+        &mut self,
+        contents: &mut Contents,
+        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
+        all: Vec<Vec<u16>>,
+    ) {
+        let shown = self.show(Some(style), r);
+        let inside = contents.styles.own(fields::of_choice());
+        let text = contents.styles.text(fields::in_line(&styled.text));
+        let (first, rest) = all.split_first().expect("the one that is shown");
+        let rest: Vec<&[u16]> = rest.iter().map(Vec::as_slice).collect();
+        let widest = self
+            .lines_of(contents, inside.clone(), &text, &rest, shown)
+            .0;
+        let new = self.lines_of(contents, inside, &text, &[first], shown);
+        let field = Field {
+            widest: Some(widest),
+            is_middle: true,
+            ..Field::default()
+        };
+        self.put_field(contents, (new, field), styled, shown, r);
+    }
+
+    /// The box in a field, with a line for each text at least, and what its items show.
+    fn lines_of(
+        &mut self,
+        contents: &mut Contents,
+        style: One<BoxStyle>,
+        text: &One<TextStyle>,
+        all: &[&[u16]],
+        shown: ShownId,
+    ) -> (BoxId, Vec<Option<ShownId>>) {
+        let mut run = Run::default();
+        for units in all {
+            let units = transformed(units, text);
+            self.boxes.wants.text(text, &units);
+            run.put_text(&units, text, shown);
+            // The line that a text without any has, and that behind its last line feed.
+            run.put_break(shown, Ref::NONE, [false; 2]);
+        }
+        let new = contents.put(BoxNode {
+            style,
+            text: text.clone(),
+            content: self.lines(run.lines),
+            field: None,
+        });
+        self.boxes.lines.push(new);
+        (new, run.shown)
+    }
+
+    fn put_field(
+        &mut self,
+        contents: &mut Contents,
+        ((new, items), field): ((BoxId, Vec<Option<ShownId>>), Field),
+        styled: &Styled,
+        shown: ShownId,
+        r: Ref<Node>,
+    ) {
+        let inside = self.show(None, r);
+        self.set_kids(inside, items);
+        self.set_kids(shown, vec![Some(inside)]);
+        let content = Content::Blocks(vec![new]);
+        self.deliver_field(contents, (content, Some(field)), styled, shown, r);
     }
 
     /// css-content-3 §1: what `::before` or `::after` of the element on top shows.
@@ -510,24 +1037,19 @@ impl Builder {
             return;
         };
         let styled = contents.styles.of(source.store(), &style);
-        let content = style.named("content");
-        let mut units: Vec<u16> = Vec::new();
-        for item in content.items() {
-            match *item {
-                Value::String(at) => units.extend(content.values().texts[at as usize].units()),
-                Value::Keyword(kw::NONE) => return,
-                // Behind it stands what is read aloud.
-                Value::Slash => break,
-                _ => {
-                    self.boxes.gaps.insert("`content` that is no string");
-                }
-            }
-        }
-        if styled.own.outer == Outer::None {
+        if styled.own.outer == Outer::None || matches!(word(&style, "content"), "none" | "normal") {
             return;
         }
+        let (level, begun) = (self.stack.len() as u32, self.counters.begin());
+        for (name, says) in styled.counts.iter().flat_map(|all| all.iter()) {
+            self.counters.say(*name, *says, level, None);
+        }
+        let (units, gap) = lists::content(source, &style, &mut self.counters);
+        self.boxes.gaps.extend(gap);
+        self.counters.end(begun, level);
         let units = transformed(&units, &styled.text);
-        let shown = self.show(&style, element);
+        self.boxes.wants.text(&styled.text, &units);
+        let shown = self.show(Some(&style), element);
         if styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow {
             let run = self.run();
             let item = Item::Open(styled.own.clone(), styled.text.clone());
@@ -538,7 +1060,7 @@ impl Builder {
         }
         let mut run = Run::default();
         run.put_text(&units, &styled.text, shown);
-        self.boxes.shown[shown as usize].kids = std::mem::take(&mut run.shown);
+        self.set_kids(shown, std::mem::take(&mut run.shown));
         let content = if run.is_filled {
             self.lines(run.lines)
         } else {
@@ -551,6 +1073,7 @@ impl Builder {
     fn close(&mut self, source: &mut dyn Source, contents: &mut Contents) {
         self.generated(source, contents, Pseudo::After);
         let open = self.stack.pop().expect("an element is open");
+        self.passed = self.counters.end(open.begun, self.stack.len() as u32);
         match open.how {
             How::Nothing => {}
             How::Inline => {
@@ -559,19 +1082,47 @@ impl Builder {
                 run.depth -= 1;
             }
             How::Fills(mut filled) => {
+                let is_empty = filled.kids.is_empty() && !filled.run.is_lines();
+                if filled.marker.is_some() && is_empty && filled.run.lines.items.is_empty() {
+                    // As in Chrome 159 an item without anything in it has a line that its marker stands on.
+                    filled.run.put_break(open.shown, Ref::NONE, [false; 2]);
+                }
                 self.flush(&mut filled, open.element, contents, true);
+                if let Some((marker, shown)) = filled.marker {
+                    match filled.run.is_lines() {
+                        true => filled.run.put(Item::Aside(marker), Some(shown), Ref::NONE),
+                        false => {
+                            filled.kids.push(marker);
+                            filled.shown.push(Some(shown));
+                        }
+                    }
+                }
                 let (content, kids) = match filled.run.is_lines() {
                     true => (self.lines(filled.run.lines), filled.run.shown),
+                    false if filled.styled.own.flex.is_some() => {
+                        (Content::Flex(filled.kids), filled.shown)
+                    }
+                    false if filled.styled.own.grid.is_some() => {
+                        (Content::Grid(filled.kids), filled.shown)
+                    }
                     false => (Content::Blocks(filled.kids), filled.shown),
                 };
                 let count = match &content {
                     Content::Lines(inline) => inline.items.len(),
-                    Content::Blocks(kids) => kids.len(),
+                    Content::Blocks(kids) | Content::Flex(kids) | Content::Grid(kids) => kids.len(),
                     Content::Replaced(_) => 0,
                 };
                 debug_assert_eq!(count, kids.len(), "each child says what it shows");
-                self.boxes.shown[open.shown as usize].kids = kids;
-                self.deliver(contents, content, &filled.styled, open.shown, open.element);
+                self.set_kids(open.shown, kids);
+                let name = source.mem().get(open.element).name();
+                let is_button = name == QName::html(source.store().name("button"));
+                let is_filled = matches!(content, Content::Flex(_));
+                let field = (is_button && !is_filled).then(|| Field {
+                    is_middle: true,
+                    ..Field::default()
+                });
+                let styled = &filled.styled;
+                self.deliver_field(contents, (content, field), styled, open.shown, open.element);
             }
         }
     }
@@ -582,13 +1133,26 @@ impl Builder {
         contents: &mut Contents,
         content: Content,
         styled: &Styled,
-        shown: u32,
+        shown: ShownId,
         of: Ref<Node>,
     ) {
+        self.deliver_field(contents, (content, None), styled, shown, of);
+    }
+
+    fn deliver_field(
+        &mut self,
+        contents: &mut Contents,
+        (content, field): (Content, Option<Field>),
+        styled: &Styled,
+        shown: ShownId,
+        of: Ref<Node>,
+    ) {
+        self.made += 1;
         let new = contents.put(BoxNode {
             style: styled.own.clone(),
             text: styled.text.clone(),
             content,
+            field,
         });
         if matches!(contents.get(new).content, Content::Lines(_)) {
             self.boxes.lines.push(new);
@@ -599,10 +1163,30 @@ impl Builder {
                 at: None,
                 items: None,
             };
-            self.boxes.places.entry(of, || place);
+            self.boxes.place(of, place);
             (self.boxes.root, self.boxes.first_shown) = (Some(new), shown);
             return;
         }
+        // What the root and its body have for the window is not theirs, and they are around any change.
+        if self.stack.len() > 1 && !of.is_none() {
+            let kept = Kept {
+                id: new,
+                styled: styled.clone(),
+                passed: (!self.passed.is_empty()).then(|| self.passed.as_slice().into()),
+            };
+            self.boxes.kept.entry(of, || kept);
+        }
+        self.put_box(contents, new, styled, shown, of);
+    }
+
+    fn put_box(
+        &mut self,
+        contents: &mut Contents,
+        new: BoxId,
+        styled: &Styled,
+        shown: ShownId,
+        of: Ref<Node>,
+    ) {
         let own = &styled.own;
         let filled = self.filled();
         let run = &mut filled.run;
@@ -622,7 +1206,7 @@ impl Builder {
     }
 
     /// A block below what was there: the lines that were gathered are an anonymous one.
-    fn put_kid(&mut self, contents: &mut Contents, new: BoxId, shown: u32, of: Ref<Node>) {
+    fn put_kid(&mut self, contents: &mut Contents, new: BoxId, shown: ShownId, of: Ref<Node>) {
         let mut open = self.stack.iter_mut().rev();
         let at = open.position(|open| matches!(open.how, How::Fills(_)));
         let at = self.stack.len() - 1 - at.expect("the root is one that is filled");
@@ -638,7 +1222,7 @@ impl Builder {
                 at: Some(filled.kids.len() as u32),
                 items: None,
             };
-            self.boxes.places.entry(of, || place);
+            self.boxes.place(of, place);
         }
         filled.kids.push(new);
         filled.shown.push(Some(shown));
@@ -663,19 +1247,21 @@ impl Builder {
                     return;
                 }
                 let style = contents.styles.anonymous();
+                let lines = Inline {
+                    is_behind: !filled.kids.is_empty() && !filled.is_of_items,
+                    ..run.lines
+                };
                 let new = contents.put(BoxNode {
                     style,
                     text: filled.styled.text.clone(),
-                    content: self.lines(run.lines),
+                    content: self.lines(lines),
+                    field: None,
                 });
                 self.boxes.lines.push(new);
                 filled.kids.push(new);
-                filled.shown.push(Some(self.boxes.shown.len() as u32));
-                self.boxes.shown.push(Shown {
-                    style: None,
-                    of: element,
-                    kids: run.shown,
-                });
+                let shown = self.show(None, element);
+                self.set_kids(shown, run.shown);
+                filled.shown.push(Some(shown));
                 run.of
             }
         };
@@ -685,7 +1271,7 @@ impl Builder {
                 at: (!is_all).then(|| filled.kids.len() as u32 - 1),
                 items: Some(items),
             };
-            self.boxes.places.entry(of, || place);
+            self.boxes.place(of, place);
         }
     }
 
@@ -704,7 +1290,7 @@ impl Builder {
                 filled.shown.push(shown);
             }
             if let Some((_, own)) = own {
-                self.boxes.places.entry(own, || place);
+                self.boxes.place(own, place);
             }
         }
     }
@@ -713,9 +1299,12 @@ impl Builder {
 impl Filled {
     fn new(styled: &Styled, gaps: &mut BTreeSet<&'static str>) -> Filled {
         let gap = match styled.own.inner {
-            Inner::Flow | Inner::FlowRoot => None,
-            Inner::Flex => Some("css-flexbox-1 §9 Flex Layout Algorithm"),
-            Inner::Grid => Some("css-grid-2 §12 Grid Layout Algorithm"),
+            Inner::Flow | Inner::FlowRoot | Inner::Flex => None,
+            Inner::Grid => {
+                let grid = styled.own.grid.as_ref();
+                let is_subgrid = grid.is_some_and(|grid| grid.is_subgrid);
+                is_subgrid.then_some("css-grid-2 §9 Subgrids")
+            }
             Inner::Table | Inner::Part => Some("css-tables-3 §3 Table layout"),
             Inner::Other => Some("MathML layout"),
         };
@@ -725,8 +1314,63 @@ impl Filled {
             kids: Vec::new(),
             shown: Vec::new(),
             run: Run::default(),
+            marker: None,
             is_of_items: matches!(styled.own.inner, Inner::Flex | Inner::Grid),
         }
+    }
+}
+
+/// HTML §4.12.5 The canvas element and SVG 2 §8.6 The viewBox attribute: the size of what an element shows that its attributes say.
+pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
+    let of = |name: &str| {
+        let value = attributes::get(mem, element, QName::plain(store.name(name)))?;
+        Some(text::whole(store, mem, value).to_string())
+    };
+    let number = |name: &str| {
+        let given = of(name)?;
+        let given = given.trim_ascii().trim_end_matches("px");
+        let given = given.parse::<f32>().ok()?;
+        (given >= 0.0).then(|| LayoutUnit::of(given))
+    };
+    match store
+        .text(mem.get(element).name().local())
+        .to_string()
+        .as_str()
+    {
+        "canvas" => {
+            // HTML §2.3.4.2 Non-negative integers.
+            let side = |name: &str, default: i32| {
+                let given = of(name).unwrap_or_default();
+                let given = given.trim_ascii_start();
+                let given = given.strip_prefix('+').unwrap_or(given);
+                let end = given.find(|c: char| !c.is_ascii_digit());
+                let given = given[..end.unwrap_or(given.len())].parse();
+                Some(LayoutUnit::whole(given.unwrap_or(default)))
+            };
+            Natural::of([side("width", 300), side("height", 150)])
+        }
+        "svg" => {
+            let view = of("viewBox").unwrap_or_default();
+            let view = view.split(|c: char| c == ',' || c.is_ascii_whitespace());
+            let view = view.filter(|part| !part.is_empty());
+            let view: Vec<f64> = view.filter_map(|part| part.parse().ok()).collect();
+            let ratio = match view[..] {
+                [_, _, width, height] if width > 0.0 && height > 0.0 => {
+                    Some(Float::of(width / height))
+                }
+                _ => None,
+            };
+            Natural {
+                size: [number("width"), number("height")],
+                ratio,
+                ..Natural::default()
+            }
+        }
+        "iframe" => Natural {
+            shows: Pictured::Document,
+            ..Natural::default()
+        },
+        _ => Natural::default(),
     }
 }
 
@@ -759,12 +1403,29 @@ fn transformed(units: &[u16], style: &TextStyle) -> Vec<u16> {
 }
 
 /// The elements around one, the nearest first.
-pub fn around(mem: &Mem, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> + '_ {
-    let parent = |r: Ref<Node>| {
-        let parent = mem.get(r).parent().some();
-        parent.filter(|r| mem.get(*r).is_a(Kind::Element))
-    };
+pub fn around(store: &Store, mem: &Mem, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> {
+    let parent = |r| shadow::around(store, mem, r);
     std::iter::successors(parent(r), move |r| parent(*r))
+}
+
+/// The first child of an element in the flat tree, and those behind it as in `Open::listed`.
+fn flat(store: &Store, mem: &Mem, r: Ref<Node>) -> (Option<Ref<Node>>, Option<Vec<Ref<Node>>>) {
+    let own = mem.get(r).first().some();
+    if !node::has_shadows(mem, mem.get(r).owner()) {
+        return (own, None);
+    }
+    if let Some(root) = node::shadow(mem, r).some() {
+        return (mem.get(root).first().some(), None);
+    }
+    if !shadow::is_slot(mem.get(r)) {
+        return (own, None);
+    }
+    let mut listed = shadow::assigned(store, mem, r);
+    listed.reverse();
+    match listed.pop() {
+        Some(first) => (Some(first), Some(listed)),
+        None => (own, None),
+    }
 }
 
 /// The root element of a document.

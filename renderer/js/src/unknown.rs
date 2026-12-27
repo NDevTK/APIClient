@@ -6,8 +6,9 @@
 use crate::matching;
 use crate::measure::{self, Measure};
 use crate::object::tag;
-use crate::operate::{self, Fault};
+use crate::operate::{self, Fault, Kind};
 use crate::realm::Realm;
+use crate::spot::{self, SORTS, Sort, Spot};
 use crate::store::{Name, Store};
 use crate::text;
 use renderer_base::json;
@@ -21,9 +22,10 @@ record! {
         truth: u16,
         /// 1 where [`made`] found that its text says for every text of its sources how it is made of them.
         for_every: u16,
-        gap: u16,
+        /// 1 and the number of the `Sort` that its value is of whatever comes from outside, or 0 where that is open.
+        always: u16,
         /// The value a question has settled it to be, or a hole.
-        settled: Value,
+        pub(crate) settled: Value,
         /// A value it may have, or a hole where none is computed.
         example: Value,
         /// The text of its source, or a hole for one made of others.
@@ -37,6 +39,8 @@ record! {
         asked: Ref<Asked>,
         /// What it measures, for a number that is a place in a text.
         pub measure: Ref<Measure>,
+        /// Where it stands, for a value inside of a JSON text.
+        pub spot: Ref<Spot>,
     }
 }
 
@@ -46,7 +50,8 @@ record! {
     pub struct Asked = 40 {
         /// Whether the value is false where the answer is yes.
         negated: u16,
-        /// 0 for `Question::Truth`, 1 and the number of a comparison, or `MATCH` and the number of a pattern.
+        /// 0 for `Question::Truth`, 1 and the number of a comparison, `IS` and that of a sort, or `MATCH` and that of a pattern.
+        /// `WORD` for what `typeof` says of `a`, which is no answer but a text.
         how: u32,
         a: Value,
         /// What `a` is compared with, or where the match begins.
@@ -105,6 +110,10 @@ record! {
         pub handled_late: Ref<crate::object::Row>,
         /// A `Row` of the arrays whose elements are being joined, the innermost last.
         pub joining: Ref<crate::object::Row>,
+        /// What was thrown last, the page's own function that ran then, and its instruction: see `Interpreter::thrown_place`.
+        pub thrown: Value,
+        pub thrown_in: Value,
+        pub thrown_at: Value,
     }
 }
 
@@ -120,11 +129,15 @@ pub enum Question {
     Match(u32, Value, u32),
     /// Is the text one that ECMAScript §25.5.1 JSON.parse reads?
     Json(Value),
+    /// Is the value, which stands in a JSON text, one of this sort?
+    Is(Value, Sort),
 }
 
 /// The first number behind those of the comparisons and 0.
 const JSON: u32 = COMPARES.len() as u32 + 1;
-const MATCH: u32 = JSON + 1;
+const IS: u32 = JSON + 1;
+const WORD: u32 = IS + SORTS.len() as u32;
+const MATCH: u32 = WORD + 1;
 
 /// The comparisons in the order of their numbers.
 const COMPARES: [Compare; 8] = [
@@ -160,6 +173,7 @@ impl Question {
                 Ok(matching::at_once(store, pattern, &text, at))
             }
             Question::Json(v) => Ok(json::is_json(text::whole(store, mem, v).units())),
+            Question::Is(v, sort) => Ok(sort.is_of(mem, v)),
         }
     }
 
@@ -176,6 +190,7 @@ impl Question {
             Question::Compare(compare, a, b) => Question::Compare(compare, f(a)?, f(b)?),
             Question::Match(pattern, v, at) => Question::Match(pattern, f(v)?, at),
             Question::Json(v) => Question::Json(f(v)?),
+            Question::Is(v, sort) => Question::Is(f(v)?, sort),
         })
     }
 
@@ -225,6 +240,7 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
     unknown.example = example;
     let v = Value::handle::<{ tag::UNKNOWN }, _>(r);
     if text::is_text(example) {
+        always(mem, v, Sort::Text);
         // Whatever is made of this text says so of each unit.
         let part = text::part(store, mem, r, example);
         mem.edit(r).example = part;
@@ -233,18 +249,62 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
     v
 }
 
+/// An unknown of the sort that is made of others, and of which no example is at hand. A text goes on with the least of them, whose units say
+/// that it is of one that nobody knows.
+pub fn without_example(store: &Store, mem: &mut Mem, of: &[Value], sort: Sort) -> Value {
+    let v = derived(mem, of, Value::HOLE);
+    always(mem, v, sort);
+    match sort {
+        Sort::Text => as_text(store, mem, v, Value::name(Name::EMPTY.0)),
+        _ => v,
+    }
+}
+
 /// The text of the unknown `v`, which is none itself, with the units that its example has as one.
 pub fn as_text(store: &Store, mem: &mut Mem, v: Value, units: Value) -> Value {
     let text = derived(mem, &[v], Value::HOLE);
+    always(mem, text, Sort::Text);
     let r = as_unknown(text).expect("just made");
     let part = text::part(store, mem, r, units);
     mem.edit(r).example = part;
     text
 }
 
-/// The unknown whose whole text `v` is, what the path knows it to be, or `v` itself.
+/// Says that the value of an unknown, of which nothing is known yet, is of a primitive sort whatever comes from outside.
+pub fn always(mem: &mut Mem, v: Value, sort: Sort) {
+    if let Some(r) = as_unknown(v) {
+        mem.edit(r).always = sort as u16 + 1;
+    }
+}
+
+/// A value of the sort that an unknown is of on this path, its example where it has one, for whoever does the same with each of that
+/// sort; `None` where the sort is open.
+pub fn of_sort(mem: &Mem, v: Value) -> Option<Value> {
+    let sort = sort(mem, v)?;
+    let example = example(mem, v).filter(|v| sort.is_of(mem, *v));
+    example.or(sort.least())
+}
+
+/// The primitive sort that a value is of on this path, or none where that is open or the value is an object. A value in a JSON text has
+/// one once the path was asked.
+pub fn sort(mem: &Mem, v: Value) -> Option<Sort> {
+    let primitive = [Sort::Text, Sort::Number, Sort::Boolean, Sort::Nothing];
+    if let Some(known) = known(mem, v) {
+        return primitive.into_iter().find(|sort| sort.is_of(mem, known));
+    }
+    match mem.get(as_unknown(v)?).always {
+        0 => primitive
+            .into_iter()
+            .find(|sort| settled(mem, Question::Is(v, *sort)) == Some(true)),
+        always => Some(SORTS[usize::from(always) - 1]),
+    }
+}
+
+/// The unknown whose whole text `v` is, what the path knows it to be, or `v` itself. One that need not be a text is not its own text:
+/// the path may still settle it to be something else, and a text that was made of it before stays one.
 pub fn of_text(mem: &Mem, v: Value) -> Value {
     let of = text::unknown_of(mem, v).map(Value::handle::<{ tag::UNKNOWN }, _>);
+    let of = of.filter(|of| sort(mem, *of) == Some(Sort::Text));
     of.map_or(v, |of| known(mem, of).unwrap_or(of))
 }
 
@@ -314,6 +374,10 @@ pub enum Made {
 /// Finds whether the unknown `v`, whose example was just made so, holds for every text. Nothing else says that it does: what
 /// is not listed here holds for the text at hand alone.
 pub fn made(store: &Store, mem: &mut Mem, v: Value, how: Made) {
+    let is_text = |v| sort(mem, v) == Some(Sort::Text);
+    if !matches!(how, Made::Joined(a, b) if !is_text(a) && !is_text(b)) {
+        always(mem, v, Sort::Text);
+    }
     let holds = |v| holds(mem, v) == Holds::ForEvery;
     let example = example(mem, v).filter(|v| text::is_text(*v));
     let (Some(r), Some(example)) = (as_unknown(v), example) else {
@@ -375,6 +439,7 @@ pub fn whole(store: &Store, mem: &mut Mem, v: Value) -> Value {
     }
     let whole = derived(mem, &of, v);
     if let Some(r) = as_unknown(whole) {
+        always(mem, whole, Sort::Text);
         mem.edit(r).for_every = u16::from(every);
     }
     whole
@@ -403,6 +468,9 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
                 Compare::NotEqual | Compare::StrictNotEqual => true,
                 _ => return (question, false),
             };
+            if let Some(question) = of_word(mem, a, b).or_else(|| of_word(mem, b, a)) {
+                return (question, unequal);
+            }
             match (known(mem, a), known(mem, b)) {
                 (None, Some(k)) if k == Value::TRUE || k == Value::FALSE => {
                     (a, unequal != (k == Value::FALSE))
@@ -413,7 +481,7 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
                 _ => return (question, false),
             }
         }
-        Question::Nullish(_) | Question::Match(..) | Question::Json(_) => {
+        Question::Nullish(_) | Question::Match(..) | Question::Json(_) | Question::Is(..) => {
             return (question, false);
         }
     };
@@ -424,6 +492,8 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
     let behind = match asked.how {
         0 => Question::Truth(asked.a),
         JSON => Question::Json(asked.a),
+        IS..WORD => Question::Is(asked.a, SORTS[(asked.how - IS) as usize]),
+        WORD => return (question, false),
         MATCH.. => {
             let at = asked.b.as_int().expect("a match begins at a unit");
             Question::Match(asked.how - MATCH, asked.a, at as u32)
@@ -435,11 +505,59 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
     (behind, (negated != (asked.negated != 0)) != turned)
 }
 
+/// What it asks to compare `word`, which `typeof` said of a value in JSON, with a known one.
+fn of_word(mem: &Mem, word: Value, with: Value) -> Option<Question> {
+    let asked = mem.get(mem.get(as_unknown(word)?).asked.some()?);
+    let sort = Sort::of_word(Name(known(mem, with)?.as_name()?))?;
+    (asked.how == WORD).then_some(Question::Is(asked.a, sort))
+}
+
+/// ECMAScript §13.5.3 The typeof Operator of a value that is unknown.
+pub fn type_of(mem: &mut Mem, v: Value) -> Value {
+    if let Some(word) = sort(mem, v).and_then(Sort::word) {
+        return Value::name(word.0);
+    }
+    let word = operate(mem, [v], |mem, [v]| Ok(operate::type_of(mem, v)));
+    let word = word.expect("every value has a type");
+    if let (Some(r), true) = (as_unknown(word), spot::of(mem, v).is_some()) {
+        let (asked, new) = mem.make::<Asked>(0);
+        (new.how, new.a, new.b) = (WORD, v, Value::HOLE);
+        mem.edit(r).asked = asked;
+    }
+    word
+}
+
 /// The answer to `question` where the path knows its values or was asked it before.
 pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
     if let Some(known) = question.map(|v| known(mem, v)) {
         // An answer that was kept is one that did not throw, whatever the path learned of its values since.
         return Some(known.of_known(store, mem).unwrap_or(false));
+    }
+    let of = match question {
+        Question::Is(v, _) | Question::Nullish(v) => sort(mem, v),
+        _ => None,
+    };
+    if let Question::Compare(Compare::StrictEqual | Compare::StrictNotEqual, a, b) = question {
+        // §7.2.14 IsStrictlyEqual ( x, y ): values of two types are never equal.
+        let is_plain =
+            |v: Value| known(mem, v).is_some() && !matches!(operate::kind(v), Kind::Unknown(_));
+        let differ = match (sort(mem, a), sort(mem, b)) {
+            (Some(a), Some(b)) => a != b,
+            (None, Some(_)) => is_plain(a),
+            (Some(_), None) => is_plain(b),
+            (None, None) => false,
+        };
+        if differ {
+            return Some(matches!(
+                question,
+                Question::Compare(Compare::StrictNotEqual, ..)
+            ));
+        }
+    }
+    match (question, of) {
+        (Question::Is(_, sort), Some(of)) if of.says(sort).is_some() => return of.says(sort),
+        (Question::Nullish(_), Some(of)) => return Some(of == Sort::Nothing),
+        _ => {}
     }
     // What was asked and kept is the question behind it.
     let (question, negated) = behind(mem, question);
@@ -464,6 +582,7 @@ pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -
         Question::Compare(compare, a, b) => (compare as u32 + 1, a, b),
         Question::Match(pattern, v, at) => (MATCH + pattern, v, Value::int(at as i32)),
         Question::Json(v) => (JSON, v, Value::HOLE),
+        Question::Is(v, sort) => (IS + sort as u32, v, Value::HOLE),
     };
     let example = question.likely(store, mem);
     let mut of = [a, b].into_iter().filter(|v| known(mem, *v).is_none());
@@ -476,6 +595,7 @@ pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -
     let (r, unknown) = mem.make::<Unknown>(0);
     unknown.example = example.map_or(Value::HOLE, |yes| Value::boolean(yes != negated));
     (unknown.first, unknown.second, unknown.asked) = (first, second, asked);
+    unknown.always = Sort::Boolean as u16 + 1;
     Value::handle::<{ tag::UNKNOWN }, _>(r)
 }
 
@@ -499,7 +619,7 @@ pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) ->
 /// The question with the unknown first and without a negation, whether its answer is the negated one, and the unknown.
 fn normal(mem: &Mem, question: Question) -> (Ref<Unknown>, Compare, Value, bool) {
     let (compare, a, b) = match question {
-        Question::Truth(_) | Question::Match(..) | Question::Json(_) => {
+        Question::Truth(_) | Question::Match(..) | Question::Json(_) | Question::Is(..) => {
             unreachable!("a question that compares nothing")
         }
         // §7.2.14 IsLooselyEqual: undefined and null are equal to themselves and each other alone.
@@ -608,6 +728,15 @@ fn settled(mem: &Mem, question: Question) -> Option<bool> {
     if let Question::Json(v) = question {
         return found(mem, as_unknown(v)?, JSON, Value::HOLE);
     }
+    if let Question::Is(v, sort) = question {
+        let answer = |sort: Sort| found(mem, as_unknown(v)?, IS + sort as u32, Value::HOLE);
+        let is = SORTS.into_iter().filter(|is| answer(*is) == Some(true));
+        let by_another = is.filter_map(|is| is.says(sort)).next();
+        let is_left_out = |r| leaves_out(mem, r, sort).then_some(false);
+        return answer(sort)
+            .or(by_another)
+            .or_else(|| is_left_out(as_unknown(v)?));
+    }
     let (unknown, compare, other, negated) = normal(mem, question);
     if let Some(k) = bound(mem, compare, other) {
         let domain = mem.get(mem.get(unknown).domain.some()?);
@@ -629,6 +758,44 @@ fn settled(mem: &Mem, question: Question) -> Option<bool> {
     Some(found(mem, unknown, compare as u32 + 1, other)? != negated)
 }
 
+/// Whether what the path settled of a value in a JSON text by other questions leaves this sort out.
+fn leaves_out(mem: &Mem, r: Ref<Unknown>, sort: Sort) -> bool {
+    let of = mem.get(r);
+    let equals = |compare: Compare, other| found(mem, r, compare as u32 + 1, other);
+    let is_nullish = equals(Compare::Equal, Value::NULL);
+    match sort {
+        Sort::Nothing => {
+            // The whole text has a value.
+            let is_whole = |spot: Ref<Spot>| mem.get(spot).above.is_none();
+            of.truth == 2
+                || is_nullish == Some(false)
+                || equals(Compare::StrictEqual, Value::UNDEFINED) == Some(false)
+                || of.spot.some().is_some_and(is_whole)
+        }
+        Sort::Object => is_nullish == Some(false) && of.truth == 1,
+        Sort::List | Sort::Members => {
+            let is_object = found(mem, r, IS + Sort::Object as u32, Value::HOLE);
+            of.truth == 1 || is_nullish == Some(true) || is_object == Some(false)
+        }
+        Sort::Text | Sort::Number | Sort::Boolean => is_nullish == Some(true),
+    }
+}
+
+/// Whether nothing that the path settled of a value in a JSON text says that it is not null.
+pub fn may_be_null(store: &Store, mem: &Mem, v: Value) -> bool {
+    let is = |question| fixed(store, mem, question) != Some(false);
+    is(Question::Compare(Compare::StrictEqual, v, Value::NULL))
+        && is(Question::Nullish(v))
+        && is(Question::Is(v, Sort::Object))
+        && as_unknown(v).is_some_and(|r| mem.get(r).truth != 2)
+}
+
+/// Every other value was left out by what the path settled of it.
+pub fn settles_null(mem: &mut Mem, v: Value) {
+    let r = as_unknown(v).expect("a question of known values is answered before");
+    mem.edit(r).settled = Value::NULL;
+}
+
 /// A place is a whole number, so the ends of what it may be are too, and where they meet it is known.
 fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
     let d = mem.edit(domain);
@@ -645,10 +812,14 @@ fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
     }
 }
 
-fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool) {
+pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool) {
     if let Question::Truth(v) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
         mem.edit(r).truth = if yes { 2 } else { 1 };
+        let shown = spot::of(mem, v).and_then(|_| example(mem, v));
+        if shown.is_some_and(|v| operate::truthy(store, mem, v) != yes) {
+            mem.edit(r).example = if yes { Value::TRUE } else { Value::NULL };
+        }
         return;
     }
     if let Question::Match(pattern, v, at) = question {
@@ -659,6 +830,22 @@ fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool) {
     if let Question::Json(v) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
         keep(mem, r, JSON, Value::HOLE, yes);
+        return;
+    }
+    if let Question::Is(v, sort) = question {
+        let r = as_unknown(v).expect("a question of known values is answered before");
+        keep(mem, r, IS + sort as u32, Value::HOLE, yes);
+        if yes && sort == Sort::Nothing {
+            mem.edit(r).settled = Value::UNDEFINED;
+        } else if yes && example(mem, v).is_some_and(|v| !sort.is_of(mem, v)) {
+            // The path was given the answer, and goes on with the least that has it.
+            let least = sort.least().unwrap_or(Value::HOLE);
+            let least = match sort {
+                Sort::Text => text::part(store, mem, r, least),
+                _ => least,
+            };
+            mem.edit(r).example = least;
+        }
         return;
     }
     let (unknown, compare, other, negated) = normal(mem, question);
@@ -711,6 +898,11 @@ impl Path {
 }
 
 impl Unknown {
+    /// Gives it the text that says of its units that they are the unknown's.
+    pub(crate) fn show(&mut self, example: Value) {
+        self.example = example;
+    }
+
     /// The value that its own operations gave it, whatever the path has settled it to be since.
     pub fn computed(&self) -> Option<Value> {
         Some(self.example).filter(|v| *v != Value::HOLE)

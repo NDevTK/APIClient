@@ -1,6 +1,6 @@
 //! Chromium net/cert/ct_log_verifier_util.cc at 159.0.8154.112: the Merkle tree's interior hash.
 
-use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;
+use crypto::sha::sha256::Sha256Ctx;
 
 /// HashNodes: SHA-256 of 0x01, `lh` and `rh` (RFC 6962 §2.1's MTH of two subtrees).
 pub fn hash_nodes(lh: &[u8], rh: &[u8]) -> Vec<u8> {

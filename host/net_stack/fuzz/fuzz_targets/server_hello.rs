@@ -4,7 +4,8 @@
 
 #![no_main]
 
-use apiclient_net_stack::ssl::bytestring::Cbs;
+use apiclient_net_stack::base::rand_util::OsRng;
+use crypto::bytestring::Cbs;
 use apiclient_net_stack::ssl::client_hello::ext;
 use apiclient_net_stack::ssl::handshake::{SslExtension, ssl_parse_extensions};
 use apiclient_net_stack::ssl::handshake_client::{
@@ -25,7 +26,7 @@ use libfuzzer_sys::fuzz_target;
 fn key_shares() -> &'static [SslKeyShare; 2] {
     static SHARES: OnceLock<[SslKeyShare; 2]> = OnceLock::new();
     SHARES.get_or_init(|| {
-        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+        let mut rng = OsRng;
         [SSL_GROUP_X25519, SSL_GROUP_X25519_MLKEM768].map(|g| SslKeyShare::generate(g, &mut rng).0)
     })
 }

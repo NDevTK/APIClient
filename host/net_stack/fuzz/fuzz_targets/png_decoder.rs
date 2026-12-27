@@ -1,4 +1,4 @@
-//! The engine process's PNG decoder over a file, every frame of it: its chunks, its colour chunks, its datastream and its rows, as
+//! The PNG decoder over a file, every frame of it: its chunks, its colour chunks, its datastream and its rows, as
 //! common/first_picture.rs reads it. A frame lies within the image, and the first is the picture.
 
 #![no_main]

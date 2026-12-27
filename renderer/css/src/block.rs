@@ -102,14 +102,33 @@ impl Block {
     }
 
     /// §6.6.1 "set a CSS declaration", for each that a declaration of the property sets. One that was important and is so no
-    /// longer goes to the end.
-    pub fn set(&mut self, of: Of, sets: &[(Of, Value)], important: bool) {
+    /// longer goes to the end. Whether that changed anything.
+    pub fn set(&mut self, store: &Store, of: Of, sets: &[(Of, Value)], important: bool) -> bool {
         debug_assert!(!sets.is_empty(), "{of:?} sets something");
         if of == Of::Property(all()) {
             self.declarations
                 .retain(|d| !is_of_all(d.of) || d.important && !important);
         }
+        let mut changed = of == Of::Property(all());
         for (of, value) in sets {
+            let values = &self.values;
+            let is_same = |one: Value, other: Value| match [one, other].map(|of| values.get(of)) {
+                [&[Item::Shorthand(of, a)], &[Item::Shorthand(its, b)]] => {
+                    of == its && values.texts[a as usize] == values.texts[b as usize]
+                }
+                [&[Item::Shorthand(..)], _] | [_, &[Item::Shorthand(..)]] => false,
+                both => {
+                    let [one, other] = both.map(|of| value_text::write_exactly(store, values, of));
+                    one == other
+                }
+            };
+            let is_there = |d: &Declaration| {
+                d.of == *of && d.important == important && is_same(d.value, *value)
+            };
+            if self.declarations.iter().any(is_there) {
+                continue;
+            }
+            changed = true;
             let new = Declaration {
                 of: *of,
                 value: *value,
@@ -126,6 +145,7 @@ impl Block {
                 None => self.declarations.push(new),
             }
         }
+        changed
     }
 
     /// Whether something was there.
@@ -198,6 +218,30 @@ impl Block {
 
     /// §6.7.2 "serialize a CSS declaration block".
     pub fn css_text(&self, store: &Store) -> Vec<u16> {
+        self.whole(store, false)
+    }
+
+    /// The text of the block for a sheet, which it is read from again.
+    pub fn kept_text(&self, store: &Store) -> Vec<u16> {
+        self.whole(store, self.has_long_numbers())
+    }
+
+    /// Whether a number has more digits than its text.
+    pub fn has_long_numbers(&self) -> bool {
+        let is_long = |item: &Item| match *item {
+            Item::Numeric(_, _, digits) => digits.unsigned_abs() > 999_999,
+            Item::Wide(..) => true,
+            _ => false,
+        };
+        self.values.items.iter().any(is_long)
+    }
+
+    /// The same with numbers that say all that they are, for a block that is to be read again.
+    pub fn exact_text(&self, store: &Store) -> Vec<u16> {
+        self.whole(store, true)
+    }
+
+    fn whole(&self, store: &Store, is_exact: bool) -> Vec<u16> {
         let mut to: Vec<u16> = Vec::new();
         let mut done: Vec<Of> = Vec::new();
         for declaration in &self.declarations {
@@ -219,14 +263,19 @@ impl Block {
                 }
                 _ => &[],
             };
-            let written = shorthands.iter().find_map(|shorthand| {
-                let fresh = shorthand
-                    .longhands()
-                    .iter()
-                    .all(|p| !done.contains(&Of::Property(Property(*p))));
-                let text = self.shorthand(store, *shorthand).filter(|_| fresh)?;
-                Some((*shorthand, text))
-            });
+            // A shorthand's text has rounded numbers: where all is to be kept, the longhands say it, but for a text they wait for.
+            let waits = matches!(self.values.get(declaration.value), [Item::Shorthand(..)]);
+            let written = shorthands
+                .iter()
+                .filter(|_| waits || !is_exact)
+                .find_map(|shorthand| {
+                    let fresh = shorthand
+                        .longhands()
+                        .iter()
+                        .all(|p| !done.contains(&Of::Property(Property(*p))));
+                    let text = self.shorthand(store, *shorthand).filter(|_| fresh)?;
+                    Some((*shorthand, text))
+                });
             if let Some((shorthand, (text, important))) = written {
                 put(
                     shorthand.name(),
@@ -241,7 +290,11 @@ impl Block {
                 );
                 continue;
             }
-            let text = value_text::write(store, &self.values, self.values.get(declaration.value));
+            let write = match is_exact {
+                true => value_text::write_exactly,
+                false => value_text::write,
+            };
+            let text = write(store, &self.values, self.values.get(declaration.value));
             match declaration.of {
                 Of::Property(property) => put(property.name(), &text, declaration.important),
                 Of::Custom(name) => {
@@ -392,7 +445,7 @@ impl<U: Unit> Grammar<U> for Reading<'_> {
         Poll::Ready(None)
     }
 
-    fn end(&mut self, (): ()) {}
+    fn end(&mut self, _: Text<'_, U>, (): (), _: Span) {}
 }
 
 impl BlockReader {
@@ -447,4 +500,17 @@ fn winners(declared: &[Declaration]) -> Vec<Declaration> {
     }
     winners.reverse();
     winners
+}
+
+/// The declarations of a text, in one go.
+pub fn read(store: &Store, text: &renderer_base::Text, quirks: bool) -> Block {
+    let (mut reader, work) = (BlockReader::new(quirks), &mut Work::new(u32::MAX));
+    let block = match text {
+        renderer_base::Text::Latin1(units) => reader.step(&units[..], store, work),
+        renderer_base::Text::Units(units) => reader.step(&units[..], store, work),
+    };
+    match block {
+        Poll::Ready(block) => block,
+        Poll::Pending => unreachable!("a text of 2^32 units"),
+    }
 }

@@ -1,6 +1,6 @@
 # cargo-fuzz targets for every parser of server bytes in apiclient-net-stack, and for the zone's reading of the
 # network process's statements in apiclient-net (libFuzzer through libfuzzer-sys).
-# Its own workspace, so the host's `--locked` build never resolves libfuzzer-sys. testing/ci/fuzz_smoke.sh runs
+# Its own workspace, so the browser's `--locked` build never resolves libfuzzer-sys. testing/ci/fuzz_smoke.sh runs
 # each target over its checked-in corpus (corpus/<target>) for a bounded time.
 [package]
 name = "apiclient-net-stack-fuzz"
@@ -16,12 +16,10 @@ libfuzzer-sys = "=0.4.13"
 apiclient-net-stack = { path = ".." }
 apiclient-compression = { path = "../../compression" }
 apiclient-net = { path = "../../net" }
+crypto = { path = "../../../crypto" }
 # The image process's decoders, whose bytes are a server's too.
 apiclient-images = { path = "../../images" }
 url = { path = "../../../url" }
-# The key shares a target generates draw from the stack's own CSPRNG, the versions apiclient-net-stack pins.
-getrandom = { version = "=0.4.3", features = ["sys_rng"] }
-rand_core = "=0.10.1"
 
 [workspace]
 members = ["."]

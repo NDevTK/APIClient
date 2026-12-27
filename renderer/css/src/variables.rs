@@ -73,6 +73,16 @@ impl Variables {
         })
     }
 
+    /// Whether both rows of two that have the same behind them say the same. Others that do may count as different.
+    pub fn are_same(one: &Arc<Variables>, other: &Arc<Variables>) -> bool {
+        let is_same = |a: &Option<Arc<Variables>>, b: &Option<Arc<Variables>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        Arc::ptr_eq(one, other) || is_same(&one.around, &other.around) && one.own == other.own
+    }
+
     /// All names that have a value, once each.
     pub fn names(&self) -> Vec<Name> {
         let mut seen: HashMap<Name, bool, Seeded> = HashMap::default();

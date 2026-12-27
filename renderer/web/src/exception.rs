@@ -51,7 +51,10 @@ pub fn object(
     let message = text::of_str(mem, message);
     let state = List::default().extend(mem, [name, message]);
     let state = Row::value(Row::of(mem, state));
-    platform::make(interpreter, mem, Home::DOMException, state)
+    let r = platform::make(interpreter, mem, Home::DOMException, state);
+    // One that a page makes has no `stack`: Chrome 159.
+    interpreter.give_trace(mem, r, Value::HOLE);
+    r
 }
 
 /// The throw of a new DOMException of this name, by the member that runs.
@@ -61,7 +64,11 @@ pub fn throw(call: &mut Call<'_, '_>, name: &str, message: &str) -> Stop {
     let name = Value::name(store.name(name).0);
     let message = text::of_str(call.mem, &web(store).refusal(context, message));
     match make(call, name, message) {
-        Ok(v) => Stop::Throw(v),
+        Ok(v) => {
+            let r = v.as_object().expect("just made");
+            call.interpreter.give_trace(call.mem, r, Value::HOLE);
+            Stop::Throw(v)
+        }
         Err(stop) => stop,
     }
 }

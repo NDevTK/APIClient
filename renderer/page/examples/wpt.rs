@@ -5,14 +5,23 @@
 //! Residual: a test that asks a server to compute an answer, as `.py` files do, finds none, and one for a worker or another window does
 //! not run. The runner over the messages serves them; until then a directory's count leaves those out.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
-use renderer_page::{Answer, Pages, Reply, Rest, Use, Visit};
+use renderer_page::{Answer, ImageFile, Pages, Reply, Rest, Use, Visit};
 use std::path::{Path, PathBuf};
 
 const HOST: &str = "http://web-platform.test:8000";
+
+/// What a file of sound or video says of itself.
+fn media(body: &[u8]) -> Answer {
+    let facts = media::facts(body);
+    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+}
 
 /// What a page prints of its tests, beside what testharness.js does.
 const REPORT: &str = "setup({ output: false }); add_result_callback(function (test) { print((test.status === 0 ? 'PASS ' : 'FAIL ') + test.name + (test.message ? ': ' + test.message : '')); }); add_completion_callback(function (tests, status) { print('ENDED ' + status.status + ' ' + (status.message || '')); });";
@@ -54,6 +63,8 @@ fn markup(root: &Path, path: &str) -> String {
 fn run(root: &Path, path: &str) -> Vec<String> {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
+    pages.measures_with(Box::new(ahem::Ahem::read()));
+    pages.reads_images_with(Box::new(|_, _| Some(ImageFile::of([1; 2], 1))));
     let heap = renderer_page::heap(1 << 31);
     let mut world = World::new(&heap);
     let address = format!(
@@ -90,7 +101,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
             Rest::Script(Script::Pattern(id)) => {
                 renderer_js::pattern::make(&store, id, u32::MAX >> 1)
             }
-            Rest::Script(Script::Read { text, entry }) => {
+            Rest::Script(Script::Read { text, entry, .. }) => {
                 let _ = renderer_js::read(&store, &mut world, text, entry, u32::MAX >> 1);
             }
             Rest::Script(Script::Gap(what)) => {
@@ -106,8 +117,11 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                     "/resources/testharnessreport.js" => Ok(REPORT.as_bytes().to_vec()),
                     place => std::fs::read(root.join(&place[1..])),
                 };
+                let is_far = sent.loads != 0 || sent.frame.is_some() && sent.is_far(HOST);
                 let answer = match found {
-                    Ok(_) if asked.purpose == Use::Image => Answer::Image(1, 1),
+                    _ if is_far => Answer::Elsewhere,
+                    Ok(_) if asked.purpose == Use::Image => Answer::Image(ImageFile::of([1; 2], 1)),
+                    Ok(body) if asked.purpose == Use::Media => media(&body),
                     Ok(body) => Answer::Reply(Reply {
                         url: sent.address.clone(),
                         status: 200,
@@ -117,7 +131,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                     }),
                     Err(_) => Answer::Failed,
                 };
-                pages.answer(&mut world, asked.id, answer);
+                pages.answer(&mut world, asked.id, asked.id, answer);
             }
             Rest::Waits { requests: 0, time } => {
                 waited += time.unwrap_or(0.0);

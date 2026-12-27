@@ -30,8 +30,10 @@ pub mod questions;
 pub mod reads;
 pub mod realm;
 pub mod show;
+pub mod spot;
 pub mod store;
 pub mod text;
+pub mod trace;
 pub mod unknown;
 
 use renderer_base::{Text, Work};
@@ -61,6 +63,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<origin::Window>(),
     Kind::of::<matching::Matching>(),
     Kind::of::<measure::Measure>(),
+    Kind::of::<spot::Spot>(),
+    Kind::of::<trace::Trace>(),
     Kind::of::<object::Row>(),
     Kind::of::<object::Elements>(),
     Kind::of::<object::Accessor>(),
@@ -110,7 +114,7 @@ pub fn finish_within(
                 }
             }
             interpret::Rest::Pattern(id) => pattern::make(interpreter.store, id, quantum),
-            interpret::Rest::Read { text, entry } => {
+            interpret::Rest::Read { text, entry, .. } => {
                 if let Err(gap) = read(interpreter.store, world, text, entry, quantum) {
                     return Some(interpret::Rest::Gap(gap));
                 }

@@ -247,6 +247,7 @@ fn a_text_is_read_as_what_it_is() {
         let head = format!("(function anonymous({parameters}\n");
         let entry = Entry::Function {
             parameters_end: head.len() as u32,
+            site: None,
         };
         let store = Store::new();
         read(&store, &format!("{head}) {{\n{body}\n}})"), entry, 1000).map_err(|e| e.reason)

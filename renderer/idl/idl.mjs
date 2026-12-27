@@ -29,38 +29,99 @@ const INTERFACES = `
   AbortController
   AbortSignal
   AbstractRange
+  Animation
+  AnimationEffect
+  AnimationEvent
+  AnimationPlaybackEvent
+  AnimationTimeline
   Attr
+  BarProp
+  BatteryManager
   BeforeUnloadEvent
   Blob
+  BroadcastChannel
   ByteLengthQueuingStrategy
+  CanvasGradient
+  CanvasPattern
+  CanvasRenderingContext2D
   CDATASection
+  Cache
+  CaretPosition
+  CacheStorage
   CharacterData
+  CloseEvent
+  CommandEvent
   Comment
   CompositionEvent
+  CookieChangeEvent
+  CookieStore
   CountQueuingStrategy
   Crypto
-    CSSStyleDeclaration
+  CryptoKey
+  CSSAnimation
+  CSSConditionRule
+  CSSContainerRule
+  CSSCounterStyleRule
+  CSSFontFaceRule
+  CSSFontFeatureValuesRule
+  CSSFontPaletteValuesRule
+  CSSFunctionDeclarations
+  CSSFunctionRule
+  CSSGroupingRule
+  CSSImportRule
+  CSSKeyframeRule
+  CSSKeyframesRule
+  CSSLayerBlockRule
+  CSSLayerStatementRule
+  CSSMarginRule
+  CSSMediaRule
+  CSSNamespaceRule
+  CSSNestedDeclarations
+  CSSPageRule
+  CSSPositionTryRule
+  CSSPropertyRule
+  CSSRule
+  CSSRuleList
+  CSSScopeRule
+  CSSStartingStyleRule
+  CSSStyleDeclaration
+  CSSStyleRule
+  CSSStyleSheet
+  CSSSupportsRule
+  CSSTransition
+  CSSViewTransitionRule
   CustomElementRegistry
   CustomEvent
+  DeprecatedStorageQuota
   Document
   DocumentFragment
+  DocumentTimeline
   DocumentType
   DOMException
   DOMImplementation
+  DOMMatrix
+  DOMMatrixReadOnly
   DOMParser
+  DOMPoint
+  DOMPointReadOnly
   DOMRect
   DOMRectList
   DOMRectReadOnly
   DOMStringMap
+  DOMStringList
   DOMTokenList
   Element
   ErrorEvent
   Event
   EventTarget
+  External
   File
   FileList
   FileReader
   FocusEvent
+  FontFace
+  FontFaceSet
+  FontFaceSetLoadEvent
   FormData
   FormDataEvent
   HashChangeEvent
@@ -72,35 +133,58 @@ const INTERFACES = `
   HTMLDocument
   HTMLFormControlsCollection
   HTMLOptionsCollection
+  IDB*
   IdleDeadline
+  ImageData
   InputEvent
   IntersectionObserver
   IntersectionObserverEntry
+  Keyboard
   KeyboardEvent
+  KeyboardLayoutMap
+  KeyframeEffect
   Location
+  Lock
+  LockManager
   MathMLElement
+  MediaDevices
+  MediaError
   MediaQueryList
   MediaQueryListEvent
+  MemoryInfo
   MessageChannel
   MessageEvent
   MessagePort
+  MimeType
+  MimeTypeArray
   MouseEvent
   MutationObserver
   MutationRecord
   NamedNodeMap
   Navigator
+  NavigatorUAData
+  NetworkInformation
   Node
   NodeFilter
   NodeIterator
-  NodeList
+    NodeList
+  NodeRange
+  Notification
   PageTransitionEvent
+  Path2D
   Performance
   PerformanceEntry
   PerformanceMark
   PerformanceMeasure
+  PerformanceNavigation
   PerformanceObserver
   PerformanceObserverEntryList
   PerformanceTiming
+  Permissions
+  PermissionsPolicy
+  PermissionStatus
+  Plugin
+  PluginArray
   PointerEvent
   PopStateEvent
   ProcessingInstruction
@@ -119,26 +203,49 @@ const INTERFACES = `
   ResizeObserverEntry
   ResizeObserverSize
   Response
+  Scheduler
   Screen
+  ScreenOrientation
+  SecurityPolicyViolationEvent
+  Selection
   ShadowRoot
+  SpeechSynthesis
+  SpeechSynthesisErrorEvent
+  SpeechSynthesisEvent
+  SpeechSynthesisUtterance
+  SpeechSynthesisVoice
   StaticRange
   Storage
   StorageEvent
+  StorageManager
+  StyleMedia
+  StyleSheet
+  StyleSheetList
   SubmitEvent
-  SVGElement
+  SubtleCrypto
+  SVG*
+  TaskController
+  TaskPriorityChangeEvent
+  TaskSignal
   Text
   TextDecoder
   TextDecoderStream
   TextEncoder
   TextEncoderStream
+  TextMetrics
+  TimeRanges
+  VideoPlaybackQuality
   ToggleEvent
   TransformStream
   TransformStreamDefaultController
+  TransitionEvent
   TreeWalker
   UIEvent
   URL
   URLSearchParams
+  UserActivation
   ValidityState
+  VisualViewport
   WheelEvent
   Window
   WritableStream
@@ -210,12 +317,25 @@ const KNOWN = {
 // What HTML's text says of a reflecting attribute beside its IDL: "limited to only positive numbers and has a default value of 20".
 const SAYS = { "HTMLInputElement.size": "[ReflectPositive, ReflectDefault=20]" }; // §4.10.5.3.3
 
-// Types that Chrome 159 gives an attribute in the place of the file's (web/tests/cases/reflect.txt).
+// Types that Chrome 159 gives an attribute or an argument in the place of the file's (web/tests/cases/reflect.txt).
 const TYPES = {
+  "Document.caretPositionFromPoint.x": "float", // page/tests/cases/caret.txt
+  "Document.caretPositionFromPoint.y": "float",
   "HTMLScriptElement.referrerPolicy": "DOMString?",
   // Chrome 159 has no CSSStyleProperties: its members are those of the interface above it.
   "ElementCSSInlineStyle.style": "CSSStyleDeclaration",
+  "CSSFontFaceRule.style": "CSSStyleDeclaration",
+  "CSSKeyframeRule.style": "CSSStyleDeclaration",
+  "CSSMarginRule.style": "CSSStyleDeclaration",
+  "CSSNestedDeclarations.style": "CSSStyleDeclaration",
+  "CSSPageRule.style": "CSSStyleDeclaration",
+  "CSSStyleRule.style": "CSSStyleDeclaration",
 };
+const given = name => TYPES[name] && parse(`interface X { attribute ${TYPES[name]} x; };`)[0].members[0].idlType;
+
+// The interface that Chrome 159 has above one, where it is not the file's.
+const PARENTS = { CSSStyleRule: "CSSRule", Range: "NodeRange", StaticRange: "NodeRange" };
+const parentOf = node => PARENTS[node.name] ?? node.inheritance;
 
 const known = new Set();
 const all = [];
@@ -242,7 +362,7 @@ function place(name) {
   if (homes.some(home => home.name === name)) return;
   const node = [...declared("interface", name), ...declared("callback interface", name)].find(node => !node.partial);
   if (!node) throw new Error(`no file declares the interface ${name}`);
-  if (node.inheritance) place(node.inheritance);
+  if (parentOf(node)) place(parentOf(node));
   homes.push(node);
 }
 const names = all
@@ -461,8 +581,7 @@ for (const home of homes) {
           else constructors.push(argumentsOf(member));
           break;
         case "attribute": {
-          const type = TYPES[`${home.name}.${member.name}`];
-          if (type) member.idlType = parse(`interface X { attribute ${type} x; };`)[0].members[0].idlType;
+          member.idlType = given(`${home.name}.${member.name}`) ?? member.idlType;
           const forwards = attribute(member, "PutForwards");
           const set = forwards ? `Forwards(${quote(forwards.rhs.value)})` : attribute(member, "Replaceable") ? "Replaces"
             : attribute(member, "LegacyLenientSetter") ? "Nothing" : member.readonly ? "Never" : "Yes";
@@ -477,6 +596,8 @@ for (const home of homes) {
           }
           if (member.special === "stringifier" && !member.name) { indexed.push(`stringifier: Some("")`); break; }
           if (!member.name) break;
+          for (const argument of member.arguments)
+            argument.idlType = given(`${home.name}.${member.name}.${argument.name}`) ?? argument.idlType;
           const signature = `Signature { takes: ${argumentsOf(member)}, gives: ${typeNumber(member.idlType)} }`;
           // One that is static is another than one of the same name that is not, as Response's `json`.
           const key = member.special === "static" && members.has(member.name) || members.get(member.name)?.isStatic ? ` ${member.name}` : member.name;
@@ -488,7 +609,29 @@ for (const home of homes) {
         case "iterable":
           indexed.push(`iterable: Some(${list("u16", member.idlType.map(type => typeNumber(type)))})`);
           break;
-                // Web IDL §3.7.11: the operation `values`, which `@@asyncIterator` is too.
+        // Web IDL §3.7.12: what it iterates over is each of its values, twice.
+        case "setlike": {
+          const of = typeNumber(member.idlType[0]);
+          indexed.push(`iterable: Some(${list("u16", [of, of])})`, "is_set: true");
+          const size = parse("interface X { readonly attribute unsigned long size; };")[0].members[0].idlType;
+          const gives = parse("interface X { attribute boolean x; };")[0].members[0].idlType;
+          put("size", `Member { name: "size", flags: 0, what: Attribute(&[(${typeNumber(size)}, Required)], Never, None) }`);
+          put("has", { bits, signatures: [`Signature { takes: &[(${of}, Required)], gives: ${typeNumber(gives)} }`], isStatic: false });
+          break;
+        }
+        // Web IDL §3.7.11 of Maplike declarations, of one that a script only reads.
+        case "maplike": {
+          const [key, value] = member.idlType.map(type => typeNumber(type));
+          if (!member.readonly) throw new Error(`${home.name} is a map that a script writes`);
+          indexed.push(`iterable: Some(${list("u16", [key, value])})`);
+          const size = parse("interface X { readonly attribute unsigned long size; };")[0].members[0].idlType;
+          const gives = parse("interface X { attribute boolean x; };")[0].members[0].idlType;
+          put("size", `Member { name: "size", flags: 0, what: Attribute(&[(${typeNumber(size)}, Required)], Never, None) }`);
+          for (const [name, type] of [["get", value], ["has", typeNumber(gives)]])
+            put(name, { bits, signatures: [`Signature { takes: &[(${key}, Required)], gives: ${type} }`], isStatic: false });
+          break;
+        }
+        // Web IDL §3.7.11: the operation `values`, which `@@asyncIterator` is too.
         case "async_iterable": {
           const gives = parse("interface X { attribute object x; };")[0].members[0].idlType;
           const signature = `Signature { takes: ${argumentsOf(member)}, gives: ${typeNumber(gives)} }`;
@@ -507,7 +650,7 @@ for (const home of homes) {
   const text = [...members].map(([name, member]) => typeof member === "string" ? member
     : `Member { name: ${quote(name.trim())}, flags: ${member.bits}, what: Operation(${list("Signature", member.signatures)}) }`);
   rows.push(`Interface {
-    name: ${quote(home.name)}, parent: ${home.inheritance ? `Some(Home::${home.inheritance})` : "None"}, is_callback: ${home.type === "callback interface"},
+    name: ${quote(home.name)}, parent: ${parentOf(home) ? `Some(Home::${parentOf(home)})` : "None"}, is_callback: ${home.type === "callback interface"}, is_nameless: ${!!attribute(home, "LegacyNoInterfaceObject")},
     constructors: ${list("", constructors)}, factory: ${made},
     constants: ${list("", constants)},
     special: Special { ${[...new Set(indexed), "..Special::NONE"].join(", ")} },

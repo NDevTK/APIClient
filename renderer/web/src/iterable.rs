@@ -1,7 +1,7 @@
 //! Web IDL §3.7.10 Iterable declarations and §3.7.10.2 Default iterator objects, of the interfaces whose declaration has pairs.
 
 use crate::member::web;
-use crate::{form_data, headers, platform, search_params};
+use crate::{fonts, form_data, headers, layout_map, platform, search_params};
 use renderer_dom::node::prototype_home;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -33,6 +33,8 @@ fn pair_at(store: &Store, mem: &mut Mem, home: Home, r: Ref<Object>, i: u32) -> 
         Home::Headers => headers::pair_at(store, mem, r, i),
         Home::URLSearchParams => search_params::pair_at(mem, r, i),
         Home::FormData => form_data::pair_at(mem, r, i),
+        Home::FontFaceSet => fonts::pair_at(mem, r, i),
+        Home::KeyboardLayoutMap => layout_map::pair_at(store, i),
         _ => unreachable!("an interface of pairs says here what they are"),
     }
 }
@@ -64,24 +66,23 @@ pub fn members(tables: &mut Tables, home: Home) -> builtins::Home {
     native(object, "keys", 0, KEY, Run::Now(iterate));
     native(object, "values", 0, VALUE, Run::Now(iterate));
     native(iterator, "next", 0, BOTH, Run::Steps(1, next));
+    let is_set = home.interface().special.is_set;
+    let same = if is_set { "values" } else { "entries" };
     let tag = TAGS.iter().find(|of| of.0 == home);
     let tag = Constant::Text(tag.expect("an interface of pairs").1);
     tables.constants.extend([
-        (
-            object,
-            "@@iterator",
-            Constant::SameAs(object, "entries"),
-            HIDDEN,
-        ),
+        (object, "@@iterator", Constant::SameAs(object, same), HIDDEN),
         (iterator, "@@toStringTag", tag, CONFIGURABLE),
     ]);
     iterator
 }
 
 /// The names of the iterators' own prototypes.
-const TAGS: [(Home, &str); 3] = [
+const TAGS: [(Home, &str); 5] = [
+    (Home::FontFaceSet, "FontFaceSet Iterator"),
     (Home::FormData, "FormData Iterator"),
     (Home::Headers, "Headers Iterator"),
+    (Home::KeyboardLayoutMap, "KeyboardLayoutMap Iterator"),
     (Home::URLSearchParams, "URLSearchParams Iterator"),
 ];
 

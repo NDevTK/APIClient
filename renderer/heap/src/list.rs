@@ -146,6 +146,11 @@ impl<T: Item> List<T> {
         (index < self.len).then(|| self.read(mem, index))
     }
 
+    /// The items as they stand now.
+    pub fn iter(self, mem: &Mem) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator {
+        (0..self.len()).map(move |i| self.get(mem, i).expect("inside the list"))
+    }
+
     /// Writes the item at `index`, which is inside the list.
     #[inline(always)]
     pub fn set(self, mem: &mut Mem, index: u32, item: T) {

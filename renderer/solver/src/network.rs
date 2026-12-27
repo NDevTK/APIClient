@@ -3,15 +3,19 @@
 //! before an answer only where nothing that is still under way could have come first, so what a path does follows from what it
 //! was given and never from which path ran before.
 //!
-//! Residual: a request that a server leaves open holds the paths that wait for it, and their timers, until who sends it gives up:
-//! how long an answer takes is known only once it is there. The next diff has the driver say how long a request has been open, which
-//! an answer is no sooner than. It shows as a page with a long poll that rests while its timers are due.
+//! Residual: a request that a server leaves open holds the solver's paths that wait for it, and their timers, until who sends it gives
+//! up: how long an answer takes is known only once it is there. The next diff has the driver say how long a request has been open, which
+//! an answer is no sooner than, as a visit has it (`person`). It shows as a page with a long poll whose forced paths rest while their
+//! timers are due.
 
 use crate::breakout::NOTHING;
 use crate::explorer::{Did, Explorer, Here, Waiting};
+use crate::step::Step;
+use crate::table::Table;
 use crate::trail::Trail;
 use crate::way::Way;
-use renderer_page::{Aim, Answer, Asked, Leaves, Pages, Sent};
+use renderer_page::source::is_attackers;
+use renderer_page::{Aim, Answer, Asked, Destination, Filter, Leaves, Pages, Reply, Sent, Use};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -28,7 +32,7 @@ impl Marks {
     pub(crate) fn of(way: &Way) -> Marks {
         Marks {
             forced: way.given() > 0,
-            pinned: way.sources.iter().any(|of| of.held != of.visit),
+            pinned: way.has_acts() || way.sources.count_changed() > 0,
         }
     }
 
@@ -41,6 +45,7 @@ impl Marks {
 /// A request for who drives the page.
 #[derive(Clone, Debug)]
 pub struct Ask {
+    /// What [`Sent::document`] and [`Sent::loads`] of later ones say for its document is one more than this, so that 0 is the page's own.
     pub number: u32,
     pub marks: Marks,
     pub sent: Rc<Sent>,
@@ -110,14 +115,16 @@ pub(crate) struct Open {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Given {
     open: Open,
-    at: f64,
+    pub at: f64,
 }
 
 /// What a path knows of its requests.
 #[derive(Clone, Default)]
 pub(crate) struct Requests {
     /// How many it asked of each equal one, by `Equal::number`.
-    counts: Counts,
+    counts: Table<u32>,
+    /// The place among the requests of all paths of each that asked for a style sheet, by its number in the page.
+    sheets: Table<u32>,
     open: Vec<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
@@ -127,8 +134,10 @@ pub(crate) struct Requests {
 
 /// What a path does that can do nothing before an answer comes or time passes.
 pub(crate) enum Then {
-    /// It goes on, as the page does by itself.
+    /// The page's clock goes on.
     Goes,
+    /// An answer comes to it, or did before.
+    Gives,
     /// It rests until the request at this place is answered.
     Rests(u32),
 }
@@ -148,7 +157,8 @@ impl Network {
             number: next,
             asked: Vec::new(),
         });
-        let before = way.requests.counts.get(equal.number);
+        let before = way.requests.counts.get(equal.number).copied();
+        let before = before.unwrap_or(0);
         way.requests.counts.set(equal.number, before + 1);
         while equal.asked.len() <= before as usize {
             equal.asked.push(Vec::new());
@@ -200,6 +210,7 @@ impl Explorer<'_> {
         of.came = Some(came);
         let (marks, sent, before) = (of.marks, of.sent.clone(), of.before);
         let waiting = std::mem::take(&mut of.waiting);
+        self.wakes();
         for path in waiting {
             self.goes_on(path.into());
         }
@@ -221,10 +232,29 @@ impl Explorer<'_> {
 
     /// The page asks for something. Whether the path goes on, which it does not where `asks` is off and nobody asked before.
     pub(crate) fn asked(&mut self, here: &mut Here, asked: Asked, asks: bool) -> bool {
-        let sent = self.pages.sent(&self.world, asked);
+        let mut sent = self.pages.sent(&self.world, asked);
+        // Paths that ask the same number their requests each in its own way.
+        sent.sheet = sent.sheet.map(|id| {
+            let known = here.way.requests.sheets.get(id).copied();
+            known.expect("a style sheet was asked for ahead of what it names")
+        });
+        let is_sheet = sent.destination == Destination::Style;
         if !leaves(&sent) {
-            self.pages.answer(&mut self.world, asked.id, Answer::Failed);
+            self.pages
+                .answer(&mut self.world, asked.id, 0, Answer::Failed);
             return true;
+        }
+        if self.serves(here, asked, &sent) {
+            return true;
+        }
+        if let Some(written) = self.pages.parts(&self.world, asked).written
+            && !here.is_made_again()
+        {
+            if asked.purpose.runs() {
+                self.loads(here, written);
+            } else if is_of_a_script(asked.purpose) {
+                self.sends(here, written);
+            }
         }
         let marks = Marks::of(&here.way);
         let at = self.time();
@@ -235,11 +265,14 @@ impl Explorer<'_> {
             sent,
             asks.then_some((since, self.did.len())),
         );
-        if asks && !here.is_made_again() {
+        if asks && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             self.record(here, asked, entry);
         }
         if let Some(entry) = entry {
+            if is_sheet {
+                here.way.requests.sheets.set(asked.id, entry);
+            }
             here.way.requests.open.push(Open {
                 id: asked.id,
                 entry,
@@ -247,6 +280,51 @@ impl Explorer<'_> {
             });
         }
         entry.is_some()
+    }
+
+    /// Whether the path asks the attacker's own server for something: a script, which is the attack's program, or what a script reads, whose
+    /// text is a source. Then nobody is asked.
+    fn serves(&mut self, here: &mut Here, asked: Asked, sent: &Sent) -> bool {
+        if !is_attackers(&sent.address) {
+            return false;
+        }
+        let (kind, body) = match here.attack() {
+            Some(attack) if asked.purpose.runs() => {
+                let body = format!("alert({})", attack.number);
+                here.way.served.push(Step::Serve {
+                    method: sent.method.clone(),
+                    address: sent.address.clone(),
+                    body: body.clone(),
+                });
+                ("text/javascript", body)
+            }
+            _ if is_of_a_script(asked.purpose) => {
+                if here.attack().is_none() && !here.is_made_again() {
+                    self.asks_attackers(here, sent);
+                }
+                // An example that is a text as well as JSON, as that of a message is.
+                ("text/html", "\"\"".to_owned())
+            }
+            _ => return false,
+        };
+        let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let origin = url::Url::parse(&self.address, None);
+        let origin = origin.map_or("null".to_owned(), |url| url.origin().to_string());
+        let reply = Reply {
+            url: sent.address.clone(),
+            status: 200,
+            kind: Filter::Cors,
+            headers: vec![
+                header("Content-Type", kind),
+                header("Access-Control-Allow-Origin", &origin),
+                header("Access-Control-Allow-Credentials", "true"),
+            ],
+            body: body.into_bytes(),
+            ..Reply::default()
+        };
+        let answer = Answer::Reply(reply);
+        self.pages.answer(&mut self.world, asked.id, 0, answer);
+        true
     }
 
     /// The page goes to another document. The path goes on as long as it has work, as a page does until the other one is there.
@@ -287,37 +365,23 @@ impl Explorer<'_> {
         if let Some(given) = here.given_next() {
             if passes.is_none_or(|passes| given.at <= now + passes) {
                 self.give_answer(here, given);
+                return Then::Gives;
             }
             return Then::Goes;
         }
         if here.is_made_again() && passes.is_some() {
             return Then::Goes;
         }
-        let of = &mut here.way.requests;
-        let entries = &self.network.entries;
-        let mut unsent = of.unsent.clone();
-        of.open.retain(|open| {
-            let is_unsent = matches!(entries[open.entry as usize].came, Some(Came::Unsent));
-            if is_unsent {
-                unsent = unsent.with(*open);
-            }
-            !is_unsent
-        });
-        of.unsent = unsent;
-        let mut next: Option<Given> = None;
-        for open in &of.open {
-            let Some(Came::Answer { took, .. }) = &entries[open.entry as usize].came else {
-                return Then::Rests(open.entry);
-            };
-            let at = (open.at + took).max(now);
-            if next.is_none_or(|next| at < next.at) {
-                next = Some(Given { open: *open, at });
-            }
+        let next = self.next_answer(here);
+        let of = &here.way.requests;
+        if let Some(open) = of.open.iter().find(|open| self.awaits_at(open.entry)) {
+            return Then::Rests(open.entry);
         }
         match (next, passes) {
             (Some(next), passes) => {
                 if passes.is_none_or(|passes| next.at <= now + passes) {
                     self.give_answer(here, next);
+                    return Then::Gives;
                 }
                 Then::Goes
             }
@@ -329,7 +393,44 @@ impl Explorer<'_> {
         }
     }
 
-    fn give_answer(&mut self, here: &mut Here, given: Given) {
+    /// The first answer that the path has of its requests, no sooner than now, as far as they are known. Those that did not leave are not
+    /// open any more.
+    pub(crate) fn next_answer(&mut self, here: &mut Here) -> Option<Given> {
+        let now = self.time();
+        let of = &mut here.way.requests;
+        let entries = &self.network.entries;
+        let mut unsent = of.unsent.clone();
+        let mut next: Option<Given> = None;
+        of.open.retain(|open| {
+            match entries[open.entry as usize].came {
+                None => {}
+                Some(Came::Answer { took, .. }) => {
+                    let at = (open.at + took).max(now);
+                    if next.is_none_or(|next| at < next.at) {
+                        next = Some(Given { open: *open, at });
+                    }
+                }
+                Some(Came::Unsent) => {
+                    unsent = unsent.with(*open);
+                    return false;
+                }
+            }
+            true
+        });
+        of.unsent = unsent;
+        next
+    }
+
+    /// Whether the request at this place may have an answer yet.
+    fn awaits_at(&self, entry: u32) -> bool {
+        self.network.entries[entry as usize].came.is_none()
+    }
+
+    pub(crate) fn awaits_of(&self, of: &Requests) -> bool {
+        of.open.iter().any(|open| self.awaits_at(open.entry))
+    }
+
+    pub(crate) fn give_answer(&mut self, here: &mut Here, given: Given) {
         let of = &mut here.way.requests;
         of.open.retain(|open| open.id != given.open.id);
         of.given = of.given.with(given);
@@ -340,8 +441,9 @@ impl Explorer<'_> {
         let Some(Came::Answer { answer, .. }) = came else {
             unreachable!("only an answer is given");
         };
-        let answer = answer.clone();
-        self.pages.answer(&mut self.world, given.open.id, answer);
+        let (answer, number) = (answer.clone(), given.open.entry + 1);
+        self.pages
+            .answer(&mut self.world, given.open.id, number, answer);
     }
 
     /// Whether the request at this place did not leave: a path that rests for it does so for good.
@@ -377,6 +479,11 @@ impl Network {
 }
 
 impl Requests {
+    /// Whether one of them did not leave, for which a path waits for good.
+    pub fn waits(&self) -> bool {
+        self.unsent.iter().next().is_some()
+    }
+
     /// The request at the place `was` is the one at the place `is`, which was answered.
     fn finds(&mut self, was: u32, is: u32) {
         let (found, rest): (Vec<Open>, Vec<Open>) =
@@ -391,100 +498,21 @@ impl Requests {
     }
 }
 
+/// Whether a script of the page asks for it as it likes, and hears what comes.
+fn is_of_a_script(purpose: Use) -> bool {
+    matches!(
+        purpose,
+        Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon
+    )
+}
+
 /// Whether a request is one that a server answers. Fetch §4.3 "scheme fetch" gives every other scheme but a few a network error, and
 /// an address that is none has one too.
-///
-/// Residual: `data:` and `blob:` addresses, which the browser answers itself, fail with the others. The next diff has Fetch §6
-/// "data: URLs" processor. It shows as a page whose `data:` image fires `error`.
+/// The browser answers a `data:` and a `blob:` one itself, of which nobody is told.
+/// Where a frame goes, who runs the page says of any address.
 fn leaves(sent: &Sent) -> bool {
     debug_assert!(!NOTHING.starts_with("http"), "an attack's image fails");
-    sent.address.starts_with("http:") || sent.address.starts_with("https:")
-}
-
-/// How often each number was counted. Two paths share what they have in common, and what one counts copies as many levels as
-/// there are.
-#[derive(Clone, Default)]
-struct Counts(Option<Rc<All>>);
-
-type All = Level<Level<Level<Level<Counted>>>>;
-
-/// So many numbers, by the last of their digits.
-const WIDE: u32 = 32;
-
-#[derive(Clone, Default)]
-struct Counted([u32; WIDE as usize]);
-
-#[derive(Clone)]
-struct Level<T>([Option<Rc<T>>; WIDE as usize]);
-
-impl<T> Default for Level<T> {
-    fn default() -> Level<T> {
-        Level([const { None }; WIDE as usize])
-    }
-}
-
-/// A part of the counts, for the numbers below `MOST`.
-trait Digits: Clone + Default {
-    const MOST: u32;
-    fn get(&self, number: u32) -> u32;
-    fn set(&mut self, number: u32, is: u32);
-}
-
-impl Digits for Counted {
-    const MOST: u32 = WIDE;
-
-    fn get(&self, number: u32) -> u32 {
-        self.0[number as usize]
-    }
-
-    fn set(&mut self, number: u32, is: u32) {
-        self.0[number as usize] = is;
-    }
-}
-
-impl<T: Digits> Digits for Level<T> {
-    const MOST: u32 = WIDE * T::MOST;
-
-    fn get(&self, number: u32) -> u32 {
-        let below = self.0[(number % WIDE) as usize].as_ref();
-        below.map_or(0, |below| below.get(number / WIDE))
-    }
-
-    fn set(&mut self, number: u32, is: u32) {
-        let below = &mut self.0[(number % WIDE) as usize];
-        Rc::make_mut(below.get_or_insert_default()).set(number / WIDE, is);
-    }
-}
-
-impl Counts {
-    fn get(&self, number: u32) -> u32 {
-        self.0.as_ref().map_or(0, |all| all.get(number))
-    }
-
-    fn set(&mut self, number: u32, is: u32) {
-        assert!(number < All::MOST, "more requests than memory holds");
-        Rc::make_mut(self.0.get_or_insert_default()).set(number, is);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Counts;
-
-    #[test]
-    fn counts_are_kept_apart() {
-        let numbers = || (0..100).map(|i| i * 331);
-        let mut all = vec![Counts::default()];
-        for number in numbers() {
-            let mut next = all.last().unwrap().clone();
-            next.set(number, number + 1);
-            all.push(next);
-        }
-        for (count, counts) in all.iter().enumerate() {
-            for (i, number) in numbers().enumerate() {
-                let is = if i < count { number + 1 } else { 0 };
-                assert_eq!(counts.get(number), is);
-            }
-        }
-    }
+    sent.destination == Destination::Frame
+        || sent.address.starts_with("http:")
+        || sent.address.starts_with("https:")
 }

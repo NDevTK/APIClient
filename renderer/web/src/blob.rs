@@ -82,6 +82,19 @@ pub fn kind_of(store: &Store, mem: &mut Mem, v: Value) -> Value {
     Value::name(store.name(&kind.to_string().to_ascii_lowercase()).0)
 }
 
+/// What Indexed Database §7.1 "evaluate a key path on a value" finds in a Blob and in a File by a name.
+pub fn part_of(store: &Store, mem: &Mem, r: Ref<Object>, name: &str) -> Option<Value> {
+    let of = mem.get(at(mem, r));
+    let is_file = of.name != Value::HOLE;
+    match name {
+        "size" => Some(Value::number(text::len(store, mem, of.bytes).into())),
+        "type" => Some(of.kind),
+        "name" if is_file => Some(of.name),
+        "lastModified" if is_file => Some(Value::number(of.modified)),
+        _ => None,
+    }
+}
+
 /// §3.1 "process blob parts" of a list of texts, buffers, views and Blobs.
 fn processed(call: &mut Call<'_, '_>, parts: Value, is_native: bool) -> Result<Value, Fault> {
     let store = call.interpreter.store;
@@ -239,12 +252,12 @@ pub fn nothing(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value {
 
 /// §8 "blob URL store" of the window: addresses, and what each stands for.
 fn addresses(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Map> {
-    let window = window::window(interpreter, mem);
-    if let Some(kept) = mem.get(window).blobs.some() {
+    let site = window::site(interpreter, mem);
+    if let Some(kept) = mem.get(site).blobs.some() {
         return kept;
     }
     let made = Map::new(mem);
-    mem.edit(window).blobs = made;
+    mem.edit(site).blobs = made;
     made
 }
 

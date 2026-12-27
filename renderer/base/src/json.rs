@@ -1,5 +1,7 @@
 //! Whether a string is JSON, ECMA-262 §25.5.1.1 ParseJSON: RFC 8259's grammar, a unit at a time.
 
+use std::ops::Range;
+
 /// Where a text stands, and what is open there. Who holds many texts at once keeps that in one number: a 1, then a bit for each,
 /// 1 for an object and 0 for an array, the innermost last. A text that nests deeper than 31 is held by neither answer.
 pub type State = (u32, u32);
@@ -220,72 +222,181 @@ pub fn decided((first, _): State) -> Option<bool> {
 pub fn is_outside((first, _): State) -> bool {
     first == TOO_DEEP
 }
-/// RFC 6901 JSON Pointer of the innermost value in a JSON text that has all of these units. The whole text's is empty.
-pub fn pointer(text: &[u16], units: std::ops::Range<usize>) -> String {
-    /// What is open around a value: where it began, and the key or the place of the value that is read in it.
-    struct Around {
-        begin: usize,
-        key: Option<String>,
-        index: usize,
-    }
-    let is = |at: usize, byte: u8| text.get(at) == Some(&u16::from(byte));
-    let has = |begin: usize, end: usize| begin <= units.start && units.end <= end;
-    let spelled = |open: &[Around]| {
-        let mut pointer = String::new();
-        for around in open {
-            pointer.push('/');
-            match &around.key {
-                Some(key) => pointer += &key.replace('~', "~0").replace('/', "~1"),
-                None => pointer += &around.index.to_string(),
-            }
-        }
-        pointer
-    };
-    let (mut open, mut at): (Vec<Around>, usize) = (Vec::new(), 0);
-    while at < text.len() {
-        let begin = at;
-        at += 1;
-        if is(begin, b'{') || is(begin, b'[') {
-            let key = is(begin, b'{').then(String::new);
-            open.push(Around {
-                begin,
-                key,
-                index: 0,
-            });
-        } else if is(begin, b'}') || is(begin, b']') {
-            let around = open.pop().expect("a JSON text closes what it opened");
-            if has(around.begin, at) {
-                return spelled(&open);
-            }
-        } else if is(begin, b',') {
-            open.last_mut().expect("a list has a container").index += 1;
-        } else if is(begin, b'"') {
-            while !is(at, b'"') {
-                at += if is(at, b'\\') { 2 } else { 1 };
+/// Where the value at a place of a JSON text stands.
+enum Found {
+    /// Its units, and where its member begins if it is one of an object.
+    Value(Range<usize>, Option<usize>),
+    /// The container has none there: where it ends, whether it is empty, and whether it is an array that is as long as the key says.
+    Absent {
+        end: usize,
+        is_empty: bool,
+        is_next: bool,
+        is_object: bool,
+    },
+}
+
+/// The keys of an RFC 6901 JSON Pointer.
+fn keys(pointer: &str) -> impl Iterator<Item = String> {
+    let keys = pointer.split('/').skip(1);
+    keys.map(|key| key.replace("~1", "/").replace("~0", "~"))
+}
+
+fn is(text: &[u16], at: usize, byte: u8) -> bool {
+    text.get(at) == Some(&u16::from(byte))
+}
+
+fn behind_space(text: &[u16], at: usize) -> usize {
+    at + text[at..]
+        .iter()
+        .take_while(|unit| is_space(**unit))
+        .count()
+}
+
+/// The place behind the value that begins at `at`.
+fn behind_value(text: &[u16], at: usize) -> usize {
+    let (mut at, mut depth) = (at, 0);
+    loop {
+        if is(text, at, b'"') {
+            at += 1;
+            while !is(text, at, b'"') {
+                at += if is(text, at, b'\\') { 2 } else { 1 };
             }
             at += 1;
-            let mut behind = at;
-            while text.get(behind).is_some_and(|unit| is_space(*unit)) {
-                behind += 1;
-            }
-            let of = open.last_mut().and_then(|around| around.key.as_mut());
-            if let Some(key) = of.filter(|_| is(behind, b':')) {
-                *key = unescaped(&text[begin + 1..at - 1]);
-                at = behind + 1;
-            } else if has(begin, at) {
-                return spelled(&open);
-            }
-        } else if !is_space(text[begin]) {
-            let is_in = |unit: &u16| {
-                !is_space(*unit) && !b",]}".iter().any(|byte| u16::from(*byte) == *unit)
+        } else if is(text, at, b'{') || is(text, at, b'[') {
+            (at, depth) = (at + 1, depth + 1);
+        } else if is(text, at, b'}') || is(text, at, b']') {
+            (at, depth) = (at + 1, depth - 1);
+        } else {
+            let ends = |unit: &u16| {
+                let ends = b",]}[{\"".iter().any(|byte| u16::from(*byte) == *unit);
+                ends || depth == 0 && is_space(*unit)
             };
-            at += text[at..].iter().take_while(|unit| is_in(unit)).count();
-            if has(begin, at) {
-                return spelled(&open);
-            }
+            let units = text[at..].iter().take_while(|unit| !ends(unit)).count();
+            at += units.max(usize::from(depth > 0));
+        }
+        if depth == 0 {
+            return at;
         }
     }
-    String::new()
+}
+
+/// `None` where nothing in the text could stand there.
+fn find(text: &[u16], pointer: &str) -> Option<Found> {
+    let mut at = behind_space(text, 0);
+    let mut member = None;
+    let mut keys = keys(pointer).peekable();
+    while let Some(key) = keys.next() {
+        let is_object = is(text, at, b'{');
+        if !is_object && !is(text, at, b'[') {
+            return None;
+        }
+        at = behind_space(text, at + 1);
+        let (mut index, first) = (0, at);
+        loop {
+            if is(text, at, b'}') || is(text, at, b']') {
+                let absent = Found::Absent {
+                    end: at,
+                    is_empty: at == first,
+                    is_next: key == index.to_string(),
+                    is_object,
+                };
+                return keys.peek().is_none().then_some(absent);
+            }
+            if is(text, at, b',') {
+                (at, index) = (behind_space(text, at + 1), index + 1);
+            }
+            let begin = at;
+            let is_it = if is_object {
+                let end = behind_value(text, at);
+                let name = unescaped(&text[at + 1..end - 1]);
+                // Behind the colon.
+                at = behind_space(text, behind_space(text, end) + 1);
+                name == key
+            } else {
+                index.to_string() == key
+            };
+            if is_it {
+                member = is_object.then_some(begin);
+                break;
+            }
+            at = behind_space(text, behind_value(text, at));
+            index += usize::from(is(text, at, b']'));
+        }
+    }
+    Some(Found::Value(at..behind_value(text, at), member))
+}
+
+/// The units of the value at a place of a JSON text, which is an RFC 6901 JSON Pointer. Of a key that stands twice, the first.
+///
+/// Residual: ECMA-262 §25.5.1 JSON.parse takes the last. The diff that reads on finds that; until then a text with a key twice is edited where
+/// nobody reads, and the path strays.
+pub fn at(text: &[u16], pointer: &str) -> Option<Range<usize>> {
+    match find(text, pointer)? {
+        Found::Value(units, _) => Some(units),
+        Found::Absent { .. } => None,
+    }
+}
+
+/// The units that the string at a place spells, if one stands there.
+pub fn text(json: &[u16], pointer: &str) -> Option<Vec<u16>> {
+    let of = at(json, pointer)?;
+    is(json, of.start, b'"').then(|| units_of(&json[of.start + 1..of.end - 1]))
+}
+
+/// The text with another value there, or with no such member. `None` where the text cannot have that.
+pub fn with(text: &[u16], pointer: &str, value: Option<&[u16]>) -> Option<Vec<u16>> {
+    let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    let spliced = |from: usize, to: usize, by: &[u16]| [&text[..from], by, &text[to..]].concat();
+    Some(match (find(text, pointer)?, value) {
+        (Found::Value(of, _), Some(value)) => spliced(of.start, of.end, value),
+        // What stands behind an element would move.
+        (Found::Value(of, None), None) => spliced(of.start, of.end, &units("null")),
+        (Found::Value(of, Some(begin)), None) => {
+            let behind = behind_space(text, of.end);
+            if is(text, behind, b',') {
+                spliced(begin, behind_space(text, behind + 1), &[])
+            } else {
+                let before = text[..begin].iter().rposition(|unit| !is_space(*unit));
+                let comma = before.filter(|at| is(text, *at, b','));
+                spliced(comma.unwrap_or(begin), of.end, &[])
+            }
+        }
+        (
+            Found::Absent {
+                end,
+                is_empty,
+                is_next,
+                is_object,
+            },
+            Some(value),
+        ) if is_object || is_next => {
+            let mut member = if is_empty { Vec::new() } else { units(",") };
+            if is_object {
+                let key = keys(pointer).last().expect("the whole is never absent");
+                member.extend(quoted(&units(&key)));
+                member.extend(units(":"));
+            }
+            member.extend(value);
+            spliced(end, end, &member)
+        }
+        (Found::Absent { .. }, _) => return None,
+    })
+}
+
+/// A string of JSON that spells the units, as ECMA-262 §25.5.2.3 QuoteJSONString does.
+pub fn quoted(units: &[u16]) -> Vec<u16> {
+    let mut out = vec![u16::from(b'"')];
+    for character in char::decode_utf16(units.iter().copied()) {
+        let escaped = match character {
+            Ok(c @ ('"' | '\\')) => format!("\\{c}"),
+            Ok(c) if c < ' ' => format!("\\u{:04x}", u32::from(c)),
+            Ok(c) => c.to_string(),
+            Err(alone) => format!("\\u{:04x}", alone.unpaired_surrogate()),
+        };
+        out.extend(escaped.encode_utf16());
+    }
+    out.push(u16::from(b'"'));
+    out
 }
 
 fn is_space(unit: u16) -> bool {
@@ -294,6 +405,10 @@ fn is_space(unit: u16) -> bool {
 
 /// What the units between the quotes of a JSON string spell.
 fn unescaped(units: &[u16]) -> String {
+    String::from_utf16_lossy(&units_of(units))
+}
+
+fn units_of(units: &[u16]) -> Vec<u16> {
     let (mut text, mut at) = (Vec::new(), 0);
     while let Some(unit) = units.get(at) {
         at += 1;
@@ -320,29 +435,64 @@ fn unescaped(units: &[u16]) -> String {
             _ => escape,
         });
     }
-    String::from_utf16_lossy(&text)
+    text
 }
 
 #[cfg(test)]
 mod tests {
-    use super::pointer;
+    use super::{at, is_json, with};
+
+    fn units(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
 
     #[test]
-    fn a_value_has_a_pointer() {
-        let text = r#" {"a/b": [1, {"~\u0041": "x\"y"}, true], "c" : {} } "#;
-        let units: Vec<u16> = text.encode_utf16().collect();
-        for (piece, expected) in [
-            ("1", "/a~1b/0"),
-            ("x", "/a~1b/1/~0A"),
-            ("y", "/a~1b/1/~0A"),
-            ("~", "/a~1b/1"),
-            ("ru", "/a~1b/2"),
-            ("[1", "/a~1b"),
-            ("{}", "/c"),
-            (", \"c", ""),
+    fn a_place_has_a_value_and_takes_another() {
+        let text = units(r#" {"a/b": [1, {"~\u0041": "x\"]y"}, true], "c" : {} , "d":null} "#);
+        for (pointer, expected) in [
+            ("/a~1b/0", "1"),
+            ("/a~1b/1/~0A", r#""x\"]y""#),
+            ("/a~1b/2", "true"),
+            ("/c", "{}"),
+            ("/d", "null"),
         ] {
-            let at = text.find(piece).expect("a piece of it");
-            assert_eq!(pointer(&units, at..at + piece.len()), expected, "{piece}");
+            let of = at(&text, pointer).expect("it is there");
+            assert_eq!(String::from_utf16_lossy(&text[of]), expected, "{pointer}");
+            let other = with(&text, pointer, Some(&units("[7]"))).expect("it takes one");
+            assert!(is_json(other.iter().copied()));
+            let of = at(&other, pointer).expect("it is there");
+            assert_eq!(String::from_utf16_lossy(&other[of]), "[7]", "{pointer}");
+        }
+        assert_eq!(at(&text, "").map(|of| of.start), Some(1));
+        for absent in ["/x", "/a~1b/3", "/c/x", "/c/x/y", "/d/x"] {
+            assert!(at(&text, absent).is_none(), "{absent}");
+        }
+    }
+
+    #[test]
+    fn members_come_and_go() {
+        for (text, pointer, value, expected) in [
+            ("{}", "/a", Some("1"), Some(r#"{"a":1}"#)),
+            (
+                r#"{"a":1}"#,
+                "/b\"",
+                Some("{}"),
+                Some(r#"{"a":1,"b\"":{}}"#),
+            ),
+            ("[]", "/0", Some("2"), Some("[2]")),
+            ("[1]", "/1", Some("2"), Some("[1,2]")),
+            ("[1]", "/2", Some("2"), None),
+            ("[1, 2]", "/0", None, Some("[null, 2]")),
+            (r#"{"a":1, "b":2}"#, "/a", None, Some(r#"{"b":2}"#)),
+            (r#"{"a":1, "b":2}"#, "/b", None, Some(r#"{"a":1}"#)),
+            (r#"{ "a":1 }"#, "/a", None, Some("{  }")),
+            ("{}", "/a/b", Some("1"), None),
+            ("7", "", Some("[]"), Some("[]")),
+            ("7", "/a", Some("[]"), None),
+        ] {
+            let of = with(&units(text), pointer, value.map(units).as_deref());
+            let of = of.map(|of| String::from_utf16_lossy(&of));
+            assert_eq!(of.as_deref(), expected, "{text} {pointer}");
         }
     }
 }

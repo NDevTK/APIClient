@@ -103,6 +103,15 @@ pub fn watch(mem: &Mem, r: Ref<Node>) -> Ref<Watch> {
     Changes::watch(mem, mem.get(r).owner())
 }
 
+/// "Queue a mutation observer microtask" for a slot that was signaled, if somebody observes: whether it is.
+pub fn asks_microtask(mem: &mut Mem, slot: Ref<Node>) -> bool {
+    let watch = watch(mem, slot);
+    if !watch.is_none() {
+        Watch::queue(mem, watch);
+    }
+    !watch.is_none()
+}
+
 /// Whether a change to `r` may have to be told.
 pub fn is_on(mem: &Mem, r: Ref<Node>) -> bool {
     !watch(mem, r).is_none()

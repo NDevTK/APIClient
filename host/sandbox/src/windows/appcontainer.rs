@@ -16,7 +16,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
+use crypto::digest::EvpMd;
 use windows_sys::Win32::Foundation::{DuplicateHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, GetSecurityInfo, SE_FILE_OBJECT,
@@ -68,7 +68,7 @@ fn named_capability(name: &str) -> Vec<u8> {
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
-    let digest = Sha256::digest(&upper);
+    let digest = EvpMd::Sha256.digest(&upper);
     let mut sid = vec![0u8; 8 + 4 * 10];
     let p: PSID = sid.as_mut_ptr().cast();
     // SAFETY: the buffer holds a SID of ten sub-authorities (8 bytes of header, 4 each), which this writes.
@@ -80,8 +80,8 @@ fn named_capability(name: &str) -> Vec<u8> {
         );
         *GetSidSubAuthority(p, 0) = SECURITY_CAPABILITY_BASE_RID as u32;
         *GetSidSubAuthority(p, 1) = CAPABILITY_APP_RID;
-        for (i, w) in digest.chunks_exact(4).enumerate() {
-            *GetSidSubAuthority(p, 2 + i as u32) = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        for (i, w) in digest.as_chunks::<4>().0.iter().enumerate() {
+            *GetSidSubAuthority(p, 2 + i as u32) = u32::from_le_bytes(*w);
         }
     }
     sid
@@ -100,7 +100,7 @@ fn package_sid(program: &Path) -> Vec<u8> {
         .encode_wide()
         .flat_map(u16::to_le_bytes)
         .collect();
-    let digest = Sha256::digest(&path);
+    let digest = EvpMd::Sha256.digest(&path);
     let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
     let name = wide(std::ffi::OsStr::new(&format!("apiclient.net.{hex}")));
     let display = wide(std::ffi::OsStr::new("APIClient network process"));

@@ -175,7 +175,7 @@ pub fn notify(s: &mut Step<'_, '_>) -> Next {
         TURN => {
             s.catch_no_more();
             let Some(now) = now(s) else {
-                return Next::Return(Value::UNDEFINED);
+                return s.run_last(web(s.interpreter.store).slots_change, []);
             };
             let records = Observer::take(s.mem, now);
             Observer::end_transient(s.mem, watch, now);

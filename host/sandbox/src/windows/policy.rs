@@ -1,6 +1,6 @@
 //! What each role's sandbox grants on Windows, in one table, as sandbox/policy/win/sandbox_win.cc's
-//! GenerateConfigForSandboxedProcess at Chromium 159.0.8154.112 configures the process that does the same job: a
-//! renderer for the engine and the chrome, the network service for the network role. The spawner applies the
+//! GenerateConfigForSandboxedProcess at Chromium 159.0.8154.112 configures the process that does the same job: the
+//! renderer for the renderer's and the font process's roles, the network service for the network role. The spawner applies the
 //! tokens, the creation mitigations and the memory limit (spawn.rs); the program applies the rest to itself in
 //! its lockdown and its seal (mod.rs).
 

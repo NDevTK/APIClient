@@ -1,7 +1,4 @@
 //! Web Cryptography API §10 Crypto interface.
-//!
-//! Residual: `subtle`, whose digests and keys wait for their algorithms and for the structured forms of a key. Until then a page
-//! finds none, as on an address without `https:`.
 
 use crate::exception;
 use crate::given::Given;
@@ -21,6 +18,9 @@ pub const WINDOW: &[Built] = &[does("crypto", |call| {
 
 pub const MEMBERS: &[Built] = &[
     does("getRandomValues", random_values),
+    does("subtle", |call| {
+        platform::same(call, "subtle", Home::SubtleCrypto)
+    }),
     does("randomUUID", |call| {
         let id = uuid(call.interpreter, call.mem);
         Ok(text::of_str(call.mem, &id))

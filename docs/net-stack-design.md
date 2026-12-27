@@ -1,8 +1,7 @@
-# The network process's own Rust stack: plan and switch gates
+# The network process's own stack
 
-This is the plan of host/net_stack, the network process's own stack, which replaced libcurl-impersonate in the
-switch commit (step 9), and the gates the switch was to meet. Certificate verification, the G2 work, has its own design in
-docs/net-stack-verify-design.md.
+What host/net_stack is made of, where its state lives, and why each part was ported the way it was. The code cites the sections and
+steps by number. Certificate verification has its own design in docs/net-stack-verify-design.md.
 
 How each claim was obtained:
 - **fetched**: read from bytes fetched with curl at the named revision: Chromium tag 155.0.8059.84, and
@@ -50,30 +49,12 @@ The network process links the crate. The zone links only the state types that cr
 The stack is the project's own code, ported from the sources the followed Chrome links. Under CLAUDE.md:
 - no new library is taken on; an OS's own system calls and interfaces, and declarations of them, are the platform;
 - behaviour a page or a peer can observe is never left to a library, the C library included;
-- a crate already here stays only where the table below says why our own would be worse, and may otherwise serve
-  only as a test's oracle;
-- a cryptographic primitive keeps its crate only where doing better in our own code is hard. Better means
-  constant time where a secret is involved, BoringSSL's results on its test vectors, and no loss of speed against
-  the crate. The crypto rows below are judged one primitive at a time on that test.
+- a crate may serve as a test's oracle;
+- a cryptographic primitive is constant time where a secret is involved, has BoringSSL's results on its test vectors, and is as fast as
+  the best crate for it.
 
-Each crate host/net_stack depends on today, beside what Chrome links in its place:
-
-| crate | Chrome's counterpart | disposition |
-|---|---|---|
-| getrandom | BoringSSL RAND_bytes over the OS source (getrandom(2) on Linux, ProcessPrng on Windows, getentropy on macOS) | stays: used as it is, with no downside. It reaches the OS's own entropy API, which no port can replace. |
-| yoke | none: C++ lets ParsedCertificate's der::Input spans point into its own CRYPTO_BUFFER | stays: used as it is, with no downside. Without it, ParsedCertificate's self-reference needs hand-written unsafe, offset spans unlike der::Input, or copies of bytes Chrome does not copy. |
-| x25519-dalek, subtle | BoringSSL crypto/curve25519 (X25519 over fiat-crypto's curve25519_64 field, with fiat_curve25519_adx_mul.S and _square.S on x86_64), crypto/internal.h's constant-time helpers | goes: port. The field arithmetic is fiat-crypto's verified straight-line output, constant time by construction, and fiat-crypto emits the same arithmetic as safe Rust. The two ADX routines are not ported: inline assembly is unsafe code in the host, against its memory-safety rule. The decision rests on a measurement against the crate, whose ladder runs on curve25519-dalek's serial 51-bit field (montgomery.rs, field.rs): on x86_64 the port's ladder takes no more CPU time than the crate's, and its public value, computed on the Edwards curve with BoringSSL's precomputed base-point table, takes no more than the crate's with its precomputed-tables feature on. net_stack built the crate with default features off, which multiplies the base point as a variable point and takes more. subtle's ct_eq is replaced by CRYPTO_memcmp and CBS_mem_equal; subtle stays in the lock as a dependency of the RustCrypto crates that remain (crypto-bigint, elliptic-curve and others). |
-| sha2, sha1 | BoringSSL crypto/fipsmodule/sha (sha1.cc.inc, sha256.cc.inc, sha512.cc.inc, and internal.h's dispatch) with its perlasm. sha512-x86_64.pl, built with `$avx = 1;` and `$shaext = 1;`, gives SHA-256 the SHA extensions path, AVX (Intel CPUs only) and SSSE3, and gives SHA-512 AVX (Intel only): its SSSE3 code is under `if ($SZ==4) {	# SHA256 only`, and its AVX2 code under `if ($avx>1) {{` is switched off. sha1-x86_64.pl, built with `$avx = 2;` and `$shaext=1;`, gives SHA-1 the SHA extensions path, AVX2, AVX (Intel only) and SSSE3. sha1-armv8.pl and sha512-armv8.pl give the ARMv8 SHA-1, SHA-256 and SHA-512 extensions. | goes: port. Hashing has no secret-dependent branch or index, so constant time is structural. Each hardware path is a fixed instruction sequence that core::arch intrinsics express one for one, which is what the crate's x86_sha.rs, x86_avx2.rs and aarch64_sha2.rs already do. The portable code and each hardware path are in crypto/fipsmodule/sha, each path measured against the crate. Both crates have left net_stack's Cargo.toml, and sha1 the lock; sha2 0.11 stays in the lock as a dependency of p256, p384 and p521 (whose `ecdsa` feature enables it), until those crates go. |
-| aes, aes-gcm | BoringSSL crypto/fipsmodule/aes: aesni-x86_64.pl, vpaes-*.pl, and the stitched AES+GHASH assembly aesni-gcm-x86_64.pl, aes-gcm-avx2-x86_64.pl, aes-gcm-avx512-x86_64.pl and aesv8-gcm-armv8.pl | stays: hard. AES is constant time only on hardware AES or bitsliced software, and BoringSSL's speed is vectorised perlasm. The crate already has AES-NI, VAES-256, VAES-512, ARMv8 and fixsliced backends, and CLMUL/PMULL GHASH through polyval. Matching it means porting that assembly. |
-| chacha20poly1305 | BoringSSL crypto/chacha (chacha-x86_64.pl, SSSE3/AVX2/AVX-512), crypto/poly1305 (poly1305_vec.cc), crypto/cipher/asm/chacha20_poly1305_x86_64.pl | stays: hard. The speed is vectorised: the crate has SSE2, AVX2, AVX-512 and NEON ChaCha20 backends and an AVX2 Poly1305. Matching BoringSSL means porting its stitched assembly. |
-| p256, ecdsa, elliptic-curve | BoringSSL crypto/fipsmodule/ec: p256-nistz (p256-x86_64-asm.pl, p256-armv8-asm.pl) on x86_64 and aarch64, p256.cc.inc (fiat-crypto) elsewhere; ecdsa | stays: hard. P-256 computes ECDH with a secret scalar (a key share after HelloRetryRequest, TLS 1.2 ECDHE), so it must be constant time. Chrome's x86_64 and aarch64 speed is the nistz assembly, with its constant-time table selection. A port of the portable fiat path alone has nothing showing it beats the crate, so doing better means porting that assembly. |
-| p384, p521 | BoringSSL crypto/fipsmodule/ec: EC_GFp_mont_method over BIGNUM Montgomery multiplication (bn/asm x86_64-mont.pl, armv8-mont.pl) | stays: hard. BoringSSL's speed for these curves is the Montgomery assembly. The crates use fixed-size fiat-crypto fields (arithmetic/field.rs), so a port without that assembly would be slower and one with it is an assembly port. P-384 also computes ECDH with a secret scalar (src/ssl/key_share.rs), which the crate's fiat field keeps constant time. |
-| rand_core | none: the trait getrandom and the curve crates share | stays with the curve crates |
-| base64 | base/base64 | goes: a common task |
-| serde_json (tests only) | base/json/json_reader | goes: a common task |
-
-A crate leaves in the commit whose port replaces it. Until then each is in the tree, not a decision for the
-next component.
+None is left: the primitives are BoringSSL's, ported into `crypto/` at the top of the repository, which the zone and the renderer take
+too, and the build names only the declarations of the OS (`libc`, `windows-sys`). `serde_json` serves tests alone.
 
 The stack's randomness (client random, GREASE, extension permutation, key shares) is not a recipe input:
 no page-observable value depends on it.
@@ -175,14 +156,15 @@ The zone's state:
 The process opens nothing on its own: no speculative connect, no preconnect, and no AIA socket. A
 QUIC/TCP race is two connects the zone decides.
 
-## 4. Order of work
+## 4. The parts, and why each was built this way
 
-Each step is its own commits, each with its readings.
+The steps are numbered as they were made.
+
 1. The ClientHello builder, compared with Chrome's capture, the permutation compared as a set.
 2. The TLS client:
    - the TLS 1.3 key schedule (RFC 8448 vectors), the record layer and the TLS 1.3 handshake;
    - TLS 1.2: ECDHE AEAD, ECDHE CBC, static RSA and renegotiation.
-3. Verification's core: docs/net-stack-verify-design.md §3, its steps 1 to 5 (the pki/ port, CertVerifyProc
+3. Verification's core: docs/net-stack-verify-design.md §3 (the pki/ port, CertVerifyProc
    and the Chrome Root Store with its constraints).
 4. The TLS socket over a transport: SSLClientSocketImpl's Connect, ReadIfReady and Write through
    SocketBIOAdapter, with //net's error mapping.
@@ -200,8 +182,6 @@ Each step is its own commits, each with its readings.
      (fetched: services/network/url_loader_util.cc, CreateUploadDataStream's BytesElementReader).
    - The response head is read through HttpResponseHeaders::TryToCreate, and the parser has a fuzz target that
      runs a reply once whole and once split across reads.
-   - The network process moves its sends onto this stream in the switch commit (step 9); until then it runs in
-     the crate's tests and testing/native/tls_client.rs.
 6. HTTP/2, a port of what Chrome links: quiche's http2 core, decoder and HPACK at
    the DEPS revision, under net/spdy's BufferedSpdyFramer and SpdySession.
    - Why a port. Chrome's split is quiche for framing and HPACK, and net/spdy for the session: flow control,
@@ -275,7 +255,7 @@ Each step is its own commits, each with its readings.
              connection detection, initial SETTINGS, ALTSVC and ALPS, greased frames and PRIORITY_UPDATE.
           8. MultiplexedSessionHandle, MultiplexedHttpStream and SpdyHttpStream, with spdy_http_stream_unittest.
              - HttpStream is a trait (http/http_stream.rs), Chrome's interface. HttpNetworkTransaction drives every
-               protocol's stream through it, and so will the network process's send (step 9), over HTTP/1.1,
+               protocol's stream through it, and so does the network process's send (step 9), over HTTP/1.1,
                HTTP/2 or HTTP/3; spdy_http_stream_unittest's load timing checks take any stream. Its methods take
                &self and its implementors live in an Rc, since SpdyHttpStream is its SpdyStream's delegate and
                the session's loop re-enters it. An operation answers OK, an error, or ERR_IO_PENDING and then runs
@@ -378,16 +358,10 @@ Each step is its own commits, each with its readings.
 8. Verification's remaining inputs, which G2 needs:
    - the platform trust anchors (docs/net-stack-platform-trust-design.md §2.4);
    - CT: the SCT parse, MultiLogCTVerifier over Chrome's log list, ChromeCTPolicyEnforcer and the
-     RequireCTDelegate (verify design step 6);
-   - the component CRLSet, stapled OCSP and AIA through the zone (step 7);
-   - MTC (step 8).
-9. **The switch commit**, once G1 to G4 hold (§5):
-   - the network process runs net_stack, as below;
-   - curl-impersonate, its BoringSSL, the curl build and patch steps, `--curl-env`, the object-store pins
-     and every curl-shaped residual are deleted;
-   - the chrome_root_store PEM bundle goes with them;
-   - the commit asserts that every WantCertificateVerify is answered by the verifier's result;
-   - Linux wire readings read 0 differences against Chrome.
+     RequireCTDelegate;
+   - the component CRLSet, stapled OCSP and AIA through the zone;
+   - MTC.
+9. The network process's send, from the zone's request to the reply:
    - The send. The zone hands one fully computed Send and takes back the reply's status, fields and body (its
      content codings decoded) with what the send learnt. The process does what HttpNetworkTransaction does below
      URLRequestHttpJob, and nothing the zone decides:
@@ -432,9 +406,6 @@ Each step is its own commits, each with its readings.
        the task runner's next due time, since the sealed policy allows no new thread. The runner's clock is the
        process's monotonic clock: a connection's timers (PING, small-window buffering) are live-network behaviour
        no flow replays.
-   - Order, each a diff of its own: net/filter (brotli, then gzip with zlib, then zstd); the proxy sockets; the
-     loop with cleartext HTTP/1.1, deleting curl's cleartext path; TLS over HTTP/1.1 and HTTP/2 with the session
-     protocol, deleting curl, its build, pins and license rows; the zone's HttpServerProperties per world.
 10. QUIC, HTTP/3 and Alt-Svc, a port of what Chrome links: quiche/quic at the DEPS revision, under net/quic's
    session, pool and stream, with the QUIC transport parameters measured against Chrome.
    - What runs. Chrome's client runs QUIC version 1 alone: net/quic/quic_context.h's DefaultSupportedQuicVersions
@@ -522,8 +493,7 @@ Each step is its own commits, each with its readings.
      | packet numbers | 1 and 2 carry the ClientHello; retransmissions 4, 6, 8 and 9; lengths 1 byte for 1, 4, 6 and 8 and 2 bytes for 2 and 9 | FirstSendingPacketNumber; QuicConnection::OnRetransmissionTimeout skips one per PTO; QuicPacketCreator's packet number length |
      | Initial frames | the ClientHello cut into CRYPTO frames out of offset order, among PING frames and PADDING runs, in both packets | QuicChaosProtector |
      | ClientHello | 1682 to 1695 bytes; TLS 1.3 alone; suites 0x1301 0x1302 0x1303 with no GREASE; extensions permuted per connection and no GREASE extension: supported_groups (X25519MLKEM768, X25519, P-256, P-384), key_share (X25519MLKEM768, X25519), supported_versions, psk_key_exchange_modes, server_name, ALPN h3, ALPS 0x44cd h3, compress_certificate brotli, signature_algorithms, trust anchors 0xca34 and quic_transport_parameters | QuicCryptoClientConfig's SSL_CTX and TlsClientHandshaker |
-11. The crates §2 marks "goes", each replaced by its port in its own commit, with the corpus that checks it:
-   Wycheproof and ACVP for the crypto (G3).
+11. The primitives of cryptography, ported with the corpora that check them (G3).
 12. Name resolution: a port of what Chrome runs on Linux (fetched).
    - What runs. net/base/features.cc enables kAsyncDns by default on Linux. So HostResolverManager's
      CreateTaskSequence resolves an address query with its own client first: a DnsTask over DnsTransaction, on
@@ -562,9 +532,9 @@ Each step is its own commits, each with its readings.
        from a reply its own client matched to a query, the hosts file, or the system resolver.
      - Behind a proxy the destination is the proxy's to resolve, and the client looks up the proxy's name alone.
 
-## 5. Gates for the switch commit
+## 5. Gates
 
-Each gate must hold before curl is deleted. A logic bug in TLS verification or in the handshake state
+Each holds on every change of what it covers. A logic bug in TLS verification or in the handshake state
 machine is a MITM that no sandbox contains.
 
 - **G1: BoGo.** BoringSSL's ssl/test/runner at the followed Chrome's revision against the net_stack shim (testing/bogo.sh,
@@ -576,7 +546,7 @@ machine is a MITM that no sandbox contains.
 - **G2: verification.** Run against Chromium's net/data and BoringSSL's pki/testdata chains, and differential
   against Chrome 155 on chains and real sites. Its criteria are in docs/net-stack-verify-design.md §5.
 - **G3: crypto vectors.** Every crypto primitive the stack uses runs on Wycheproof vectors where they exist,
-  and on NIST ACVP/KAT vectors for ML-KEM and ML-DSA (src/vectors.rs, testing/net_stack_vectors.sh).
+  and on NIST ACVP/KAT vectors for ML-KEM and ML-DSA (crypto/src/vectors.rs, src/vectors.rs, testing/net_stack_vectors.sh).
 - **G4: fuzzing.** A cargo-fuzz target for every parser of server bytes, in host/net_stack/fuzz.
   - The parsers: the record layer, the handshake messages, certificate DER and the pki parsers, HTTP/1.1
     heads, HTTP/2 frames, HPACK, QUIC frames and QPACK.

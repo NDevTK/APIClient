@@ -6,9 +6,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use apiclient_fonts::{FontTable, Refused};
 use apiclient_messages::fonts::{File, Font, Question};
+use apiclient_net_stack::json_object;
 use apiclient_sandbox::pump::Waker;
 
-use crate::solving::PageId;
+use crate::solving::Who;
 
 /// What the renderer of a page asks.
 #[derive(Debug)]
@@ -25,8 +26,8 @@ pub enum Answer {
 }
 
 pub struct FontService {
-    questions: Sender<(PageId, Asked)>,
-    answers: Receiver<(PageId, Answer)>,
+    questions: Sender<(Who, Asked)>,
+    answers: Receiver<(Who, Answer)>,
 }
 
 impl FontService {
@@ -37,7 +38,7 @@ impl FontService {
         let thread = std::thread::Builder::new().name("fonts".to_owned());
         let of = move || {
             let mut table = list(&kept);
-            for (page, asked) in asked {
+            for (who, asked) in asked {
                 let table = table.as_mut();
                 let answer = match asked {
                     Asked::Face(ask, question) => {
@@ -48,7 +49,7 @@ impl FontService {
                     }
                 };
                 // The session may have ended.
-                if answered.send((page, answer)).is_err() {
+                if answered.send((who, answer)).is_err() {
                     return;
                 }
                 session.wake();
@@ -58,12 +59,12 @@ impl FontService {
         FontService { questions, answers }
     }
 
-    pub fn ask(&self, page: PageId, asked: Asked) {
-        let asked = self.questions.send((page, asked));
+    pub fn ask(&self, who: Who, asked: Asked) {
+        let asked = self.questions.send((who, asked));
         asked.expect("the fonts' thread ends behind the session");
     }
 
-    pub fn answers(&self) -> impl Iterator<Item = (PageId, Answer)> + '_ {
+    pub fn answers(&self) -> impl Iterator<Item = (Who, Answer)> + '_ {
         self.answers.try_iter()
     }
 }
@@ -75,13 +76,13 @@ fn list(kept: &std::path::Path) -> Option<FontTable> {
             let made = &table.made;
             eprintln!(
                 "[host] @FONTS {}",
-                serde_json::json!({"files": made.files, "read": made.read, "skipped": made.skipped, 
-                                   "fonts": made.fonts, "refused": made.refused})
+                json_object!("files": made.files, "read": made.read, "skipped": made.skipped,
+                             "fonts": made.fonts, "refused": made.refused.clone())
             );
             Some(table)
         }
         Err(why) => {
-            eprintln!("[host] @FONTS {}", serde_json::json!({"none": why}));
+            eprintln!("[host] @FONTS {}", json_object!("none": why));
             None
         }
     }

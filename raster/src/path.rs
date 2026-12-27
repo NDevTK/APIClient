@@ -2,6 +2,7 @@
 
 use crate::curve;
 use crate::matrix::Matrix;
+use std::ops::{Add, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Point {
@@ -19,20 +20,57 @@ impl Point {
         Point::new(self.y, self.x)
     }
 
-    fn to(self, other: Point) -> Point {
-        Point::new(other.x - self.x, other.y - self.y)
+    pub(crate) fn to(self, other: Point) -> Point {
+        other - self
     }
 
-    fn cross(self, other: Point) -> f32 {
+    /// By the square of its length.
+    pub(crate) fn squared(self) -> f32 {
+        self.dot(self)
+    }
+
+    pub(crate) fn cross(self, other: Point) -> f32 {
         self.x * other.y - self.y * other.x
     }
 
-    fn dot(self, other: Point) -> f32 {
+    pub(crate) fn dot(self, other: Point) -> f32 {
         self.x * other.x + self.y * other.y
     }
 
-    fn is_finite(self) -> bool {
+    pub(crate) fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
+    }
+}
+
+impl Add for Point {
+    type Output = Point;
+
+    fn add(self, other: Point) -> Point {
+        Point::new(self.x + other.x, self.y + other.y)
+    }
+}
+
+impl Sub for Point {
+    type Output = Point;
+
+    fn sub(self, other: Point) -> Point {
+        Point::new(self.x - other.x, self.y - other.y)
+    }
+}
+
+impl Neg for Point {
+    type Output = Point;
+
+    fn neg(self) -> Point {
+        Point::new(-self.x, -self.y)
+    }
+}
+
+impl Mul<f32> for Point {
+    type Output = Point;
+
+    fn mul(self, by: f32) -> Point {
+        Point::new(self.x * by, self.y * by)
     }
 }
 
@@ -143,6 +181,9 @@ pub enum Rule {
     EvenOdd,
 }
 
+/// Across and down, of the corners from the upper left one on as the clock goes.
+pub type Radii = [[f32; 2]; 4];
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Step {
     Move(Point),
@@ -154,7 +195,7 @@ pub enum Step {
 }
 
 impl Step {
-    fn points(&self) -> &[Point] {
+    pub(crate) fn points(&self) -> &[Point] {
         match self {
             Step::Move(p) | Step::Line(p) => std::slice::from_ref(p),
             Step::Quadratic(p) | Step::Conic(p, _) => p,
@@ -179,6 +220,8 @@ pub struct Path {
     from: Point,
     /// Whether the next step needs a contour first.
     is_closed: bool,
+    /// Whether it was made as one convex contour, which its points, being rounded, may not show.
+    pub(crate) is_known_convex: bool,
 }
 
 impl Path {
@@ -202,6 +245,7 @@ impl Path {
 
     pub fn move_to(&mut self, p: Point) {
         (self.from, self.is_closed) = (p, false);
+        self.is_known_convex = false;
         self.steps.push(Step::Move(p));
     }
 
@@ -225,6 +269,35 @@ impl Path {
         self.go(Step::Line(p));
     }
 
+    /// Where the contour is so far.
+    pub fn last(&self) -> Option<Point> {
+        self.points().last()
+    }
+
+    /// Has the last step end elsewhere.
+    pub(crate) fn set_last(&mut self, to: Point) {
+        match self.steps.last_mut() {
+            Some(
+                Step::Move(p)
+                | Step::Line(p)
+                | Step::Quadratic([_, p])
+                | Step::Conic([_, p], _)
+                | Step::Cubic([_, _, p]),
+            ) => {
+                *p = to;
+            }
+            Some(Step::Close) | None => debug_assert!(false, "a contour that goes on has a point"),
+        }
+    }
+
+    pub fn add(&mut self, other: &Path) {
+        if !other.steps.is_empty() {
+            self.steps.extend_from_slice(&other.steps);
+            (self.from, self.is_closed) = (other.from, other.is_closed);
+            self.is_known_convex = false;
+        }
+    }
+
     pub fn mapped(&self, matrix: &Matrix) -> Path {
         let of = |p: &Point| matrix.map(*p);
         let steps = self.steps.iter().map(|step| match step {
@@ -239,7 +312,12 @@ impl Path {
             steps: steps.collect(),
             from: matrix.map(self.from),
             is_closed: self.is_closed,
+            is_known_convex: self.is_known_convex && matrix.is_straight(),
         }
+    }
+
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
     }
 
     pub(crate) fn points(&self) -> impl Iterator<Item = Point> + '_ {
@@ -262,6 +340,40 @@ impl Path {
             );
         }
         Some(all)
+    }
+
+    /// The least rectangle around what it goes along: SkPath::computeTightBounds.
+    pub fn tight_bounds(&self) -> Option<Rect> {
+        self.bounds()?;
+        let mut all: Option<Rect> = None;
+        let mut take = |p: Point| {
+            let of = all.unwrap_or(Rect::of(p, p));
+            all = Some(Rect::new(
+                of.left.min(p.x),
+                of.top.min(p.y),
+                of.right.max(p.x),
+                of.bottom.max(p.y),
+            ));
+        };
+        // Where a curve turns along both axes, it is cut twice.
+        self.pieces(|piece| match piece {
+            Piece::Line(p) => p.into_iter().for_each(&mut take),
+            Piece::Quadratic(p) => {
+                let turned = p.map(Point::turned);
+                curve::turns_of_quadratic(p, |p| [p[0], p[2]].into_iter().for_each(&mut take));
+                curve::turns_of_quadratic(turned, |p| {
+                    [p[0], p[2]].into_iter().for_each(|p| take(p.turned()));
+                });
+            }
+            Piece::Cubic(p) => {
+                let turned = p.map(Point::turned);
+                curve::turns_of_cubic(p, |p| [p[0], p[3]].into_iter().for_each(&mut take));
+                curve::turns_of_cubic(turned, |p| {
+                    [p[0], p[3]].into_iter().for_each(|p| take(p.turned()));
+                });
+            }
+        });
+        all
     }
 
     /// Gives the pieces of every contour, each closed and none a conic.
@@ -300,7 +412,7 @@ impl Path {
     }
 
     /// Without the contours at its end that have no step.
-    fn drawn(&self) -> &[Step] {
+    pub(crate) fn drawn(&self) -> &[Step] {
         let is_drawn = |step: &Step| !matches!(step, Step::Move(_));
         let end = self.steps.iter().rposition(is_drawn);
         &self.steps[..end.map_or(0, |end| end + 1)]
@@ -308,6 +420,9 @@ impl Path {
 
     /// Whether it is known to be one convex contour, as `SkPathPriv::ComputeConvexity` finds it.
     pub(crate) fn is_convex(&self) -> bool {
+        if self.is_known_convex {
+            return true;
+        }
         let steps = self.drawn();
         let points = || steps.iter().flat_map(|step| step.points()).copied();
         if turns_too_often(points()) {
@@ -343,6 +458,22 @@ impl Path {
             return false;
         }
         hull.turn != 0.0 || hull.reversals < 3
+    }
+
+    /// Without the contours at its beginning that are a line without length, which SkPath::isRect looks past.
+    pub(crate) fn behind_points(&self) -> Path {
+        let (mut first, mut at) = (0, Point::default());
+        for (index, step) in self.steps.iter().enumerate() {
+            match step {
+                Step::Move(p) => (first, at) = (index, *p),
+                Step::Line(p) if *p == at => {}
+                _ => break,
+            }
+        }
+        Path {
+            steps: self.steps[first..].to_vec(),
+            ..Path::default()
+        }
     }
 
     /// The rectangle that it is, whose sides are along the axes.

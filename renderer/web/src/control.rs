@@ -272,6 +272,26 @@ impl States<'_> {
         given.replace("\r\n", "\n").replace('\r', "\n")
     }
 
+    /// The units of what stands in a field that the person types into.
+    pub fn written_in(self, r: Ref<Node>) -> Vec<u16> {
+        let whole = match self.is_one(r, &["textarea"]) {
+            true => self.area_value(r),
+            false => self.input_value(r),
+        };
+        whole.encode_utf16().collect()
+    }
+
+    /// Where the selection is in a field of so many units: at the end of a value that a script gave, and at the start of any other, until
+    /// one is made.
+    pub fn chosen(self, r: Ref<Node>, length: u32) -> (u32, u32) {
+        match self.held(r) {
+            Some(held) if held.has(flag::PLACED) => (held.start.min(length), held.end.min(length)),
+            Some(held) if held.value != Value::HOLE => (length, length),
+            _ if self.is_one(r, &["textarea"]) => (0, 0),
+            _ => (length, length),
+        }
+    }
+
     pub fn child_text(self, r: Ref<Node>) -> String {
         let mut out = String::new();
         for child in node::children(self.mem, r) {
@@ -516,6 +536,33 @@ pub fn value(store: &Store, mem: &mut Mem, r: Ref<Node>) -> Value {
         _ => states.text(r, "value").unwrap_or_default(),
     };
     text::of_str(mem, &whole)
+}
+
+/// HTML §4.10.22.2 "field that blocks implicit submission".
+pub fn blocks_submission(states: States<'_>, r: Ref<Node>) -> bool {
+    const TYPES: [&str; 12] = [
+        "text",
+        "search",
+        "tel",
+        "url",
+        "email",
+        "password",
+        "date",
+        "month",
+        "week",
+        "time",
+        "datetime-local",
+        "number",
+    ];
+    states.is_input(r, &TYPES)
+}
+
+/// Has the selection of a field be there, or nowhere until something makes one.
+pub fn place(mem: &mut Mem, r: Ref<Node>, at: Option<(u32, u32)>) {
+    let held = node::control_mut(mem, r);
+    held.set(flag::PLACED, at.is_some());
+    held.set(flag::FORWARD | flag::BACKWARD, false);
+    (held.start, held.end) = at.unwrap_or((0, 0));
 }
 
 /// Sets the value as a script does, which makes it dirty.

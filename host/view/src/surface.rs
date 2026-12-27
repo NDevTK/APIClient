@@ -5,9 +5,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::body::{Composed, Span};
+use crate::attack::Step;
+use crate::body::Composed;
 use crate::endpoint::{GroupKey, GroupRow, ObservedRow, Operation, RequestKind};
 use crate::identity::Identity;
+use crate::unknown::{Span, Unknown};
 
 /// How the engine came to know a value.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -17,49 +19,7 @@ pub enum Provenance {
     Forced,
 }
 
-/// Which source a value's bytes entered through, a fact independent of its provenance: a location.hash value
-/// is observed and attacker-rooted, a forced one may be either.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub enum Root {
-    /// A literal: no source.
-    Literal,
-    /// An attacker source, by its name (`location.hash`, `window.name`, a postMessage route).
-    Attacker(String),
-    /// A source no attacker sets (a server's bytes, app state), by its name.
-    Other(String),
-    /// An unknown whose bytes entered through no source this engine minted (a drive's own argument).
-    Unsourced,
-}
-
-/// One span of a displayed value.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct Segment {
-    pub text: String,
-    pub provenance: Provenance,
-    pub root: Root,
-}
-
-/// The colour a segment is drawn in.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Shade {
-    Observed,
-    Derived,
-    Forced,
-    AttackerRooted,
-}
-
-/// The one colouring every column uses: an attacker root is what a reader must see first, so it wins over how
-/// the value was learned.
-pub fn colour(s: &Segment) -> Shade {
-    match (&s.root, s.provenance) {
-        (Root::Attacker(_), _) => Shade::AttackerRooted,
-        (_, Provenance::Observed) => Shade::Observed,
-        (_, Provenance::Derived) => Shade::Derived,
-        (_, Provenance::Forced) => Shade::Forced,
-    }
-}
-
-/// CLAUDE.md's four record classes.
+/// The four classes of a record (docs/spec/tool-output.md).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RecordClass {
     /// A request no attacker source roots, or one that can change or reach nothing.
@@ -72,24 +32,12 @@ pub enum RecordClass {
     SinkFinding,
 }
 
-/// Which sources an address's bytes entered through (endpoint.h's `addressRoot`).
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum AddressRoot {
-    /// The run held no concolic address: its class is `concrete`.
-    Concrete,
-    /// A concolic address whose bytes entered through nothing the engine minted as a source.
-    Unrooted,
-    /// The sources, by their names, possibly a set.
-    Sources(String),
-}
-
-/// What an attacker source roots on a security-relevant record: each piece's first marking sighting's root.
+/// The attacker's sources that the pieces of a request hold, each by its name.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AttackerRoots {
-    pub address: Option<String>,
+    pub address: Vec<String>,
     /// By header name.
-    pub headers: Vec<(String, String)>,
-    /// Every distinct root the body's pieces carry.
+    pub headers: Vec<(String, Vec<String>)>,
     pub body: Vec<String>,
     /// Whether every marking sighting's path needed a victim act.
     pub victim_act: bool,
@@ -103,7 +51,7 @@ pub enum UrlAuthority {
     Unknown,
 }
 
-/// An attacker's part in a request (endpoint.h's `attackerPart`).
+/// An attacker's part in a request.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PartKind {
     /// A piece of the request is the attacker's (`ApiRow::attacker`).
@@ -123,7 +71,7 @@ pub struct AttackerPart {
     pub victim_act: Option<bool>,
 }
 
-/// The weakest constraint a record's sightings needed of one attacker source (concolic.h's ConcolicInputClass),
+/// The weakest constraint a record's sightings needed of one attacker source,
 /// ordered weakest first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum InputClass {
@@ -137,7 +85,7 @@ pub enum InputClass {
     Exact,
 }
 
-/// One attacker source a record depends on, by the declared source name its spans' roots spell, and its class.
+/// One attacker source that a record depends on, by its name, and its class.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SourceInput {
     pub source: String,
@@ -198,22 +146,28 @@ pub struct Domain {
     pub options: Vec<(String, String)>,
 }
 
-/// One param of a request's address (endpoint.h's param keys).
+/// Where in an address a param stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Location {
+    Path,
+    Query,
+}
+
+/// One param of a request's address.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Param {
     pub name: String,
-    /// `path` or `query`.
-    pub location: String,
-    /// `unknown` or `concrete`.
-    pub value_class: String,
+    pub location: Location,
+    /// What its value was read from, or None where the page's code wrote it.
+    pub unknown: Option<Unknown>,
     pub examples: Vec<Example>,
     pub domain: Domain,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BodyContent {
-    /// The bytes the request sends, in base64, in a format the engine reads no structure of.
-    Sent(String),
+    /// The bytes the request sends, in a format whose structure is not read.
+    Sent(Vec<u8>),
     Composed(Composed),
 }
 
@@ -223,7 +177,7 @@ pub struct Body {
     pub content: BodyContent,
 }
 
-/// A request the engine learned (endpoint.h's record keys): a PlainApi or SecurityApi record, since a request
+/// A request the engine learned: a PlainApi or SecurityApi record, since a request
 /// whose origin an attacker source chooses is the request class's finding and never an endpoint record. A field
 /// the engine states no value for is None, which a panel shows as unknown.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -232,12 +186,9 @@ pub struct ApiRow {
     pub identity: Identity,
     pub class: RecordClass,
     pub kind: RequestKind,
-    pub method: String,
-    /// The path shape: a concrete address's bytes, or a concolic one's shape with `{hole}` segments.
-    pub address: String,
-    /// The same address as spans whose texts concatenate to it: the page's bytes as literals at the record's
-    /// provenance, and each hole with the root of the unknowns it spells.
-    pub address_spans: Vec<Segment>,
+    pub method: Span,
+    /// The address up to its query.
+    pub address: Vec<Span>,
     /// The URL the first span reads as against its document's base; None where the address begins with an unknown or
     /// the page's bytes there are no URL.
     pub resolved: Option<String>,
@@ -247,13 +198,11 @@ pub struct ApiRow {
     pub operations_by_example: bool,
     pub provenance: Provenance,
     pub door: String,
-    pub address_class: String,
-    pub address_root: AddressRoot,
     pub attacker: Option<AttackerRoots>,
     /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.
     pub credentials: Vec<Option<String>>,
     /// Each outcome of Fetch §4.1 Main fetch's same-origin test some sighting's address read: `same-origin`,
-    /// `cross-origin` or `unknown` (endpoint.h's `destinations`).
+    /// `cross-origin` or `unknown`.
     pub destinations: Vec<String>,
     pub url_authority: UrlAuthority,
     pub part: AttackerPart,
@@ -262,6 +211,7 @@ pub struct ApiRow {
     /// The minimal input class per attacker source, sorted by source bytewise; None where no flow composed a
     /// sighting, empty where some path reached the record depending on no attacker source.
     pub input_class: Option<Vec<SourceInput>>,
+    /// Those of the query.
     pub params: Vec<Param>,
     pub headers: Vec<Header>,
     pub body: Option<Body>,
@@ -269,14 +219,6 @@ pub struct ApiRow {
     pub sent_here: SentHere,
     /// How many times the runs asked for it, as of the row's last statement: at least so many.
     pub sightings: u64,
-}
-
-impl ApiRow {
-    /// Whether the page's code determines the method: an unknown one is the engine's spelling, which is no HTTP token
-    /// (RFC 9110 §5.6.2 Tokens).
-    pub fn method_known(&self) -> bool {
-        !self.method.contains(['{', '(', ' '])
-    }
 }
 
 /// A header of a recorded request, its value's unknowns apart from the page's bytes.
@@ -294,49 +236,36 @@ pub struct SentHere {
     pub headers: Vec<(String, String)>,
 }
 
-/// The request a request finding's fire observed leaving for the attacker's host (solve.h's `requestLeft`), with the
-/// egress signals the zone computes from it.
+/// The request of the page that goes to the attacker's server.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LeftRequest {
     pub method: String,
     pub url: String,
-    /// What the URL's bytes are: `concrete` or `example`.
-    pub address_class: String,
-    /// Fetch §2.2.5 Requests' destination, the empty string included, and the egress policy's destination signal
-    /// over it.
-    pub destination: String,
-    pub destination_signal: &'static str,
     /// Fetch §2.2.5 Requests' credentials mode.
-    pub credentials: String,
-    pub url_authority: UrlAuthority,
+    pub credentials: &'static str,
 }
 
-/// A fire-verified finding (solve.h's solve_json_array keys): a SinkFinding, or a RequestFinding for the
-/// request class, whose sink is a request an attacker source sends to an origin it chooses.
+/// An attack that ran its program on the page: a SinkFinding, or a RequestFinding, whose sink is a request that an attacker's source sends
+/// to an origin it chooses.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct FindingRow {
     pub partition: String,
     pub identity: Identity,
     pub class: RecordClass,
     pub sink: String,
-    /// The injection source the PoC is delivered through.
-    pub source: String,
+    /// The names of the sources that the PoC is delivered through.
+    pub sources: Vec<String>,
     /// The payload that fired.
     pub poc: String,
-    /// What firing means for the sink's class.
-    pub fires_on: String,
     /// The request that left, exactly for a RequestFinding.
     pub request: Option<LeftRequest>,
-    /// The person's acts the fire was verified under, as JSON text; None for a bare delivery.
-    pub acts: Option<String>,
     /// The minimal input class per attacker source, sorted by source bytewise.
     pub input_class: Vec<SourceInput>,
-    /// What differs between the request for the address the attack opens and the one that fetched this page
-    ///: that the server answers it with this page is claimed and was not observed.
+    /// What differs between the request for the address the attack opens and the one that fetched this page: that the server answers it
+    /// with this page is claimed and was not observed.
     /// Empty where the attack opens what this visit fetched.
     pub not_asked: Vec<RequestPart>,
-    /// The attack, and the recipe it fired from in hex with its SHA-256.
-    pub attack: String,
+    pub attack: Vec<Step>,
 }
 
 /// A request solving worlds asked that the zone's egress decision refused (Egress), once per identity (its act
@@ -388,6 +317,8 @@ pub struct GapRow {
     pub construct: Construct,
     /// How many pages of it did.
     pub reached: u64,
+    /// Whether one of them did on the path that a visit takes: it is what a person would meet, and no arm that may have no input.
+    pub on_visit: bool,
 }
 
 /// What a row is, which keys it in the feed.
@@ -531,29 +462,8 @@ mod tests {
                 message: message.to_owned(),
             },
             reached,
+            on_visit: false,
         })
-    }
-
-    #[test]
-    fn an_attacker_root_colours_every_provenance() {
-        for p in [
-            Provenance::Observed,
-            Provenance::Derived,
-            Provenance::Forced,
-        ] {
-            let s = Segment {
-                text: "x".to_owned(),
-                provenance: p,
-                root: Root::Attacker("location.hash".to_owned()),
-            };
-            assert_eq!(colour(&s), Shade::AttackerRooted);
-        }
-        let s = Segment {
-            text: "x".to_owned(),
-            provenance: Provenance::Forced,
-            root: Root::Other("{ytcfg.data_}".to_owned()),
-        };
-        assert_eq!(colour(&s), Shade::Forced);
     }
 
     /// A reader at a revision is told each changed key once, at its latest state; an equal upsert is no

@@ -200,6 +200,8 @@ pub struct Style {
     pub is_sized: bool,
     /// css-display-3 §2.7: boxes in its own are block-level: it is a flex or a grid container, or `contents` in such a one.
     pub blockifies: bool,
+    /// It was inline-level before §2.7 made it block-level.
+    pub was_inline: bool,
 }
 
 fn word(name: &str) -> Keyword {
@@ -217,15 +219,16 @@ impl Style {
         self.get(longhand(name))
     }
 
-    /// Whether the two are of the same rows.
+    /// Whether the two say the same.
     pub fn is(&self, other: &Style) -> bool {
         let mut rows = self.rows.iter().zip(&other.rows);
         rows.all(|(a, b)| Arc::ptr_eq(a, b))
-            && Arc::ptr_eq(&self.variables, &other.variables)
-            && Arc::ptr_eq(&self.alone, &other.alone)
+            && Variables::are_same(&self.variables, &other.variables)
+            && Variables::are_same(&self.alone, &other.alone)
             && self.size_keyword == other.size_keyword
             && self.is_sized == other.is_sized
             && self.blockifies == other.blockifies
+            && self.was_inline == other.was_inline
     }
 
     /// The names of the custom properties that it has a value for, each once.

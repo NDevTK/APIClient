@@ -6,9 +6,10 @@
 
 use crate::boxes::{self, Rect, View, client_size, corner};
 use crate::given::Given;
-use crate::member::{Built, NEW, does, web};
+use crate::member::{Built, NEW, does, thread, web};
+use crate::request::{self, Use};
 use crate::style::tokenized;
-use crate::{exception, geometry, platform, rendering, tasks};
+use crate::{exception, frames, geometry, platform, player, rendering, tasks};
 use renderer_css::numeric::Unit;
 use renderer_css::token::Kind as Token;
 use renderer_dom::node::{self, Node};
@@ -269,6 +270,7 @@ pub const OBSERVER: &[Built] = &[
         let new = [target, Value::int(-1), Value::number(f64::NEG_INFINITY)];
         targets.push(row(call.mem, new));
         watch(call.interpreter, call.mem, call.this, &targets);
+        rendering::cross_again(call.interpreter, call.mem);
         rendering::ask(call.interpreter, call.mem);
         Ok(Value::UNDEFINED)
     }),
@@ -393,9 +395,65 @@ fn window(view: &View<'_>) -> Rect {
     [0.0, 0.0, size[0].pixels(), size[1].pixels()]
 }
 
+/// How far from what the window shows a lazy image and a lazy frame are asked for, as Chrome 159 has it on a fast connection.
+const NEAR_IMAGE: [f64; 2] = [1250.0, 625.0];
+const NEAR_FRAME: [f64; 2] = [2500.0; 2];
+
+/// HTML §2.5.7 "lazy load intersection observer": sends the requests of `Frames::lazy` whose elements came near. Where nothing measures a
+/// text there are no boxes, and all are sent.
+pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
+    let all_of = rendering::of(s.interpreter, s.mem);
+    let mut waits = all(s.mem, s.mem.get(all_of).lazy);
+    waits.retain(|r| request::is_waited_for(s.mem, request::request(*r)));
+    let near: Vec<bool> = match thread(s.interpreter).faces.is_none() {
+        true => vec![true; waits.len()],
+        false => {
+            let styled = need!(boxes::ready(s));
+            s.work.charge(waits.len() as u64);
+            boxes::view(s.interpreter, s.mem, &styled, |view| {
+                let is_near = |r: &Value| {
+                    let of = s.mem.get(request::request(*r));
+                    let [across, along] = match of.purpose() {
+                        Use::LazyImage => NEAR_IMAGE,
+                        Use::Shown => [0.0; 2],
+                        _ => NEAR_FRAME,
+                    };
+                    let margin = [across, along, across, along].map(|side| (side, false));
+                    let asks = Asks {
+                        root: None,
+                        root_margin: margin,
+                        scroll_margin: margin,
+                        thresholds: vec![0.0],
+                    };
+                    let seen = |view| seen(view, &asks, of.element).index != 0;
+                    view.as_ref().is_some_and(seen)
+                };
+                waits.iter().map(is_near).collect()
+            })
+        }
+    };
+    let far = waits.iter().zip(&near).filter(|(_, near)| !**near);
+    let far: Vec<Value> = far.map(|(r, _)| *r).collect();
+    let far = List::default().extend(s.mem, far);
+    s.mem.edit(all_of).lazy = far;
+    for (r, _) in waits.into_iter().zip(near).filter(|(_, near)| *near) {
+        let r = request::request(r);
+        match s.mem.get(r).purpose() {
+            Use::LazyImage => request::ask(s.interpreter, s.mem, r),
+            Use::Shown => player::comes_near(s.interpreter, s.mem, r),
+            _ => frames::comes_near(s.interpreter, s.mem, r),
+        }
+    }
+    Next::Return(Value::UNDEFINED)
+}
+
 /// §3.2.10 "run the update intersection observations steps", of a frame.
 pub fn crossed(s: &mut Step<'_, '_>) -> Next {
+    if rendering::is_crossed(s.interpreter, s.mem) {
+        return Next::Return(Value::UNDEFINED);
+    }
     let styled = need!(boxes::ready(s));
+    rendering::has_crossed(s.interpreter, s.mem);
     let all_of = rendering::of(s.interpreter, s.mem);
     let now = tasks::now(s.interpreter, s.mem);
     let mut is_told = false;
@@ -421,6 +479,7 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
         let count = targets.len();
         targets.retain(|of| now - number(s.mem, *of, UPDATED) >= delay);
         if targets.len() < count {
+            rendering::cross_again(s.interpreter, s.mem);
             rendering::ask(s.interpreter, s.mem);
         }
         s.work.charge(targets.len() as u64);

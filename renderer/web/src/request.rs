@@ -6,23 +6,30 @@ use crate::base64;
 use crate::blob;
 use crate::body;
 use crate::exchange;
+use crate::fonts;
+use crate::frames;
 use crate::headers::{Guard, Headers};
+use crate::image;
+use crate::imports;
 use crate::links;
-use crate::member::web;
+use crate::member::{Thread, web};
 use crate::mime::Mime;
 use crate::module;
+use crate::player;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
+use crate::window;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
+use renderer_js::realm::Realm;
 use renderer_js::store::Store;
 use renderer_js::text;
-use url::percent;
+use url::{Url, percent};
 
 record! {
     pub struct Request = 49 {
@@ -30,8 +37,19 @@ record! {
         purpose: u16,
         /// The number that its answer names, or 0 for one that was not sent.
         pub id: u32,
+        /// The number that who runs the page gave it with its answer, from 1 on, and that of the document that asked: see
+        /// `frames::number`.
+        pub number: u32,
+        pub document: u32,
+        /// The realm that asked, in which its answer is taken.
+        pub realm: Ref<Realm>,
         /// The element that asked, or none.
         pub element: Ref<Node>,
+        /// The request of the style sheet that names what is asked for, or none where the document itself does.
+        pub sheet: Ref<Request>,
+        /// The number of the request that left for it: its own, or that of the one whose answer it has.
+        out: u32,
+        gap: u32,
         /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
         /// The module script that waits for it, or a hole.
@@ -39,33 +57,38 @@ record! {
         pub method: Value,
         /// The serialized URL.
         pub address: Value,
+        /// What the page wrote for it, or in the base element that it is resolved with, where an unknown has a part in that; else a hole.
+        pub written: Value,
         pub headers: Ref<Headers>,
         /// The object that stands for the headers, once a script asked for it.
         pub headers_object: Value,
         /// Null, or the bytes: see `body`.
         pub body: Value,
-                                        /// 1 for one that nobody is told of: the browser answers it itself (`here`), or it has the answer of another (`joins`), and
+        /// 1 for one that nobody is told of: the browser answers it itself (`here`), or it has the answer of another (`joins`), and
         /// `JOINED` while it waits for that.
         is_here: u32,
-                /// 1 while it was asked for ahead of its element: `ask_ahead`.
+        /// 1 while it was asked for ahead of its element: `ask_ahead`.
         is_ahead: u32,
-                /// The one that gets this one's answer too.
-        joined: Ref<Request>,
+        /// Those that get this one's answer too.
+        followers: List<Value>,
         /// The link elements that hear of its answer.
         pub links: List<Value>,
+        /// The promises of decode() that an image keeps with its answer.
+        pub decodes: List<Value>,
         /// "Keepalive": 1 for one that goes on where the page ends.
         pub keepalive: u32,
         /// `How`, packed.
         how: u32,
         /// 1 once its body was read.
         pub is_used: u32,
-        gap: u32,
-                pub integrity: Value,
+        /// 1 for an image that nobody waits for any more: its answer is for others that ask for the same.
+        is_left: u32,
+        pub integrity: Value,
         pub signal: Value,
         /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
         aim: Value,
-        /// The answer: a hole before it, null for a failure, else a `Row` of an image's width and height or a `Reply`. False: nobody
-        /// waits for it any more.
+        /// The answer: a hole before it, null for a failure, else the `Row` of an image (`image`) or a `Reply`. True for
+        /// a document that is not in this renderer, and for one there that is loaded. False: nobody waits for it any more.
         pub answer: Value,
     }
 }
@@ -88,15 +111,21 @@ pub enum Use {
     Image,
     /// The same of an image that delays no load event: its attribute `loading` says `lazy`.
     LazyImage,
-    /// HTML §4.6.7.21 Link type "stylesheet", and one of a link that the parser made: scripts behind that wait for it.
+    /// HTML §4.6.7.21 Link type "stylesheet"; one of a link that the parser made, which scripts behind it wait for; and one of those that
+    /// stand before the body, which the first picture waits for as well (§3.1.6 Render-blocking mechanism).
     Style,
     BlockingStyle,
+    RenderBlockingStyle,
     /// HTML §8.1.4.2 "fetch a single module script", and one of JSON or of plain text.
     Module,
     JsonModule,
     TextModule,
     /// HTML §7.4.2 Navigating: another document for the page's place. Nothing of this one hears of the answer.
     Navigation,
+    /// The same for the place of a document in a frame, which is the request's element.
+    Frame,
+    /// No request: a document that another renderer shows in a frame, of which who runs the page says when it is loaded.
+    FrameLoads,
     /// Fetch §5.6 fetch(), which nothing waits for but its promise.
     Fetch,
     /// XMLHttpRequest §3.5.6 send(), and one for which its script stands still.
@@ -109,9 +138,26 @@ pub enum Use {
     /// What only a preload asks for as yet.
     Font,
     Track,
+    /// HTML §4.8.11.5 "resource fetch algorithm", of a video or a sound.
+    Media,
+    /// No request: a video that plays by itself once it is in view, which `rendering::waits_near` waits for.
+    Shown,
+    /// A sheet that another one names: see `imports`.
+    Import,
+    /// An image that a style names: see `shown`.
+    Backdrop,
 }
 
-const USES: [Use; 19] = [
+impl Use {
+    pub fn is_style(self) -> bool {
+        matches!(
+            self,
+            Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle
+        )
+    }
+}
+
+const USES: [Use; 26] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -120,10 +166,13 @@ const USES: [Use; 19] = [
     Use::LazyImage,
     Use::Style,
     Use::BlockingStyle,
+    Use::RenderBlockingStyle,
     Use::Module,
     Use::JsonModule,
     Use::TextModule,
     Use::Navigation,
+    Use::Frame,
+    Use::FrameLoads,
     Use::Fetch,
     Use::Exchange,
     Use::Pauses,
@@ -131,6 +180,10 @@ const USES: [Use; 19] = [
     Use::Prefetch,
     Use::Font,
     Use::Track,
+    Use::Media,
+    Use::Shown,
+    Use::Import,
+    Use::Backdrop,
 ];
 
 impl Use {
@@ -138,10 +191,10 @@ impl Use {
     fn is_like(self, other: Use) -> bool {
         let sort = |of: Use| match of {
             Use::Blocks | Use::Deferred | Use::Async | Use::Ordered => 1,
-            Use::Image => 2,
+            Use::Image | Use::Backdrop => 2,
             Use::Module => 3,
             Use::JsonModule => 8,
-            Use::Style | Use::BlockingStyle => 4,
+            Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => 4,
             Use::Fetch | Use::Exchange => 5,
             Use::Font => 6,
             Use::Track => 7,
@@ -175,6 +228,7 @@ pub const REDIRECTS: [&str; 3] = ["follow", "error", "manual"];
 
 impl How {
     pub const SAME_ORIGIN: u8 = 1;
+    pub const NAVIGATE: u8 = 0;
     pub const NO_CORS: u8 = 2;
     pub const CORS: u8 = 3;
     /// What `fetch()` begins with.
@@ -204,6 +258,14 @@ impl How {
     }
 }
 
+impl Use {
+    /// Whether what comes runs as a program of the page.
+    pub fn runs(self) -> bool {
+        use Use::{Async, Blocks, Deferred, Module, Ordered};
+        matches!(self, Blocks | Deferred | Async | Ordered | Module)
+    }
+}
+
 impl Request {
     pub fn purpose(&self) -> Use {
         USES[usize::from(self.purpose)]
@@ -219,6 +281,15 @@ impl Request {
         }
     }
 
+    /// The number of the request that left for it, or none where the browser answered it itself.
+    ///
+    /// Residual. Not covered: what a sheet at a `data:` or a `blob:` address names is asked for without a referrer. The next diff builds: a
+    /// request that says it has none. Absence shows as: the document's address in the `Referer` of an image that such a sheet names.
+    fn left(&self) -> Option<u32> {
+        let is_own = self.is_here == 1 && self.out == self.id;
+        (!is_own).then_some(self.out)
+    }
+
     pub fn set_purpose(&mut self, purpose: Use) {
         self.purpose = purpose as u16;
     }
@@ -232,13 +303,16 @@ impl Request {
     ) -> Ref<Request> {
         let headers = Headers::new(mem, Guard::Request, List::default());
         let empty = Value::name(renderer_js::store::Name::EMPTY.0);
+        let document = frames::number(interpreter, mem);
         let (r, new) = mem.make::<Request>(0);
         (new.purpose, new.address, new.how) = (Use::Fetch as u16, address, how.packed());
         (new.headers, new.headers_object, new.body) = (headers, Value::HOLE, Value::NULL);
         (new.promise, new.answer, new.signal) = (Value::HOLE, Value::HOLE, Value::NULL);
-        (new.module, new.aim) = (Value::HOLE, Value::HOLE);
+        (new.module, new.aim, new.written) = (Value::HOLE, Value::HOLE, Value::HOLE);
         new.method = Value::name(interpreter.store.name("GET").0);
         new.integrity = empty;
+        new.realm = interpreter.realm;
+        new.document = document;
         r
     }
 
@@ -305,6 +379,16 @@ pub struct Reply {
     pub kind: Filter,
 }
 
+impl Reply {
+    /// Whether its body is an SVG file where an image was asked for, which Chrome 159 goes by the type alone for.
+    pub fn is_drawing(&self) -> bool {
+        let mut kinds = self.headers.iter();
+        let kind = kinds.find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        let kind = kind.and_then(|(_, value)| Mime::parse(value));
+        kind.is_some_and(|kind| kind.essence == "image/svg+xml")
+    }
+}
+
 /// "Type" of a response: what a page may see of it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(u16)]
@@ -319,6 +403,13 @@ pub enum Filter {
     OpaqueRedirect,
 }
 
+/// Keeps what the page wrote as the address of a request, where an unknown has a part in it: see [`Request::written`].
+pub fn keep_written(store: &Store, mem: &mut Mem, r: Ref<Request>, given: Value) {
+    if text::has_parts(store, mem, given) {
+        mem.edit(r).written = given;
+    }
+}
+
 /// Asks for an element's address, or none where it is none.
 pub fn ask_for(
     interpreter: &mut Interpreter<'_>,
@@ -328,7 +419,25 @@ pub fn ask_for(
     address: Value,
     how: How,
 ) -> Option<Ref<Request>> {
+    let r = of_element(interpreter, mem, purpose, element, address, how)?;
+    ask(interpreter, mem, r);
+    Some(r)
+}
+
+/// The request for an element's address, which is not sent yet, or none where it is none.
+pub fn of_element(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    element: Ref<Node>,
+    address: Value,
+    how: How,
+) -> Option<Ref<Request>> {
     let document = mem.get(element).owner();
+    let store: &Store = interpreter.store;
+    let base = address::of_base_element(store, mem, document, address);
+    let mut written = [Some(address), base].into_iter().flatten();
+    let written = written.find(|v| text::has_parts(store, mem, *v));
     let Resolved::Is(address) = address::resolve(interpreter, mem, document, address) else {
         return None;
     };
@@ -339,7 +448,7 @@ pub fn ask_for(
     let new = mem.edit(r);
     (new.purpose, new.element) = (purpose as u16, element);
     new.integrity = integrity.unwrap_or(new.integrity);
-    ask(interpreter, mem, r);
+    new.written = written.unwrap_or(Value::HOLE);
     Some(r)
 }
 
@@ -403,19 +512,38 @@ fn joins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Optio
     ahead.get(mem, place).map(request)
 }
 
+/// Whether the answer that the request will have is there: that of one that was asked for ahead.
+pub fn is_known(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let requests = mem.get(window::site(interpreter, mem)).requests;
+    let out = requests.get(mem, mem.get(r).out - 1);
+    let out = request(out.expect("each has its place by its number"));
+    out != r && mem.get(out).answer != Value::HOLE
+}
+
+fn is_image(purpose: Use) -> bool {
+    matches!(purpose, Use::Image | Use::LazyImage | Use::Backdrop)
+}
+
 /// Sends the request.
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    let all = tasks::of(interpreter, mem);
-    let requests = mem.get(all).requests;
+    let site = window::site(interpreter, mem);
+    let requests = mem.get(site).requests;
 
     let id = requests.len() + 1;
     mem.edit(r).id = id;
     let me = value(r);
     let requests = requests.push(mem, me);
+    let is_image = is_image(mem.get(r).purpose());
     let out = joins(interpreter, mem, r);
+    let out = out.or_else(|| is_image.then(|| image::under_way(interpreter, mem, r))?);
+    if is_image && out.is_none() {
+        image::list(interpreter, mem, r, Value::HOLE);
+    }
     let mut is_joined = false;
+    mem.edit(r).out = out.map_or(id, |out| mem.get(out).out);
     if let Some(out) = out {
-        mem.edit(out).joined = r;
+        let followers = mem.get(out).followers.push(mem, me);
+        mem.edit(out).followers = followers;
         is_joined = mem.get(out).answer == Value::HOLE;
         mem.edit(r).is_here = if is_joined { JOINED } else { 1 };
     }
@@ -435,13 +563,19 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     }
     // Nothing of the page hears of what a navigation brings, and one that joined another is counted with that.
     let waits = u32::from(is_heard(mem, r) && !is_joined);
-    let of = mem.edit(all);
+    let of = mem.edit(site);
     (of.requests, of.open) = (requests, of.open + waits);
 }
 
 /// Whether anything of the page waits for its answer.
 fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
     !matches!(mem.get(r).purpose(), Use::Navigation | Use::Beacon)
+}
+
+/// Whether it was not sent, and its element still wants it.
+pub fn is_waited_for(mem: &Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    of.id == 0 && of.answer == Value::HOLE && of.is_left == 0
 }
 
 /// Whether who runs the page is told of it.
@@ -451,24 +585,31 @@ pub fn is_told(mem: &Mem, r: Ref<Request>) -> bool {
 
 /// Fetch §4.3 "scheme fetch" of what the browser has itself: the answer to a request for a `blob:` or a `data:` address, null for a
 /// network error, or none for another scheme.
-///
-/// Residual: an image, whose size a decoder outside of the renderer says, is asked of who runs the page by its `data:` address, and
-/// one of a `blob:` address fails. The message that takes the bytes of an image to the decoder brings both.
 fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option<Value> {
     let of = mem.get(r);
     let (purpose, method) = (of.purpose(), of.method);
     let address = text::whole(interpreter.store, mem, of.address).to_string();
     let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
-    let is_image = matches!(purpose, Use::Image | Use::LazyImage);
-    if !(is_blob || is_data) || purpose == Use::Navigation || is_image && is_data {
+    let is_image = is_image(purpose);
+    // The document of a `data:` address has an origin of its own, and so is none for a frame here.
+    let is_away =
+        matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_data;
+    if !(is_blob || is_data) || is_away {
         return None;
     }
     let is_get = text::whole(interpreter.store, mem, method).to_string() == "GET";
     let reply = match is_blob {
-        true => blob::reply(interpreter, mem, &address).filter(|_| is_get && !is_image),
+        true => blob::reply(interpreter, mem, &address).filter(|_| is_get),
         false => of_data(&address),
     };
+    let reads = interpreter.thread.downcast_ref::<Thread>();
+    let reads = reads.and_then(|thread| thread.images.as_ref());
     Some(match reply {
+        Some(reply) if is_image => {
+            let is_svg = reply.is_drawing();
+            let file = reads.and_then(|reads| reads.read(reply.body, is_svg));
+            file.map_or(Value::NULL, |file| image(mem, &file))
+        }
         Some(reply) => body::reply(interpreter, mem, &reply),
         None => Value::NULL,
     })
@@ -526,13 +667,23 @@ pub fn value(r: Ref<Request>) -> Value {
 /// Residual: who sends it is not told, so its answer still comes and is let go. It comes with `Cancel` of the messages.
 pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let of = mem.edit(r);
-    if of.answer == Value::HOLE {
-        of.answer = Value::FALSE;
+    if of.answer == Value::HOLE && of.is_left == 0 {
+        match of.purpose() {
+            Use::Image | Use::LazyImage => of.is_left = 1,
+            _ => of.answer = Value::FALSE,
+        }
         if of.id != 0 && of.is_here != JOINED {
-            let all = tasks::of(interpreter, mem);
-            mem.edit(all).open -= 1;
+            let site = window::site(interpreter, mem);
+            mem.edit(site).open -= 1;
         }
     }
+}
+
+/// The request of the page with this number, or none for 0.
+pub fn by_number(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Ref<Request> {
+    let all = mem.get(window::site(interpreter, mem)).requests;
+    let found = number.checked_sub(1).and_then(|at| all.get(mem, at));
+    found.map_or(Ref::NONE, request)
 }
 
 /// Whether a link that waits for this answer hears `load`: of what `fetch()` is to have at any status.
@@ -544,13 +695,32 @@ pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
     }
 }
 
-/// The request of this number was answered: with a `Row` of an image's width and height, with a reply (`body::reply`), or with
-/// null.
-pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
-    let all = tasks::of(interpreter, mem);
-    let found = mem.get(all).requests.get(mem, id - 1);
-    let me = found.expect("an answer names a request that was made");
-    let r = request(me);
+/// Who runs the page names it so: a document that it brings has that number.
+pub fn numbered(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, number: u32) {
+    let all = mem.get(window::site(interpreter, mem)).requests;
+    let me = all.get(mem, id - 1);
+    let me = me.expect("an answer names a request that was made");
+    let of = mem.edit(request(me));
+    if of.purpose() != Use::FrameLoads {
+        of.number = number;
+    }
+}
+
+/// The request of this number was answered: with the `Row` of an image (`image`), with a reply (`body::reply`), or with
+/// null. The document of a frame that is in another renderer: with true.
+pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
+    let found = mem.get(window::site(interpreter, mem)).requests;
+    let me = found.get(mem, id - 1);
+    let me = me.expect("an answer names a request that was made");
+    let (home, realm) = (interpreter.realm, mem.get(request(me)).realm);
+    interpreter.enter_realm(mem, realm);
+    take(interpreter, mem, me, answer);
+    interpreter.enter_realm(mem, home);
+}
+
+/// The same in the realm that asked.
+fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Value) {
+    let (site, r) = (window::site(interpreter, mem), request(me));
     if mem.get(r).answer != Value::HOLE {
         return;
     }
@@ -558,7 +728,17 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
         mem.edit(r).answer = answer;
         return;
     }
-    mem.edit(all).open -= 1;
+    mem.edit(site).open -= u32::from(mem.get(r).is_left == 0);
+    if is_image(mem.get(r).purpose()) {
+        image::list(interpreter, mem, r, answer);
+    }
+    let is_scripts = matches!(
+        mem.get(r).purpose(),
+        Use::Fetch | Use::Exchange | Use::Pauses
+    );
+    if is_scripts && is_told(mem, r) && answer != Value::NULL {
+        body::is_for_scripts(interpreter.store, mem, body::of(answer), r);
+    }
     let links = std::mem::take(&mut mem.edit(r).links);
     if !links.is_empty() {
         let is_good = is_good(mem, r, answer);
@@ -566,14 +746,7 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
     }
     if mem.get(r).is_ahead != 0 {
         mem.edit(r).answer = answer;
-        let joined = mem.get(r).joined.some();
-        if let Some(joined) = joined.filter(|r| mem.get(*r).answer == Value::HOLE) {
-            mem.edit(joined).is_here = 1;
-            mem.edit(all).open += 1;
-            let id = mem.get(joined).id;
-            self::answer(interpreter, mem, id, answer);
-        }
-        return;
+        return answers_all(interpreter, mem, r, answer);
     }
     match mem.get(r).purpose() {
         Use::Fetch => {
@@ -581,7 +754,18 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
-        Use::Navigation | Use::Beacon => unreachable!("nothing waits for its answer"),
+        Use::Navigation | Use::Beacon | Use::Shown => {
+            unreachable!("nothing waits for its answer")
+        }
+        Use::Media => {
+            mem.edit(r).answer = answer;
+            player::answered(interpreter, mem, r);
+        }
+        Use::Font if mem.get(r).promise != Value::HOLE => {
+            mem.edit(r).answer = answer;
+            let is_good = is_good(mem, r, answer) && fonts::is_one(interpreter.store, mem, answer);
+            fonts::answered(interpreter, mem, r, is_good);
+        }
         Use::Prefetch | Use::Font | Use::Track => mem.edit(r).answer = answer,
         Use::Pauses => mem.edit(r).answer = answer,
         Use::Exchange => {
@@ -594,11 +778,29 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
         }
         Use::Image | Use::LazyImage => {
             mem.edit(r).answer = answer;
-            tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
+            if mem.get(r).is_left == 0 {
+                image::answered(interpreter, mem, r);
+                tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
+            }
+            answers_all(interpreter, mem, r, answer);
         }
-        Use::Style | Use::BlockingStyle => {
+        Use::Backdrop => {
+            mem.edit(r).answer = answer;
+            image::style_answered(interpreter, mem, r);
+            answers_all(interpreter, mem, r, answer);
+        }
+        Use::Frame => {
+            mem.edit(r).answer = answer;
+            frames::answered(interpreter, mem, r);
+        }
+        Use::FrameLoads => {
+            mem.edit(r).answer = answer;
+            frames::is_loaded(interpreter, mem, r);
+        }
+        Use::Import => imports::answered(interpreter, mem, r, answer),
+        Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle => {
             sheets::answered(interpreter, mem, r, answer);
-            tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
+            imports::begins(interpreter, mem, r);
         }
         _ => {
             mem.edit(r).answer = match answer {
@@ -607,6 +809,23 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             };
             script::answered(interpreter, mem, me);
         }
+    }
+}
+
+/// Gives the answer to those that asked for the same meanwhile.
+fn answers_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
+    let followers = std::mem::take(&mut mem.edit(r).followers);
+    for follower in Vec::from_iter(followers.iter(mem)) {
+        let follower = request(follower);
+        let of = mem.edit(follower);
+        if of.answer != Value::HOLE || of.is_left != 0 {
+            continue;
+        }
+        debug_assert_eq!(of.is_here, JOINED, "it waits for the one it joined");
+        of.is_here = 1;
+        let (id, site) = (of.id, window::site(interpreter, mem));
+        mem.edit(site).open += 1;
+        self::answer(interpreter, mem, id, answer);
     }
 }
 
@@ -623,6 +842,9 @@ pub enum Destination {
     Font,
     Track,
     Document,
+    Frame,
+    Audio,
+    Video,
 }
 
 /// The parts of a request as who sends it reads them.
@@ -638,11 +860,65 @@ pub struct Sent {
     pub redirect: &'static str,
     pub integrity: String,
     pub destination: Destination,
+    /// The number of the request that brought the style sheet that asks, where one does: its address is the referrer.
+    pub sheet: Option<u32>,
+    /// §2.2.5 "initiator" is "prefetch".
+    pub is_prefetch: bool,
     /// Whether it goes on where the page ends.
     pub keepalive: bool,
+    /// The number of the document that asks: see `frames::number`.
+    pub document: u32,
+    /// Of the document of a frame.
+    pub frame: Option<FrameOf>,
+    /// The number of the request for a document that another renderer has, where nothing is asked for but when that is loaded: 0 for a
+    /// request.
+    pub loads: u32,
+}
+
+/// What the container of a frame and its navigation say of the document that comes: HTML §7.4.2.2 "navigate".
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct FrameOf {
+    /// §7.3.1 "target name".
+    pub name: String,
+    /// The attributes `sandbox`, if it has one, and `allow`.
+    pub sandbox: Option<String>,
+    pub allow: String,
+    /// The referrer policy that the element or the link states, or nothing.
+    pub policy: String,
+    pub replaces: bool,
+}
+
+impl FrameOf {
+    fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
+        let (store, element) = (interpreter.store, mem.get(r).element);
+        let attribute = |name| {
+            let v = script::attribute_of(interpreter, mem, element, name)?;
+            Some(text::whole(store, mem, v).to_string())
+        };
+        let aim = Aim::of(store, mem, r);
+        FrameOf {
+            name: aim.window,
+            sandbox: attribute("sandbox"),
+            allow: attribute("allow").unwrap_or_default(),
+            policy: aim.policy,
+            replaces: aim.replaces,
+        }
+    }
 }
 
 impl Sent {
+    /// Whether the document that a frame asks for is none for the renderer of a page at this address: it is of another origin, or `sandbox`
+    /// gives it one of its own. It is said by who runs the page, and this is for one that has no zone beside it.
+    pub fn is_far(&self, page: &str) -> bool {
+        let sandbox = self.frame.as_ref().and_then(|of| of.sandbox.as_deref());
+        let origin = |address: &str| {
+            let url = Url::parse(address, None)?;
+            Some(url.origin().to_string()).filter(|origin| origin != "null")
+        };
+        let own = origin(&self.address);
+        sandbox.is_some_and(frames::is_alone) || own.is_none() || own != origin(page)
+    }
+
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Sent {
         let (store, of) = (interpreter.store, mem.get(r));
         let text = |v| text::whole(store, mem, v).to_string();
@@ -658,17 +934,30 @@ impl Sent {
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
             keepalive: of.keepalive != 0,
+            document: of.document,
+            frame: (of.purpose() == Use::Frame).then(|| FrameOf::of(interpreter, mem, r)),
+            loads: match of.purpose() {
+                Use::FrameLoads => of.number,
+                _ => 0,
+            },
+            sheet: of.sheet.some().and_then(|sheet| mem.get(sheet).left()),
+            is_prefetch: of.purpose() == Use::Prefetch,
             destination: match of.purpose() {
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
                     Destination::None
                 }
                 Use::Font => Destination::Font,
                 Use::Track => Destination::Track,
-                Use::Image | Use::LazyImage => Destination::Image,
-                Use::Style | Use::BlockingStyle => Destination::Style,
+                Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,
+                Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => {
+                    Destination::Style
+                }
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation => Destination::Document,
+                Use::Frame | Use::FrameLoads => Destination::Frame,
+                Use::Media if player::is_video(mem, of.element) => Destination::Video,
+                Use::Media => Destination::Audio,
                 _ => Destination::Script,
             },
         }
@@ -683,6 +972,8 @@ pub struct Parts {
     pub headers: Vec<(Value, Value)>,
     /// The bytes, as units.
     pub body: Option<Value>,
+    /// See [`Request::written`].
+    pub written: Option<Value>,
 }
 
 impl Parts {
@@ -693,13 +984,82 @@ impl Parts {
             address: of.address,
             headers: Headers::pairs(mem, of.headers).collect(),
             body: Some(of.body).filter(|body| *body != Value::NULL),
+            written: Some(of.written).filter(|v| *v != Value::HOLE),
         }
     }
 }
 
-/// The value of an image's size as `answer` takes it.
-pub fn size(mem: &mut Mem, width: u32, height: u32) -> Value {
-    let size = [width, height].map(|v| Value::number(f64::from(v)));
-    let size = List::default().extend(mem, size);
-    Row::value(Row::of(mem, size))
+/// What a file of sound or video says of itself, as `answer` takes it: its width and height, and at `LENGTH` how many seconds it has. None
+/// for a file that is none.
+pub fn media(mem: &mut Mem, facts: Option<([u32; 2], f64)>) -> Value {
+    let mut all = List::default();
+    if let Some(([width, height], length)) = facts {
+        let facts = [width.into(), height.into(), length].map(Value::number);
+        all = all.extend(mem, facts);
+    }
+    Row::value(Row::of(mem, all))
+}
+
+pub const LENGTH: u32 = 2;
+
+/// An image that came.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ImageFile {
+    /// css-images-3 §5.3.1 "concrete object size", where nothing says one.
+    pub size: [f64; 2],
+    /// By which who draws the page knows it.
+    pub name: u32,
+    /// Of one that is drawn in any size.
+    pub sides: Option<Sides>,
+}
+
+/// css-images-3 §5.1 "natural dimensions" of a drawing: the sides that it says, and its width over its height.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sides {
+    pub size: [Option<f32>; 2],
+    pub ratio: Option<f32>,
+}
+
+impl ImageFile {
+    pub fn of(size: [u32; 2], name: u32) -> ImageFile {
+        ImageFile {
+            size: size.map(f64::from),
+            name,
+            sides: None,
+        }
+    }
+
+    /// Of the cells that [`image`] made.
+    pub fn read(mem: &Mem, cells: List<Value>) -> ImageFile {
+        let number = |i| cells.get(mem, i).and_then(Value::as_number);
+        let said = |i| number(i).map(|v| v as f32);
+        ImageFile {
+            size: [0, 1].map(|i| number(i).expect("an image has a size")),
+            name: number(2).expect("an image has a name") as u32,
+            sides: (cells.len() > 3).then(|| Sides {
+                size: [said(3), said(4)],
+                ratio: said(5),
+            }),
+        }
+    }
+}
+
+/// The value of an image as `answer` takes it: its size and its name, and of a drawing its natural dimensions, null for one that it has not.
+pub fn image(mem: &mut Mem, file: &ImageFile) -> Value {
+    let ImageFile {
+        size: [width, height],
+        name,
+        sides,
+    } = *file;
+    let mut all = [width, height, name.into()].map(Value::number).to_vec();
+    if let Some(Sides {
+        size: [width, height],
+        ratio,
+    }) = sides
+    {
+        let said = |v: Option<f32>| v.map_or(Value::NULL, |v| Value::number(v.into()));
+        all.extend([width, height, ratio].map(said));
+    }
+    let cells = List::default().extend(mem, all);
+    Row::value(Row::of(mem, cells))
 }

@@ -107,7 +107,10 @@ pub const CONSTANTS: &[ConstantOf] = &[(
 )];
 
 fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let (target, handler) = (call.known(call.argument(0))?, call.known(call.argument(1))?);
+    let (target, handler) = (
+        call.of_sort(call.argument(0))?,
+        call.of_sort(call.argument(1))?,
+    );
     let (Some(_), Some(_)) = (target.as_object(), handler.as_object()) else {
         return Err(call.type_error("Cannot create proxy with a non-object as target or handler"));
     };

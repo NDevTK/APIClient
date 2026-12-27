@@ -104,6 +104,8 @@ ol { list-style-type: decimal; }
 dir, menu, ul { list-style-type: disc; }
 :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
 :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
+/* css-lists-3 §3.1.1 Properties Applying to ::marker */
+::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; text-transform: none; text-align: start; text-indent: 0 !important; }
 
 /* §15.3.8 Tables */
 table { display: table; }
@@ -158,14 +160,17 @@ input[type=color i] {
   padding: 1px 2px; cursor: default;
 }
 textarea {
-  white-space: pre-wrap; border: 1px solid light-dark(#767676, #858585); background-color: Field; cursor: text; padding: 2px; resize: auto;
-  column-count: initial; flex-direction: column; vertical-align: text-bottom; overflow-wrap: break-word; font-family: monospace; margin: 0;
+  white-space: pre-wrap; border: 1px solid light-dark(#767676, #858585); background-color: Field; cursor: text; padding: 2px;
+  column-count: initial; flex-direction: column; overflow-wrap: break-word; font-family: monospace; margin: 0;
 }
+/* Chrome 159 says so in place of the section's `vertical-align: text-bottom; resize: auto`. */
+textarea { overflow: auto; resize: both; }
 textarea { font-family: monospace; }
 select {
-  align-items: center; white-space: pre; color: FieldText; background-color: Field; cursor: default; border: 1px solid light-dark(#767676, #858585);
+  align-items: center; white-space: pre; color: FieldText; background-color: ButtonFace; cursor: default; border: 1px solid light-dark(#767676, #858585);
   border-radius: 0; text-wrap: nowrap;
 }
+::placeholder { color: light-dark(#757575, #a9a9a9); direction: inherit !important; pointer-events: none !important; }
 :is(input, textarea, select, button):disabled { cursor: default; }
 option { min-block-size: 1.2em; padding-block-end: 1px; padding-inline: 2px; white-space: nowrap; font-weight: normal; }
 optgroup { font-weight: bolder; }
@@ -189,9 +194,17 @@ img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain
 summary { list-style: none; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+details::-webkit-default-summary { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
+details[open]::-webkit-default-summary { list-style-type: disclosure-open; }
+details::details-content { display: block; content-visibility: hidden; }
+details[open]::details-content { content-visibility: visible; }
 marquee { display: inline-block; text-align: initial; overflow: hidden !important; }
 meter { appearance: auto; box-sizing: border-box; display: inline-block; block-size: 1em; inline-size: 5em; vertical-align: -0.2em; }
 progress { appearance: auto; box-sizing: border-box; display: inline-block; block-size: 1em; inline-size: 10em; vertical-align: -0.2em; }
+
+/* MathML Core §2.1.4 */
+math|*[dir=ltr i] { direction: ltr; }
+math|*[dir=rtl i] { direction: rtl; }
 
 /* SVG 2, appendix on the user agent style sheet, and css-transforms-1 §6 Reference box */
 svg|svg:not(:root), svg|image, svg|marker, svg|pattern, svg|symbol, svg|foreignObject { overflow: hidden; }

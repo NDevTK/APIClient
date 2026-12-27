@@ -1,18 +1,17 @@
 //! ECMAScript §24.2.4, the methods of a set that take another one.
 
-use crate::builtins::map::table;
+use crate::builtins::map::{place, table};
 use crate::builtins::{Native, array, steps};
 use crate::convert::{Unary, integer};
 use crate::iterate::next_entry;
 use crate::machine::native::{A, OWN, THIS};
-use crate::machine::{Machine, Next, Step};
-use crate::map::Map;
+use crate::machine::{Early, Machine, Next, Step};
+use crate::map::{self, Map};
 use crate::need;
 use crate::object::{Class, ObjectValue, tag::STATE};
 use crate::operate;
 use crate::realm::Intrinsic::*;
 use crate::store::Name;
-use crate::unknown::as_unknown;
 use renderer_heap::{Mem, Ref, Value};
 
 const HERE: crate::realm::Intrinsic = SetPrototype;
@@ -67,18 +66,18 @@ impl How {
 /// Entries that one step copies.
 const PIECE: usize = 128;
 
-/// Whether a table has the element, and with `adds` that it has it from now on.
-fn put(s: &mut Step<'_, '_>, map: Ref<Map>, v: Value, adds: bool) -> Option<u32> {
-    let store = s.interpreter.store;
-    let key = s.interpreter.table_key(s.mem, v);
-    let found = Map::find(store, s.mem, map, key);
-    if found.is_none() && adds {
+/// Whether a table has the element in a cell, and with `adds` that it has it from now on.
+fn put(s: &mut Step<'_, '_>, map: Ref<Map>, cell: usize, adds: bool) -> Early<Option<u32>> {
+    let place = place(s, map, cell)?;
+    if let Err(key) = place
+        && adds
+    {
         // §24.5.1 CanonicalizeKeyedCollectionKey ( key ): no element is -0.
-        let v = v.as_number().map_or(v, |v| Value::number(v + 0.0));
+        let v = map::key(s.at(cell));
         let number = Map::number(s.mem, map);
-        Map::add(store, s.mem, map, key, v, number);
+        Map::add(s.interpreter.store, s.mem, map, key, v, number);
     }
-    found
+    Ok(place.ok())
 }
 
 fn count(mem: &Mem, map: Ref<Map>) -> f64 {
@@ -195,17 +194,16 @@ fn with(s: &mut Step<'_, '_>, how: How) -> Next {
         }
         8 => {
             let has = need!(array::truth(s, s.frame[NOW]));
-            let v = s.at(ELEMENT);
             match how {
                 How::IsSubsetOf if !has => return Next::Return(Value::FALSE),
                 How::IsDisjointFrom if has => return Next::Return(Value::FALSE),
                 How::Intersection if has => {
                     let map = made(s);
-                    put(s, map, v, true);
+                    need!(put(s, map, ELEMENT, true));
                 }
                 How::Difference if has => {
                     let map = made(s);
-                    if let Some(position) = put(s, map, v, false) {
+                    if let Some(position) = need!(put(s, map, ELEMENT, false)) {
                         Map::remove(s.interpreter.store, s.mem, map, position);
                     }
                 }
@@ -228,25 +226,22 @@ fn with(s: &mut Step<'_, '_>, how: How) -> Next {
                     _ => result,
                 });
             }
-            if as_unknown(v).is_some() {
-                return Next::Gap("an element of a set that is unknown");
-            }
             let map = made(s);
-            let is_own = how != How::Union && put(s, own, v, false).is_some();
+            let is_own = how != How::Union && need!(put(s, own, NOW, false)).is_some();
             match how {
                 How::Union => {
-                    put(s, map, v, true);
+                    need!(put(s, map, NOW, true));
                 }
                 How::Intersection if is_own => {
-                    put(s, map, v, true);
+                    need!(put(s, map, NOW, true));
                 }
                 How::Difference | How::SymmetricDifference if is_own => {
-                    if let Some(position) = put(s, map, v, false) {
+                    if let Some(position) = need!(put(s, map, NOW, false)) {
                         Map::remove(s.interpreter.store, s.mem, map, position);
                     }
                 }
                 How::SymmetricDifference => {
-                    put(s, map, v, true);
+                    need!(put(s, map, NOW, true));
                 }
                 How::IsSupersetOf if !is_own => return s.to(26),
                 How::IsDisjointFrom if is_own => return s.to(26),

@@ -3,16 +3,19 @@
 
 use std::collections::BTreeSet;
 
+use apiclient_view::attack::Step;
 use apiclient_view::body::NodeValue;
 use apiclient_view::endpoint::{
     GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
 };
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, Feed, FindingRow, Param, PartKind, Provenance, RecordClass, Row,
-    RowKey,
+    ApiRow, Body, BodyContent, Feed, FindingRow, Location, Param, PartKind, Provenance,
+    RecordClass, Row, RowKey,
 };
+use apiclient_view::unknown::spelled;
 
 use crate::panel_state::{RowRef, RowTone, RowView, Section};
+use crate::poc_steps;
 use crate::record_detail;
 use crate::request_text::RequestText;
 
@@ -28,6 +31,8 @@ pub struct Record {
     /// A finding whose attack holds only where the server sends this page at another path, which follows every one that
     /// states no such claim.
     pub not_asked: bool,
+    /// A finding whose attack waits for an act of the person, which follows those that one does not hold up.
+    pub waits: bool,
     /// Whether an attacker chooses a part of it.
     pub attacker: bool,
     /// What the text filter reads, in lower case: the row's own words and the engine's.
@@ -55,7 +60,10 @@ pub fn attacker_part(a: &ApiRow) -> Option<String> {
         return Some("an attacker can make the page send this".to_owned());
     }
     let r = a.attacker.as_ref()?;
-    let mut parts: Vec<String> = r.address.iter().map(|_| "address".to_owned()).collect();
+    let mut parts: Vec<String> = Vec::new();
+    if !r.address.is_empty() {
+        parts.push("address".to_owned());
+    }
     parts.extend(r.headers.iter().map(|(name, _)| format!("header {name}")));
     if !r.body.is_empty() {
         parts.push("body".to_owned());
@@ -167,6 +175,7 @@ pub fn observed(o: &ObservedRow) -> Record {
         said,
         learned: 0,
         not_asked: false,
+        waits: false,
         attacker: false,
         text,
         members: Vec::new(),
@@ -177,7 +186,8 @@ pub fn api(a: &ApiRow) -> Record {
     let r = RequestText::new(a);
     let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
     let said = when_sent(a);
-    let mut engine: Vec<&str> = vec![&a.address, &a.partition, &a.door, &r.address];
+    let spelled = spelled(&a.address);
+    let mut engine: Vec<&str> = vec![&spelled, &a.partition, &a.door, &r.address];
     engine.extend(a.params.iter().map(|p| p.name.as_str()));
     for h in &a.headers {
         engine.push(&h.name);
@@ -212,6 +222,7 @@ pub fn api(a: &ApiRow) -> Record {
         said,
         learned: 0,
         not_asked: false,
+        waits: false,
         attacker: attacker_part(a).is_some(),
         text,
         members: Vec::new(),
@@ -227,7 +238,7 @@ pub fn finding(f: &FindingRow) -> Record {
         Some(r) => format!("{} {}", r.method, r.url),
         None => format!("through {}", f.sink),
     });
-    said.push(if record_detail::proof_address(f).is_some() {
+    said.push(if poc_steps::opened_address(&f.attack).is_some() {
         "one link proves it".to_owned()
     } else {
         "proven in several steps".to_owned()
@@ -243,9 +254,8 @@ pub fn finding(f: &FindingRow) -> Record {
         &view.main,
         &said.join("\n"),
         &f.sink,
-        &f.source,
+        &f.sources.join("\n"),
         &f.poc,
-        &f.fires_on,
         &f.partition,
         "proven",
     ]);
@@ -255,6 +265,7 @@ pub fn finding(f: &FindingRow) -> Record {
         said,
         learned: 0,
         not_asked: !f.not_asked.is_empty(),
+        waits: f.attack.iter().any(|step| matches!(step, Step::Act(_))),
         attacker: true,
         text,
         members: Vec::new(),
@@ -277,7 +288,7 @@ fn with_names(main: &str, names: &BTreeSet<&str>) -> String {
 }
 
 fn query_names(params: &[Param]) -> BTreeSet<&str> {
-    let query = params.iter().filter(|p| p.location == "query");
+    let query = params.iter().filter(|p| p.location == Location::Query);
     query.map(|p| p.name.as_str()).collect()
 }
 
@@ -381,6 +392,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         said,
         learned: 0,
         not_asked: false,
+        waits: false,
         attacker: rows.iter().any(|r| r.attacker),
         text: words.join("\n"),
         members: sent

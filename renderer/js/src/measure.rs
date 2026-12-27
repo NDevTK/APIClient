@@ -8,6 +8,7 @@ use crate::object::tag;
 use crate::operate;
 use crate::origin::{self, ALL, Bound, Cutting, Places, Split, Step};
 use crate::pattern;
+use crate::spot::Sort;
 use crate::store::Store;
 use crate::text;
 use crate::unknown::{self, Holds, Made, Question, Unknown, as_unknown, example, known};
@@ -56,6 +57,7 @@ pub fn measure(mem: &mut Mem, v: Value, of: Value, sought: Option<Value>) {
     if sought.is_some_and(|v| !text::is_text(v)) {
         return;
     }
+    unknown::always(mem, v, Sort::Number);
     let (measure, new) = mem.make::<Measure>(0);
     new.of = of;
     new.sought = sought.unwrap_or(Value::HOLE);
@@ -72,6 +74,7 @@ pub fn added(mem: &mut Mem, v: Value, a: Value, by: i32) {
     let Some(plus) = from.plus.checked_add(by) else {
         return;
     };
+    unknown::always(mem, v, Sort::Number);
     let (measure, new) = mem.make::<Measure>(0);
     (new.plus, new.of, new.root) = (plus, from.of, from.root);
     new.sought = from.sought.unwrap_or(Value::HOLE);
@@ -91,7 +94,9 @@ pub fn behind(mem: &Mem, question: Question) -> Option<(Question, bool)> {
     let (compare, a, b) = match question {
         Question::Truth(v) => (Compare::StrictNotEqual, v, Value::int(0)),
         Question::Compare(compare, a, b) => (compare, a, b),
-        Question::Nullish(_) | Question::Match(..) | Question::Json(_) => return None,
+        Question::Nullish(_) | Question::Match(..) | Question::Json(_) | Question::Is(..) => {
+            return None;
+        }
     };
     let (compare, of, k) = match (measured(mem, a), measured(mem, b)) {
         (Some(of), None) => (compare, of, known(mem, b)?),
@@ -282,7 +287,8 @@ pub fn cut(
     let at = |mem: &Mem, v| place(store, mem, of, v, negative);
     let places_of = |mem: &Mem| Some((example(mem, of)?, at(mem, places[0])?, at(mem, places[1])?));
     let Some((text, mut from, mut to)) = places_of(mem) else {
-        return unknown::derived(mem, &[of, places[0], places[1]], Value::HOLE);
+        let of = [of, places[0], places[1]];
+        return unknown::without_example(store, mem, &of, Sort::Text);
     };
     let units: Vec<u16> = text::whole(store, mem, text).units().collect();
     let at_hand = |place: Place| Place::AtHand(place.before(&units));

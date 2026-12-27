@@ -1,14 +1,18 @@
 //! The style rules of the sheets a document uses, by what an element must have for them to match, and which of them do.
 
 use crate::cascade::{NO_LAYER, Origin};
+use crate::counter_style::CounterStyles;
+use crate::invalidation::{Ask, Invalidation};
 use crate::matching::{Matcher, Matching};
 use crate::media::Machine;
 use crate::memo::Memo;
+use crate::motion;
 use crate::pseudo::{Element, State};
 use crate::selector::{Combinator, Complex, ListId, Selectors, Simple, Specificity};
 use crate::selector_parser::lowered;
 use crate::sheet::{RuleKind, Sheet};
 use crate::styles::Registry;
+use crate::value::Item;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
@@ -16,7 +20,7 @@ use renderer_dom::{Attributes, Node, node};
 use renderer_heap::Ref;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::Poll;
 use url::Url;
 
@@ -38,7 +42,7 @@ pub enum Key {
 
 impl Key {
     /// How well it tells elements apart, the best first.
-    fn rank(self) -> u32 {
+    pub(crate) fn rank(self) -> u32 {
         match self {
             Key::Id(_) => 0,
             Key::Class(_) => 1,
@@ -46,6 +50,23 @@ impl Key {
             Key::Tag(_) => 3,
             Key::Any => 4,
         }
+    }
+
+    /// That of a simple selector itself.
+    pub(crate) fn of(all: &Selectors, part: Simple) -> Option<Key> {
+        let low = |at: u32| all.cased[at as usize][1];
+        Some(match part {
+            Simple::Id(id) => Key::Id(id),
+            Simple::CasedId(id) => Key::Id(low(id)),
+            Simple::Class(class) => Key::Class(class),
+            Simple::CasedClass(class) => Key::Class(low(class)),
+            Simple::Attribute(at) => Key::Attribute(all.attributes[at as usize].lower),
+            Simple::Tag(tag) => Key::Tag(tag),
+            Simple::CasedTag(tag) => Key::Tag(low(tag)),
+            Simple::State(state) if is_rare(state) => Key::State(state),
+            Simple::Host | Simple::HostIs(_) | Simple::HostContext(_) => Key::Host,
+            _ => return None,
+        })
     }
 }
 
@@ -108,6 +129,34 @@ pub struct Used {
     pub origin: Origin,
     pub sheet: Arc<Sheet>,
     pub base: Option<Arc<Url>>,
+    /// Those of its rules that stand here, by their numbers: what names layers ahead of its imports stands before their sheets.
+    pub rules: Range<u32>,
+    /// The layers that the imports which led to it put it in, the outer one first.
+    pub layers: Arc<[InLayer]>,
+    /// What brought it, by the number that who uses it has for that, 0 for none.
+    pub from: u32,
+}
+
+impl Used {
+    /// A sheet by itself.
+    pub fn whole(origin: Origin, sheet: Arc<Sheet>, base: Option<Arc<Url>>) -> Used {
+        Used {
+            origin,
+            rules: 0..sheet.rules.len() as u32,
+            sheet,
+            base,
+            layers: Arc::new([]),
+            from: 0,
+        }
+    }
+}
+
+/// A layer that an import puts a sheet in.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum InLayer {
+    Named(Box<[Name]>),
+    /// One without a name, by the number that the import has among those of its document.
+    Alone(u32),
 }
 
 /// Where a rule stands: its sheet, its number in it, and what the cascade asks of it.
@@ -121,16 +170,37 @@ pub struct Placed {
 
 /// css-cascade-5 §6.4 Cascade Layers while the rules are read: a tree whose names stand in the order in which they come first.
 ///
-/// Residual: the layers of `@import`, and more than 65,000 of them, whose rules count as in none.
+/// Residual: more than 65,000 of them, whose rules count as in none.
 #[derive(Default)]
 struct Layers {
     /// Each with its name, none for one that nothing else can be put in, and the layers in it. The first is what holds them all.
     nodes: Vec<(Option<Name>, Vec<u16>)>,
     /// The layers that the rule stands in, each with the index behind it.
     around: Vec<(u32, u16)>,
+    /// Those of imports that have no name.
+    alone: HashMap<u32, u16, Seeded>,
 }
 
 impl Layers {
+    /// Goes into the layers that a sheet stands in, for all of it.
+    fn enter(&mut self, layers: &[InLayer]) {
+        self.around.clear();
+        for layer in layers {
+            let node = match layer {
+                InLayer::Named(name) => self.node(Some(name)),
+                InLayer::Alone(number) => match self.alone.get(number) {
+                    Some(node) => *node,
+                    None => {
+                        let node = self.node(None);
+                        self.alone.insert(*number, node);
+                        node
+                    }
+                },
+            };
+            self.around.push((u32::MAX, node));
+        }
+    }
+
     fn node(&mut self, name: Option<&[Name]>) -> u16 {
         if self.nodes.is_empty() {
             self.nodes.push((None, Vec::new()));
@@ -190,6 +260,22 @@ pub struct Rules {
     pub registered: Arc<Registry>,
     /// The names of attributes, in lower case, that are asked of what stands around an element.
     asked_around: HashSet<Name, Seeded>,
+    pub(crate) invalidation: Invalidation,
+    /// Some selector asks of the host more than whether it is that, or of what is around it.
+    pub(crate) asks_host: bool,
+    pub(crate) asks_context: bool,
+    /// The last `@keyframes` of each name, by its sheet and its place there.
+    pub(crate) keyframes: HashMap<Name, (u32, u32), Seeded>,
+    /// The `@font-face` rules, each by its sheet and its place among those of it.
+    pub faces: Vec<(u32, u32)>,
+    /// The last `@counter-style` of each name.
+    pub counters: CounterStyles,
+    /// Some declaration may name an image, and once somebody asks, the addresses of these with `Used::from` of the first sheet that
+    /// names each.
+    pub names_images: bool,
+    images: OnceLock<HashMap<String, u32, Seeded>>,
+    /// One of them has an animation or a transition begin.
+    pub moves: bool,
 }
 
 /// Selectors by their keys, while they are gathered.
@@ -248,23 +334,6 @@ struct Wants {
 }
 
 impl Wants {
-    /// That of the simple selector itself.
-    fn key(all: &Selectors, part: Simple) -> Option<Key> {
-        let low = |at: u32| all.cased[at as usize][1];
-        Some(match part {
-            Simple::Id(id) => Key::Id(id),
-            Simple::CasedId(id) => Key::Id(low(id)),
-            Simple::Class(class) => Key::Class(class),
-            Simple::CasedClass(class) => Key::Class(low(class)),
-            Simple::Attribute(at) => Key::Attribute(all.attributes[at as usize].lower),
-            Simple::Tag(tag) => Key::Tag(tag),
-            Simple::CasedTag(tag) => Key::Tag(low(tag)),
-            Simple::State(state) if is_rare(state) => Key::State(state),
-            Simple::Host | Simple::HostIs(_) => Key::Host,
-            _ => return None,
-        })
-    }
-
     /// What a selector wants from the part `from` on, where `lists` has what the lists in it do.
     fn of(all: &Selectors, lists: &[Wants], complex: Complex, from: u32) -> Wants {
         let mut wants = Wants::default();
@@ -305,7 +374,7 @@ impl Wants {
                     (of.one_of.clone(), of.own.clone(), &of.around[..])
                 }
                 None => {
-                    let key = Wants::key(all, *part);
+                    let key = Key::of(all, *part);
                     (key.map(|key| vec![key]), key.into_iter().collect(), &[][..])
                 }
             };
@@ -383,11 +452,25 @@ impl Rules {
         let mut keyed = Keyed::default();
         let mut layers = Layers::default();
         let mut registered = Registry::default();
-        for (number, Used { origin, sheet, .. }) in sheets.iter().enumerate() {
+        for (number, used) in sheets.iter().enumerate() {
+            let Used {
+                origin,
+                sheet,
+                rules: range,
+                ..
+            } = used;
             let lists = Wants::of_lists(&sheet.selectors);
-            let mut at = 0;
-            layers.around.clear();
-            while let Some(rule) = sheet.rules.get(at as usize) {
+            let parts = &sheet.selectors.parts;
+            let is_asked = parts.iter().any(|part| matches!(part, Simple::HostIs(_)));
+            let is_context = |part: &Simple| matches!(part, Simple::HostContext(_));
+            rules.asks_context |= parts.iter().any(is_context);
+            rules.asks_host |= is_asked;
+            let mut at = range.start;
+            layers.enter(&used.layers);
+            rules.moves |= sheet.declarations.iter().any(|own| motion::is_of(own.of));
+            let is_url = |item: &Item| matches!(item, Item::Url(_));
+            rules.names_images |= sheet.values.items.iter().any(is_url);
+            while let Some(rule) = sheet.rules.get(at as usize).filter(|_| at < range.end) {
                 layers.around.retain(|(behind, _)| at < *behind);
                 let goes_in = match &rule.kind {
                     RuleKind::Style(list) | RuleKind::NestedDeclarations(list) => {
@@ -422,6 +505,24 @@ impl Rules {
                         registered.insert(*name, says);
                         false
                     }
+                    RuleKind::FontFace => {
+                        let nth = sheet.faces.iter().position(|face| face.rule == at);
+                        let nth = nth.expect("each such rule was read");
+                        rules.faces.push((number as u32, nth as u32));
+                        false
+                    }
+                    RuleKind::CounterStyle(_) => {
+                        // One that says too little is none.
+                        if let Some((_, name, style)) = sheet.counters.iter().find(|of| of.0 == at)
+                        {
+                            rules.counters.own.insert(name.clone(), style.clone());
+                        }
+                        false
+                    }
+                    RuleKind::Keyframes(name) => {
+                        rules.keyframes.insert(*name, (number as u32, at));
+                        false
+                    }
                     _ => false,
                 };
                 at = if goes_in { at + 1 } else { rule.behind };
@@ -443,6 +544,8 @@ impl Rules {
             }
             rules.keys.insert(key, start..rules.entries.len() as u32);
         }
+        let inherited = rules.invalidation.inherited.iter();
+        rules.asked_around.extend(inherited);
         rules.registered = Arc::new(registered);
         rules.sheets = sheets;
         rules
@@ -487,11 +590,41 @@ impl Rules {
                 part,
                 whole,
             };
+            let ask = Ask {
+                all,
+                subject: wants.one_of.as_deref(),
+            };
+            self.invalidation.put(&ask, part..complex.end);
             match wants.one_of {
                 Some(keys) => keys.iter().for_each(|key| to.put(*key, entry)),
                 None => to.put(Key::Any, entry),
             }
         }
+    }
+
+    /// What brought the first sheet that names this image, 0 for none.
+    ///
+    /// Residual. Not covered: an image that two sheets name, which belongs to the one whose declaration won. The next diff builds: the sheet
+    /// beside the address in a computed value. Absence shows as: a `Referer` that is the other sheet's.
+    pub fn names(&self, address: &str) -> u32 {
+        let all = self.images.get_or_init(|| {
+            let mut all = HashMap::default();
+            for used in &self.sheets {
+                let values = &used.sheet.values;
+                for item in &values.items {
+                    let Item::Url(at) = item else { continue };
+                    let own = values.texts[*at as usize].to_string();
+                    // Such a one is nobody's to be told.
+                    if !own.starts_with("data:")
+                        && let Some(to) = Url::parse(&own, used.base.as_deref())
+                    {
+                        all.entry(to.as_str().to_owned()).or_insert(used.from);
+                    }
+                }
+            }
+            all
+        });
+        all.get(address).copied().unwrap_or(0)
     }
 
     pub fn sheets(&self) -> &[Used] {
@@ -501,14 +634,6 @@ impl Rules {
     /// The rule that has the number, if there are so many.
     pub fn get(&self, rule: u32) -> Option<Placed> {
         self.rules.get(rule as usize).copied()
-    }
-
-    /// css-cascade-6 §3.1: puts rules that match an element in their order in the cascade, the strongest last.
-    pub fn sort(&self, found: &mut [Found]) {
-        found.sort_by_key(|found| {
-            let of = &self.rules[found.rule as usize];
-            (of.origin, of.layer, found.specificity, found.rule)
-        });
     }
 
     pub(crate) fn asked_around(&self) -> &HashSet<Name, Seeded> {
@@ -532,6 +657,23 @@ pub struct Found {
     pub pseudo: Option<(Element, u32)>,
     pub rule: u32,
     pub specificity: Specificity,
+    /// The number of the `Rules` that it is one of, in `Scopes`.
+    pub set: u16,
+    /// Its tree seen from the element: see `context`.
+    pub context: u8,
+}
+
+/// css-cascade-6 §3.1 "Context": where the tree of a rule stands to that of the element, the weakest of the normal ones first, in the order
+/// of Chrome 159.
+pub mod context {
+    /// The shadow tree of the element itself, by `:host`.
+    pub const HOST: u8 = 0;
+    /// The one that has the slot it is in, by `::slotted()`; of slots in slots the outer ones stand below this.
+    pub const SLOT: u8 = 99;
+    /// Its own.
+    pub const OWN: u8 = 100;
+    /// That of its host, by `::part()`, and above this those around.
+    pub const PART: u8 = 101;
 }
 
 /// The rules for the elements of one chain.
@@ -567,6 +709,8 @@ pub struct Finding {
     making: Row,
     matcher: Matcher,
     asked: Asked,
+    /// The element is the host of the tree that the rules are of.
+    is_host: bool,
     found: Vec<Found>,
     /// Selectors that were followed past the index, for measurements.
     pub tried: u32,
@@ -579,6 +723,7 @@ impl Finding {
         self.runs.clear();
         (self.asked, self.done) = (Asked::Nothing, 0);
         self.making = Row::default();
+        self.is_host = false;
         let run = |key: Key| rules.keys.get(&key).cloned();
         // An element is told apart from others of its chain by its attributes and what it is.
         if rules.attributes {
@@ -611,6 +756,15 @@ impl Finding {
         }
     }
 
+    /// Begins with the host of the tree that the rules are of, which only those with `:host` match.
+    pub fn begin_host(&mut self, rules: &Rules) {
+        self.found.clear();
+        self.runs.clear();
+        (self.asked, self.done) = (Asked::Nothing, 0);
+        self.runs.extend(rules.keys.get(&Key::Host).cloned());
+        (self.row, self.is_host) = (Some(Arc::default()), true);
+    }
+
     /// The entry that is next.
     fn next(&mut self) -> Option<u32> {
         while let Some(run) = self.runs.last() {
@@ -631,8 +785,12 @@ impl Finding {
         element: Ref<Node>,
         work: &mut Work,
     ) -> Poll<&[Found]> {
-        let chain = memo.chain(of, element);
-        let (above, open) = (memo.get(chain).above, memo.get(chain).open);
+        let (chain, above, open) = if self.is_host {
+            (None, Filter::ALL, true)
+        } else {
+            let chain = memo.chain(of, element);
+            (Some(chain), memo.get(chain).above, memo.get(chain).open)
+        };
         while let Some(number) = self.next() {
             if work.is_done() {
                 return Poll::Pending;
@@ -685,6 +843,8 @@ impl Finding {
                 pseudo,
                 rule: entry.rule,
                 specificity: complex.specificity,
+                set: 0,
+                context: context::OWN,
             };
             if of_chain && beyond {
                 self.making.rest.push(number);
@@ -699,7 +859,7 @@ impl Finding {
                 None => self.done += 1,
             }
         }
-        if self.row.is_none() {
+        if let Some(chain) = chain.filter(|_| self.row.is_none()) {
             let mut row = std::mem::take(&mut self.making);
             settle(&mut row.found);
             let row = Arc::new(row);

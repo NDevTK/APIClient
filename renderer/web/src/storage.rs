@@ -115,7 +115,7 @@ pub const WINDOW: &[Built] = &[
 /// document's origin with the parser of URLs; until then a page of a `data:` address finds an empty area.
 fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Value {
     let window = window::window(interpreter, mem);
-    let kept = mem.get(window).areas[kind as usize];
+    let kept = mem.get(window).storages[kind as usize];
     if kept.as_object().is_some() {
         return kept;
     }
@@ -123,25 +123,20 @@ fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Value
     let state = Value::handle::<{ tag::STATE }, _>(of);
     let made = platform::make(interpreter, mem, Home::Storage, state);
     let made = Value::object(made);
-    mem.edit(window).areas[kind as usize] = made;
+    mem.edit(window).storages[kind as usize] = made;
     made
 }
 
-/// The area of the window, which has no object as long as no script asked for it.
+/// The area of the windows of the origin.
 fn of_window(interpreter: &Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Ref<Area> {
-    let window = window::window(interpreter, mem);
-    match mem.get(window).areas[kind as usize] {
-        Value::HOLE => {}
-        kept => {
-            let state = kept.as_object().map_or(kept, |r| platform::state(mem, r));
-            return state.as_handle::<{ tag::STATE }, _>().expect("an area");
-        }
+    let site = window::site(interpreter, mem);
+    if let Some(kept) = mem.get(site).areas[kind as usize].some() {
+        return kept;
     }
     let (items, absent) = (Map::new(mem), Map::new(mem));
     let (r, new) = mem.make::<Area>(0);
     (new.kind, new.items, new.absent) = (kind as u16, items, absent);
-    let state = Value::handle::<{ tag::STATE }, _>(r);
-    mem.edit(window).areas[kind as usize] = state;
+    mem.edit(site).areas[kind as usize] = r;
     r
 }
 
@@ -323,7 +318,7 @@ fn note(
     value: Option<Value>,
 ) {
     let store = interpreter.store;
-    visit::happened(interpreter, || Happened::Stored {
+    visit::happened(interpreter, mem, || Happened::Stored {
         kind,
         key: key.map(|key| store.text(key).to_string()),
         value: value.map(|v| {
@@ -375,6 +370,7 @@ fn visible(
     }
     let name = match key {
         Key::Index(index) => return Some(interpreter.store.name(&index.to_string())),
+        Key::Open(_) => return None,
         Key::Name(name) if name.is_symbol() => return None,
         Key::Name(name) => name,
     };

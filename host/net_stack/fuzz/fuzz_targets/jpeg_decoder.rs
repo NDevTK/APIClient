@@ -1,4 +1,4 @@
-//! The engine process's JPEG decoder over a file: its markers, tables and scans, its EXIF and its ICC profile, as
+//! The JPEG decoder over a file: its markers, tables and scans, its EXIF and its ICC profile, as
 //! common/first_picture.rs reads it.
 
 #![no_main]

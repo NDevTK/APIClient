@@ -3,7 +3,7 @@
 //! unknown: a part that has none says so.
 
 use crate::field::{choice, record};
-use crate::{Field, List, Piece, Str, Wrong, visit};
+use crate::{Credentials, Field, List, Piece, Str, Wrong, visit};
 
 /// The most bytes of a record. One that has more is not said but as a gap.
 pub const LONGEST: usize = 2 * 1024 * 1024;
@@ -22,6 +22,7 @@ choice! {
         Sighting { sighting: Sighting, } = 2,
         /// What the page did on the visit, and when, in milliseconds since it began, by its own clock.
         Did { at: u32, did: visit::Did, } = 3,
+        Finding { finding: Finding, } = 4,
     }
 }
 
@@ -68,7 +69,16 @@ record! {
     pub struct SourceOf {
         pub name: Text,
         pub class: Class,
-        /// What it held on the visit, and on this path.
+        /// Whether it holds on this path what it held on the visit.
+        pub is_visits: bool,
+        /// None where the record names only values in it by their places in JSON: the parts have those.
+        pub texts: Option<TextsOf>,
+    }
+}
+
+record! {
+    /// What a source held on the visit, and on this path.
+    pub struct TextsOf {
         pub visit: Text,
         pub held: Text,
     }
@@ -217,6 +227,56 @@ impl Field for Real {
     }
 }
 
+record! {
+    /// An attack that ran its program on the document, where every step was the page's own.
+    pub struct Finding {
+        /// Where a text became a program, in the words of the page.
+        pub sink: Str<256>,
+        /// The names of the sources that the attacker sets, in the order the page reads them.
+        pub sources: List<Text, 1024>,
+        /// How that is done: one of them at least opens the page.
+        pub steps: List<Step, 1024>,
+        /// What the page asks the attacker's server for, where that is all that was found.
+        pub request: Option<Left>,
+        /// Whether one of them is an address that the server was not asked for, which may answer another document there.
+        pub not_asked: bool,
+    }
+}
+
+record! {
+    /// A request of the page that goes to the attacker's server.
+    pub struct Left {
+        pub method: Text,
+        pub address: Text,
+        pub credentials: Credentials,
+    }
+}
+
+choice! {
+    /// What the attacker's page and server do, in their order.
+    pub enum Step {
+        /// The page opens the address, in a window of this name where that matters, and from this address of its own, all of which it has
+        /// the browser send.
+        Open { address: Text, name: Option<Text>, referrer: Option<Text>, } = 1,
+        /// The server answers a request for the address with this.
+        Serve { method: Text, address: Text, body: Text, } = 2,
+        /// The page posts to the one that it opened, once that stands, the value that this JSON text spells. `from`: the origin that it
+        /// has to have.
+        Post { data: Text, from: Text, } = 3,
+        /// The person clicks the element that this selector names.
+        Click { on: Text, } = 4,
+        /// No pointer comes to that element: the person goes to it with Tab and presses the key, which clicks it.
+        Press { on: Text, key: Key, } = 5,
+    }
+}
+
+choice! {
+    pub enum Key {
+        Enter = 1,
+        Space = 2,
+    }
+}
+
 impl Long {
     /// The bytes that its parts carry, or none where they are more than there may be.
     pub fn bytes(&self) -> Option<Vec<u8>> {
@@ -244,6 +304,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_finding_comes_back() {
+        let text = |text: &str| Text::new(text).unwrap();
+        let open = Step::Open {
+            address: text("http://a.test/"),
+            name: Some(text("<b>\u{e9}")),
+            referrer: None,
+        };
+        let serve = Step::Serve {
+            method: text("GET"),
+            address: text("//b.test/"),
+            body: text("alert(1)"),
+        };
+        let finding = Finding {
+            sink: Str::new("script.src").unwrap(),
+            sources: List::new(vec![text("window.name")]).unwrap(),
+            steps: List::new(vec![open, serve]).unwrap(),
+            request: Some(Left {
+                method: text("POST"),
+                address: text("https://b.test/"),
+                credentials: Credentials::Omit,
+            }),
+            not_asked: true,
+        };
+        let long = Long::Finding { finding };
+        assert_eq!(Long::of(&long.bytes().unwrap()), Ok(long));
+    }
+
+    #[test]
     fn a_record_comes_back() {
         let text = |text: &str| Text::new(text).unwrap();
         let place = Place {
@@ -264,8 +352,11 @@ mod tests {
             sources: List::new(vec![SourceOf {
                 name: text("reply GET https://a.test/api/me"),
                 class: Class::Other,
-                visit: text("{}"),
-                held: text("{\"user\":{\"id\":7}}"),
+                is_visits: false,
+                texts: Some(TextsOf {
+                    visit: text("{}"),
+                    held: text("{\"user\":{\"id\":7}}"),
+                }),
             }])
             .unwrap(),
             method: runs(vec![run(Some("PUT"), Vec::new())]),

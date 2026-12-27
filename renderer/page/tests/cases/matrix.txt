@@ -1,0 +1,60 @@
+# Google Chrome for Testing 159.0.8154.112
+identity matrix(1, 0, 0, 1, 0, 0) true false
+text matrix(1, 2, 3, 4, 5, 6) matrix3d(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+of matrix(1, 2, 3, 4, 5, 6) true 1,2,0,0,3,4,0,0,0,0,1,0,5,6,0,1
+of none true 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+of  true 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+of translate(3px, 4px) scale(2) true 2,0,0,0,0,2,0,0,0,0,1,0,3,4,0,1
+of rotate(90deg) translateZ(2px) false 0,1,0,0,-1,0,0,0,0,0,1,0,0,0,2,1
+of translate(1em) SyntaxError: Failed to construct 'DOMMatrix': Values must be resolvable at parse time
+of nonsense SyntaxError: Failed to construct 'DOMMatrix': Failed to parse 'nonsense'.
+of matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,2,3,4,1) false 1,0,0,0,0,1,0,0,0,0,1,0,2,3,4,1
+of translate(50%) SyntaxError: Failed to construct 'DOMMatrix': Values must be resolvable at parse time
+of rotate3d(0, 0, 1, 90deg) false 0,1,0,0,-1,0,0,0,0,0,1,0,0,0,0,1
+of initial SyntaxError: Failed to construct 'DOMMatrix': Failed to parse 'initial'.
+of [1,2] TypeError: Failed to construct 'DOMMatrix': The sequence must contain 6 elements for a 2D matrix or 16 elements for a 3D matrix.
+of [1,2,3,4,5,null] InvalidStateError: Failed to execute 'toString' on 'DOMMatrixReadOnly': DOMMatrix cannot be serialized with NaN or Infinity values.
+of 7 SyntaxError: Failed to construct 'DOMMatrix': Failed to parse '7'.
+of null SyntaxError: Failed to construct 'DOMMatrix': Failed to parse 'null'.
+from {"a":2,"m22":3} true 2,0,0,0,0,3,0,0,0,0,1,0,0,0,0,1
+from {"a":1,"m11":2} TypeError: Failed to execute 'fromMatrix' on 'DOMMatrix': Property mismatch on matrix initialization.
+from {"m13":5} false 1,0,5,0,0,1,0,0,0,0,1,0,0,0,0,1
+from {"is2D":true,"m13":5} TypeError: Failed to execute 'fromMatrix' on 'DOMMatrix': The is2D member is set to true but the input matrix is a 3d matrix.
+from {"is2D":false} false 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+from {"a":null,"m11":null} true NaN,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+from undefined true 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+translate [1,2] true 1,2,0,0,3,4,0,0,0,0,1,0,12,16,0,1
+translate [1,2,3] false 1,2,0,0,3,4,0,0,0,0,1,0,12,16,3,1
+scale [2] true 2,4,0,0,6,8,0,0,0,0,1,0,5,6,0,1
+scale [2,3,1,4,5] true 2,4,0,0,9,12,0,0,0,0,1,0,-29,-42,0,1
+scale [2,3,4] false 2,4,0,0,9,12,0,0,0,0,4,0,5,6,0,1
+scaleNonUniform [2] true 2,4,0,0,3,4,0,0,0,0,1,0,5,6,0,1
+scale3d [2,1,1,1] false 2,4,0,0,6,8,0,0,0,0,2,0,1,0,-1,1
+rotate [30] true 2.366025404,3.732050808,0,0,2.098076211,2.464101615,0,0,0,0,1,0,5,6,0,1
+rotate [30,40] false 0.766044443,1.532088886,-0.64278761,0,2.919470016,4.106889225,0.383022222,0,-0.943329601,-0.886659202,0.663413948,0,5,6,0,1
+rotate [10,20,30] false 2.223336613,3.506980604,-0.342020143,0,2.206722747,2.648317256,0.163175911,0,0.43260724,0.829157858,0.925416578,0,5,6,0,1
+rotateFromVector [1,1] true 2.828427125,4.242640687,0,0,1.414213562,1.414213562,0,0,0,0,1,0,5,6,0,1
+rotateAxisAngle [1,1,0,45] false 1.292893219,2.292893219,-0.5,0,2.707106781,3.707106781,0.5,0,-1,-1,0.707106781,0,5,6,0,1
+skewX [30] true 1,2,0,0,3.577350269,5.154700538,0,0,0,0,1,0,5,6,0,1
+skewY [30] true 2.732050808,4.309401077,0,0,3,4,0,0,0,0,1,0,5,6,0,1
+flipX [] true -1,-2,0,0,3,4,0,0,0,0,1,0,5,6,0,1
+flipY [] true 1,2,0,0,-3,-4,0,0,0,0,1,0,5,6,0,1
+inverse [] true -2,1,0,0,1.5,-0.5,0,0,0,0,1,0,1,-2,0,1
+multiply [{"a":2,"f":3}] true 2,4,0,0,3,4,0,0,0,0,1,0,14,18,0,1
+multiply [{"m13":1}] false 1,2,1,0,3,4,0,0,0,0,1,0,5,6,0,1
+translateSelf true true 1,2,0,0,3,4,0,0,0,0,1,0,12,16,0,1
+scaleSelf true true 2,4,0,0,9,12,0,0,0,0,1,0,5,6,0,1
+preMultiplySelf true true 2,2,0,0,6,4,0,0,0,0,1,0,10,9,0,1
+invertSelf true true -2,1,0,0,1.5,-0.5,0,0,0,0,1,0,1,-2,0,1
+setMatrixValue true true 3,0,0,0,0,3,0,0,0,0,1,0,0,0,0,1
+skewXSelf true true 1,2,0,0,3.176326981,4.352653961,0,0,0,0,1,0,5,6,0,1
+no inverse false NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN
+text of none InvalidStateError: Failed to execute 'toString' on 'DOMMatrixReadOnly': DOMMatrix cannot be serialized with NaN or Infinity values.
+arrays 1,2,0,0,3,4,0,0,0,0,1,0,5,6,0,1 16 matrix(1, 2, 3, 4, 5, 6)
+an array of five TypeError: Failed to execute 'fromFloat32Array' on 'DOMMatrix': The sequence must contain 6 elements for a 2D matrix or 16 elements for a 3D matrix.
+set true true false 9,2,1,0,3,4,0,0,0,0,1,0,5,8,0,1
+read only undefined
+kept {"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"m11":1,"m12":2,"m13":0,"m14":0,"m21":3,"m22":4,"m23":0,"m24":0,"m31":0,"m32":0,"m33":1,"m34":0,"m41":5,"m42":6,"m43":0,"m44":1,"is2D":true,"isIdentity":false}
+point [{"x":1,"y":2,"z":0,"w":1},{"x":3,"y":0,"z":0,"w":2},{"x":9,"y":12,"z":0,"w":1},{"x":12,"y":16,"z":0,"w":1}]
+point set 4 0 0 0 true
+names true [object DOMMatrix] true

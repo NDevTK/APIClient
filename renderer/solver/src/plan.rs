@@ -1,12 +1,13 @@
 //! From the facts of a path to searches for a text: which units of which source are sought, and what every fact says of them.
 
 use crate::fact::{Fact, Step};
-use crate::way::Source;
+use crate::sources::{Source, Sources};
 use renderer_base::{Text, decode};
 use renderer_js::origin::{ALL, Bound, Cutting, Places};
 use renderer_js::store::Name;
 use renderer_js::unknown::Holds;
 use renderer_string_domain::{Cut, Question, Split, Stage, Test, is_counted};
+use std::rc::Rc;
 
 /// Some units of what a source holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,14 +51,53 @@ pub(crate) struct Plan {
     left: Vec<Part>,
     /// Whether finding none proves that no text leads there, whatever the other sources hold.
     pub proves: bool,
+    /// The one thing that is asked, for a source whose text is to make a given one: with that all other facts are given.
+    only: Option<Rc<Fact>>,
+    /// What is asked beside, though no path has to have it: another plan seeks without.
+    wish: Option<Rc<Fact>>,
 }
 
 impl Plan {
+    /// Seeks nothing: the text is found.
+    pub fn ready(source: Name) -> Plan {
+        Plan {
+            source,
+            kind: Kind::Whole,
+            left: Vec::new(),
+            proves: false,
+            only: None,
+            wish: None,
+        }
+    }
+
+    /// The same with this beside.
+    pub fn wishing(&self, wish: Rc<Fact>) -> Plan {
+        Plan {
+            proves: false,
+            wish: Some(wish),
+            ..self.clone()
+        }
+    }
+
+    /// Seeks the text of the first source of the fact with nothing but that and what the source can hold.
+    pub fn only(fact: Fact, of: &Sources) -> Option<Plan> {
+        let source = fact.sources().next()?;
+        let to = self::source(of, source).held.len() as u32;
+        Some(Plan {
+            source,
+            kind: Kind::Whole,
+            left: vec![Part { from: 0, to }],
+            proves: false,
+            only: Some(Rc::new(fact)),
+            wish: None,
+        })
+    }
+
     /// What is sought for the last fact, one plan after the other: in each source it is about, the others staying as they are.
     ///
     /// Residual: a pair of texts that leads there only together is not found, and the arm runs with its answer given. The diff
     /// that seeks the texts of a fact's sources at once finds it; the tests over scripts made by chance count such pages.
-    pub fn all(last: &Fact, of: &[Source]) -> Vec<Plan> {
+    pub fn all(last: &Fact, of: &Sources) -> Vec<Plan> {
         let mut plans: Vec<Plan> = Vec::new();
         for source in last.sources() {
             if plans.iter().all(|plan| plan.source != source) {
@@ -67,7 +107,7 @@ impl Plan {
         plans
     }
 
-    fn of(last: &Fact, name: Name, of: &[Source]) -> Vec<Plan> {
+    fn of(last: &Fact, name: Name, of: &Sources) -> Vec<Plan> {
         let source = source(of, name);
         let whole = Part {
             from: 0,
@@ -96,6 +136,8 @@ impl Plan {
             kind,
             left,
             proves,
+            only: None,
+            wish: None,
         };
         let mut plans = Vec::new();
         if parts != [whole] {
@@ -109,11 +151,13 @@ impl Plan {
     }
 
     /// The questions about the next part to be found, where the source holds this text. None of the texts that were tried has it.
-    pub fn questions(&self, held: &Text, of: &[Source], tried: &[(Name, Text)]) -> Vec<Question> {
+    pub fn questions(&self, held: &Text, of: &Sources, tried: &[(Name, Text)]) -> Vec<Question> {
         let part = *self.left.last().expect("a plan that is not at its end");
         let source = source(of, self.source);
         let mut questions = Vec::new();
-        for fact in source.facts.iter() {
+        let is_asked = |fact: &&Rc<Fact>| self.only.is_none() || fact.number.is_none();
+        let facts = source.facts.iter().filter(is_asked);
+        for fact in facts.chain(&self.only).chain(&self.wish) {
             let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
                 continue;
             };
@@ -160,7 +204,7 @@ impl Plan {
     }
 
     /// A few units that the facts about the source name, and one that they do not.
-    pub fn letters(&self, of: &[Source]) -> Vec<u16> {
+    pub fn letters(&self, of: &Sources) -> Vec<u16> {
         let source = source(of, self.source);
         let known = source.facts.iter().flat_map(|fact| {
             let test = match &fact.test {
@@ -188,9 +232,9 @@ impl Plan {
     }
 }
 
-fn source(of: &[Source], name: Name) -> &Source {
-    let source = of.iter().find(|source| source.name == name);
-    source.expect("a text says it came from a source the path has read")
+fn source(of: &Sources, name: Name) -> &Source {
+    of.get(name)
+        .expect("a text says it came from a source the path has read")
 }
 
 /// How the text of a fact comes from the units that are sought.
@@ -211,7 +255,7 @@ struct Sought {
 
 impl Sought {
     /// `None` where the text is not made of these units and others that are known.
-    fn of(fact: &Fact, name: Name, part: Part, held: &Text, of: &[Source]) -> Option<Sought> {
+    fn of(fact: &Fact, name: Name, part: Part, held: &Text, of: &Sources) -> Option<Sought> {
         /// Of a text put together so far.
         enum Made {
             Known(Vec<u16>),

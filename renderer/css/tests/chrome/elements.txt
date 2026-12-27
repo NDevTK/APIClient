@@ -192,3 +192,5 @@ text-align: end
 user-select: none
 cursor: pointer
 visibility: hidden
+= <!doctype html><html id=e><style>html{display:contents}</style>
+display: block

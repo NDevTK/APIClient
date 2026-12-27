@@ -23,8 +23,8 @@ const SPLITS_FILE: &str = "profile.splits";
 pub struct RecordStore {
     /// The solver panel's rows.
     feed: Feed,
-    /// How often each gap was come to, by partition and construct.
-    gap_totals: HashMap<(String, Construct), u64>,
+    /// How many pages came to each gap, by partition and construct, and whether one did on the visit's path.
+    gap_totals: HashMap<(String, Construct), (u64, bool)>,
     /// The guesses of an endpoint's unknowns the reader split.
     splits: Splits,
     /// The API records by endpoint.
@@ -68,18 +68,28 @@ impl RecordStore {
         }
     }
 
-    /// What a page that is solved came to and that is not built, and how often pages of its origin came to it.
-    pub fn lacks(&mut self, partition: &str, construct: Construct) -> u64 {
+    /// What a page that is solved came to and that is not built. `on_visit`: on the path that a visit takes. `is_again`: this page came
+    /// to it before, on another. Whether no page of its origin did yet, or none on the visit's path where this one does.
+    pub fn lacks(
+        &mut self,
+        partition: &str,
+        construct: Construct,
+        on_visit: bool,
+        is_again: bool,
+    ) -> bool {
         let of = (partition.to_owned(), construct.clone());
-        let total = self.gap_totals.entry(of).or_insert(0);
-        *total += 1;
-        let total = *total;
+        let (total, visits) = self.gap_totals.entry(of).or_insert((0, false));
+        let is_new = *total == 0 || on_visit && !*visits;
+        *total += u64::from(!is_again);
+        *visits |= on_visit;
+        let (reached, on_visit) = (*total, *visits);
         self.feed.upsert(Row::Gap(GapRow {
             partition: partition.to_owned(),
             construct,
-            reached: total,
+            reached,
+            on_visit,
         }));
-        total
+        is_new
     }
 
     /// An exchange of the person's world, which the zone recorded, added to the row of each endpoint it was sent to, with
@@ -261,9 +271,9 @@ mod tests {
     use super::*;
     use apiclient_view::endpoint::{Operation, RequestKind, template_text};
     use apiclient_view::identity::{Identity, Kind};
-    use apiclient_view::surface::{
-        AddressRoot, AttackerPart, PartKind, Provenance, RecordClass, Root, Segment, UrlAuthority,
-    };
+    use apiclient_view::surface::{AttackerPart, PartKind, Provenance, RecordClass, UrlAuthority};
+    use apiclient_view::unknown::{How, Read, Span, Unknown};
+    use fetch_metadata::Destination;
     use std::path::PathBuf;
 
     const PAGE: &str = "https://a.test";
@@ -293,15 +303,25 @@ mod tests {
         }
     }
 
-    /// A record of the page whose address is `parts`, each the page's bytes or an unknown spelled `{...}`.
+    /// A record of the page whose address is `parts`, each the page's bytes or an unknown, `{<source>.<member>}`.
     fn record(digest: u128, parts: &[&str]) -> ApiRow {
-        let spans = parts.iter().map(|part| Segment {
-            text: (*part).to_owned(),
-            provenance: Provenance::Derived,
-            root: match part.starts_with('{') {
-                true => Root::Other("state".to_owned()),
-                false => Root::Literal,
-            },
+        let read = |of: &str| {
+            let (source, member) = of.split_once('.').expect("a source and a member");
+            Read {
+                source: source.to_owned(),
+                is_attackers: false,
+                path: vec![member.to_owned()],
+                how: How::Same,
+            }
+        };
+        let spans = parts.iter().map(|part| {
+            let of = part.strip_prefix('{').and_then(|of| of.strip_suffix('}'));
+            of.map_or(Span::own(*part), |of| Span {
+                text: None,
+                unknown: Some(Unknown {
+                    reads: vec![read(of)],
+                }),
+            })
         });
         let resolved = match parts[0] {
             whole if whole.starts_with("https:") => Some(whole.to_owned()),
@@ -316,16 +336,13 @@ mod tests {
             },
             class: RecordClass::PlainApi,
             kind: RequestKind::Call,
-            method: "GET".to_owned(),
-            address: parts.concat(),
-            address_spans: spans.collect(),
+            method: Span::own("GET"),
+            address: spans.collect(),
             resolved,
             operations: Vec::new(),
             operations_by_example: false,
             provenance: Provenance::Derived,
             door: "fetch".to_owned(),
-            address_class: "concrete".to_owned(),
-            address_root: AddressRoot::Concrete,
             attacker: None,
             credentials: Vec::new(),
             destinations: Vec::new(),
@@ -351,7 +368,7 @@ mod tests {
         let mut s = dir.open();
         let u = "https://a.test/api/me";
         s.solved(record(A, &[u]), 0);
-        let x = || observed::tests::exchange("GET", u, "", "application/json");
+        let x = || observed::tests::exchange("GET", u, Destination::None, "application/json");
         assert!(s.observed(x(), Some(4)).len() == 1);
         assert!(s.observed(x(), Some(2)).is_empty());
         let of = |f: fn(&Row) -> bool| s.feed().rows().filter(|r| f(r)).count();
@@ -367,7 +384,12 @@ mod tests {
 
     /// The endpoint of the records that takes what the page sent to `url`, with every observed address its row names.
     fn taken(s: &RecordStore, url: &str) -> Option<(String, Vec<String>)> {
-        let own = observed::tests::key_of(&observed::tests::exchange("GET", url, "", ""));
+        let own = observed::tests::key_of(&observed::tests::exchange(
+            "GET",
+            url,
+            Destination::None,
+            "",
+        ));
         let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(own)) else {
             panic!("the page sent a request to {url}")
         };
@@ -386,7 +408,10 @@ mod tests {
         let dir = Scratch::new("join");
         let mut s = dir.open();
         let sent = |s: &mut RecordStore, u: &str| {
-            s.observed(observed::tests::exchange("GET", u, "", ""), None);
+            s.observed(
+                observed::tests::exchange("GET", u, Destination::None, ""),
+                None,
+            );
         };
         let (order, shoe, fresh) = (
             "https://a.test/orders/42",
@@ -474,7 +499,7 @@ mod tests {
         };
         let a = row(&s);
         assert_eq!(a.sent_here, SentHere::default());
-        let mut x = observed::tests::exchange("POST", u, "", "application/json");
+        let mut x = observed::tests::exchange("POST", u, Destination::None, "application/json");
         x.headers = vec![("Client-Id".to_owned(), "k1".to_owned())];
         s.observed(x.clone(), None);
         let here = SentHere {
@@ -494,7 +519,12 @@ mod tests {
         let mut s = dir.open();
         let gql = |body: &str| Exchange {
             body: Some(body.as_bytes().to_vec()),
-            ..observed::tests::exchange("POST", "https://a.test/gql", "", "application/json")
+            ..observed::tests::exchange(
+                "POST",
+                "https://a.test/gql",
+                Destination::None,
+                "application/json",
+            )
         };
         let new = s.observed(
             gql(r#"[{"operationName":"A"},{"operationName":"B"}]"#),
@@ -503,7 +533,7 @@ mod tests {
         assert_eq!(new.len(), 2);
         assert_eq!(s.observed(gql(r#"[{"operationName":"B"}]"#), None).len(), 0);
         let of = |id: u128, operations: &[&str]| ApiRow {
-            method: "POST".to_owned(),
+            method: Span::own("POST"),
             operations: operations
                 .iter()
                 .map(|value| Operation {
@@ -544,7 +574,7 @@ mod tests {
         let mut s = dir.open();
         let file = "149e9513-01fa-4fb0-aad4-566afd725d1b.jpg.webp";
         let url = format!("https://a.test/1024/live/{file}");
-        let x = observed::tests::exchange("GET", &url, "image", "image/webp");
+        let x = observed::tests::exchange("GET", &url, Destination::Image, "image/webp");
         s.observed(x.clone(), None);
         let key = observed::tests::key_of(&x);
         assert_eq!(
@@ -573,7 +603,9 @@ mod tests {
         let url = |id: u32| format!("https://a.test/y/{id}/wins");
         s.solved(record(A, &[&url(2024)]), 0);
         s.solved(record(B, &[&url(2025)]), 0);
-        let x = |id: u32| observed::tests::exchange("GET", &url(id), "", "application/json");
+        let x = |id: u32| {
+            observed::tests::exchange("GET", &url(id), Destination::None, "application/json")
+        };
         for (id, document) in [(2024, 1), (2025, 2), (2024, 3)] {
             s.observed(x(id), Some(document));
         }
@@ -660,14 +692,17 @@ mod tests {
         let gap = || Construct {
             message: "m".to_owned(),
         };
-        assert_eq!((s.lacks("o", gap()), s.lacks("o", gap())), (1, 2));
-        assert_eq!(s.lacks("p", gap()), 1);
+        assert!(s.lacks("o", gap(), false, false));
+        assert!(!s.lacks("o", gap(), false, false));
+        assert!(s.lacks("o", gap(), true, true));
+        assert!(s.lacks("p", gap(), true, false));
         let rows: Vec<_> = s.feed().rows().cloned().collect();
         let row = |partition: &str, reached| {
             Row::Gap(GapRow {
                 partition: partition.to_owned(),
                 construct: gap(),
                 reached,
+                on_visit: true,
             })
         };
         assert_eq!(rows.len(), 2);

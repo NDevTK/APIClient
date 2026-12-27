@@ -125,8 +125,8 @@ mod tests {
     use crate::cert::internal::platform_trust_snapshot::PlatformTrustRecord;
     use crate::pki::test_helpers::read_cert_chain_from_file;
     use crate::pki::trust_store_collection::TrustStoreCollection;
-    use crate::ssl::bytestring::{CBS_ASN1_PRINTABLESTRING, CBS_ASN1_UTF8STRING};
     use crate::test::cert_builder::{CertBuilder, build_name_with_common_name_of_type};
+    use crypto::bytestring::{CBS_ASN1_PRINTABLESTRING, CBS_ASN1_UTF8STRING};
 
     /// TrustStoreCollectionTest's fixture, from the key-rollover chains.
     struct Certs {

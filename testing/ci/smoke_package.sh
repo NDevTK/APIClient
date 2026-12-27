@@ -21,8 +21,8 @@ judge() {
   timeout -s INT -k 30 "$seconds" "$@" > "$log" 2>&1
   echo "stopped with status $? after at most $seconds s"
   grep -E '^@E |panicked|DFAIL' "$log" | head -n 20
-  grep -E '^\[host\] @(SEED|SOLVING|SOLVED|SOLVERGONE|GAP|FOUND) ' "$log" | cut -c 1-300
-  grep '^\[host\] @SOLVING ' "$log" | grep -F '"solved":true' | grep -q -F "$host" && ! grep -q '^\[host\] @SOLVERGONE ' "$log"
+  grep -E '^\[host\] @(SEED|SOLVING|SOLVED|SOLVERGONE|PAGEGONE|GAP|FOUND) ' "$log" | cut -c 1-300
+  grep '^\[host\] @SOLVING ' "$log" | grep -F '"solved":true' | grep -q -F "$host" && ! grep -qE '^\[host\] @(SOLVER|PAGE)GONE ' "$log"
 }
 # Two starts on one profile (host/src/process_singleton.rs), the host's arguments but its seed given: the second hands
 # its address to the first and ends with status 0, and the first loads it.

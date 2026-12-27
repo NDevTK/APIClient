@@ -96,11 +96,13 @@ async function renderer() {
   const fixed = readFileSync(root + 'recursion.txt', 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => {
     const [name, reason] = l.split(': ');
     if (!reason) die(`renderer/recursion.txt names ${l} without its reason`);
-    return { name, reason, met: false };
+    /* `<_>` stands for whatever a type is made over. */
+    const is = new RegExp(`^${name.split('<_>').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('<.+>')}$`);
+    return { name, is, met: false };
   });
-  const test = (cwd) => execFileSync('cargo', ['test', '--no-run', '--quiet', '--message-format=json'], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
   /* The renderer's tests link the crates beside it that it uses; the rasterizer has only its own. */
-  const built = test(root) + test(fileURLToPath(new URL('../raster/', import.meta.url)));
+  const built = execFileSync('cargo', ['test', '-p', 'renderer-*', '-p', 'raster', '--no-run', '--quiet', '--message-format=json'],
+                             { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
   const programs = built.split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((m) => m.executable).filter(Boolean);
   if (!programs.length) die('cargo named no test program');
   const bad = new Set();
@@ -114,7 +116,7 @@ async function renderer() {
       const names = execFileSync('c++filt', comp, { encoding: 'utf8' }).trim().split('\n').map((n) => n.replace(/\[[0-9a-f]+\]/g, ''));
       /* A library's own cycle over a closure of ours has our name in its type alone; if the closure is in it, by itself. */
       if (!names.some((n) => /^<?(renderer_|cookies::|math::|fonts::|raster::|unicode::|url::)/.test(n))) continue;
-      const known = fixed.find((f) => names.includes(f.name));
+      const known = fixed.find((f) => names.some((n) => f.is.test(n)));
       if (known) known.met = true; else bad.add(names.join(' -> '));
     }
   }

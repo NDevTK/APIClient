@@ -1,0 +1,8 @@
+const show = v => v === undefined ? "undefined" : v === null ? "null" : Array.isArray(v) ? "[" + v.map(show).join() + "]" : v instanceof Date ? "Date " + v.getTime() : v instanceof ArrayBuffer ? "bytes " + new Uint8Array(v)
+  : v instanceof IDBRecord ? "record " + show(v.key) + " " + show(v.primaryKey) + " " + show(v.value) : v instanceof DOMException ? v.name + ": " + v.message : typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype ? "{" + Object.keys(v).map(k => k + ":" + show(v[k])).join() + "}"
+  : typeof v === "object" && Symbol.iterator in v ? "<" + [...v].map(show).join() + ">" : typeof v === "string" ? JSON.stringify(v) : String(v);
+const say = (name, run) => { try { print(name, show(run())); } catch (error) { print(name, "threw", error.name + ": " + error.message); } };
+const done = request => new Promise(resolve => { request.onsuccess = () => resolve(show(request.result)); request.onerror = event => { event.preventDefault(); event.stopPropagation(); resolve("error " + show(request.error)); }; });
+const tell = async (name, run) => { try { print(name, await done(run())); } catch (error) { print(name, "threw", error.name + ": " + error.message); } };
+const over = transaction => new Promise(resolve => { transaction.oncomplete = () => resolve("complete"); transaction.onabort = () => resolve("abort " + show(transaction.error)); });
+const open = (name, version, upgrade) => new Promise(resolve => { const request = indexedDB.open(name, version); request.onupgradeneeded = event => upgrade && upgrade(request.result, request.transaction, event); request.onsuccess = () => resolve(request.result); request.onerror = event => { event.preventDefault(); resolve(request.error); }; });

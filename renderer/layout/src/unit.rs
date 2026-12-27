@@ -12,10 +12,18 @@ const ONE: f32 = 64.0;
 impl LayoutUnit {
     pub const ZERO: LayoutUnit = LayoutUnit(0);
     pub const MAX: LayoutUnit = LayoutUnit(i32::MAX);
+    /// The least that there is.
+    pub const LEAST: LayoutUnit = LayoutUnit(1);
+    /// Less than any sum of lengths.
+    pub const NONE: LayoutUnit = LayoutUnit(i32::MIN / 4);
 
     /// Cut towards zero.
     pub fn of(pixels: f32) -> LayoutUnit {
         LayoutUnit((pixels * ONE) as i32)
+    }
+
+    pub fn floor_of(pixels: f32) -> LayoutUnit {
+        LayoutUnit((pixels * ONE).floor() as i32)
     }
 
     pub fn ceil_of(pixels: f32) -> LayoutUnit {
@@ -24,6 +32,16 @@ impl LayoutUnit {
 
     pub fn round_of(pixels: f32) -> LayoutUnit {
         LayoutUnit((pixels * ONE).round() as i32)
+    }
+
+    /// The nearest to so many pixels.
+    pub fn nearest(pixels: f64) -> LayoutUnit {
+        LayoutUnit((pixels * 64.0).round() as i32)
+    }
+
+    /// Cut towards zero.
+    pub fn cut(pixels: f64) -> LayoutUnit {
+        LayoutUnit((pixels * 64.0) as i32)
     }
 
     pub const fn whole(pixels: i32) -> LayoutUnit {
@@ -43,6 +61,14 @@ impl LayoutUnit {
         LayoutUnit::of(self.float() * percent / 100.0)
     }
 
+    /// As much more or less as one length is of another.
+    pub fn scaled(self, by: LayoutUnit, of: LayoutUnit) -> LayoutUnit {
+        let of = i64::from(of.0);
+        debug_assert!(of != 0, "a length is a share of one that is something");
+        let length = i64::from(self.0) * i64::from(by.0) / of;
+        LayoutUnit(length.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
+    }
+
     pub fn half(self) -> LayoutUnit {
         self.over(2)
     }
@@ -50,6 +76,12 @@ impl LayoutUnit {
     /// Cut towards zero.
     pub fn over(self, parts: i32) -> LayoutUnit {
         LayoutUnit(self.0 / parts)
+    }
+
+    /// That of so many alike.
+    pub fn of_many(self, count: u32) -> LayoutUnit {
+        let all = i64::from(self.0) * i64::from(count);
+        LayoutUnit(all.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     }
 
     /// So many times it, cut towards zero.

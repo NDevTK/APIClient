@@ -11,7 +11,7 @@ use crate::platform;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::buffer::buffer_of;
-use renderer_js::builtins::{Call, Stop};
+use renderer_js::builtins::{Call, Stop, typed_array};
 use renderer_js::bytes::{Bytes, Element, Window};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Class, Object, ObjectValue, Row};
@@ -265,6 +265,12 @@ pub fn decoded(store: &Store, mem: &mut Mem, state: List<Value>, given: Value) -
     is_ascii.then_some(said)
 }
 
+/// Whether it is a Uint8Array.
+pub fn is_array(mem: &Mem, v: Value) -> bool {
+    let r = typed_array::typed(mem, v);
+    r.is_some_and(|r| Window::of(mem, r).element == Element::Uint8)
+}
+
 /// A new Uint8Array of the bytes.
 pub fn array(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> Ref<Object> {
     let window = Window {
@@ -389,7 +395,9 @@ fn of_utf8(given: &[u8]) -> (Vec<u16>, usize, &[u8]) {
 /// The same of UTF-16: a surrogate that ends the bytes is left with them.
 fn of_utf16(given: &[u8], unit: fn([u8; 2]) -> u16) -> (Vec<u16>, usize, &[u8]) {
     let units: Vec<u16> = given
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| unit([pair[0], pair[1]]))
         .collect();
     let mut end = units.len();

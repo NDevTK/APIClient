@@ -92,10 +92,10 @@ pub const CHILD: &[Built] = &[
     steps("replaceWith", 5, |s| beside(s, Side::Replaces)),
     does("remove", |call| {
         let this = call.this_node();
-        if !call.mem.get(this).parent().is_none() {
-            tree::remove(call.mem, this);
+        if call.mem.get(this).parent().is_none() {
+            return Ok(Value::UNDEFINED);
         }
-        Ok(Value::UNDEFINED)
+        tree::remove_for(call, this, Value::UNDEFINED)
     }),
 ];
 
@@ -175,7 +175,7 @@ fn beside(s: &mut Step<'_, '_>, side: Side) -> Next {
             _ => s.mem.get(r).next(),
         };
         let mut sibling = step(this);
-        while sibling.some().is_some_and(&is_given) {
+        while sibling.some().is_some_and(is_given) {
             sibling = step(sibling);
         }
         s.set(PARENT, Value::object(parent));

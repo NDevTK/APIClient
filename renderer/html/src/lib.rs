@@ -32,10 +32,19 @@ use renderer_js::text::{self, Laying, PIECE};
 use state::{Step, flag};
 use std::sync::Arc;
 
+/// What HTML has the entity of this name stand for, which is one that a document of XHTML may use: HTML §14.2 Parsing XML documents.
+pub fn entity(name: &str) -> Option<String> {
+    let mut found = entities::Match::new();
+    let all = name.bytes().chain(*b";").enumerate();
+    let is_one = all.fold(true, |is_one, (at, c)| is_one && found.take(at, c));
+    (is_one && usize::from(found.length) == name.len() + 1).then(|| found.characters().collect())
+}
+
 /// Why a parser rests.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rest {
-    /// The work given is done.
+    /// The work given is done, or an iframe was made, whose own document comes before what is behind it, or an element that may have
+    /// a style sheet, for which the parser may have to wait.
     Quantum,
     /// The world is to be traced before the next step.
     Full,

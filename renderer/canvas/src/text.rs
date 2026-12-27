@@ -1,0 +1,120 @@
+//! The glyphs of a text as paths, each filled by itself as Chrome's are.
+//!
+//! Residual. Not covered: a glyph's coverage kept by its face, size and place, so each is filled anew wherever it stands. The next diff
+//! builds: that cache in `raster`. Absence shows as: a page of much text whose tiles take longer than Chrome's by a multiple.
+//!
+//! Residual. Not covered: how Skia rounds the outline of a glyph above 256 pixels, of which the curves are off by a part of a pixel. The
+//! next diff builds: that outline, measured. Absence shows as: soft edges on such a letter that differ from Chrome's by up to 40 of 255.
+
+use fonts::{Drawing, Face, Piece};
+use raster::matrix::Matrix;
+use raster::path::{Path, Point, Step};
+
+/// Above this size Chrome draws the outline that a glyph has at `LARGE`, made larger.
+const MASKED: f32 = 256.0;
+const LARGE: f32 = 64.0;
+
+/// How a text is drawn under a map.
+#[derive(Clone, Copy, Debug)]
+pub struct Set {
+    matrix: Matrix,
+    /// The size of the text.
+    own: f32,
+    /// The size that outlines are asked for in, and the map from there to the screen but for its shift.
+    size: f32,
+    rest: Matrix,
+    /// Whether each glyph is a mask, which stands at certain places only.
+    pub is_masked: bool,
+}
+
+impl Set {
+    /// A text of this size, whose baseline is a line of the coordinates that `matrix` leads from.
+    pub fn new(size: f32, matrix: &Matrix) -> Set {
+        // SkScalerContextRec::computeMatrices: the font is made as high as it is on the screen, and what is left is a turn, a slant and
+        // how much wider it is than high.
+        let across = (matrix.a * matrix.a + matrix.b * matrix.b).sqrt();
+        let high = match across > 0.0 {
+            true => ((matrix.a * matrix.d - matrix.b * matrix.c) / across).abs(),
+            false => 0.0,
+        };
+        let is_masked = high > 0.0 && size * high <= MASKED;
+        let drawn = match is_masked {
+            true if high != 1.0 => size * high,
+            true => size,
+            false => LARGE,
+        };
+        let by = size / drawn;
+        let rest = Matrix {
+            e: 0.0,
+            f: 0.0,
+            ..*matrix
+        };
+        Set {
+            matrix: *matrix,
+            own: size,
+            size: drawn,
+            rest: match drawn == size {
+                true => rest,
+                false => rest.after(&Matrix::scale(by, by)),
+            },
+            is_masked,
+        }
+    }
+
+    /// The outline of a glyph on the screen, none for one that is drawn otherwise.
+    pub fn outline(&self, face: &Face, glyph: u16, at: [f32; 2]) -> Option<Path> {
+        let origin = self.origin(at);
+        let place = |[x, y]: [f32; 2]| origin + self.rest.map(Point::new(x, y));
+        drawn(face, glyph, self.size, place)
+    }
+
+    /// The same of a line along the outline, which `line` draws in the coordinates of the text.
+    pub fn lined(
+        &self,
+        face: &Face,
+        glyph: u16,
+        at: [f32; 2],
+        line: impl FnOnce(Path) -> Path,
+    ) -> Option<Path> {
+        let origin = self.origin(at);
+        let path = drawn(face, glyph, self.own, |[x, y]| Point::new(x, y))?;
+        let onto = Matrix {
+            e: origin.x,
+            f: origin.y,
+            ..self.matrix
+        };
+        Some(line(path).mapped(&onto))
+    }
+
+    /// SkGlyphPositionRoundingSpec: a mask stands at a quarter of a pixel along the baseline and on a whole one across it, and at a quarter
+    /// of one both ways where that is neither a row nor a column.
+    fn origin(&self, at: [f32; 2]) -> Point {
+        let origin = self.matrix.map(Point::new(at[0], at[1]));
+        let quarter = |v: f32| (v * 4.0 + 0.5).floor() / 4.0;
+        let whole = |v: f32| (v + 0.5).floor();
+        match (self.is_masked, self.matrix.b == 0.0, self.matrix.a == 0.0) {
+            (false, _, _) => origin,
+            (true, true, _) => Point::new(quarter(origin.x), whole(origin.y)),
+            (true, false, true) => Point::new(whole(origin.x), quarter(origin.y)),
+            (true, false, false) => Point::new(quarter(origin.x), quarter(origin.y)),
+        }
+    }
+}
+
+/// The outline of a glyph at a size, each of its points where `place` has it.
+fn drawn(face: &Face, glyph: u16, size: f32, place: impl Fn([f32; 2]) -> Point) -> Option<Path> {
+    let Drawing::Outline(pieces) = face.drawing(glyph, size) else {
+        return None;
+    };
+    let mut path = Path::new();
+    for piece in pieces {
+        match piece {
+            Piece::Move(to) => path.move_to(place(to)),
+            Piece::Line(to) => path.line_to(place(to)),
+            Piece::Quad(points) => path.go(Step::Quadratic(points.map(&place))),
+            Piece::Cubic(points) => path.go(Step::Cubic(points.map(&place))),
+            Piece::Close => path.close(),
+        }
+    }
+    Some(path)
+}

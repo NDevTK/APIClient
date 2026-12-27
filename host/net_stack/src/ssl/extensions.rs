@@ -2,7 +2,6 @@
 //! server's extensions are checked against, and the parsers of the extensions a server returns (RFC 8446 §4.2
 //! Extensions) in its ServerHello or EncryptedExtensions.
 
-use super::bytestring::Cbs;
 use super::client_hello::ext;
 use super::handshake::SslHandshake;
 use super::ssl_config::{TLS1_3_VERSION, is_post_quantum_group};
@@ -10,6 +9,7 @@ use super::tls_record::{
     Reason, SSL_AD_DECODE_ERROR, SSL_AD_HANDSHAKE_FAILURE, SSL_AD_ILLEGAL_PARAMETER,
     SSL_AD_INTERNAL_ERROR, SSL_AD_UNSUPPORTED_EXTENSION, Ssl3State, SslError,
 };
+use crypto::bytestring::Cbs;
 
 /// BoringSSL's kExtensions table, in its order: the extension permutation shuffles these indices, so an entry
 /// Chrome never sends still occupies its slot. ClientHello builders exist for the entries Chrome's configuration

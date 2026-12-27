@@ -6,7 +6,7 @@ use super::ct_serialization::encode_tree_leaf;
 use super::signed_certificate_timestamp::{Origin, SignedCertificateTimestamp, SignedEntryData};
 use super::x509_certificate::X509Certificate;
 use crate::base::time::Time;
-use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;
+use crypto::sha::sha256::Sha256Ctx;
 
 /// MerkleTreeLeaf: a version 1 timestamped_entry leaf, its entry type the signed entry's.
 #[derive(Clone, Debug, PartialEq, Eq)]

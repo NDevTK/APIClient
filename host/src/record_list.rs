@@ -19,14 +19,15 @@ use crate::panel_state::{
     Sort, Tab,
 };
 use crate::person_send::Speaker;
+use crate::poc_steps;
 use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines};
 use crate::record_row::{self, Record};
 use crate::send_form::{SendForm, SendView};
 use crate::text_filter::Words;
 
-/// A row's place in the list: its heading, whether it rests on a claim about the server, its sort value (its address where
+/// A row's place in the list: its heading, whether it rests on a claim about the server and whether it waits for the person, its sort value (its address where
 /// that sorts, and the order the product learned it in), and the row.
-type Place = (Heading, bool, (String, u64), RowKey);
+type Place = (Heading, [bool; 2], (String, u64), RowKey);
 
 /// What a section's rows come to, so a state is drawn from the rows in view and no others.
 #[derive(Debug, Default)]
@@ -237,7 +238,7 @@ impl RecordList {
             String::new()
         };
         let h = self.heading_of(key, r);
-        (h, r.not_asked, (by, r.learned), key.clone())
+        (h, [r.not_asked, r.waits], (by, r.learned), key.clone())
     }
 
     /// Whether the person's filter and the attacker's one let `r` stand in the list.
@@ -556,7 +557,7 @@ impl RecordList {
                         .collect()
                 })
                 .unwrap_or_default(),
-            open: matches!(row, Some(Row::Finding(f)) if record_detail::proof_address(f).is_some()),
+            open: matches!(row, Some(Row::Finding(f)) if poc_steps::opened_address(&f.attack).is_some()),
             said: self.said.clone(),
         })
     }
@@ -587,7 +588,7 @@ impl RecordList {
             .as_ref()
             .filter(|_| std::mem::take(&mut self.open))?;
         match feed.get(key)? {
-            Row::Finding(f) => record_detail::proof_address(f),
+            Row::Finding(f) => poc_steps::opened_address(&f.attack).map(str::to_owned),
             _ => None,
         }
     }
@@ -819,9 +820,10 @@ mod tests {
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, ApiRow, AttackerPart, AttackerRoots, Domain, Example, FindingRow, LeftRequest,
-        Param, PartKind, Provenance, RecordClass, RequestPart, Root, Segment, UrlAuthority,
+        ApiRow, AttackerPart, AttackerRoots, Domain, Example, FindingRow, LeftRequest, Location,
+        Param, PartKind, Provenance, RecordClass, RequestPart, UrlAuthority,
     };
+    use apiclient_view::unknown::{Span, spelled};
 
     fn api(digest: u128, address: &str) -> Row {
         Row::Api(Box::new(ApiRow {
@@ -832,21 +834,14 @@ mod tests {
             },
             class: RecordClass::PlainApi,
             kind: RequestKind::Call,
-            method: "GET".to_owned(),
-            address: address.to_owned(),
+            method: Span::own("GET"),
+            address: vec![Span::own(address)],
             resolved: None,
             operations: vec![],
             operations_by_example: false,
             sent_here: Default::default(),
-            address_spans: vec![Segment {
-                text: address.to_owned(),
-                provenance: Provenance::Observed,
-                root: Root::Literal,
-            }],
             provenance: Provenance::Observed,
             door: "fetch".to_owned(),
-            address_class: "concrete".to_owned(),
-            address_root: AddressRoot::Concrete,
             attacker: None,
             credentials: vec![Some("include".to_owned())],
             destinations: vec![],
@@ -931,8 +926,8 @@ mod tests {
                 address: format!("https://a.test/{path}"),
                 params: vec![Param {
                     name: "q".to_owned(),
-                    location: "query".to_owned(),
-                    value_class: "concrete".to_owned(),
+                    location: Location::Query,
+                    unknown: None,
                     examples: vec![value("b%20c"), value("a")],
                     domain: Domain::default(),
                 }],
@@ -973,18 +968,16 @@ mod tests {
                 "innerHTML"
             }
             .to_owned(),
-            source: "location.hash".to_owned(),
+            sources: vec!["location.hash".to_owned()],
             poc: "x".to_owned(),
-            fires_on: "f".to_owned(),
             request,
-            acts: None,
             input_class: vec![],
             not_asked: if not_asked {
                 vec![RequestPart::Path]
             } else {
                 vec![]
             },
-            attack: "[]".to_owned(),
+            attack: Vec::new(),
         }))
     }
 
@@ -1014,7 +1007,7 @@ mod tests {
             unreachable!()
         };
         a.attacker = Some(AttackerRoots {
-            address: Some("location.hash".to_owned()),
+            address: vec!["location.hash".to_owned()],
             headers: vec![],
             body: vec![],
             victim_act: false,
@@ -1084,7 +1077,7 @@ mod tests {
         let Row::Api(mut post) = api(2, "/orders") else {
             unreachable!()
         };
-        post.method = "POST".to_owned();
+        post.method = Span::own("POST");
         post.credentials = vec![None];
         put(&mut feed, Row::Api(post));
         l.fold(&feed);
@@ -1151,7 +1144,7 @@ mod tests {
         ];
         let q = &mut users.requests[0].params;
         let mut id = q[0].clone();
-        (id.name, id.location) = ("users id".to_owned(), "path".to_owned());
+        (id.name, id.location) = ("users id".to_owned(), Location::Path);
         q.insert(0, id);
         let many = record_detail::observed_address(&users);
         assert_eq!(many, "/users/<user id>?q=b%20c", "it held several values");
@@ -1276,7 +1269,7 @@ mod tests {
             let Row::Api(mut a) = api(d, a) else {
                 unreachable!()
             };
-            a.resolved = Some(a.address.clone());
+            a.resolved = Some(spelled(&a.address));
             put(&mut feed, Row::Api(a));
         }
         l.fold(&feed);
@@ -1600,11 +1593,7 @@ mod tests {
         let left = LeftRequest {
             method: "POST".to_owned(),
             url: "https://attacker.test/x".to_owned(),
-            address_class: "concrete".to_owned(),
-            destination: String::new(),
-            destination_signal: "value",
-            credentials: "include".to_owned(),
-            url_authority: UrlAuthority::Found("token".to_owned()),
+            credentials: "include",
         };
         feed.upsert(finding_row(1, Some(left), false));
         l.fold(&feed);

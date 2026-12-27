@@ -1,0 +1,72 @@
+# Google Chrome for Testing 159.0.8154.112
+version 0 threw TypeError: Failed to execute 'open' on 'IDBFactory': The version provided must not be 0.
+version bad threw TypeError: Failed to execute 'open' on 'IDBFactory': Value is outside the 'unsigned long long' value range.
+version text threw TypeError: Failed to execute 'open' on 'IDBFactory': Value is not of type 'unsigned long long'.
+no name threw TypeError: Failed to execute 'open' on 'IDBFactory': 1 argument required, but only 0 present.
+made 0 1
+1 ["one 1"]
+request success at IDBRequest 2 false false
+again error at IDBRequest 2 true true
+tx error at IDBRequest 3 true true
+db error at IDBRequest 3 true true
+behind error at IDBRequest 2 true true
+tx error at IDBRequest 3 true true
+db error at IDBRequest 3 true true
+tx abort at IDBTransaction 2 true false
+abort ConstraintError: Key already exists in the object store. AbortError: The transaction was aborted, so the request cannot be fulfilled. true true done true
+db abort at IDBTransaction 3 true false
+left []
+onerror Uncaught Error: mine
+abort AbortError: Uncaught exception in event handler.
+put then threw TransactionInactiveError: Failed to execute 'put' on 'IDBObjectStore': The transaction has finished.
+abort then threw InvalidStateError: Failed to execute 'abort' on 'IDBTransaction': The transaction has finished.
+db abort at IDBTransaction 3 true false
+aborted error at IDBRequest 2 true true
+db error at IDBRequest 3 true true
+abort null AbortError: The transaction was aborted, so the request cannot be fulfilled. null
+db abort at IDBTransaction 3 true false
+in jobs complete
+too late threw TransactionInactiveError: Failed to execute 'put' on 'IDBObjectStore': The transaction has finished.
+4
+put behind commit threw TransactionInactiveError: Failed to execute 'put' on 'IDBObjectStore': The transaction has finished.
+commit again threw InvalidStateError: Failed to execute 'commit' on 'IDBTransaction': The transaction has finished.
+abort behind commit threw InvalidStateError: Failed to execute 'abort' on 'IDBTransaction': The transaction has finished.
+committed success at IDBRequest 2 false false
+complete
+empty complete
+late threw InvalidStateError: Failed to execute 'objectStore' on 'IDBTransaction': The transaction has finished.
+empty again complete
+getter threw TransactionInactiveError: Failed to execute 'put' on 'IDBObjectStore': The transaction is not active.
+still "pending"
+complete
+prevented
+db error at IDBRequest 3 true true
+complete
+write 1, write over, read "w", read 2 "w", read over, read 2 over, write 2 1, write 2 over, read 3 "w2"
+[object IDBDatabase] TypeError: Failed to execute 'open' on 'IDBFactory': The version provided must not be 0.
+VersionError: The requested version (4) is less than the existing version (5).
+old versionchange at IDBDatabase 2 false false
+upgrade blocked 5 6 pending null [object IDBVersionChangeEvent]
+closing
+upgrade upgradeneeded 5 6 done versionchange [object IDBVersionChangeEvent]
+upgrade success undefined undefined done null [object Event]
+6 null null 5 [object IDBOpenDBRequest]
+versionchange 6 null true
+deleted [object IDBVersionChangeEvent] 6 null undefined done
+deleted none [object IDBVersionChangeEvent] 0 null undefined
+["one 1"]
+in it done
+three AbortError: Version change transaction was aborted in upgradeneeded event handler. done null
+result undefined
+0 <> s <>
+dead threw InvalidStateError: Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.
+["one 1"]
+<"c","d">
+abort at db <"a","b"> 1 a <>
+AbortError: Version change transaction was aborted in upgradeneeded event handler.
+1 <"a","b"> [1]
+error AbortError: The connection was closed.
+4 [5,6]
+no index ConstraintError: Unable to add key to index 'u': at least one key does not satisfy the uniqueness requirements.
+AbortError: Version change transaction was aborted in upgradeneeded event handler.
+0 upgradeneeded, 0 success, 0 versionchange, 1 upgradeneeded, 1 success

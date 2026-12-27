@@ -9,8 +9,8 @@ use super::ct_log_verifier_util::hash_nodes;
 use super::merkle_audit_proof::MerkleAuditProof;
 use super::merkle_consistency_proof::MerkleConsistencyProof;
 use crate::base::time::Time;
-use crate::crypto::fipsmodule::sha::sha256::{Sha256Ctx, sha256};
 use crate::test::ct_test_util::*;
+use crypto::sha::sha256::{Sha256Ctx, sha256};
 
 /// kEmptyTreeHash: the SHA-256 of an empty Merkle tree.
 fn get_empty_tree_hash() -> Vec<u8> {

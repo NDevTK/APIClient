@@ -1,0 +1,64 @@
+# Google Chrome for Testing 159.0.8154.112
+no rule SyntaxError: Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule 'foo'.
+no text SyntaxError: Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule ''.
+far IndexSizeError: Failed to execute 'insertRule' on 'CSSStyleSheet': The index provided (9) is larger than the maximum index (2).
+two SyntaxError: Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule 'a{} b{}'.
+spaces 0
+open 0
+first "z { color: red; }"
+import behind HierarchyRequestError: Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to insert the rule.
+namespace behind InvalidStateError: Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to insert the rule
+layer 0
+charset SyntaxError: Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '@charset "x";'.
+unknown SyntaxError: Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '@foo{}'.
+all "@layer a; | z { color: red; } | q { } | a { color: red; } | @media print {\n  b { top: 0px; }\n}"
+none there IndexSizeError: Failed to execute 'deleteRule' on 'CSSStyleSheet': The index provided (99) is larger than the maximum index (4).
+gone undefined
+same [true,true,true]
+says ["text/css",null,true,null,null,null,false,"T",true,null]
+list [3,true,null,null,true,3,"[object StyleSheetList]"]
+rules [4,null,null,4,"[object CSSRuleList]",true,false]
+addRule [-1,"kk { top: 1px; }"]
+addRule of nothing -1
+removeRule undefined
+a rule [true,null,1]
+taken out [null,"q { }","q"]
+no setter "q { }"
+still written "zz { color: blue; }"
+group [1,"b { top: 0px; }",true,true,4]
+into a group 1
+no rule in a group SyntaxError: Failed to execute 'insertRule' on 'CSSGroupingRule': the rule 'foo' is invalid and cannot be parsed.
+far in a group IndexSizeError: Failed to execute 'insertRule' on 'CSSGroupingRule': the index 7 must be less than or equal to the length of the rule list.
+declarations in a group SyntaxError: Failed to execute 'insertRule' on 'CSSGroupingRule': the rule 'top:0' is invalid and cannot be parsed.
+import in a group HierarchyRequestError: Failed to execute 'insertRule' on 'CSSGroupingRule': '@import' rules cannot be inserted inside a group rule.
+none in a group IndexSizeError: Failed to execute 'deleteRule' on 'CSSGroupingRule': the index 9 is greater than the length of the rule list.
+the group "@media print {\n  b { top: 0px; }\n  u { }\n}"
+out of a group ["@media print {\n  u { }\n}",null,"b { top: 0px; }","u { }"]
+selector ".m, .n {\n  color: red;\n  & .l { top: 0px; }\n}"
+no selector ".m, .n"
+style ".m, .n {\n  color: blue; top: 3px !important;\n  & .l { top: 0px; }\n}"
+style as a text [".m, .n {\n  left: 1px;\n  & .l { top: 0px; }\n}",1,"left","1px"]
+into a style rule 0
+deeper [".m, .n {\n  left: 1px;\n  & .o { }\n  & .l { top: 9px; }\n}",true,"& .l",true,true]
+no import SyntaxError: Failed to execute 'insertRule' on 'CSSStyleSheet': Can't insert @import rules into a constructed stylesheet.
+made [0,null,null,null,false,1]
+replaceSync ["b { } | c { top: 1px; }",null,"a { }"]
+replaceSync of another NotAllowedError: Failed to execute 'replaceSync' on 'CSSStyleSheet': Can't call replaceSync on non-constructed CSSStyleSheets.
+replace of another promise
+a function TypeError: Failed to construct 'CSSStyleSheet': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+the interface above TypeError: Failed to construct 'StyleSheet': Illegal constructor
+adopted [0,true,true]
+adopts ["auto","2px",true,3]
+changed ["1px","5px","6px"]
+disabled ["auto","6px"]
+adopts none made NotAllowedError: Failed to set the 'adoptedStyleSheets' property on 'Document': Can't adopt non-constructed stylesheets.
+adopts no sheet TypeError: Failed to set the 'adoptedStyleSheets' property on 'Document': Failed to convert value to 'CSSStyleSheet'.
+adopts no list TypeError: Failed to set the 'adoptedStyleSheets' property on 'Document': The provided value cannot be converted to a sequence.
+pushed [1,"7px"]
+popped "auto"
+a style element [null,1,"8px",false,"9px",null,"auto",null,null]
+moved false
+a sheet that is disabled ["4px","auto",5]
+many ["49px","39px","p { top: 7px; }"]
+refused NotAllowedError Failed to execute 'replace' on 'CSSStyleSheet': Can't call replace on non-constructed CSSStyleSheets.
+replaced true 2

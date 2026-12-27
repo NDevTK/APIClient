@@ -4,7 +4,8 @@
 //!
 //! Residual: `referrer`, `referrerPolicy` and `priority` are read and go no further. Who sends a request
 //! computes its Referer from the document's policy; until the messages carry these, a page that names them asks as if it had not.
-//! Residual: a signal that is aborted once the request is on its way changes nothing. It comes with `Cancel`.
+//! Residual. Not covered: a request whose signal is aborted is still answered, though nobody hears of it. The next diff builds: the
+//! message `Cancel`. Absence shows as: the network goes on with what the page gave up.
 
 use crate::abort;
 use crate::address::{self, Resolved};
@@ -18,7 +19,7 @@ use crate::streams::body as stream;
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
-use renderer_js::builtins::{Call, Stop};
+use renderer_js::builtins::{Call, Stop, promise};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
@@ -110,6 +111,13 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         how.redirect = word(store, call.mem, redirect, &REDIRECTS);
     }
     let r = Request::new(call.interpreter, call.mem, address, how);
+    let written = match from {
+        Some(from) => call.mem.get(from).written,
+        None => input,
+    };
+    if written != Value::HOLE {
+        request::keep_written(store, call.mem, r, written);
+    }
     if let Some(from) = from {
         let of = call.mem.get(from);
         let (method, integrity, signal) = (of.method, of.integrity, of.signal);
@@ -205,6 +213,22 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
     Ok(r)
 }
 
+/// The request that a RequestInfo stands for, for a member that takes no init.
+pub fn named_by(s: &mut Step<'_, '_>, input: Value) -> Result<Ref<Request>, Next> {
+    let init = Row::value(Row::of(s.mem, List::default()));
+    let (this, callee) = (s.at(B), s.object(A));
+    let mut call = Call {
+        interpreter: s.interpreter,
+        mem: s.mem,
+        this,
+        arguments: &[],
+        new_target: Value::UNDEFINED,
+        callee,
+        with: Value::HOLE,
+    };
+    wanted(&mut call, input, init).map_err(crate::member::next)
+}
+
 fn this(call: &Call<'_, '_>) -> Ref<Request> {
     let this = call.this.as_object();
     let this = this.expect("`this` is checked before an algorithm runs");
@@ -264,11 +288,13 @@ pub const REQUEST: &[Built] = &[
         let of = s.mem.get(r);
         let (address, how, method) = (of.address, of.how(), of.method);
         let (integrity, signal, keepalive) = (of.integrity, of.signal, of.keepalive);
+        let written = of.written;
         let headers = Headers::copy(s.mem, of.headers);
         let r = Request::new(s.interpreter, s.mem, address, how);
         let new = s.mem.edit(r);
         (new.method, new.headers, new.body) = (method, headers, body);
         (new.integrity, new.signal, new.keepalive) = (integrity, signal, keepalive);
+        new.written = written;
         let r = platform::make(s.interpreter, s.mem, Home::Request, request::value(r));
         Next::Return(Value::object(r))
     }),
@@ -301,6 +327,8 @@ pub const WINDOW: &[Built] = &[steps("fetch", 1, |s| {
     }
     let promise = s.interpreter.new_promise(s.mem);
     s.mem.edit(r).promise = promise;
+    let signal = s.mem.get(r).signal;
+    abort::rejects(s.mem, signal, promise);
     let body = s.mem.get(r).body;
     if body.as_object().is_some() {
         match stream::take(s, body) {
@@ -360,6 +388,7 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
         ..How::FETCH
     };
     let r = Request::new(s.interpreter, s.mem, to, how);
+    request::keep_written(store, s.mem, r, address);
     let headers = s.mem.get(r).headers;
     if let Some(kind) = kind {
         body::typed(store, s.mem, headers, &kind);
@@ -376,6 +405,11 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
 pub fn fetched(s: &mut Step<'_, '_>) -> Next {
     let r = request::request(s.at(A));
     let (promise, answer) = (s.mem.get(r).promise, s.mem.get(r).answer);
+    if !promise::is_pending(s.mem, promise) {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let signal = s.mem.get(r).signal;
+    abort::rejects_no_more(s.mem, signal, promise);
     let (what, throws) = if answer == Value::NULL {
         let error = s.interpreter.type_error(s.mem, "Failed to fetch");
         (error, Value::TRUE)

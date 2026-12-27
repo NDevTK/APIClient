@@ -9,11 +9,11 @@
 //! 7250's server_certificate_type, which Chrome's client does not send. Absence shows as nothing for a session a
 //! connection of this client made, since none negotiates a raw public key.
 
-use super::bytestring::{
+use super::ssl_session::SslSession;
+use crypto::bytestring::{
     Asn1Tag, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OCTETSTRING,
     CBS_ASN1_SEQUENCE, Cbb, CbbResult, Cbs,
 };
-use super::ssl_session::SslSession;
 
 /// kVersion: the SSLSession structure's version.
 const K_VERSION: u64 = 1;

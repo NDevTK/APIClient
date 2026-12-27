@@ -65,8 +65,14 @@ fn run(source: &str, server: Server, late: bool, ceiling: usize) -> Run {
         }
     }
     let ended = explorer.ended.iter();
-    let mut printed: Vec<_> = ended.map(|end| end.printed.clone()).collect();
-    assert_eq!(explorer.threw(), [""; 0]);
+    // What was read of a reply prints as an unknown with its text.
+    let text = |line: &String| match line.strip_prefix("unknown(reply ") {
+        Some(rest) => rest.split_once(") ").expect("its text").1.to_owned(),
+        None => line.clone(),
+    };
+    let printed = ended.map(|end| end.printed.iter().map(text).collect::<Vec<_>>());
+    let mut printed: Vec<_> = printed.collect();
+    assert_eq!(explorer.threw, []);
     let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
     assert_eq!(gaps, [""; 0]);
     printed.sort();
@@ -83,7 +89,7 @@ fn run(source: &str, server: Server, late: bool, ceiling: usize) -> Run {
 fn check(source: &str, server: Server, printed: &[&[&str]], asked: &[&str]) -> usize {
     let mut lost = 0;
     for late in [false, true] {
-        let run = run(source, server, late, 1 << 32);
+        let run = run(source, server, late, 1 << 33);
         assert_eq!(run.printed, printed, "{late}: {source}");
         assert_eq!(run.asked, asked, "{late}: {source}");
         lost = run.lost;
@@ -104,7 +110,7 @@ fn an_answer_comes_when_it_took_its_time() {
 fn an_answer_is_every_path_s_that_asked_the_same() {
     let source = "if (name === 'a') print('true'); else print('false');
         fetch('one').then(r => { print(r.status); return fetch('one'); }).then(r => print(r.ok));";
-    let run = run(source, echo, false, 1 << 32);
+    let run = run(source, echo, false, 1 << 33);
     for first in ["false", "true"] {
         let printed = vec![first.to_owned(), "200".to_owned(), "true".to_owned()];
         assert!(run.printed.contains(&printed), "{:?}", run.printed);
@@ -150,8 +156,8 @@ fn worlds_that_are_made_again_have_their_answers() {
         })
     };
     let (free, short) = (
-        run(source, all, false, 1 << 32),
-        run(source, all, true, 1 << 26),
+        run(source, all, false, 1 << 33),
+        run(source, all, true, 1 << 27),
     );
     assert!(free.printed.len() >= 8, "{:?}", free.printed);
     assert_eq!(free.printed, short.printed);
@@ -194,7 +200,7 @@ fn the_visit_alone_says_what_it_does() {
     let (mut happened, mut left) = (Vec::new(), Vec::new());
     for (_, did) in &explorer.did {
         match did {
-            Did::Here(of) => happened.push(of),
+            Did::Here(of) => happened.push(&of.what),
             Did::Left(Left::To { sent, .. }) => {
                 left.push(sent.address.trim_start_matches(ADDRESS));
             }
@@ -204,12 +210,28 @@ fn the_visit_alone_says_what_it_does() {
     let others = happened.iter().copied().filter(|of| !stored(of));
     let others: Vec<&Happened> = others.collect();
     let title = Happened::Title("t".to_owned());
+    let icon = Happened::Icon("https://a.test/favicon.ico".to_owned());
     assert_eq!(
         others,
-        [&title, &Happened::ContentLoaded, &Happened::Loaded]
+        [&title, &Happened::ContentLoaded, &Happened::Loaded, &icon]
     );
     assert_eq!(happened.iter().copied().filter(stored).count(), 300);
     assert_eq!(left, ["next"]);
     // The others are records, which say how their paths came to be.
     assert_eq!(explorer.records.len(), 2);
+}
+
+/// A proof that no text leads somewhere is asked of the page itself, from a read before its load. What the page does there is no visit's.
+#[test]
+fn what_a_proof_runs_is_not_the_visit() {
+    let store = renderer_page::store();
+    let markup = "<script>var h = location.hash, n = 0; onload = () => setTimeout(() => {
+        if (h.length > 5) { if (h === '#a') { n = 1; } } var t = setInterval(() => { if (++n > 300) clearInterval(t); }, 1); }, 1);</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {}
+    assert!(explorer.counts.proven > 0, "{:?}", explorer.counts);
+    let is_load =
+        |(_, did): &&(f64, Did)| matches!(did, Did::Here(of) if of.what == Happened::Loaded);
+    assert_eq!(explorer.did.iter().filter(is_load).count(), 1);
 }

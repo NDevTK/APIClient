@@ -11,6 +11,7 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, *};
+use crate::realm::realm_value;
 use crate::store::{CONFIGURABLE, Name, PLAIN};
 use renderer_heap::{List, Mem, Ref, Value};
 
@@ -191,20 +192,25 @@ pub enum Reaction {
     Resumes,
     /// An asynchronous generator that has ended, for the value of its `return`.
     Ended,
-    /// A machine of the host: its number, and what it is given in front of the value and of whether that was thrown.
+    /// A machine of the host: its number, and what it is given in front of the value and of whether that was thrown. The realm that ran
+    /// when it began to wait, which `react` puts behind them, runs it.
     Runs,
 }
 
-/// The kinds of a job, which its `Row` begins with.
+/// The kinds of a job, which its `Row` begins with, or with a realm for a microtask that is a machine.
 const REACTS: i32 = 0;
 const RESOLVES: i32 = 1;
 /// It calls a function: HTML §8.1.7.2 "queue a microtask" by script.
 const CALLS: i32 = 2;
-/// A microtask that is a machine.
-const RUNS: i32 = 3;
 
 pub fn is_promise(mem: &Mem, v: Value) -> bool {
     v.as_object().is_some_and(|r| mem.get(r).is(Class::Promise))
+}
+
+/// §27.2.6 [[PromiseIsHandled]]: nobody is told that the promise is rejected.
+pub fn handle(mem: &mut Mem, promise: Value) {
+    let r = promise.as_object().expect("a promise");
+    mem.edit(r).set_own_cell(HANDLED, Value::TRUE);
 }
 
 pub fn is_pending(mem: &Mem, promise: Value) -> bool {
@@ -233,10 +239,24 @@ fn job_of(mem: &mut Mem, job: &[Value]) -> Value {
 
 impl Interpreter<'_> {
     /// HTML §8.1.7.2 "queue a microtask", for who has no interpreter at hand: the path's queue, and a job that runs the machine, to
-    /// be pushed to it as often as it shall run.
+    /// be pushed to it as often as it shall run. It does in the realm that runs now.
     pub fn microtask(&self, mem: &mut Mem, machine: Machine) -> (Ref<Row>, Value) {
-        let job = job_of(mem, &[Value::int(RUNS), Value::int(machine.number())]);
+        let job = job_of(
+            mem,
+            &[realm_value(self.realm), Value::int(machine.number())],
+        );
         (mem.get(self.path).jobs, job)
+    }
+
+    /// The same, once, with these operands.
+    pub fn queue_machine<const N: usize>(
+        &self,
+        mem: &mut Mem,
+        machine: Machine,
+        given: [Value; N],
+    ) {
+        let job = [realm_value(self.realm), Value::int(machine.number())];
+        self.enqueue(mem, &[&job[..], &given].concat());
     }
 
     /// A new promise of the realm's own class, pending.
@@ -305,9 +325,19 @@ impl Interpreter<'_> {
         self.conclude(mem, promise, REJECTED, reason);
     }
 
+    /// Web IDL §3.2.24.1 "mark as handled".
+    pub fn be_quiet(&self, mem: &mut Mem, promise: Value) {
+        let r = promise.as_object().expect("a promise");
+        mem.edit(r).set_own_cell(HANDLED, Value::TRUE);
+    }
+
     /// ECMAScript §27.2.5.4.1 PerformPromiseThen ( promise, onFulfilled, onRejected [ , resultCapability ] ).
     pub fn react(&self, mem: &mut Mem, promise: Value, reaction: &[Value; 4]) {
-        let list = List::default().extend(mem, *reaction);
+        let mut reaction = *reaction;
+        if reaction[0] == Value::int(Reaction::Runs as i32) {
+            reaction[3] = realm_value(self.realm);
+        }
+        let list = List::default().extend(mem, reaction);
         let reaction = Row::value(Row::of(mem, list));
         let r = promise.as_object().expect("a promise");
         let object = mem.get(r);
@@ -426,6 +456,16 @@ pub fn settle(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// The machine of this number runs next, in the realm.
+fn run_in(s: &mut Step<'_, '_>, realm: Value, machine: Value, given: [Value; 3]) -> Next {
+    let number = machine.as_int().expect("a machine's number");
+    if realm == realm_value(s.interpreter.realm) {
+        return s.run_last(Machine::of(number), given);
+    }
+    let [a, b, c] = given;
+    s.run_last(Machine::InRealm, [realm, machine, a, b, c])
+}
+
 /// Runs a job: §27.2.2.1 NewPromiseReactionJob ( reaction, argument ) and §27.2.2.2 NewPromiseResolveThenableJob (
 /// promiseToResolve, thenable, then ).
 pub fn job(s: &mut Step<'_, '_>) -> Next {
@@ -435,9 +475,8 @@ pub fn job(s: &mut Step<'_, '_>) -> Next {
     let resolves = s.at(A) == Value::int(RESOLVES);
     match s.stage() {
         0 if s.at(A) == Value::int(CALLS) => tail(s.at(B), Value::UNDEFINED, Args::NONE),
-        0 if s.at(A) == Value::int(RUNS) => {
-            let machine = s.at(B).as_int().expect("a machine's number");
-            s.run_last(Machine::of(machine), [])
+        0 if s.at(A).as_int().is_none() => {
+            run_in(s, s.at(A), s.at(B), [2, 3, 4].map(|i| s.at(A + i)))
         }
         0 if resolves => {
             let promise = s.at(B);
@@ -473,8 +512,8 @@ pub fn job(s: &mut Step<'_, '_>) -> Next {
                 return s.run_last(Machine::Drain, [first, value, Value::TRUE, how]);
             }
             if kind == Value::int(Reaction::Runs as i32) {
-                let machine = Machine::of(first.as_int().expect("a machine's number"));
-                return s.run_last(machine, [part(2), value, Value::boolean(rejected)]);
+                let given = [part(2), value, Value::boolean(rejected)];
+                return run_in(s, part(3), first, given);
             }
             let handler = part(if rejected { 3 } else { 2 });
             s.set(REJECT, Value::boolean(rejected));
@@ -595,8 +634,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, NOW, 1)
         }
         1 => {
-            let above = s.at(NOW).as_object();
-            let above = above.unwrap_or(s.interpreter.intrinsic(s.mem, PromisePrototype));
+            let above = s.class_above(NOW);
             let promise = s.interpreter.promise_under(s.mem, above);
             s.set(PROMISE, promise);
             let [resolve, reject] = s.interpreter.resolving(s.mem, promise);

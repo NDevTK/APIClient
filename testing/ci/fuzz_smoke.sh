@@ -3,12 +3,9 @@
 # (libFuzzer coverage, debug assertions on, no sanitizer, so the pinned stable toolchain builds it) and run for
 # $2 seconds from its checked-in corpus, new inputs going to a scratch directory so the corpus stays as checked
 # in, with the target's libFuzzer dictionary where dict/<target>.dict carries Chromium's. A crash leaves its input in fuzz/artifacts/<target>, quoted in the step's output. The result file is $1.
-# The host's build scripts name their artifacts by the source revision (host/build_revision.rs), so it is set here.
 set -u
 out="$1" seconds="$2"
 cd "$(dirname "$0")/../../host" || exit 2
-APICLIENT_REVISION="$(node ../tools/host_build.mjs --revision)" || exit 2
-export APICLIENT_REVISION
 . ../testing/ci/report.sh
 report_open "$out" "host fuzz smoke"
 step "cargo-fuzz" cargo install cargo-fuzz --version 0.13.2 --locked

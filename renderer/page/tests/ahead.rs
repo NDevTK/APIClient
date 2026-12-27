@@ -5,7 +5,7 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Answer, Pages, Reply, Rest, Use, Visit};
+use renderer_page::{Answer, ImageFile, Pages, Reply, Rest, Use, Visit};
 
 /// The pages asks, each with how many scripts had printed by then, and what it printed. `parts`: how the markup comes.
 fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
@@ -26,7 +26,7 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             Rest::Input => {
@@ -53,6 +53,10 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                 let part = Value::name(store.name(part).0);
                 Parser::feed(&mut world.mem, parser, part);
             }
+            // A frame, in which a lazy image is near, comes before the server's next answer.
+            Rest::Waits {
+                time: Some(time), ..
+            } if open.is_empty() || time < 17.0 => pages.pass(&mut world, time),
             Rest::Waits { .. } => {
                 let (of, name) = open.remove(0);
                 let kind = if name.ends_with(".css") {
@@ -61,7 +65,7 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                     "text/javascript"
                 };
                 let answer = match of.purpose {
-                    Use::Image | Use::LazyImage => Answer::Image(1, 1),
+                    Use::Image | Use::LazyImage => Answer::Image(ImageFile::of([1; 2], 1)),
                     _ => Answer::Reply(Reply {
                         url: format!("https://a.test/{name}"),
                         status: 200,
@@ -70,7 +74,7 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                         ..Reply::default()
                     }),
                 };
-                pages.answer(&mut world, of.id, answer);
+                pages.answer(&mut world, of.id, of.id, answer);
             }
             Rest::Done => break,
             rest => panic!("{rest:?}"),

@@ -19,8 +19,9 @@ until you allow it for that origin. `SECURITY.md` has the full model.
 ## The window
 
 The page's title stands on top, and below it back, forward, reload or stop, and the address, which you can type in. The count at
-the right of the address, or F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it
-wider. The page's own place beside it is still empty: the new engine runs pages and does not draw them yet, so a page takes no clicks.
+the right of the address, or F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to
+make it wider. The page stands beside it and takes clicks, the wheel and the keys, once you have clicked in it. Of images
+it draws PNG, JPEG, GIF, WebP and SVG, the first picture of an animation alone; AVIF is not built.
 
 | Tab | What it lists |
 |---|---|
@@ -37,8 +38,8 @@ sent from the panel.
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
-Not built yet: the page's picture and clicks in it, more than one tab, the places that attacker input reached without a proof, the
-events that others can cause, and a view of the worlds a run forked.
+Not built yet: selecting and copying in the page, AVIF images, more than one tab, the places that attacker input reached
+without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 
@@ -123,7 +124,8 @@ The packages for Linux, Windows and macOS are built by GitHub (`.github/workflow
 out/apiclient-host --user-data-dir <profile directory> [--additional-trust-anchors <pem>] --window --seed https://example.com/
 ```
 
-The engine is new and does not draw pages yet: the window shows what the solver finds on the page, as text.
+The page and the solver's work on it are two processes, so the page draws and scrolls while the solver runs, and either may end without
+the other.
 
 Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions lives there.
 
@@ -136,12 +138,12 @@ solves what was proven (`@FOUND`), the requests their code composes (`@RECORD`) 
 |---|---|
 | `renderer/` | The engine: JavaScript, DOM, HTML, CSS, the event loop and the solver, in Rust, built so that a page's whole state can be forked, parked and resumed (`docs/renderer-design.md`). |
 | `renderer_process/`, `messages/` | The engine as a program that seals itself in the sandbox, and the typed messages between it and the host. |
-| `raster/`, `url/`, `unicode/`, `cookies/` | The rasterizer, the one parser of addresses, Unicode's tables and the rules of cookies, used by the engine and the host. |
-| `host/` | The program itself, a Rust workspace: the window and session (`src/`, `window`, `compositor`), the trusted zone that decides every request (`zone`), the network process (`net_process`) with its own TLS, HTTP and QUIC stack ported from Chromium (`net_stack`), and the sandbox for Linux, Windows and macOS (`sandbox`). |
+| `raster/`, `fonts/`, `url/`, `unicode/`, `cookies/`, `crypto/`, `math/` | What the engine and the host both build with: the rasterizer, the reader of fonts, the one parser of addresses, Unicode's tables, the rules of cookies, cryptography ported from BoringSSL, and Math's functions. |
+| `host/` | The program itself: the window and session (`src/`, `window`), the trusted zone that decides every request (`zone`), the network process (`net_process`) with its own TLS, HTTP and QUIC stack ported from Chromium (`net_stack`), and the sandbox for Linux, Windows and macOS (`sandbox`). |
 | `testing/` | Real-site runs, comparisons against real Chrome, and the CI scripts. `testing/README.md` is the guide. |
 | `tools/` | Build, check and publish tools (Node). None of it ships. |
 
-Pages run in the engine inside an operating-system sandbox, one process per origin. No JavaScript runs in
+Pages run in the engine inside an operating-system sandbox, two processes for the page you visit: it, and the solver's work on it. No JavaScript runs in
 the host. `docs/spec/host.md` and `docs/spec/network-stack.md` say more.
 
 ## Tests
@@ -151,7 +153,7 @@ GitHub Actions runs them, and <https://ndevtk.github.io/APIClient/> shows the re
 
 | Workflow | What it runs | When |
 |---|---|---|
-| `renderer`, `host`, `heap` | The tests of the engine and of the host, and the heap under Miri | After each landing that reaches them |
+| `tests`, `heap` | Every test of the workspace on Linux and Windows, and the heap under Miri | After each landing that reaches them |
 | `test262` | The JavaScript standard's own tests, on the engine | Once a day, when the engine changed |
 | `host-matrix` | The host on Linux, Windows and macOS, and the three packages, each run on its own system | By hand |
 | `chrome-roll` | Whether a newer major Chrome is out, and what differs | Daily |

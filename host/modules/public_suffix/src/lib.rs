@@ -4,8 +4,7 @@
 //! certificate name check asks.
 //!
 //! The list is table.rs, which tools/pslgen.mjs writes from Chromium's rule map at the pinned tag (the
-//! effective_tld_names.gperf tld_cleanup derives from the same effective_tld_names.dat the engine's table comes
-//! from). The matching is registry_controlled_domain.cc's longest-rule lookup, where a wildcard rule's parent is
+//! effective_tld_names.gperf that tld_cleanup derives from effective_tld_names.dat). The matching is registry_controlled_domain.cc's longest-rule lookup, where a wildcard rule's parent is
 //! itself a public suffix. Rules are A-labels, and so is every domain a caller hands (URL §3.3 IDNA has run on it).
 
 #[rustfmt::skip]
@@ -250,7 +249,7 @@ mod tests {
         );
     }
 
-    /// The hosts public_suffix.c's header names, each answered as the engine's public_suffix.c answers it.
+    /// Hosts under rules of each kind: plain, wildcard, exception, private, and none.
     #[test]
     fn rows() {
         let rows: &[(&str, &str, Option<&str>)] = &[

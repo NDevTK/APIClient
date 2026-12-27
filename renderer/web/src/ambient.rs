@@ -1,14 +1,19 @@
 //! What a window says of the browser and the machine: HTML §8.11 System state and capabilities, and the Console standard's
 //! namespace.
 
-use crate::member::{Built, does};
+use crate::frames;
+use crate::given::Given;
+use crate::member::{Built, does, steps};
+use crate::visit::Window;
 use crate::{platform, window};
 use renderer_heap::{List, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{self, Call, Constant, Made, Native, Role, Run, Stop, Tables};
+use renderer_js::machine::{Machine, Next, Step, operands};
+use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::realm::Intrinsic;
-use renderer_js::store::{HIDDEN, PLAIN};
+use renderer_js::store::{HIDDEN, Name, PLAIN};
 
 /// What of a Navigator is one text in every Chrome, and what the visit says of it (`visit::Browser`).
 const TEXTS: [(&str, &str); 6] = [
@@ -91,23 +96,33 @@ pub const NAVIGATOR: &[Built] = &[
     does("javaEnabled", |_| Ok(Value::FALSE)),
 ];
 
-/// CSSOM View §4 and §5: the sizes of the page's window and of the screen, in CSS pixels.
+/// CSSOM View §4 and §5: the sizes of the page's window and of the screen, in CSS pixels, as `visit::Window` has them.
 ///
-/// Residual: a window of one size, which nothing resizes. The message that begins a document brings the person's; until
-/// then every page is laid out for this one, and a path never takes the arm of another width.
-pub const VIEW: [u32; 2] = [1280, 720];
-const OUTER: [u32; 2] = [1280, 807];
-pub const SCREEN_SIZE: [u32; 2] = [1920, 1080];
+/// Residual. Not covered: a size as an unknown. The next diff builds: the width as a source, so that a path takes the arm of another one.
+/// Absence shows as: a request that only a narrow window makes and that has no record.
+fn sizes(call: &Call<'_, '_>) -> Window {
+    window::sizes(call.interpreter, call.mem)
+}
+
+fn inner<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    need!(frames::measures(s));
+    let side = window::sizes(s.interpreter, s.mem).view[AXIS];
+    Next::Return(Value::int(side as i32))
+}
 
 const fn pixels<const N: u32>(name: &'static str) -> Built {
     does(name, |_| Ok(Value::int(N as i32)))
 }
 
 pub const VIEWS: &[Built] = &[
-    pixels::<{ VIEW[0] }>("innerWidth"),
-    pixels::<{ VIEW[1] }>("innerHeight"),
-    pixels::<{ OUTER[0] }>("outerWidth"),
-    pixels::<{ OUTER[1] }>("outerHeight"),
+    steps("innerWidth", 0, inner::<0>),
+    steps("innerHeight", 0, inner::<1>),
+    does("outerWidth", |call| {
+        Ok(Value::int(sizes(call).outer[0] as i32))
+    }),
+    does("outerHeight", |call| {
+        Ok(Value::int(sizes(call).outer[1] as i32))
+    }),
     pixels::<1>("devicePixelRatio"),
     pixels::<0>("screenX"),
     pixels::<0>("screenY"),
@@ -119,10 +134,16 @@ pub const VIEWS: &[Built] = &[
 ];
 
 pub const SCREEN: &[Built] = &[
-    pixels::<{ SCREEN_SIZE[0] }>("width"),
-    pixels::<{ SCREEN_SIZE[1] }>("height"),
-    pixels::<{ SCREEN_SIZE[0] }>("availWidth"),
-    pixels::<{ SCREEN_SIZE[1] }>("availHeight"),
+    does("width", |call| Ok(Value::int(sizes(call).screen[0] as i32))),
+    does("height", |call| {
+        Ok(Value::int(sizes(call).screen[1] as i32))
+    }),
+    does("availWidth", |call| {
+        Ok(Value::int(sizes(call).screen[0] as i32))
+    }),
+    does("availHeight", |call| {
+        Ok(Value::int(sizes(call).screen[1] as i32))
+    }),
     pixels::<24>("colorDepth"),
     pixels::<24>("pixelDepth"),
 ];
@@ -132,14 +153,23 @@ fn is_hidden(call: &Call<'_, '_>) -> bool {
     call.mem.get(window).is_hidden != 0
 }
 
+pub fn hidden(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    Ok(Value::boolean(is_hidden(call)))
+}
+
+pub fn visibility(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let state = if is_hidden(call) { "hidden" } else { "visible" };
+    Ok(Value::name(call.store().name(state).0))
+}
+
 /// What a document says of the person before it: HTML §6.2 Page visibility and §6.6.6 hasFocus(), of a page that is looked at.
 pub const DOCUMENT: &[Built] = &[
-    does("hidden", |call| Ok(Value::boolean(is_hidden(call)))),
-    does("visibilityState", |call| {
-        let state = if is_hidden(call) { "hidden" } else { "visible" };
-        Ok(Value::name(call.store().name(state).0))
+    does("hidden", hidden),
+    does("visibilityState", visibility),
+    does("hasFocus", |call| {
+        let page = crate::window::document(call.interpreter, call.mem);
+        Ok(Value::boolean(call.this == Value::object(page)))
     }),
-    does("hasFocus", |_| Ok(Value::TRUE)),
     crate::member::steps("referrer", 1, |s| {
         let this = s.object(renderer_js::machine::B);
         if this == crate::window::document(s.interpreter, s.mem) {
@@ -164,6 +194,18 @@ pub const WINDOW: &[Built] = &[
     }),
     does("performance", |call| {
         platform::same(call, "performance", Home::Performance)
+    }),
+    // HTML §8.9.1 Simple dialogs. Who drives the page is told the text, and nobody waits for an answer.
+    //
+    // Residual: a `beforeunload` listener and a frame in a sandbox may not open one. The diff that has those tells the two apart; until then the
+    // program of an attack in such a frame is proven by a dialog that Chrome does not show.
+    does("alert", |call| {
+        let said = match call.given(0) {
+            Value::HOLE => Value::name(Name::EMPTY.0),
+            said => said,
+        };
+        let said = [Value::name(call.store().name("alert").0), said];
+        Err(Stop::Run(Machine::Host, operands(said)))
     }),
 ];
 

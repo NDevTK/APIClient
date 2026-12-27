@@ -1,0 +1,18 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+const seen = [];
+const o = new MutationObserver(list => { for (const of of list) for (const node of of.addedNodes) if (node.nodeType == 1) seen.push(node.nodeName); });
+o.observe(document, { childList: true, subtree: true });
+Promise.resolve().then(() => print("first"));
+print("in the first");
+</script>
+<p id=a></p>
+<script></script>
+<b></b>
+<script>print("in the second", seen.join(), document.querySelectorAll("b").length); Promise.resolve().then(() => { print("behind the second"); });</script>
+<script>print("in the third");
+document.write("<i></i><script>print('written', seen.length); Promise.resolve().then(() => print('of the written'));</scr" + "ipt><u></u>");
+print("behind the write");</script>
+<script type=text/plain>no script</script>
+<script>print("the last", seen.join());</script>

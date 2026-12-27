@@ -11,9 +11,6 @@ use super::aes_128_gcm_encrypter::Aes128GcmEncrypter;
 use super::quic_crypter::QuicCrypter;
 use super::quic_decrypter::QuicDecrypter;
 use super::quic_encrypter::QuicEncrypter;
-use crate::crypto::fipsmodule::digest::EvpMd;
-use crate::crypto::fipsmodule::hkdf::{hkdf_expand, hkdf_extract};
-use crate::crypto::mem::crypto_memcmp;
 use crate::quiche::quic::core::quic_connection_id::{
     QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH, QuicConnectionId,
 };
@@ -21,6 +18,9 @@ use crate::quiche::quic::core::quic_constants::RETRY_INTEGRITY_TAG_LENGTH;
 use crate::quiche::quic::core::quic_data_writer::QuicDataWriter;
 use crate::quiche::quic::core::quic_types::Perspective;
 use crate::quiche::quic::core::quic_versions::{ParsedQuicVersion, parsed_quic_version_to_string};
+use crypto::digest::EvpMd;
+use crypto::hkdf::{hkdf_expand, hkdf_extract};
+use crypto::mem::crypto_memcmp;
 
 /// kMaxKeySize and kMaxIVSize, the longest key and IV a crypter takes.
 const MAX_KEY_SIZE: usize = 32;

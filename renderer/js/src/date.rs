@@ -1,6 +1,10 @@
 //! ECMAScript §21.4.1 Overview of Date Objects and Definitions of Abstract Operations: time values, their parts, and the texts
 //! that are read as one. A text in another format than the standard's is read as V8 does (src/date/dateparser-inl.h).
 
+use renderer_locale::resolve::resolve;
+use renderer_locale::tag::Tag;
+use renderer_locale::zone::Zone;
+
 /// ECMAScript §21.4.1.1 Time Values and Time Range.
 const MOST: f64 = 8.64e15;
 pub const DAY: f64 = 86_400_000.0;
@@ -12,27 +16,43 @@ pub const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// A time zone: what is added to UTC from each time on, the earliest first.
-#[derive(Debug, Default)]
-pub struct Zone {
-    /// From when on, in milliseconds of UTC, how many milliseconds are added then, and what the time is called.
-    pub from: Vec<(f64, f64, String)>,
+/// What the person's machine says of them: ECMA-402 §6.4 DefaultLocale ( ) and ECMAScript §21.4.1.25 SystemTimeZoneIdentifier ( ).
+#[derive(Debug)]
+pub struct Person {
+    /// A canonical tag.
+    pub language: String,
+    pub zone: Zone,
 }
 
-impl Zone {
-    fn at(&self, utc: f64) -> Option<&(f64, f64, String)> {
-        let behind = self.from.partition_point(|(from, ..)| *from <= utc);
-        self.from.get(behind.saturating_sub(1))
+impl Default for Person {
+    fn default() -> Person {
+        Person::of("en-US", "UTC")
+    }
+}
+
+impl Person {
+    /// A language that is no tag is that of Chrome in English, and a zone that the table does not have is UTC, as in ICU.
+    pub fn of(language: &str, zone: &str) -> Person {
+        let tag = Tag::parse(language).map(|tag| tag.canonical().to_string());
+        Person {
+            language: tag.unwrap_or_else(|| "en-US".to_owned()),
+            zone: Zone::of(zone).unwrap_or_default(),
+        }
     }
 
-    /// What is added to this time of UTC, and the name of the zone's time then.
+    /// The milliseconds that the zone is ahead of UTC at a time.
     pub fn offset(&self, utc: f64) -> f64 {
-        self.at(utc).map_or(0.0, |of| of.1)
+        if !utc.is_finite() {
+            return 0.0;
+        }
+        f64::from(self.zone.ahead((utc / 1000.0).floor() as i64)) * 1000.0
     }
 
-    pub fn name(&self, utc: f64) -> &str {
-        self.at(utc)
-            .map_or("Coordinated Universal Time", |of| &of.2)
+    /// The name of the zone's time then, in the person's language.
+    pub fn name(&self, utc: f64) -> String {
+        let locale = resolve(&[], &self.language, &[]).locale;
+        let second = (utc / 1000.0).floor() as i64;
+        self.zone.name_at(locale, "latn", second, 'z', 4)
     }
 
     /// §21.4.1.26 UTC ( t ): of a local time that was skipped or came twice it is the offset from before.
@@ -361,7 +381,7 @@ impl Reading {
     }
 
     /// The time value, or `None` for no date.
-    fn time(mut self, zone: &Zone) -> Option<f64> {
+    fn time(mut self, person: &Person) -> Option<f64> {
         if self.days.is_empty() {
             return None;
         }
@@ -405,7 +425,7 @@ impl Reading {
             [hour, minute, second, millisecond].map(f64::from);
         let local = make_date(day, make_time(hour, minute, second, millisecond));
         let Some(sign) = self.sign else {
-            return Some(zone.utc(local));
+            return Some(person.utc(local));
         };
         let seconds = f64::from(self.zone_hour.unwrap_or(0)) * 3600.0
             + f64::from(self.zone_minute.unwrap_or(0)) * 60.0;
@@ -414,7 +434,7 @@ impl Reading {
 }
 
 /// §21.4.3.2 Date.parse ( string ): the time value, or NaN.
-pub fn parse(units: &[u16], zone: &Zone) -> f64 {
+pub fn parse(units: &[u16], person: &Person) -> f64 {
     let mut scanner = Scanner {
         units,
         at: 0,
@@ -426,7 +446,7 @@ pub fn parse(units: &[u16], zone: &Zone) -> f64 {
         Token::Invalid => None,
         token => others(&mut scanner, &mut read, token),
     };
-    time.and_then(|()| read.time(zone)).map_or(f64::NAN, clip)
+    time.and_then(|()| read.time(person)).map_or(f64::NAN, clip)
 }
 
 /// §21.4.1.32 Date Time String Format, as far as the text has it: `End` where that is all, or the first token that is not of

@@ -12,6 +12,7 @@ use renderer_css::media::Machine;
 use renderer_css::memo::Memo;
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Finding, Rules, Used};
+use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use std::sync::Arc;
@@ -51,16 +52,12 @@ fn main() {
     });
     let sheet = sheet.expect("it was read");
     let sheets = vec![
-        Used {
-            origin: Origin::Browser,
-            sheet: renderer_css::browser_sheet::read(&page.store),
-            base: None,
-        },
-        Used {
-            origin: Origin::Author,
-            sheet,
-            base: None,
-        },
+        Used::whole(
+            Origin::Browser,
+            renderer_css::browser_sheet::read(&page.store),
+            None,
+        ),
+        Used::whole(Origin::Author, sheet, None),
     ];
     let mut rules = Rules::default();
     let index = least(times, || {
@@ -80,13 +77,15 @@ fn main() {
         }
     });
     let mut made = 0;
+    let rules = Arc::new(rules);
+    let scopes = Scopes::new(rules.clone());
     let styled = least(times, || {
         let environment = Environment::default();
-        let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+        let mut resolver = Resolver::new(&page.heap, &page.store);
         let mut maker = Maker::new(&page.store, &rules, environment);
         for r in &elements {
             while resolver
-                .style(&mut maker, &rules, of, *r, &mut Work::new(1000))
+                .style(&mut maker, &scopes, of, *r, &mut Work::new(1000))
                 .is_pending()
             {}
         }

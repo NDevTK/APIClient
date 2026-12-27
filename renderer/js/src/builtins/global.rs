@@ -4,6 +4,7 @@ use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps
 use crate::convert::Unary;
 use crate::machine::native::OWN;
 use crate::machine::{Machine, Next, Step, operands};
+use crate::object::ObjectValue;
 use crate::realm::Intrinsic::{self, Global};
 use crate::store::{HIDDEN, Name};
 use crate::unknown::as_unknown;
@@ -19,10 +20,14 @@ pub const NATIVES: &[Native] = &[
         let given = crate::machine::operands([call.argument(0), example]);
         Err(Stop::Run(Machine::ReadSource, given))
     }),
+    // The global object of a new realm of this agent.
+    now(Global, "createRealm", 0, |call| {
+        let realm = call.interpreter.another_realm(call.mem);
+        Ok(Value::object(call.mem.get(realm).global))
+    }),
     now(Global, "absent", 0, crate::realm::absent).role(Role::Abstract(None)),
-    // HTML §8.4.3 document.write(), and what the program of an attack calls to say that it runs.
+    // HTML §8.4.3 document.write().
     now(Global, "write", 1, |call| host(call, Name::WRITE)),
-    now(Global, "fired", 1, |call| host(call, Name::FIRED)),
     now(Global, "", 0, |call| {
         Err(call.type_error(
             "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",

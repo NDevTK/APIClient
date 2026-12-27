@@ -85,6 +85,20 @@ fn cgroup_levels() -> Vec<(String, bool)> {
     out
 }
 
+/// The machine's memory in bytes.
+pub(crate) fn machine_memory() -> u64 {
+    // SAFETY: an all-zero sysinfo is a valid value of the C struct.
+    let mut machine: libc::sysinfo = unsafe { std::mem::zeroed() };
+    // SAFETY: a writable struct.
+    let r = unsafe { libc::sysinfo(&mut machine) };
+    assert!(
+        r == 0,
+        "sysinfo failed: {}",
+        std::io::Error::last_os_error()
+    );
+    machine.totalram * u64::from(machine.mem_unit)
+}
+
 /// The bytes the system could still commit to this host's processes: the least of the kernel's MemAvailable
 /// and every memory cgroup level's headroom, where a level's headroom is ram_limit.c's rl_cgroup_headroom
 /// (its limit less its usage, less the file cache reclaim would take first, the shared, dirty and writeback

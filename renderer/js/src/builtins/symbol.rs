@@ -7,8 +7,9 @@ use crate::operate::{self, Kind};
 use crate::realm::Intrinsic::*;
 use crate::store::{CONFIGURABLE, Name};
 use crate::text;
+use crate::unknown::{self, Question};
 use renderer_content::store::{Symbol, SymbolSort};
-use renderer_heap::Value;
+use renderer_heap::{Mem, Value};
 
 pub const NATIVES: &[Native] = &[
     // §20.4.1.1 Symbol ( [ description ] ).
@@ -37,7 +38,7 @@ pub const NATIVES: &[Native] = &[
     .takes(To::Any, &[To::Text]),
     // §20.4.2.6 Symbol.keyFor ( sym ).
     now(SymbolConstructor, "keyFor", 1, |call| {
-        let v = call.known(call.argument(0))?;
+        let v = call.of_sort(call.argument(0))?;
         let Kind::Symbol(name) = operate::kind(v) else {
             let v = call.interpreter.show(call.mem, v);
             return Err(call.type_error(&format!("{v} is not a symbol")));
@@ -71,7 +72,8 @@ pub const NATIVES: &[Native] = &[
     .role(Role::Fixed(CONFIGURABLE)),
     // §20.3.1.1 Boolean ( value ).
     now(Global, "Boolean", 1, |call| {
-        let v = Value::boolean(call.truthy(call.argument(0))?);
+        let is_true = Question::Truth(call.argument(0));
+        let v = unknown::answer(call.interpreter.store, call.mem, is_true, false);
         if !call.constructs() {
             return Ok(v);
         }
@@ -180,12 +182,17 @@ pub const CONSTANTS: &[ConstantOf] = &[
 /// The primitive value of `this`, a value or the object of one: §20.4.3.4.1 ThisSymbolValue ( value ) and its like.
 pub fn this_primitive(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let this = call.known(call.this)?;
-    let own = this.as_object().and_then(|r| {
-        let object = call.mem.get(r);
+    Ok(primitive_of(call.mem, this))
+}
+
+/// The value that an object is of, or the value itself.
+pub fn primitive_of(mem: &Mem, v: Value) -> Value {
+    let own = v.as_object().and_then(|r| {
+        let object = mem.get(r);
         let holds = object.is(Class::Primitive) || object.is(Class::Text);
         holds.then(|| object.own_cell(0))
     });
-    Ok(own.unwrap_or(this))
+    own.unwrap_or(v)
 }
 
 fn this_symbol(call: &mut Call<'_, '_>, method: &str) -> Result<Name, Stop> {

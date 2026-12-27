@@ -53,6 +53,23 @@ pub fn decoded(units: impl Iterator<Item = u16>) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// RFC 7515 §2 "Base64url Encoding", without the padding.
+pub fn to_url(bytes: &[u8]) -> String {
+    let text = encoded(bytes).replace('+', "-").replace('/', "_");
+    text.trim_end_matches('=').to_owned()
+}
+
+/// The bytes of such a text, or none for one with any other character.
+pub fn of_url(units: impl Iterator<Item = u16>) -> Option<Vec<u8>> {
+    let digit = |unit: u16| match u8::try_from(unit).ok()? {
+        b'-' => Some(b'+'),
+        b'_' => Some(b'/'),
+        digit => digit.is_ascii_alphanumeric().then_some(digit),
+    };
+    let digits: Option<Vec<u16>> = units.map(|unit| digit(unit).map(u16::from)).collect();
+    decoded(digits?.into_iter())
+}
+
 /// The text that was made of the first argument, unknown where that is.
 fn out_of(call: &mut Call<'_, '_>, text: &str) -> Value {
     let given = call.given(0);

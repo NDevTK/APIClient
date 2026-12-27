@@ -73,6 +73,7 @@ impl Scanner {
                 env: &[],
                 read: &[],
                 channel: child,
+                region: None,
                 priority: Priority::UserBlocking,
             })
             .map_err(|refused| refused.0)?;

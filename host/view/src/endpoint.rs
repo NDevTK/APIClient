@@ -101,7 +101,7 @@ pub struct Operation {
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct GroupKey {
     /// The origin the request is sent to, in the URL serializer's ASCII form, and never the page's. Where no run
-    /// determined it, the engine's spelling of the unknown the address begins with, `{…}`: two addresses nobody knows are
+    /// determined it, the spelling of the unknown the address begins with, `{…}`: two addresses nobody knows are
     /// one server's only where they come from one place.
     pub origin: String,
     pub method: String,
@@ -134,17 +134,6 @@ impl RequestKind {
             RequestKind::Undetermined => "undetermined",
             RequestKind::Asset => "asset",
         }
-    }
-
-    pub fn of_token(t: &str) -> Option<RequestKind> {
-        [
-            RequestKind::Call,
-            RequestKind::Page,
-            RequestKind::Undetermined,
-            RequestKind::Asset,
-        ]
-        .into_iter()
-        .find(|k| k.token() == t)
     }
 }
 

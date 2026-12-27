@@ -1,20 +1,26 @@
 //! ECMAScript §21.1 Number Objects, §21.2 BigInt Objects, §21.3 The Math Object, and §19.2 Function Properties of the
 //! Global Object.
 
+use crate::assumed::Assumed;
 use crate::bigint;
-use crate::builtins::symbol::this_primitive;
+use crate::builtins::symbol::{primitive_of, this_primitive};
 use crate::builtins::text::push_character;
-use crate::builtins::{Call, Constant, ConstantOf, Native, Now, Stop, now, quick, steps, tag};
+use crate::builtins::{
+    Call, Constant, ConstantOf, Native, Now, Stop, intl, now, quick, steps, tag,
+};
 use crate::convert::{To, Unary};
 use crate::interpret::Interpreter;
-use crate::machine::native::{A, NEW_TARGET, OWN};
+use crate::machine::native::{A, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
+use crate::need;
 use crate::number;
 use crate::object::{Class, ObjectValue};
 use crate::operate::{self, Kind};
 use crate::realm::Intrinsic::*;
+use crate::spot::Sort;
 use crate::store::{HIDDEN, Name};
 use crate::text;
+use crate::unknown;
 use renderer_base::decode;
 use renderer_heap::{Mem, Value};
 
@@ -138,6 +144,9 @@ pub const NATIVES: &[Native] = &[
     })
     .takes(To::Any, &[To::Text]),
     // §B.2.1.2 unescape ( string ).
+    //
+    // Residual: what it makes of `%u` and a character that decodeURIComponent reads as one of several escapes is not known to come from the
+    // text. The diff that gives a text its own decoding for this ends that; until then no attack goes through one.
     now(Global, "unescape", 1, |call| {
         let units = text::units(call.interpreter.store, call.mem, call.argument(0));
         let hex = |from: usize, count: usize| -> Option<u16> {
@@ -158,6 +167,13 @@ pub const NATIVES: &[Native] = &[
             let (v, count) = found.unwrap_or((unit, 1));
             out.push(v);
             at += count;
+        }
+        let (store, given) = (call.interpreter.store, call.argument(0));
+        if text::has_parts(store, call.mem, given)
+            && let Some(same) = text::decode(store, call.mem, given, false)
+            && text::units(store, call.mem, same) == out
+        {
+            return Ok(same);
         }
         Ok(text::of_units(call.mem, &out))
     })
@@ -185,9 +201,15 @@ pub const NATIVES: &[Native] = &[
         Ok(call.text(&fixed(v, digits as usize)))
     })
     .takes(To::Any, &[To::MaybeInteger]),
-    now(NumberPrototype, "toLocaleString", 0, |call| {
-        let (v, _) = this_and_digits(call, "toLocaleString")?;
-        Ok(call.text(&grouped(v)))
+    steps(NumberPrototype, "toLocaleString", 0, 1, |s| {
+        let this = need!(s.assume(s.at(THIS), Assumed::This));
+        let v = primitive_of(s.mem, this);
+        match v.as_number() {
+            Some(_) => intl::number::to_locale_text(s, v),
+            None => {
+                s.type_error("Number.prototype.toLocaleString requires that 'this' be a Number")
+            }
+        }
     }),
     now(NumberPrototype, "toPrecision", 1, |call| {
         let (v, digits) = this_and_digits(call, "toPrecision")?;
@@ -246,10 +268,13 @@ pub const NATIVES: &[Native] = &[
         .takes(To::Any, &[To::Index, To::BigInt]),
     now(BigIntConstructor, "asUintN", 2, |call| wrapped(call, false))
         .takes(To::Any, &[To::Index, To::BigInt]),
-    now(BigIntPrototype, "toLocaleString", 0, |call| {
-        let r = this_bigint(call, "toLocaleString")?;
-        let text = bigint::text(call.mem, r, 10);
-        Ok(call.text(&separated(&text)))
+    steps(BigIntPrototype, "toLocaleString", 0, 1, |s| {
+        let this = need!(s.assume(s.at(THIS), Assumed::This));
+        let v = primitive_of(s.mem, this);
+        match operate::kind(v) {
+            Kind::BigInt(_) => intl::number::to_locale_text(s, v),
+            _ => s.type_error("BigInt.prototype.toLocaleString requires that 'this' be a BigInt"),
+        }
     }),
     now(BigIntPrototype, "toString", 0, |call| {
         let r = this_bigint(call, "toString")?;
@@ -468,7 +493,12 @@ fn is_integer(v: f64) -> bool {
 }
 
 fn is(call: &mut Call<'_, '_>, test: fn(f64) -> bool) -> Result<Value, Stop> {
-    let v = call.known(call.argument(0))?;
+    let v = call.argument(0);
+    // What is no number for sure passes no test of one.
+    if unknown::sort(call.mem, v).is_some_and(|sort| sort != Sort::Number) {
+        return Ok(Value::FALSE);
+    }
+    let v = call.known(v)?;
     Ok(Value::boolean(v.as_number().is_some_and(test)))
 }
 
@@ -511,8 +541,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, OWN, 2)
         }
         _ => {
-            let above = s.at(OWN).as_object();
-            let above = above.unwrap_or(s.interpreter.intrinsic(s.mem, NumberPrototype));
+            let above = s.class_above(OWN);
             let own = [s.at(A)];
             let made = s
                 .interpreter
@@ -685,7 +714,7 @@ fn exponential(v: f64, count: usize) -> String {
 
 /// The same with as many digits as tell the number from every other.
 fn shortest_exponential(v: f64) -> String {
-    let text = format!("{v:e}");
+    let text = number::shortest(v);
     if text.contains("e-") {
         text
     } else {
@@ -758,52 +787,6 @@ fn in_radix(v: f64, radix: u32) -> String {
         out.extend(behind.into_iter().map(digit));
     }
     out
-}
-
-fn separated(digits: &str) -> String {
-    let (sign, digits) = digits.strip_prefix('-').map_or(("", digits), |d| ("-", d));
-    let mut out = sign.to_owned();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// §21.1.3.4 Number.prototype.toLocaleString ( ) in the locale en-US, which Chrome has by default: groups of three digits,
-/// and at most three behind the point.
-fn grouped(v: f64) -> String {
-    if v.is_nan() {
-        return "NaN".to_owned();
-    }
-    if v.is_infinite() {
-        return if v > 0.0 { "∞" } else { "-∞" }.to_owned();
-    }
-    let text = to_three(v, 3);
-    let (whole, rest) = text.split_once('.').unwrap_or((&text, ""));
-    let rest = rest.trim_end_matches('0');
-    let dot = if rest.is_empty() { "" } else { "." };
-    format!("{}{dot}{rest}", separated(whole))
-}
-
-/// Rounded as ICU rounds by default, a half away from zero, from the shortest digits of the number.
-fn to_three(v: f64, count: usize) -> String {
-    let text = number::text(v.abs());
-    if text.contains('e') {
-        return format!("{v:.0}");
-    }
-    let (whole, rest) = text.split_once('.').unwrap_or((&text, ""));
-    let digits: Vec<u8> = whole
-        .bytes()
-        .chain(rest.bytes())
-        .map(|c| c - b'0')
-        .collect();
-    let (kept, more) = rounded(&digits, whole.len() + count);
-    let (whole, rest) = kept.split_at(whole.len() + usize::from(more));
-    let sign = if v.is_sign_negative() { "-" } else { "" };
-    format!("{sign}{}.{}", written(whole), written(rest))
 }
 
 /// The nearest number of 16 bits: §21.3.2.17 Math.f16round ( x ).

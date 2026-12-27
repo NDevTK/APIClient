@@ -1,6 +1,7 @@
 //! Web IDL §3.9 Legacy platform objects whose names a page writes: what js asks of such an object (`Exotic`), with an arm for each
 //! interface that has a named setter, and HTML §3.2.6.6 Interface DOMStringMap.
 
+use crate::attr;
 use crate::collection;
 use crate::convert::{self, Now};
 use crate::custom_elements;
@@ -8,8 +9,10 @@ use crate::element;
 use crate::exception;
 use crate::member::{Built, web};
 use crate::platform;
+use crate::plugins;
 use crate::storage;
 use crate::style;
+use crate::svg;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, QName};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -48,6 +51,7 @@ fn element_of(mem: &Mem, r: Ref<Object>) -> Ref<Node> {
 fn units(store: &Store, key: Key) -> Option<Vec<u16>> {
     match key {
         Key::Index(index) => Some(index.to_string().encode_utf16().collect()),
+        Key::Open(_) => None,
         Key::Name(name) if name.is_symbol() => None,
         Key::Name(name) => Some(store.text(name).units().collect()),
     }
@@ -112,6 +116,8 @@ enum Of {
     Style,
     /// A select or its options, whose indices script writes.
     Options,
+    /// A list of SVG, of which it writes the items that are there.
+    Items,
 }
 
 fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Of> {
@@ -120,6 +126,7 @@ fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Of> {
         Home::Storage => Some(Of::Storage),
         Home::CSSStyleDeclaration => Some(Of::Style),
         Home::HTMLSelectElement | Home::HTMLOptionsCollection => Some(Of::Options),
+        home if svg::is_list(home) => Some(Of::Items),
         _ => None,
     }
 }
@@ -134,6 +141,7 @@ pub fn own(
     if let Some(document) = platform::is_names_of(mem, r) {
         let name = match key {
             Key::Index(index) => interpreter.store.name(&index.to_string()),
+            Key::Open(_) => return None,
             Key::Name(name) if name.is_symbol() => return None,
             Key::Name(name) => name,
         };
@@ -148,7 +156,7 @@ pub fn own(
         Of::Storage => storage::own(interpreter, mem, r, key),
         Of::Style => style::own(interpreter, mem, r, key),
         Of::Map => own_of_map(interpreter.store, mem, r, key),
-        Of::Options => None,
+        Of::Options | Of::Items => None,
     }
 }
 
@@ -170,10 +178,20 @@ fn own_of_map(store: &Store, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<
 }
 
 pub fn names(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Names> {
+    if platform::interface_of(interpreter.store, mem, r) == Some(Home::NamedNodeMap) {
+        return Some(Names::Hidden(attr::names(interpreter.store, mem, r)));
+    }
+    let home = platform::interface_of(interpreter.store, mem, r);
+    if matches!(home, Some(Home::HTMLCollection | Home::HTMLAllCollection)) {
+        return Some(Names::Hidden(collection::names(interpreter.store, mem, r)));
+    }
+    if let Some(home) = home.filter(|home| plugins::is_list(*home)) {
+        return Some(Names::Hidden(plugins::names(interpreter.store, home)));
+    }
     match of(interpreter, mem, r)? {
         Of::Storage => return Some(storage::names(mem, r)),
         Of::Style => return Some(style::names(mem, r)),
-        Of::Options => return None,
+        Of::Options | Of::Items => return None,
         Of::Map => {}
     }
     let store: &Store = interpreter.store;
@@ -196,7 +214,7 @@ pub fn reads(
 ) -> Option<Value> {
     match of(interpreter, mem, r)? {
         Of::Storage => storage::reads(interpreter, mem, r, key),
-        Of::Map | Of::Style | Of::Options => None,
+        Of::Map | Of::Style | Of::Options | Of::Items => None,
     }
 }
 
@@ -210,11 +228,12 @@ pub fn writes(
     match of(interpreter, mem, r)? {
         Of::Storage => return storage::writes(interpreter, mem, r, key),
         Of::Style => return style::writes(interpreter, mem, r, key),
-        Of::Options if matches!(key, Key::Name(_)) => return None,
-        Of::Map | Of::Options => {}
+        Of::Options | Of::Items if matches!(key, Key::Name(_)) => return None,
+        Of::Map | Of::Options | Of::Items => {}
     }
     let name = match key {
         Key::Index(index) => interpreter.store.name(&index.to_string()),
+        Key::Open(_) => return None,
         Key::Name(name) if name.is_symbol() => return None,
         Key::Name(name) => name,
     };
@@ -230,7 +249,7 @@ pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>,
     match of(interpreter, mem, r) {
         Some(Of::Storage) => return storage::deletes(interpreter, mem, r, key),
         Some(Of::Style) => return style::deletes(interpreter.store, key),
-        Some(Of::Options) => return false,
+        Some(Of::Options | Of::Items) => return false,
         Some(Of::Map) => {}
         None => return false,
     }
@@ -289,6 +308,10 @@ pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
             let value = s.at(C);
             return crate::forms::write_index(s, r, index, value);
         }
+        Of::Items => {
+            let index = store.text(name).to_string().parse().expect("an index");
+            return svg::put(s, r, index);
+        }
         Of::Map => "DOMStringMap",
         Of::Storage => "Storage",
     };
@@ -300,13 +323,13 @@ pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
         if s.at(C).as_symbol().is_some() {
             return s.type_error(&says("Cannot convert a Symbol value to a string"));
         }
-        return s.text_of(C, 1);
+        return convert::text_in(s, C, 1);
     }
     let value = s.at(C);
     let done = match of {
         Of::Storage => storage::set(s.interpreter, s.mem, r, name, value),
         Of::Map => set(s.interpreter, s.mem, r, name, value),
-        Of::Style | Of::Options => unreachable!("it has a machine of its own"),
+        Of::Style | Of::Options | Of::Items => unreachable!("it has a machine of its own"),
     };
     match done {
         Ok(()) => Next::Return(Value::UNDEFINED),

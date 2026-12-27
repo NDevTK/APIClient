@@ -1,7 +1,7 @@
 //! The solver panel's Gaps list as the zone keeps it: what pages came to that is not built, folded from the record store's feed as
 //! it lands, one row for each with the origins of those pages. The panel's head counts them on every tab, so what was found on a page
-//! that came to one is never read as complete. Rows stand in the order the zone first learned them, so the first can be told apart
-//! from the ones that may be its consequences.
+//! that came to one is never read as complete. What a visit comes to stands first, and each kind in the order the zone first learned
+//! them, so the first can be told apart from the ones that may be its consequences.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -96,9 +96,17 @@ impl GapList {
 
     /// The constructs the filter passes, in order.
     fn passing(&self) -> impl Iterator<Item = &Construct> {
-        self.order
-            .values()
+        let of = |on_visit| {
+            let all = self.order.values();
+            all.filter(move |c| self.is_on_visit(c) == on_visit)
+        };
+        of(true)
+            .chain(of(false))
             .filter(|c| self.words.pass(&c.message.to_lowercase()))
+    }
+
+    fn is_on_visit(&self, c: &Construct) -> bool {
+        self.constructs[c].rows.values().any(|r| r.on_visit)
     }
 
     fn detail_lines(&self, c: &Construct, columns: usize) -> Vec<DetailLine> {
@@ -113,6 +121,11 @@ impl GapList {
         for r in rows.into_iter().flat_map(BTreeMap::values) {
             l.field("origin", &r.partition);
             l.field("pages", &r.reached.to_string());
+            let path = match r.on_visit {
+                true => "the one that a visit takes",
+                false => "not the one that a visit takes",
+            };
+            l.field("path", path);
         }
         l.0
     }
@@ -125,11 +138,17 @@ impl GapList {
             1 => first.partition.clone(),
             n => format!("{n} origins"),
         };
+        let pages = counted(pages, "page");
+        let on = if self.is_on_visit(c) {
+            ", on the visit"
+        } else {
+            ""
+        };
         RowView {
             key: RowRef::Gap(c.clone()),
             lead: String::new(),
             main: c.message.clone(),
-            sub: format!("{} of {at}", counted(pages, "page")),
+            sub: format!("{pages} of {at}{on}"),
             tone: RowTone::Plain,
         }
     }
@@ -227,6 +246,7 @@ mod tests {
                 message: message.to_owned(),
             },
             reached,
+            on_visit: message == "unbuilt v",
         })
     }
 
@@ -238,6 +258,7 @@ mod tests {
         feed.upsert(gap("https://b.test", "unbuilt z", 1));
         feed.upsert(gap("https://a.test", "unbuilt a", 2));
         feed.upsert(gap("https://a.test", "unbuilt z", 3));
+        feed.upsert(gap("https://a.test", "unbuilt v", 1));
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
         let shown = l.view(room(5));
@@ -249,11 +270,14 @@ mod tests {
         assert_eq!(
             rows,
             [
+                ("unbuilt v", "1 page of https://a.test, on the visit"),
                 ("unbuilt z", "4 pages of 2 origins"),
                 ("unbuilt a", "2 pages of https://a.test"),
             ]
         );
-        assert_eq!((l.count(), shown.tab), ((2, 2), Tab::Gaps));
+        assert_eq!((l.count(), shown.tab), ((3, 3), Tab::Gaps));
+        feed.remove(&gap("https://a.test", "unbuilt v", 1).key());
+        l.fold(&feed);
         l.filter(&Words::of("BUILT A"));
         assert_eq!((l.count(), l.view(room(5)).total), ((2, 1), 1));
         l.filter(&Words::default());

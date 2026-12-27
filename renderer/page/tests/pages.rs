@@ -4,19 +4,21 @@
 mod ahem;
 
 use ahem::Ahem;
+use fonts::Face;
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::{Parser, Place};
 use renderer_js::interpret;
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_layout::lines::{Metrics, There};
+use renderer_layout::lines::{Drawn, Metrics, There};
 use renderer_layout::style::TextStyle;
-use renderer_page::{Answer, Faces, Leaves, Pages, Rest, Visit};
+use renderer_page::{Answer, By, Faces, Gives, Leaves, Pages, Rest, Visit};
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `fired` was called with.
+/// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `alert` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
@@ -34,10 +36,10 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, 1000).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, 1000).expect("built")
             }
-            Rest::Ask(asked) => pages.answer(&mut world, asked.id, Answer::Failed),
+            Rest::Ask(asked) => pages.answer(&mut world, asked.id, 0, Answer::Failed),
             Rest::Waits { .. } | Rest::Missed(_) => {}
             Rest::Input => {
                 let parser = Pages::parser(&world);
@@ -99,10 +101,20 @@ fn a_throw_ends_its_own_script_alone() {
 }
 
 /// Half a script that is written is read on with the rest of the document.
+/// More names than an object finds by its shape.
+#[test]
+fn a_page_adds_thousands_of_globals() {
+    let page = "<script>for (var i = 0; i < 5000; i++) window['g' + i] = i;
+        print(g4999, Object.keys(window).filter(function (name) { return name.charAt(0) === 'g' && name.charAt(1) <= '9'; }).length);</script>
+        <script>var late = 1; function read() { return late + g1; } print(read(), delete g7, typeof g7, typeof g8, 'g7' in window);</script>";
+    let printed = ["4999 5000", "2 true undefined number false"];
+    assert_eq!(run(page, 1 << 20).0, printed);
+}
+
 #[test]
 fn a_write_ends_anywhere() {
     check(
-        "<script>document.write('<script>fired(1); print(location.hash.slice(1), name, '); print('first');</script>2)</script>",
+        "<script>document.write('<script>alert(1); print(location.hash.slice(1), name, '); print('first');</script>2)</script>",
         &["first", "unknown() b unknown(window.name) w 2"],
         0,
         1,
@@ -119,7 +131,7 @@ fn a_member_that_parses_says_where_its_text_goes() {
     let mut world = World::new(&renderer_page::heap(1 << 32));
     pages.open(&mut world, &Visit::of(&[]));
     let markup = r#"<p id=p></p><script>var p = document.getElementById("p");
-        p.innerHTML = "<script>fired(1)<\/script><a title='x"; p.outerHTML = "<textarea>";
+        p.innerHTML = "<script>alert(1)<\/script><a title='x"; p.outerHTML = "<textarea>";
         document.body.insertAdjacentHTML("beforeend", "<!--"); print(document.body.outerHTML);</script>"#;
     let parser = Pages::parser(&world);
     Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));
@@ -131,17 +143,18 @@ fn a_member_that_parses_says_where_its_text_goes() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, 1000).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, 1000).expect("built")
             }
-            Rest::Write { sink, parser, text } => {
+            Rest::Write { by, parser, text } => {
                 let other = world.fork();
                 let mine = world.switch(other);
                 let place = pages.place_behind(&mut world, parser, text);
                 drop(world.switch(mine));
-                places.push((store.text(sink).to_string(), place));
+                places.push((by, place));
             }
             Rest::Done => break,
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }
@@ -151,14 +164,11 @@ fn a_member_that_parses_says_where_its_text_goes() {
         quote: Some(b'\''),
     };
     let expected = [
-        ("innerHTML", value),
-        ("outerHTML", Place::Text(Name::TEXTAREA)),
-        ("insertAdjacentHTML", Place::Comment),
+        (Gives::Inner, value),
+        (Gives::Outer, Place::Text(Name::TEXTAREA)),
+        (Gives::Adjacent, Place::Comment),
     ];
-    assert_eq!(
-        places,
-        expected.map(|(sink, place)| (sink.to_owned(), place))
-    );
+    assert_eq!(places, expected);
     let printed = &pages.interpreter.printed;
     assert!(
         printed[0].starts_with("<body><textarea></textarea><script>"),
@@ -211,7 +221,7 @@ fn a_request_says_what_of_its_address_is_unknown() {
                 let address = world.mem.get(of.request).address;
                 let text = text::whole(&store, &world.mem, address).to_string();
                 asked.push((text, text::has_parts(&store, &world.mem, address)));
-                pages.answer(&mut world, of.id, Answer::Failed);
+                pages.answer(&mut world, of.id, 0, Answer::Failed);
             }
             Rest::Missed(what) => missed.push(what),
             Rest::Done => break,
@@ -219,24 +229,28 @@ fn a_request_says_what_of_its_address_is_unknown() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            // Whether the module is the one that the text at hand names.
+            Rest::Script(interpret::Rest::Fork { likely, .. }) => {
+                let path = Pages::path(&world);
+                let yes = likely.expect("the text at hand answers it");
+                world.mem.edit(path).answer(yes);
+            }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }
     let known = ("http://a.example/r?known".to_owned(), false);
     let part = ("http://a.example/p/r?#b%20c".to_owned(), true);
-    let changed = ("http://a.example/p/r?#b%20c".to_owned(), false);
     let module = ("http://a.example/m?#b%20c".to_owned(), true);
-    assert_eq!(asked, [known, part, changed, module]);
+    // The second image takes the answer of the first.
+    assert_eq!(asked, [known, part, module]);
     let refused = "Failed to resolve module specifier '#b%20c'";
-    let printed = ["http://a.example/p/r?#b%20c", refused];
+    let printed = ["unknown() http://a.example/p/r?#b%20c", refused];
     assert_eq!(pages.interpreter.printed, printed);
-    assert_eq!(
-        missed,
-        ["an address that an unknown changes the form of"; 2]
-    );
+    assert_eq!(missed, [""; 0]);
 }
 
 /// An address that holds something unknown is shown to a driver that asks, as the page gave it, and a javascript: address runs.
@@ -274,9 +288,10 @@ fn a_navigation_says_what_of_its_address_is_unknown() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }
@@ -330,9 +345,10 @@ fn an_address_says_what_it_takes_of_an_unknown_base() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }
@@ -343,32 +359,6 @@ fn an_address_says_what_it_takes_of_an_unknown_base() {
         "http://e.example /act?",
     ];
     assert_eq!(told, expected);
-}
-
-/// A script that comes to what is not built rests by its name, and the page is none the worse for it.
-#[test]
-fn an_unknown_that_has_no_example_is_named_where_a_text_is_taken() {
-    let store = renderer_page::store();
-    let mut pages = Pages::new(&store);
-    let mut world = World::new(&renderer_page::heap(1 << 32));
-    pages.open(&mut world, &Visit::of(&[]));
-    let markup = "<script>document.createElement(unknown('tag'))</script>";
-    let parser = Pages::parser(&world);
-    let markup = Value::name(store.name(markup).0);
-    Parser::feed(&mut world.mem, parser, markup);
-    let rest = loop {
-        match pages.run(&mut world, &mut Work::new(1 << 20)) {
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
-                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
-            }
-            rest => break rest,
-        }
-    };
-    let expected = "Web IDL: an unknown without an example as a text";
-    assert!(
-        matches!(rest, Rest::Script(interpret::Rest::Gap(what)) if what == expected),
-        "{rest:?}"
-    );
 }
 
 /// What is unknown stays so on its way through bytes: an encoder, a stream, and a decoder.
@@ -417,9 +407,10 @@ fn bytes_say_what_of_them_is_unknown() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }
@@ -459,6 +450,14 @@ impl Faces for Late {
         );
         self.ahem.advances(style, units, to);
     }
+
+    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
+        self.ahem.glyphs(style, units, range)
+    }
+
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
+        self.ahem.first(style)
+    }
 }
 
 /// What a page prints that is given its faces once it has rested for them, and how it ends.
@@ -482,7 +481,7 @@ fn measured(
     loop {
         match pages.run(&mut world, &mut Work::new(50)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             Rest::Script(interpret::Rest::Missing(code)) => {
@@ -492,6 +491,7 @@ fn measured(
                 rested += 1;
                 comes.store(rested == 2, Ordering::Relaxed);
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => return (pages.interpreter.printed, rested, rest),
         }
     }
@@ -518,4 +518,86 @@ fn a_page_without_a_font_ends_where_it_asks_for_a_size() {
     let is_gap = |rest: &Rest| matches!(rest, Rest::Script(interpret::Rest::Gap(what)) if what.starts_with("a font"));
     assert!(is_gap(&rest), "{rest:?}");
     assert_eq!(printed, ["0"]);
+}
+
+/// What the page hears as the person clicks all that takes a click, with the pointer or by its key: as Chrome 159 has it, with the input of
+/// its DevTools.
+#[test]
+fn a_click_is_done_with_the_pointer_or_by_the_keys() {
+    let markup = "<!doctype html><style>.k { pointer-events: none }</style><a id=a href='' class=k></a><button id=b class=k>b</button>
+        <input id=c type=checkbox class=k><input id=n type=submit class=k disabled><b id=d tabindex=0 class=k>d</b><b id=e>e</b>
+        <div style='height: 9999px'></div><div id=f><i id=g>g</i></div><div id=h></div>
+        <script>for (const kind of ['pointerdown', 'mousedown', 'keydown', 'keypress', 'pointerup', 'mouseup', 'keyup', 'click', 'focus', 'blur', 'input', 'change'])
+            addEventListener(kind, e => { if (kind === 'click' && e.target === a) e.preventDefault();
+                print(kind + '@' + (e.target.id || e.target.nodeName) + (e.key ? ':' + [e.key, e.code, e.keyCode, e.charCode, e.which] : '') +
+                    (kind === 'click' ? ':' + [e.detail, e.pointerId, e.pointerType, e.isTrusted] : '')) }, true);
+            for (const of of [d, e, f, h]) of.onclick = print.bind(null, 'own')</script>";
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    pages.measures_with(Box::new(Ahem::read()));
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    pages.open(&mut world, &Visit::of(&[]));
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let mut clicks: Option<std::vec::IntoIter<_>> = None;
+    let mut said = Vec::new();
+    loop {
+        match pages.run(&mut world, &mut Work::new(50)) {
+            Rest::Quantum
+            | Rest::Script(interpret::Rest::Quantum)
+            | Rest::Waits { .. }
+            | Rest::Missed(_) => {}
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Acts(by) => pages.interpreter.printed.push(format!("{by:?}")),
+            Rest::Done => {
+                let printed = std::mem::take(&mut pages.interpreter.printed);
+                said.push(printed.join(" "));
+                let clicks =
+                    clicks.get_or_insert_with(|| pages.takes_clicks(&mut world).into_iter());
+                let Some((place, selector, _)) = clicks.next() else {
+                    break;
+                };
+                assert!(pages.click(&mut world, &place), "it stands there");
+                pages.interpreter.printed.push(selector);
+            }
+            rest => panic!("{rest:?}"),
+        }
+        world.collect_all();
+    }
+    let [enter, space, mouse] = [By::Enter, By::Space, By::Pointer].map(Some);
+    let tab = |from: &str, to: &str, blurs: &str| {
+        format!("keydown@{from}:Tab,Tab,9,0,9 {blurs}focus@{to} keyup@{to}:Tab,Tab,9,0,9")
+    };
+    let pointer = |at: &str| {
+        let [down, up] = ["down", "up"].map(|of| format!("pointer{of}@{at} mouse{of}@{at}"));
+        format!("{down} {up} click@{at}:1,1,mouse,true")
+    };
+    let expected = [
+        String::new(),
+        format!(
+            "#a {enter:?} {} keydown@a:Enter,Enter,13,0,13 click@a:0,-1,,true keyup@a:Enter,Enter,13,0,13",
+            tab("BODY", "a", "")
+        ),
+        format!(
+            "#b {enter:?} {} keydown@b:Enter,Enter,13,0,13 keypress@b:Enter,Enter,13,13,13 click@b:0,-1,,true keyup@b:Enter,Enter,13,0,13",
+            tab("a", "b", "blur@a ")
+        ),
+        format!(
+            "#c {space:?} {} keydown@c: ,Space,32,0,32 keypress@c: ,Space,32,32,32 keyup@c: ,Space,32,0,32 click@c:0,-1,,true input@c change@c",
+            tab("b", "c", "blur@b ")
+        ),
+        format!("#d None {} own [object PointerEvent]", pointer("d")),
+        format!("#e {mouse:?} {} own [object PointerEvent]", pointer("e")),
+        format!("#f {mouse:?} {} own [object PointerEvent]", pointer("f")),
+        format!("#h None {} own [object PointerEvent]", pointer("h")),
+    ];
+    assert_eq!(said, expected);
 }

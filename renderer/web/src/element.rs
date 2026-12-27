@@ -1,24 +1,33 @@
 //! DOM §4.9 Interface Element, its attributes.
 
+use crate::animation;
 use crate::collection::{self, Filter};
 use crate::control;
 use crate::details;
 use crate::exception;
+use crate::frames::{self, Frame};
 use crate::given::{Given, GivenText};
 use crate::handler;
+use crate::image;
+use crate::imports;
 use crate::links;
 use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
+use crate::player;
 use crate::reflect::{is_space, lower};
 use crate::refresh;
 use crate::script;
+use crate::sheets;
+use crate::shown;
 use crate::tokens;
 use crate::tree::{self, Mode};
+use crate::window;
 use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Attributes, QName, Tree, attributes};
+use renderer_dom::shadow;
+use renderer_dom::{Attributes, Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -191,6 +200,8 @@ pub fn change_of(
 ) {
     let before = control::before(interpreter.store, mem, element, name);
     let was_open = details::is_open(interpreter, mem, element);
+    let is_named = matches!(name, name if name == QName::plain(Name::SLOT) || name == QName::plain(Name::NAME));
+    let old = is_named.then(|| attributes::get(mem, element, name));
     let reacts = custom::of(mem, element)
         .filter(|_| custom::state(mem, element) == custom::State::Custom)
         .map(|registry| (registry, attributes::get(mem, element, name)));
@@ -199,6 +210,9 @@ pub fn change_of(
         None => {
             attributes::remove(mem, element, name);
         }
+    }
+    if let Some(old) = old {
+        shadow::renamed(interpreter.store, mem, element, name, [old, value]);
     }
     if let Some((registry, old)) = reacts
         && (old.is_some() || value.is_some())
@@ -214,22 +228,48 @@ pub fn change_of(
     if refresh::is_meta(mem, element) {
         refresh::meta(interpreter, mem, element);
     }
+    if let Some(value) = value.filter(|_| name == QName::plain(interpreter.store.name("style"))) {
+        animation::said(interpreter, mem, value);
+        shown::said(interpreter, mem, value);
+    }
     let value = value.unwrap_or(Value::NULL);
     handler::changed(interpreter, mem, element, name, value);
 }
 
 /// What an element that a parser or a clone made does for the attributes that it came with.
-pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
+    if mem.get(r).is_a(Kind::Element) {
+        let style = QName::plain(interpreter.store.name("style"));
+        if let Some(text) = attributes::get(mem, r, style) {
+            animation::said(interpreter, mem, text);
+            shown::said(interpreter, mem, text);
+        }
+    }
+    if player::is_one(mem, r) {
+        player::made(interpreter, mem, r);
+    }
     match mem.get(r).name() {
-        name if name == QName::html(Name::IMG) => script::update_image(interpreter, mem, r),
+        _ if image::may_show(mem, r) => image::update(interpreter, mem, r),
+        _ if frames::is_container(mem, r) => {
+            if tree::is_connected(mem, r)
+                && mem.get(r).owner() == window::document(interpreter, mem)
+            {
+                return frames::made(interpreter, mem, r);
+            }
+        }
         name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
+        name if name == QName::html(Name::SOURCE) => {
+            player::inserted(interpreter, mem, mem.get(r).parent(), r);
+        }
         name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
+        _ if sheets::is_style(mem, r) => imports::update(interpreter, mem, r, true),
         // One that a script took away meanwhile loads where it goes in again.
         _ if links::may_load(mem, r) && tree::is_connected(mem, r) => {
             links::load(interpreter, mem, r, true);
         }
         _ => {}
     }
+    None
 }
 
 /// Infra §4.6 "ASCII lowercase" of a name.
@@ -243,7 +283,7 @@ pub fn lowered(store: &Store, name: Name) -> Name {
 }
 
 /// The qualified name an argument is, as an element of HTML in an HTML document asks for it: in lower case.
-fn asked(call: &Call<'_, '_>, i: usize) -> Name {
+pub fn asked(call: &Call<'_, '_>, i: usize) -> Name {
     let (store, node) = (call.store(), call.mem.get(call.this_node()));
     let name = call.name_of(i);
     if node.name().is_in_html(store) && node::is_html_document(call.mem, node.owner()) {
@@ -262,7 +302,7 @@ pub fn by_name(store: &Store, mem: &Mem, element: Ref<Node>, name: Name) -> Opti
 }
 
 /// "Get an attribute by namespace and local name".
-fn by_parts(
+pub fn by_parts(
     store: &Store,
     mem: &Mem,
     element: Ref<Node>,
@@ -274,7 +314,7 @@ fn by_parts(
 }
 
 /// A namespace argument: the empty one is none.
-fn uri(call: &Call<'_, '_>, i: usize) -> Option<Text> {
+pub fn uri(call: &Call<'_, '_>, i: usize) -> Option<Text> {
     call.text_of(i).filter(|uri| !uri.is_empty())
 }
 

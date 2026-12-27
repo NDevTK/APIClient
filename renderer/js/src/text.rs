@@ -837,6 +837,17 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
     runs
 }
 
+/// Of a cut that does not say between which places it was made, such as one of a parser: the text, and the unit it begins at.
+pub fn cut_by_hand(store: &Store, mem: &Mem, v: Value) -> Option<(Value, u32)> {
+    if says_places(store, mem, v) {
+        return None;
+    }
+    match form(mem, v) {
+        Form::Cut { of, start } => Some((of, start)),
+        _ => None,
+    }
+}
+
 /// Whether a text says between which places it was cut, or is no cut of an unknown's.
 pub fn says_places(store: &Store, mem: &Mem, v: Value) -> bool {
     if head(store, mem, v).1 & PARTS == 0 {
@@ -942,14 +953,17 @@ record! {
 /// The join that has to be laid flat before a unit of `v` is found by its index: `v` or what it is cut from, if that is
 /// long and in pieces.
 pub fn in_pieces(store: &Store, mem: &Mem, v: Value) -> Option<Value> {
-    let v = match form(mem, v) {
-        Form::Cut { of, .. } => of,
-        Form::Part(r) => mem.get(r).units,
-        Form::Decoded(r) => mem.get(r).units,
-        _ => v,
-    };
-    let long = len(store, mem, v) as usize > PIECE;
-    (long && matches!(form(mem, v), Form::Join(..))).then_some(v)
+    let mut v = v;
+    loop {
+        v = match form(mem, v) {
+            // One is of another where a text of an unknown was cut and is an unknown's again.
+            Form::Cut { of, .. } => of,
+            Form::Part(r) => mem.get(r).units,
+            Form::Decoded(r) => mem.get(r).units,
+            Form::Join(..) => return (len(store, mem, v) as usize > PIECE).then_some(v),
+            _ => return None,
+        };
+    }
 }
 
 /// Begins to lay the join `v` flat.

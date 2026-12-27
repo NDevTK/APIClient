@@ -1,0 +1,880 @@
+//! A page's boxes to a picture's items, in the order that order.rs gives.
+//!
+//! Residual. Not covered: what `Painted::gaps` names, each of which is left out of the picture; and scrolling, so a page stands at its
+//! beginning. The next diffs build: shadows and pictures behind a box. Absence shows as: a gap beside the picture, and an area that is
+//! empty.
+
+use crate::background::{self, Ground, Kind, has_mask};
+use crate::bars;
+use crate::border;
+use crate::control;
+use crate::corners::Rounded;
+use crate::decoration;
+use crate::glyphs;
+use crate::image;
+use crate::marks;
+use crate::server;
+use crate::shadow;
+use crate::style::{color, has, unpainted};
+use crate::svg::{self, Canvas};
+use raster::image::{Pixels, Source};
+use raster::list::{self, Item, List, Paint, Shape};
+use raster::matrix::Matrix;
+use raster::mode::Mode;
+use raster::path::{Rect, Rule};
+use renderer_base::Work;
+use renderer_css::style::Style;
+use renderer_css::transform::Flat;
+use renderer_dom::Node;
+use renderer_faces::FaceTable;
+use renderer_heap::Ref;
+use renderer_layout::fields::Look;
+use renderer_layout::fragment::{Line, Point, Shows};
+use renderer_layout::lines::Faces;
+use renderer_layout::lists;
+use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
+use renderer_layout::place::Laid;
+use renderer_layout::stacking::{is, is_visible, opacity};
+use renderer_layout::style::{BOTTOM, LEFT, RIGHT, TOP};
+use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured};
+use renderer_layout::unit::LayoutUnit;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use std::task::Poll;
+
+/// The space and the clip that an item is painted in.
+type In = (Space, Option<u32>);
+
+/// What says the number and the size of an image by its address.
+pub type Images<'a> = &'a dyn Fn(&str, bool) -> Option<Natural>;
+
+/// A page that is laid out.
+#[derive(Clone, Copy)]
+pub struct Page<'a> {
+    pub laid: Laid<'a>,
+    /// The `body`, whose background is the page's where the root has none.
+    pub body: Option<Ref<Node>>,
+    /// The area that the page's background fills.
+    pub canvas: Rect,
+    pub caret: Option<Caret>,
+    /// The number and the size of an image that a style names, once it is there.
+    pub image: Images<'a>,
+    /// What this element is, if it is a control.
+    pub look: &'a dyn Fn(Ref<Node>) -> Option<Look>,
+    pub canvases: &'a Canvases,
+}
+
+/// css-ui-4 §5.2 "insertion caret", in front of this unit of the text of a field.
+///
+/// Residual. Not covered: that it blinks, and what is selected. The next diff builds: both with the selection of a document. Absence shows
+/// as: a caret that stands still, and Control and A that change nothing to be seen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Caret {
+    pub of: Ref<Node>,
+    pub at: u32,
+}
+
+/// The pixels of each canvas element, none for one on which nothing was drawn.
+pub type Canvases = HashMap<Ref<Node>, Option<Arc<Pixels>>>;
+
+#[derive(Default, Debug)]
+pub struct Painted {
+    pub list: List,
+    /// What was left out or drawn as something else, since it is not built.
+    pub gaps: BTreeSet<&'static str>,
+    /// The boxes that cut off what is in them, which scrolls in some, and where each is.
+    pub cuts: Vec<(Ref<Node>, Rect)>,
+    /// The boxes that show another document, in the order that they are painted.
+    pub holes: Vec<Hole>,
+    /// The transform that all is in which stands still as the page goes by in the window, at whose corner it is.
+    pub still: Option<u32>,
+}
+
+/// The box of an element that shows another document, as wide and as high as the window of that.
+#[derive(Clone, Debug)]
+pub struct Hole {
+    pub of: Ref<Node>,
+    /// How many items of the list are painted before it.
+    before: usize,
+    place: In,
+    /// Its content box.
+    pub area: Rect,
+}
+
+impl Hole {
+    /// The window's size, in whole pixels.
+    pub fn size(&self) -> [u32; 2] {
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.area;
+        [right - left, bottom - top].map(|side| side.max(0.0) as u32)
+    }
+}
+
+impl Painted {
+    /// Lays what other documents show into the holes that they are of, in the order of those, each with how far it is scrolled.
+    pub fn fill(&mut self, filled: Vec<(Hole, Painted, [u32; 2])>) {
+        let list = &mut self.list;
+        let mut own = std::mem::take(&mut list.items).into_iter();
+        let mut done = 0;
+        for (hole, inner, scrolled) in filled {
+            list.items.extend(own.by_ref().take(hole.before - done));
+            done = hole.before;
+            self.gaps.extend(inner.gaps);
+            let Hole { place, area, .. } = hole;
+            let (space, clip) = place;
+            let [x, y] = scrolled.map(|by| by as f32);
+            let matrix = Matrix::shift(area.left - x, area.top - y);
+            let place = (space.transform, clip, space.group);
+            list.lay(inner.list, place, Shape::Rect(area), matrix);
+        }
+        list.items.extend(own);
+    }
+}
+
+pub struct Painter {
+    order: Order,
+    drawing: Drawing,
+}
+
+#[derive(Default)]
+struct Drawing {
+    painted: Painted,
+    /// Whether the page's own background was painted, and whose it was.
+    canvas: Option<Option<Ref<Node>>>,
+    /// What each group of the list has.
+    held: Vec<Held>,
+    has_text: bool,
+    /// The `svg` that is being painted.
+    walk: Option<svg::Walk>,
+    /// The transforms and the clips that no box has, by which an SVG has more.
+    transforms: Vec<list::Transform>,
+    clips: Vec<list::Clip>,
+}
+
+/// The number of a transform or a clip in `Drawing` has this bit until the others are counted.
+const OWN: u32 = 1 << 31;
+
+/// Its number behind so many others.
+fn settled(node: list::Node, others: usize) -> list::Node {
+    node.map(|at| match at & OWN {
+        0 => at,
+        _ => (at & !OWN) + others as u32,
+    })
+}
+
+impl Canvas for Drawing {
+    fn moved(&mut self, within: Space, map: Flat) -> Space {
+        self.transforms.push(list::Transform {
+            parent: within.transform,
+            matrix: server::matrix(&map),
+        });
+        let transform = Some((self.transforms.len() as u32 - 1) | OWN);
+        Space {
+            transform,
+            ..within
+        }
+    }
+
+    fn clipped(&mut self, within: Space, clip: Option<u32>, shape: Shape) -> Option<u32> {
+        self.clips.push(list::Clip {
+            parent: clip,
+            transform: within.transform,
+            shape,
+        });
+        Some((self.clips.len() as u32 - 1) | OWN)
+    }
+
+    fn faded(&mut self, within: Space, clip: Option<u32>, opacity: f32) -> Space {
+        Drawing::faded(self, within, clip, opacity)
+    }
+
+    fn put(&mut self, within: Space, clip: Option<u32>, shape: Shape, paint: Paint) {
+        self.put_with((within, clip), shape, paint);
+    }
+
+    fn gap(&mut self, what: &'static str) {
+        self.painted.gaps.insert(what);
+    }
+}
+
+/// What draws with the page's faces.
+struct Hand<'a> {
+    page: Page<'a>,
+    drawing: &'a mut Drawing,
+    faces: &'a mut FaceTable,
+}
+
+/// What a group has, and where it began.
+struct Held {
+    place: In,
+    has: Has,
+}
+
+#[derive(Clone, Copy)]
+enum Has {
+    Nothing,
+    Item(usize),
+    More,
+}
+
+/// LayoutUnit::Round: the whole pixel nearest to a place.
+fn snapped(v: LayoutUnit) -> f32 {
+    (v + LayoutUnit::whole(1).half()).floor().float()
+}
+
+/// ToPixelSnappedRect: the whole pixels of a box, whose edges are rounded each.
+pub fn pixels(at: Point, size: Point) -> Rect {
+    let end = [at[0] + size[0], at[1] + size[1]].map(snapped);
+    let at = at.map(snapped);
+    Rect::new(at[0], at[1], end[0], end[1])
+}
+
+/// ToEnclosingRect: the whole pixels that a box reaches into.
+fn enclosing(at: Point, size: Point) -> Rect {
+    let [right, bottom] = [at[0] + size[0], at[1] + size[1]].map(|v| v.float().ceil());
+    let [left, top] = at.map(|v| v.float().floor());
+    Rect::new(left, top, right, bottom)
+}
+
+fn background(style: &Style) -> Option<[u8; 4]> {
+    color(style, "background-color").filter(|color| color[3] > 0)
+}
+
+/// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
+fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Option<u32> {
+    let size = of.fragment(laid).size;
+    let shape = Rounded::of(style, pixels(of.at, size), size.map(LayoutUnit::float));
+    if shape.is_square() {
+        return of.clip;
+    }
+    found.clips.push(Clip {
+        parent: of.clip,
+        of,
+        is_of_content: true,
+    });
+    Some(found.clips.len() as u32 - 1)
+}
+
+/// Where the window's corner is on the page for what is in this transform and stands still in the window.
+fn window(found: &Found, transform: Option<u32>) -> [f32; 2] {
+    let parent = |of: &u32| found.transforms[*of as usize].parent;
+    let mut around = std::iter::successors(transform, parent);
+    match found.still.filter(|still| around.any(|of| of == *still)) {
+        Some(still) => {
+            let [.., [x, y, _]] = found.transforms[still as usize].map.0;
+            [x as f32, y as f32]
+        }
+        None => [0.0; 2],
+    }
+}
+
+impl Painter {
+    pub fn new(page: Page<'_>) -> Painter {
+        Painter {
+            order: Order::new(page.laid),
+            drawing: Drawing::default(),
+        }
+    }
+
+    /// Goes on. Ready with the page's list once all is painted.
+    pub fn step(
+        &mut self,
+        page: Page<'_>,
+        faces: &mut FaceTable,
+        work: &mut Work,
+    ) -> Poll<Painted> {
+        let Painter { order, drawing } = self;
+        if drawing.canvas.is_none() {
+            drawing.canvas = Some(drawing.paint_canvas(page));
+        }
+        loop {
+            if work.is_done() {
+                return Poll::Pending;
+            }
+            if let Some(mut walk) = drawing.walk.take() {
+                work.charge(1);
+                if walk.step(&svg::Tree { laid: page.laid }, drawing) {
+                    drawing.walk = Some(walk);
+                }
+                continue;
+            }
+            let hand = &mut Hand {
+                page,
+                drawing: &mut *drawing,
+                faces: &mut *faces,
+            };
+            if !order.step(page.laid, hand, work) && drawing.walk.is_none() {
+                break;
+            }
+        }
+        let clip = |clip: &Clip| {
+            let (own, fragment) = (clip.of.style(page.laid), clip.of.fragment(page.laid));
+            let size = fragment.size;
+            // css-overflow-3 §3.2: the edge of the padding box, round where the border is, or of the content box.
+            let area = pixels(clip.of.at, size);
+            let outer = match &clip.of.shown(page.laid).style {
+                Some(style) => Rounded::of(style, area, size.map(LayoutUnit::float)),
+                None => Rounded::square(area),
+            };
+            let edges = [0, 1, 2, 3].map(|side| match clip.is_of_content {
+                true => own.border[side] + fragment.padding[side],
+                false => own.border[side],
+            });
+            list::Clip {
+                parent: settled(clip.parent, order.found.clips.len()),
+                transform: clip.of.space.transform,
+                shape: outer.inside(edges.map(LayoutUnit::float)).shape(),
+            }
+        };
+        drawing.fold();
+        let painted = &mut drawing.painted;
+        let cuts = order.found.clips.iter().filter(|clip| !clip.is_of_content);
+        painted.cuts = cuts
+            .map(|clip| {
+                let (of, size) = (
+                    clip.of.shown(page.laid).of,
+                    clip.of.fragment(page.laid).size,
+                );
+                let [x, y] = window(&order.found, clip.of.space.transform);
+                let own = pixels(clip.of.at, size);
+                let own = Rect::new(own.left + x, own.top + y, own.right + x, own.bottom + y);
+                (of, own)
+            })
+            .collect();
+        painted.list.clips = order.found.clips.iter().map(clip).collect();
+        let transforms = order.found.transforms.iter().map(|of| {
+            let [x, y, shift] = of.map.0.map(|column| column.map(|side| side as f32));
+            if [x[2], y[2], shift[2]] != [0.0, 0.0, 1.0] {
+                painted.gaps.insert("a transform with a perspective");
+            }
+            let matrix = Matrix {
+                a: x[0],
+                b: x[1],
+                c: y[0],
+                d: y[1],
+                e: shift[0],
+                f: shift[1],
+            };
+            let parent = of.parent;
+            list::Transform { parent, matrix }
+        });
+        painted.list.transforms = transforms.collect();
+        painted.still = order.found.still;
+        if let Some(still) = painted.still {
+            painted.list.transforms[still as usize].matrix = Matrix::IDENTITY;
+        }
+        let others = [&painted.list.transforms.len(), &painted.list.clips.len()].map(|len| *len);
+        let own = drawing.transforms.drain(..).map(|of| list::Transform {
+            parent: settled(of.parent, others[0]),
+            ..of
+        });
+        painted.list.transforms.extend(own);
+        let own = drawing.clips.drain(..).map(|of| list::Clip {
+            parent: settled(of.parent, others[1]),
+            transform: settled(of.transform, others[0]),
+            ..of
+        });
+        painted.list.clips.extend(own);
+        for item in &mut painted.list.items {
+            item.transform = settled(item.transform, others[0]);
+            item.clip = settled(item.clip, others[1]);
+        }
+        Poll::Ready(std::mem::take(&mut drawing.painted))
+    }
+}
+
+impl Eye for Hand<'_> {
+    fn enter(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+        self.drawing.enter(laid, unit)
+    }
+
+    fn block(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
+        self.drawing.paint_block(self.page, found, unit);
+    }
+
+    fn leave(&mut self, _: Laid<'_>, unit: Unit) {
+        self.drawing.mask(self.page, unit);
+    }
+
+    fn piece(&mut self, _: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
+        self.drawing
+            .paint_piece(self.page, found, of, self.faces, work);
+    }
+}
+
+impl Drawing {
+    /// The space that a stacking context is painted in: css-transforms-2 §3, and css-color-4 §12 Transparency. None for one that shows
+    /// nothing.
+    fn enter(&mut self, laid: Laid<'_>, unit: Unit) -> Option<Unit> {
+        let shown = unit.shown(laid).style.as_deref();
+        let style = shown.expect("a box that makes a context has a style");
+        let is_masked = has_mask(style);
+        // Without its mask a box would be seen where Chrome shows a part of it or nothing.
+        if let Some(gap) = background::unmasked(style).filter(|_| is_masked) {
+            self.painted.gaps.insert(gap);
+            return None;
+        }
+        let (mut space, mut clip) = (unit.space, unit.clip);
+        let opacity = opacity(style) as f32;
+        if opacity <= 0.0 {
+            return None;
+        }
+        if opacity < 1.0 || is_masked {
+            space = self.faded(space, clip, opacity);
+        }
+        if is_masked {
+            // What is in it ends where its box does, as MaskClip has it, and the mask itself does not.
+            let area = enclosing(unit.at, unit.fragment(laid).size);
+            clip = self.clipped(space, clip, Shape::Rect(area));
+        }
+        Some(Unit {
+            space,
+            clip,
+            ..unit
+        })
+    }
+
+    /// css-masking-1 §3 Masks: what is in the group of a box stays as far as the layers of its mask are there.
+    fn mask(&mut self, page: Page<'_>, unit: Unit) {
+        let laid = page.laid;
+        let style = unit.shown(laid).style.as_deref();
+        let style = style.expect("a box that makes a context has a style");
+        if !has_mask(style) {
+            return;
+        }
+        let space = self.faded(unit.space, unit.clip, 1.0);
+        let group = space.group.expect("just made") as usize;
+        self.painted.list.groups[group].mode = Mode::DstIn;
+        self.held[group].has = Has::More;
+        let fragment = unit.fragment(laid);
+        let area = pixels(unit.at, fragment.size);
+        let ground = Ground {
+            area: Rounded::of(style, area, fragment.size.map(LayoutUnit::float)),
+            border: border::widths(style),
+            padding: fragment.padding.map(LayoutUnit::float),
+        };
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let gaps = &mut self.painted.gaps;
+        let of = (style, page.image, Kind::Mask);
+        for (shape, paint) in background::layers(of, ground, None, current, gaps) {
+            self.put_with((space, None), shape, paint);
+        }
+    }
+
+    /// The space of a group that is drawn as one picture.
+    fn faded(&mut self, mut space: Space, clip: Option<u32>, opacity: f32) -> Space {
+        let parent = space.group;
+        let list = &mut self.painted.list;
+        list.groups.push(list::Group {
+            parent,
+            opacity,
+            begins_below: false,
+            mode: Mode::SrcOver,
+            clip: None,
+        });
+        space.group = Some(list.groups.len() as u32 - 1);
+        let (place, has) = ((space, clip), Has::Nothing);
+        self.held.push(Held { place, has });
+        self.holds(parent, Has::More);
+        space
+    }
+
+    fn put(&mut self, place: In, shape: Shape, color: [u8; 4]) {
+        self.put_with(place, shape, Paint::Color(color));
+    }
+
+    fn put_with(&mut self, (space, clip): In, shape: Shape, paint: Paint) {
+        let item = Has::Item(self.painted.list.items.len());
+        let has = |held: &Held| match (space, clip) == held.place {
+            true => item,
+            false => Has::More,
+        };
+        if let Some(group) = space.group {
+            let has = has(&self.held[group as usize]);
+            self.holds(Some(group), has);
+        }
+        self.painted.list.items.push(Item {
+            transform: space.transform,
+            group: space.group,
+            clip,
+            shape,
+            paint,
+            mode: Mode::SrcOver,
+        });
+    }
+
+    /// Something is put into a group.
+    fn holds(&mut self, group: list::Node, what: Has) {
+        let Some(group) = group else {
+            return;
+        };
+        let has = &mut self.held[group as usize].has;
+        *has = match has {
+            Has::Nothing => what,
+            _ => Has::More,
+        };
+    }
+
+    /// PlaybackFoldingIterator: a group of one item that is no text becomes that item with its colour's alpha. And as
+    /// PaintOpBuffer::Playback has it, the others begin with what is below them where the page has any text.
+    fn fold(&mut self) {
+        let list = &mut self.painted.list;
+        for group in &mut list.groups {
+            // A mask is nothing where none of its layers is.
+            group.begins_below = self.has_text && group.mode == Mode::SrcOver;
+        }
+        for (held, group) in self.held.iter().zip(&list.groups) {
+            let Has::Item(item) = held.has else {
+                continue;
+            };
+            let item = &mut list.items[item];
+            let alpha = match &mut item.paint {
+                Paint::Color([.., alpha]) => alpha,
+                Paint::Image(picture) => &mut picture.alpha,
+                _ => continue,
+            };
+            *alpha = (f32::from(*alpha) * group.opacity).round() as u8;
+            item.group = group.parent;
+        }
+    }
+
+    /// css-backgrounds-3 §2.11 The Canvas Background and the Root Element: the root's own, or the body's. Whose it was is answered, since
+    /// that one has none any more.
+    fn paint_canvas(&mut self, page: Page<'_>) -> Option<Ref<Node>> {
+        let boxes = page.laid.boxes;
+        boxes.root?;
+        let root = boxes.shown(boxes.first_shown);
+        let body = root.kids.iter().flatten().map(|kid| boxes.shown(*kid));
+        let body = body
+            .into_iter()
+            .find(|kid| Some(kid.of) == page.body && kid.style.is_some());
+        let (of, style, ground) = [Some(root), body].into_iter().flatten().find_map(|shown| {
+            let style = shown.style.as_deref()?;
+            let color = background(style);
+            let has_layers = !is(style.named("background-image"), "none");
+            (has_layers || color.is_some()).then_some(())?;
+            Some((shown.of, style, color))
+        })?;
+        let place_in = (Space::default(), None);
+        if let Some(color) = ground {
+            self.put(place_in, Shape::Rect(page.canvas), color);
+        }
+        let laid = page.laid;
+        let fragment = laid.layouter.get(laid.run.fragment());
+        let corner = laid.run.corner(laid.contents, fragment);
+        let ground = Ground {
+            area: Rounded::square(pixels(corner, fragment.size)),
+            border: border::widths(style),
+            padding: fragment.padding.map(LayoutUnit::float),
+        };
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let gaps = &mut self.painted.gaps;
+        let said = (style, page.image, Kind::Background);
+        for (shape, paint) in background::layers(said, ground, Some(page.canvas), current, gaps) {
+            self.put_with(place_in, shape, paint);
+        }
+        Some(of)
+    }
+
+    fn paint_block(&mut self, page: Page<'_>, found: &mut Found, unit: Unit) {
+        let laid = page.laid;
+        let shown = unit.shown(laid);
+        let Some(style) = shown.style.as_deref() else {
+            return;
+        };
+        let fragment = unit.fragment(laid);
+        if !is_visible(style) {
+            return;
+        }
+        let is_canvas = self.canvas == Some(Some(shown.of));
+        let area = [unit.at, fragment.size];
+        let place_in = (unit.space, unit.clip);
+        let look = match is(style.named("appearance"), "none") {
+            true => None,
+            false => (page.look)(shown.of),
+        };
+        let drawn = look.map(|look| control::shapes(look, style, pixels(unit.at, fragment.size)));
+        let (is_whole, shapes) = drawn.unwrap_or_default();
+        if !is_whole {
+            let padding = fragment.padding.map(LayoutUnit::float);
+            let of = (style, page.image);
+            self.paint_box(of, (area, padding), place_in, [true; 2], is_canvas);
+        }
+        for (shape, color) in shapes {
+            self.put(place_in, shape, color);
+        }
+        if fragment.bars != [LayoutUnit::ZERO; 2] {
+            let scrolled = (laid.scrolled)(shown.of);
+            for (shape, color) in bars::shapes(unit.style(laid), fragment, unit.at, scrolled) {
+                self.put(place_in, shape, color);
+            }
+        }
+        if let Content::Replaced(natural) = &laid.contents.get(unit.of).content {
+            let clip = image_clip(style, laid, found, unit);
+            let tree = svg::Tree { laid };
+            match tree.tag(shown.of).as_deref() {
+                Some("svg") => self.begin_svg(&tree, found, (unit, clip), shown.of),
+                _ => self.paint_image(page, (unit, clip), style, natural),
+            }
+        }
+    }
+
+    /// Has the elements of an `svg` painted next.
+    fn begin_svg(
+        &mut self,
+        tree: &svg::Tree<'_>,
+        found: &mut Found,
+        (unit, clip): (Unit, Option<u32>),
+        element: Ref<Node>,
+    ) {
+        let (border, fragment) = (unit.style(tree.laid).border, unit.fragment(tree.laid));
+        let edge = |side: usize| border[side] + fragment.padding[side];
+        let corner = [edge(LEFT), edge(TOP)];
+        let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
+        let inner = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
+        let is_open = has(&tree.style(element), "overflow-x", "visible");
+        let clip = match clip == unit.clip && !is_open {
+            true => {
+                found.clips.push(Clip {
+                    parent: clip,
+                    of: unit,
+                    is_of_content: true,
+                });
+                Some(found.clips.len() as u32 - 1)
+            }
+            false => clip,
+        };
+        let boxes = ([unit.at, fragment.size], [corner, inner]);
+        self.walk = svg::Walk::new(tree, element, (unit.space, clip), boxes.0, boxes.1, self);
+    }
+
+    /// What a replaced element shows, in its content box.
+    fn paint_image(
+        &mut self,
+        page: Page<'_>,
+        (unit, clip): (Unit, Option<u32>),
+        style: &Style,
+        natural: &Natural,
+    ) {
+        let laid = page.laid;
+        let (border, fragment) = (unit.style(laid).border, unit.fragment(laid));
+        let edge = |side: usize| border[side] + fragment.padding[side];
+        let at = [unit.at[0] + edge(LEFT), unit.at[1] + edge(TOP)];
+        let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
+        let size = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
+        let own = page.canvases.get(&unit.shown(laid).of);
+        let image = match (own, natural.shows) {
+            (Some(None), _) => return,
+            (Some(Some(own)), _) => Source::Own(own.clone()),
+            (None, Pictured::Image(image)) => Source::Named(image),
+            (None, Pictured::Nothing) => {
+                self.painted.gaps.insert("what a replaced element shows");
+                return;
+            }
+            (None, Pictured::Document) => {
+                self.holds(unit.space.group, Has::More);
+                self.painted.holes.push(Hole {
+                    of: unit.shown(laid).of,
+                    before: self.painted.list.items.len(),
+                    place: (unit.space, clip),
+                    area: pixels(at, size),
+                });
+                return;
+            }
+        };
+        let Some((to, picture)) = image::placed(style, natural, image, [at, size]) else {
+            return;
+        };
+        let picture = Paint::Image(Box::new(picture));
+        self.put_with((unit.space, clip), Shape::Rect(to), picture);
+    }
+
+    /// A box with its background and borders, but for the left or right ones where it goes on in another line.
+    fn paint_box(
+        &mut self,
+        (style, image): (&Style, Images<'_>),
+        ([at, size], padding): ([Point; 2], [f32; 4]),
+        clip: In,
+        ends: [bool; 2],
+        is_canvas: bool,
+    ) {
+        unpainted(style, &mut self.painted.gaps);
+        let area = pixels(at, size);
+        let mut area = Rounded::of(style, area, size.map(LayoutUnit::float));
+        area.cut(ends);
+        let borders = border::Borders::of(style, ends, &mut self.painted.gaps);
+        let ground = background(style).filter(|_| !is_canvas && !area.rect.is_empty());
+        let whole = Ground {
+            area,
+            border: border::widths(style),
+            padding,
+        };
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let covers = ground.is_some_and(|color| color[3] == 255);
+        for (shape, paint) in shadow::shadows(style, area, [false, covers], current) {
+            self.put_with(clip, shape, paint);
+        }
+        if let Some(color) = ground {
+            let filled = background::of_color(style, whole);
+            let filled = filled.unwrap_or_else(|| borders.around(area));
+            self.put(clip, filled.shape(), color);
+        }
+        if !is_canvas && !area.rect.is_empty() {
+            let gaps = &mut self.painted.gaps;
+            for (shape, paint) in
+                background::layers((style, image, Kind::Background), whole, None, current, gaps)
+            {
+                self.put_with(clip, shape, paint);
+            }
+        }
+        for (shape, paint) in
+            shadow::shadows(style, area.inside(whole.border), [true, covers], current)
+        {
+            self.put_with(clip, shape, paint);
+        }
+        for (shape, color) in borders.shapes(area, &mut self.painted.gaps) {
+            self.put(clip, shape, color);
+        }
+    }
+
+    fn paint_piece(
+        &mut self,
+        page: Page<'_>,
+        found: &Found,
+        of: PieceOf<'_>,
+        faces: &mut FaceTable,
+        work: &mut Work,
+    ) {
+        let (laid, caret) = (page.laid, page.caret);
+        let PieceOf {
+            own,
+            lines,
+            line,
+            piece,
+        } = of;
+        let unit = own.unit;
+        let place_in = (unit.space, unit.clip);
+        let kids = &unit.shown(laid).kids;
+        let shown = kids[piece.item as usize].expect("what is seen says how");
+        let Some(style) = laid.boxes.shown(shown).style.as_deref() else {
+            return;
+        };
+        if !is_visible(style) {
+            return;
+        }
+        let at = [unit.at[0] + piece.at[0], unit.at[1] + piece.at[1]];
+        let inline = unit.inline(laid);
+        if let Shows::Text(from, to) = piece.shows
+            && let Some(caret) = caret.filter(|caret| caret.of == laid.boxes.shown(shown).of)
+            && (from..to).contains(&caret.at)
+        {
+            let text = match &inline.items[piece.item as usize] {
+                OfText::Text(.., text) => text,
+                _ => &laid.contents.get(unit.of).text,
+            };
+            let mut all = Vec::new();
+            faces.advances(
+                text,
+                &inline.units[from as usize..caret.at as usize],
+                &mut all,
+            );
+            let own = faces.metrics(text);
+            let across = LayoutUnit::of(all.iter().sum::<f32>());
+            let size = [LayoutUnit::whole(1), own.ascent + own.descent];
+            let color = color(style, "caret-color").or_else(|| color(style, "color"));
+            if let Some(color) = color {
+                let rect = pixels([at[0] + across, at[1]], size);
+                self.put(place_in, Shape::Rect(rect), color);
+            }
+        }
+        match (piece.shows, &inline.items[piece.item as usize]) {
+            (Shows::Text(from, to), OfText::Text(.., text)) => {
+                work.charge(u64::from(to - from));
+                let ascent = faces.metrics(text).ascent;
+                let range = from as usize..to as usize;
+                let place = [at[0].float(), (at[1] + ascent).float()];
+                let (outlines, is_masked) =
+                    glyphs::outlines(faces, text, &inline.units, range, place);
+                let item = piece.item as usize;
+                let decoration = own.decorations.get(item).copied();
+                let mut decoration = decoration.unwrap_or(unit.decoration);
+                let (mut under, mut over) = (Vec::new(), Vec::new());
+                while let Some(of) = decoration {
+                    let of = found.decorations[of as usize];
+                    let own = laid.boxes.shown(of.shown).style.as_deref();
+                    let own = own.expect("a box with a decoration has a style");
+                    let along = decoration::Along {
+                        at: [at[0].float(), at[1].float()],
+                        width: piece.size[0].float(),
+                        ascent: ascent.float(),
+                        glyphs: &outlines,
+                    };
+                    let [below, above] = along.lines(own, &mut self.painted.gaps);
+                    // Those of the boxes around come first.
+                    under.splice(0..0, below);
+                    over.splice(0..0, above);
+                    decoration = of.parent;
+                }
+                let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+                for (shape, paint) in shadow::of_text(style, &outlines, current) {
+                    self.put_with(place_in, shape, paint);
+                }
+                under
+                    .into_iter()
+                    .for_each(|(line, color)| self.put(place_in, line, color));
+                if let Some(color) = color(style, "color").filter(|color| color[3] > 0) {
+                    // A text with an alpha for itself would have it where glyphs overlap as well.
+                    self.holds(unit.space.group, Has::More);
+                    self.has_text |= !outlines.is_empty();
+                    for glyph in outlines {
+                        let paint = match is_masked {
+                            true => Paint::Text(color),
+                            false => Paint::Color(color),
+                        };
+                        let shape = Shape::Path(glyph, Rule::NonZero);
+                        self.put_with(place_in, shape, paint);
+                    }
+                }
+                over.into_iter()
+                    .for_each(|(line, color)| self.put(place_in, line, color));
+            }
+            // The part of a line that ends there.
+            (Shows::Text(..), OfText::Break(_)) => {}
+            (Shows::Text(..), OfText::Mark(mark, text)) => {
+                let of = lists::place(*mark, faces.metrics(text), text.font.size.get());
+                let place = [0, 1].map(|axis: usize| at[axis] + of[0][axis]);
+                if let Some(color) = color(style, "color") {
+                    let shape = marks::shape(*mark, place, of[1], text.is_rtl);
+                    self.put(place_in, shape, color);
+                }
+            }
+            (Shows::Inline, _) => {
+                // CSS 2 §9.2.1.1: a block breaks the inline boxes around it, which have no part beside it.
+                let mut beside = lines[line]
+                    .pieces
+                    .iter()
+                    .map(|of| &inline.items[of.item as usize]);
+                if beside.any(|item| matches!(item, OfText::Block(_))) {
+                    return;
+                }
+                let has = |line: Option<&Line>| {
+                    let mut pieces = line.into_iter().flat_map(|line| &line.pieces);
+                    pieces.any(|of| of.item == piece.item)
+                };
+                let before = line.checked_sub(1).and_then(|line| lines.get(line));
+                let ends = [!has(before), !has(lines.get(line + 1))];
+                let padding = ["top", "right", "bottom", "left"].map(|side| {
+                    let of = style.named(&format!("padding-{side}")).number();
+                    of.map_or(0.0, |(width, _)| width as f32)
+                });
+                let of = (style, page.image);
+                self.paint_box(of, ([at, piece.size], padding), place_in, ends, false);
+            }
+            _ => unreachable!("a text is of an item that is one"),
+        }
+    }
+}

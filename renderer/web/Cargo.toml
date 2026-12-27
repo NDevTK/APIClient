@@ -11,16 +11,22 @@ workspace = true
 [dependencies]
 cookies.workspace = true
 math.workspace = true
+raster.workspace = true
 renderer-base.workspace = true
+renderer-canvas.workspace = true
 renderer-content.workspace = true
 renderer-css.workspace = true
 renderer-dom.workspace = true
 renderer-heap.workspace = true
 renderer-html.workspace = true
+renderer-xml.workspace = true
 renderer-idl.workspace = true
 renderer-js.workspace = true
 renderer-layout.workspace = true
+crypto.workspace = true
+unicode.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+fonts.workspace = true
 renderer-compile.workspace = true

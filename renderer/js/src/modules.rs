@@ -8,11 +8,11 @@ use crate::map::Map;
 use crate::need;
 use crate::object::{Class, Environment, Object, ObjectValue, Row, flag, function, tag};
 use crate::property::{Key, Property};
-use crate::realm::Intrinsic;
+use crate::realm::{Intrinsic, Realm, realm_value};
 use crate::store::{Name, PLAIN};
 use crate::text;
-use crate::unknown::{Path, as_unknown};
-use renderer_content::code::{Form, cell};
+use crate::unknown::{self, Path, Question, as_unknown};
+use renderer_content::code::{Compare, Form, cell};
 use renderer_content::source::Source;
 use renderer_content::tree::{Declared, Exported, Part, Request};
 use renderer_heap::{List, Mem, Ref, Stack, Value, record};
@@ -66,6 +66,22 @@ fn handle(r: Ref<Module>) -> Value {
     Value::handle::<{ tag::STATE }, _>(r)
 }
 
+/// The environment that a script begins with, whichever of its functions this one is of.
+fn outermost(mem: &Mem, mut at: Ref<Environment>) -> Ref<Environment> {
+    while let Some(outer) = mem.get(at).outer.some() {
+        at = outer;
+    }
+    at
+}
+
+/// The realm of the script whose function has this environment around it.
+pub fn realm_of(mem: &Mem, inside: Ref<Environment>) -> Ref<Realm> {
+    let realm = Environment::get(mem, outermost(mem, inside), 3);
+    realm
+        .as_handle::<{ tag::STATE }, _>()
+        .expect("a script's realm")
+}
+
 fn module_of(v: Value) -> Ref<Module> {
     v.as_handle::<{ tag::STATE }, Module>()
         .expect("a cell that names a module")
@@ -75,7 +91,7 @@ fn module_of(v: Value) -> Ref<Module> {
 #[derive(Clone, Copy, PartialEq)]
 enum Resolved {
     /// A cell of a module's environment.
-    Binding(Ref<Module>, u16),
+    Binding(Ref<Module>, u32),
     Namespace(Ref<Module>),
 }
 
@@ -378,7 +394,7 @@ impl<'s> Interpreter<'s> {
             let (home, index) = match resolved {
                 Resolved::Binding(of, index) => {
                     let environment = mem.get(of).environment;
-                    (environment, Value::int(index.into()))
+                    (environment, Value::int(index as i32))
                 }
                 Resolved::Namespace(of) => (handle(of), Value::HOLE),
             };
@@ -400,7 +416,7 @@ impl<'s> Interpreter<'s> {
         let map = exports_of(mem, r);
         let entry = Map::get(self.store, mem, map, Value::name(name.0))?;
         let value = match entry.beside.as_int() {
-            Some(index) => Environment::get(mem, environment_of(entry.value), index as u16),
+            Some(index) => Environment::get(mem, environment_of(entry.value), index as u32),
             None => self.namespace(mem, module_of(entry.value)),
         };
         Some(Property::of_export(self, mem, name, value))
@@ -434,21 +450,38 @@ impl<'s> Interpreter<'s> {
     }
 
     /// The environment that every function of a text stands in at last: it says what the text was loaded as, and of a module
-    /// which it is.
-    pub fn root(&self, mem: &mut Mem, script: Value, module: Value) -> Ref<Environment> {
-        let r = Environment::of(mem, Ref::NONE, 2);
+    /// which it is. `shown`: what the stack of an error says instead of that, a text, or a `Row` of the call that evaluated the text, or a
+    /// hole for the same. The last cell is the realm of those functions.
+    pub fn root(
+        &self,
+        mem: &mut Mem,
+        script: Value,
+        module: Value,
+        shown: Value,
+    ) -> Ref<Environment> {
+        let r = Environment::of(mem, Ref::NONE, 4);
         Environment::set(mem, r, 0, script);
         Environment::set(mem, r, 1, module);
+        Environment::set(mem, r, 2, shown);
+        Environment::set(mem, r, 3, realm_value(self.realm));
         r
+    }
+
+    /// Where the text of a function comes from, as the stack of an error says it.
+    pub fn shown_as(&self, mem: &Mem, function: Value) -> Value {
+        let root = self.root_of(mem, function);
+        match Environment::get(mem, root, 2) {
+            Value::HOLE => Environment::get(mem, root, 0),
+            shown => shown,
+        }
     }
 
     fn root_of(&self, mem: &Mem, function: Value) -> Ref<Environment> {
         let function = function.as_object().expect("a frame names its function");
-        let mut at = environment_of(mem.get(function).own_cell(function::ENVIRONMENT));
-        while let Some(outer) = mem.get(at).outer.some() {
-            at = outer;
-        }
-        at
+        outermost(
+            mem,
+            environment_of(mem.get(function).own_cell(function::ENVIRONMENT)),
+        )
     }
 
     /// What the text of a function was loaded as: §16.2.1.10's referrer.
@@ -651,7 +684,7 @@ pub fn link(s: &mut Step<'_, '_>) -> Next {
                 return s.to(5);
             };
             let (code, script) = (s.mem.get(of).code, s.mem.get(of).script);
-            let root = s.interpreter.root(s.mem, script, handle(of));
+            let root = s.interpreter.root(s.mem, script, handle(of), Value::HOLE);
             let function = s.interpreter.closure(s.mem, code, root, Form::Plain);
             s.call(Value::object(function), Value::UNDEFINED, &[], NOW, 4)
         }
@@ -1063,8 +1096,21 @@ pub fn import(s: &mut Step<'_, '_>) -> Next {
             s.text_of(B, 1)
         }
         1 => {
-            // The specifier stays as it is, for the address made of it says what of it is unknown.
-            need!(s.assume(s.at(B), Assumed::Imported));
+            let specifier = s.at(B);
+            if unknown::known(s.mem, specifier).is_none() {
+                let Some(at_hand) = unknown::example(s.mem, specifier) else {
+                    return Next::Gap("a module whose specifier has no example");
+                };
+                // Which module it is follows from the whole of the text. It stays as it is, for the address made of it says what of it
+                // is unknown.
+                //
+                // Residual: a path that is given another specifier loads nothing. The diff that has the solver propose one that the
+                // page's own tables name loads that; until then such a path ends here by name.
+                let is_it = Question::Compare(Compare::StrictEqual, specifier, at_hand);
+                if !need!(s.ask_whether(is_it)) {
+                    return Next::Gap("a module of another specifier than the one at hand");
+                }
+            }
             need!(s.take_examples(&[C], Assumed::Imported));
             match s.at(C) {
                 Value::UNDEFINED => s.to(8),

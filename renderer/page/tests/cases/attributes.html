@@ -1,0 +1,29 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body>
+<script>
+const t=(n,f)=>{try{print(n+': '+f())}catch(e){print(n+' threw '+e.name+': '+e.message)}};
+const el=(h)=>{const d=document.createElement('div');d.innerHTML=h;return d.firstChild};const a=x=>x&&[x.name,x.localName,x.prefix,x.namespaceURI,x.value,x.ownerElement&&x.ownerElement.nodeName,x.specified,x.nodeName,x.nodeType,x.nodeValue,x.textContent,x.parentNode,x.childNodes.length].join();
+const e=el('<p id=i class="a b" data-x=1 onclick="f()"></p>');const m=e.attributes;
+t('map',()=>[m===e.attributes,m.length,String(m),[...m].map(x=>x.name+'='+x.value).join(' '),Object.keys(m).join(),Object.getOwnPropertyNames(m).join(),'id' in m,'length' in m,m[9],m.item(9),m[0]===m.id,m['data-x'].value,m.nope,JSON.stringify(m)].join(' ; '));
+t('attr',()=>a(m[0]));t('same',()=>[m[0]===m[0],e.getAttributeNode('ID')===m[0],m.getNamedItem('CLASS')===m[1],e.getAttributeNode('zz'),m.getNamedItemNS(null,'id')===m[0],e.getAttributeNodeNS(null,'class')===m[1]].join());
+t('live',()=>{const i=m[0];e.id='j';const b=i.value;i.value='k';return b+e.id+e.outerHTML});t('removed',()=>{const i=m[0];e.removeAttribute('id');const b=a(i);i.value='z';e.id='n';return [b,i.value,m[0].value,e.getAttributeNode('id')===i,m.length,e.getAttribute('id')].join(' ')});
+t('create',()=>a(document.createAttribute('FoO')));t('createns',()=>a(document.createAttributeNS('u:v','p:Q')));t('badname',()=>document.createAttribute(''));t('badname2',()=>document.createAttribute('a b'));t('badns',()=>document.createAttributeNS(null,'p:q'));
+t('set',()=>{const n=document.createAttribute('new');n.value='1';const r=e.setAttributeNode(n);return [r,n.ownerElement===e,e.getAttribute('new'),e.getAttributeNode('new')===n,e.setAttributeNode(n)===n].join()});
+t('replace',()=>{const n=document.createAttribute('new');n.value='2';const old=e.getAttributeNode('new');const r=m.setNamedItem(n);return [r===old,a(old),e.getAttribute('new'),[...m].map(x=>x.name).join()].join(' ')});
+t('inuse',()=>el('<b></b>').setAttributeNode(m[0]));t('ns',()=>{const n=document.createAttributeNS('u:v','p:q');n.value='3';e.setAttributeNodeNS(n);return e.outerHTML+a(e.getAttributeNodeNS('u:v','q'))});
+t('remove',()=>{const n=m['new'];const r=m.removeNamedItem('new');return [r===n,n.ownerElement,m.length].join()});t('removebad',()=>m.removeNamedItem('new'));t('removens',()=>a(m.removeNamedItemNS('u:v','q')));t('removensbad',()=>m.removeNamedItemNS('u:v','q'));
+t('removenode',()=>{const n=e.getAttributeNode('class');return [e.removeAttributeNode(n)===n,e.outerHTML].join()});t('removenodebad',()=>e.removeAttributeNode(document.createAttribute('x')));
+t('case',()=>{const n=document.createAttributeNS(null,'ABC');n.value='1';const x=el('<b abc=2></b>');x.setAttributeNode(n);return [x.outerHTML,x.attributes.length,x.getAttribute('ABC'),Object.getOwnPropertyNames(x.attributes).join(),x.attributes.ABC===undefined].join(' ')});
+t('clone',()=>{const n=m[0].cloneNode(true);return a(n)+(n===m[0])});t('eq',()=>[m[0].isEqualNode(m[0].cloneNode()),m[0].isSameNode(m[0]),m[0].getRootNode()===m[0],m[0].isConnected,m[0].ownerDocument===document,m[0].contains(m[0])].join());
+t('append',()=>e.appendChild(m[0]));t('appendto',()=>m[0].appendChild(document.createElement('b')));t('nv',()=>{m[0].nodeValue='nv';const x=e.outerHTML;m[0].textContent='tc';return x+e.outerHTML});t('nvnull',()=>{m[0].nodeValue=null;return e.outerHTML});
+t('position',()=>[m[0].compareDocumentPosition(m[1]),m[1].compareDocumentPosition(m[0]),e.compareDocumentPosition(m[0]),m[0].compareDocumentPosition(e),m[0].compareDocumentPosition(m[0])].join());
+t('names',()=>{const x=el('<b length=1 item=2 toString=3 a=4></b>');return [x.attributes.length,typeof x.attributes.item,typeof x.attributes.toString,x.attributes.a.value].join()});
+t('assign',()=>{m[0]=1;m.foo=2;return [m[0]!==1,m.foo,delete m.foo,m.foo].join()});t('forin',()=>{const r=[];for(const k in m)r.push(k);return r.slice(0,3).join()+r.includes('id')});
+t('import',()=>a(document.importNode(m[0],true)));t('adopt',()=>{const n=document.adoptNode(m[0]);return a(n)+e.outerHTML});
+t('svg',()=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0');s.setAttributeNS('http://www.w3.org/1999/xlink','xlink:href','#a');return [...s.attributes].map(a).join(' | ')});
+t('event',()=>{let k=0;const n=document.createAttribute('q');n.addEventListener('x',()=>k++);n.dispatchEvent(new Event('x',{bubbles:true}));return k});
+t('illegal',()=>new Attr());t('loop',()=>{const x=el('<b a=1 b=2 c=3></b>');for(const i of [...x.attributes])x.removeAttribute(i.name);return x.outerHTML});t('loop2',()=>{const x=el('<b onclick=1 b=2 onload=3></b>');for(let i=x.attributes.length-1;i>=0;i--)if(x.attributes[i].name.startsWith('on'))x.removeAttributeNode(x.attributes[i]);return x.outerHTML});
+t('observe',()=>{const o=new MutationObserver(()=>{});o.observe(e,{attributes:true,attributeOldValue:true});e.id='1';e.getAttributeNode('id').value='2';e.removeAttributeNode(e.getAttributeNode('id'));return o.takeRecords().map(r=>r.attributeName+r.oldValue).join()});
+{const log=[];customElements.define('a-b',class extends HTMLElement{static observedAttributes=['q'];attributeChangedCallback(...x){log.push(x.join())}});const x=document.createElement('a-b');const n=document.createAttribute('q');n.value='1';x.setAttributeNode(n);n.value='2';const n2=document.createAttribute('q');n2.value='3';x.setAttributeNode(n2);x.removeAttributeNode(n2);print(log.join(' '))}
+</script>

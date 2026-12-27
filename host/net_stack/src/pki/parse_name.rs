@@ -9,7 +9,7 @@ use super::parse_values::{
 };
 use super::parser::Parser;
 use super::string_util::hex_encode;
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     Asn1Tag, CBS_ASN1_BMPSTRING, CBS_ASN1_IA5STRING, CBS_ASN1_OBJECT, CBS_ASN1_PRINTABLESTRING,
     CBS_ASN1_SEQUENCE, CBS_ASN1_SET, CBS_ASN1_T61STRING, CBS_ASN1_UNIVERSALSTRING,
     CBS_ASN1_UTF8STRING, Cbs,

@@ -1,6 +1,7 @@
 //! Which interface an element is of: HTML §3.2.2 Elements in the DOM, and what the other standards say of theirs.
 
 use crate::name::{QName, Space};
+use renderer_base::Text;
 use renderer_content::store::{Name, Store};
 use renderer_idl::Home;
 
@@ -105,16 +106,13 @@ const BY_TAG: [Home; Name::KNOWN] = {
 };
 
 /// DOM §4.9 "element interface" for the name and namespace of an element.
-///
-/// Residual: every SVG element is an SVGElement. The diff that brings SVG's interfaces has their names here; its absence shows in
-/// the prototype of `document.createElementNS("http://www.w3.org/2000/svg", "svg")`.
 pub fn element_interface(store: &Store, name: QName) -> Home {
     if name.space() == Space::Other && name.is_in_html(store) {
         return html_interface(store, name.local_name(store));
     }
     match name.space() {
         Space::Html => html_interface(store, name.local()),
-        Space::Svg => Home::SVGElement,
+        Space::Svg => svg_interface(store, name.local()),
         Space::MathMl => Home::MathMLElement,
         _ => Home::Element,
     }
@@ -125,6 +123,79 @@ fn html_interface(store: &Store, name: Name) -> Home {
         Some(Home::HTMLUnknownElement) | None if is_custom_name(store, name) => Home::HTMLElement,
         Some(home) => *home,
         None => Home::HTMLUnknownElement,
+    }
+}
+
+/// SVG 2, filter-effects-1, css-masking-1 and svg-animations-1: the interface of an element by its name.
+fn svg_interface(store: &Store, name: Name) -> Home {
+    let Text::Latin1(name) = store.text(name) else {
+        return Home::SVGElement;
+    };
+    match &name[..] {
+        b"a" => Home::SVGAElement,
+        b"animate" => Home::SVGAnimateElement,
+        b"animateMotion" => Home::SVGAnimateMotionElement,
+        b"animateTransform" => Home::SVGAnimateTransformElement,
+        b"circle" => Home::SVGCircleElement,
+        b"clipPath" => Home::SVGClipPathElement,
+        b"defs" => Home::SVGDefsElement,
+        b"desc" => Home::SVGDescElement,
+        b"ellipse" => Home::SVGEllipseElement,
+        b"feBlend" => Home::SVGFEBlendElement,
+        b"feColorMatrix" => Home::SVGFEColorMatrixElement,
+        b"feComponentTransfer" => Home::SVGFEComponentTransferElement,
+        b"feComposite" => Home::SVGFECompositeElement,
+        b"feConvolveMatrix" => Home::SVGFEConvolveMatrixElement,
+        b"feDiffuseLighting" => Home::SVGFEDiffuseLightingElement,
+        b"feDisplacementMap" => Home::SVGFEDisplacementMapElement,
+        b"feDistantLight" => Home::SVGFEDistantLightElement,
+        b"feDropShadow" => Home::SVGFEDropShadowElement,
+        b"feFlood" => Home::SVGFEFloodElement,
+        b"feFuncA" => Home::SVGFEFuncAElement,
+        b"feFuncB" => Home::SVGFEFuncBElement,
+        b"feFuncG" => Home::SVGFEFuncGElement,
+        b"feFuncR" => Home::SVGFEFuncRElement,
+        b"feGaussianBlur" => Home::SVGFEGaussianBlurElement,
+        b"feImage" => Home::SVGFEImageElement,
+        b"feMerge" => Home::SVGFEMergeElement,
+        b"feMergeNode" => Home::SVGFEMergeNodeElement,
+        b"feMorphology" => Home::SVGFEMorphologyElement,
+        b"feOffset" => Home::SVGFEOffsetElement,
+        b"fePointLight" => Home::SVGFEPointLightElement,
+        b"feSpecularLighting" => Home::SVGFESpecularLightingElement,
+        b"feSpotLight" => Home::SVGFESpotLightElement,
+        b"feTile" => Home::SVGFETileElement,
+        b"feTurbulence" => Home::SVGFETurbulenceElement,
+        b"filter" => Home::SVGFilterElement,
+        b"foreignObject" => Home::SVGForeignObjectElement,
+        b"g" => Home::SVGGElement,
+        b"image" => Home::SVGImageElement,
+        b"line" => Home::SVGLineElement,
+        b"linearGradient" => Home::SVGLinearGradientElement,
+        b"marker" => Home::SVGMarkerElement,
+        b"mask" => Home::SVGMaskElement,
+        b"metadata" => Home::SVGMetadataElement,
+        b"mpath" => Home::SVGMPathElement,
+        b"path" => Home::SVGPathElement,
+        b"pattern" => Home::SVGPatternElement,
+        b"polygon" => Home::SVGPolygonElement,
+        b"polyline" => Home::SVGPolylineElement,
+        b"radialGradient" => Home::SVGRadialGradientElement,
+        b"rect" => Home::SVGRectElement,
+        b"script" => Home::SVGScriptElement,
+        b"set" => Home::SVGSetElement,
+        b"stop" => Home::SVGStopElement,
+        b"style" => Home::SVGStyleElement,
+        b"svg" => Home::SVGSVGElement,
+        b"switch" => Home::SVGSwitchElement,
+        b"symbol" => Home::SVGSymbolElement,
+        b"text" => Home::SVGTextElement,
+        b"textPath" => Home::SVGTextPathElement,
+        b"title" => Home::SVGTitleElement,
+        b"tspan" => Home::SVGTSpanElement,
+        b"use" => Home::SVGUseElement,
+        b"view" => Home::SVGViewElement,
+        _ => Home::SVGElement,
     }
 }
 

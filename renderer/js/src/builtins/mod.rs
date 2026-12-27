@@ -12,6 +12,7 @@ use crate::operate::{self, Fault};
 use crate::property::{Got, Key, Property};
 use crate::realm::{INTRINSICS, Intrinsic};
 use crate::store::{CONFIGURABLE, Name, ShapeId, Store};
+use crate::unknown;
 use renderer_content::store as content;
 use renderer_heap::{Mem, Ref, Value};
 use std::any::Any;
@@ -19,11 +20,13 @@ use std::any::Any;
 pub mod array;
 pub mod base64;
 pub mod buffer;
+mod call_site;
 pub mod date;
 pub mod error;
 pub mod function_;
 pub mod global;
 pub mod helper;
+pub mod intl;
 pub mod iterator;
 pub mod json;
 pub mod map;
@@ -173,6 +176,11 @@ impl Native {
         self
     }
 
+    pub const fn data(mut self, data: u16) -> Native {
+        self.data = data;
+        self
+    }
+
     pub const fn getter(self) -> Native {
         self.role(Role::Getter)
     }
@@ -228,6 +236,8 @@ pub enum Names {
     Of(Ref<Map>),
     /// These few.
     Are(Vec<Name>),
+    /// These, which no enumeration shows: Web IDL's [LegacyUnenumerableNamedProperties].
+    Hidden(Vec<Name>),
 }
 
 /// What an object of `Class::Platform` has beside its properties: Web IDL §3.9 Legacy platform objects.
@@ -242,6 +252,8 @@ pub struct Exotic {
     /// an ordinary one.
     pub reads: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Value>,
     pub writes: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Value>,
+    /// The function that a call of an object with [[IsHTMLDDA]] runs, with the object as `this`.
+    pub calls: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>) -> Value,
     /// Takes away a property that `own` answers.
     pub deletes: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> bool,
 }
@@ -258,6 +270,8 @@ pub struct Tables {
     pub exotic: Exotic,
     /// The number of the function that a module's `import.meta` has as `resolve`, made with what its text was loaded as.
     pub resolve: Option<u32>,
+    /// The machine that asks in which realm the script stands that called it: see `Interpreter::caller`.
+    pub asks_caller: Option<Machine>,
     /// What the crate that added to the tables keeps beside them.
     pub more: Box<dyn Any + Send + Sync>,
     /// What each interpreter keeps for that crate: the scratch of its machines, and nothing of any world.
@@ -271,6 +285,7 @@ impl Tables {
             object::NATIVES,
             function_::NATIVES,
             error::NATIVES,
+            call_site::NATIVES,
             symbol::NATIVES,
             helper::NATIVES,
             iterator::NATIVES,
@@ -288,6 +303,7 @@ impl Tables {
             buffer::NATIVES,
             typed_array::NATIVES,
             base64::NATIVES,
+            intl::NATIVES,
         ];
         let constants = [
             global::CONSTANTS,
@@ -306,6 +322,7 @@ impl Tables {
             date::CONSTANTS,
             buffer::CONSTANTS,
             typed_array::CONSTANTS,
+            intl::CONSTANTS,
         ];
         let made = |&(this, class, above): &(Intrinsic, Class, Intrinsic)| Made {
             class,
@@ -325,9 +342,11 @@ impl Tables {
                 names: |_, _, _| None,
                 reads: |_, _, _, _| None,
                 writes: |_, _, _, _| None,
+                calls: |_, _, _| Value::UNDEFINED,
                 deletes: |_, _, _, _| false,
             },
             resolve: None,
+            asks_caller: None,
             more: Box::new(()),
             thread: |_| Box::new(()),
         }
@@ -492,6 +511,14 @@ impl Call<'_, '_> {
         }
     }
 
+    /// The value, or one of an unknown's sort, for what does the same with every primitive value of the sort.
+    pub fn of_sort(&mut self, v: Value) -> Result<Value, Stop> {
+        match unknown::known(self.mem, v).or_else(|| unknown::of_sort(self.mem, v)) {
+            Some(v) => Ok(v),
+            None => self.known(v),
+        }
+    }
+
     /// The value, or an unknown's example, which the path then assumed.
     pub fn known(&mut self, v: Value) -> Result<Value, Stop> {
         self.known_as(v, Assumed::Looked)
@@ -510,7 +537,8 @@ impl Call<'_, '_> {
 
     /// `this` as an object of the class: ECMAScript §10.1.15 RequireInternalSlot ( O, internalSlot ).
     pub fn this_of(&mut self, class: Class, method: &str) -> Result<Ref<Object>, Stop> {
-        let this = self.known(self.this)?;
+        // No unknown is an object of the engine's own.
+        let this = unknown::known(self.mem, self.this).unwrap_or(self.this);
         if let Some(r) = this.as_object().filter(|r| self.mem.get(*r).is(class)) {
             return Ok(r);
         }
@@ -524,10 +552,11 @@ impl Call<'_, '_> {
     /// Residual: a `prototype` that is a getter or that a proxy answers is not asked. The diff that reads it as a step of
     /// every constructor calls it; until then such a new.target stops the path by name.
     pub fn prototype(&mut self, default: Intrinsic) -> Result<Ref<Object>, Stop> {
-        let default = self.interpreter.intrinsic(self.mem, default);
         let Some(from) = self.new_target.as_object() else {
-            return Ok(default);
+            return Ok(self.interpreter.intrinsic(self.mem, default));
         };
+        let interpreter = &self.interpreter;
+        let default = interpreter.class_above(self.mem, self.callee, self.new_target);
         let key = Key::Name(Name::PROTOTYPE);
         match self.interpreter.get(self.mem, from, key) {
             Got::Value(v) => Ok(v.as_object().unwrap_or(default)),

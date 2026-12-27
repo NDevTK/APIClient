@@ -5,11 +5,11 @@
 
 use crate::assumed::Assumed;
 use crate::builtins;
-use crate::call::{Args, Invoke};
+use crate::call::{self, Args, Invoke};
 use crate::convert;
 use crate::environment;
 use crate::generator;
-use crate::interpret::Interpreter;
+use crate::interpret::{Interpreter, Leave};
 use crate::iterate;
 use crate::keys;
 use crate::modules;
@@ -19,8 +19,10 @@ use crate::property::{Descriptor, Got, Key, Put};
 use crate::proxy;
 use crate::reads;
 use crate::realm::Intrinsic;
+use crate::spot::{self, Sort, Spot};
 use crate::store::{Name, PLAIN, Store};
 use crate::text::{self, Laying, PIECE};
+use crate::trace::Trace;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_base::{Text, Work};
 use renderer_content::code::{Compare, Reg};
@@ -97,6 +99,15 @@ pub enum Next {
     },
     /// Asks what the path has not settled. The step runs again once it has, and finds it settled.
     Ask(Question),
+    /// Gives a trace the calls that stand here, and the machine goes on at its stage: see `Interpreter::trace`.
+    Trace {
+        of: Ref<Trace>,
+        below: Value,
+    },
+    /// Puts the page's own call that the machine works for into the cell, a `Row` as `trace::Call` has it, or undefined.
+    Caller {
+        into: usize,
+    },
     /// Rests, so that the host does what the native function of this name does with the value. `answer` says what it returns.
     Host {
         call: Name,
@@ -109,10 +120,11 @@ pub enum Next {
         example: Value,
     },
     /// Rests, so that the driver can have a text read: the cell that `INTO` names gets the number of its code, or a text that
-    /// says why it is wrong.
+    /// says why it is wrong. `given`: the text as the path has it.
     Read {
         text: Arc<Text>,
         entry: Entry,
+        given: Value,
     },
     /// Rests, so that the driver can make the program of this pattern of the store.
     Pattern(u32),
@@ -146,7 +158,7 @@ macro_rules! machines {
     };
 }
 machines! {
-    /// Lays the join in the first cell flat.
+    /// Lays what the text in the first cell is cut from or made of flat, and gives the text itself.
     LayFlat = lay_flat, 1;
     /// Compares the texts in the first two cells: the third says how, by the number of a `Compare`.
     CompareTexts = compare_texts, 0;
@@ -159,6 +171,8 @@ machines! {
     Enter = enter_function, 0;
     /// The object a `new` made, unless the constructor returned another.
     Constructed = constructed, 1;
+    /// Runs a machine in another realm.
+    InRealm = crate::realm::in_realm, 2;
     /// Constructs with a constructor whose prototype a getter or a proxy gives.
     ConstructWith = construct_with, 2;
     /// ECMAScript §7.1.1 ToPrimitive ( input, preferredType ), by the number of a `Hint`.
@@ -276,13 +290,18 @@ machines! {
     Substr = reads::substr, 0;
     /// `reads::unit` of the text in the first cell at the place in the second.
     UnitOf = reads::unit, 0;
-    /// `reads::split` of the text in the first cell at the unit in the second.
-    Split = reads::split, 0;
+    /// `reads::split` of the text in the first cell at the text in the second, into as many pieces at most as the fifth says.
+    Split = reads::split, 1;
     /// Calls the built-in in the first cell on the text in the second once that is laid flat, with the `Row` of arguments in
     /// the third.
     CallOnFlat = call_on_flat, 0;
     /// `reads::member` of the object in the first cell under the unknown text in the second.
     MemberOf = reads::member, 0;
+    /// `call::call_of_page` of the function in the first cell.
+    CallUnknown = call::call_of_page, 0;
+    NameIn = reads::name_in, 0;
+    OwnNameIn = reads::own_name_in, 0;
+    OfSpot = reads::of_spot, 0;
     /// `reads::decode` of the text in the first cell.
     Decode = reads::decode, 0;
     /// Reads a JSON text: ECMAScript §25.5.1.
@@ -302,7 +321,7 @@ machines! {
     /// ECMAScript §22.2.3.3 RegExpInitialize ( obj, pattern, flags ).
     RegexpInitialize = builtins::regexp::initialize, 1;
     /// Runs a text: ECMAScript §19.2.1.1 PerformEval ( x, strictCaller, direct ) of an indirect one.
-    Evaluate = builtins::function_::evaluate, 1;
+    Evaluate = builtins::function_::evaluate, 2;
     /// Runs one job of the path: the first cell is its kind and the others are its own.
     Job = builtins::promise::job, 2;
     /// Settles a promise with a value, or a reason where the third cell is true.
@@ -484,6 +503,15 @@ impl Step<'_, '_> {
         self.number(native::COUNT) as usize
     }
 
+    /// ECMAScript §10.1.14 GetPrototypeFromConstructor ( constructor, intrinsicDefaultProto ) for the constructor whose machine runs, once the
+    /// cell has what the `prototype` of new.target gave.
+    pub fn class_above(&self, cell: usize) -> Ref<Object> {
+        let callee = self.object(native::CALLEE);
+        let new_target = self.at(native::NEW_TARGET);
+        let given = self.at(cell).as_object();
+        given.unwrap_or_else(|| self.interpreter.class_above(self.mem, callee, new_target))
+    }
+
     /// The arguments of a built-in from `from` on.
     pub fn arguments_from(&mut self, from: usize) -> Args {
         let given: Vec<Value> = (from..self.count()).map(|i| self.argument(i)).collect();
@@ -628,14 +656,40 @@ impl Step<'_, '_> {
         into: usize,
         then: i32,
     ) -> Next {
-        let from = need!(self.assume(from, Assumed::Property));
+        // Which text it is changes nothing but its length and its units.
+        let is_own = matches!(key, Key::Index(_) | Key::Name(Name::LENGTH));
+        let of = unknown::of_sort(self.mem, from).filter(|v| !is_own || !text::is_text(*v));
+        if of.is_none() && unknown::known(self.mem, from).is_none() {
+            let key = key.value(self.mem);
+            return match self.interpreter.item_of_unknown(self.mem, from, key) {
+                Ok(v) => self.give(into, v, then),
+                Err(Leave::Call(machine, given)) => self.run(machine, given, into, then),
+                Err(Leave::Throw(error)) => Next::Throw(error),
+                Err(_) => {
+                    unreachable!("a read of an unknown gives a value or a machine that finds it")
+                }
+            };
+        }
+        let from = match of {
+            Some(from) => from,
+            None => need!(self.assume(from, Assumed::Property)),
+        };
         if from == Value::UNDEFINED || from == Value::NULL {
             let error = self.interpreter.nothing_read(self.mem, from, key);
             return Next::Throw(error);
         }
+        if let Some(r) = from.as_object()
+            && key == Key::Name(Name::LENGTH)
+        {
+            need!(self.ask_end(r));
+        }
         match self.interpreter.get_of(self.mem, from, key) {
             Got::Value(v) => self.give(into, v, then),
-            Got::Absent => self.give(into, Value::UNDEFINED, then),
+            Got::Ask(question) => Next::Ask(question),
+            Got::Absent => {
+                let lacks = from.as_object().and_then(|r| Spot::lacks(self.mem, r, key));
+                self.give(into, lacks.unwrap_or(Value::UNDEFINED), then)
+            }
             Got::Getter(getter) => self.call(getter, receiver, &[], into, then),
             Got::Proxy(proxy) => {
                 let operands = [Value::object(proxy), key.kept(), receiver];
@@ -651,7 +705,12 @@ impl Step<'_, '_> {
     /// ECMAScript §7.3.4 Set ( O, P, V, Throw ) with a throw.
     pub fn put(&mut self, into: Ref<Object>, key: Key, value: Value, then: i32) -> Next {
         let receiver = Value::object(into);
+        if let Key::Open(name) = key {
+            let operands = [receiver, name, value, Value::TRUE, receiver];
+            return self.run(Machine::PutValue, operands, cell::INTO as usize, then);
+        }
         match self.interpreter.put(self.mem, into, key, value, receiver) {
+            Put::Ask(question) => Next::Ask(question),
             Put::Done => self.to(then),
             Put::Setter(setter) => self.call(setter, receiver, &[value], cell::INTO as usize, then),
             Put::Proxy(_) | Put::Length | Put::Element(..) => {
@@ -672,6 +731,9 @@ impl Step<'_, '_> {
 
     /// ECMAScript §7.3.8 DefinePropertyOrThrow ( O, P, desc ).
     pub fn define(&mut self, on: Ref<Object>, key: Key, to: Descriptor, then: i32) -> Next {
+        if let Some(question) = self.interpreter.asks_name(self.mem, on, key) {
+            return Next::Ask(question);
+        }
         if !convert::needs_machine(self.mem, on, key, &to) {
             match self.interpreter.define(self.mem, on, key, &to) {
                 Put::Done => return self.to(then),
@@ -744,7 +806,30 @@ impl Step<'_, '_> {
         if let Some(r) = v.as_object() {
             return Ok(r);
         }
-        v = self.assume(v, Assumed::Object)?;
+        if spot::of(self.mem, v).is_some() {
+            v = self.of_place(v, Sort::Members)?;
+            if let Some(r) = v.as_object() {
+                return Ok(r);
+            }
+        }
+        // The object of an unknown number or truth value has that for its value, and that of a text its units.
+        let of = match self.ask_sort(v)? {
+            Some(Sort::Text) => unknown::of_sort(self.mem, v),
+            Some(_) => {
+                let example = unknown::of_sort(self.mem, v);
+                let wrapper = example.and_then(|v| self.interpreter.wrap(self.mem, v));
+                if let Some(r) = wrapper {
+                    self.mem.edit(r).set_own_cell(0, v);
+                    return Ok(r);
+                }
+                example
+            }
+            None => unknown::known(self.mem, v),
+        };
+        v = match of {
+            Some(v) => v,
+            None => self.assume(v, Assumed::Object)?,
+        };
         if let Some(r) = v.as_object() {
             return Ok(r);
         }
@@ -783,7 +868,7 @@ impl Step<'_, '_> {
 
     /// ToString of a cell for a machine that knows what to do with an unknown: the text of one is another, or itself where its
     /// example is a text.
-    pub fn text_of(&mut self, cell: usize, then: i32) -> Next {
+    pub(crate) fn text_of(&mut self, cell: usize, then: i32) -> Next {
         let v = self.at(cell);
         if v.as_object().is_some() {
             // An object may give an unknown for its text.
@@ -793,10 +878,108 @@ impl Step<'_, '_> {
         if as_unknown(v).is_none() {
             return self.convert(convert::Unary::Text, cell, then);
         }
+        if let Some(asks) = spot::as_text(self.interpreter.store, self.mem, v) {
+            return Next::Ask(asks);
+        }
         match self.text_of_unknown(v) {
             Ok(v) => self.give(cell, v, then),
             Err(fault) => self.fault(fault),
         }
+    }
+
+    /// The sort of an unknown, for which the path is asked where the value stands in a JSON text, or where nothing stands that may be a
+    /// text; `None` where nothing says it, or where it is no primitive value: null, an object or an array, which the path then knows.
+    pub fn ask_sort(&mut self, v: Value) -> Early<Option<Sort>> {
+        let sort = unknown::sort(self.mem, v);
+        if sort.is_some() {
+            return Ok(sort);
+        }
+        if spot::of(self.mem, v).is_none() {
+            let example = unknown::example(self.mem, v).unwrap_or(Value::UNDEFINED);
+            let of = as_unknown(v).filter(|r| self.mem.get(*r).source().is_some());
+            if of.is_some() && example == Value::NULL {
+                // HTML §12.2.1 getItem ( key ) and its like give a text or null.
+                let is_null = Question::Compare(Compare::StrictEqual, v, example);
+                if !self.ask_whether(is_null)? {
+                    unknown::always(self.mem, v, Sort::Text);
+                }
+            }
+            return Ok(unknown::sort(self.mem, v));
+        }
+        spot::find_sort(self.interpreter, self.mem, v).map_err(Next::Ask)?;
+        Ok(unknown::sort(self.mem, v))
+    }
+
+    /// What stands in a cell that the page takes for an object or an array: where that is in a JSON text whose value there is none, whether
+    /// it is one is asked of the path.
+    pub fn take_for(&mut self, cell: usize, sort: Sort) -> Early<()> {
+        let v = self.at(cell);
+        if spot::of(self.mem, v).is_some() {
+            let v = self.of_place(v, sort)?;
+            self.set(cell, v);
+        }
+        Ok(())
+    }
+
+    /// The same of a value that stands there.
+    fn of_place(&mut self, v: Value, sort: Sort) -> Early<Value> {
+        if let Some(asks) = spot::as_sort(self.interpreter.store, self.mem, v, sort) {
+            return Err(Next::Ask(asks));
+        }
+        let is_none = unknown::example(self.mem, v).is_none();
+        if is_none && self.ask_whether(Question::Is(v, sort))? {
+            return Ok(spot::container(self.interpreter, self.mem, v, sort));
+        }
+        Ok(v)
+    }
+
+    /// See `spot::has_none`.
+    pub fn lacks(&mut self, r: Ref<Object>, key: Key) -> Early<bool> {
+        spot::has_none(self.interpreter, self.mem, r, key).map_err(Next::Ask)
+    }
+
+    /// See `spot::end_of`, of an object that may be an array.
+    pub fn ask_end(&mut self, r: Ref<Object>) -> Early<()> {
+        if !spot::is_open(self.mem, r) {
+            return Ok(());
+        }
+        spot::end_of(self.interpreter, self.mem, r).map_err(Next::Ask)
+    }
+
+    /// The answer of the path to a question, which it is asked where it has none.
+    pub fn ask_whether(&mut self, question: Question) -> Early<bool> {
+        let answer = unknown::fixed(self.interpreter.store, self.mem, question);
+        answer.ok_or(Next::Ask(question))
+    }
+
+    /// Puts a value of the same sort in the place of an unknown, for what does the same with every primitive value of the sort, or where
+    /// `but_texts` with every one but a text. Of a value in a JSON text the path is asked for the sort.
+    pub fn take_sort(&mut self, cell: usize, but_texts: bool, what: Assumed) -> Early<()> {
+        let v = self.at(cell);
+        if unknown::known(self.mem, v).is_none() {
+            let sort = self.ask_sort(v)?;
+            if let Some(known) = unknown::known(self.mem, v) {
+                self.set(cell, known);
+                return Ok(());
+            }
+            if sort.is_some_and(|sort| !but_texts || sort != Sort::Text) {
+                let v = unknown::of_sort(self.mem, v).expect("a sort that is known");
+                self.set(cell, v);
+                return Ok(());
+            }
+        }
+        self.take_examples(&[cell], what)
+    }
+
+    /// Has the path say what is iterated in a cell: a value it then knows, or an unknown text, which stays there.
+    pub fn take_iterable(&mut self, cell: usize) -> Early<()> {
+        self.take_for(cell, Sort::List)?;
+        let v = self.at(cell);
+        let is_open = unknown::known(self.mem, v).is_none();
+        if is_open && self.ask_sort(v)? == Some(Sort::Text) {
+            return Ok(());
+        }
+        self.take_sort(cell, false, Assumed::Iterated)
     }
 
     /// Puts the examples of the unknowns that stand in the cells there, for what an instruction or a built-in does with an object
@@ -835,6 +1018,27 @@ impl Step<'_, '_> {
         self.interpreter.array(self.mem, values)
     }
 
+    /// Puts in the place of an unknown text in the cell `key` the name of the property of the object in the cell `of` that it is on this
+    /// path, or a hole for none of `which`; `None` where the cell holds a known key already.
+    pub fn name_among(
+        &mut self,
+        of: usize,
+        key: usize,
+        which: Machine,
+        what: Assumed,
+        then: i32,
+    ) -> Option<Next> {
+        let v = self.at(key);
+        if unknown::known(self.mem, v).is_none() {
+            match self.ask_sort(v) {
+                Ok(Some(Sort::Text)) => return Some(self.run(which, [self.at(of), v], key, then)),
+                Ok(_) => {}
+                Err(next) => return Some(next),
+            }
+        }
+        self.take_examples(&[key], what).err()
+    }
+
     /// A key that a cell converted to.
     pub fn key(&self, cell: usize) -> Key {
         self.interpreter.key(self.mem, self.at(cell))
@@ -853,12 +1057,17 @@ pub enum Unit {
 
 fn lay_flat(step: &mut Step<'_, '_>) -> Next {
     let store: &Store = step.interpreter.store;
-    let join = step.frame[A];
     if step.stage() == 0 {
+        let text = step.frame[A];
+        let Some(join) = text::in_pieces(store, step.mem, text) else {
+            return Next::Return(text);
+        };
+        step.frame[B] = join;
         let state = text::lay(store, step.mem, join);
         step.frame[OWN] = Value::handle::<{ tag::STATE }, _>(state);
         step.enter(1);
     }
+    let join = step.frame[B];
     let state = step.frame[OWN]
         .as_handle::<{ tag::STATE }, Laying>()
         .expect("made in the first stage");
@@ -867,15 +1076,15 @@ fn lay_flat(step: &mut Step<'_, '_>) -> Next {
             step.work.charge(u64::from(units));
             Next::More
         }
-        None => Next::Return(join),
+        None => step.to(0),
     }
 }
 
 /// Lays flat a text that is in pieces; none for anything else.
 pub fn flatten(step: &mut Step<'_, '_>, operand: usize) -> Option<Next> {
     let v = Some(step.frame[operand]).filter(|v| text::is_text(*v))?;
-    let pieces = text::in_pieces(step.interpreter.store, step.mem, v)?;
-    Some(Next::Call(Machine::LayFlat, operands([pieces])))
+    text::in_pieces(step.interpreter.store, step.mem, v)?;
+    Some(Next::Call(Machine::LayFlat, operands([v])))
 }
 
 fn call_on_flat(step: &mut Step<'_, '_>) -> Next {
@@ -1074,7 +1283,7 @@ fn construct_with(step: &mut Step<'_, '_>) -> Next {
         _ => {
             let above = step.at(OWN).as_object();
             let above =
-                above.unwrap_or_else(|| step.mem.get(step.interpreter.realm).object_prototype);
+                above.unwrap_or_else(|| step.interpreter.objects_above(step.mem, step.at(B)));
             let arguments = Args::of_row(step.mem, step.at(C));
             let this = step.interpreter.new_object(step.mem, above);
             Next::Tail(Invoke {

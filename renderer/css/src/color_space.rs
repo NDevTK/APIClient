@@ -410,6 +410,15 @@ fn read(items: &[Item], values: &Values) -> Option<Color> {
     })
 }
 
+/// What a computed colour of any space is in sRGB, as bytes of red, green, blue and alpha: each component is cut to what a byte says.
+/// None for one that waits for the element's own.
+pub fn bytes(items: &[Item], values: &Values) -> Option<[u8; 4]> {
+    let color = read(items, values)?;
+    let [r, g, b] = color.to(kw::SRGB).known();
+    let alpha = color.alpha.unwrap_or(0.0);
+    Some([r, g, b, alpha].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
+}
+
 /// css-color-4 §15: the items of a colour that no old form writes.
 fn write(color: Color, values: &mut Values) -> Vec<Item> {
     // One of the old spaces is no longer in it once it was computed with.
@@ -523,8 +532,24 @@ fn mixed(arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
     if sum == 0.0 {
         return None;
     }
-    let share = two / sum;
-    let space = if space == kw::XYZ { kw::XYZ_D65 } else { space };
+    let (space, share) = (
+        if space == kw::XYZ { kw::XYZ_D65 } else { space },
+        two / sum,
+    );
+    let mut color = mixture([first, second], space, way, share);
+    color.alpha = color.alpha.map(|alpha| alpha * (sum / 100.0).min(1.0));
+    Some(write(color, values))
+}
+
+/// Between two colours for an animation: css-color-4 §13, in Oklab where one of them is of no old form.
+pub fn between(from: &[Item], to: &[Item], share: f32, values: &mut Values) -> Option<Vec<Item>> {
+    let colors = [read(from, values)?, read(to, values)?];
+    let mut color = mixture(colors, kw::OKLAB, "shorter", share);
+    color.alpha = color.alpha.map(|alpha| alpha.clamp(0.0, 1.0));
+    Some(write(color, values))
+}
+
+fn mixture([first, second]: [Color; 2], space: Space, way: &str, share: f32) -> Color {
     let (mut a, mut b) = (first.to(space), second.to(space));
     for (a, b) in a.parts.iter_mut().zip(&mut b.parts) {
         *a = a.or(*b);
@@ -532,7 +557,10 @@ fn mixed(arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
     }
     let alphas = [a.alpha.or(b.alpha), b.alpha.or(a.alpha)];
     let [from, to] = alphas.map(|alpha| alpha.unwrap_or(1.0));
-    let between = |a: f32, b: f32| a * (1.0 - share) + b * share;
+    let between = |a: f32, b: f32| match a == b {
+        true => a,
+        false => a * (1.0 - share) + b * share,
+    };
     let alpha = between(from, to);
     let turn = hue(space);
     let mut parts = [None; 3];
@@ -550,13 +578,11 @@ fn mixed(arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
             between(a * from, b * to) / alpha
         });
     }
-    let alpha = alphas[0].map(|_| alpha * (sum / 100.0).min(1.0));
-    let color = Color {
+    Color {
         space,
         parts,
-        alpha,
-    };
-    Some(write(color, values))
+        alpha: alphas[0].map(|_| alpha),
+    }
 }
 
 /// css-color-4 §13.6 Hue Interpolation.

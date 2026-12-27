@@ -2,6 +2,7 @@
 //! them in what a key names, as far as they run no code of the page: a getter, a setter or a proxy that is met is told to
 //! the caller, who calls it.
 
+use crate::assumed::Assumed;
 use crate::builtins::typed_array;
 use crate::interpret::{Interpreter, environment_of};
 use crate::map::{self, Map};
@@ -9,11 +10,14 @@ use crate::object::{
     Accessor, Class, Elements, Environment, Object, ObjectValue, Row, array, flag, function, tag,
 };
 use crate::operate::{self, Kind};
-use crate::realm::Intrinsic;
+use crate::realm::{Intrinsic, Realm};
+use crate::spot::Spot;
 use crate::store::{
     ACCESSOR, CONFIGURABLE, DICTIONARY, ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE,
 };
 use crate::text;
+use crate::unknown::{self, Question, as_unknown};
+use renderer_content::code::Compare;
 use renderer_content::tree::FunctionKind;
 use renderer_heap::{List, Mem, Ref, Value};
 use std::cmp::Ordering;
@@ -23,6 +27,8 @@ use std::cmp::Ordering;
 pub enum Key {
     Index(u32),
     Name(Name),
+    /// A text that is unknown, of which the path was asked that it is none of the object's other names: see `Interpreter::asks_name`.
+    Open(Value),
 }
 
 impl Key {
@@ -34,6 +40,7 @@ impl Key {
     /// The key as a value of script: a text or a symbol.
     pub fn value(self, mem: &mut Mem) -> Value {
         match self {
+            Key::Open(v) => v,
             Key::Index(index) => operate::to_text(mem, Value::number(f64::from(index))),
             Key::Name(name) => Value::name(name.0),
         }
@@ -42,6 +49,7 @@ impl Key {
     /// The key as the engine keeps it in a list: an index as a number.
     pub fn kept(self) -> Value {
         match self {
+            Key::Open(v) => v,
             Key::Index(index) => Value::number(f64::from(index)),
             Key::Name(name) => Value::name(name.0),
         }
@@ -49,6 +57,9 @@ impl Key {
 
     /// The key that `kept` gave.
     pub fn from_kept(v: Value) -> Key {
+        if as_unknown(v).is_some() {
+            return Key::Open(v);
+        }
         match v.as_number() {
             Some(index) => Key::Index(index as u32),
             None => Key::Name(Name(
@@ -68,7 +79,7 @@ pub enum Place {
     /// An element of the list.
     Dense(u32),
     /// A cell of an environment, where an element of an `arguments` lies that is a parameter.
-    Shared(Ref<Environment>, u16),
+    Shared(Ref<Environment>, u32),
     /// The length of an array.
     Length,
     /// What the class computes: a unit of a text, or an element of a typed array.
@@ -158,6 +169,8 @@ pub enum Got {
     /// The [[Get]] of this proxy goes on.
     Proxy(Ref<Object>),
     Absent,
+    /// Whether a key that was unknown when it was written is this one is asked of the path first.
+    Ask(Question),
 }
 
 /// What writing a property came to.
@@ -173,6 +186,8 @@ pub enum Put {
     Length,
     /// An element of a typed array: the value is converted first.
     Element(Ref<Object>, Key),
+    /// See `Got::Ask`.
+    Ask(Question),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +212,9 @@ pub enum Refusal {
 
 /// Keys past which an object that gets them by computed names keeps them in a map.
 const KEYS_BY_SHAPE: u32 = 512;
+/// The same of an object of the web: the global has a name for each interface, and then those of the page's scripts, which are read by
+/// their sites as any other's.
+const KEYS_OF_WEB: u32 = 4096;
 /// How far past its end an array's list is filled with holes for a new element.
 const GAP: u32 = 1024;
 
@@ -221,14 +239,14 @@ pub fn array_elements(array: &Object) -> Ref<Elements> {
 }
 
 /// Where the parameter lives that is the element of an `arguments`, if one is.
-pub fn shared(mem: &Mem, r: Ref<Object>, index: u32) -> Option<(Ref<Environment>, u16)> {
+pub fn shared(mem: &Mem, r: Ref<Object>, index: u32) -> Option<(Ref<Environment>, u32)> {
     let object = mem.get(r);
     if !object.is(Class::Arguments) || object.own_cell(1) == Value::HOLE {
         return None;
     }
     let cells = mem.get(Row::at(object.own_cell(1))).cells;
     let cell = cells.get(mem, index).and_then(Value::as_int)?;
-    Some((environment_of(object.own_cell(0)), cell as u16))
+    Some((environment_of(object.own_cell(0)), cell as u32))
 }
 
 /// How many elements of an `arguments` may be parameters.
@@ -241,7 +259,7 @@ pub fn shared_end(mem: &Mem, r: Ref<Object>) -> u32 {
 }
 
 /// Makes an element of an `arguments` the parameter in the environment's cell, if the call had it.
-pub fn share(mem: &mut Mem, r: Ref<Object>, environment: Value, parameter: u8, cell: u16) {
+pub fn share(mem: &mut Mem, r: Ref<Object>, environment: Value, parameter: u16, cell: u32) {
     let index = u32::from(parameter);
     let of = elements(mem, r).expect("an `arguments` has elements");
     let list = mem.get(of).list;
@@ -259,7 +277,7 @@ pub fn share(mem: &mut Mem, r: Ref<Object>, environment: Value, parameter: u8, c
     while mem.get(cells).cells.len() < index {
         Row::push(mem, cells, Value::HOLE);
     }
-    Row::push(mem, cells, Value::int(i32::from(cell)));
+    Row::push(mem, cells, Value::int(cell as i32));
 }
 
 /// Makes an element that is a parameter one of the object's own, with the same value.
@@ -281,9 +299,13 @@ impl Interpreter<'_> {
     pub fn own(&mut self, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<Property> {
         let object = mem.get(r);
         match object.class() {
-            Class::Ordinary => {}
+            Class::Ordinary | Class::Json => {}
             Class::Array if key == Key::Name(Name::LENGTH) => {
                 let elements = mem.get(array_elements(object));
+                if elements.spot.some().is_some() {
+                    Assumed::Json.mark(mem, self.path);
+                }
+                let elements = mem.get(array_elements(mem.get(r)));
                 return Some(Property {
                     value: Value::number(f64::from(elements.length)),
                     attributes: if elements.fixed_length != 0 {
@@ -296,6 +318,10 @@ impl Interpreter<'_> {
             }
             Class::Text => {
                 let text = object.own_cell(0);
+                let is_own = matches!(key, Key::Index(_) | Key::Name(Name::LENGTH));
+                if is_own && text::has_parts(self.store, mem, text) {
+                    Assumed::Object.mark(mem, self.path);
+                }
                 match key {
                     Key::Name(Name::LENGTH) => {
                         return Some(Property {
@@ -324,6 +350,7 @@ impl Interpreter<'_> {
                 let name = match key {
                     Key::Index(index) => self.store.name(&index.to_string()),
                     Key::Name(name) => name,
+                    Key::Open(_) => return None,
                 };
                 if !name.is_symbol() {
                     return self.exported(mem, r, name);
@@ -342,10 +369,76 @@ impl Interpreter<'_> {
             Class::Proxy => unreachable!("a proxy's own properties are its handler's to say"),
             _ => {}
         }
+        if let Some(property) = self.own_open(mem, r, key) {
+            return Some(property);
+        }
         match key {
             Key::Index(index) => self.own_element(mem, r, index),
             Key::Name(name) => self.own_name(mem, r, name),
+            Key::Open(_) => None,
         }
+    }
+
+    /// The map of an object's names where one of them is unknown.
+    fn open_names(mem: &Mem, r: Ref<Object>) -> Option<Ref<Map>> {
+        if mem.get(r).shape() != DICTIONARY {
+            return None;
+        }
+        let map = names_of(mem, r);
+        mem.get(map).has_unknown_key().then_some(map)
+    }
+
+    /// Whether an unknown name of an object is this key, or the first of them that the path was not asked about.
+    ///
+    /// Residual: a key whose operation asks nothing first is taken for none of them, and the path says that it assumed so. The diff that
+    /// lets each such operation ask leaves the mark out; until then a page that defines a member over an unknown one shows it.
+    fn open_name(&self, mem: &Mem, r: Ref<Object>, key: Key) -> Option<Result<Property, Question>> {
+        let map = Interpreter::open_names(mem, r)?;
+        let of = match key {
+            Key::Index(index) => Value::name(self.store.name(&index.to_string()).0),
+            Key::Name(name) if name.is_symbol() => return None,
+            key => key.kept(),
+        };
+        let mut asks = None;
+        for position in 0..mem.get(map).end() {
+            let entry = Map::entry(mem, map, position);
+            let Some(entry) = entry.filter(|entry| as_unknown(entry.key).is_some()) else {
+                continue;
+            };
+            let is_it = Question::Compare(Compare::StrictEqual, entry.key, of);
+            let fixed = if entry.key == of {
+                Some(true)
+            } else {
+                unknown::fixed(self.store, mem, is_it)
+            };
+            match fixed {
+                Some(true) => {
+                    return Some(Ok(Property {
+                        value: entry.value,
+                        attributes: attributes_of(entry.beside),
+                        place: Place::Entry(map, position),
+                    }));
+                }
+                Some(false) => {}
+                None => asks = asks.or(Some(is_it)),
+            }
+        }
+        asks.map(Err)
+    }
+
+    fn own_open(&self, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<Property> {
+        match self.open_name(mem, r, key)? {
+            Ok(property) => Some(property),
+            Err(_) => {
+                Assumed::Write.mark(mem, self.path);
+                None
+            }
+        }
+    }
+
+    /// What the path is asked before the object says whether it has a property of this key.
+    pub fn asks_name(&self, mem: &Mem, r: Ref<Object>, key: Key) -> Option<Question> {
+        self.open_name(mem, r, key)?.err()
     }
 
     fn own_element(&self, mem: &Mem, r: Ref<Object>, index: u32) -> Option<Property> {
@@ -370,7 +463,7 @@ impl Interpreter<'_> {
         let value = of.list.get(mem, index).filter(|v| *v != Value::HOLE)?;
         Some(Property {
             value,
-            attributes: PLAIN & !(of.lost as u8),
+            attributes: PLAIN & !of.lost,
             place: Place::Dense(index),
         })
     }
@@ -406,11 +499,13 @@ impl Interpreter<'_> {
         let object = mem.get(r);
         let number = object.own_cell(function::CODE).as_int();
         let number = number.expect("a function has its number") as u32;
-        let value = if index == function::NAME {
+        // A built-in has a cell more of its own.
+        let index_of = index - u32::from(object.is(Class::Native));
+        let value = if index_of == function::NAME {
             self.first_name(mem, r)
         } else if object.is(Class::Native) {
             let native = self.store.tables.native(number);
-            match index {
+            match index_of {
                 function::LENGTH => Value::int(i32::from(native.length)),
                 _ => panic!("a hole in the cell {index} of a built-in function"),
             }
@@ -431,7 +526,9 @@ impl Interpreter<'_> {
                         (true, true) => Intrinsic::AsyncGeneratorPrototype,
                     };
                     let constructs = function.kind != FunctionKind::Method && !function.generator;
-                    let above = self.intrinsic(mem, above);
+                    // Whoever asks first may be of another realm.
+                    let realm = self.realm_of(mem, mem.get(r)).expect("a function has one");
+                    let above = Realm::get(mem, realm, above);
                     let shape = self.roots[if constructs { 3 } else { 0 }];
                     let (prototype, new) = Object::make(mem, Class::Ordinary, shape, above, 4);
                     if constructs {
@@ -461,6 +558,9 @@ impl Interpreter<'_> {
                 && let Some(getter) = (self.store.tables.exotic.reads)(self, mem, at, key)
             {
                 return Got::Getter(getter);
+            }
+            if let Some(question) = self.asks_name(mem, at, key) {
+                return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, key) {
                 return got(mem, property);
@@ -557,6 +657,9 @@ impl Interpreter<'_> {
                     return Put::Done;
                 }
             }
+            if let Some(question) = self.asks_name(mem, at, key) {
+                return Put::Ask(question);
+            }
             if let Some(property) = self.own(mem, at, key) {
                 break Some((at, property));
             }
@@ -652,6 +755,11 @@ impl Interpreter<'_> {
         }
         match key {
             Key::Name(name) => self.add_name(mem, r, name, value, attributes),
+            Key::Open(_) => {
+                self.to_dictionary(mem, r);
+                let (map, beside) = (names_of(mem, r), Value::int(i32::from(attributes)));
+                Map::add(self.store, mem, map, key.kept(), value, beside);
+            }
             Key::Index(index) => {
                 if attributes != PLAIN {
                     mem.edit(r).raise(flag::SPECIAL_INDEX);
@@ -678,7 +786,11 @@ impl Interpreter<'_> {
         attributes: u8,
     ) {
         let shape = mem.get(r).shape();
-        if shape != DICTIONARY && self.store.shape(shape).keys < KEYS_BY_SHAPE {
+        let most = match mem.get(r).is(Class::Platform) {
+            true => KEYS_OF_WEB,
+            false => KEYS_BY_SHAPE,
+        };
+        if shape != DICTIONARY && self.store.shape(shape).keys < most {
             let grown = self.store.grown(shape, name, attributes);
             Object::set_shape(self.store, mem, r, grown);
             let cell = self.store.shape(grown).cells - 1;
@@ -757,7 +869,7 @@ impl Interpreter<'_> {
         if let Some(map) = elements.sparse.some() {
             return map;
         }
-        let (list, attributes) = (elements.list, PLAIN & !(elements.lost as u8));
+        let (list, attributes) = (elements.list, PLAIN & !elements.lost);
         let map = Map::new(mem);
         for index in 0..list.len() {
             let value = list.get(mem, index).unwrap_or_default();
@@ -783,7 +895,7 @@ impl Interpreter<'_> {
         if elements.fixed_length != 0 {
             return false;
         }
-        let (list, lost, sparse) = (elements.list, elements.lost as u8, elements.sparse.some());
+        let (list, lost, sparse) = (elements.list, elements.lost, elements.sparse.some());
         let mut end = length;
         if let Some(map) = sparse {
             // Residual: this looks at every element of a sparse array in one step. The diff that makes a machine of it lets
@@ -1042,6 +1154,7 @@ impl Interpreter<'_> {
         let Some(old) = self.own(mem, r, key) else {
             return true;
         };
+        Spot::forget(mem, r, key);
         if old.place == Place::Computed && mem.get(r).class().is_exotic() {
             return (self.store.tables.exotic.deletes)(self, mem, r, key);
         }
@@ -1116,7 +1229,7 @@ impl Interpreter<'_> {
             match mem.get(of).sparse.some() {
                 Some(map) => restrict_entries(mem, map, without),
                 None => {
-                    mem.edit(of).lost |= u16::from(PLAIN & !without(PLAIN));
+                    mem.edit(of).lost |= PLAIN & !without(PLAIN);
                 }
             }
             if frozen && mem.get(r).is(Class::Array) {

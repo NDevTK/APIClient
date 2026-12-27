@@ -124,8 +124,21 @@ pub fn of_text(store: &Store, mem: &Mem, v: Value) -> f64 {
     of_units(&text::units(store, mem, v))
 }
 
-/// ECMAScript §6.1.6.1.20 Number::toString ( x, radix ) for radix 10: Rust writes the shortest digits that read back as
-/// the number, as the section asks, and the form follows from where the point is.
+/// The shortest digits that read back as the number, with an exponent, and of two such that are as near the even one: ECMAScript
+/// §6.1.6.1.20 Number::toString ( x, radix ), step 5 and note 2.
+pub fn shortest(v: f64) -> String {
+    let text = format!("{v:e}");
+    let digits = text.bytes().take_while(|b| *b != b'e');
+    let behind = digits.filter(u8::is_ascii_digit).count() - 1;
+    // Rust takes the greater of the two. No number stands halfway between shorter ones that read back as it.
+    if behind < 15 {
+        return text;
+    }
+    let even = format!("{v:.behind$e}");
+    if even.parse() == Ok(v) { even } else { text }
+}
+
+/// ECMAScript §6.1.6.1.20 Number::toString ( x, radix ) for radix 10: the form follows from where the point is.
 pub fn text(v: f64) -> String {
     if v.is_nan() {
         return "NaN".to_owned();
@@ -136,7 +149,7 @@ pub fn text(v: f64) -> String {
     if v == 0.0 {
         return "0".to_owned();
     }
-    let text = format!("{:e}", v.abs());
+    let text = shortest(v.abs());
     let (digits, exponent) = text.split_once('e').expect("Rust writes an exponent");
     let digits = digits.replace('.', "");
     let (k, n) = (

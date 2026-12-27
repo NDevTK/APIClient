@@ -2,7 +2,7 @@
 //! file, and what fc-match answers for each family installed, the generic families and two hundred random names, each regular, bold
 //! and italic, and in a few languages. fontconfig is asked here and nowhere else: a page's fonts are never its answer.
 //!
-//!   cargo test --profile host-dev -p apiclient-fonts --lib oracle -- --nocapture
+//!   cargo test -p apiclient-fonts --lib oracle -- --nocapture
 //!
 //! Three settings are read by both: the ones the environment leads to (FONTCONFIG_FILE's, or the system's), the built-in ones of a
 //! machine with none, and font_settings.conf, which holds every kind of rule. The locale is the environment's. A row that differs is

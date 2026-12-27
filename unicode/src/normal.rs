@@ -13,7 +13,7 @@ pub enum Form {
 }
 
 /// The Canonical_Combining_Class of a code point.
-pub(crate) fn class(code_point: u32) -> u8 {
+pub fn class(code_point: u32) -> u8 {
     static CLASSES: OnceLock<Texts> = OnceLock::new();
     if code_point < 0x300 {
         return 0;

@@ -2,8 +2,9 @@
 # and a field that one of them lacks does not compile. It has no dependency.
 [package]
 name = "apiclient-messages"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 
-[workspace]
+[lints]
+workspace = true

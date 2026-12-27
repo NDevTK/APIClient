@@ -1,8 +1,8 @@
 //! One font's bytes: how high its lines are, which glyphs a text has and how wide they are. It knows no machine's families and no CSS,
 //! and it runs in a sandbox alone, since the bytes are a stranger's.
 //!
-//! Residual. Not covered: GSUB, and of GPOS all but pairs; glyphs of several colours; and WOFF files. The next diffs build: the shaping of
-//! OpenType Layout; the layers and pictures of `drawing`; and `unpack`. Absence shows as: Arabic letters that do not join, and an emoji
+//! Residual. Not covered: GSUB, and of GPOS all but pairs; and glyphs of several colours. The next diffs build: the shaping of
+//! OpenType Layout; and the layers and pictures of `drawing`. Absence shows as: Arabic letters that do not join, and an emoji
 //! that is painted in the text's own colour or not at all.
 #![forbid(unsafe_code)]
 
@@ -16,6 +16,7 @@ mod kerning;
 pub mod table;
 #[cfg(test)]
 mod tests;
+mod unpack;
 mod variations;
 
 pub use drawing::{Drawing, Piece};
@@ -46,6 +47,11 @@ pub struct Metrics {
     pub line_gap: f32,
     pub x_height: Option<f32>,
     pub cap_height: Option<f32>,
+    /// How wide its characters are on the average, 0 where it does not say, and from the leftmost point of any glyph to the rightmost.
+    pub average: f32,
+    pub span: f32,
+    /// What `OS/2` has for the ascent and the descent, whichever of both the lines go by.
+    pub typographic: [f32; 2],
 }
 
 /// A text of one face, size, direction, script and language.
@@ -93,6 +99,10 @@ pub struct Placed {
 impl Face {
     /// The font at a place of a file, which is a plain sfnt: none where the bytes are no such.
     pub fn read(bytes: Arc<[u8]>, place: u16) -> Option<Face> {
+        let bytes = match unpack::unpacked(&bytes) {
+            Some(own) => own.into(),
+            None => bytes,
+        };
         let tables = Tables::read(bytes, place)?;
         let units_per_em = tables.get(b"head").u16(18)?;
         (16..=16384).contains(&units_per_em).then_some(())?;
@@ -107,6 +117,11 @@ impl Face {
             kerning,
             place: Vec::new(),
         })
+    }
+
+    /// Whether it is a variable font with this axis.
+    pub fn has_axis(&self, tag: [u8; 4]) -> bool {
+        variations::has(&self.tables, tag)
     }
 
     /// The font at these values of its axes, of which the last of a tag counts. An axis that is not among them is at its default.
@@ -142,6 +157,7 @@ impl Face {
             let height = is_new.then(|| os2.i16(at))??;
             (height != 0).then(|| f32::from(height) + moved(tag))
         };
+        let side = |at| self.tables.get(b"head").i16(at).map_or(0.0, f32::from);
         Metrics {
             units_per_em: self.units_per_em.into(),
             // Some fonts have a sign wrong.
@@ -150,6 +166,9 @@ impl Face {
             line_gap: line_gap + moved(b"hlgp"),
             x_height: height(86, b"xhgt"),
             cap_height: height(88, b"cpht"),
+            average: os2.i16(2).map_or(0.0, f32::from),
+            span: side(40) - side(36),
+            typographic: [typographic[0], typographic[1]],
         }
     }
 

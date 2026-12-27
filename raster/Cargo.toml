@@ -2,14 +2,12 @@
 # outlines, and depends on `math` alone, so the renderer, a canvas and the window's own drawing can use it.
 [package]
 name = "raster"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 
 [dependencies]
-math = { path = "../math" }
+math.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"
-
-[workspace]

@@ -138,9 +138,8 @@ impl<'a> Front<'a> {
         self.between(self.host, self.host_end)
     }
 
-    pub fn port(self) -> Option<u16> {
-        let port = self.text[self.host_end as usize..].strip_prefix(':')?;
-        Some(port.parse().expect("a port that was serialized"))
+    pub fn port(self) -> &'a str {
+        self.text[self.host_end as usize..].trim_start_matches(':')
     }
 }
 
@@ -223,7 +222,7 @@ impl Url {
             username: front.username().to_owned(),
             password: front.password().to_owned(),
             host: self.host(),
-            port: front.port(),
+            port: front.port().parse().ok(),
             path: match path.strip_prefix('/') {
                 _ if self.is_opaque => Path::Opaque(path.to_owned()),
                 None => Path::default(),
@@ -317,7 +316,7 @@ impl Url {
 
     /// None where it is the scheme's default.
     pub fn port(&self) -> Option<u16> {
-        self.front().port()
+        self.front().port().parse().ok()
     }
 
     /// The port, or the scheme's default one.

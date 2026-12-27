@@ -5,23 +5,25 @@
 //! diff that lets the [[Get]] of an exotic object be a machine cuts it into pieces; until then one read of a list over a million
 //! nodes takes one step.
 
+use crate::attr;
 use crate::blob;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::platform;
 use crate::state::States;
-use crate::{forms, style, tokens};
+use crate::{forms, frames, plugins, style, stylesheet, svg, tables, tokens, window};
 use renderer_content::store::Name;
-use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::node::{self, Changes, Node, prototype_home};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::object::{Object, ObjectValue, tag};
+use renderer_js::object::{Class, Object, ObjectValue, flag, tag};
 use renderer_js::operate;
 use renderer_js::property::{Got, Key, Place, Property};
-use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Store};
+use renderer_js::realm::Realm;
+use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Store, WRITABLE};
 use renderer_js::text;
 
 record! {
@@ -63,6 +65,9 @@ pub enum Filter {
     ByName,
     /// HTML's elements of either of two local names, that have the attribute of the list if there is one.
     Html,
+    /// The children that are HTML's elements of either of two local names, and HTML §4.9.1 the rows of a table.
+    HtmlChildren,
+    Rows,
     /// HTML §7.2.2.3 "named objects" of a window, by their name.
     Global,
     /// HTML §4.10.7 the options of a select, and those that are selected.
@@ -74,9 +79,12 @@ pub enum Filter {
     Fields,
     /// HTML §4.10.4 the labels of a control.
     Labels,
+    /// HTML §2.6.4.1 all elements of a document, and those of them that go by a name.
+    Document,
+    DocumentNamed,
 }
 
-const FILTERS: [Filter; 16] = [
+const FILTERS: [Filter; 20] = [
     Filter::Static,
     Filter::Children,
     Filter::ChildElements,
@@ -86,6 +94,8 @@ const FILTERS: [Filter; 16] = [
     Filter::Classes,
     Filter::ByName,
     Filter::Html,
+    Filter::HtmlChildren,
+    Filter::Rows,
     Filter::Global,
     Filter::Options,
     Filter::Selected,
@@ -93,6 +103,8 @@ const FILTERS: [Filter; 16] = [
     Filter::Radios,
     Filter::Fields,
     Filter::Labels,
+    Filter::Document,
+    Filter::DocumentNamed,
 ];
 
 pub const NODE_LIST: &[Built] = &[
@@ -116,6 +128,116 @@ pub const HTML_COLLECTION: &[Built] = &[
         Ok(crate::tree::or_null(named(store, call.mem, this, name)))
     }),
 ];
+
+/// HTML §2.6.4.1 The HTMLAllCollection interface.
+pub const HTML_ALL_COLLECTION: &[Built] = &[
+    does("length", count),
+    does("item", |call| {
+        let v = call.given(0);
+        if v == Value::HOLE {
+            return Ok(Value::NULL);
+        }
+        let key = Key::of(call.store(), call.name_of(0));
+        let found = of_all(call.interpreter, call.mem, call.this_node(), key);
+        Ok(found.unwrap_or(Value::NULL))
+    }),
+    does("namedItem", |call| {
+        let key = Key::Name(call.name_of(0));
+        let found = of_all(call.interpreter, call.mem, call.this_node(), key);
+        Ok(found.unwrap_or(Value::NULL))
+    }),
+];
+
+/// "Get the all-indexed element" or "get the all-named elements": one, or a collection of those that go by the name.
+fn of_all(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    key: Key,
+) -> Option<Value> {
+    let store = interpreter.store;
+    let name = match key {
+        Key::Index(index) => return item(store, mem, r, index).some().map(Value::object),
+        Key::Name(Name::EMPTY) | Key::Open(_) => return None,
+        Key::Name(name) if name.is_symbol() => return None,
+        Key::Name(name) => name,
+    };
+    let (root, names) = (root_of(mem, r), [Value::name(name.0), Value::HOLE]);
+    let all = make_of(
+        interpreter,
+        mem,
+        root,
+        Filter::DocumentNamed,
+        names,
+        List::default(),
+    );
+    let of = all.as_object().expect("made as one");
+    let first = item(store, mem, of, 0).some()?;
+    let is_only = item(store, mem, of, 1).is_none();
+    Some(if is_only { Value::object(first) } else { all })
+}
+
+/// `document.all`.
+pub fn all(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let made = kept(call, "all", Filter::Document)?;
+    let r = made.as_object().expect("made as one");
+    call.mem.edit(r).raise(flag::UNDETECTABLE);
+    Ok(made)
+}
+
+/// What a call of `document.all` runs.
+pub fn calls(interpreter: &mut Interpreter<'_>, mem: &mut Mem, _: Ref<Object>) -> Value {
+    let above = Realm::home(
+        mem,
+        interpreter.realm,
+        prototype_home(Home::HTMLAllCollection),
+    );
+    interpreter.get_now(mem, above, Key::Name(interpreter.store.name("item")))
+}
+
+/// The names that a collection's elements go by, each once.
+pub fn names(store: &Store, mem: &Mem, r: Ref<Object>) -> Vec<Name> {
+    let of = mem.get(state_of(mem, r));
+    let filter = FILTERS[usize::from(of.filter)];
+    let is_all = filter == Filter::Document;
+    let (mut names, mut next) = (Vec::new(), step(mem, of, filter, Ref::NONE));
+    while let Some(at) = next.some() {
+        next = step(mem, of, filter, at);
+        if !matches(store, mem, of, filter, at) {
+            continue;
+        }
+        let of = node::attributes(mem, at);
+        let has_name = mem.get(at).name().is_in_html(store) && (!is_all || is_all_named(mem, at));
+        for (attribute, counts) in [(store.name("id"), true), (Name::NAME, has_name)] {
+            let value = Attributes::find(mem, of, QName::plain(attribute)).filter(|_| counts);
+            let name = value.map(|value| store.intern(text::whole(store, mem, value)));
+            names.extend(name.filter(|name| *name != Name::EMPTY && !names.contains(name)));
+        }
+    }
+    names
+}
+
+/// "All"-named elements.
+fn is_all_named(mem: &Mem, r: Ref<Node>) -> bool {
+    let kinds = [
+        Name::A,
+        Name::BUTTON,
+        Name::EMBED,
+        Name::FORM,
+        Name::FRAME,
+        Name::FRAMESET,
+        Name::IFRAME,
+        Name::IMG,
+        Name::INPUT,
+        Name::MAP,
+        Name::META,
+        Name::OBJECT,
+        Name::SELECT,
+        Name::TEXTAREA,
+    ];
+    let name = mem.get(r).name();
+    name.is_html() && kinds.contains(&name.local())
+}
 
 fn count(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let (store, this) = (call.interpreter.store, call.this_node());
@@ -161,6 +283,7 @@ fn make_of(
         Filter::Options => Home::HTMLOptionsCollection,
         Filter::Controls => Home::HTMLFormControlsCollection,
         Filter::Radios => Home::RadioNodeList,
+        Filter::Document => Home::HTMLAllCollection,
         _ => Home::HTMLCollection,
     };
     Value::object(platform::make(interpreter, mem, home, state))
@@ -243,8 +366,11 @@ fn state_of(mem: &Mem, r: Ref<Object>) -> Ref<Collection> {
 /// The next node behind `at` that the collection may have, or its first.
 fn step(mem: &Mem, of: &Collection, filter: Filter, at: Ref<Node>) -> Ref<Node> {
     match filter {
-        Filter::Children | Filter::ChildElements if at.is_none() => mem.get(of.root).first(),
-        Filter::Children | Filter::ChildElements => mem.get(at).next(),
+        Filter::Children | Filter::ChildElements | Filter::HtmlChildren => match at.some() {
+            None => mem.get(of.root).first(),
+            Some(at) => mem.get(at).next(),
+        },
+        Filter::Rows => tables::row_after(mem, of.root, at),
         _ => {
             // A control may stand outside of its form, and a label of its control.
             let is_wide = matches!(filter, Filter::Controls | Filter::Radios | Filter::Labels);
@@ -269,7 +395,15 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
     let name = node.name();
     let is = |want: Value, has: Name| want == Value::HOLE || want == Value::name(has.0);
     match filter {
-        Filter::ChildElements | Filter::All => true,
+        Filter::ChildElements | Filter::All | Filter::Rows | Filter::Document => true,
+        Filter::DocumentNamed => {
+            let is = |attribute: Name| {
+                let value =
+                    Attributes::find(mem, node::attributes(mem, r), QName::plain(attribute));
+                value.is_some_and(|value| operate::strictly_equal(store, mem, value, of.names[0]))
+            };
+            is(Name::ID) || is_all_named(mem, r) && is(Name::NAME)
+        }
         Filter::Qualified => {
             // The second is the first in lower case, for HTML's elements of an HTML document.
             let lowers = name.is_in_html(store) && node::is_html_document(mem, node.owner());
@@ -306,7 +440,7 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
                 && value
                     .is_some_and(|value| operate::strictly_equal(store, mem, value, of.names[0]))
         }
-        Filter::Html => {
+        Filter::Html | Filter::HtmlChildren => {
             let has = |at: Value| {
                 let name = QName::plain(Name(at.as_name().expect("an attribute's name")));
                 Attributes::find(mem, node::attributes(mem, r), name).is_some()
@@ -344,7 +478,12 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
         Filter::Fields => States { store, mem }.is_listed(r),
         Filter::Labels => {
             let states = States { store, mem };
-            states.is_one(r, &["label"]) && states.labeled(r) == Some(of.root)
+            // Chrome 159 finds none in a tree that is neither a document's nor a shadow root's.
+            let is_rooted = || {
+                let root = mem.get(states.root(r));
+                root.is_a(Kind::Document) || root.is(Class::ShadowRoot)
+            };
+            states.is_one(r, &["label"]) && states.labeled(r) == Some(of.root) && is_rooted()
         }
         Filter::Static | Filter::Children => unreachable!("asked of no node"),
     }
@@ -467,6 +606,16 @@ pub fn own(
 ) -> Option<Property> {
     let store = interpreter.store;
     let home = platform::interface_of(store, mem, r)?;
+    if home == Home::Window {
+        let Key::Index(index) = key else { return None };
+        let document = window::showing_in(mem, r)?;
+        let found = frames::by_index(interpreter, mem, document, index)?;
+        return Some(Property {
+            value: found,
+            attributes: ENUMERABLE | CONFIGURABLE,
+            place: Place::Computed,
+        });
+    }
     if home == Home::DOMTokenList
         && let Key::Index(index) = key
     {
@@ -476,10 +625,36 @@ pub fn own(
             place: Place::Computed,
         });
     }
-    if matches!(home, Home::FileList | Home::DOMRectList)
-        && let Key::Index(index) = key
+    if matches!(
+        home,
+        Home::FileList | Home::DOMRectList | Home::DOMStringList
+    ) && let Key::Index(index) = key
     {
         return blob::file(mem, r, index).map(|value| Property {
+            value,
+            attributes: ENUMERABLE | CONFIGURABLE,
+            place: Place::Computed,
+        });
+    }
+    if plugins::is_list(home) {
+        return plugins::own(interpreter, mem, r, home, key);
+    }
+    if home == Home::NamedNodeMap {
+        return attr::own(interpreter, mem, r, key);
+    }
+    if svg::is_list(home)
+        && let Key::Index(index) = key
+    {
+        return svg::at(interpreter, mem, r, index).map(|value| Property {
+            value,
+            attributes: ENUMERABLE | CONFIGURABLE | WRITABLE,
+            place: Place::Computed,
+        });
+    }
+    if matches!(home, Home::CSSRuleList | Home::StyleSheetList)
+        && let Key::Index(index) = key
+    {
+        return stylesheet::at(interpreter, mem, r, index).map(|value| Property {
             value,
             attributes: ENUMERABLE | CONFIGURABLE,
             place: Place::Computed,
@@ -515,10 +690,23 @@ pub fn own(
             place: Place::Computed,
         });
     }
+    if home == Home::HTMLAllCollection {
+        let above = mem.get(r).prototype;
+        let is_name = matches!(key, Key::Name(_));
+        if is_name && !above.is_none() && !matches!(interpreter.get(mem, above, key), Got::Absent) {
+            return None;
+        }
+        return of_all(interpreter, mem, r, key).map(|value| Property {
+            value,
+            attributes: CONFIGURABLE | if is_name { 0 } else { ENUMERABLE },
+            place: Place::Computed,
+        });
+    }
     if !is_collection(home) {
         return None;
     }
     let (found, attributes) = match key {
+        Key::Open(_) => return None,
         Key::Index(index) => (item(store, mem, r, index), ENUMERABLE | CONFIGURABLE),
         // [LegacyUnenumerableNamedProperties], and "named property visibility": what a prototype has comes first.
         Key::Name(name)
@@ -541,9 +729,6 @@ pub fn own(
 
 /// HTML §7.2.2.3 Named access on the Window object: the element of the window's document that goes by the name, or a collection of
 /// them where there are more.
-///
-/// Residual: the name of a child navigable gives its window. The diff that builds navigables adds it; until then `window[name]` of
-/// an iframe is undefined.
 pub fn of_window(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -551,7 +736,14 @@ pub fn of_window(
     name: Name,
 ) -> Option<Value> {
     let store = interpreter.store;
-    if name == Name::EMPTY || !node::has_name(store, mem, document, name) {
+    if name == Name::EMPTY {
+        return None;
+    }
+    // A frame that a script gave another name goes by that.
+    if let Some(window) = frames::by_name(interpreter, mem, document, name) {
+        return Some(window);
+    }
+    if !node::has_name(store, mem, document, name) {
         return None;
     }
     let names = [Value::name(name.0), Value::HOLE];
@@ -592,14 +784,23 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
     let store = interpreter.store;
     match platform::interface_of(store, mem, r) {
         Some(home) if is_collection(home) => length(store, mem, r),
+        Some(Home::HTMLAllCollection) => length(store, mem, r),
         Some(Home::HTMLSelectElement) => States { store, mem }.options(r).len() as u32,
         Some(Home::HTMLFormElement) => {
             let all = States { store, mem }.controls(r, forms::is_shown);
             all.len() as u32
         }
+        Some(Home::Window) => match window::showing_in(mem, r) {
+            Some(document) => frames::count(interpreter, mem, document),
+            None => 0,
+        },
         Some(Home::DOMTokenList) => tokens::count(store, mem, r),
-        Some(Home::FileList | Home::DOMRectList) => blob::count(mem, r),
+        Some(Home::NamedNodeMap) => attr::count(mem, r),
+        Some(home) if plugins::is_list(home) => plugins::count(home),
+        Some(home) if svg::is_list(home) => svg::count(interpreter, mem, r),
+        Some(Home::FileList | Home::DOMRectList | Home::DOMStringList) => blob::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),
+        Some(Home::CSSRuleList | Home::StyleSheetList) => stylesheet::length(interpreter, mem, r),
         _ => 0,
     }
 }

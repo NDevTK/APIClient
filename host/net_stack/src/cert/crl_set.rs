@@ -13,7 +13,7 @@ use crate::base::base64::{Base64DecodePolicy, base64_decode};
 use crate::base::json::json_reader::{ABSOLUTE_MAX_DEPTH, JSON_ALLOW_TRAILING_COMMAS, read_dict};
 use crate::base::time::Time;
 use crate::base::values::DictValue;
-use crate::crypto::fipsmodule::sha::sha256::sha256;
+use crypto::sha::sha256::sha256;
 
 /// kCurrentFileVersion: the CRLSet file format version implemented.
 const CURRENT_FILE_VERSION: i32 = 0;

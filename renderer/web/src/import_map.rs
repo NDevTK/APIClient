@@ -1,6 +1,7 @@
 //! HTML §8.1.5.2 Resolving module specifiers and §8.1.5.3 Import maps.
 
 use crate::address::{self, Resolved};
+use crate::convert;
 use crate::tasks;
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -164,7 +165,7 @@ pub fn not_resolved(store: &Store, mem: &Mem, specifier: Value, why: &str) -> St
 /// HTML §8.1.6.7.3 HostGetImportMetaProperties, `import.meta.resolve`, which was made with the address of its module.
 pub fn meta_resolve(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 0 {
-        return s.text_of(native::A, 1);
+        return convert::text_in(s, native::A, 1);
     }
     let base = s.mem.get(s.object(native::CALLEE)).own_cell(1);
     let specifier = s.at(native::A);
@@ -347,7 +348,7 @@ fn merge(interpreter: &mut Interpreter<'_>, mem: &mut Mem, read: &[Value]) {
         Some(rule) => rule.1 = to,
         None => rules.push((key, to)),
     };
-    for four in read.chunks_exact(4) {
+    for four in read.as_chunks::<4>().0 {
         let key = said(store, mem, four[2]);
         let value = is_text(four[3]).then(|| said(store, mem, four[3]));
         let normal = url_like(&key, base).map(|url| href(&url));

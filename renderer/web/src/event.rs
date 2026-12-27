@@ -1,6 +1,7 @@
 //! DOM §2.2 Interface Event and the interfaces that inherit from it. One whose attributes are all members of the dictionary that
 //! its constructor takes has no code of its own: a member's value is the attribute's.
 
+use crate::browser;
 use crate::convert;
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, web};
@@ -25,11 +26,19 @@ pub mod flag {
     pub const TRUSTED: u16 = 1 << 8;
     /// Made by createEvent() and not given a type yet: the "initialized flag" turned round.
     pub const BARE: u16 = 1 << 9;
+    /// DOM §2.10 "legacyOutputDidListenersThrowFlag": a callback threw.
+    pub const THREW: u16 = 1 << 10;
 }
 
-/// The values of one item of an event's path: the invocation target, the shadow-adjusted target or null, and whether the first
-/// lies in a shadow tree.
-pub const ITEM: u32 = 3;
+/// The values of one item of an event's path: the invocation target, the shadow-adjusted target or null, the related target or a hole
+/// for an event without one, and the bits of `closed`.
+pub const ITEM: u32 = 4;
+
+/// DOM §2.9 "root-of-closed-tree" and "slot-in-closed-tree".
+pub mod closed {
+    pub const ROOT: i32 = 1;
+    pub const SLOT: i32 = 2;
+}
 
 record! {
     /// What an event object keeps.
@@ -162,13 +171,26 @@ pub fn list(call: &Call<'_, '_>, place: u32) -> List<Value> {
 /// The attribute at this place of the dictionary. A list becomes a frozen array when it is first asked for.
 pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
     let fields = call.mem.get(call.mem.get(this(call)).fields).cells;
-    match fields.get(call.mem, place) {
+    // A list that nobody gave is one without items.
+    let is_list = || {
+        let home = platform::interface_of(call.interpreter.store, call.mem, call.this_node());
+        let of = convert::fields(made_of(home.expect("an event"))).nth(place as usize);
+        of.is_some_and(|(_, to, _)| matches!(TYPES[*to as usize], Type::Sequence(_)))
+    };
+    let given = match fields.get(call.mem, place) {
+        Some(Value::HOLE) if is_list() => Some(Row::value(Row::of(call.mem, List::default()))),
+        given => given,
+    };
+    match given {
         Some(Value::HOLE) | None => Value::UNDEFINED,
         Some(v) => {
             let Some(list) = v.as_handle::<{ tag::STATE }, Row>() else {
                 return v;
             };
             let list = call.mem.get(list).cells;
+            let all: Vec<Value> = list.iter(call.mem).collect();
+            let all: Vec<Value> = all.into_iter().map(|v| shown(call, place, v)).collect();
+            let list = List::default().extend(call.mem, all);
             let array = call.interpreter.array(call.mem, list);
             let r = array.as_object().expect("an array");
             call.interpreter.restrict(call.mem, r, true);
@@ -178,11 +200,36 @@ pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
     }
 }
 
-/// Puts what an `init` method was given behind its third argument into the members of these names.
+/// Web IDL §3.2.17 Dictionary types: an item of the list at this place of the dictionary as a script gets it.
+fn shown(call: &mut Call<'_, '_>, place: u32, item: Value) -> Value {
+    let Some(given) = item.as_handle::<{ tag::STATE }, Row>() else {
+        return item;
+    };
+    let home = platform::interface_of(call.interpreter.store, call.mem, call.this_node());
+    let of = convert::fields(made_of(home.expect("an event"))).nth(place as usize);
+    let list = of.map(|(_, to, _)| TYPES[*to as usize]);
+    let of = match list {
+        Some(Type::Sequence(of) | Type::Frozen(of)) => TYPES[of as usize],
+        _ => unreachable!("only a list has items"),
+    };
+    let Type::Fields(of) = of else {
+        unreachable!("a script gives no other item that is a row");
+    };
+    let cells: Vec<Value> = call.mem.get(given).cells.iter(call.mem).collect();
+    let all = convert::fields(of).zip(cells).map(|(of, v)| (of.0, v));
+    let all = all.filter(|(_, v)| *v != Value::HOLE);
+    browser::object(call.interpreter, call.mem, all)
+}
+
+/// Puts what an `init` method was given behind its third argument into the members of these names, but for one of no name.
 pub fn fill(call: &mut Call<'_, '_>, home: Home, names: &[&str]) -> Result<Value, Stop> {
     if initialize(call) {
         let cells = call.mem.get(call.mem.get(this(call)).fields).cells;
-        for (i, name) in names.iter().enumerate() {
+        for (i, name) in names
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| !name.is_empty())
+        {
             let place = field(home, name).expect("a member of its dictionary");
             cells.set(call.mem, place, call.given(i + 3));
         }
@@ -341,20 +388,64 @@ fn initialize(call: &mut Call<'_, '_>) -> bool {
     true
 }
 
+/// DOM §2.2 composedPath(): the targets but for those in a closed shadow tree that the current one lies outside of.
+fn composed_path(mem: &Mem, event: Ref<Occurrence>) -> Vec<Value> {
+    let (path, current) = (mem.get(event).path, mem.get(event).current);
+    let get = |i: u32, value: u32| path.get(mem, i * ITEM + value).expect("inside the path");
+    let count = path.len() / ITEM;
+    let Some(at) = (0..count).find(|i| get(*i, 0) == current) else {
+        return Vec::new();
+    };
+    let has = |i: u32, bit: i32| get(i, 3).as_int().expect("the bits of an item") & bit != 0;
+    // How deep the current target lies in closed trees, beginning at the last item, which lies in none.
+    let depth = |i: u32| i32::from(has(i, closed::ROOT));
+    let mut hidden = 0;
+    for i in (at..count).rev() {
+        hidden += depth(i);
+        if i != at {
+            hidden -= i32::from(has(i, closed::SLOT));
+        }
+    }
+    // On both sides of it the level says what it cannot see: one that lies deeper than the least met so far.
+    let side = |all: &mut dyn Iterator<Item = u32>, enters: i32, leaves: i32| {
+        let (mut level, mut most, mut seen) = (hidden, hidden, Vec::new());
+        for i in all {
+            if has(i, enters) {
+                level += 1;
+            }
+            if level <= most {
+                seen.push(get(i, 0));
+            }
+            if has(i, leaves) {
+                level -= 1;
+                most = most.min(level);
+            }
+        }
+        seen
+    };
+    let mut before = side(&mut (0..at).rev(), closed::ROOT, closed::SLOT);
+    before.reverse();
+    before.push(current);
+    before.extend(side(&mut (at + 1..count), closed::SLOT, closed::ROOT));
+    before
+}
+
+/// The place of `relatedTarget` in the dictionary that an event was made of, and the node there, if it has one.
+pub fn related(mem: &Mem, r: Ref<Object>) -> Option<(Ref<Row>, u32, Ref<Object>)> {
+    let home = platform::home(mem, r)?;
+    let (place, row) = (field(home, "relatedTarget")?, mem.get(of(mem, r)).fields);
+    let target = mem.get(row).cells.get(mem, place)?.as_object()?;
+    Some((row, place, target))
+}
+
 pub const MEMBERS: &[Built] = &[
     does(NEW, construct),
     does("type", |call| Ok(call.mem.get(this(call)).kind)),
     does("target", target),
     does("srcElement", target),
     does("currentTarget", |call| Ok(call.mem.get(this(call)).current)),
-    // Residual: what lies in a closed shadow tree is left out for who listens outside of it. No root says yet that it is closed;
-    // attachShadow brings that, and until then every target is given.
     does("composedPath", |call| {
-        let path = call.mem.get(this(call)).path;
-        let targets: Vec<Value> = (0..path.len())
-            .step_by(ITEM as usize)
-            .filter_map(|i| path.get(call.mem, i))
-            .collect();
+        let targets = composed_path(call.mem, this(call));
         let targets = List::default().extend(call.mem, targets);
         Ok(call.interpreter.array(call.mem, targets))
     }),
@@ -410,7 +501,7 @@ pub const UI: &[Built] = &[
     does("initUIEvent", |call| {
         fill(call, Home::UIEvent, &["view", "detail"])
     }),
-    does("which", crate::mouse::which),
+    does("which", crate::keyboard::which),
 ];
 
 pub const STORAGE: &[Built] = &[does("initStorageEvent", |call| {

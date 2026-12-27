@@ -2,6 +2,7 @@
 //! goals, and rests between any two. Every binding has a cell of the frame, unless a function inside its scope uses it:
 //! then it has one of an environment, which the scope's entry makes (`plan.rs`).
 
+use crate::plan::IN_FRAME;
 use renderer_base::{Numbered, Work};
 use renderer_content::code::{
     self, Code, Compare, Handler, Literal, Math, Op, Place, Reg, SPREADS, cell,
@@ -13,6 +14,7 @@ use renderer_content::tree::{
     Unary,
 };
 use renderer_heap::{FRAME, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 
 mod ask;
@@ -79,6 +81,12 @@ enum Task {
         to: Reg,
     },
     EndLoop,
+    /// What is around ends here, and its throws go on at the label.
+    EndRegion {
+        to: Label,
+        at: Label,
+        value: Reg,
+    },
     /// A throw between the first two labels goes on at the third.
     Handle {
         from: Label,
@@ -121,7 +129,7 @@ enum Task {
     /// Reads a cell that a class keeps in its scope.
     OwnCell {
         class: u32,
-        index: u16,
+        index: u32,
         to: Reg,
     },
     /// Writes a value to the target of an assignment, whose object and key are evaluated now.
@@ -135,6 +143,7 @@ enum Task {
         iterator: Reg,
         jump: u32,
         is_async: bool,
+        from: Label,
     },
     /// Closes the iterator, for what is thrown or not.
     Close {
@@ -192,6 +201,26 @@ struct Around {
     /// Environments open where its body begins.
     environments: u32,
     kind: AroundKind,
+    region: Region,
+}
+
+/// The code whose throws go to what is around it: from the label on, and the parts before it, between which stands code
+/// that leaves it.
+#[derive(Default)]
+struct Region {
+    from: Label,
+    parts: Vec<(Label, Label)>,
+}
+
+impl Region {
+    fn from(from: Label) -> Region {
+        let parts = Vec::new();
+        Region { from, parts }
+    }
+
+    fn stops(&mut self, here: Label) {
+        self.parts.push((self.from, here));
+    }
 }
 
 enum AroundKind {
@@ -211,6 +240,10 @@ enum AroundKind {
         exits: Vec<Exit>,
         known: Numbered<(u32, u32), i32>,
     },
+    /// A `try` with a `catch`, whose block a throw does not leave.
+    Caught,
+    /// What runs in cells that were spilled for it, and gives them back where it is left.
+    Spilled(Spilled),
     /// What iterates, and closes its iterator where it is left early.
     Iterator {
         iterator: Reg,
@@ -219,8 +252,19 @@ enum AroundKind {
     },
 }
 
-/// Parameters a function can have: each lies in a cell of its frame.
-const MOST_PARAMETERS: u32 = 200;
+/// Cells that were spilled, and the one behind them.
+#[derive(Clone, Copy, Debug)]
+struct Spilled {
+    from: Reg,
+    count: u8,
+    end: Reg,
+}
+
+/// Parameters that get a cell of the frame each from a call. Those behind them are read from an array.
+const IN_CELLS: u32 = 32;
+
+/// What needs a value spills the cells in use if more than so many are: what is behind them is enough for any one node.
+const SPILLS_AT: usize = 176;
 
 /// Arguments that a call has in cells of its frame.
 const MOST_ARGUMENTS: u32 = 64;
@@ -233,7 +277,7 @@ const FIRST_EXIT: i32 = 2;
 #[derive(Clone, Copy, PartialEq)]
 enum Home {
     Cell(Reg),
-    Environment(u16),
+    Environment(u32),
 }
 
 /// A function whose code is made.
@@ -266,6 +310,13 @@ pub struct State {
     /// The first free cell, and the most there ever were in use.
     free: usize,
     most: usize,
+    /// Whether the bindings lie in cells of their own below those of what is computed, which then can be spilled: in a
+    /// function that needs more cells than a frame has. The first cell for a binding, and the first behind them all.
+    apart: bool,
+    bindings: usize,
+    base: usize,
+    /// Whether the function turned out to need that.
+    overflows: bool,
     /// Environments of this function open now.
     environments: u32,
     /// The innermost scope open now, and the first free cell before each open one.
@@ -308,7 +359,7 @@ impl State {
             store,
             script: &source.tree,
             is_valued: source.entry == Entry::Valued,
-            stands: ask::site_of(&source.entry),
+            stands: source.entry.site(),
             plan: &source.plan,
             first_code: source.first_code,
             state: self,
@@ -356,13 +407,8 @@ impl Emitter<'_> {
     fn begin(&mut self) -> Result<(), &'static str> {
         let script = self.script;
         let function = &script.functions[self.function as usize];
-        if function.parameters.count > MOST_PARAMETERS {
-            return Err(
-                "a function with more than 200 parameters: those past them in an environment",
-            );
-        }
         let mut filled = Vec::new();
-        for i in 0..function.parameters.count {
+        for i in 0..function.parameters.count.min(IN_CELLS) {
             let parameter = self.items(function.parameters)[i as usize];
             let at = self.take();
             let target = match self.node(parameter) {
@@ -387,6 +433,13 @@ impl Emitter<'_> {
             }
             filled.push((parameter, target, at));
         }
+        let behind = function.parameters.count > IN_CELLS;
+        let next = if behind {
+            self.rest = self.take();
+            self.take()
+        } else {
+            0
+        };
         for &binding in &self.script.scopes[function.scope as usize].bindings {
             let cell = match self.script.bindings[binding as usize].declared {
                 Declared::This => cell::THIS,
@@ -480,19 +533,29 @@ impl Emitter<'_> {
         if self.arguments != 0 && function.simple && !function.strict {
             // Of several parameters with one name the last has it.
             let parameters = self.parameters.iter();
-            let mut shared: Vec<_> = parameters.map(|(binding, at)| (*at, *binding)).collect();
+            let mut shared: BTreeMap<u32, u16> = parameters
+                .map(|(binding, at)| (*binding, u16::from(at - cell::FIRST)))
+                .collect();
+            for i in IN_CELLS..function.parameters.count {
+                let binding = self.binding(self.items(function.parameters)[i as usize]);
+                shared.insert(binding.expect("a name"), i as u16);
+            }
+            let mut shared: Vec<_> = shared.into_iter().map(|(b, at)| (at, b)).collect();
             shared.sort_unstable();
-            for (at, binding) in shared {
+            for (parameter, binding) in shared {
                 let index = self.plan.homes[binding as usize];
                 tasks.push(Task::Emit(Op::Share {
                     arguments: self.arguments,
-                    parameter: at - cell::FIRST,
+                    parameter,
                     index: index.expect("a parameter that `arguments` shares lives there"),
                 }));
             }
         }
         for (parameter, target, value) in filled {
             self.fill_parameter(parameter, target, value, &mut tasks);
+        }
+        if behind {
+            self.fill_behind(function, next, &mut tasks);
         }
         if function.body_scope != function.scope {
             tasks.push(Task::OpenScope(function.body_scope));
@@ -526,8 +589,40 @@ impl Emitter<'_> {
                 Task::Emit(finish),
             ]);
         }
+        if self.apart {
+            self.bindings = self.free;
+            self.free += usize::from(IN_FRAME);
+            self.base = self.free;
+            self.most = self.most.max(self.free);
+        }
         self.plan(&tasks);
         Ok(())
+    }
+
+    /// Gives the parameters that have no cells their values, each through the cell `next`.
+    fn fill_behind(&mut self, function: &Function, next: Reg, tasks: &mut Vec<Task>) {
+        // A function that the body declares has the name of a parameter.
+        let functions = &self.script.scopes[function.scope as usize].functions;
+        let declared: BTreeSet<_> = functions.iter().map(|(at, _)| self.binding(*at)).collect();
+        for i in IN_CELLS..function.parameters.count {
+            let parameter = self.items(function.parameters)[i as usize];
+            let (to, array, index) = (next, self.rest, i - IN_CELLS);
+            let target = match self.node(parameter) {
+                Node::Default { target, .. } => target,
+                Node::Rest(target) => {
+                    let from = index;
+                    tasks.push(Task::Emit(Op::ArgumentsFrom { to, array, from }));
+                    tasks.push(Task::Initialize { target, value: to });
+                    continue;
+                }
+                _ => parameter,
+            };
+            let binding = self.binding(target);
+            if binding.is_none() || !declared.contains(&binding) {
+                tasks.push(Task::Emit(Op::Argument { to, array, index }));
+                self.fill_parameter(parameter, target, to, tasks);
+            }
+        }
     }
 
     /// ECMAScript §10.2.11 FunctionDeclarationInstantiation ( func, argList ), step 26, of one parameter: its default if
@@ -556,6 +651,13 @@ impl Emitter<'_> {
         while let Some((task, place)) = self.tasks.pop() {
             self.place = place;
             self.reach(task);
+            if self.overflows {
+                *self.state = State {
+                    apart: true,
+                    ..State::new(self.function)
+                };
+                return Ok(None);
+            }
             if let Some(reason) = self.failed {
                 return Err(reason);
             }
@@ -608,8 +710,10 @@ impl Emitter<'_> {
             FunctionKind::Constructor | FunctionKind::Derived
         );
         let simple = made.rest == 0 && made.arguments == 0 && made.new_target == 0;
-        let parameters =
-            function.parameters.count - u32::from(made.rest != 0 && function.body != 0);
+        let parameters = match function.parameters.count {
+            count @ ..=IN_CELLS => count - u32::from(made.rest != 0 && function.body != 0),
+            _ => IN_CELLS,
+        };
         debug_assert!(
             made.places.first().is_some_and(|place| place.op == 0),
             "every instruction has a place in the source"
@@ -625,7 +729,7 @@ impl Emitter<'_> {
             literals: made.literals.into(),
             handlers: made.handlers.into(),
             frame: u16::try_from(made.most).expect("a frame of 256 cells"),
-            parameters: u8::try_from(parameters).expect("at most 200 parameters"),
+            parameters: u8::try_from(parameters).expect("no more than have cells"),
             this_room: u8::try_from(function.this_names.len()).expect("a room of 24 names"),
             strict: function.strict,
             simple,
@@ -689,10 +793,146 @@ impl Emitter<'_> {
         self.free += 1;
         self.most = self.most.max(self.free);
         if self.free > FRAME {
-            self.fail("a function that needs more than 256 cells: its bindings past them go into an environment");
+            assert!(!self.apart, "one node needs more cells than are left");
+            self.overflows = true;
             return 0;
         }
         at as Reg
+    }
+
+    /// A cell for a binding.
+    fn take_binding(&mut self) -> Reg {
+        if !self.apart {
+            return self.take();
+        }
+        self.bindings += 1;
+        debug_assert!(self.bindings <= self.base, "the plan gives a frame so many");
+        (self.bindings - 1) as Reg
+    }
+
+    /// Whether a task needs cells, and has to wait until those in use are spilled.
+    fn needs_cells(&self, task: Task) -> bool {
+        if !self.apart || self.free <= SPILLS_AT {
+            return false;
+        }
+        match task {
+            Task::Value(at, _) => !matches!(
+                self.node(at),
+                Node::Nothing
+                    | Node::Number(_)
+                    | Node::BigInt(_)
+                    | Node::Text(_)
+                    | Node::Undefined
+                    | Node::Null
+                    | Node::Boolean(_)
+                    | Node::Identifier { .. }
+                    | Node::Regexp(_)
+                    | Node::Function(_)
+            ),
+            Task::Statement(at) => !matches!(
+                self.node(at),
+                Node::Nothing | Node::Debugger | Node::Break(_) | Node::Continue(_)
+            ),
+            Task::Initialize { target, .. }
+            | Task::Store { target, .. }
+            | Task::Assign { target, .. } => matches!(
+                self.node(target),
+                Node::ArrayPattern(_) | Node::ObjectPattern(_)
+            ),
+            _ => false,
+        }
+    }
+
+    /// Spills the cells in use, does the task in them, and gives them back on every way out of it.
+    fn spill(&mut self, task: Task) {
+        let free = self.free;
+        let (from, count) = (self.base as Reg, (free - self.base) as u8);
+        let (end, undefined) = (self.take(), self.undefined);
+        self.free = self.base + 1;
+        let (inner, thrown) = (self.take(), self.take());
+        // What the task is given, where its result goes, and the task in the cells that are free then.
+        let (mut given, mut to, mut result) = (undefined, undefined, undefined);
+        let is_kept = |value: Reg| value < from;
+        let task = match task {
+            Task::Value(at, into) => {
+                (to, result) = (into, inner);
+                Task::Value(at, inner)
+            }
+            Task::Initialize { target, value } if !is_kept(value) => {
+                given = value;
+                Task::Initialize {
+                    target,
+                    value: inner,
+                }
+            }
+            Task::Assign { target, value } if !is_kept(value) => {
+                given = value;
+                Task::Assign {
+                    target,
+                    value: inner,
+                }
+            }
+            Task::Store {
+                target,
+                object,
+                key,
+                value,
+            } if !is_kept(value) => {
+                given = value;
+                Task::Store {
+                    target,
+                    object,
+                    key,
+                    value: inner,
+                }
+            }
+            task => task,
+        };
+        let unspill = |value, to| {
+            Task::Emit(Op::Unspill {
+                from,
+                count,
+                value,
+                to,
+            })
+        };
+        let [start, stop, at, early, over] = [(); 5].map(|()| self.label());
+        let outer = self.chains.last().copied();
+        self.chains.push(early);
+        let environments = self.environments;
+        self.around.push(Around {
+            environments,
+            kind: AroundKind::Spilled(Spilled { from, count, end }),
+            region: Region::from(start),
+        });
+        let mut tasks = vec![
+            Task::Emit(Op::Spill {
+                from,
+                count,
+                value: given,
+                to: inner,
+            }),
+            Task::Place(start),
+            task,
+            Task::EndRegion {
+                to: stop,
+                at,
+                value: thrown,
+            },
+            Task::EndChain,
+            unspill(result, to),
+            Task::Jump(Op::Jump { at: over }),
+            Task::Place(at),
+            unspill(thrown, end),
+            Task::Emit(Op::Throw { a: end }),
+            Task::Place(early),
+        ];
+        // An optional chain that the task goes on with may end in it.
+        if let Some(at) = outer {
+            tasks.extend([unspill(undefined, undefined), Task::Jump(Op::Jump { at })]);
+        }
+        tasks.extend([Task::Place(over), Task::Free(free)]);
+        self.plan(&tasks);
     }
 
     fn label(&mut self) -> Label {
@@ -912,6 +1152,9 @@ impl Emitter<'_> {
     }
 
     fn reach(&mut self, task: Task) {
+        if self.needs_cells(task) {
+            return self.spill(task);
+        }
         match task {
             Task::Value(at, to) => self.value(at, to),
             Task::Effect(at) => self.effect(at),
@@ -964,6 +1207,18 @@ impl Emitter<'_> {
             Task::EndLoop => {
                 self.around.pop();
             }
+            Task::EndRegion { to, at, value } => {
+                self.place_here(to);
+                let mut region = self.around.pop().expect("it is around").region;
+                region.stops(to);
+                let handlers = region.parts.into_iter().map(|(from, to)| Handler {
+                    from,
+                    to,
+                    at,
+                    value,
+                });
+                self.handlers.extend(handlers);
+            }
             Task::Callee(callee, from) => self.callee(callee, from),
             Task::Leave(exit, value) => self.leave(exit, value),
             Task::Guarded { body, handler } => self.guarded(body, handler),
@@ -976,10 +1231,12 @@ impl Emitter<'_> {
                 iterator,
                 jump,
                 is_async,
+                from,
             } => {
                 let environments = self.environments;
                 self.around.push(Around {
                     environments,
+                    region: Region::from(from),
                     kind: AroundKind::Iterator {
                         iterator,
                         jump,
@@ -1082,7 +1339,7 @@ impl Emitter<'_> {
                 }),
                 Some(_) => {}
                 None => {
-                    let to = self.take();
+                    let to = self.take_binding();
                     self.cells.insert(i, to);
                     if lexical && binding.early {
                         self.emit_constant(to, Value::HOLE);
@@ -1093,6 +1350,8 @@ impl Emitter<'_> {
             }
         }
         if scope == 0 && of.kind == ScopeKind::Script {
+            let free = self.free;
+            let number = self.take();
             for &i in &of.bindings {
                 let binding = &script.bindings[i as usize];
                 // The scope's `this` is each script's own.
@@ -1104,12 +1363,15 @@ impl Emitter<'_> {
                 };
                 let site = self.site(binding.name);
                 let constant = binding.declared == Declared::Const;
+                let value = i32::try_from(index).expect("a tree has fewer nodes");
+                self.emit(Op::Int { to: number, value });
                 self.emit(Op::DeclareLexical {
                     site,
-                    index,
+                    index: number,
                     constant,
                 });
             }
+            self.free = free;
         }
         if !of.functions.is_empty() {
             let free = self.free;
@@ -1348,6 +1610,12 @@ impl Emitter<'_> {
         } else {
             Task::Initialize { target, value }
         };
+        let environments = self.environments;
+        self.around.push(Around {
+            environments,
+            kind: AroundKind::Caught,
+            region: Region::from(from),
+        });
         self.plan(&[
             Task::Emit(Op::Move {
                 to: saved,
@@ -1355,13 +1623,7 @@ impl Emitter<'_> {
             }),
             Task::Place(from),
             Task::Statement(body),
-            Task::Place(to),
-            Task::Handle {
-                from,
-                to,
-                at,
-                value,
-            },
+            Task::EndRegion { to, at, value },
             Task::Jump(Op::Jump { at: end }),
             Task::Place(at),
             Task::Emit(Op::Move {
@@ -1383,6 +1645,7 @@ impl Emitter<'_> {
         let environments = self.environments;
         self.around.push(Around {
             environments,
+            region: Region::default(),
             kind: AroundKind::Finally {
                 enter,
                 how,
@@ -1476,10 +1739,13 @@ impl Emitter<'_> {
     }
 
     /// Goes where an exit leads, or into the first `finally` on the way, which goes on with it.
-    fn leave(&mut self, exit: Exit, value: Reg) {
+    fn leave(&mut self, exit: Exit, mut value: Reg) {
+        let free = self.free;
         let mut found = None;
-        // The iterators on the way are closed from the inside out.
-        let mut closes = Vec::new();
+        // The iterators on the way are closed from the inside out, each in the cells it was made in.
+        let mut passed = Vec::new();
+        // What a throw on the way out does not go to any more.
+        let mut regions = Vec::new();
         let mut to = None;
         for (i, around) in self.around.iter().enumerate().rev() {
             match around.kind {
@@ -1487,13 +1753,21 @@ impl Emitter<'_> {
                     found = Some(i);
                     break;
                 }
+                AroundKind::Caught => {
+                    regions.push(i);
+                }
+                AroundKind::Spilled(spilled) => {
+                    regions.push(i);
+                    passed.push((regions.len(), Err(spilled)));
+                }
                 AroundKind::Iterator {
                     iterator,
                     jump,
                     is_async,
                 } => {
                     if exit != Exit::Continue(jump) {
-                        closes.push((iterator, is_async));
+                        regions.push(i);
+                        passed.push((regions.len(), Ok((iterator, is_async))));
                     }
                 }
                 AroundKind::Jump { jump, leave, next } => {
@@ -1507,16 +1781,44 @@ impl Emitter<'_> {
                 }
             }
         }
-        for (iterator, is_async) in closes {
-            self.close(iterator, is_async, false);
+        let mut left = 0;
+        for (inside, passed) in passed {
+            let here = self.label();
+            self.place_here(here);
+            for i in &regions[left..inside] {
+                self.around[*i].region.stops(here);
+            }
+            left = inside;
+            match passed {
+                Ok((iterator, is_async)) => self.close(iterator, is_async, false),
+                Err(Spilled { from, count, end }) => {
+                    let given = if exit == Exit::Return { value } else { end };
+                    self.emit(Op::Unspill {
+                        from,
+                        count,
+                        value: given,
+                        to: end,
+                    });
+                    if exit == Exit::Return {
+                        value = end;
+                    }
+                    self.free = usize::from(end) + 1;
+                }
+            }
         }
+        let regions = &regions[..left];
         if let Some((environments, at)) = to {
-            return self.jump_out(environments, at);
+            self.free = free;
+            self.jump_out(environments, at);
+            return self.goes_on(regions);
         }
         let Some(i) = found else {
             debug_assert!(exit == Exit::Return, "a jump names what it stands in");
-            return self.finish(value);
+            self.finish(value);
+            self.free = free;
+            return self.goes_on(regions);
         };
+        self.free = free;
         let environments = self.around[i].environments;
         let AroundKind::Finally {
             enter,
@@ -1550,6 +1852,18 @@ impl Emitter<'_> {
             value: number,
         });
         self.jump_out(environments, enter);
+        self.goes_on(regions);
+    }
+
+    /// Lets throws go to these again from here on.
+    fn goes_on(&mut self, regions: &[usize]) {
+        if !regions.is_empty() {
+            let here = self.label();
+            self.place_here(here);
+            for i in regions {
+                self.around[*i].region.from = here;
+            }
+        }
     }
 
     /// Leaves the function with a value.
@@ -1587,6 +1901,7 @@ impl Emitter<'_> {
         let environments = self.environments;
         self.around.push(Around {
             environments,
+            region: Region::default(),
             kind: AroundKind::Jump {
                 jump,
                 leave,
@@ -1679,6 +1994,7 @@ impl Emitter<'_> {
         let environments = self.environments + u32::from(copied);
         self.around.push(Around {
             environments,
+            region: Region::default(),
             kind: AroundKind::Jump { jump, leave, next },
         });
         tasks
@@ -2205,16 +2521,37 @@ impl Emitter<'_> {
                         template,
                     }),
                 ]);
-                let mut count = 1;
-                for i in 0..parts.count {
-                    let part = self.items(parts)[i as usize];
-                    if !matches!(self.node(part), Node::Piece { .. }) {
+                let is_value = |at: &At| !matches!(self.node(*at), Node::Piece { .. });
+                let values: Vec<At> = self.items(parts).iter().copied().filter(is_value).collect();
+                if values.len() < MOST_ARGUMENTS as usize {
+                    for value in &values {
                         let cell = self.take();
-                        tasks.push(Task::Value(part, cell));
-                        count += 1;
+                        tasks.push(Task::Value(*value, cell));
                     }
+                    let count = values.len() as u8 + 1;
+                    tasks.push(Task::Emit(Op::Call { to, from, count }));
+                } else {
+                    // An array of the arguments stands in the cell of the first.
+                    let (array, value) = (object, self.take());
+                    tasks.extend([
+                        Task::Emit(Op::Move {
+                            to: value,
+                            from: object,
+                        }),
+                        Task::Emit(Op::Array {
+                            to: array,
+                            from: value,
+                            count: 1,
+                        }),
+                    ]);
+                    for at in values {
+                        tasks.extend([
+                            Task::Value(at, value),
+                            Task::Emit(Op::Push { array, value }),
+                        ]);
+                    }
+                    tasks.push(Task::Emit(Op::CallWith { to, from }));
                 }
-                tasks.push(Task::Emit(Op::Call { to, from, count }));
             }
             Node::Chain(end) => return self.chain(Task::Value(end, to), to, to),
             Node::SuperCall { names, arguments } => return self.super_call(names, arguments, to),

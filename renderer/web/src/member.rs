@@ -1,15 +1,18 @@
 //! Web IDL §3.7 Interfaces: the members of the interfaces as functions of script. The Web IDL files say what each takes; the
 //! modules of this crate give its algorithm (`Built`), and a member without one does not exist for a page.
 
+use crate::animation;
 use crate::convert::{self, Now};
+use crate::request::ImageFile;
 use crate::select::Queries;
 use crate::style::Blocks;
-use crate::visit::Happened;
+use crate::visit::Noted;
 use crate::{
-    BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
-    platform, reflect, rendering, resize, script, search_params, sheets, storage, tasks,
-    url_record,
+    BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
+    named, platform, reflect, rendering, resize, script, search_params, sheets, storage, svg,
+    tasks, url_record, window,
 };
+use raster::image::Pixels;
 use renderer_dom::custom::Registry;
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -22,7 +25,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OPERANDS, OWN, Step, operands};
 use renderer_js::object::{Class, Object, ObjectValue, Row, function};
 use renderer_js::property::Key;
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
 
@@ -115,6 +118,8 @@ enum Does {
     Refuses,
     /// HTML §3.2.3 HTML element constructors.
     Makes,
+    /// An attribute of an SVG element that is an object of the interface.
+    Object(Home),
 }
 
 /// One function: whose it is, what it takes, and what it does.
@@ -149,16 +154,26 @@ pub struct Web {
     /// Those of `tasks` and `script`.
     pub timer: Machine,
     pub frame: Machine,
+    /// `window::resizes`.
+    pub resizes: Machine,
     /// What a frame does, and the task that `intersection` queues.
     pub callbacks: Machine,
     pub resized: Machine,
     pub crossed: Machine,
+    /// Those of `animation`.
+    pub finish_all: Machine,
+    pub keyframe: Machine,
+    pub keyframes: Machine,
+    pub comes_near: Machine,
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
     pub content_loaded: Machine,
     pub execute: Machine,
     pub loaded: Machine,
+    pub frame_shows: Machine,
+    pub frame_loads: Machine,
+    pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
     pub encode: Machine,
@@ -178,6 +193,64 @@ pub struct Web {
     pub construct: Machine,
     pub parsed: Machine,
     pub settled: Machine,
+    /// That of `shadow`.
+    pub slots_change: Machine,
+    /// Those of `focus`, and what of `view` and `tree` goes with them.
+    pub area: Machine,
+    pub refocus: Machine,
+    pub framed: Machine,
+    pub show: Machine,
+    /// That of `fragment`.
+    pub applied: Machine,
+    pub removes: Machine,
+    /// Those of `range`, and cloneNode().
+    pub range_contents: Machine,
+    pub range_insert: Machine,
+    pub clone_node: Machine,
+    /// Those of `subtle`.
+    pub normalize: Machine,
+    pub hashes: Machine,
+    pub ciphers: Machine,
+    pub derives: Machine,
+    pub powers: Machine,
+    pub primes: Machine,
+    pub seals: Machine,
+    /// `caches::came`.
+    pub cache_came: Machine,
+    /// `cookie::read`.
+    pub cookies_read: Machine,
+    /// `browser::calls_back`.
+    pub calls_back: Machine,
+    /// `broadcast::brings`.
+    pub broadcast: Machine,
+    /// `notification::permission_asked`.
+    pub permission_asked: Machine,
+    /// `scheduler::posted`.
+    pub posted: Machine,
+    /// Those of `locks`.
+    pub lock_granted: Machine,
+    pub lock_released: Machine,
+    pub lock_settles: Machine,
+    /// Those of `fonts`.
+    pub font_ended: Machine,
+    pub fonts_loaded: Machine,
+    /// Those of `indexed_db`.
+    pub to_key: Machine,
+    pub operate: Machine,
+    pub perform: Machine,
+    pub finish_transaction: Machine,
+    pub abort_transaction: Machine,
+    pub fail_request: Machine,
+    pub tell_abort: Machine,
+    pub proceed: Machine,
+    /// `player::run`.
+    pub player: Machine,
+    /// `image::updates`.
+    pub image_updates: Machine,
+    /// `image::decode`.
+    pub decode: Machine,
+    /// `selection::tell`.
+    pub selection_changed: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -188,6 +261,10 @@ pub struct Web {
     /// Those of `clone` and `channel`.
     pub clone: Machine,
     pub deliver: Machine,
+    pub message: Machine,
+    pub clicked: Machine,
+    pub points: Machine,
+    pub types: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
@@ -219,6 +296,7 @@ pub struct Web {
     pub exchange: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
+    pub parse_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
     /// `history::traverse`.
@@ -246,28 +324,62 @@ pub struct Thread {
     pub missed: Vec<&'static str>,
     /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
     pub notes: bool,
-    pub happened: Vec<Happened>,
+    pub happened: Vec<Noted>,
+    /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
+    pub listens: Vec<Name>,
     pub html: Html,
     /// The key under which an object keeps its listeners.
     pub listeners: Name,
     /// The key under which an image keeps its request.
     pub request: Name,
+    /// The key under which an element keeps its `image::Loader`.
+    pub image: Name,
+    /// The key under which a video or a sound keeps its `player::Player`.
+    pub player: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
     /// What texts are measured with: none where who runs the page gave none.
     pub faces: Option<Box<dyn Faces + Send>>,
+    /// What reads the images that the page itself has the bytes of: none without them, and then none of those comes.
+    pub images: Option<Box<ReadsImage>>,
     /// The faces of a document's texts were there once.
     pub has_measured: bool,
     pub handlers: handler::Names,
     pub queries: Queries,
+    /// Those read as XPath expressions.
+    pub xpaths: crate::xpath::Programs,
     pub styles: Blocks,
     pub sheets: sheets::Read,
+    pub canvases: canvas::Canvases,
+    /// The key under which a canvas keeps its context.
+    pub canvas: Name,
 }
 
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     let thread = interpreter.thread.downcast_mut();
     thread.expect("an interpreter of a store with this crate's tables")
 }
+
+/// Who decodes the images of a page, of which the same bytes are the same at any time.
+pub trait Images {
+    /// An image by its file and whether that is an SVG, or none for bytes that are none.
+    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile>;
+    /// The pixels of the image of this number, if anyone here has them.
+    fn pixels(&self, image: u32) -> Option<Pixels>;
+}
+
+/// One that has sizes only.
+impl<F: Fn(Vec<u8>, bool) -> Option<ImageFile>> Images for F {
+    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
+        self(file, is_svg)
+    }
+
+    fn pixels(&self, _: u32) -> Option<Pixels> {
+        None
+    }
+}
+
+pub type ReadsImage = dyn Images + Send;
 
 pub fn web(store: &Store) -> &Web {
     let web = store.tables.more.downcast_ref();
@@ -516,7 +628,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             }
             Now::Gap(gap) => return Err(Stop::Gap(gap)),
             // Nothing of the page has run, so the machine begins anew.
-            Now::Runs => {
+            Now::Runs | Now::Asks(_) => {
                 let given = List::default().extend(call.mem, call.arguments.iter().copied());
                 let given = Row::value(Row::of(call.mem, given));
                 let callee = Value::object(call.callee);
@@ -577,6 +689,7 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
             Err(Stop::Run(web(store).forward, given))
         }
         Does::Sets(_) => unreachable!("an attribute that is written has an algorithm"),
+        Does::Object(of) => svg::get(&mut call, bound.name, of),
         Does::Makes => custom_elements::construct(&mut call, bound.home),
         Does::Refuses => unreachable!("refused before its arguments were looked at"),
     };
@@ -675,6 +788,9 @@ pub fn next(stop: Stop) -> Next {
 /// js's tables with the interfaces behind them.
 pub fn tables() -> Tables {
     let mut tables = Tables::new();
+    // What a script without a page has, and none of a page.
+    let is_other = |native: &Native| !matches!(native.name, "createRealm" | "write");
+    tables.natives.retain(is_other);
     let machine = |tables: &mut Tables, name, own, run| {
         let number = tables.natives.len() as u32;
         let machine = Native::of(0, name, 0, Run::Steps(own, run)).role(Role::Loose);
@@ -686,18 +802,33 @@ pub fn tables() -> Tables {
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
     let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
-    let dispatch = machine(&mut tables, "dispatch", 8, crate::target::dispatch);
+    let dispatch = machine(&mut tables, "dispatch", 10, crate::target::dispatch);
     let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
-    let compile = machine(&mut tables, "compile", 1, handler::compile);
+    let compile = machine(&mut tables, "compile", 2, handler::compile);
     let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
     let time_out = machine(&mut tables, "time_out", 0, crate::abort::time_out);
     let timer = machine(&mut tables, "timer", 1, tasks::timer);
-    let frame = machine(&mut tables, "frame", 3, rendering::frame);
+    let frame = machine(&mut tables, "frame", 4, rendering::frame);
     let callbacks = machine(&mut tables, "frame callbacks", 4, tasks::callbacks);
     let resized = machine(&mut tables, "resize observers", 4, resize::resized);
+    let finish_all = machine(
+        &mut tables,
+        "finish all",
+        0,
+        animation::playback::finish_all,
+    );
+    let keyframe = machine(&mut tables, "keyframe", 5, animation::argument::read_one);
+    let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
+    let resizes = machine(&mut tables, "window resizes", 0, window::resizes);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
+    let comes_near = machine(
+        &mut tables,
+        "comes_near",
+        0,
+        crate::intersection::comes_near,
+    );
     let tells = machine(
         &mut tables,
         "intersection observers",
@@ -715,6 +846,10 @@ pub fn tables() -> Tables {
     let promised = machine(&mut tables, "promised", 1, promised);
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
+    let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
+    let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
+    let points = machine(&mut tables, "points", 4, crate::pointer::points);
+    let types = machine(&mut tables, "types", 1, crate::keys::types);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -728,8 +863,9 @@ pub fn tables() -> Tables {
         2,
         crate::markup::parse_document,
     );
+    let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
     let serialize = machine(&mut tables, "serialize", 6, |s| {
-        crate::markup::serialize(s, false)
+        crate::markup::serialize(s, crate::markup::Of::Inside)
     });
     let reset = machine(&mut tables, "reset", 1, crate::forms::reset);
     let collect = machine(&mut tables, "collect", 2, crate::form_data::collect);
@@ -737,7 +873,7 @@ pub fn tables() -> Tables {
     let answers = machine(&mut tables, "answers", 0, crate::request::answers);
     let submit = machine(&mut tables, "submit", 3, crate::submission::submit);
     let depart = machine(&mut tables, "depart", 2, crate::history::depart);
-    let validate = machine(&mut tables, "validate", 2, crate::validity::validate);
+    let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
     let hide = machine(&mut tables, "hide", 1, crate::unload::hide);
     let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
@@ -777,6 +913,86 @@ pub fn tables() -> Tables {
     let create = machine(&mut tables, "create", 1, custom_elements::create);
     let construct = machine(&mut tables, "construct", 1, custom_elements::construct_with);
     let parsed = machine(&mut tables, "parsed", 3, custom_elements::parsed);
+    let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
+    let area = machine(&mut tables, "area", 1, crate::focus::area);
+    let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
+    let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
+    let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
+    let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
+    let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
+    let show = machine(&mut tables, "show", 2, crate::view::show);
+    let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
+    let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
+    let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
+    let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
+    let cookies_read = machine(&mut tables, "cookies_read", 1, crate::cookie::read);
+    let calls_back = machine(&mut tables, "calls_back", 1, crate::browser::calls_back);
+    let broadcast = machine(&mut tables, "broadcast", 0, crate::broadcast::brings);
+    let permission_asked = machine(
+        &mut tables,
+        "permission_asked",
+        1,
+        crate::notification::permission_asked,
+    );
+    let posted = machine(&mut tables, "posted", 1, crate::scheduler::posted);
+    let lock_granted = machine(&mut tables, "lock_granted", 2, crate::locks::granted);
+    let lock_released = machine(&mut tables, "lock_released", 0, crate::locks::released);
+    let lock_settles = machine(&mut tables, "lock_settles", 0, crate::locks::settles);
+    let normalize = machine(&mut tables, "normalize", 4, crate::subtle::normalize);
+    let hashes = machine(&mut tables, "hashes", 3, crate::subtle::hashes);
+    let ciphers = machine(&mut tables, "ciphers", 2, crate::subtle::ciphers);
+    let derives = machine(&mut tables, "derives", 6, crate::subtle::stretches);
+    let powers = machine(&mut tables, "powers", 1, crate::subtle::powers);
+    let primes = machine(&mut tables, "primes", 1, crate::subtle::primes);
+    let seals = machine(&mut tables, "seals", 2, crate::subtle::seals);
+    let cache_came = machine(&mut tables, "cache_came", 0, crate::caches::came);
+    let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
+    let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
+    let to_key = machine(&mut tables, "to_key", 2, crate::indexed_db::key::convert);
+    let operate = machine(
+        &mut tables,
+        "operate",
+        4,
+        crate::indexed_db::operations::operate,
+    );
+    let perform = machine(
+        &mut tables,
+        "perform",
+        4,
+        crate::indexed_db::transaction::perform,
+    );
+    let finish_transaction = machine(
+        &mut tables,
+        "finish_transaction",
+        2,
+        crate::indexed_db::transaction::finish,
+    );
+    let abort_transaction = machine(
+        &mut tables,
+        "abort_transaction",
+        0,
+        crate::indexed_db::transaction::abort,
+    );
+    let fail_request = machine(
+        &mut tables,
+        "fail_request",
+        2,
+        crate::indexed_db::transaction::fail,
+    );
+    let tell_abort = machine(
+        &mut tables,
+        "tell_abort",
+        2,
+        crate::indexed_db::transaction::tell_abort,
+    );
+    let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
+    let player = machine(&mut tables, "player", 2, crate::player::run);
+    let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
+    let decode = machine(&mut tables, "decode", 3, crate::image::decode);
+    let clone_node = machine(&mut tables, "clone_node", 3, |s| {
+        crate::node::clone(s, false)
+    });
+    let selection_changed = machine(&mut tables, "selection_changed", 0, crate::selection::tell);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
@@ -803,7 +1019,13 @@ pub fn tables() -> Tables {
         let own = members(&mut tables, &mut bound, home);
         unforgeable.extend(own.map(|(object, names)| (home, object, names)));
     }
+    for (alias, name) in crate::ALIASES {
+        let global = Intrinsic::Global as builtins::Home;
+        let same = Constant::SameAs(global, name);
+        tables.constants.push((global, alias, same, HIDDEN));
+    }
     crate::ambient::console(&mut tables);
+    crate::remote::functions(&mut tables);
     crate::css::namespace(&mut tables);
     let pairs = |home: &Home| {
         let iterable = home.interface().special.iterable;
@@ -833,6 +1055,7 @@ pub fn tables() -> Tables {
         names: named::names,
         reads: named::reads,
         writes: named::writes,
+        calls: collection::calls,
         deletes: named::deletes,
     };
     // A machine of a member has a number of its own beside that of the function that begins it.
@@ -841,6 +1064,9 @@ pub fn tables() -> Tables {
             let number = tables.natives.len() as u32;
             let machine = Native::of(0, of.name, 0, Run::Steps(own, run)).role(Role::Loose);
             tables.natives.push(machine);
+            if of.name == "postMessage" && of.home == Home::Window {
+                tables.asks_caller = Some(Machine::native(number));
+            }
             of.does = Does::Machine(number);
         }
     }
@@ -861,12 +1087,20 @@ pub fn tables() -> Tables {
         callbacks,
         resized,
         crossed,
+        finish_all,
+        keyframe,
+        keyframes,
+        resizes,
+        comes_near,
         tells,
         fire,
         becomes,
         content_loaded,
         execute,
         loaded,
+        frame_shows,
+        frame_loads,
+        frame_told,
         parse_address,
         encode,
         divide,
@@ -882,6 +1116,46 @@ pub fn tables() -> Tables {
         construct,
         parsed,
         settled,
+        slots_change,
+        area,
+        refocus,
+        framed,
+        show,
+        applied,
+        removes,
+        range_contents,
+        range_insert,
+        clone_node,
+        player,
+        image_updates,
+        decode,
+        normalize,
+        hashes,
+        ciphers,
+        derives,
+        powers,
+        primes,
+        seals,
+        cache_came,
+        cookies_read,
+        calls_back,
+        broadcast,
+        permission_asked,
+        posted,
+        lock_granted,
+        lock_released,
+        lock_settles,
+        font_ended,
+        fonts_loaded,
+        to_key,
+        operate,
+        perform,
+        finish_transaction,
+        abort_transaction,
+        fail_request,
+        tell_abort,
+        proceed,
+        selection_changed,
         streams,
         settings,
         idle,
@@ -890,6 +1164,10 @@ pub fn tables() -> Tables {
         promised,
         clone,
         deliver,
+        message,
+        clicked,
+        points,
+        types,
         notify,
         observe,
         arrived,
@@ -913,6 +1191,7 @@ pub fn tables() -> Tables {
         exchange,
         extract,
         parse_document,
+        parse_xml,
         serialize,
         rejects,
         traverse,
@@ -929,21 +1208,54 @@ pub fn tables() -> Tables {
             prints_errors: false,
             threw: Vec::new(),
             missed: Vec::new(),
+            listens: Vec::new(),
             notes: false,
             happened: Vec::new(),
             html: Html::new(store),
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),
+            image: platform::own_name(store, "image"),
+            player: platform::own_name(store, "player"),
             scrolled: platform::own_name(store, "scrolled"),
+            canvas: platform::own_name(store, "canvas"),
+            canvases: canvas::Canvases::default(),
             faces: None,
+            images: None,
             has_measured: false,
             handlers: handler::Names::new(store),
             queries: Queries::default(),
+            xpaths: crate::xpath::Programs::default(),
             styles: Blocks::default(),
             sheets: sheets::Read::default(),
         })
     };
     tables
+}
+
+/// Web IDL §3.3.17 [SecureContext]: takes the members that a page without a secure context does not find.
+pub fn hide_secure(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let store = interpreter.store;
+    let hidden = web(store)
+        .bound
+        .iter()
+        .filter(|of| of.flags & flag::SECURE != 0);
+    for of in hidden {
+        let home = match of.home {
+            Home::Window => Intrinsic::Global as builtins::Home,
+            home => prototype_home(home),
+        };
+        let r = Realm::home(mem, interpreter.realm, home);
+        interpreter.delete(mem, r, Key::Name(store.name(of.name)));
+    }
+    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    for home in Home::all() {
+        let members = home.interface().members;
+        let is_secure = |member: &Member| member.flags & flag::SECURE != 0;
+        if !members.is_empty() && members.iter().all(is_secure) {
+            let name = Key::Name(store.name(home.interface().name));
+            interpreter.delete(mem, global, name);
+        }
+    }
 }
 
 /// The algorithms of an interface that a page finds: one of `BUILT`, an event's or an HTML element's.
@@ -962,7 +1274,7 @@ pub fn built(home: Home) -> Option<Vec<Built>> {
         return Some(event::NEW_ONE.to_vec());
     }
     // An element of the interface is made whatever stands of it, so its constructor is there to ask what an element is.
-    home.is(Home::HTMLElement).then(Vec::new)
+    (home.is(Home::HTMLElement) || home.is(Home::SVGElement)).then(Vec::new)
 }
 
 fn native(bound: &mut Vec<Bound>, home: builtins::Home, of: Bound) -> Native {
@@ -1002,6 +1314,7 @@ fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
     );
     let prototype = Some(prototype_home(home));
     let mut native = native.role(match of {
+        _ if interface.is_nameless => Role::Abstract(None),
         Some(_) => Role::Constructor(prototype),
         None => Role::Abstract(prototype),
     });
@@ -1184,6 +1497,11 @@ fn accessors(
 ) {
     let reads = match (built, reflects) {
         (Some(built), _) => Does::Built(built.does),
+        _ if let Type::Is(of) = TYPES[takes[0].0 as usize]
+            && svg::is_built(home, member.name, of) =>
+        {
+            Does::Object(of)
+        }
         (None, Some(reflects)) if reflects.reads && reflect::is_built(reflects) => {
             Does::Reflects(reflects)
         }

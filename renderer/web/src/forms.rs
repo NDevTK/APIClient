@@ -3,7 +3,7 @@
 use crate::address::{self, Resolved};
 use crate::blob;
 use crate::collection::{self, Filter};
-use crate::control::{self, Mode, choose, mode, set_value, stepped, to_number};
+use crate::control::{self, Mode, choose, mode, place, set_value, stepped, to_number};
 use crate::element;
 use crate::exception;
 use crate::given::{Given, GivenText};
@@ -62,7 +62,7 @@ const OWNER: Built = does("form", |call| {
 });
 
 /// HTML §4.10.4, the labels of a control.
-const LABELS: Built = does("labels", |call| {
+pub const LABELS: Built = does("labels", |call| {
     if !states(call).is_labelable(call.this_node()) {
         return Ok(Value::NULL);
     }
@@ -128,13 +128,6 @@ fn write(call: &mut Call<'_, '_>, text: &str) {
 }
 
 /// Forgets where the selection of a text control is, or puts it there.
-fn place(mem: &mut Mem, r: Ref<Node>, at: Option<(u32, u32)>) {
-    let held = node::control_mut(mem, r);
-    held.set(flag::PLACED, at.is_some());
-    held.set(flag::FORWARD | flag::BACKWARD, false);
-    (held.start, held.end) = at.unwrap_or((0, 0));
-}
-
 fn step_by(call: &mut Call<'_, '_>, sign: f64) -> Result<Value, Stop> {
     let by = call.number(0) * sign;
     if matches!(&kind(call)[..], kind if to_number(kind, "").is_none() && !is_numeric(kind)) {
@@ -361,27 +354,14 @@ fn number(v: Option<u32>) -> Value {
 /// HTML §4.10.20: the units of a text control that has a selection, or none.
 fn units(call: &Call<'_, '_>) -> Option<Vec<u16>> {
     let (states, this) = (states(call), call.this_node());
-    let whole = if states.is_one(this, &["textarea"]) {
-        states.area_value(this)
-    } else {
-        let kind = states.input_type(this);
-        let has = matches!(&kind[..], "text" | "search" | "tel" | "url" | "password");
-        has.then(|| states.input_value(this))?
-    };
-    Some(whole.encode_utf16().collect())
+    const TYPES: [&str; 5] = ["text", "search", "tel", "url", "password"];
+    let has = states.is_one(this, &["textarea"]) || states.is_input(this, &TYPES);
+    has.then(|| states.written_in(this))
 }
 
-/// Where the selection is: at the end of a value that a script gave, and at the start of any other, until one is made.
 fn selected(call: &Call<'_, '_>) -> Option<(u32, u32)> {
     let length = units(call)?.len() as u32;
-    let this = call.this_node();
-    let held = node::control(call.mem, this);
-    Some(match held {
-        Some(held) if held.has(flag::PLACED) => (held.start.min(length), held.end.min(length)),
-        Some(held) if held.value != Value::HOLE => (length, length),
-        _ if states(call).is_one(this, &["textarea"]) => (0, 0),
-        _ => (length, length),
-    })
+    Some(states(call).chosen(call.this_node(), length))
 }
 
 fn choose_all(call: &mut Call<'_, '_>) {
@@ -738,7 +718,7 @@ const LENGTH: Built = Built {
         let select = select_of(s.mem, this);
         let all = States { store, mem: s.mem }.options(select);
         for option in all.iter().skip(to as usize) {
-            tree::remove(s.mem, *option);
+            tree::remove(s.interpreter.store, s.mem, *option);
         }
         // Chrome 159 and the standard have the same bound.
         if to <= all.len() as f64 || to > 100_000.0 {
@@ -760,7 +740,7 @@ fn append(s: &mut Step<'_, '_>, select: Ref<Node>, count: usize, last: Option<Re
     }
     if let Some(last) = last {
         if !s.mem.get(last).parent().is_none() {
-            tree::remove(s.mem, last);
+            tree::remove(s.interpreter.store, s.mem, last);
         }
         node::link(s.mem, all, last, Ref::NONE);
     }
@@ -833,7 +813,7 @@ fn remove(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         }
     };
     if let Some(gone) = gone.filter(|gone| !call.mem.get(*gone).parent().is_none()) {
-        tree::remove(call.mem, gone);
+        tree::remove(call.interpreter.store, call.mem, gone);
     }
     Ok(Value::UNDEFINED)
 }
@@ -897,7 +877,7 @@ pub fn write_index(s: &mut Step<'_, '_>, this: Ref<Object>, index: u32, value: V
     let old = all.get(index as usize).copied();
     if matches!(value, Value::NULL | Value::UNDEFINED) {
         if let Some(old) = old {
-            tree::remove(s.mem, old);
+            tree::remove(s.interpreter.store, s.mem, old);
         }
         return Next::Return(Value::UNDEFINED);
     }

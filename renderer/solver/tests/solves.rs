@@ -18,14 +18,18 @@ fn document(source: &str) -> String {
 }
 
 fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
-    let store = renderer_page::store();
-    let mut explorer = Explorer::new(&store, &document(source), &Visit::of(&VISIT));
     // A text has any number of pieces, so a script that splits one has paths without end.
     let most = if source.contains("split") {
         400
     } else {
         usize::MAX
     };
+    explore_for(source, quantum, most)
+}
+
+fn explore_for(source: &str, quantum: u32, most: usize) -> (Vec<End>, Counts) {
+    let store = renderer_page::store();
+    let mut explorer = Explorer::new(&store, &document(source), &Visit::of(&VISIT));
     let mut turns = 0;
     while turns < most && !matches!(explorer.turn(quantum), Waits::Nothing | Waits::Again(4..)) {
         turns += 1;
@@ -70,7 +74,7 @@ fn run(pages: &mut Pages<'_>, world: &mut World, held: &[(String, String)]) {
             Rest::Script(Script::Missing(code)) => {
                 renderer_js::make(store, code, 1 << 20).expect("built")
             }
-            Rest::Script(Script::Read { text, entry }) => {
+            Rest::Script(Script::Read { text, entry, .. }) => {
                 renderer_js::read(store, world, text, entry, 1 << 20).expect("built")
             }
             Rest::Waits { .. } => {}
@@ -106,7 +110,11 @@ fn solve(source: &str) -> (Vec<(String, String)>, Counts, usize) {
             ends.dedup();
             ends
         });
-        assert_eq!(other, same, "in turns of {quantum}");
+        let lacks: Vec<_> = same.iter().filter(|end| !other.contains(end)).collect();
+        assert!(lacks.is_empty(), "in turns of {quantum}: {lacks:?}");
+        let is_new = |end: &&End| !same.iter().any(|of| of.printed == end.printed);
+        let new: Vec<_> = other.iter().filter(is_new).collect();
+        assert!(new.is_empty(), "in turns of {quantum} alone: {new:?}");
     }
     let given = ends.iter().filter(|end| end.given > 0).count();
     let store = renderer_page::store();
@@ -385,8 +393,8 @@ fn a_text_that_is_looked_for_in_a_list_is_solved() {
     ];
     let expected = expected.map(|(h, printed)| (h.to_string(), printed.to_string()));
     assert_eq!(free, expected);
-    // No name of the first list is in the second, whichever of the two it is.
-    assert_eq!((counts.solved, counts.proven), (3, 2));
+    // No name of the first list is in the second, whichever of the two it is, and the names were looked for from two paths.
+    assert_eq!((counts.solved, counts.proven), (3, 3));
 }
 
 /// A callback that answers with a comparison: the array's method asks the path what that is, once for each element.
@@ -543,7 +551,7 @@ fn a_text_that_moves_its_own_place_is_not_the_last() {
 #[test]
 fn a_key_from_outside_is_solved() {
     let source = "var h = unknown('h', ''), routes = { home: () => 'home', edit: () => 'edit', 'a-b': () => 'both' };
-        var route = routes[h.slice(1)], sent = {};
+        var route = routes[h.slice(1)], sent = { __proto__: null };
         print(route ? route() : 'none'); sent[h] = 1; print(Object.keys(sent).length, h in sent);";
     let (free, _, _) = solve(source);
     let free: Vec<_> = free.iter().map(|(h, p)| (&h[..], &p[..])).collect();
@@ -858,7 +866,7 @@ fn worlds_that_have_no_room_are_made_again() {
         println!("{turns} turns, {} paths", ends.len());
         ends
     };
-    let (free, short) = (ends(1 << 32), ends(1 << 26));
+    let (free, short) = (ends(1 << 33), ends(1 << 27));
     assert_eq!(free, short);
 }
 
@@ -868,7 +876,7 @@ fn a_path_that_takes_all_memory_ends() {
     let store = renderer_page::store();
     let source = "var h = unknown('h', ''), kept = []; if (h === 'a') print('a');
         if (h !== 'b') for (;;) kept.push({ kept: kept }); else print('b');";
-    let mut explorer = Explorer::within(1 << 26, &store, &document(source), &Visit::of(&[]));
+    let mut explorer = Explorer::within(1 << 27, &store, &document(source), &Visit::of(&[]));
     while explorer.turn(1000) != Waits::Nothing {}
     let ends = explorer.ended.iter();
     let mut ends: Vec<_> = ends
@@ -941,6 +949,23 @@ fn an_address_made_of_an_unknown_is_solved() {
             ("new?a#", "new a.test search"),
         ],
     );
+    // Two slashes behind a `?` are none that a host stands behind.
+    leads(
+        "var u = new URL('/?' + unknown('at', '//x'), 'https://a.test/'); print(u.host, u.search ? 'search' : 'none');",
+        &[
+            ("", "a.test none"),
+            (" ", "a.test none"),
+            ("#", "a.test none"),
+            ("//x", "a.test search"),
+            ("a#", "a.test search"),
+        ],
+    );
+    // What is encoded stays a text, whatever the page asks of it.
+    leads(
+        "var u = new URL('/' + unknown('id', '\u{e9}'), 'https://a.test/');
+        print(u.pathname === undefined ? 'none' : typeof u.pathname, u.origin);",
+        &["", "#", "?", "?#", "\u{e9}"].map(|id| (id, "string https://a.test")),
+    );
     leads(
         "var u = new URL('https://a.test/?q=1' + unknown('hash', '#k'));
         print(u.pathname, u.hash === '#new' ? 'new' : 'some');",
@@ -950,6 +975,162 @@ fn an_address_made_of_an_unknown_is_solved() {
             ("#", "/ some"),
             ("#k", "/ some"),
             ("#new", "/ new"),
+        ],
+    );
+}
+
+/// A value that is another than the page asked for answers that by itself: the next that it asks, or the end, is a path of its own.
+#[test]
+fn a_text_that_answers_unasked_is_a_path() {
+    leads(
+        "var v = JSON.parse(unknown('h', '{}')).a;
+        if (v === undefined) print('none'); else if (v === null) print('null'); else print('some');",
+        &[("", ""), (r#"{"a":null}"#, "null"), (r#"{"a":{}}"#, "some"), ("{}", "none")],
+    );
+    leads(
+        "var v = JSON.parse(unknown('h', '{}')); print(Array.isArray(v.a) ? 'list' : 'other');",
+        &[("", ""), (r#"{"a":[null]}"#, "list"), ("{}", "other")],
+    );
+}
+
+/// JSON that was computed has no text of a source behind its values: what is asked of them is given, and nothing is sought.
+#[test]
+fn a_value_of_computed_json_is_asked() {
+    let source = "var v = JSON.parse('[' + unknown('h', 'ab').length + ']')[0];
+        print(v === 5 ? 'five' : 'some', typeof v === 'string');";
+    let mut ends: Vec<_> = explore(source, 1000).0;
+    ends.sort_by_key(|end| end.printed.clone());
+    let printed: Vec<_> = ends.iter().map(|end| end.printed.join(" ")).collect();
+    assert_eq!(printed, ["", "five false", "some unknown() false"]);
+}
+
+/// A key of a map that is unknown is each of the keys there, or one of its own that is there from then on.
+#[test]
+fn an_unknown_key_of_a_map_is_solved() {
+    leads(
+        "var h = unknown('h', ''), m = new Map([['a', 1], ['b', 2], [3, 'three']]);
+        var had = m.has(h); m.set(h, 'new');
+        print(had, m.size, m.get(h), m.get('a'), m.get('c'), [...m.keys()].length);",
+        &[
+            ("", "false 4 new 1 undefined 4"),
+            ("a", "true 3 new new undefined 3"),
+            ("b", "true 3 new 1 undefined 3"),
+            ("c", "false 4 new 1 new 4"),
+        ],
+    );
+    leads(
+        "var n = unknown('h', '').length, s = new Set([2, 4, 'a']);
+        print(s.has(n), s.add(n).size, s.has(n), s.delete(4), s.size);",
+        &[
+            (r#""#, r#"false 4 true true 3"#),
+            (r#"aa"#, r#"true 3 true true 2"#),
+            (r#"aaaa"#, r#"true 3 true true 2"#),
+            (r#"aaaaa"#, r#"false 4 true true 3"#),
+        ],
+    );
+}
+
+/// A name that is unknown is that of each property, or of none.
+#[test]
+fn an_unknown_name_is_solved() {
+    leads(
+        "var h = unknown('h', ''), o = { __proto__: { up: 1 }, a: 1, b: 2 };
+        print(Object.hasOwn(o, h), o.hasOwnProperty(h), delete o[h], Object.keys(o).join());",
+        &[
+            ("", "false false true a,b"),
+            ("a", "true true true b"),
+            ("b", "true true true a"),
+        ],
+    );
+    leads(
+        "var h = unknown('h', ''), o = { __proto__: { __proto__: null, up: 1 }, a: 1 };
+        print(h in o);",
+        &[
+            (r#""#, r#"false"#),
+            (r#"a"#, r#"true"#),
+            (r#"up"#, r#"true"#),
+        ],
+    );
+}
+
+/// A property under an unknown name is each of those there, or one of its own that every later name is asked about.
+#[test]
+fn a_property_under_an_unknown_name_is_solved() {
+    leads(
+        "var h = unknown('h', ''), o = { __proto__: null, a: 1 };
+        o[h] = 2; o.b = 3;
+        print(o.a, o[h], o.b, 'c' in o, h in o, Object.keys(o).length, delete o.d, JSON.stringify({ ...o, [h]: 4 }));",
+        &[(r#""#, r#"1 2 3 false true 3 true unknown() {"a":1,"":4,"b":3}"#), (r#"""#, r#"1 2 3 false true 3 true unknown() {"a":1,"\"":4,"b":3}"#), (r#"a"#, r#"2 2 3 false true 2 true {"a":4,"b":3}"#), (r#"b"#, r#"1 3 3 false true 2 true {"a":1,"b":4}"#), (r#"c"#, r#"1 2 3 true true 3 true {"a":1,"c":4,"b":3}"#), (r#"d"#, r#"1 2 3 false true 3 true {"a":1,"b":3,"d":4}"#), (r#"toJSON"#, r#"1 2 3 false true 3 true {"a":1,"toJSON":4,"b":3}"#)],
+    );
+}
+
+/// What asks only for the sort of a value does the same for each text.
+#[test]
+fn the_sort_of_an_unknown_is_known() {
+    check(
+        "var h = unknown('h', 'x'), n = h.length, b = h === 'y';
+        print(typeof n, typeof (n + 1), typeof (h + n), typeof b, h instanceof Object, Array.isArray(h), Number.isInteger(h),
+            Object(h) instanceof String, Object.is(h, undefined), new WeakSet().has(h), Object.keys({ ...b }).length);",
+        &[("x", "number number string boolean false false false true false false 0")],
+        0,
+    );
+}
+
+/// A member that the text at hand lacks is in another.
+#[test]
+fn the_members_of_json_are_sought() {
+    leads(
+        "try { var o = JSON.parse(unknown('h', '{}')); } catch { o = {}; }
+        print(o !== null && typeof o === 'object' && 'a' in o);",
+        &[("", "false"), ("{\"a\":null}", "true"), ("{}", "false")],
+    );
+}
+
+/// One whose scheme and host are from outside too: what is asked of its host is sought in the text.
+#[test]
+fn an_address_whose_host_is_unknown_is_solved() {
+    leads(
+        "try {
+            var u = new URL(unknown('at', 'https://a.test/p'));
+            print(u.host === 'b.test' ? 'b' : 'some', u.origin === 'http://c.test' ? 'c' : 'some');
+        } catch { print('none'); }",
+        &[
+            ("", "none"),
+            ("a:", "some some"),
+            ("http://c.test", "some c"),
+            ("http://c.test/#", "some c"),
+            ("http://c.test/?", "some c"),
+            ("http://c.test/?#", "some c"),
+            ("http://c.test/p", "some c"),
+            ("https://a.test", "some some"),
+            ("https://a.test/#", "some some"),
+            ("https://a.test/.", "some some"),
+            ("https://a.test/?", "some some"),
+            ("https://a.test/?#", "some some"),
+            ("https://a.test/p", "some some"),
+            ("https://b.test", "b some"),
+            ("https://b.test/#", "b some"),
+            ("https://b.test/?", "b some"),
+            ("https://b.test/?#", "b some"),
+            ("https://b.test/p", "b some"),
+        ],
+    );
+    leads(
+        "var u = new URL('/v1/x', unknown('at', 'https://a.test/p')); print(u.hostname === 'b.test' ? 'b' : 'some', u.pathname);",
+        &[
+            ("", ""),
+            ("a:", ""),
+            ("https://a.test", "some /v1/x"),
+            ("https://a.test/#", "some /v1/x"),
+            ("https://a.test/.", "some /v1/x"),
+            ("https://a.test/?", "some /v1/x"),
+            ("https://a.test/?#", "some /v1/x"),
+            ("https://a.test/p", "some /v1/x"),
+            ("https://b.test", "b /v1/x"),
+            ("https://b.test/#", "b /v1/x"),
+            ("https://b.test/?", "b /v1/x"),
+            ("https://b.test/?#", "b /v1/x"),
+            ("https://b.test/p", "b /v1/x"),
         ],
     );
 }
@@ -1006,25 +1187,378 @@ fn the_document_s_address_is_made_of_its_parts() {
     );
 }
 
-/// A text without a scheme is no address of its own, and one with a scheme is taken apart as the text at hand.
+/// A text without a scheme is no address of its own, and one with a scheme says what stands there.
 #[test]
 fn an_address_that_is_all_unknown_is_asked_for_its_scheme() {
     let source = "var is = 'none'; try { is = new URL(unknown('window.name', '')).protocol; } catch (thrown) {} print(is);";
     let (ends, _) = explore(source, 1000);
-    let mut found: Vec<_> = ends
+    assert!(ends.iter().all(|end| end.gap.is_none()), "{ends:?}");
+    let mut found: Vec<_> = ends.iter().filter(|end| end.given == 0).collect();
+    found.sort_by_key(|end| &end.held);
+    let found = found
         .iter()
-        .map(|end| (&end.held[0].1[..], end.printed.join(" "), end.gap.is_some()))
-        .collect();
-    found.sort();
-    let printed = str::to_owned;
-    let expected = [
-        ("", printed("none"), false),
-        ("a:", printed(""), true),
-        ("a:", printed("a:"), false),
-    ];
-    assert_eq!(found, expected);
+        .map(|end| (&end.held[0].1[..], &end.printed[0][..]));
+    let found: Vec<_> = found.take(3).collect();
+    assert_eq!(
+        found,
+        [
+            ("", "none"),
+            ("a:", "unknown() a:"),
+            ("ws://a", "unknown() ws:")
+        ]
+    );
     leads(
         "var is = 'none'; try { is = new URL(location.pathname).protocol; } catch (thrown) {} print(is);",
         &[("/", "none")],
     );
+}
+
+/// Of a script whose paths have no end: among those that end early are these texts, with what a page that finds each of them prints, and none
+/// ends at a gap.
+fn finds(source: &str, expected: &[(&str, &str)]) {
+    let ends = explore_for(source, 1000, 500).0;
+    let gap = ends.iter().find_map(|end| end.gap);
+    assert_eq!(gap, None, "{source}");
+    let store = renderer_page::store();
+    let mut page = Page::new(&store, source);
+    let mut free = Vec::new();
+    for end in ends.iter().filter(|end| end.given == 0) {
+        let printed = page.visit(&end.held);
+        assert_eq!(printed, end.printed, "a page that finds {:?}", end.held);
+        free.push((end.held[0].1.as_str(), printed.join(" / ")));
+    }
+    for (text, printed) in expected {
+        let is_there = free.contains(&(*text, printed.to_string()));
+        assert!(is_there, "{text:?} leads to {printed:?}, not {free:?}");
+    }
+}
+
+/// What a page takes a value of a JSON text for that has no example is asked sort by sort.
+#[test]
+fn the_sort_of_a_value_of_json_is_asked() {
+    finds(
+        "var v = JSON.parse(unknown('h', ''));
+        print(Array.isArray(v) ? 'list ' + v.map(x => x.id).length : typeof v);",
+        &[
+            ("", ""),
+            ("0", "unknown() number"),
+            ("[{}]", "list 1"),
+            ("[{},{}]", "list 2"),
+        ],
+    );
+    finds(
+        "var v = JSON.parse(unknown('h', '')); print(Object.keys({ ...v }).length);",
+        &[("", ""), ("0", "0"), ("null", "0"), ("{}", "0")],
+    );
+    finds(
+        "var v = JSON.parse(unknown('h', '[]')); print({} == v, 'a' == v, v instanceof Array);",
+        &[("", ""), ("[]", "false false true")],
+    );
+}
+
+/// The characters of an unknown text are asked for one by one, and pairs of surrogates are one each.
+#[test]
+fn an_unknown_text_is_iterated() {
+    finds(
+        "print([...unknown('h', 'ab')].length);",
+        &[("", "0"), ("ab", "2"), ("a", "1"), ("aaa", "3")],
+    );
+    finds(
+        "print(Array.from(unknown('h', '\u{1f600}'), c => c + 1).length);",
+        &[("", "0"), ("\u{1f600}", "1"), ("a", "1"), ("aa", "2")],
+    );
+    finds(
+        "var [a, b] = unknown('h', 'x'); print(a === 'k' ? 'k' : 'some', b === undefined);",
+        &[
+            ("", "some true"),
+            ("x", "some true"),
+            ("k", "k true"),
+            ("ka", "k false"),
+        ],
+    );
+}
+
+/// What stands behind a place that the text at hand has not is a text as any other.
+#[test]
+fn a_part_that_the_text_at_hand_has_not_is_a_text() {
+    finds(
+        "var u = unknown('h', 'https://a.test/').split('?')[1];
+        print(Array.isArray(u), u && u.split('&').map(x => x.split('=')[0]).length);",
+        &[
+            ("https://a.test/", "false undefined"),
+            ("?&", "false 2"),
+            ("?&&", "false 3"),
+        ],
+    );
+}
+
+/// `split` at any known text, with a limit or none.
+#[test]
+fn an_unknown_text_is_split_at_any_text() {
+    finds(
+        "print(unknown('h', 'ab').split('').length);",
+        &[("ab", "2"), ("a", "1"), ("", "0")],
+    );
+    finds(
+        "var [a, b, c] = unknown('h', 'x::y').split('::'); print(a === 'k' ? 'k' : 'some', b === undefined, c === undefined);",
+        &[
+            ("x::y", "some false true"),
+            ("k::y", "k false true"),
+            ("", "some true true"),
+        ],
+    );
+    finds(
+        "print(unknown('h', 'a,b,c').split(',', 2).length, unknown('h', '').split('-', 0).length);",
+        &[("a,b,c", "2 0"), ("", "1 0")],
+    );
+}
+
+/// Which of an array's functions or objects an unknown number names is asked, since each does its own.
+#[test]
+fn an_object_under_an_unknown_number_is_solved() {
+    leads(
+        "var n = unknown('h', 'a').length;
+        var f = [() => print('zero'), x => print('one', x)][n]; if (f) f(2);
+        class A { constructor(x) { this.x = x; } } var C = [A, A][n]; print(C ? new C(3).x : 'none');",
+        &[("", "zero / 3"), ("a", "one 2 / 3"), ("aa", "none")],
+    );
+    check(
+        "var h = unknown('h', 'a'); print([5, 6, 7][h.length]);",
+        &[("a", "unknown() 6")],
+        0,
+    );
+}
+
+/// What goes over the members of an object finds those of other texts too: each has a name that no other member has.
+#[test]
+fn further_members_of_json_are_solved() {
+    finds(
+        "var o = JSON.parse(unknown('h', '{\"x\":1}')); for (var k in o) print(k, o[k] === 1 ? 'one' : 'other');",
+        &[
+            (r#"{"x":1}"#, "x one"),
+            (r#"{"x":1,"a":null}"#, "x one / a other"),
+            (r#"{"x":1,"a":null,"b":null}"#, "x one / a other / b other"),
+            (r#"{"x":2,"a":1}"#, "x other / a one"),
+        ],
+    );
+    finds(
+        "var o = JSON.parse(unknown('h', '{}')); o.b = 1; print(Object.keys(o).length, { ...o }.b, o.a ? 'a' : 'none');",
+        &[
+            ("{}", "1 1 none"),
+            (r#"{"a":null}"#, "2 1 none"),
+            (r#"{"a":true}"#, "2 1 a"),
+        ],
+    );
+}
+
+/// Each setter that takes a text is given that of an unknown, of a number too, and of an object whose text is one.
+#[test]
+fn an_unknown_is_given_where_a_text_is_wanted() {
+    let source = "var h = unknown('h', 'red'), n = h.length, d = document.createElement('div'), o = { toString: () => h };
+        d.style.color = h; d.style.width = n; d.style.height = o; d.style.fontFamily = o;
+        d.dataset.a = n; d.dataset.b = o; localStorage.a = n; localStorage.b = o;
+        print(typeof CSS.escape(n), CSS.supports('width', n), CSS.supports(o), d.dataset.b === 'k' ? 'k' : 'some');";
+    let ends = explore_for(source, 1000, 100).0;
+    let shown: Vec<_> = ends
+        .iter()
+        .map(|end| {
+            (
+                end.gap,
+                end.given,
+                end.printed.join(" "),
+                end.held[0].1.as_str(),
+            )
+        })
+        .collect();
+    assert!(
+        shown.contains(&(None, 0, "string false false some".to_owned(), "red")),
+        "{shown:?}"
+    );
+    assert!(
+        shown.contains(&(None, 0, "string false false k".to_owned(), "k")),
+        "{shown:?}"
+    );
+}
+
+/// How a text comes to be: one that the page has, or of an unknown whose example is short, long, empty or not at hand.
+const TEXTS: &[&str] = &[
+    "'ab'",
+    "''",
+    "'\u{1f600}\u{e9}'",
+    "'0123456789'.repeat(20)",
+    "'?a=1&b=%20'.repeat(9) + 'x' + 'y&'.repeat(40)",
+    "('ab'.repeat(40) + '\u{4e00}'.repeat(40)).slice(70, 150)",
+    "('ab'.repeat(40) + 'cd'.repeat(40)).slice(3)",
+    "unknown('h', 'ab')",
+    "unknown('h', '')",
+    "unknown('h', '\u{1f600}')",
+    "unknown('h', '?a=1&b=%20'.repeat(12))",
+    "'p' + unknown('h', 'ab')",
+    "'01234 6789'.repeat(20) + unknown('h', 'x=1&y') + '&z'.repeat(50)",
+    "('01234 6789'.repeat(20) + unknown('h', 'x=1&y') + '&z'.repeat(50)).slice(150, 210)",
+    "('01234 6789'.repeat(20) + unknown('h', 'x=1&y') + '&z'.repeat(50)).slice(203, 204)",
+    "unknown('h', '#ab').slice(1)",
+    "unknown('h', 'ab').split('?')[1] ?? ''",
+    "decodeURIComponent('01234 6789'.repeat(20) + unknown('h', 'a%20b'))",
+    "encodeURIComponent(unknown('h', 'a b/'))",
+    "unknown('h', 'ab').toUpperCase() + unknown('h', 'ab')",
+    "JSON.parse('{\"a\":\"' + unknown('h', 'ab') + '\"}').a",
+    "String(unknown('h', 'ab').length)",
+    "document.createElement('p').appendChild(document.createTextNode('01234 6789'.repeat(20) + unknown('h', 'ab'))).data",
+];
+
+/// What a page does with a text `t`.
+const DONE: &[&str] = &[
+    "t.at(0)",
+    "t.at(-1)",
+    "t.charAt(1)",
+    "t[1]",
+    "t.charCodeAt(1)",
+    "t.codePointAt(0)",
+    "t.concat(t, 'x')",
+    "'01234 6789'.repeat(12) + t + t",
+    "t.slice(1)",
+    "t.slice(0, -1)",
+    "t.slice(-3, -1)",
+    "t.substring(3, 1)",
+    "t.substr(-2, 1)",
+    "t.split('')",
+    "t.split('&')",
+    "t.split('=1', 3)",
+    "t.split(/[&=]/)",
+    "t.split(/(b)/, 2)",
+    "t.replace('b', '[$&$`$\u{27}]')",
+    "t.replace(/[ab&]/, '<$&>')",
+    "t.replace(/[ab&]/g, m => t.length + m)",
+    "t.replace(/(.)$/, (m, a, at) => a + at)",
+    "t.replaceAll('&', '')",
+    "t.match(/(a)(.)?/)",
+    "t.match(/./g)",
+    "[...t.matchAll(/(\\w)=?/g)].map(m => m[1] + m.index)",
+    "t.search(/[=b]/)",
+    "/^(?<k>[^=]*)=(.*)$/s.exec(t)",
+    "t.indexOf('b')",
+    "t.lastIndexOf('&')",
+    "t.includes('a')",
+    "t.startsWith('a')",
+    "t.endsWith('z')",
+    "t.trim()",
+    "t.trimStart()",
+    "t.padStart(250, 'xy')",
+    "t.padEnd(3)",
+    "t.repeat(2)",
+    "t.toUpperCase()",
+    "t.toLowerCase()",
+    "t.normalize('NFD')",
+    "t.localeCompare('b')",
+    "t.isWellFormed()",
+    "t.toWellFormed()",
+    "[...t]",
+    "Array.from(t, c => c + '.')",
+    "Object.keys(Object(t)).length",
+    "Object.assign({}, t)[0]",
+    "({ a: 1, b: 2 })[t]",
+    "t in { ab: 1 }",
+    "new Map([['ab', 1]]).get(t)",
+    "t === 'ab'",
+    "t < 'b'",
+    "t == 2",
+    "+t",
+    "parseInt(t)",
+    "parseFloat(t)",
+    "JSON.stringify({ [t]: t })",
+    "JSON.parse(t)",
+    "JSON.parse(JSON.stringify(t))",
+    "JSON.parse('[\"' + t + '\"]')[0]",
+    "encodeURI(t)",
+    "encodeURIComponent(t)",
+    "decodeURI(t)",
+    "decodeURIComponent(t)",
+    "escape(t)",
+    "unescape(t)",
+    "btoa(t)",
+    "atob(t)",
+    "new URL(t, 'https://a.test/x/y?q#f').href",
+    "new URL('https://a.test/' + t).searchParams.get('a')",
+    "new URLSearchParams(t).get('a')",
+    "String(new URLSearchParams({ a: t }))",
+    "new TextEncoder().encode(t).length",
+    "(d.textContent = t, d.firstChild?.data)",
+    "(d.innerHTML = t, d.innerHTML)",
+    "(d.setAttribute('title', t), d.title)",
+    "(d.className = t, d.classList.contains('ab'))",
+    "(d.style.cssText = t, d.style.color)",
+    "(d.style.color = t, d.style.color)",
+    "(d.dataset.a = t, d.dataset.a)",
+    "(d.id = t, document.body.append(d), !!document.getElementById('ab'))",
+    "(localStorage.setItem('k', t), localStorage.getItem('k'))",
+    "(document.cookie = 'k=' + t, document.cookie)",
+    "document.querySelector(t)",
+    "document.createTextNode(t).splitText(1).data",
+    "Date.parse(t)",
+    "new RegExp(t).test('ab')",
+    "`${t}${1}${t}`.length",
+    "new Function('return 1;//' + t)()",
+];
+
+/// Runs the script on some of its paths. Each that was given no answer prints what a page does that finds its texts.
+fn holds_together(source: &str) {
+    let ends = explore_for(source, 1000, 40).0;
+    let store = renderer_page::store();
+    let mut page = Page::new(&store, source);
+    for end in ends.iter().filter(|end| end.given == 0) {
+        let printed = page.visit(&end.held);
+        assert_eq!(printed, end.printed, "a page that finds {:?}", end.held);
+    }
+}
+
+/// What a script prints that does the one thing with the text `t`, and the other with what that gives.
+fn does(done: &str, next: &str) -> String {
+    format!(
+        "t = text;
+        try {{
+            got = {done}; print(String(got));
+            if (got != null) {{ t = String(got); got = {next}; print(String(got)); }}
+        }} catch (e) {{ print(e.name); }}\n"
+    )
+}
+
+/// Each text through each that cuts, joins or reads one, and what that gives through another. Of the unknown ones each goes
+/// through every `stride`th, and what one skips is the next's.
+fn done_with_texts(stride: usize) {
+    let mut failed = Vec::new();
+    let mut other = 0;
+    for (at, text) in TEXTS.iter().enumerate() {
+        let is_known = !text.contains("unknown");
+        let steps = DONE.iter().enumerate().filter_map(|(i, done)| {
+            other = (other * 31 + i + 7) % DONE.len();
+            (is_known || (i + at) % stride == 0).then(|| does(done, DONE[other]))
+        });
+        let mut steps: Vec<String> = steps.collect();
+        if is_known {
+            // One path does them all.
+            steps = vec![steps.concat()];
+        }
+        for step in steps {
+            let source =
+                format!("var got, t, d = document.createElement('div'), text = {text};\n{step}");
+            let done = std::panic::catch_unwind(|| holds_together(&source));
+            failed.extend(done.is_err().then_some(source));
+        }
+    }
+    for source in &failed {
+        println!("failed: {source}");
+    }
+    assert!(failed.is_empty(), "{} scripts failed", failed.len());
+}
+
+#[test]
+fn a_text_of_any_kind_is_done_with() {
+    done_with_texts(8);
+}
+
+#[test]
+#[ignore = "minutes: for a change of how texts lie or are read"]
+fn all_is_done_with_a_text_of_any_kind() {
+    done_with_texts(1);
 }

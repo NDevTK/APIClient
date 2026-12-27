@@ -11,22 +11,7 @@ use renderer_heap::{List, Mem, Moment, Ref, Value, record};
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Store;
 
-macro_rules! numbered {
-    ($(#[$doc:meta])* $vis:vis enum $name:ident { $($(#[$d:meta])* $variant:ident,)* }) => {
-        $(#[$doc])*
-        #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-        #[repr(u8)]
-        $vis enum $name { #[default] $($(#[$d])* $variant,)* }
-        impl $name {
-            pub fn of(number: u8) -> $name {
-                const ALL: &[$name] = &[$($name::$variant,)*];
-                ALL[number as usize]
-            }
-        }
-    };
-}
-
-numbered! {
+renderer_base::numbered! {
     /// HTML §13.2.5 Tokenization, its states. The three less-than sign states and end tag states of RCDATA, RAWTEXT and script
     /// data are one each, with the state they go back to beside them; so are the data and its likes.
     pub enum State {
@@ -108,7 +93,7 @@ numbered! {
     }
 }
 
-numbered! {
+renderer_base::numbered! {
     /// HTML §13.2.4.1 The insertion mode.
     pub enum Mode {
         Initial,
@@ -346,8 +331,8 @@ impl Parser {
         !mem.get(r).marks.is_empty()
     }
 
-    /// The img, link, details and meta elements with attributes that were made since this was asked last: `made` of the web's element.rs
-    /// is for each. Of a parser that reads ahead the base and script elements too.
+    /// The iframe elements, and the img, link, details and meta elements with attributes, that were made since this was asked last:
+    /// `made` of the web's element.rs is for each. Of a parser that reads ahead the base and script elements too.
     pub fn take_made(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
         let tree = mem.get(r).tree;
         let made = mem.get(tree).made;
@@ -424,7 +409,7 @@ pub(crate) struct Step<'a> {
     pub ahead: List<Value>,
     /// Texts from the decoder, of which the first `next` were taken.
     pub coming: List<Value>,
-    /// The img, link, details and meta elements made with attributes that nobody was told of.
+    /// The iframe elements, and the img, link, details and meta elements made with attributes, that nobody was told of.
     pub made: List<Value>,
     pub next: u32,
     /// HTML §13.2.3.5 "insertion point", one for each script that runs: how many texts of `ahead` lie behind it.
@@ -475,7 +460,12 @@ impl<'a> Step<'a> {
             Gather::resumed(store, mem, parser.ropes[i], start, end)
         };
         let mut reference = [0; 32];
-        for (eight, word) in reference.chunks_exact_mut(8).zip(parser.reference) {
+        for (eight, word) in reference
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(parser.reference)
+        {
             eight.copy_from_slice(&word.to_le_bytes());
         }
         let attributes = (0..parser.attributes.len())
@@ -549,8 +539,8 @@ impl<'a> Step<'a> {
         }
         let attributes = List::default().extend(self.mem, self.attributes.iter().copied());
         let mut reference = [0; 4];
-        for (word, eight) in reference.iter_mut().zip(self.reference.chunks_exact(8)) {
-            *word = u64::from_le_bytes(eight.try_into().expect("eight bytes"));
+        for (word, eight) in reference.iter_mut().zip(self.reference.as_chunks::<8>().0) {
+            *word = u64::from_le_bytes(*eight);
         }
         let parser = self.mem.edit(self.parser);
         parser.state = self.state as u8;

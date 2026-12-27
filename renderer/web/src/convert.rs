@@ -8,16 +8,17 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::{Dictionary, Given, Integers, Literal, TYPES, TextKind, Type, TypeId};
 use renderer_js::builtins::buffer::buffer_of;
 use renderer_js::bytes::Window;
-use renderer_js::convert::{Unary, at_once};
+use renderer_js::convert::{Hint, Unary, at_once};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
 use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::operate::{self, Fault};
 use renderer_js::property::{Got, Key};
+use renderer_js::spot::{self, Sort};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_js::unknown::{self, as_unknown};
+use renderer_js::unknown::{self, Question, as_unknown};
 
 /// What a conversion came to without the page's code.
 pub enum Now {
@@ -27,6 +28,8 @@ pub enum Now {
     /// Why the value is none of the type, for a message that begins with which argument it is.
     Wrong(String),
     Gap(&'static str),
+    /// What the path is to be asked before the value is looked at once more.
+    Asks(Question),
 }
 
 impl From<Result<Value, Fault>> for Now {
@@ -59,9 +62,6 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                 Picked::Iterates => return Now::Runs,
                 Picked::None => {
                     let is_view = |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer(_));
-                    let is_whole = |of: &TypeId| {
-                        matches!(TYPES[usize::from(*of)], Type::Buffer("ArrayBuffer"))
-                    };
                     let interface = |of: &TypeId| match TYPES[usize::from(*of)] {
                         Type::Is(home) => Some(home.interface().name),
                         _ => None,
@@ -74,7 +74,19 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                             "The provided value is not of type '({names})'."
                         ));
                     }
-                    let what = if members.iter().any(is_whole) {
+                    let takes = |name| {
+                        let is_it = |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer(of) if of == name);
+                        members.iter().any(is_it)
+                    };
+                    if takes("ArrayBuffer")
+                        && !takes("SharedArrayBuffer")
+                        && members.iter().all(is_view)
+                    {
+                        let why =
+                            "The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.";
+                        return Now::Wrong(why.to_owned());
+                    }
+                    let what = if takes("ArrayBuffer") {
                         "type 'ArrayBuffer'"
                     } else if members.len() > 2 && members.iter().all(is_view) {
                         "type 'ArrayBufferView'"
@@ -190,7 +202,8 @@ fn is_buffer(mem: &Mem, v: Value, name: &str) -> bool {
 }
 
 /// An unknown as a type that keeps it. As a text it is the text of the unknown, with the example's units, each of which says where
-/// it came from, so that a text of the DOM is always one.
+/// it came from, so that a text of the DOM is always one. Without an example it has no unit, and says all the same that the unknown's stand
+/// there.
 ///
 /// Residual: beside a text only `any` is taken. The diff that asks (`Next::Ask`) for a truth or a number has their arms here;
 /// until then such an argument ends its path by this name.
@@ -214,10 +227,16 @@ fn of_unknown(store: &Store, mem: &mut Mem, of: Type, v: Value) -> Now {
             _ => return Now::Gap("Web IDL: an unknown as an argument that is no text"),
         }
     }
+    // Of a value in JSON that is no text at hand, another text may have one there.
+    if let Some(asks) = spot::as_text(store, mem, v) {
+        return Now::Asks(asks);
+    }
     let Some(example) = unknown::example(mem, v) else {
-        return Now::Gap("Web IDL: an unknown without an example as a text");
+        let text = unknown::as_text(store, mem, v, Value::name(Name::EMPTY.0));
+        return Now::Is(unknown::example(mem, text).expect("it has no units"));
     };
-    if text::is_text(example) {
+    // One of an open sort may turn out to be no text on this path, when what was made of its text stays.
+    if unknown::sort(mem, v) == Some(Sort::Text) && text::is_text(example) {
         let of = as_unknown(v).expect("an unknown");
         return Now::Is(text::part(store, mem, of, example));
     }
@@ -254,12 +273,27 @@ fn integer(v: f64, bits: u8, signed: bool, how: Integers) -> Now {
     };
     let v = match how {
         Integers::Enforced => {
+            let name = match (bits, signed) {
+                (8, true) => "byte",
+                (8, false) => "octet",
+                (16, true) => "short",
+                (16, false) => "unsigned short",
+                (32, true) => "long",
+                (32, false) => "unsigned long",
+                (_, true) => "long long",
+                (_, false) => "unsigned long long",
+            };
             if !v.is_finite() {
-                return Now::Wrong("Value is not a finite number.".to_owned());
+                let is = if v.is_nan() {
+                    "not"
+                } else {
+                    "infinite and not"
+                };
+                return Now::Wrong(format!("Value is {is} of type '{name}'."));
             }
             let v = v.trunc();
             if v < least || v > most {
-                return Now::Wrong("Value is outside the range of the type.".to_owned());
+                return Now::Wrong(format!("Value is outside the '{name}' value range."));
             }
             v
         }
@@ -348,7 +382,11 @@ fn pick(store: &Store, mem: &Mem, of: &[TypeId], v: Value) -> Picked {
             Type::Callback | Type::Handler => mem.get(r).is_callable(),
             _ => false,
         };
-        if let Some(picked) = find(&is_of) {
+        let is_in = |of: Type| match of {
+            Type::Union(members) => members.iter().any(|of| is_of(TYPES[*of as usize])),
+            of => is_of(of),
+        };
+        if let Some(picked) = find(&is_in) {
             return picked;
         }
         if find(&|of| matches!(of, Type::Sequence(_) | Type::Frozen(_))).is_some() {
@@ -455,6 +493,27 @@ fn defaults(store: &Store, mem: &mut Mem, of: &'static Dictionary) -> Value {
     Row::value(Row::of(mem, cells))
 }
 
+/// Web IDL §3.2.10 DOMString, of a cell of a machine, which goes on at the stage with a text there: that of an unknown is one whose units say
+/// so, as everywhere in the DOM.
+pub fn text_in(s: &mut Step<'_, '_>, cell: usize, then: i32) -> Next {
+    match now(s.interpreter, s.mem, renderer_idl::TEXT, s.at(cell)) {
+        Now::Is(v) => s.give(cell, v, then),
+        Now::Wrong(why) => s.type_error(&why),
+        Now::Gap(gap) => Next::Gap(gap),
+        Now::Asks(question) => Next::Ask(question),
+        Now::Runs => {
+            let again = s.stage();
+            text_by_page(s, cell, again)
+        }
+    }
+}
+
+/// The text that an object in a cell gives by the page's own code, which may be an unknown.
+fn text_by_page(s: &mut Step<'_, '_>, cell: usize, then: i32) -> Next {
+    let given = [s.at(cell), Value::int(Unary::Text as i32), Value::TRUE];
+    s.run(Machine::Unary, given, cell, then)
+}
+
 /// Converts the first cell to the type of the number in the second, for what the number in the third says (`Context`).
 pub fn convert(s: &mut Step<'_, '_>) -> Next {
     const OUT: usize = OWN;
@@ -474,6 +533,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
             Now::Is(v) => Next::Return(v),
             Now::Wrong(why) => wrong(s, &why),
             Now::Gap(gap) => Next::Gap(gap),
+            Now::Asks(question) => Next::Ask(question),
             Now::Runs => s.to(1),
         };
     }
@@ -481,14 +541,19 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
     match of {
         Type::Nullable(inner) => become_type(s, inner),
         Type::Text(_) | Type::Enumeration(..) => match stage {
-            1 => s.convert(Unary::Text, A, 0),
+            1 => text_by_page(s, A, 0),
             _ => unreachable!("a text is converted by the first stage"),
         },
-        Type::Integer(..) | Type::Double(..) => s.convert(Unary::Number, A, 0),
+        Type::Integer(..) | Type::Double(..) => {
+            let given = [s.at(A), Value::int(Hint::Number as i32)];
+            s.run(Machine::ToPrimitive, given, A, 0)
+        }
         // §3.2.17 Dictionary types.
         Type::Fields(of) => match stage {
             1 => {
-                let out = Row::value(Row::of(s.mem, List::default()));
+                let out = Row::of(s.mem, List::default());
+                s.mem.edit(out).is_dictionary = 1;
+                let out = Row::value(out);
                 s.set(OUT, out);
                 s.set_number(AT, 0.0);
                 s.to(2)
@@ -525,7 +590,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                             }
                             None => failed(s, &why),
                         },
-                        Now::Runs => {
+                        Now::Runs | Now::Asks(_) => {
                             let machine = web(s.interpreter.store).convert;
                             s.run(machine, [v, Value::int(to.into()), s.at(C)], NOW, 4)
                         }
@@ -621,7 +686,9 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                         }
                     }
                     Now::Wrong(why) => return wrong(s, &why),
-                    Now::Runs | Now::Gap(_) => unreachable!("a key is a text or a symbol"),
+                    Now::Runs | Now::Gap(_) | Now::Asks(_) => {
+                        unreachable!("a key is a text or a symbol")
+                    }
                 }
                 s.get(from, key, NOW, 3)
             }

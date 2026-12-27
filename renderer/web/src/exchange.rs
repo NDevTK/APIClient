@@ -3,8 +3,7 @@
 //! What came is there as a whole, so there is one turn for all that it brings: each event with its jobs behind it, as Chrome 159
 //! fires them for a body in one piece. A synchronous one rests where it is until its answer is there (`paused`), and no task runs.
 //!
-//! Residual: `responseXML` and a response type of `document` for an XML document, and one of `blob`. The diffs that build the
-//! XML parser and the Blob class bring them; until then a path that reads one ends by that name.
+//! Residual: a response type of `blob`. The diff that builds the Blob class brings it; until then a path that reads one ends by that name.
 
 use crate::address::{self, Resolved};
 use crate::blob;
@@ -14,7 +13,6 @@ use crate::event;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::headers::{Guard, Headers, is_token};
-use crate::markup;
 use crate::member::{Built, NEW, attribute, does, steps, web};
 use crate::mime::Mime;
 use crate::platform;
@@ -26,7 +24,8 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, Early, Machine, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
@@ -45,6 +44,8 @@ record! {
         upload: Value,
         method: Value,
         address: Value,
+        /// The address as the page gave it.
+        written: Value,
         headers: Ref<Headers>,
         /// "Response": null for a network error, or a `Response`.
         reply: Value,
@@ -121,7 +122,7 @@ pub const MEMBERS: &[Built] = &[
         (new.upload, new.headers) = (Value::object(upload), headers);
         (new.method, new.address) = (Value::HOLE, Value::HOLE);
         (new.reply, new.kind) = (Value::NULL, empty());
-        (new.kept, new.mime) = (Value::HOLE, Value::HOLE);
+        (new.kept, new.mime, new.written) = (Value::HOLE, Value::HOLE, Value::HOLE);
         let state = Value::handle::<{ tag::STATE }, _>(r);
         let r = platform::make(call.interpreter, call.mem, Home::XMLHttpRequest, state);
         platform::made(call, r)
@@ -264,10 +265,20 @@ pub const MEMBERS: &[Built] = &[
         },
     ),
     steps("response", 1, response),
-    does("responseText", |call| {
-        let r = this(call);
-        refuse(call, r, "text")?;
-        text_response(call.interpreter.store, call.mem, r).map_err(Stop::Gap)
+    steps("responseText", 1, |s| {
+        let r = of(s.mem, s.object(B));
+        if s.stage() == 0
+            && let Some(why) = refusal(s.interpreter.store, s.mem, r, "text")
+        {
+            return exception::next(s, "InvalidStateError", &why);
+        }
+        if let Some(text) = need!(reads_text(s, r, 0)) {
+            return Next::Return(text);
+        }
+        match text_response(s.interpreter.store, s.mem, r) {
+            Ok(text) => Next::Return(text),
+            Err(gap) => Next::Gap(gap),
+        }
     }),
     steps("responseXML", 1, |s| {
         let r = of(s.mem, s.object(B));
@@ -294,13 +305,6 @@ fn refusal(store: &Store, mem: &Mem, r: Ref<Exchange>, way: &str) -> Option<Stri
             "The value is only accessible if the object's 'responseType' is '' or '{way}' (was '{kind}')."
         )
     })
-}
-
-fn refuse(call: &mut Call<'_, '_>, r: Ref<Exchange>, way: &str) -> Result<(), Stop> {
-    match refusal(call.interpreter.store, call.mem, r, way) {
-        Some(why) => Err(exception::throw(call, "InvalidStateError", &why)),
-        None => Ok(()),
-    }
 }
 
 /// §3.5.1 The open() method.
@@ -354,6 +358,7 @@ fn open(s: &mut Step<'_, '_>) -> Next {
     let headers = Headers::new(s.mem, Guard::Request, List::default());
     let of = s.mem.edit(r);
     (of.method, of.address, of.headers) = (method, address, headers);
+    of.written = given;
     (of.reply, of.kept) = (Value::NULL, Value::HOLE);
     of.set(flag::SENT | flag::HEARD, false);
     of.set(flag::SYNCHRONOUS, is_synchronous);
@@ -492,7 +497,9 @@ fn send(s: &mut Step<'_, '_>) -> Next {
             };
             let is_synchronous = of.has(flag::SYNCHRONOUS);
             let (method, address, headers, upload) = (of.method, of.address, of.headers, of.upload);
+            let written = of.written;
             let new = Request::new(s.interpreter, s.mem, address, how);
+            request::keep_written(store, s.mem, new, written);
             let purpose = if is_synchronous {
                 Use::Pauses
             } else {
@@ -791,6 +798,24 @@ fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<Mime>; 2] {
     [given, own.and_then(|own| read(mem, own))]
 }
 
+/// The text of the reply as a source, if it is one: it is read first, and the machine goes on at the stage `then`.
+fn reads_text(s: &mut Step<'_, '_>, r: Ref<Exchange>, then: i32) -> Early<Option<Value>> {
+    const READ: i32 = 1 << 4;
+    let of = s.mem.get(r);
+    let Some(reply) = of.reply().filter(|_| of.state == DONE) else {
+        return Ok(None);
+    };
+    if s.stage() == READ {
+        let text = s.at(OWN);
+        body::was_read(s.mem, reply, text);
+        return Err(s.to(then));
+    }
+    match body::asks(s, reply, OWN, READ) {
+        Some(next) => Err(next),
+        None => Ok(body::read_text(s.mem, reply)),
+    }
+}
+
 /// "Get a text response", or what of it is not built.
 fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value, &'static str> {
     let of = mem.get(r);
@@ -845,7 +870,18 @@ fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
         }
         Some(mime) if !mime.is_xml() => Next::Return(Value::NULL),
         _ if came(store, s.mem, r)[0] == 0.0 => Next::Return(Value::NULL),
-        _ => Next::Gap(markup::XML),
+        // One that says nothing of its type is `text/xml`: §3.6.6 Response MIME type.
+        mime => {
+            let text = match text_response(store, s.mem, r) {
+                Ok(text) => text,
+                Err(gap) => return Next::Gap(gap),
+            };
+            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence);
+            let kind = Value::name(store.name(&kind).0);
+            let address = body::address(store, s.mem, reply);
+            let given = [text, address, kind, Value::TRUE];
+            s.run(web(store).parse_xml, given, OWN, 1)
+        }
     }
 }
 
@@ -855,6 +891,15 @@ fn response(s: &mut Step<'_, '_>) -> Next {
     const THREW: i32 = 2;
     let (store, r) = (s.interpreter.store, of(s.mem, s.object(B)));
     let kind = kind_of(store, s.mem, r);
+    let read = match &kind[..] {
+        "" | "text" | "json" if s.stage() == 0 || s.stage() > THREW => {
+            need!(reads_text(s, r, 0))
+        }
+        _ => None,
+    };
+    if let Some(text) = read.filter(|_| kind != "json") {
+        return Next::Return(text);
+    }
     if kind.is_empty() || kind == "text" {
         return match text_response(store, s.mem, r) {
             Ok(text) => Next::Return(text),
@@ -871,7 +916,7 @@ fn response(s: &mut Step<'_, '_>) -> Next {
         // The standard keeps the value; Chrome 159 reads the text again for each who asks.
         ("json", 0) if body == Value::NULL => Next::Return(Value::NULL),
         ("json", 0) => {
-            let text = body::decoded(store, s.mem, body);
+            let text = read.unwrap_or_else(|| body::decoded(store, s.mem, body));
             s.catch_at(THREW);
             s.run(Machine::ReadJson, [text], OWN, READ)
         }

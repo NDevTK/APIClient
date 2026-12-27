@@ -5,7 +5,8 @@
 //! commits, and withholds the desktop, clipboard, global atoms and other processes' USER handles, on an alternate
 //! window station and desktop (desktop.rs). Its lockdown gives up the token it started with, closes the handles system DLLs opened under it
 //! (handle_closer.rs) and takes the remaining mitigations; its seal prohibits dynamic code. Its channel is one end
-//! of an overlapped named pipe, which it holds as its standard input; nothing else.
+//! of an overlapped named pipe, which it holds as its standard input; the
+//! memory that it shares with the zone (region.rs) comes as its standard output; nothing else.
 
 mod appcontainer;
 mod desktop;
@@ -15,6 +16,7 @@ mod mitigations;
 pub(crate) mod platform;
 mod policy;
 mod pump;
+mod region;
 pub(crate) mod socket;
 mod spawn;
 mod token;
@@ -45,6 +47,7 @@ use crate::{Exit, Role};
 #[cfg(feature = "probe")]
 pub(crate) use handle_closer::open_objects;
 pub(crate) use pump::{Pump, Waker};
+pub(crate) use region::{Shared, take as take_region};
 #[cfg(feature = "probe")]
 pub(crate) use spawn::spawn_without_win32k_lockdown;
 pub(crate) use spawn::{Process, spawn, spawn_within};
@@ -265,6 +268,11 @@ fn channel() -> Stream {
     assert!(cleared != 0, "clearing standard input failed");
     // SAFETY: the inherited channel handle, whose one owner this is.
     Stream(unsafe { OwnedHandle::from_raw_handle(h) })
+}
+
+/// How much private memory this process may commit. The job's limit is far above what a machine has (policy.rs).
+pub(crate) fn own_limit() -> Option<u64> {
+    None
 }
 
 /// The program's side of its role's policy, in the order of target_services.cc's LowerToken: the token lowered, the

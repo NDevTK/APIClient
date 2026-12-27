@@ -2,7 +2,7 @@
 //! it: every handshake message is buffered until the server's choice of cipher suite names the hash, then
 //! hashed as it arrives. A HelloRetryRequest replaces ClientHello1 with a synthetic message_hash message.
 
-use crate::crypto::fipsmodule::digest::{EvpMd, EvpMdCtx};
+use crypto::digest::{EvpMd, EvpMdCtx};
 
 /// RFC 8446 §4 HandshakeType message_hash.
 const SSL3_MT_MESSAGE_HASH: u8 = 254;

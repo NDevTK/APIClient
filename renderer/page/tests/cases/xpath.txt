@@ -1,0 +1,237 @@
+# Google Chrome for Testing 159.0.8154.112
+/: 4 document
+//p: 4 b,d,e
+//P: 4 b,d,e
+/html/body/div: 4 a,f
+//li[1]: 4 m,q
+(//li)[1]: 4 m
+//li[last()]: 4 r,q
+//li[position() > 1]: 4 n,r
+//div[@id='a']/p[2]: 4 d
+//p/@id: 4 @id,@id,@id
+//@class: 4 @class
+//p[@lang]: 4 e
+//*[@id='b']/b: 4 c
+//b/..: 4 b
+//b/ancestor::*: 4 b,a,body,html
+//b/ancestor::*[1]: 4 b
+//b/ancestor-or-self::*[2]: 4 b
+//p/following-sibling::*: 4 d,e
+//p[last()]/preceding-sibling::*: 4 d,b
+//p[last()]/preceding-sibling::*[1]: 4 d
+//b/following::p: 4 d,e
+//span/preceding::p: 4 e,d,b
+//span/preceding::*[1]: 4 e
+//p/text(): 4 #text"one ",#text" three",#text"4",#text"5.5"
+//div/comment(): 4 #comment" note "
+//p/node(): 4 #text"one ",c,#text" three",#text"4",#text"5.5"
+//b/self::b: 4 c
+//b/self::p: 4 
+//svg: 4 
+//*[local-name()='svg']: 4 h
+//*[name()='rect']: 4 i
+//rect: 4 
+//li | //p: 4 m,n,q,r,b,d,e
+//ul//li: 4 m,n,q,r
+//ul/descendant::li[2]: 4 n
+//ul/descendant-or-self::ul: 4 l,o
+.//li: 4 m,n,q,r
+id('b'): 4 b
+id('b d zz'): 4 b,d
+id(//p/@id): 4 b,d,e
+//li[.='4']: 4 r
+//li[. = //p]: 4 r
+//li[. > 2]: 4 n,q,r
+//p[. != 4]: 4 b,e
+//p[contains(., 'two')]: 4 b
+//*[contains(concat(' ', @class, ' '), ' y ')]: 4 a
+//li[not(ul)]: 4 m,q,r
+//li[ul/li]: 4 n
+//li[count(ul) = 1]: 4 n
+//p[starts-with(@id, 'b')]: 4 b
+//li[position() mod 2 = 1]: 4 m,r,q
+//*[lang('en')]: 4 
+//a[normalize-space()='sp ace']: 4 k
+//a[@href][1]: 4 j
+//processing-instruction(): 4 
+//namespace::*: 4 
+//li[position()=2]/ul/li: 4 q
+//p[2]/..//b: 4 c
+//li[2.0]: 4 n
+//li['x']: 4 m,n,q,r
+//li['']: 4 
+//text()[contains(., 'three')]: 4 #text" three",#text"\nconst named"
+//html:p threw NamespaceError: Failed to execute 'evaluate' on 'Document': The string '//html:p' contains unresolvable namespaces. 14 true
+child::*: 4 html
+//child::li: 4 m,n,q,r
+//p[@id=//li/@id]: 4 
+//ul[li[ul]]: 4 l
+/*: 4 html
+/html/body/*[3]/li[2]//li: 4 q
+1 + 2 * 3: number 7
+7 mod -3: number 1
+-7 mod 3: number -1
+5 div 2: number 2.5
+1 div 0: number Infinity
+-1 div 0: number -Infinity
+0 div 0: number NaN
+-(2): number -2
+--3: number 3
+1 - -1: number 2
+3-2: number 1
+'a': text "a"
+"b'c": text "b'c"
+true(): truth true
+false() or true(): truth true
+1 = 1.0: truth true
+'1' = 1: truth true
+'a' < 'b': truth false
+true() = 'x': truth true
+2 > 1 > 0: truth true
+string(1.50): text "1.5"
+string(-0): text "0"
+string(1000000000000000000000000): text "1.00000e+24"
+string(0.000001): text "0.000001"
+string(1 div 3): text "0.333333"
+string(true()): text "true"
+number('  12.5 '): number 12.5
+number('1e3'): number NaN
+number(''): number NaN
+number(true()): number 1
+number('-.5'): number -0.5
+number('+1'): number NaN
+boolean(''): truth false
+boolean('0'): truth true
+boolean(0): truth false
+boolean(//zz): truth false
+boolean(0 div 0): truth false
+concat('a', 1, true()): text "a1true"
+substring('12345', 2, 3): text "234"
+substring('12345', 1.5, 2.6): text "234"
+substring('12345', 0, 3): text "12"
+substring('12345', 0 div 0, 3): text ""
+substring('12345', -42, 1 div 0): text "12345"
+substring('12345', 2): text "2345"
+substring-before('1999/04/01', '/'): text "1999"
+substring-after('1999/04/01', '/'): text "04/01"
+string-length('abc'): number 3
+normalize-space('  a  b '): text "a b"
+translate('bar', 'abc', 'AB'): text "BAr"
+floor(2.6): number 2
+floor(-2.5): number -3
+ceiling(2.2): number 3
+ceiling(-0.5): number 0
+round(2.5): number 3
+round(-2.5): number -2
+round(-0.2): number 0
+round(0 div 0): number NaN
+sum(//li[not(ul)]): number 8
+sum(//p): number NaN
+count(//li): number 4
+name(//p): text "p"
+local-name(//@class): text "class"
+namespace-uri(//p): text "http://www.w3.org/1999/xhtml"
+string(//p): text "one two three"
+string(//zz): text ""
+number(//p[2]): number 4
+not(1): truth false
+contains('abc', 'b'): truth true
+starts-with('abc', ''): truth true
+position(): number 1
+last(): number 1
+1 or zz() threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '1 or zz()' is not a valid XPath expression. 12 true
+//p = 4: truth true
+//p != 4: truth true
+//p < 5: truth true
+//p = //li: truth true
+//p = true(): truth true
+count(//p | //li): number 7
+string(@id): text ""
+div div div: number NaN
+* * *: number NaN
+and and and: truth false
+ threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '' is not a valid XPath expression. 12 true
+// threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '//' is not a valid XPath expression. 12 true
+//p[ threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '//p[' is not a valid XPath expression. 12 true
+p] threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'p]' is not a valid XPath expression. 12 true
+1 + threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '1 +' is not a valid XPath expression. 12 true
+foo() threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'foo()' is not a valid XPath expression. 12 true
+$x: text ""
+position(1) threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'position(1)' is not a valid XPath expression. 12 true
+count(1) threw SyntaxError: Failed to execute 'evaluate' on 'Document': Type conversion failed while evaluating the expression. 12 true
+count() threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'count()' is not a valid XPath expression. 12 true
+concat('a') threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'concat('a')' is not a valid XPath expression. 12 true
+'a threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string ''a' is not a valid XPath expression. 12 true
+@ threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '@' is not a valid XPath expression. 12 true
+//p[1 threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '//p[1' is not a valid XPath expression. 12 true
+1 2 threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '1 2' is not a valid XPath expression. 12 true
+::a threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '::a' is not a valid XPath expression. 12 true
+zz::a threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'zz::a' is not a valid XPath expression. 12 true
+a:b threw NamespaceError: Failed to execute 'evaluate' on 'Document': The string 'a:b' contains unresolvable namespaces. 14 true
+count(//p, 1) threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'count(//p, 1)' is not a valid XPath expression. 12 true
+sum('a'): number 0
+id() threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'id()' is not a valid XPath expression. 12 true
+! threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '!' is not a valid XPath expression. 12 true
+a// threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'a//' is not a valid XPath expression. 12 true
+/ / threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string '/ /' is not a valid XPath expression. 12 true
+last( threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'last(' is not a valid XPath expression. 12 true
+text: 4 
+p/1 threw SyntaxError: Failed to execute 'evaluate' on 'Document': The string 'p/1' is not a valid XPath expression. 12 true
+1/p threw SyntaxError: Failed to execute 'evaluate' on 'Document': Type conversion failed while evaluating the expression. 12 true
+(1)[1] threw SyntaxError: Failed to execute 'evaluate' on 'Document': Type conversion failed while evaluating the expression. 12 true
+1 | 2 threw SyntaxError: Failed to execute 'evaluate' on 'Document': Type conversion failed while evaluating the expression. 12 true
+'a' | //p threw SyntaxError: Failed to execute 'evaluate' on 'Document': Type conversion failed while evaluating the expression. 12 true
+//li: 4 m,n,q,r
+count(//li): number 4
+//li: number 1
+count(//li): number 4
+//li: text "1"
+count(//li): text "4"
+//li: truth true
+count(//li): truth true
+//li: 4 m,n,q,r
+count(//li) threw TypeError: Failed to execute 'evaluate' on 'Document': The result is not a node set, and therefore cannot be converted to the desired type. undefined false
+//li: 5 m,n,q,r
+count(//li) threw TypeError: Failed to execute 'evaluate' on 'Document': The result is not a node set, and therefore cannot be converted to the desired type. undefined false
+//li: 6 m,n,q,r
+count(//li) threw TypeError: Failed to execute 'evaluate' on 'Document': The result is not a node set, and therefore cannot be converted to the desired type. undefined false
+//li: 7 m,n,q,r
+count(//li) threw TypeError: Failed to execute 'evaluate' on 'Document': The result is not a node set, and therefore cannot be converted to the desired type. undefined false
+//li: 8 m
+count(//li) threw TypeError: Failed to execute 'evaluate' on 'Document': The result is not a node set, and therefore cannot be converted to the desired type. undefined false
+//li: 9 m
+count(//li) threw TypeError: Failed to execute 'evaluate' on 'Document': The result is not a node set, and therefore cannot be converted to the desired type. undefined false
+//li: 4 m,n,q,r
+count(//li): number 4
+li: 4 m,n,r
+..: 4 body
+//li: 4 m,n,q,r
+string(.): text "1"
+..: 4 l
+.: 4 @id
+p: 4 
+/: 4 div
+svg:rect: 7 i
+s:rect: 7 i
+s:rect threw NamespaceError: Failed to execute 'evaluate' on 'Document': The string 's:rect' contains unresolvable namespaces. 14 true
+s:rect threw NamespaceError: Failed to execute 'evaluate' on 'Document': The string 's:rect' contains unresolvable namespaces. 14 true
+s:rect threw NamespaceError: Failed to execute 'evaluate' on 'Document': The string 's:rect' contains unresolvable namespaces. 14 true
+a type threw TypeError: Failed to execute 'evaluate' on 'Document': The result is not a node set, and therefore cannot be converted to the desired type. undefined false
+no context threw TypeError: Failed to execute 'evaluate' on 'Document': parameter 2 is not of type 'Node'. undefined false
+a doctype threw NotSupportedError: Failed to execute 'evaluate' on 'Document': The node provided is 'html', which is not a valid context node type. 9 true
+undefined: 4 b,d,e
+text of nodes threw TypeError: Failed to read the 'stringValue' property from 'XPathResult': The result type is not a string. undefined false
+number threw TypeError: Failed to read the 'numberValue' property from 'XPathResult': The result type is not a number. undefined false
+truth threw TypeError: Failed to read the 'booleanValue' property from 'XPathResult': The result type is not a boolean. undefined false
+single threw TypeError: Failed to read the 'singleNodeValue' property from 'XPathResult': The result type is not a single node. undefined false
+length threw TypeError: Failed to read the 'snapshotLength' property from 'XPathResult': The result type is not a snapshot. undefined false
+item threw TypeError: Failed to execute 'snapshotItem' on 'XPathResult': The result type is not a snapshot. undefined false
+false m
+true
+after a change threw InvalidStateError: Failed to execute 'iterateNext' on 'XPathResult': The document has mutated since the result was returned. 11 true
+4 null false
+next of a snapshot threw TypeError: Failed to execute 'iterateNext' on 'XPathResult': The result type is not an iterator. undefined false
+[object XPathExpression] 4 m,n,r truth true
+true [object XPathEvaluator] number 5 7 [object XPathResult] ANY_TYPE,ANY_UNORDERED_NODE_TYPE,BOOLEAN_TYPE,FIRST_ORDERED_NODE_TYPE,NUMBER_TYPE,ORDERED_NODE_ITERATOR_TYPE,ORDERED_NODE_SNAPSHOT_TYPE,STRING_TYPE,UNORDERED_NODE_ITERATOR_TYPE,UNORDERED_NODE_SNAPSHOT_TYPE,booleanValue,constructor,invalidIteratorState,iterateNext,numberValue,resultType,singleNodeValue,snapshotItem,snapshotLength,stringValue 2 evaluate
+no constructor threw TypeError: Failed to construct 'XPathResult': Illegal constructor undefined false
+again: false,1

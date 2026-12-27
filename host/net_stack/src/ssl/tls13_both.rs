@@ -4,7 +4,6 @@
 
 use apiclient_compression::brotli::dec::decode::{BrotliDecoderResult, brotli_decoder_decompress};
 
-use super::bytestring::{Cbb, CbbBody, Cbs};
 use super::client_hello::ext;
 use super::extensions::ssl_is_sct_list_valid;
 use super::handshake::{SslExtension, SslHandshake, ssl_parse_extensions};
@@ -19,6 +18,7 @@ use super::tls_record::{
 };
 use super::tls13_client::tls13_create_session_with_ticket;
 use super::tls13_enc::{Direction, tls13_rotate_traffic_key, verify_data};
+use crypto::bytestring::{Cbb, CbbBody, Cbs};
 
 /// RFC 8446 §4 HandshakeType values.
 pub const SSL3_MT_NEW_SESSION_TICKET: u8 = 4;

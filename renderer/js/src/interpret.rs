@@ -6,15 +6,17 @@ use crate::access::{
 };
 use crate::assumed::Assumed;
 use crate::bigint;
+use crate::builtins::intl::Formats;
 use crate::call::{Args, Invoke, is_constructor, receive};
 use crate::convert::Unary;
-use crate::date::Zone;
+use crate::date::Person;
 use crate::iterate::Taken;
 use crate::machine::{self, Machine, Next, Operands, Step, operands};
-use crate::object::{Class, Environment, Object, ObjectValue, Row, function, tag};
+use crate::object::{Class, Environment, Object, ObjectValue, Row, flag, function, tag};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Got, Key, Place, Put, array_elements, got, shape_of, share};
 use crate::realm::{Intrinsic, Realm};
+use crate::spot;
 use crate::store::{CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
@@ -58,8 +60,12 @@ pub enum Rest {
         threw: bool,
     },
     /// The path evaluates a text: the driver has the store read it and gives the machine that rests its code's number, or why
-    /// it is wrong, with [`crate::read`].
-    Read { text: Arc<Text>, entry: Entry },
+    /// it is wrong, with [`crate::read`]. `given`: the text as the path has it.
+    Read {
+        text: Arc<Text>,
+        entry: Entry,
+        given: Value,
+    },
     /// The path needs the program of this pattern of the store: the driver makes it with [`crate::pattern::make`].
     Pattern(u32),
     /// The path needs what is asked for outside of it, and what every world shares then. It goes on once that may have come.
@@ -127,23 +133,46 @@ pub struct Interpreter<'s> {
     pub store: &'s Store,
     seen: Vec<Seen>,
     /// The shapes that new objects begin with: an object without keys, a function that constructs, an array, the
-    /// `prototype` of a function, a built-in or a method, a class, and the result of an iterator.
-    pub roots: [ShapeId; 7],
+    /// `prototype` of a function, a method, a class, the result of an iterator, and a built-in.
+    pub roots: [ShapeId; 8],
     /// Those of the path that runs, as long as it does.
     pub path: Ref<Path>,
     pub realm: Ref<Realm>,
+    /// Whether that is another than the first of the path: see `enter_realm`.
+    pub is_inner: bool,
+    /// HTML §8.1.3.3 "incumbent realm", for the machine that the tables' `asks_caller` names, while it runs.
+    pub caller: Ref<Realm>,
     /// What `print` was given.
     pub printed: Vec<String>,
     /// What the tables' `thread` made.
     pub thread: Box<dyn Any + Send>,
     /// Whether a run rests at each read of a source.
     pub asks_sources: bool,
-    /// The zone of the person's clock: UTC until the host says another.
-    pub zone: Zone,
+    /// Whose machine the page finds itself on.
+    pub person: Person,
+    pub formats: Formats,
     /// What the clock of a new path shows, in milliseconds since 1970 in UTC.
     pub start: f64,
     /// What the draws of a new path begin with.
     pub seed: u64,
+}
+
+/// The keys that a rest leaves out, in so many cells or in an array.
+#[cold]
+fn left_out(mem: &Mem, frame: &[Value; FRAME], at: (Reg, u8), work: &mut Work) -> Vec<Value> {
+    let (keys, count) = at;
+    if count != SPREADS {
+        return frame[keys as usize..][..count as usize].to_vec();
+    }
+    let keys = elements_of(mem, frame[keys as usize]);
+    work.charge(u64::from(keys.len() / 8));
+    (0..keys.len()).filter_map(|i| keys.get(mem, i)).collect()
+}
+
+/// The elements of an array that only the code itself has.
+fn elements_of(mem: &Mem, array: Value) -> List {
+    let r = array.as_object().expect("an array that the code made");
+    mem.get(array_elements(mem.get(r))).list
 }
 
 impl<'s> Interpreter<'s> {
@@ -152,6 +181,8 @@ impl<'s> Interpreter<'s> {
         let own = ShapeId::root(Class::Function.own());
         let named = store.grown(own, Name::LENGTH, CONFIGURABLE);
         let named = store.grown(named, Name::NAME, CONFIGURABLE);
+        let native = ShapeId::root(Class::Native.own());
+        let native = store.grown(native, Name::LENGTH, CONFIGURABLE);
         Interpreter {
             store,
             seen: Vec::new(),
@@ -163,13 +194,17 @@ impl<'s> Interpreter<'s> {
                 named,
                 store.grown(named, Name::PROTOTYPE, 0),
                 shape_of(store, ordinary, &[Name::VALUE, Name::DONE]),
+                store.grown(native, Name::NAME, CONFIGURABLE),
             ],
             path: Ref::NONE,
             realm: Ref::NONE,
+            is_inner: false,
+            caller: Ref::NONE,
             printed: Vec::new(),
             thread: (store.tables.thread)(store),
             asks_sources: false,
-            zone: Zone::default(),
+            person: Person::default(),
+            formats: Formats::default(),
             start: 0.0,
             seed: 0,
         }
@@ -177,7 +212,7 @@ impl<'s> Interpreter<'s> {
 
     /// A path that has run nothing, in a new realm.
     pub fn path(&mut self, mem: &mut Mem) -> Ref<Path> {
-        let realm = self.make_realm(mem);
+        let realm = self.make_realm(mem, false);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let (path, new) = mem.make::<Path>(0);
         (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
@@ -189,7 +224,7 @@ impl<'s> Interpreter<'s> {
 
     /// Gives the path a new realm in the place of the one it has, with none of the jobs, modules and joins of that.
     pub fn renew(&mut self, mem: &mut Mem) {
-        let realm = self.make_realm(mem);
+        let realm = self.make_realm(mem, false);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let path = mem.edit(self.path);
         (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);
@@ -200,6 +235,7 @@ impl<'s> Interpreter<'s> {
     /// Says which path the interpreter's own methods are about, before they are called from outside of a run.
     pub fn stand(&mut self, mem: &Mem, path: Ref<Path>) {
         (self.path, self.realm) = (path, mem.get(path).realm);
+        self.is_inner = mem.get(self.realm).is_inner != 0;
         self.seen.resize(self.store.site_count(), UNSEEN);
     }
 
@@ -230,7 +266,7 @@ impl<'s> Interpreter<'s> {
         script: Value,
     ) {
         self.stand(mem, path);
-        let root = self.root(mem, script, Value::HOLE);
+        let root = self.root(mem, script, Value::HOLE, Value::HOLE);
         let function = self.closure(mem, code, root, renderer_content::code::Form::Plain);
         let global = Value::object(mem.get(self.realm).global);
         let code = self.store.code(code);
@@ -248,6 +284,12 @@ impl<'s> Interpreter<'s> {
     ) {
         self.stand(mem, path);
         self.push_machine(mem, stack, machine, given);
+    }
+
+    /// Whether a microtask waits.
+    pub fn has_jobs(&self, mem: &Mem) -> bool {
+        let path = mem.get(self.path);
+        mem.get(path.jobs).cells.len() > path.jobs_run as u32
     }
 
     /// The operands of `Machine::Job` for the path's next job, which is taken from its queue.
@@ -304,6 +346,9 @@ impl<'s> Interpreter<'s> {
         let (r, object) = Object::make(mem, Class::Function, shape, above, function::ROOM);
         object.set_own_cell(function::CODE, Value::int(code as i32));
         object.set_own_cell(function::ENVIRONMENT, environment(outer));
+        if self.is_inner {
+            object.raise(flag::INNER);
+        }
         r
     }
 
@@ -328,6 +373,9 @@ impl<'s> Interpreter<'s> {
                 );
             if depth == 1 {
                 first = (at, object.shape());
+            }
+            if let Some(question) = self.asks_name(mem, at, Key::Name(name)) {
+                return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, Key::Name(name)) {
                 if let (Place::Cell(cell), true) = (property.place, remembers)
@@ -413,6 +461,7 @@ impl<'s> Interpreter<'s> {
         let above = self.intrinsic(mem, of);
         let (r, _) = Object::make(mem, Class::Error, self.roots[0], above, 3);
         let message = Value::name(self.store.name(text).0);
+        self.give_trace(mem, r, message);
         self.define_own(mem, r, Key::Name(Name::MESSAGE), message, HIDDEN);
         Value::object(r)
     }
@@ -430,6 +479,9 @@ impl<'s> Interpreter<'s> {
     /// Residual: a long text is read in one step, since interning it is one act of the store. The diff that gives the
     /// store a reader of pieces makes a machine of it; until then a key of a million units takes one step.
     pub fn key(&self, mem: &Mem, v: Value) -> Key {
+        let Some(v) = unknown::known(mem, v) else {
+            return Key::Open(v);
+        };
         if let Some(name) = v.as_name() {
             return Key::of(self.store, Name(name));
         }
@@ -510,6 +562,7 @@ impl<'s> Interpreter<'s> {
                 Leave::Invoke(call) => invoke = Some(call),
                 Leave::Suspend(op) => suspended = Some(op),
                 Leave::Throw(value) => {
+                    self.thrown_at(mem, stack, value);
                     if !self.unwind(mem, stack, value) {
                         return Rest::Thrown(value);
                     }
@@ -546,6 +599,54 @@ impl<'s> Interpreter<'s> {
         }
     }
 
+    /// The instructions of a function that has more of something than a frame has cells.
+    #[cold]
+    #[inline(never)]
+    fn wide(&mut self, mem: &mut Mem, frame: &mut [Value; FRAME], op: Op, work: &mut Work) {
+        match op {
+            Op::Argument { to, array, index } => {
+                let elements = elements_of(mem, frame[array as usize]);
+                let v = elements.get(mem, index).unwrap_or(Value::UNDEFINED);
+                frame[to as usize] = v;
+            }
+            Op::ArgumentsFrom { to, array, from } => {
+                let elements = elements_of(mem, frame[array as usize]);
+                work.charge(u64::from(elements.len() / 8));
+                let left = (from..elements.len()).filter_map(|i| elements.get(mem, i));
+                let left: Vec<Value> = left.collect();
+                let list = List::default().extend(mem, left);
+                frame[to as usize] = self.array(mem, list);
+            }
+            Op::Spill {
+                from,
+                count,
+                value,
+                to,
+            } => {
+                let value = frame[value as usize];
+                let cells = &frame[from as usize..][..count as usize];
+                let kept = List::default().extend(mem, cells.iter().copied());
+                frame[from as usize] = Row::value(Row::of(mem, kept));
+                frame[to as usize] = value;
+            }
+            Op::Unspill {
+                from,
+                count,
+                value,
+                to,
+            } => {
+                let value = frame[value as usize];
+                let kept = mem.get(Row::at(frame[from as usize])).cells;
+                for i in 0..count {
+                    let cell = kept.get(mem, u32::from(i));
+                    frame[usize::from(from + i)] = cell.expect("a cell that was kept");
+                }
+                frame[to as usize] = value;
+            }
+            op => unreachable!("{op:?} is no such instruction"),
+        }
+    }
+
     /// Runs the machine on top of the stack until it returns, calls another or the work is done.
     fn drive(
         &mut self,
@@ -554,6 +655,9 @@ impl<'s> Interpreter<'s> {
         work: &mut Work,
         machine: Machine,
     ) -> Leave {
+        if self.store.tables.asks_caller == Some(machine) {
+            self.caller = self.realm_before(mem, stack);
+        }
         let value = loop {
             if work.is_done() {
                 return Leave::Rest(Rest::Quantum);
@@ -616,10 +720,24 @@ impl<'s> Interpreter<'s> {
                 Next::Host { call, value, threw } => {
                     return Leave::Rest(Rest::Host { call, value, threw });
                 }
+                Next::Trace { of, below } => {
+                    self.trace(mem, stack, of, below);
+                    work.charge(1);
+                }
+                Next::Caller { into } => {
+                    let call = self.caller(mem, stack);
+                    let call = call.map_or(Value::UNDEFINED, |call| {
+                        let cells = List::default().extend(mem, call.cells());
+                        Row::value(Row::of(mem, cells))
+                    });
+                    stack.frame()[into] = call;
+                }
                 Next::Source { source, example } => {
                     return Leave::Rest(Rest::Source { source, example });
                 }
-                Next::Read { text, entry } => return Leave::Rest(Rest::Read { text, entry }),
+                Next::Read { text, entry, given } => {
+                    return Leave::Rest(Rest::Read { text, entry, given });
+                }
                 Next::Pattern(id) => {
                     if self.store.pattern(id).made().is_none() {
                         return Leave::Rest(Rest::Pattern(id));
@@ -791,7 +909,19 @@ impl<'s> Interpreter<'s> {
                         Some(v) => Value::int(v),
                         None => match (a.as_number(), b.as_number()) {
                             (Some(a), Some(b)) => Value::number(a + b),
-                            _ => math!(Math::Add, a, b),
+                            _ => {
+                                let other = |v| if v == a { b } else { a };
+                                let texts = [a, b].into_iter().filter(|v| {
+                                    let other = unknown::example(mem, other(*v));
+                                    as_unknown(*v).is_some() && other.is_some_and(text::is_text)
+                                });
+                                let mut asks = texts.filter_map(|v| spot::as_text(store, mem, v));
+                                if let Some(asks) = asks.next() {
+                                    // The answer changes the example, and the sum is that of the examples.
+                                    answer!(asks);
+                                }
+                                math!(Math::Add, a, b)
+                            }
                         },
                     };
                 }
@@ -884,6 +1014,9 @@ impl<'s> Interpreter<'s> {
                 }
                 Op::BitNot { to, a } => at!(to) = unary!(Unary::BitNot, at!(a)),
                 Op::ToText { to, a } => {
+                    if let Some(asks) = spot::as_text(store, mem, at!(a)) {
+                        answer!(asks);
+                    }
                     let a = at!(a);
                     at!(to) = if text::is_text(a) {
                         a
@@ -897,9 +1030,7 @@ impl<'s> Interpreter<'s> {
                     at!(to) = if is_key { a } else { unary!(Unary::Key, a) };
                 }
                 Op::TypeOf { to, a } => {
-                    let v =
-                        unknown::operate(mem, [at!(a)], |mem, [a]| Ok(operate::type_of(mem, a)));
-                    at!(to) = v.expect("every value has a type");
+                    at!(to) = unknown::type_of(mem, at!(a));
                 }
                 Op::In { to, a, b } => {
                     let (key, of) = (at!(a), at!(b));
@@ -1071,6 +1202,13 @@ impl<'s> Interpreter<'s> {
                     share(mem, r, at!(cell::ENVIRONMENT), parameter, index);
                     made!();
                 }
+                Op::Argument { .. }
+                | Op::ArgumentsFrom { .. }
+                | Op::Spill { .. }
+                | Op::Unspill { .. } => {
+                    self.wide(mem, frame, op, work);
+                    made!();
+                }
                 Op::BigInt { to, site } => {
                     let digits = code.sites[site as usize].name;
                     at!(to) = bigint::of_literal(store, mem, digits);
@@ -1092,6 +1230,7 @@ impl<'s> Interpreter<'s> {
                     constant,
                 } => {
                     let name = code.sites[site as usize].name;
+                    let index = at!(index).as_int().expect("a cell's number") as u32;
                     let home = environment_of(at!(cell::ENVIRONMENT));
                     done!(self.declare_lexical(mem, name, home, index, constant));
                     made!();
@@ -1199,9 +1338,11 @@ impl<'s> Interpreter<'s> {
                         }
                         if object.is(Class::Array) && code.sites[site as usize].name == Name::LENGTH
                         {
-                            let length = mem.get(array_elements(object)).length;
-                            at!(to) = Value::number(f64::from(length));
-                            continue;
+                            let elements = mem.get(array_elements(object));
+                            if elements.spot.is_none() {
+                                at!(to) = Value::number(f64::from(elements.length));
+                                continue;
+                            }
                         }
                     }
                     let name = code.sites[site as usize].name;
@@ -1377,7 +1518,7 @@ impl<'s> Interpreter<'s> {
                 Op::CopyRest {
                     from, keys, count, ..
                 } => {
-                    let keys = &frame[keys as usize..keys as usize + count as usize];
+                    let keys = left_out(mem, frame, (keys, count), work);
                     let keys: Vec<Value> = keys.iter().map(|v| self.key(mem, *v).kept()).collect();
                     let list = List::default().extend(mem, keys);
                     let left_out = Row::value(Row::of(mem, list));
@@ -1574,7 +1715,7 @@ impl<'s> Interpreter<'s> {
                         let id = object.own_cell(function::CODE).as_int();
                         let outer = object.own_cell(function::ENVIRONMENT);
                         let called = made_code!(id.expect("a function has its code"));
-                        if !called.plain {
+                        if !called.plain || self.leaves_realm(mem, object) {
                             invoke!(from, count, at!(from + 1), Value::UNDEFINED);
                         }
                         code = called;
@@ -1597,6 +1738,7 @@ impl<'s> Interpreter<'s> {
                     if let (Some(r), Some(object)) = (r, object)
                         && object.is(Class::Native)
                         && self.store.tables.is_now(object)
+                        && !self.leaves_realm(mem, object)
                     {
                         let first = from as usize + 1;
                         let given = &frame[first..first + 1 + count as usize];
@@ -1630,8 +1772,11 @@ impl<'s> Interpreter<'s> {
                     };
                     let quick =
                         called.filter(|code| code.constructs && code.simple && !code.derived);
+                    let quick =
+                        quick.filter(|_| r.is_none_or(|r| !self.leaves_realm(mem, mem.get(r))));
                     let (Some(r), Some(called)) = (r, quick) else {
-                        if !is_constructor(self, mem, callee) {
+                        // Whether an unknown is one is seen as it is called.
+                        if as_unknown(callee).is_none() && !is_constructor(self, mem, callee) {
                             let name = self.callee_text(mem, running(mem, frame), pc as u32 - 1);
                             let name = name.unwrap_or_else(|| self.show(mem, callee));
                             type_error!("{name} is not a constructor");
@@ -1787,9 +1932,15 @@ impl<'s> Interpreter<'s> {
     }
 }
 
-/// The calls of the page that the path stands in, the innermost first: the number of each one's code and how far it is. The
-/// machines that run for them are none.
+/// The calls of the page that the path stands in, the innermost first: the number of each one's code and the instruction that it runs.
+/// The machines that run for them are none.
 pub fn calls<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u32)> + 'a {
+    // A machine may stand on a call that ran none yet.
+    going_on(mem, stack).map(|(code, next)| (code, next.saturating_sub(1)))
+}
+
+/// The same, with the instruction that each goes on with.
+fn going_on<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u32)> + 'a {
     let first = (stack.size() > 0).then(|| stack.running());
     let frames = std::iter::successors(first, |frame| stack.caller(mem, *frame));
     frames.filter_map(|frame| {
@@ -1799,8 +1950,17 @@ pub fn calls<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u
         }
         let resting = cell(cell::PC).as_int();
         let resting = resting.expect("a frame says where it goes on") as u32;
-        Some((code_of(mem, cell(cell::FUNCTION)), resting - 1))
+        Some((code_of(mem, cell(cell::FUNCTION)), resting))
     })
+}
+
+/// The place in the code that a path rests at with a question, or none outside of all scripts.
+pub fn asks_at(mem: &Mem, stack: &Stack) -> Option<(u32, u32)> {
+    let (code, next) = going_on(mem, stack).next()?;
+    // An instruction that asks is run again, and one that a machine works for is behind it.
+    let cell = stack.cell(mem, stack.running(), machine::cell::MACHINE as usize);
+    let is_machine = cell.as_int().is_some();
+    Some((code, next.saturating_sub(is_machine.into())))
 }
 
 /// Where a function's frame goes on.

@@ -1,6 +1,7 @@
 //! Gradients: the colour at a point, in numbers of 32 bits as Skia's raster pipeline computes them (`SkGradientBaseShader.cpp` and
 //! the stages of `SkRasterPipeline_opts.h`) on a processor that multiplies and adds with one rounding.
 
+use crate::circles::{self, Circles};
 use crate::lanes::{Lanes, Once, alone, lanes};
 use crate::matrix::{Matrix, NEARLY};
 use crate::path::Point;
@@ -27,6 +28,8 @@ pub enum Line {
     Linear(Point, Point),
     /// From a point outwards, to a circle of this radius.
     Radial(Point, f32),
+    /// From a circle to another, of these middles and radii.
+    Circles([Point; 2], [f32; 2]),
     /// Around a point, from the right by the bottom; between two parts of a turn.
     Conic(Point, [f32; 2]),
 }
@@ -53,6 +56,7 @@ enum Ramp {
 pub struct Shades {
     line: Line,
     to_unit: Matrix,
+    circles: Option<Circles>,
     spread: Spread,
     ramp: Ramp,
     premultiplies: bool,
@@ -80,6 +84,7 @@ impl Gradient {
         let has_length = match self.line {
             Line::Linear(from, to) => length(from, to) > SAME,
             Line::Radial(_, radius) => radius > SAME,
+            Line::Circles(middles, radii) => Circles::new(middles, radii).is_some(),
             Line::Conic(_, [from, to]) => (to - from) * 360.0 > SAME,
         };
         if !has_length {
@@ -94,14 +99,22 @@ impl Gradient {
         };
         let stops = self.stops.iter();
         let stops = stops.map(|(at, color)| (*at, premultiplied(*color)));
-        let is_opaque = self.stops.iter().all(|(_, color)| color[3] == 1.0);
+        // Between two circles there may be points that have no colour.
+        let is_opaque = self.stops.iter().all(|(_, color)| color[3] == 1.0)
+            && !matches!(self.line, Line::Circles(..));
         let spread = match self.line {
             Line::Conic(_, [from, to]) if from <= 0.0 && to >= 1.0 => Spread::Clamp,
             _ => self.spread,
         };
+        let circles = match self.line {
+            Line::Circles(middles, radii) => Circles::new(middles, radii),
+            _ => None,
+        };
+        let own = circles.map_or_else(|| to_unit(self.line), |(_, map)| map);
         Made::Shades(Shades {
             line: self.line,
-            to_unit: to_unit(self.line).after(&inverse),
+            to_unit: own.after(&inverse),
+            circles: circles.map(|(of, _)| of),
             spread,
             ramp: ramp(stops.collect(), spread),
             premultiplies: !is_opaque && !self.premultiplied,
@@ -118,26 +131,12 @@ fn length(from: Point, to: Point) -> f32 {
 /// The map after which the place is x, or the distance from the middle, or the angle there.
 fn to_unit(line: Line) -> Matrix {
     match line {
-        Line::Linear(from, to) => {
-            let by = 1.0 / length(from, to);
-            let (x, y) = ((to.x - from.x) * by, (to.y - from.y) * by);
-            // The turn about `from` that takes the line to the axis, and then from there to 0.
-            let (sine, cosine) = (-y, x);
-            let rest = 1.0 - cosine;
-            let turn = Matrix {
-                a: cosine,
-                c: -sine,
-                e: sine * from.y + rest * from.x + -from.x,
-                b: sine,
-                d: cosine,
-                f: -sine * from.x + rest * from.y + -from.y,
-            };
-            Matrix::scale(by, by).after(&turn)
-        }
+        Line::Linear(from, to) => circles::to_axis(from, to),
         Line::Radial(middle, radius) => {
             let by = 1.0 / radius;
             Matrix::scale(by, by).after(&Matrix::shift(-middle.x, -middle.y))
         }
+        Line::Circles(..) => unreachable!("these have a map of their own"),
         Line::Conic(middle, _) => Matrix::shift(-middle.x, -middle.y),
     }
 }
@@ -248,13 +247,19 @@ impl Shades {
             true => lanes(|i| x[i] + m.e),
             false => along(m.a, m.c, m.e),
         };
-        let mut t = across;
+        let (mut t, mut is_there) = (across, [true; N]);
         if !matches!(self.line, Line::Linear(..)) {
             let down = match is_shift {
                 true => [y + m.f; N],
                 false => along(m.b, m.d, m.f),
             };
             t = match self.line {
+                Line::Circles(..) => {
+                    let of = self.circles.as_ref().expect("it has them");
+                    let places = of.places(&across, &down);
+                    is_there = std::array::from_fn(|i| !places[i].is_nan());
+                    lanes(|i| if is_there[i] { places[i] } else { 0.0 })
+                }
                 Line::Conic(_, [from, to]) => {
                     let by = 1.0 / (to - from);
                     let of = lanes(|i| turn(across[i], down[i]));
@@ -316,6 +321,11 @@ impl Shades {
             let alpha = color[3];
             for channel in &mut color[..3] {
                 *channel = lanes(|i| channel[i] * alpha[i]);
+            }
+        }
+        if is_there != [true; N] {
+            for channel in &mut color {
+                *channel = lanes(|i| if is_there[i] { channel[i] } else { 0.0 });
             }
         }
         color

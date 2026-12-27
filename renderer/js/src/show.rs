@@ -82,7 +82,7 @@ impl Interpreter<'_> {
             }
         }
         let object = mem.get(r);
-        if object.is_callable() {
+        if object.is_callable() && !object.is_undetectable() {
             return self.function_text(mem, r);
         }
         let to_text = self.peek(mem, r, Name::TO_STRING);

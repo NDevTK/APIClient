@@ -9,8 +9,11 @@ use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::forbidden_header::forbidden_request_header;
+use apiclient_zone::request_referrer::ReferrerPolicy;
 
-use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response};
+use url::Url;
+
+use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
 
 /// Fetch §2.2.1 Methods and §2.2.2 Headers: whether bytes are an HTTP token, as a method and a header's name are.
 fn is_token(bytes: &[u8]) -> bool {
@@ -31,11 +34,14 @@ fn is_value(bytes: &[u8]) -> bool {
 /// Residual: a referrer policy that a `<meta>`, the request itself or an element states is not looked at, which `Ask` has no place
 /// for. The next diff gives it one. It shows as a `Referer` where the page asks for none.
 ///
-/// `is_visited`: whether the person has the page before them. What it asks for once they left it is no act of the visit.
+/// `sheet`: the style sheet that names what is asked for, by the zone's own record. Chrome 159 has one that it imports by the document's
+/// policy where its reply states none, and a font or an image by the default one.
+///
+/// `is_visits`: whether the renderer that asks runs the visit, whose requests are the person's.
 pub fn request(
     asked: &Asked,
-    document: &DocumentRecord,
-    is_visited: bool,
+    (document, sheet): (&DocumentRecord, Option<&Sheet>),
+    is_visits: bool,
     not_before: Instant,
 ) -> Result<FetchRequest, String> {
     let mut forbidden = ["CONNECT", "TRACE", "TRACK"].iter();
@@ -55,8 +61,11 @@ pub fn request(
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
     }
-    // The visit's own act, by this browser, is the person's; what another path asks is the tool's.
-    let own = is_visited && !asked.way.forced && !asked.way.pinned;
+    // The visit's own act, by this browser, is the person's; what the solver's renderer asks is the tool's.
+    let own = is_visits;
+    if own && (asked.way.forced || asked.way.pinned) {
+        return Err("a request of another path from the visit's renderer".into());
+    }
     let role = if own { Role::Person } else { Role::Solving };
     // What a path computed from a text that is not the visit's holds an example.
     let bytes = if own { Bytes::Concrete } else { Bytes::Example };
@@ -64,20 +73,23 @@ pub fn request(
     Ok(FetchRequest {
         method: asked.method.clone(),
         url: asked.address.clone(),
-        destination: asked.destination.name().to_owned(),
+        destination: destination(&asked.destination),
         mode: match asked.mode {
             Mode::SameOrigin => fetch_metadata::Mode::SameOrigin,
             Mode::NoCors => fetch_metadata::Mode::NoCors,
             Mode::Cors => fetch_metadata::Mode::Cors,
+            // What it brings is this renderer's to read, so it goes to no other origin on its way: see `is_far`.
+            Mode::Navigate => fetch_metadata::Mode::SameOrigin,
         },
-        credentials: match asked.credentials {
-            Credentials::Omit => "omit",
-            Credentials::SameOrigin => "same-origin",
-            Credentials::Include => "include",
-        }
-        .to_owned(),
-        referrer: document.url.clone(),
-        referrer_policy: document.referrer_policy,
+        credentials: asked.credentials.clone(),
+        referrer: Some(sheet.map_or(&document.url, |sheet| &sheet.address).clone()),
+        referrer_policy: match sheet {
+            None => document.referrer_policy,
+            Some(sheet) => sheet.policy.unwrap_or(match asked.destination {
+                Destination::Style => document.referrer_policy,
+                _ => ReferrerPolicy::default(),
+            }),
+        },
         page_headers: headers
             .map(|(name, value)| (name.clone().into_bytes(), value.clone(), bytes))
             .collect(),
@@ -109,8 +121,64 @@ pub fn request(
         user_activation: false,
         asker: role.into(),
         asks_redirects: asked.redirect != Redirect::Follow,
+        is_prefetch: asked.is_prefetch,
         keepalive: false,
     })
+}
+
+/// Whether it asks for the document of a frame that is none for the renderer of this page: it is of another origin, or of one that is no
+/// one else's.
+pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
+    let Some(frame) = &asked.frame else {
+        return false;
+    };
+    let is_alone = frame.sandbox.as_ref().is_some_and(|words| {
+        let mut words = words.split_ascii_whitespace();
+        !words.any(|word| word.eq_ignore_ascii_case("allow-same-origin"))
+    });
+    let is_near = |url: Url| origin_of_url(&url) == page.origin;
+    is_alone || !Url::parse(&asked.address, None).is_some_and(is_near)
+}
+
+/// A style sheet that a renderer was given, as the zone has it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Sheet {
+    /// The last of its URL list, which a page does not learn of one of another origin.
+    address: String,
+    /// What its reply states.
+    policy: Option<ReferrerPolicy>,
+}
+
+impl Sheet {
+    /// The one that the outcome of a request brings.
+    pub fn of(asked: &Asked, outcome: &Outcome) -> Option<Sheet> {
+        let Outcome::Response(response) = outcome else {
+            return None;
+        };
+        let is_one = asked.destination == Destination::Style;
+        is_one.then(|| Sheet {
+            address: response.url_list.last().cloned().expect("it has one"),
+            policy: stated_policy(&response.headers),
+        })
+    }
+}
+
+/// The destinations that a page's own requests have, among the standard's.
+pub fn destination(of: &Destination) -> fetch_metadata::Destination {
+    use fetch_metadata::Destination as To;
+    match of {
+        Destination::None => To::None,
+        Destination::Script => To::Script,
+        Destination::Image => To::Image,
+        Destination::Style => To::Style,
+        Destination::Json => To::Json,
+        Destination::Text => To::Text,
+        Destination::Font => To::Font,
+        Destination::Track => To::Track,
+        Destination::Frame => To::IFrame,
+        Destination::Audio => To::Audio,
+        Destination::Video => To::Video,
+    }
 }
 
 /// What the renderer is sent of the outcome of the fetch for `asked`: what a script or the element that asked may use, and nothing
@@ -180,7 +248,11 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         // No script reads it, and an element uses its status and its body.
         "opaque" if asked.destination == Destination::None => nothing(),
         "opaque" => Reply {
-            address: String::new(),
+            // What a style sheet names is relative to where it came from, which no script is told.
+            address: match asked.destination {
+                Destination::Style => whole.address.clone(),
+                _ => String::new(),
+            },
             redirected: false,
             filter: Filter::Opaque,
             ..whole
@@ -190,9 +262,9 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
-    use apiclient_messages::{Cache, Document, Request, Way};
+    use apiclient_messages::{Cache, Document, FrameOf, Request, Str, Way};
     use apiclient_net::Header;
     use apiclient_zone::egress_policy::DocRecord;
 
@@ -213,7 +285,7 @@ mod tests {
         }
     }
 
-    fn asked() -> Asked {
+    pub fn asked() -> Asked {
         Asked {
             document: Document(1),
             request: Request(1),
@@ -229,6 +301,9 @@ mod tests {
             cache: Cache::Default,
             redirect: Redirect::Follow,
             destination: Destination::None,
+            sheet: None,
+            is_prefetch: false,
+            frame: None,
             integrity: String::new(),
             headers: vec![("X-A".to_owned(), b"1".to_vec())],
             body: Some(b"{}".to_vec()),
@@ -262,7 +337,7 @@ mod tests {
     #[test]
     fn a_request_is_judged_by_its_way() {
         let now = Instant::now();
-        let own = request(&asked(), &document(), true, now).expect("a request");
+        let own = request(&asked(), (&document(), None), true, now).expect("a request");
         assert_eq!(
             (own.provenance, own.pinned),
             (Reach::Derived, Pinned::Unpinned)
@@ -277,18 +352,49 @@ mod tests {
             forced: true,
             pinned: true,
         };
-        let other = request(&Asked { way, ..asked() }, &document(), true, now).expect("a request");
+        let other =
+            request(&Asked { way, ..asked() }, (&document(), None), false, now).expect("a request");
         assert_eq!(
             (other.provenance, other.pinned),
             (Reach::Forced, Pinned::Pinned)
         );
         assert_eq!(other.asker, Role::Solving.into());
-        let left = request(&asked(), &document(), false, now).expect("a request");
+        let left = request(&asked(), (&document(), None), false, now).expect("a request");
         assert_eq!(left.asker, Role::Solving.into());
         assert_eq!(
             (other.address, other.body_class),
             (Bytes::Example, Body::Example)
         );
+    }
+
+    /// What a style sheet names says that sheet as where it comes from, by the zone's record of it.
+    #[test]
+    fn a_sheet_is_where_what_it_names_comes_from() {
+        let now = Instant::now();
+        let of = |destination, policy| {
+            let sheet = Sheet {
+                address: "https://cdn.test/a.css".to_owned(),
+                policy,
+            };
+            let named = Asked {
+                destination,
+                body: None,
+                method: "GET".to_owned(),
+                ..asked()
+            };
+            let page = DocumentRecord {
+                referrer_policy: ReferrerPolicy::Origin,
+                ..document()
+            };
+            let own = request(&named, (&page, Some(&sheet)), true, now).expect("a request");
+            assert_eq!(own.referrer.as_deref(), Some(&sheet.address[..]));
+            own.referrer_policy
+        };
+        assert_eq!(of(Destination::Style, None), ReferrerPolicy::Origin);
+        assert_eq!(of(Destination::Font, None), ReferrerPolicy::default());
+        let said = Some(ReferrerPolicy::NoReferrer);
+        assert_eq!(of(Destination::Style, said), ReferrerPolicy::NoReferrer);
+        assert_eq!(of(Destination::Font, said), ReferrerPolicy::NoReferrer);
     }
 
     /// A renderer that asks for what no page can is none of ours any more.
@@ -314,10 +420,40 @@ mod tests {
             method("GET"),
         ] {
             assert!(
-                request(&wrong, &document(), true, Instant::now()).is_err(),
+                request(&wrong, (&document(), None), true, Instant::now()).is_err(),
                 "{wrong:?}"
             );
         }
+    }
+
+    /// The document of a frame comes to the renderer that asks at its own origin alone.
+    #[test]
+    fn a_far_document_is_none_for_this_renderer() {
+        let goes = |address: &str, sandbox: Option<&str>| {
+            let sandbox = sandbox.map(|of| Str::new(of).expect("it is short"));
+            let asked = Asked {
+                address: address.to_owned(),
+                destination: Destination::Frame,
+                mode: Mode::Navigate,
+                frame: Some(FrameOf {
+                    name: Str::new("").expect("it is short"),
+                    sandbox,
+                    allow: Str::new("").expect("it is short"),
+                    policy: Str::new("").expect("it is short"),
+                    replaces: true,
+                }),
+                ..asked()
+            };
+            is_far(&asked, &document())
+        };
+        assert!(!goes("https://a.test/x", None));
+        assert!(!goes(
+            "https://a.test/x",
+            Some("allow-scripts ALLOW-same-origin")
+        ));
+        assert!(goes("https://a.test/x", Some("allow-scripts")));
+        assert!(goes("https://b.test/x", None) && goes("http://a.test/x", None));
+        assert!(goes("about:srcdoc", Some("")) && goes("data:text/html,a", None));
     }
 
     #[test]

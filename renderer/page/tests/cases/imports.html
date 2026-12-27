@@ -1,0 +1,41 @@
+<!doctype html><script>/*print*/</script>
+<script>
+const hears = name => `onload="print('${name}', 'load')" onerror="print('${name}', 'error')"`;
+const color = name => getComputedStyle(document.getElementById(name)).color;
+document.addEventListener("DOMContentLoaded", () => print("read"));
+addEventListener("load", () => print("loaded"));
+document.write(`<link rel=stylesheet href="imports/a.css?100" ${hears("a")}>
+<style ${hears("empty")}></style><style ${hears("plain")}>i {}</style><style ${hears("bad")}>@import "http://[";</style>
+<style ${hears("unsupported")}>@import "imports/none.css" supports(foo: bar);</style>`);
+</script>
+<style onload="print('style', 'load')">@layer first, second; @import "imports/layers.css?700" layer(second); @import "imports/one.css?750" screen;
+  @layer first { #l { color: rgb(0, 0, 8) } } @layer second { #l { font-size: 3px } }</style>
+<link rel=stylesheet href="imports/broken.css?1100" onload="print('broken', 'load')" onerror="print('broken', 'error')">
+<p id=p>p</p><p id=l>l</p><p id=d>d</p><p id=o>o</p><b id=b>b</b>
+<script>
+print("script", color("p"), color("o"));
+const style = name => getComputedStyle(document.getElementById(name));
+print(style("p").marginTop, style("p").paddingTop, style("p").paddingLeft, style("d").paddingLeft, style("d").backgroundImage.slice(-17));
+print(style("l").color, style("l").fontSize);
+addEventListener("load", () => {
+  const put = document.createElement("style");
+  put.textContent = '@import "imports/put.css?100"; u {}';
+  put.onload = () => {
+    print("put", put.sheet.cssRules.length, color("b"));
+    if (put.sheet.cssRules.length > 2) { return; }
+    put.sheet.insertRule('@import "imports/one.css?200";', 0);
+    print(put.sheet.cssRules[0].cssText);
+  };
+  document.head.append(put);
+  print("before", color("b"));
+  const twice = document.createElement("style");
+  twice.onload = () => print("twice", twice.sheet.cssRules.length);
+  document.head.append(twice);
+  setTimeout(() => { twice.textContent = '@import "imports/put.css?100"; s {}'; }, 600);
+  setTimeout(() => { const gone = document.createElement("style"); gone.onload = () => print("gone"); gone.textContent = '@import "imports/one.css?333";';
+    document.head.append(gone); gone.remove();
+    const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "imports/e.css?50"; link.onload = () => print("link");
+    document.head.append(link); link.remove(); }, 800);
+  setTimeout(() => print("end"), 1300);
+});
+</script>

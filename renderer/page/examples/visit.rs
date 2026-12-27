@@ -3,6 +3,9 @@
 //! A script that comes to what is not built ends there, and the page goes on with the next. Any other request fails, and five
 //! seconds of the page's clock are enough.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
@@ -28,6 +31,7 @@ fn main() {
     let markup = std::fs::read(&file).expect("a file that is read");
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
+    pages.measures_with(Box::new(ahem::Ahem::read()));
     pages.prints_errors = true;
     let heap = renderer_page::heap(1 << 31);
     let mut world = World::new(&heap);
@@ -42,7 +46,7 @@ fn main() {
         let rest = pages.run(&mut world, &mut work);
         done += work.charged();
         let gap = match rest {
-            Rest::Quantum | Rest::Script(Script::Quantum) => None,
+            Rest::Frame | Rest::Quantum | Rest::Script(Script::Quantum) => None,
             Rest::Full | Rest::Script(Script::Full) => {
                 world.collect();
                 assert!(heap.has_room(), "the page takes 2 GB");
@@ -55,7 +59,7 @@ fn main() {
                 renderer_js::pattern::make(&store, id, u32::MAX >> 1);
                 None
             }
-            Rest::Script(Script::Read { text, entry }) => {
+            Rest::Script(Script::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX >> 1).err()
             }
             Rest::Script(Script::Gap(what)) => Some(what),
@@ -65,7 +69,11 @@ fn main() {
                 None
             }
             Rest::Script(rest) => panic!("a page without questions rests at {rest:?}"),
-            Rest::Write { .. } | Rest::Goes { .. } | Rest::Leaves(_) | Rest::Fired(_) => None,
+            Rest::Write { .. }
+            | Rest::Goes { .. }
+            | Rest::Leaves(_)
+            | Rest::Fired(_)
+            | Rest::Acts(_) => None,
             Rest::Ask(asked) => {
                 let address = pages.sent(&world, asked).address;
                 let answer = match files.iter().find(|file| file.0 == address) {
@@ -81,7 +89,7 @@ fn main() {
                         Answer::Failed
                     }
                 };
-                pages.answer(&mut world, asked.id, answer);
+                pages.answer(&mut world, asked.id, asked.id, answer);
                 None
             }
             // A page that waits for nothing but time after its load event goes on without end.

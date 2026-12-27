@@ -4,6 +4,8 @@ use crate::address::{self, Resolved};
 use crate::control;
 use crate::details;
 use crate::event;
+use crate::focus;
+use crate::frames;
 use crate::history;
 use crate::member::{Built, steps, web};
 use crate::mouse;
@@ -17,6 +19,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -101,19 +104,30 @@ fn does(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, target: Ref<Node
     } else if states.is_one(r, &["label"]) {
         let control = states.labeled(r).filter(|_| !is_below(is_interactive));
         control.map(Does::Labels)
-    } else if states.is_one(r, &["summary"]) {
-        let details = states
-            .parent(r)
-            .filter(|r| states.is_one(*r, &["details"]))?;
-        let is_first = states
-            .tree(details)
-            .skip(1)
-            .find(|r| states.is_one(*r, &["summary"]) && states.parent(*r) == Some(details))
-            == Some(r);
-        (is_first && !is_below(is_control)).then_some(Does::Unfolds(details))
     } else {
-        None
+        let details = states.folds(r).filter(|_| !is_below(is_control));
+        details.map(Does::Unfolds)
     }
+}
+
+/// What a click of the person on an element is good for.
+pub struct Use {
+    /// Whether it follows a link whose address is from outside, or submits a form.
+    pub sends: bool,
+    /// Whether it does anything by itself, or is a control: a person would click it.
+    pub is_used: bool,
+}
+
+pub fn use_of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Use {
+    let store: &Store = interpreter.store;
+    let does = does(interpreter, mem, r, r);
+    let sends = match does {
+        Some(Does::Goes(address)) => text::has_parts(store, mem, address),
+        Some(Does::Submits(_)) => true,
+        _ => false,
+    };
+    let is_used = does.is_some() || is_interactive(States { store, mem }, r);
+    Use { sends, is_used }
 }
 
 /// HTML §3.2.5.2.7 Interactive content.
@@ -225,10 +239,19 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
                 let given = [Value::object(form), Value::object(this), Value::TRUE];
                 s.run_last(web(store).submit, given)
             }
+            // Chrome 159 gives the control the focus, whoever clicked the label.
             Some(Does::Labels(control)) => {
-                let click = mouse::click(s.interpreter, s.mem);
-                mouse::follow(s.mem, click, event);
-                click_on(s, control, click, CLICKED)
+                if !need!(focus::is_focusable(s, control)) {
+                    return s.to(FOLLOWS);
+                }
+                let is_seen = focus::takes_text(States { store, mem: s.mem }, control);
+                let flags = Value::int(if is_seen { 0 } else { focus::UNSEEN });
+                s.run(
+                    web(store).refocus,
+                    [Value::object(control), flags],
+                    OWN,
+                    FOLLOWS,
+                )
             }
             Some(Does::Unfolds(details)) => {
                 let is_open = details::is_open(s.interpreter, s.mem, details);
@@ -238,6 +261,14 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
             Some(Does::Checks | Does::Chooses) | None => Next::Return(Value::UNDEFINED),
         },
         1 => go(s, this, event),
+        FOLLOWS => {
+            let Some(Does::Labels(control)) = does(s.interpreter, s.mem, this, target) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            let click = mouse::click(s.interpreter, s.mem);
+            mouse::follow(s.interpreter.store, s.mem, click, event);
+            click_on(s, control, click, CLICKED)
+        }
         // `input` was fired, and `change` comes behind it.
         2 => tell(s, this, "change", 0, 3),
         CLICKED => {
@@ -251,6 +282,8 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
 
 /// The stage of `activate` behind the click on a label's control.
 const CLICKED: i32 = 4;
+/// Its stage in front of that click.
+const FOLLOWS: i32 = 5;
 
 /// Fires the events for a box or a radio button that a click changed.
 fn checked(s: &mut Step<'_, '_>, this: Ref<Node>) -> Next {
@@ -321,8 +354,6 @@ fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
 
 /// What a link, an area or a form says of its navigation, with the target that a button gave it: §4.2.3 "get an element's target", §7.3.1.7 "choose a navigable",
 /// §4.6.5 "get an element's noopener", §4.6.7.13 and §4.6.7.14, the link types `noopener` and `noreferrer`.
-///
-/// Residual: `_parent` and `_top` are the window itself, since a document is the only one of its window until iframes have theirs.
 pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
     let store: &Store = s.interpreter.store;
     let get = |r, name| {
@@ -338,7 +369,8 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
     let lowered = window.to_ascii_lowercase();
     if is_dangling || lowered == "_blank" {
         "_blank".clone_into(&mut window);
-    } else if ["_self", "_parent", "_top"].contains(&&lowered[..])
+    } else if lowered == "_self"
+        || frames::is_top(s.interpreter, s.mem) && ["_parent", "_top"].contains(&&lowered[..])
         || window == window::target_name(s.interpreter, s.mem)
     {
         window.clear();

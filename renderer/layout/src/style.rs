@@ -1,10 +1,12 @@
 //! What layout reads of a style, as numbers and words of its own. Two styles that differ in nothing here lay a box out alike, so a box
 //! goes by these and not by its style (docs/renderer-design.md §15).
 
+use crate::counters::{self, Says};
+use crate::grid::style::{Grid, GridLine, Lines};
 use crate::store::{One, Ones};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
-use renderer_content::store::Store;
+use renderer_content::store::{Name, Store};
 use renderer_css::grammar::Grammar;
 use renderer_css::numeric::Unit;
 use renderer_css::style::{Computed, Style};
@@ -96,6 +98,14 @@ pub enum Position {
     Sticky,
 }
 
+/// Which boxes that are out of the flow a box is the containing block of.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Holds {
+    None,
+    Absolute,
+    All,
+}
+
 /// css-overflow-3 §3.1; `clip` is `Visible` to layout.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Overflow {
@@ -128,7 +138,13 @@ pub struct BoxStyle {
     pub outer: Outer,
     pub inner: Inner,
     pub is_list_item: bool,
+    /// It is the marker beside a list item: see `lists`.
+    pub is_marker: bool,
     pub position: Position,
+    /// But for what `will-change` says, which is in that of a box: see `Holds::of`.
+    pub holds: Holds,
+    /// It was inline before it was taken out of the flow, so it would stand in a line.
+    pub was_inline: bool,
     pub float: Side,
     /// `clear`: left and right.
     pub clear: [bool; 2],
@@ -148,10 +164,116 @@ pub struct BoxStyle {
     pub bar: LayoutUnit,
     pub ratio: Option<(Float, bool)>,
     pub align: VerticalAlign,
+    /// css-inline-3 §4.2.1 `baseline-source`: which baseline it has as a box in a line, the first or the last. None: its lower edge.
+    pub source: Option<usize>,
     /// It is the root or its body in quirks mode, which are as high as what is around them where nothing says how high.
     pub fills: bool,
     /// CSS 2 §9.2.1.1: percentages in it are of the box around it.
     pub is_anonymous: bool,
+    /// css-contain-2 §3.1 Size Containment: how wide and how high its content is taken to be, whatever is in it.
+    pub contained: [Option<LayoutUnit>; 2],
+    /// §3.3 Layout Containment.
+    pub is_alone: bool,
+    /// css-contain-3 §4.1 `content-visibility: hidden`: nothing in it is painted or hit. It is laid out all the same, for who asks for a
+    /// place in it.
+    pub skips: bool,
+    /// How it lays out its items, of a flex container, and what it says as an item itself.
+    pub flex: Option<Flex>,
+    /// The same of a grid container.
+    pub grid: Option<Arc<Grid>>,
+    pub item: ItemStyle,
+}
+
+/// css-align-3 §4 to §6: where items or lines go in what is left of an axis.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Align {
+    /// `normal`.
+    Normal,
+    Stretch,
+    Start,
+    End,
+    /// Those of the item, whose text may go another way than its container's: see `Align::of_item`.
+    SelfStart,
+    SelfEnd,
+    /// The start and the end of the flex container's own axis.
+    FlexStart,
+    FlexEnd,
+    Center,
+    Left,
+    Right,
+    Baseline,
+    LastBaseline,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+}
+
+impl Align {
+    /// css-align-3 §4.1 `self-start` and `self-end` of an item, along the axis 0 across or 1 down.
+    pub(crate) fn of_item(self, axis: usize, is_rtl: bool) -> Align {
+        match (self, axis) {
+            (Align::SelfStart, 1) => Align::Start,
+            (Align::SelfEnd, 1) => Align::End,
+            (Align::SelfStart, _) if is_rtl => Align::Right,
+            (Align::SelfStart, _) => Align::Left,
+            (Align::SelfEnd, _) if is_rtl => Align::Left,
+            (Align::SelfEnd, _) => Align::Right,
+            _ => self,
+        }
+    }
+}
+
+/// An alignment, and whether it is `safe`: what is larger than its place begins with it.
+pub type Aligned = (Align, bool);
+
+/// css-flexbox-1 §5 and §8, and css-align-3 §8 Gaps Between Boxes.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Flex {
+    pub is_column: bool,
+    pub is_reversed: bool,
+    pub wraps: bool,
+    /// `wrap-reverse`.
+    pub is_wrap_reversed: bool,
+    pub justify: Aligned,
+    pub items: Aligned,
+    pub lines: Aligned,
+    /// Between columns, and between rows.
+    pub gaps: [Length; 2],
+}
+
+/// css-flexbox-1 §5.4 and §7.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct ItemStyle {
+    pub order: i32,
+    pub grow: Float,
+    pub shrink: Float,
+    pub basis: Basis,
+    /// None for `auto`: `justify-self` and `align-self`.
+    pub justify: Option<Aligned>,
+    pub align: Option<Aligned>,
+    /// css-grid-2 §8.3: between which lines it stands, where it says any.
+    pub lines: Option<Arc<Lines>>,
+}
+
+impl Default for ItemStyle {
+    fn default() -> ItemStyle {
+        ItemStyle {
+            order: 0,
+            grow: Float::of(0.0),
+            shrink: Float::of(1.0),
+            basis: Basis::Of(Size::Auto),
+            justify: None,
+            align: None,
+            lines: None,
+        }
+    }
+}
+
+/// `flex-basis`, where `auto` is the item's own size.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Basis {
+    Content,
+    Of(Size),
 }
 
 /// CSS 2 §10.8.1 `vertical-align`.
@@ -227,12 +349,94 @@ pub struct Font {
     /// In percent.
     pub stretch: Float,
     pub is_italic: bool,
+    /// css-fonts-4 §8.2 `font-optical-sizing`: whether a font with the axis `opsz` is taken at the text's size.
+    pub is_optical: bool,
+    /// §8.3 `font-variation-settings`: axes and their values.
+    pub axes: Vec<([u8; 4], Float)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Family {
     Named(String),
     Generic(&'static str),
+    /// Those of the page's own by this name that match the text's style the best, the last of a page first. A character has the first of
+    /// them that is for it.
+    Page(Arc<[PageFace]>),
+}
+
+/// css-fonts-4 §4 Font Resources: a face that a page has by itself.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct PageFace {
+    /// By which who gave it knows it.
+    pub number: u32,
+    /// Its bytes, once they are there, as `FaceTable` numbers them.
+    pub file: Option<u64>,
+    /// The least and the greatest of each that it is for, the width in percent.
+    pub weight: [Float; 2],
+    pub stretch: [Float; 2],
+    pub is_italic: bool,
+    /// §4.5 Character range: the characters that it is for, or none for all.
+    pub ranges: Option<Arc<[(u32, u32)]>>,
+}
+
+impl PageFace {
+    pub fn is_for(&self, c: char) -> bool {
+        let c = u32::from(c);
+        let ranges = self.ranges.as_ref();
+        ranges.is_none_or(|all| all.iter().any(|(from, to)| (*from..=*to).contains(&c)))
+    }
+}
+
+/// The faces of a page by the names of their families in lower case, in the order of the page.
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+pub struct PageFaces(pub Vec<(String, Vec<PageFace>)>);
+
+impl PageFaces {
+    /// §5.2 Matching font styles: by the width, then the slant, then the weight.
+    fn matching(&self, name: &str, font: &Font) -> Option<Family> {
+        let name = name.to_lowercase();
+        let (_, all) = self.0.iter().find(|(own, _)| *own == name)?;
+        /// How far a value is from a range: what is on the side that is looked at first is nearer than all on the other.
+        fn far([from, to]: [Float; 2], at: f32, is_less_first: bool) -> f32 {
+            let (from, to) = (from.get(), to.get());
+            let (by, is_first) = match () {
+                () if at < from => (from - at, !is_less_first),
+                () if at > to => (at - to, is_less_first),
+                () => return 0.0,
+            };
+            if is_first { by } else { by + 1e5 }
+        }
+        let least = |far: &dyn Fn(&PageFace) -> f32, of: Vec<&PageFace>| -> Vec<PageFace> {
+            let least = of
+                .iter()
+                .map(|face| far(face))
+                .fold(f32::INFINITY, f32::min);
+            let of = of.into_iter().filter(|face| far(face) == least);
+            of.cloned().collect()
+        };
+        let (stretch, weight) = (font.stretch.get(), font.weight.get());
+        let all = least(
+            &|face| far(face.stretch, stretch, stretch <= 100.0),
+            all.iter().collect(),
+        );
+        let slant = |face: &PageFace| f32::from(u8::from(face.is_italic != font.is_italic));
+        let all = least(&slant, all.iter().collect());
+        let mut all = least(
+            &|face| {
+                // From 400 to 500 those up to 500 come first.
+                let [from, _] = face.weight;
+                let is_near =
+                    (400.0..=500.0).contains(&weight) && from.get() > weight && from.get() <= 500.0;
+                match is_near {
+                    true => from.get() - weight,
+                    false => far(face.weight, weight, weight <= 500.0) * 2.0,
+                }
+            },
+            all.iter().collect(),
+        );
+        all.reverse();
+        Some(Family::Page(all.into()))
+    }
 }
 
 /// What layout reads of one style.
@@ -240,6 +444,8 @@ pub enum Family {
 pub struct Styled {
     pub own: One<BoxStyle>,
     pub text: One<TextStyle>,
+    /// What it says of counters, if anything.
+    pub counts: Option<Arc<Vec<(Name, Says)>>>,
 }
 
 /// Every such value once, so that they are compared by their places.
@@ -247,22 +453,55 @@ pub struct Styled {
 pub struct Styles {
     boxes: Ones<BoxStyle>,
     texts: Ones<TextStyle>,
-    /// By the places of the styles, which stand beside them.
-    read: HashMap<usize, (Arc<Style>, Styled), Seeded>,
+    /// The page's faces, and their number among all that it had.
+    faces: (Arc<PageFaces>, u32),
+    known: HashMap<Arc<PageFaces>, u32, Seeded>,
+    /// By the places of the styles, which stand beside them, and by the number of the faces.
+    read: HashMap<(usize, u32), (Arc<Style>, Styled), Seeded>,
 }
 
 impl Styles {
     pub fn of(&mut self, store: &Store, style: &Arc<Style>) -> Styled {
-        let place = Arc::as_ptr(style) as usize;
+        let place = (Arc::as_ptr(style) as usize, self.faces.1);
         if let Some((_, styled)) = self.read.get(&place) {
             return styled.clone();
         }
+        let mut own = BoxStyle::of(style);
+        own.holds = Holds::of(store, style);
+        own.grid = (own.inner == Inner::Grid).then(|| Arc::new(Grid::of(store, style)));
+        let lines = crate::grid::style::lines(store, style);
+        let says = lines.iter().flatten().any(|line| *line != GridLine::Auto);
+        own.item.lines = says.then(|| Arc::new(lines));
         let styled = Styled {
-            own: self.boxes.put(BoxStyle::of(style)),
-            text: self.texts.put(TextStyle::of(store, style)),
+            own: self.boxes.put(own),
+            text: self.texts.put(TextStyle::of(store, style, &self.faces.0)),
+            counts: Some(counters::said(style))
+                .filter(|all| !all.is_empty())
+                .map(Arc::new),
         };
         self.read.insert(place, (style.clone(), styled.clone()));
         styled
+    }
+
+    /// Reads styles from now on with these faces of the page.
+    pub fn with(&mut self, faces: &Arc<PageFaces>) {
+        if !Arc::ptr_eq(&self.faces.0, faces) {
+            let next = self.known.len() as u32 + 1;
+            let number = match faces.0.is_empty() {
+                true => 0,
+                false => *self.known.entry(faces.clone()).or_insert(next),
+            };
+            self.faces = (faces.clone(), number);
+        }
+    }
+
+    /// How many styles were read.
+    pub fn len(&self) -> usize {
+        self.read.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.read.is_empty()
     }
 
     /// The window takes the overflow of the root or its body for its own.
@@ -280,6 +519,14 @@ impl Styles {
             own.fills = true;
             of.own = self.boxes.put(own);
         }
+    }
+
+    pub fn text(&mut self, style: TextStyle) -> One<TextStyle> {
+        self.texts.put(style)
+    }
+
+    pub fn own(&mut self, style: BoxStyle) -> One<BoxStyle> {
+        self.boxes.put(style)
     }
 
     /// That of an anonymous box: css-display-3 §2, a block that inherits and has nothing of its own.
@@ -303,7 +550,8 @@ pub fn word(style: &Style, name: &str) -> &'static str {
     words(style.named(name)).first().copied().unwrap_or("")
 }
 
-fn length(value: &Computed) -> Option<Length> {
+/// A length or a share, or none for a word.
+pub fn length(value: &Computed) -> Option<Length> {
     match value.number() {
         Some((number, Unit::Percent)) => Some(Length::Percent(Float::of(number))),
         Some((number, _)) => Some(Length::Of(LayoutUnit::of(number as f32))),
@@ -391,6 +639,7 @@ impl BoxStyle {
             outer,
             inner,
             is_list_item: display.contains(&"list-item"),
+            is_marker: false,
             position: match word(style, "position") {
                 "relative" => Position::Relative,
                 "absolute" => Position::Absolute,
@@ -398,6 +647,8 @@ impl BoxStyle {
                 "sticky" => Position::Sticky,
                 _ => Position::Static,
             },
+            holds: Holds::of_values(style),
+            was_inline: style.was_inline,
             float: match word(style, "float") {
                 "left" | "inline-start" => Side::Left,
                 "right" | "inline-end" => Side::Right,
@@ -433,7 +684,26 @@ impl BoxStyle {
             ratio: ratio(own("aspect-ratio")),
             fills: false,
             is_anonymous: false,
+            contained: contained(style),
+            is_alone: is_alone(style),
+            skips: skips(style),
+            flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
+            grid: None,
+            item: ItemStyle::of(style),
             align: vertical_align(own("vertical-align")),
+            source: match word(style, "baseline-source") {
+                "first" => Some(0),
+                "last" => Some(1),
+                _ if matches!(inner, Inner::Flex | Inner::Grid | Inner::Table) => Some(0),
+                // CSS 2 §10.8.1: an inline-block has that of its last line, unless it scrolls.
+                _ if overflow
+                    .iter()
+                    .any(|own| !matches!(*own, "visible" | "clip")) =>
+                {
+                    None
+                }
+                _ => Some(1),
+            },
         }
     }
 
@@ -442,7 +712,10 @@ impl BoxStyle {
             outer: Outer::Block,
             inner: Inner::Flow,
             is_list_item: false,
+            is_marker: false,
             position: Position::Static,
+            holds: Holds::None,
+            was_inline: false,
             float: Side::None,
             clear: [false; 2],
             margin: [const { Some(Length::ZERO) }; 4],
@@ -458,7 +731,14 @@ impl BoxStyle {
             ratio: None,
             fills: false,
             is_anonymous: true,
+            contained: [None; 2],
+            is_alone: false,
+            skips: false,
+            flex: None,
+            grid: None,
+            item: ItemStyle::default(),
             align: VerticalAlign::Baseline,
+            source: Some(1),
         }
     }
 
@@ -466,13 +746,184 @@ impl BoxStyle {
         self.float != Side::None && !self.is_out_of_flow()
     }
 
+    /// Whether a height that it says is a share of what is around it.
+    pub fn asks_height(&self) -> bool {
+        let asks = |size: &Size| match size {
+            Size::Of(length) => length.asks(),
+            size => *size == Size::Stretch,
+        };
+        self.fills
+            || [&self.size[1], &self.least[1], &self.most[1]]
+                .into_iter()
+                .any(asks)
+    }
+
     /// Whether it is a scroll container.
     pub fn scrolls(&self) -> bool {
-        !matches!(self.overflow[0], Overflow::Visible | Overflow::Clip)
+        let is_fixed = |own: &Overflow| matches!(own, Overflow::Visible | Overflow::Clip);
+        !self.overflow.iter().all(is_fixed)
     }
 
     pub fn is_out_of_flow(&self) -> bool {
         matches!(self.position, Position::Absolute | Position::Fixed)
+    }
+}
+
+/// The properties whose any value but `none` makes a box the containing block of all in it.
+const ALONE: [&str; 7] = [
+    "transform",
+    "translate",
+    "rotate",
+    "scale",
+    "perspective",
+    "filter",
+    "backdrop-filter",
+];
+
+fn has(style: &Style, name: &str, among: &[&str]) -> bool {
+    let own = words(style.named(name));
+    own.iter().any(|word| among.contains(word))
+}
+
+/// Whether nothing in the box is shown.
+///
+/// Residual. Not covered: `auto`, whose content is shown wherever it is, and its size counts. The next diff builds: which of these boxes
+/// are near the window, told by the rendering, and the size that each had when it was last there. Absence shows as: a page of many such
+/// parts that is higher than in Chrome before one scrolls through it.
+fn skips(style: &Style) -> bool {
+    has(style, "content-visibility", &["hidden"])
+}
+
+/// css-contain-2 §3.3 Layout Containment, with the values that bring it along.
+fn is_alone(style: &Style) -> bool {
+    has(style, "contain", &["layout", "strict", "content"])
+        || has(style, "content-visibility", &["auto", "hidden"])
+}
+
+/// css-contain-2 §3.1 Size Containment and css-sizing-4 §5.2 `contain-intrinsic-size`.
+fn contained(style: &Style) -> [Option<LayoutUnit>; 2] {
+    let is_all = skips(style)
+        || has(style, "contain", &["size", "strict"])
+        || has(style, "container-type", &["size"]);
+    let is_one = |axis: usize| {
+        is_all
+            || axis == 0
+                && (has(style, "contain", &["inline-size"])
+                    || has(style, "container-type", &["inline-size"]))
+    };
+    let names = ["contain-intrinsic-width", "contain-intrinsic-height"];
+    [0, 1].map(|axis: usize| {
+        let own = style.named(names[axis]);
+        let said = || {
+            own.items()
+                .iter()
+                .find_map(|item| own.values().number(*item))
+        };
+        is_one(axis).then(|| LayoutUnit::of(said().map_or(0.0, |(size, _)| size as f32)))
+    })
+}
+
+impl Holds {
+    /// css-position-3 §2.1, css-transforms-1 §2 and css-contain-2 §3, with what else has it in Chrome 159.
+    pub fn of(store: &Store, style: &Style) -> Holds {
+        Holds::of_values(style).max(Holds::of_names(store, style))
+    }
+
+    fn of_values(style: &Style) -> Holds {
+        let is_plain = |name: &&str| words(style.named(name)) == ["none"];
+        let is_painted_alone = || has(style, "contain", &["paint"]);
+        match () {
+            () if !ALONE.iter().all(is_plain) || is_alone(style) || is_painted_alone() => {
+                Holds::All
+            }
+            () if word(style, "position") != "static" => Holds::Absolute,
+            () => Holds::None,
+        }
+    }
+
+    /// css-will-change-1 §3: a property that is named there does what its values would.
+    fn of_names(store: &Store, style: &Style) -> Holds {
+        let own = style.named("will-change").items().iter();
+        let holds = own.map(|item| match item {
+            Item::Ident(name) => match store.text(*name).to_string() {
+                name if ALONE.contains(&&*name) => Holds::All,
+                name if name == "position" => Holds::Absolute,
+                _ => Holds::None,
+            },
+            _ => Holds::None,
+        });
+        holds.max().unwrap_or(Holds::None)
+    }
+}
+
+pub(crate) fn aligned(style: &Style, name: &str) -> Option<Aligned> {
+    let words = words(style.named(name));
+    let is_safe = words.contains(&"safe");
+    let align = words.iter().find_map(|word| {
+        Some(match *word {
+            "normal" => Align::Normal,
+            "stretch" => Align::Stretch,
+            "start" => Align::Start,
+            "end" => Align::End,
+            "self-start" => Align::SelfStart,
+            "self-end" => Align::SelfEnd,
+            "flex-start" | "flow-start" => Align::FlexStart,
+            "flex-end" | "flow-end" => Align::FlexEnd,
+            "center" => Align::Center,
+            "left" => Align::Left,
+            "right" => Align::Right,
+            "baseline" if words.contains(&"last") => Align::LastBaseline,
+            "baseline" => Align::Baseline,
+            "space-between" => Align::SpaceBetween,
+            "space-around" => Align::SpaceAround,
+            "space-evenly" => Align::SpaceEvenly,
+            _ => return None,
+        })
+    });
+    align.map(|align| (align, is_safe))
+}
+
+impl Flex {
+    fn of(style: &Style, display: &[&str]) -> Flex {
+        // compat-1: the older `display: -webkit-box` has a direction of its own.
+        let is_old = display.iter().any(|word| word.ends_with("-box"));
+        let direction = match is_old {
+            true if word(style, "-webkit-box-orient") == "vertical" => "column",
+            true => "row",
+            false => word(style, "flex-direction"),
+        };
+        let normal = (Align::Normal, false);
+        let align = |name: &str| aligned(style, name).unwrap_or(normal);
+        let gap = |name: &str| length(style.named(name)).unwrap_or(Length::ZERO);
+        let wrap = word(style, "flex-wrap");
+        Flex {
+            is_column: direction.starts_with("column"),
+            is_reversed: direction.ends_with("reverse"),
+            wraps: !is_old && wrap != "nowrap",
+            is_wrap_reversed: !is_old && wrap == "wrap-reverse",
+            justify: align("justify-content"),
+            items: align("align-items"),
+            lines: align("align-content"),
+            gaps: ["column-gap", "row-gap"].map(gap),
+        }
+    }
+}
+
+impl ItemStyle {
+    fn of(style: &Style) -> ItemStyle {
+        let number = |name: &str| style.named(name).number().map_or(0.0, |of| of.0);
+        ItemStyle {
+            order: number("order") as i32,
+            grow: Float::of(number("flex-grow")),
+            shrink: Float::of(number("flex-shrink")),
+            basis: match word(style, "flex-basis") {
+                "content" => Basis::Content,
+                _ => Basis::Of(size(style.named("flex-basis"))),
+            },
+            justify: aligned(style, "justify-self"),
+            align: aligned(style, "align-self"),
+            lines: None,
+        }
     }
 }
 
@@ -529,16 +980,16 @@ fn vertical_align(value: &Computed) -> VerticalAlign {
 }
 
 impl TextStyle {
-    pub fn of(store: &Store, style: &Style) -> TextStyle {
+    pub fn of(store: &Store, style: &Style, faces: &PageFaces) -> TextStyle {
         let number = |name: &str| style.named(name).number();
         let spacing = |name: &str| Float::of(number(name).map_or(0.0, |(number, _)| number));
         let height = |name: &str| match number(name) {
-            Some((height, Unit::Px)) => LineHeight::Of(LayoutUnit::of(height as f32)),
+            Some((height, Unit::Px)) => LineHeight::Of(LayoutUnit::round_of(height as f32)),
             Some((times, _)) => LineHeight::Times(Float::of(times)),
             None => LineHeight::Normal,
         };
         TextStyle {
-            font: Font::of(store, style),
+            font: Font::of(store, style, faces),
             line_height: height("line-height"),
             letter_spacing: spacing("letter-spacing"),
             word_spacing: spacing("word-spacing"),
@@ -568,8 +1019,22 @@ impl TextStyle {
     }
 }
 
+fn axes(style: &Style) -> Vec<([u8; 4], Float)> {
+    let all = style.named("font-variation-settings");
+    let axis = |of: &[Item]| {
+        let [Item::String(tag), value] = of else {
+            return None;
+        };
+        let tag: Vec<u8> = all.values().texts[*tag as usize].to_string().into();
+        let (value, _) = all.values().number(*value)?;
+        Some((tag.try_into().ok()?, Float::of(value)))
+    };
+    let each = all.items().split(|item| *item == Item::Comma);
+    each.filter_map(axis).collect()
+}
+
 impl Font {
-    fn of(store: &Store, style: &Style) -> Font {
+    fn of(store: &Store, style: &Style, faces: &PageFaces) -> Font {
         let number = |name: &str| style.named(name).number().map_or(0.0, |(number, _)| number);
         let families = style.named("font-family");
         let names = &Grammar::get().keywords;
@@ -581,12 +1046,25 @@ impl Font {
             Item::Keyword(word) => Some(Family::Generic(names.name(word))),
             _ => None,
         };
-        Font {
+        let mut font = Font {
             families: families.items().iter().filter_map(family).collect(),
             size: Float::of(number("font-size")),
             weight: Float::of(number("font-weight")),
             stretch: Float::of(number("font-stretch")),
             is_italic: word(style, "font-style") != "normal",
+            is_optical: word(style, "font-optical-sizing") == "auto",
+            axes: axes(style),
+        };
+        let own = font.families.iter().map(|family| match family {
+            Family::Named(name) => faces.matching(name, &font),
+            _ => None,
+        });
+        let own: Vec<Option<Family>> = own.collect();
+        for (family, own) in font.families.iter_mut().zip(own) {
+            if let Some(own) = own {
+                *family = own;
+            }
         }
+        font
     }
 }

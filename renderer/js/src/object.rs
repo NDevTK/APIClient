@@ -1,6 +1,7 @@
 //! The records of JavaScript values.
 
 use crate::map::Map;
+use crate::spot::Spot;
 use crate::store::{DICTIONARY, ShapeId, Store};
 use renderer_heap::{List, Mem, Ref, Value, record};
 
@@ -46,7 +47,8 @@ record! {
 record! {
     /// A list that a value names.
     pub struct Row = 29 {
-        gap: u16,
+        /// 1 for the members of a dictionary, which a union tells from a sequence by it.
+        pub is_dictionary: u16,
         gap2: u32,
         pub cells: List,
     }
@@ -57,15 +59,17 @@ record! {
     /// apart or have attributes of their own a map.
     pub struct Elements = 26 {
         /// The attributes a value of the list has not any more since the object was sealed or frozen.
-        pub lost: u16,
+        pub lost: u8,
+        /// Whether an array's "length" can be written no more.
+        pub fixed_length: u8,
         /// ECMAScript §10.4.2 Array Exotic Objects: "length", which is at least that of the list.
         pub length: u32,
         pub list: List,
         /// Of index to value, with the attributes beside it.
         pub sparse: Ref<Map>,
-        /// Whether an array's "length" can be written no more.
-        pub fixed_length: u32,
-        pub gap: u32,
+        /// The place of an array that was read from a JSON text of an unknown, while nobody asked whether it ends where it does: see
+        /// `spot::end_of`.
+        pub spot: Ref<Spot>,
     }
 }
 
@@ -104,6 +108,10 @@ pub mod flag {
     pub const SPECIAL_INDEX: u8 = 8;
     /// The bits from here on are the class's own.
     pub const CLASS: u8 = 16;
+    /// Of a `Platform`: ECMAScript §B.3.6 The [[IsHTMLDDA]] Internal Slot. It can be called, as `Exotic::calls` says.
+    pub const UNDETECTABLE: u8 = CLASS;
+    /// Of a function: it was made in a realm that is not the first of its path.
+    pub const INNER: u8 = CLASS;
 }
 
 macro_rules! classes {
@@ -120,8 +128,8 @@ classes! {
     Ordinary = 0,
     /// Its own cells are `function::CODE` and `function::ENVIRONMENT`.
     Function = 2,
-    /// The number of the native function, and what it was made with if anything.
-    Native = 2,
+    /// The number of the native function, what it was made with if anything, and its realm.
+    Native = 3,
     /// ECMAScript §10.4.1 Bound Function Exotic Objects: the target, `this` and a `Row` of the arguments.
     Bound = 3,
     /// Its `Elements`.
@@ -145,6 +153,8 @@ classes! {
     MapIterator = 4,
     /// ECMAScript §22.2.8 Properties of RegExp Instances: the source, the flags, and the program's place in the store.
     Regexp = 1,
+    /// An ordinary object that was read from a JSON text which an unknown holds: its `Spot`.
+    Json = 1,
     /// What JSON.rawJSON gives.
     RawJson = 0,
     /// ECMAScript §22.2.9 RegExp String Iterator Objects: the matcher, the text, and whether it is global, unicode or done.
@@ -159,6 +169,13 @@ classes! {
     Proxy = 3,
     /// ECMAScript §21.4.6 Properties of Date Instances: the time value.
     Date = 1,
+    /// ECMA-402 §10.4, §11.4, §13.4, §16.4, §17.4 and §18.4: the service, the text of its settings, and the function that its `format`
+    /// or its `compare` gives.
+    Intl = 3,
+    /// ECMA-402 §19.5.3 Properties of Segments Instances and §19.6.3 Properties of Segment Iterator Instances: what is segmented and how, the
+    /// text, and where the iterator is in it.
+    Segments = 2,
+    SegmentIterator = 3,
     /// ECMAScript §27.1.3 iterator helpers and the wrapper of Iterator.from: the iterator, its `next`, and the helper's own.
     IteratorHelper = 8,
     WrappedIterator = 2,
@@ -170,6 +187,8 @@ classes! {
     DataView = 4,
     /// ECMAScript §26.1.5 and §26.2.4: what it holds weakly.
     WeakRef = 1,
+    /// A `Row` of a call as `trace::Call` has it.
+    CallSite = 1,
     FinalizationRegistry = 2,
     /// ECMAScript §27.1.6.1 Async-from-Sync Iterator Objects: the iterator and its `next`.
     AsyncFromSync = 2,
@@ -218,6 +237,8 @@ impl Class {
 pub mod function {
     pub const CODE: u32 = 0;
     pub const ENVIRONMENT: u32 = 1;
+    /// Of a native one, which has its length and its name a cell further on than the others.
+    pub const REALM: u32 = 2;
     pub const LENGTH: u32 = 2;
     pub const NAME: u32 = 3;
     pub const PROTOTYPE: u32 = 4;
@@ -301,11 +322,17 @@ impl Object {
         self.flags &= !flag;
     }
 
+    /// Whether it has ECMAScript §B.3.6's [[IsHTMLDDA]].
+    pub fn is_undetectable(&self) -> bool {
+        self.has(flag::UNDETECTABLE) && self.is(Class::Platform)
+    }
+
     /// ECMAScript §7.2.3 IsCallable ( argument ).
     pub fn is_callable(&self) -> bool {
         match self.class() {
             Class::Function | Class::Native | Class::Bound => true,
             Class::Proxy => self.own_cell(2) != Value::int(0),
+            Class::Platform => self.has(flag::UNDETECTABLE),
             _ => false,
         }
     }
@@ -319,6 +346,22 @@ impl Object {
     #[inline(always)]
     pub fn set_own_cell(&mut self, index: u32, value: Value) {
         self.cells[index as usize] = value;
+    }
+
+    /// Two objects with rows of one length become each other: whoever names the one finds what the other was.
+    pub fn exchange(mem: &mut Mem, a: Ref<Object>, b: Ref<Object>) {
+        let of = |mem: &Mem, r: Ref<Object>| {
+            let object = mem.get(r);
+            let head = (object.class, object.flags, object.shape, object.prototype);
+            (head, object.cells.to_vec())
+        };
+        let (was_a, was_b) = (of(mem, a), of(mem, b));
+        debug_assert_eq!(was_a.1.len(), was_b.1.len(), "their rows are of one length");
+        for (r, (head, cells)) in [(a, was_b), (b, was_a)] {
+            let object = mem.edit(r);
+            (object.class, object.flags, object.shape, object.prototype) = head;
+            object.cells.copy_from_slice(&cells);
+        }
     }
 
     /// Cells the row itself holds.
@@ -531,24 +574,24 @@ impl Environment {
     }
 
     #[inline(always)]
-    pub fn get(mem: &Mem, r: Ref<Environment>, index: u16) -> Value {
+    pub fn get(mem: &Mem, r: Ref<Environment>, index: u32) -> Value {
         if (index as usize) < Self::NEAR {
             mem.get(r).cells[index as usize]
         } else {
             Self::far(mem, r)
                 .0
-                .get(mem, u32::from(index) - Self::NEAR as u32)
+                .get(mem, index - Self::NEAR as u32)
                 .unwrap_or_default()
         }
     }
 
     #[inline(always)]
-    pub fn set(mem: &mut Mem, r: Ref<Environment>, index: u16, value: Value) {
+    pub fn set(mem: &mut Mem, r: Ref<Environment>, index: u32, value: Value) {
         if (index as usize) < Self::NEAR {
             mem.edit(r).cells[index as usize] = value;
         } else {
             let (list, _) = Self::far(mem, r);
-            list.set(mem, u32::from(index) - Self::NEAR as u32, value);
+            list.set(mem, index - Self::NEAR as u32, value);
         }
     }
 

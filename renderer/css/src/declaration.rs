@@ -658,6 +658,14 @@ impl Filling<'_> {
                         rows.clone()
                     }
                 }),
+                "grid-auto-flow" => {
+                    let flow = self.part(*property, None);
+                    // The shortest way to write it.
+                    flow.map(|flow| match flow[..] {
+                        [_, dense] if flow[0] == word("row") => vec![dense],
+                        _ => flow,
+                    })
+                }
                 _ => self.part(*property, None),
             };
             let items = items.unwrap_or_else(|| self.initial(*property));
@@ -761,6 +769,7 @@ fn grid_rows(items: &[Item]) -> Vec<Item> {
             Item::Names(len) => {
                 if !std::mem::replace(&mut sized, true) {
                     rows.push(word("auto"));
+                    names = None;
                 }
                 if let Some(before) = names
                     && let Item::Names(had) = rows[before]

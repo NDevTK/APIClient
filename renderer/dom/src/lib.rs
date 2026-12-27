@@ -4,11 +4,16 @@
 pub mod attributes;
 pub mod control;
 pub mod custom;
+pub mod focus;
+pub mod fragment;
 pub mod interface;
 pub mod iterators;
 pub mod name;
 pub mod node;
 pub mod observe;
+pub mod pointed;
+pub mod ranges;
+pub mod shadow;
 
 pub use attributes::Attributes;
 pub use interface::element_interface;
@@ -25,6 +30,10 @@ pub const KINDS: &[renderer_heap::Kind] = &[
     renderer_heap::Kind::of::<custom::Registry>(),
     renderer_heap::Kind::of::<custom::Definition>(),
     renderer_heap::Kind::of::<custom::Custom>(),
+    renderer_heap::Kind::of::<focus::Focus>(),
+    renderer_heap::Kind::of::<pointed::Pointed>(),
+    renderer_heap::Kind::of::<shadow::Root>(),
+    renderer_heap::Kind::of::<shadow::Slot>(),
     renderer_heap::Kind::of::<Changes>(),
     renderer_heap::Kind::of::<observe::Watch>(),
     renderer_heap::Kind::of::<observe::Observer>(),

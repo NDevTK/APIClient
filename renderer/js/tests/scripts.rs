@@ -40,10 +40,8 @@ fn check(source: &str, expected: &[&str]) {
     let store = Store::new();
     let (mut world, _) = begin(&store, source);
     let mut interpreter = Interpreter::new(&store);
-    assert!(matches!(
-        finish(&mut interpreter, &mut world, 1000),
-        Rest::Done(_)
-    ));
+    let rest = finish(&mut interpreter, &mut world, 1000);
+    assert!(matches!(rest, Rest::Done(_)), "{rest:?}");
     assert_eq!(lines(&interpreter), expected, "in one go");
 
     let (mut world, _) = begin(&store, source);
@@ -91,6 +89,58 @@ fn check(source: &str, expected: &[&str]) {
     ));
     assert_eq!(lines(&one), expected, "the first of two worlds in turn");
     assert_eq!(lines(&two), expected, "the second of two worlds in turn");
+}
+
+/// V8's stack trace API, which an address would stand in: the script has none, as one that `setTimeout` is given as a text.
+#[test]
+fn the_stack_of_an_error() {
+    let expected: Vec<&str> = include_str!("texts/stack.txt").lines().collect();
+    check(include_str!("texts/stack.js"), &expected);
+}
+
+#[test]
+fn of_two_shortest_texts_of_a_number_the_even_one_is_taken() {
+    check(
+        "print(-3.05255889892578125, 883.61694335937500 / 1, 88.363616943359375 * 10, 719.54180908203125, 1845.61309814453125);
+         print(2 ** -24, 1e23, 5e-324, 2 ** 60, 1.7976931348623157e308, (3.05255889892578125).toExponential());",
+        &[
+            "-3.0525588989257812 883.616943359375 883.6361694335938 719.5418090820312 1845.6130981445312",
+            "5.960464477539063e-8 1e+23 5e-324 1152921504606847000 1.7976931348623157e+308 3.0525588989257812e+0",
+        ],
+    );
+}
+
+#[test]
+fn an_order_that_the_table_has_not_is_refused_by_name() {
+    let store = Store::new();
+    let source = "new Intl.Collator('ko-u-co-searchjl'); new Intl.Collator('ja-u-co-unihan')";
+    let (mut world, _) = begin(&store, source);
+    let rest = finish(&mut Interpreter::new(&store), &mut world, 1000);
+    assert!(
+        matches!(&rest, Rest::Gap(gap) if gap.contains("by their radicals")),
+        "{rest:?}"
+    );
+}
+
+/// As `a_locale_says_what_chrome_says_of_it`.
+#[test]
+fn codes_have_the_names_that_chrome_gives_them() {
+    let expected: Vec<&str> = include_str!("texts/names.txt").lines().collect();
+    check(include_str!("texts/names.js"), &expected);
+}
+
+/// As `a_locale_says_what_chrome_says_of_it`.
+#[test]
+fn a_text_is_segmented_as_in_chrome() {
+    let expected: Vec<&str> = include_str!("texts/segmenter.txt").lines().collect();
+    check(include_str!("texts/segmenter.js"), &expected);
+}
+
+/// Made by Chrome 159, which printed the lines of `texts/locale.txt`.
+#[test]
+fn a_locale_says_what_chrome_says_of_it() {
+    let expected: Vec<&str> = include_str!("texts/locale.txt").lines().collect();
+    check(include_str!("texts/locale.js"), &expected);
 }
 
 #[test]
@@ -2093,5 +2143,128 @@ fn typed_arrays_refuse_what_chrome_refuses() {
             "Object.defineProperty(new U(1), 0, { get() { } }) TypeError: Cannot redefine property: 0",
             "Object.defineProperty(new U(1), 5, { value: 1 }) TypeError: Invalid typed array index",
         ],
+    );
+}
+
+#[test]
+fn numbers_and_dates_are_written_as_the_locale_does() {
+    check(
+        r#"
+            var d = new Date(1.7e12), say = f => { try { var r = f(); print(typeof r === "object" ? JSON.stringify(r) : r); } catch (e) { print(e.name + ": " + e.message); } };
+            say(() => d.toLocaleDateString("de-DE", { weekday: "long", year: "numeric", month: "long", day: "numeric" }));
+            say(() => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "|" + d.toLocaleTimeString("en-US", { timeZone: "America/New_York", timeZoneName: "short" }));
+            say(() => new Intl.DateTimeFormat("ja-JP", { dateStyle: "full", timeStyle: "short", timeZone: "Asia/Tokyo" }).format(d));
+            say(() => new Intl.DateTimeFormat("th").format(d) + "|" + new Intl.DateTimeFormat("fa").format(d));
+            say(() => new Intl.DateTimeFormat("en", { dateStyle: "medium" }).formatToParts(d));
+            say(() => new Intl.DateTimeFormat("en-GB-u-hc-h12", { hour: "numeric", minute: "numeric" }).resolvedOptions());
+            say(() => new Intl.DateTimeFormat("en", { dateStyle: "full", year: "numeric" }));
+            say(() => new Intl.DateTimeFormat("en", { timeZone: "Mars/Olympus" }));
+            say(() => new Intl.DateTimeFormat().format(NaN));
+            say(() => [1234.5, d, 5n].toLocaleString("de", { maximumFractionDigits: 0 }));
+            say(() => new Intl.NumberFormat("fr", { style: "currency", currency: "eur" }).formatToParts(-1234.567));
+            say(() => new Intl.NumberFormat("en", { notation: "compact" }).resolvedOptions());
+            say(() => ["en-IN", "de-CH", "ar-EG", "zh-TW"].map(l => new Intl.NumberFormat(l, { notation: "compact", compactDisplay: "long" }).format(123456789) + " " + (1234567.891).toLocaleString(l)).join("|"));
+            say(() => new Intl.NumberFormat("en", { style: "unit", unit: "kilometer-per-hour", unitDisplay: "long" }).format("12345678901234567890.5"));
+            say(() => new Intl.NumberFormat("en", { style: "currency" }));
+            say(() => new Intl.NumberFormat("en_US"));
+            say(() => Intl.NumberFormat.prototype.format);
+            var order = []; new Intl.NumberFormat({ get length() { order.push("length"); return 0; } }, new Proxy({}, { get: (t, k) => { order.push(k); } })); print(order.join());
+            var f = new Intl.NumberFormat("en"); print(f.format === f.format, f.format.name === "", [3000, 1].map(f.format).join(";"));
+            say(() => ["en", "ru", "ar", "pl"].map(l => [0, 1, 2, 3, 5, 11, 21, 1.5].map(n => new Intl.PluralRules(l).select(n)).join()).join("|"));
+            say(() => Intl.PluralRules());
+            say(() => Intl.getCanonicalLocales(["EN-us", "zh-hant-tw", "iw", "en-US"]).join() + Intl.NumberFormat.supportedLocalesOf(["en", "xx", "de-DE-u-nu-latn"]).join() + Intl.supportedValuesOf("timeZone").length);
+        "#,
+        &[
+            "Dienstag, 14. November 2023",
+            "10:13 PM|5:13:20 PM EST",
+            "2023年11月15日水曜日 7:13",
+            "14/11/2566|۱۴۰۲/۸/۲۳",
+            r#"[{"type":"month","value":"Nov"},{"type":"literal","value":" "},{"type":"day","value":"14"},{"type":"literal","value":", "},{"type":"year","value":"2023"}]"#,
+            r#"{"locale":"en-GB-u-hc-h12","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","hourCycle":"h12","hour12":true,"hour":"numeric","minute":"2-digit"}"#,
+            "TypeError: Invalid option : option",
+            "RangeError: Invalid time zone specified: Mars/Olympus",
+            "RangeError: Invalid time value",
+            "1.235,14.11.2023, 22:13:20,5",
+            r#"[{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"group","value":" "},{"type":"integer","value":"234"},{"type":"decimal","value":","},{"type":"fraction","value":"57"},{"type":"literal","value":" "},{"type":"currency","value":"€"}]"#,
+            r#"{"locale":"en","numberingSystem":"latn","style":"decimal","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":0,"minimumSignificantDigits":1,"maximumSignificantDigits":2,"useGrouping":"min2","notation":"compact","compactDisplay":"short","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"morePrecision","trailingZeroDisplay":"auto"}"#,
+            "12 crore 12,34,567.891|123 Millionen 1'234'567.891|١٢٣ مليون ١٬٢٣٤٬٥٦٧٫٨٩١|1.2億 1,234,567.891",
+            "12,345,678,901,234,567,890.5 kilometers per hour",
+            "TypeError: Currency code is required with currency style.",
+            "RangeError: Invalid language tag: en_US",
+            "TypeError: Method UnwrapNumberFormat called on incompatible receiver #<NumberFormat>",
+            "length,localeMatcher,numberingSystem,style,currency,currencyDisplay,currencySign,unit,unitDisplay,notation,minimumIntegerDigits,minimumFractionDigits,maximumFractionDigits,minimumSignificantDigits,maximumSignificantDigits,roundingIncrement,roundingMode,roundingPriority,trailingZeroDisplay,compactDisplay,useGrouping,signDisplay",
+            "true true 3,000;1",
+            "other,one,other,other,other,other,other,other|many,one,few,few,many,many,one,other|zero,one,two,few,few,many,many,other|many,one,few,few,many,many,many,other",
+            "TypeError: Constructor Intl.PluralRules requires 'new'",
+            "en-US,zh-Hant-TW,heen,de-DE-u-nu-latn418",
+        ],
+    );
+}
+
+#[test]
+fn texts_lists_and_times_are_as_the_locale_has_them() {
+    check(
+        r#"
+            var say = f => { try { var r = f(); print(typeof r === "object" ? JSON.stringify(r) : r); } catch (e) { print(e.name + ": " + e.message); } };
+            say(() => ["z", "\u00E4", "a", "Z", "10", "9", "A"].sort(new Intl.Collator("de").compare));
+            say(() => ["z", "\u00E4", "a", "Z", "10", "9"].sort(new Intl.Collator("sv", { numeric: true }).compare));
+            say(() => ["\u4E00", "\u611B", "a", "\u4E19"].sort((a, b) => a.localeCompare(b, "zh-TW")));
+            say(() => ["a".localeCompare("A", undefined, { sensitivity: "base" }), "r\u00E9sum\u00E9".localeCompare("resume"), "a".localeCompare("b"), "a".localeCompare()]);
+            say(() => new Intl.Collator("de-u-kn", { usage: "sort", caseFirst: "upper", collation: "phonebk" }).resolvedOptions());
+            say(() => Intl.Collator.prototype.compare);
+            say(() => "i\u0131\u0130I".toLocaleUpperCase("tr") + "i\u0131\u0130I".toLocaleLowerCase(["az-AZ", "en"]) + "i".toLocaleUpperCase());
+            say(() => ["en", "es", "he"].map(l => new Intl.ListFormat(l).format(["a", "b", "isla"]) + "|" + new Intl.ListFormat(l, { type: "disjunction", style: "short" }).format(["x", "8"])));
+            say(() => new Intl.ListFormat("en").formatToParts(new Set(["a", "b", "c"])));
+            var ended = 0, items = { *[Symbol.iterator]() { try { yield "a"; yield 1; } finally { ended++; } } };
+            say(() => new Intl.ListFormat("en").format(items)); print(ended);
+            say(() => new Intl.ListFormat("en", null));
+            say(() => ["en", "de", "ar"].map(l => [[1, "day"], [-1, "days"], [0, "day"], [-0, "month"], [3, "week"], [-1234.5678, "years"]].map(([v, u]) => new Intl.RelativeTimeFormat(l, { numeric: "auto" }).format(v, u)).join("|")));
+            say(() => new Intl.RelativeTimeFormat("en", { style: "narrow" }).formatToParts(-1234.5, "day"));
+            say(() => new Intl.RelativeTimeFormat("en").format(1, "eon"));
+            say(() => new Intl.RelativeTimeFormat("en").format(Infinity, "day"));
+            say(() => new Intl.RelativeTimeFormat("ar-EG").resolvedOptions());
+        "#,
+        &[
+            r#"["10","9","a","A","ä","z","Z"]"#,
+            r#"["9","10","a","z","Z","ä"]"#,
+            r#"["一","丙","愛","a"]"#,
+            "[0,1,-1,-1]",
+            r#"{"locale":"de-u-co-phonebk-kn","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"phonebk","numeric":true,"caseFirst":"upper"}"#,
+            "TypeError: Method get Intl.Collator.prototype.compare called on incompatible receiver #<Collator>",
+            "İIİIiıiıI",
+            r#"["a, b, and isla|x or 8","a, b e isla|x u 8","a, b ו-isla|x או 8"]"#,
+            r#"[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", and "},{"type":"element","value":"c"}]"#,
+            "TypeError: Iterable yielded 1 which is not a string",
+            "1",
+            "TypeError: invalid_argument",
+            r#"["tomorrow|yesterday|today|this month|in 3 weeks|1,234.568 years ago","morgen|gestern|heute|diesen Monat|in 3 Wochen|vor 1.234,568 Jahren","غدًا|أمس|اليوم|هذا الشهر|خلال 3 أسابيع|قبل 1,234.568 سنة"]"#,
+            r#"[{"type":"integer","value":"1","unit":"day"},{"type":"group","value":",","unit":"day"},{"type":"integer","value":"234","unit":"day"},{"type":"decimal","value":".","unit":"day"},{"type":"fraction","value":"5","unit":"day"},{"type":"literal","value":"d ago"}]"#,
+            "RangeError: Invalid unit argument for Intl.RelativeTimeFormat.prototype.format() 'eon'",
+            "RangeError: Value need to be finite number for Intl.RelativeTimeFormat.prototype.format()",
+            r#"{"locale":"ar-EG","style":"long","numeric":"always","numberingSystem":"arab"}"#,
+        ],
+    );
+}
+
+/// Functions with more of everything than a frame has cells: what waits, bindings, parameters, arguments.
+#[test]
+fn a_function_has_as_much_of_everything_as_it_wants() {
+    let expected: Vec<&str> = include_str!("texts/wide.txt").lines().collect();
+    let store = Store::new();
+    for quantum in [1000, 7] {
+        let (mut world, _) = begin(&store, include_str!("texts/wide.js"));
+        let mut interpreter = Interpreter::new(&store);
+        let rest = finish(&mut interpreter, &mut world, quantum);
+        assert!(matches!(rest, Rest::Done(_)), "{rest:?}");
+        assert_eq!(lines(&interpreter), expected);
+    }
+}
+
+/// V8's `Error.stackTraceLimit` may be any number.
+#[test]
+fn a_stack_of_no_most_calls_is_shown_whole() {
+    check(
+        "Error.stackTraceLimit = Infinity; let f = n => n ? f(n - 1) : new Error('deep').stack.split('\\n').length; print(f(40));",
+        &["43"],
     );
 }

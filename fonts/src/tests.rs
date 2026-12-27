@@ -312,6 +312,7 @@ fn a_place_of_an_axis_moves_the_points() {
         assert_eq!(drawing(&tables, &axes, 1), square(right), "{weight}");
         let face = Face::read(font(&tables).into(), 0).expect("a font");
         assert_eq!(face.instance(&axes).advance(1), width, "{weight}");
+        assert!(face.has_axis(*b"wght") && !face.has_axis(*b"opsz"));
     }
 }
 

@@ -4,7 +4,7 @@
 use super::parse_values::{
     BitString, GeneralizedTime, parse_bit_string, parse_generalized_time, parse_uint8, parse_uint64,
 };
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     Asn1Tag, CBS_ASN1_BITSTRING, CBS_ASN1_CONSTRUCTED, CBS_ASN1_GENERALIZEDTIME, CBS_ASN1_INTEGER,
     CBS_ASN1_SEQUENCE, Cbs,
 };
@@ -144,7 +144,7 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssl::bytestring::{
+    use crypto::bytestring::{
         CBS_ASN1_APPLICATION, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OCTETSTRING, CBS_ASN1_PRIVATE,
     };
 

@@ -3,10 +3,10 @@
 The page engine, the JavaScript engine and the solver in Rust, on one heap made for many worlds. `docs/renderer-design.md` is
 the design and holds its marks; this page says what lies where.
 
-    cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
+    cargo test -p 'renderer-*' && cargo clippy -p 'renderer-*' --all-targets -- -D warnings && cargo fmt --all --check
     node tools/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
-    cargo run --release --example bench -- js/bench/*.js          # the processor time of small scripts, one a line
-    cargo run --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out;
+    cargo run --release -p renderer-js --example bench -- renderer/js/bench/*.js       # the processor time of small scripts, one a line
+    cargo run -p renderer-js --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out;
                                                                   # with --rests also at every rest, on forks
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
     node renderer/regexp/tests/test262.mjs <chrome> <test262>     # every search test262's regular expression tests make
@@ -14,21 +14,27 @@ the design and holds its marks; this page says what lies where.
     node renderer/idl/idl.mjs --check                             # the tables of the interfaces are what the Web IDL files say
     node renderer/idl/idl.mjs --ask <chrome>                      # which members Chrome lacks, asked anew for a new version
     node renderer/web/tests/chrome.mjs <chrome> [<case>]...       # what Chrome prints for the cases `cargo test -p renderer-web` runs
-    cargo run --release --example parse -- <page.html>...         # the processor time of a page's parse
+    cargo run --release -p renderer-html --example parse -- <page.html>...         # the processor time of a page's parse
     node renderer/page/tests/chrome.mjs <chrome> [<page>]...      # what Chrome prints for the pages `cargo test -p renderer-page` loads
+    node renderer/locale/cldr.mjs <packages> <chrome>             # the table of the locales and the time zones, from the npm packages of CLDR
+    node renderer/locale/tests/chrome.mjs <chrome> <numbers|dates> <file> [<count> <seed>]      # what Chrome writes in formats at random; the file of NUMBERS or of DATES is what the crate's tests read
+    node renderer/locale/collation.mjs <common>                   # the orders of texts, from `common` of core.zip of CLDR
+    node renderer/locale/tests/order.mjs <chrome> <file> <count> <seed>                           # how Chrome orders texts at random; the file of ORDER is what the crate's test reads
     node renderer/layout/tests/places.mjs <chrome> <built examples/places> <page.html>,<sheet.css>...   # each element's rectangles beside Chrome's
     node renderer/layout/tests/places.mjs <chrome> --cases        # what Chrome says of the pages `cargo test -p renderer-layout` lays out
+    node renderer/paint/tests/pictures.mjs <chrome> <built examples/picture> <page.html>,<sheet.css>...   # a page's picture beside Chrome's
+    node renderer/paint/tests/pictures.mjs <chrome> --cases       # Chrome's pictures of the pages `cargo test -p renderer-paint` draws
     cargo run --release --example open -p renderer-page     # what a page costs before its first byte: its realm, and a fork of it
 
 `unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. Four crates come from
 outside this directory, because the zone and the host read the same with them: `cookies`, the rules of a cookie that is set; `url`,
 the URL Standard's addresses, percent-encoding and forms; `unicode`, the Unicode Character Database's properties, case
 mappings, normalization forms and UTS #46; and `math`, the functions of ECMAScript's Math object that give approximations, the same on
-every system. Each has its own workspace, so its tests run there:
+every system. `fonts`, which reads a font's bytes, and `raster`, which draws a display list, lie there too, since the window's own
+drawing uses them. Their own checks beside Chrome:
 
-    cargo test --manifest-path url/Cargo.toml && cargo test --manifest-path unicode/Cargo.toml && cargo test --manifest-path math/Cargo.toml
-    node math/tests/chrome.mjs <chrome> <file> <count> <seed>     # results of Chrome's Math, which `CASES=<file> cargo test` compares
-    cargo build --manifest-path url/Cargo.toml --example rows
+    node math/tests/chrome.mjs <chrome> <file> <count> <seed>     # results of Chrome's Math, which `CASES=<file> cargo test -p math` compares
+    cargo build -p url --example rows
     node url/wpt.mjs <wpt> <the rows example> <chrome>            # the web platform tests' addresses and random ones, as Chrome has them
 
 | Crate | Holds | Uses |
@@ -46,6 +52,8 @@ every system. Each has its own workspace, so its tests run there:
 | `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
 | `css` | style sheets: the tokenizer, the parser, the rules of a sheet and their selectors, the index of rules, and matching; the table of properties, their values and calculations, and declaration blocks; the cascade and computed styles, with the browser's own sheet; each a machine that rests | `base`, `content`, `dom`, `heap`, `js`, `math`, `url` |
 | `layout` | boxes from the tree and its styles, block layout and lines of text, and where the boxes of an element are; each a machine that rests | `base`, `content`, `css`, `dom`, `heap`, `js`, `unicode` |
+| `locale` | locales without a page: tags, the formats of numbers, dates and lists, and the order of texts, with the tables of what CLDR and Chrome say of each locale and time zone, which `cldr.mjs` and `collation.mjs` write | `unicode` |
+| `paint` | the display list of a page's boxes, in the order of CSS 2 Appendix E, for `raster/` | `base`, `css`, `dom`, `faces`, `heap`, `layout` |
 | `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `css`, `dom`, `heap`, `html`, `idl`, `js`, `layout`, `math`, `url` |
 | `page` | a document that runs: its parser and its scripts in one world, and what the host does for them | `base`, `compile`, `dom`, `heap`, `html`, `js`, `web` |
 

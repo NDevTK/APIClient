@@ -20,6 +20,7 @@ use std::sync::Arc;
 pub struct ChainId(u32);
 
 /// The last link of a chain.
+#[derive(Clone)]
 pub(crate) struct Chain {
     /// That of the parent.
     pub around: Option<ChainId>,
@@ -29,6 +30,10 @@ pub(crate) struct Chain {
     pub classes: Arc<[Name]>,
     /// Its id or its class list holds units from outside: which keys it has is the path's to say.
     pub open: bool,
+    /// Those of its attributes that selectors ask of what is around an element.
+    pub asked: Vec<(QName, Text)>,
+    /// One of all these holds units from outside.
+    pub outside: bool,
     /// The keys that stand on the links around, and with them those of this one.
     pub above: Filter,
     below: Filter,
@@ -37,7 +42,7 @@ pub(crate) struct Chain {
 }
 
 /// What a chain is found by.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Link {
     around: Option<ChainId>,
     /// It is the root of a document, and not of a tree outside of one.
@@ -52,13 +57,36 @@ struct Link {
     outside: Vec<Value>,
 }
 
-/// That of a document and its `Rules`. It is made anew when they are, or when it held more than it is worth.
-pub struct Memo {
-    of: Derived<Node, ChainId>,
+/// All chains of a document, whichever of its elements have them now.
+#[derive(Clone, Default)]
+struct Known {
     chains: Vec<Chain>,
     numbers: HashMap<Link, ChainId, Seeded>,
     /// Class lists by the text of the attribute.
     lists: HashMap<Text, Arc<[Name]>, Seeded>,
+}
+
+/// What an element says of itself that a chain holds.
+pub(crate) struct Own {
+    pub id: Option<Name>,
+    pub classes: Option<Arc<[Name]>>,
+    /// See `Chain::asked`.
+    pub asked: Vec<(QName, Text)>,
+    /// See `Link::outside`.
+    outside: Vec<Value>,
+    open: bool,
+    /// The names of what it was asked, in lower case.
+    names: Vec<Name>,
+}
+
+/// That of a document and its `Rules`. It is made anew when they are, or when it held more than it is worth.
+#[derive(Clone)]
+pub struct Memo {
+    of: Derived<Node, ChainId>,
+    /// The elements that got their chain since `made` was taken.
+    pub(crate) made: Vec<Ref<Node>>,
+    /// Shared with the worlds that went on from the same styles.
+    known: Arc<Known>,
     places: HashMap<(Ref<Node>, bool, bool), u32, Seeded>,
     pub(crate) has: HashMap<(u32, ListId, Ref<Node>), bool, Seeded>,
     /// Something was asked of an element that its chain does not say.
@@ -75,9 +103,8 @@ impl Memo {
     pub fn new(heap: &Arc<Heap>, store: &Store, rules: &Rules) -> Memo {
         Memo {
             of: Derived::new(heap),
-            chains: Vec::new(),
-            numbers: HashMap::default(),
-            lists: HashMap::default(),
+            made: Vec::new(),
+            known: Arc::default(),
             places: HashMap::default(),
             has: HashMap::default(),
             beyond: false,
@@ -99,8 +126,28 @@ impl Memo {
     /// The tree changed, or an attribute or a text in it. What is known of a chain stays.
     pub fn changed(&mut self) {
         self.of = Derived::new(&self.heap);
+        self.made.clear();
+        self.settled();
+    }
+
+    /// The tree is another, and those elements whose chain is another are told by `forget`.
+    pub(crate) fn settled(&mut self) {
         self.places.clear();
         self.has.clear();
+    }
+
+    pub(crate) fn forget(&mut self, r: Ref<Node>) {
+        self.of.remove(r);
+    }
+
+    /// How many chains it knows.
+    pub(crate) fn len(&self) -> usize {
+        self.known.chains.len()
+    }
+
+    /// The chain that the element was given, if there is one.
+    pub(crate) fn given(&self, r: Ref<Node>) -> Option<&Chain> {
+        self.of.get(r).map(|chain| self.get(*chain))
     }
 
     pub fn chain(&mut self, of: Matching<'_>, r: Ref<Node>) -> ChainId {
@@ -122,13 +169,14 @@ impl Memo {
         while let Some(r) = links.pop() {
             let id = self.link(of, chain, r);
             *self.of.entry(r, || id) = id;
+            self.made.push(r);
             chain = Some(id);
         }
         chain.expect("the element's own")
     }
 
-    /// The chain of an element whose parent's is `around`.
-    fn link(&mut self, of: Matching<'_>, around: Option<ChainId>, r: Ref<Node>) -> ChainId {
+    /// What the element says of itself now.
+    pub(crate) fn own(&mut self, of: Matching<'_>, r: Ref<Node>) -> Own {
         let attributes = node::attributes(of.mem, r);
         let (mut id, mut classes, mut asked, mut own) = (None, None, Vec::new(), Vec::new());
         let (mut outside, mut open) = (Vec::new(), false);
@@ -157,47 +205,64 @@ impl Memo {
                 own.push(local);
             }
         }
+        Own {
+            id,
+            classes,
+            asked,
+            outside,
+            open,
+            names: own,
+        }
+    }
+
+    /// The chain of an element whose parent's is `around`.
+    fn link(&mut self, of: Matching<'_>, around: Option<ChainId>, r: Ref<Node>) -> ChainId {
+        let own = self.own(of, r);
         let name = of.mem.get(r).name();
         let link = Link {
             around,
             root: of.is_root(r),
             name,
-            id,
-            classes: classes.as_ref().map_or(0, |list| list.as_ptr() as usize),
-            attributes: asked,
-            outside,
+            id: own.id,
+            classes: own.place(),
+            attributes: own.asked,
+            outside: own.outside,
         };
-        let next = ChainId(self.chains.len() as u32);
-        let number = *self.numbers.entry(link).or_insert(next);
-        if number == next {
-            let above = around.map_or_else(Filter::default, |around| self.get(around).below);
-            let mut link = Chain {
-                around,
-                tag: lowered(of.store, name.local_name(of.store)),
-                id,
-                classes: classes.unwrap_or_default(),
-                open,
-                above,
-                below: above,
-                row: None,
-            };
-            let mut below = above;
-            link.keys(|key| below.put(key));
-            for name in own {
-                below.put(Key::Attribute(name));
-            }
-            link.below = if open { Filter::ALL } else { below };
-            self.chains.push(link);
+        if let Some(number) = self.known.numbers.get(&link) {
+            return *number;
         }
+        let number = ChainId(self.known.chains.len() as u32);
+        let above = around.map_or_else(Filter::default, |around| self.get(around).below);
+        let mut new = Chain {
+            around,
+            tag: lowered(of.store, name.local_name(of.store)),
+            id: own.id,
+            classes: own.classes.unwrap_or_default(),
+            open: own.open,
+            asked: link.attributes.clone(),
+            outside: !link.outside.is_empty(),
+            above,
+            below: above,
+            row: None,
+        };
+        let mut below = above;
+        new.keys(|key| below.put(key));
+        for name in own.names {
+            below.put(Key::Attribute(name));
+        }
+        new.below = if own.open { Filter::ALL } else { below };
+        let known = Arc::make_mut(&mut self.known);
+        known.chains.push(new);
+        known.numbers.insert(link, number);
         number
     }
 
     pub(crate) fn get(&self, chain: ChainId) -> &Chain {
-        &self.chains[chain.0 as usize]
+        &self.known.chains[chain.0 as usize]
     }
 
     pub(crate) fn get_mut(&mut self, chain: ChainId) -> &mut Chain {
-        &mut self.chains[chain.0 as usize]
+        &mut Arc::make_mut(&mut self.known).chains[chain.0 as usize]
     }
 
     pub(crate) fn element(&mut self, of: Matching<'_>, r: Ref<Node>) -> &Chain {
@@ -218,15 +283,52 @@ impl Memo {
     fn words(&mut self, of: Matching<'_>, v: Value) -> Arc<[Name]> {
         let units = text::units(of.store, of.mem, v);
         let text = Text::from_units(&units);
-        if let Some(list) = self.lists.get(&text) {
+        if let Some(list) = self.known.lists.get(&text) {
             return list.clone();
         }
         let words = units
             .split(|unit| is_space(*unit))
             .filter(|word| !word.is_empty());
         let list: Arc<[Name]> = words.map(|word| of.name(word)).collect();
-        self.lists.insert(text, list.clone());
+        let lists = &mut Arc::make_mut(&mut self.known).lists;
+        lists.insert(text, list.clone());
         list
+    }
+}
+
+impl Own {
+    /// The keys of what it says otherwise than the chain, of both.
+    pub fn differs(&self, store: &Store, chain: &Chain, to: &mut Vec<Key>) {
+        if self.id != chain.id {
+            to.extend([self.id, chain.id].into_iter().flatten().map(Key::Id));
+        }
+        let own = self.classes.as_deref().unwrap_or_default();
+        for (one, other) in [(own, &*chain.classes), (&*chain.classes, own)] {
+            let lost = one.iter().filter(|class| !other.contains(class));
+            to.extend(lost.map(|class| Key::Class(*class)));
+        }
+        for (one, other) in [(&self.asked, &chain.asked), (&chain.asked, &self.asked)] {
+            let lost = one.iter().filter(|asked| !other.contains(asked));
+            to.extend(lost.map(|(name, _)| Key::Attribute(lowered(store, name.local_name(store)))));
+        }
+    }
+
+    fn place(&self) -> usize {
+        let classes = self.classes.as_ref();
+        classes.map_or(0, |list| list.as_ptr() as usize)
+    }
+
+    pub fn is_outside(&self) -> bool {
+        !self.outside.is_empty()
+    }
+
+    /// Whether an element that says this of itself, and is called the same, keeps the chain.
+    pub fn is(&self, chain: &Chain) -> bool {
+        self.id == chain.id
+            && self.classes.as_deref().unwrap_or_default() == &*chain.classes
+            && self.asked == chain.asked
+            && !self.is_outside()
+            && !chain.outside
     }
 }
 

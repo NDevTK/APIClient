@@ -7,7 +7,7 @@ use super::cert_error_params::create_cert_error_params_1_size_t;
 use super::cert_errors::CertErrors;
 use super::ip_util::{IPV4_ADDRESS_SIZE, IPV6_ADDRESS_SIZE, is_valid_netmask};
 use super::parser::Parser;
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     Asn1Tag, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_SEQUENCE,
 };
 

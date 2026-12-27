@@ -26,6 +26,7 @@ const HERE: Intrinsic = TypedArrayPrototype;
 pub fn index(store: &Store, key: Key) -> Option<f64> {
     let name = match key {
         Key::Index(index) => return Some(f64::from(index)),
+        Key::Open(_) => return None,
         Key::Name(name) if name.is_symbol() => return None,
         Key::Name(name) => name,
     };
@@ -392,6 +393,12 @@ impl Interpreter<'_> {
         self.object_of(mem, Class::TypedArray, above, &window.cells())
     }
 
+    /// A new one in the interpreter's realm with a buffer of its own, of zeros.
+    pub fn typed_array_of(&self, mem: &mut Mem, element: Element, length: u32) -> Ref<Object> {
+        let above = self.intrinsic(mem, intrinsics(element).1);
+        self.fresh(mem, element, length, above)
+    }
+
     /// The same with a buffer of its own, of zeros: §23.2.5.1.6 AllocateTypedArrayBuffer ( O, length ).
     fn fresh(
         &self,
@@ -438,10 +445,7 @@ fn construct(s: &mut Step<'_, '_>, element: Element) -> Next {
     const OUT: usize = OWN + 4;
     let (name, size) = (element.name(), element.size());
     let first = s.at(A);
-    let above = |s: &Step<'_, '_>| {
-        let own = s.interpreter.intrinsic(s.mem, intrinsics(element).1);
-        s.at(ABOVE).as_object().unwrap_or(own)
-    };
+    let above = |s: &Step<'_, '_>| s.class_above(ABOVE);
     match s.stage() {
         0 if s.at(NEW_TARGET) == Value::UNDEFINED => {
             s.type_error(&format!("Constructor {name} requires 'new'"))

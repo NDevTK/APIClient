@@ -1,5 +1,8 @@
 //! Runs each script of `cases/` in a document with nothing in it, and expects what Chrome printed: `chrome.mjs` asked it.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
 use renderer_base::Work;
 use renderer_compile::compiler;
 use renderer_heap::{Heap, Value, World};
@@ -29,12 +32,14 @@ fn run_with(
         renderer_js::KINDS,
         renderer_dom::KINDS,
         renderer_html::KINDS,
+        renderer_xml::KINDS,
         renderer_web::KINDS,
     ]
     .concat();
     let mut world = World::new(&Heap::new(&kinds, 1 << 32));
     let mut interpreter = Interpreter::new(&store);
     interpreter.start = 1e12;
+    renderer_web::member::thread(&mut interpreter).faces = Some(Box::new(ahem::Ahem::read()));
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
     renderer_web::open(&mut interpreter, &mut world.mem, &Visit::of(at));
@@ -54,7 +59,7 @@ fn run_with(
             }
             Rest::Host { .. } => machine::answer(&mut world.stack, Value::UNDEFINED),
             Rest::Pattern(id) => renderer_js::pattern::make(&store, id, u32::MAX >> 1),
-            Rest::Read { text, entry } => {
+            Rest::Read { text, entry, .. } => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built");
             }
             Rest::Done(_) => return std::mem::take(&mut interpreter.printed),

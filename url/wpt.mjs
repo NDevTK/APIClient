@@ -3,7 +3,7 @@
 //
 //   node url/wpt.mjs <checkout of web-platform-tests> <the rows example> <chrome> [<random addresses>,<random setters>]
 //
-// The rows example is `cargo build --manifest-path url/Cargo.toml --example rows`. It ends with 1 where the two differ in a way
+// The rows example is `cargo build -p url --example rows`. It ends with 1 where the two differ in a way
 // that KEPT does not name.
 "use strict";
 import { execFileSync } from 'node:child_process';

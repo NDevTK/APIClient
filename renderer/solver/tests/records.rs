@@ -67,7 +67,7 @@ fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Record>
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(visit));
-    for _ in 0..100_000 {
+    for _ in 0..20_000 {
         let waits = explorer.turn(1000);
         let asks = explorer.asks();
         if asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
@@ -105,7 +105,9 @@ fn requests(script: &str) -> Vec<String> {
         }
         match &record.body {
             None => {}
-            Some(Body::Text { runs, .. }) => write!(out, " = {}", spelled(record, runs)).unwrap(),
+            Some(Body::Text { kind, runs }) => {
+                write!(out, " = {kind} {}", spelled(record, runs)).unwrap();
+            }
             Some(body) => write!(out, " = {body:?}").unwrap(),
         }
         out
@@ -128,7 +130,7 @@ fn a_request_says_where_its_units_came_from() {
         ),
         (
             "fetch('u', { method: 'POST', body: JSON.stringify({ a: name, b: 1 }) })",
-            "POST u Content-Type: text/plain;charset=UTF-8 = {\"a\":\"{n: window.name 0..1}\",\"b\":1}",
+            "POST u Content-Type: text/plain;charset=UTF-8 = text/plain;charset=UTF-8 {\"a\":\"{n: window.name 0..1}\",\"b\":1}",
         ),
         (
             "fetch('u/' + (parseInt(location.search.slice(3)) + 1))",
@@ -166,6 +168,18 @@ fn a_request_behind_a_condition_says_what_it_needs() {
     );
 }
 
+/// What a group holds of a match that the path was given and nobody found: the rest of the address is the page's all the same.
+#[test]
+fn a_part_that_no_text_is_known_of_says_so() {
+    let script = r"var m = /^(a+)b\1c$/.exec(name); if (m) fetch('u/' + m[1]);";
+    let (records, _) = records(script, "");
+    let [record] = &records[..] else {
+        panic!("one request: {records:?}")
+    };
+    let address = spelled(record, &record.address);
+    assert_eq!(address, "https://a.test/p/u/{?: window.name 0..1!}");
+}
+
 /// One request, whose key the page compares with two texts.
 #[test]
 fn another_value_that_the_page_asks_for_is_a_sighting() {
@@ -174,7 +188,8 @@ fn another_value_that_the_page_asks_for_is_a_sighting() {
     let (records, sightings) = records(script, "");
     assert_eq!(records.len(), 1, "{records:?}");
     let mut held: Vec<_> = sightings.iter().map(|seen| &seen[..]).collect();
-    held.push(&records[0].sources[0].held);
+    let texts = records[0].sources[0].texts.as_ref();
+    held.push(&texts.expect("a text whose units it names").1);
     held.sort_unstable();
     assert_eq!(held, ["#a%20b", "0: #edit", "0: #home"]);
 }
@@ -196,10 +211,7 @@ fn what_no_text_leads_to_is_given() {
 /// A value inside of JSON names its place there, as itself and as what a number was made to.
 #[test]
 fn a_value_of_json_says_which() {
-    let visit = [
-        ("location.href", ADDRESS),
-        ("window.name", r#"{"user": {"id": 7, "tag": "x"}}"#),
-    ];
+    let visit = visit(r#"{"user": {"id": 7, "tag": "x\/y"}}"#);
     let script = "var me = JSON.parse(name).user; fetch('u/' + me.id + '/' + me.tag);";
     let (records, _) = records_of(script, "", &visit);
     let visit = records
@@ -208,6 +220,111 @@ fn a_value_of_json_says_which() {
     let visit = visit.expect("what the visit asks for");
     assert_eq!(
         spelled(visit, &visit.address),
-        "https://a.test/p/u/{7: window.name /user/id!}/{x: window.name /user/tag}"
+        "https://a.test/p/u/{7: window.name /user/id!}/{x/y: window.name /user/tag%}"
     );
+}
+
+fn visit(name: &str) -> [(&str, &str); 2] {
+    [("location.href", ADDRESS), ("window.name", name)]
+}
+
+/// What a page asks for that finds this in `window.name`, each request with what it needs of the values there.
+fn of_json(script: &str, name: &str) -> Vec<String> {
+    let (records, _) = records_of(script, "", &visit(name));
+    let all = records.iter().map(|record| {
+        let address = spelled(record, &record.address).replace(ADDRESS, "");
+        let of_value = |need: &&Need| {
+            need.of
+                .iter()
+                .all(|run| run.from.iter().all(|of| of.path.is_some()))
+        };
+        let needs = record.needs.iter().filter(of_value);
+        let needs: Vec<_> = needs.map(|of| need(record, of)).collect();
+        assert_eq!(record.unexplained, 0, "{address}");
+        format!("{address} where {}", needs.join(" and "))
+    });
+    let mut all: Vec<_> = all.collect();
+    all.sort();
+    all
+}
+
+/// A member that the text at hand lacks is asked about like any other, and shown by what was asked of it alone.
+#[test]
+fn a_member_that_is_not_there_is_sought() {
+    let is = "window.name /admin";
+    let script = "var me = JSON.parse(name); if (me.admin) fetch('admin'); else fetch('user');";
+    assert_eq!(
+        of_json(script, "{}"),
+        [
+            format!("admin where {{?: {is}!}} counts as true"),
+            format!("user where not: {{?: {is}!}} counts as true"),
+        ]
+    );
+    let script = "var me = JSON.parse(name); if (me.admin === 'yes') fetch('a/' + me.admin);";
+    assert_eq!(
+        of_json(script, "{}"),
+        [format!("a/{{yes: {is}}} where {{yes: {is}}} is \"yes\"")]
+    );
+    let script = "var me = JSON.parse(name); if (typeof me.admin === 'object' && me.admin.level > 3) fetch('a');";
+    let all = of_json(script, "{}");
+    assert!(
+        all.iter()
+            .any(|of| of.contains("window.name /admin/level!} is more than 3")),
+        "{all:?}"
+    );
+}
+
+/// The words that a page spells for a value that is none are no example of one.
+#[test]
+fn a_member_that_is_none_is_no_text() {
+    for id in ["me.id", "String(me.id)", "`${me.id}`"] {
+        let script = format!("var me = JSON.parse(name); fetch('item/' + {id} + '/serve');");
+        let all = of_json(&script, "{}");
+        let is_told = |of: &String| of.starts_with("item/{?: window.name /id");
+        assert!(all.iter().all(is_told), "{all:?}");
+    }
+}
+
+/// A date of a text from outside stays one of that text, in what is asked of it and in what is written of it.
+#[test]
+fn a_date_of_json_is_followed() {
+    let script = "var at = new Date(JSON.parse(name).at); if (at.getUTCFullYear() > 2030) fetch('late');
+        at.setUTCDate(at.getUTCDate() + 1); fetch('day/' + at.toISOString() + '/' + (at < new Date(2040, 1)));";
+    let visit = visit(r#"{"at": "2026-01-02T03:04:05Z"}"#);
+    let (records, _) = records_of(script, "", &visit);
+    let all = records.iter().map(|of| spelled(of, &of.address));
+    let all: Vec<_> = all.map(|of| of.replace(ADDRESS, "")).collect();
+    let expected = "day/{2026-01-03T03:04:05.000Z: window.name /at!}/";
+    assert!(all.iter().any(|of| of.starts_with(expected)), "{all:?}");
+    assert!(all.iter().any(|of| of == "late"), "{all:?}");
+}
+
+/// What the page's own reads build up is a list of things with members, and no value of it is an example.
+#[test]
+fn json_is_built_by_what_reads_it() {
+    let script = "var list = JSON.parse(name).items; if (list) list.forEach(item => fetch('item/' + item.id));";
+    let all = of_json(script, "{}");
+    let expected = "item/{?: window.name /items/0/id} where";
+    assert!(all.iter().any(|of| of.starts_with(expected)), "{all:?}");
+}
+
+/// What the page does with another reply than the visit's: a request of a path that no visit takes, with what the reply has to be.
+#[test]
+fn another_reply_leads_to_another_request() {
+    let script = "fetch('me').then(r => r.json()).then(me => { if (me.role === 'admin') fetch('admin/' + me.id); })";
+    let xhr = "var x = new XMLHttpRequest; x.open('GET', 'me'); x.send(); x.onload = () => { var me = JSON.parse(x.responseText); if (me.role === 'admin') fetch('admin/' + me.id); }";
+    for script in [script, xhr] {
+        let (records, _) = records(script, r#"{"role":"user","id":7}"#);
+        let [_, record] = &records[..] else {
+            panic!("two requests: {records:?}")
+        };
+        let needs = record.needs.iter();
+        let needs: Vec<_> = needs
+            .map(|of| need(record, of).replace(ADDRESS, ""))
+            .collect();
+        let address = spelled(record, &record.address).replace(ADDRESS, "");
+        assert_eq!(address, "admin/{7: reply 1 to GET me /id!}", "{script}");
+        let admin = "{admin: reply 1 to GET me /role} is \"admin\"";
+        assert_eq!(needs.last().map(|need| &need[..]), Some(admin), "{script}");
+    }
 }

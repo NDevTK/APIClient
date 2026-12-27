@@ -21,7 +21,7 @@ use super::verify_certificate_chain::{
     MtcCosigner, VerifyCertificateChainDelegate,
 };
 use super::verify_signed_data::{PublicKey, SignatureVerifyCache};
-use crate::ssl::bytestring::{CBS_ASN1_CONSTRUCTED, CBS_ASN1_SEQUENCE, Cbb, Cbs};
+use crypto::bytestring::{CBS_ASN1_CONSTRUCTED, CBS_ASN1_SEQUENCE, Cbb, Cbs};
 
 /// PemBlockMapping: a block's name and whether the file may omit it.
 pub struct PemBlockMapping {

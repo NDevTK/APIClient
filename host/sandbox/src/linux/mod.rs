@@ -9,10 +9,11 @@ mod pump;
 pub mod seccomp;
 mod spawn;
 pub(crate) use crate::unix_local_socket as local_socket;
+pub(crate) use crate::unix_region::{Shared, take as take_region};
 pub(crate) use crate::unix_socket as socket;
 
 use std::ffi::OsStr;
-use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
@@ -20,6 +21,7 @@ pub(crate) use pump::{Pump, Waker};
 pub(crate) use spawn::{Process, enter_reaper_if_requested};
 
 use crate::Role;
+use crate::unix_region::REGION_FD;
 
 pub(crate) type Stream = UnixStream;
 
@@ -30,6 +32,35 @@ const STDERR_FD: RawFd = 2;
 /// A connected AF_UNIX stream pair, both ends close-on-exec in this process.
 pub(crate) fn stream_pair() -> (UnixStream, UnixStream) {
     UnixStream::pair().unwrap_or_else(|e| panic!("socketpair failed: {e}"))
+}
+
+/// A file without a name for a region. It is sealed at its size, or the program that shares it could cut it, and the zone would be
+/// ended by a signal where it read on.
+pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
+    let checked = |r: libc::c_int, what: &str| {
+        let error = std::io::Error::last_os_error();
+        assert!(r >= 0, "{what} for a region failed: {error}");
+        r
+    };
+    let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING;
+    // SAFETY: a NUL-terminated name.
+    let fd = checked(
+        unsafe { libc::memfd_create(c"region".as_ptr(), flags) },
+        "memfd_create",
+    );
+    // SAFETY: a new descriptor, whose one owner this is.
+    let object = unsafe { OwnedFd::from_raw_fd(fd) };
+    let size = libc::off_t::try_from(len).expect("a region's size");
+    let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
+    // SAFETY: integer arguments on a live descriptor.
+    unsafe {
+        checked(libc::ftruncate(fd, size), "ftruncate");
+        checked(
+            libc::fcntl(fd, libc::F_ADD_SEALS, seals),
+            "sealing the size",
+        );
+    }
+    object
 }
 
 /// PR_SET_NO_NEW_PRIVS for the calling thread and its descendants; Landlock and seccomp both require it.
@@ -81,6 +112,9 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     if kept(spec.role).contains(&STDERR_FD) {
         fds.push((STDERR_FD, STDERR_FD));
     }
+    if let Some(region) = spec.region {
+        fds.push((region.memory.fd(), REGION_FD));
+    }
     let args: Vec<&OsStr> = spec.args.to_vec();
     Ok(Process::spawn(&spawn::Launch {
         program: spec.program,
@@ -101,6 +135,11 @@ fn data_limit() -> libc::rlimit {
     let rc = unsafe { libc::getrlimit(libc::RLIMIT_DATA, &mut own) };
     assert!(rc == 0, "RLIMIT_DATA is unreadable");
     own
+}
+
+/// How much private memory this process may commit.
+pub(crate) fn own_limit() -> Option<u64> {
+    Some(data_limit().rlim_cur)
 }
 
 /// What `start` starts, under a soft RLIMIT_DATA of `bytes`, which it inherits from this process, given it for that alone.
@@ -138,7 +177,7 @@ pub(crate) fn spawn_within(spec: crate::Spec<'_>, bytes: u64) -> Result<Process,
 pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
     lockdown::lockdown(
         kept(role),
-        role == Role::Renderer,
+        crate::data_size_limit(role, platform::machine_memory()),
         &landlock::Grants {
             read,
             tcp_connect: false,

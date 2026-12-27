@@ -1,0 +1,18 @@
+<!doctype html><script>/*print*/</script>
+<script>
+const hears = name => `onload="print('${name}', 'load')" onerror="print('${name}', 'error')"`;
+const there = () => [...document.querySelectorAll("b")].map(b => b.id).join();
+for (const time of [250, 650, 1300]) { setTimeout(() => print(time, there(), document.readyState), time); }
+document.addEventListener("DOMContentLoaded", () => print("read"));
+addEventListener("load", () => print("loaded"));
+</script>
+<link rel=stylesheet href="imports/one.css?450" onload="print('of the head', 'load')">
+<p>p</p><b id=a></b>
+<link rel=stylesheet href="imports/one.css?100" onload="print('of the body', 'load')">
+<b id=b></b><script>print("script", there())</script>
+<style onload="print('style', 'load')">@import "imports/one.css?800";</style>
+<b id=c></b><script src="block.js?5"></script>
+<link rel=stylesheet href="imports/gone.css?100" onerror="print('gone', 'error')">
+<style>u {}</style>
+<link rel=stylesheet media=print href="imports/one.css?1600" onload="print('of print', 'load')">
+<b id=d></b><script>print("last", there())</script>

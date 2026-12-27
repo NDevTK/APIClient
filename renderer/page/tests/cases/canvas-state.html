@@ -1,0 +1,101 @@
+<!doctype html>
+<script>/*print*/</script>
+<body style="font: italic 20px/2 serif; color: rgb(1, 2, 3)">
+<canvas id="own" width="40" height="30" style="font-size: 15px"></canvas>
+<script>
+"use strict";
+const tries = (name, run) => {
+  let answer;
+  try { answer = run(); } catch (error) { answer = `${error.name}: ${error.message}`; }
+  print(name, typeof answer === "object" && answer !== null ? JSON.stringify(answer) : answer);
+};
+const own = document.querySelector("#own"), c = own.getContext("2d");
+tries("same", () => own.getContext("2d") === c && c.canvas === own);
+tries("other kinds", () => [own.getContext("bitmaprenderer"), own.getContext("nothing")]);
+tries("kind", () => `${c} ${c instanceof CanvasRenderingContext2D} ${Object.keys(own).length}`);
+tries("settings", () => c.getContextAttributes());
+tries("settings given", () => document.createElement("canvas").getContext("2d", { alpha: true, willReadFrequently: true }).getContextAttributes());
+for (const name of ["globalAlpha", "globalCompositeOperation", "imageSmoothingEnabled", "imageSmoothingQuality", "fillStyle", "strokeStyle",
+  "shadowColor", "shadowBlur", "shadowOffsetX", "lineWidth", "lineCap", "lineJoin", "miterLimit", "lineDashOffset", "font", "textAlign",
+  "textBaseline", "direction", "letterSpacing", "wordSpacing", "fontKerning", "fontStretch", "fontVariantCaps", "textRendering", "lang"]) {
+  print(name, typeof c[name], c[name]);
+}
+const sets = (name, ...values) => values.forEach(value => tries(`${name} = ${JSON.stringify(value) ?? value}`, () => { c[name] = value; return c[name]; }));
+sets("globalAlpha", 0.5, 2, -1, NaN, "0.25", 1);
+sets("globalCompositeOperation", "copy", "source-over ", "luminosity", "Xor", "source-over");
+sets("fillStyle", "red", "#12345678", "rgba(10, 20, 30, .5)", "nothing", "currentColor", "hsl(120 100% 25%)", " Blue ", "rgb(1.6 2 300 / 40%)", "transparent",
+  "inherit", null, 5);
+sets("shadowColor", "#0f08", "none", "blue");
+sets("shadowBlur", 3.5, -1, Infinity, 0);
+sets("lineWidth", 0, 4.5, -3, "7", 1);
+sets("lineCap", "round", "Round", "square", 3);
+sets("lineJoin", "bevel", "bevels");
+sets("miterLimit", 0, 2);
+sets("font", "bold 12px Arial", "12px", "italic 700 small-caps 1.5em 'A B', serif", "inherit", "16px/3 Ahem", "50% x", "300 2rem monospace", "caption;",
+  "smaller fantasy", "normal normal 13.3333px a", "condensed 9pt b");
+sets("textAlign", "end", "middle");
+sets("textBaseline", "hanging", "x");
+sets("direction", "rtl", "ltr", "auto", "inherit");
+sets("letterSpacing", "2px", "3", "-1.5em", "1%", "0px");
+sets("wordSpacing", "5PX", "calc(1px)");
+sets("imageSmoothingEnabled", 0, "no");
+sets("imageSmoothingQuality", "high", "best");
+tries("dashes", () => { c.setLineDash([1, 2, 3]); return c.getLineDash(); });
+tries("dashes refused", () => { c.setLineDash([1, -2]); c.setLineDash([NaN]); return c.getLineDash(); });
+tries("dashes given", () => c.setLineDash(5));
+tries("no dashes", () => { c.setLineDash([]); return c.getLineDash(); });
+const of = m => [m.a, m.b, m.c, m.d, m.e, m.f];
+tries("transforms", () => { c.translate(3, 4); c.scale(2, 3); c.transform(1, 2, 3, 4, 5, 6); return of(c.getTransform()); });
+tries("saved", () => { c.save(); c.fillStyle = "lime"; c.setTransform(1, 0, 0, 1, 7, 8); c.restore(); return [c.fillStyle, ...of(c.getTransform())]; });
+tries("set by a matrix", () => { c.setTransform(new DOMMatrix([2, 0, 0, 2, 9, 9])); return of(c.getTransform()); });
+tries("set by members", () => { c.setTransform({ a: 3, m22: 4, e: NaN }); c.setTransform({ a: 3, m22: 4 }); return of(c.getTransform()); });
+tries("set by two that differ", () => c.setTransform({ a: 3, m11: 4 }));
+tries("singular", () => { c.scale(0, 1); c.translate(5, 5); const at = of(c.getTransform()); c.resetTransform(); return [at, of(c.getTransform())]; });
+tries("arguments", () => c.fillRect(1, 2, 3));
+tries("radius", () => c.arc(1, 2, -3, 0, 1));
+tries("radii", () => c.ellipse(1, 2, 3, -4, 0, 0, 1));
+tries("corner", () => c.arcTo(1, 2, 3, 4, -5));
+tries("corners", () => c.roundRect(0, 0, 9, 9, []));
+tries("corners of too many", () => c.roundRect(0, 0, 9, 9, [1, 2, 3, 4, 5]));
+tries("a negative corner", () => c.roundRect(0, 0, 9, 9, [{ x: 1, y: -2 }]));
+tries("rule", () => c.fill("odd"));
+tries("gradient", () => c.createLinearGradient(0, 0, NaN, 1));
+tries("circles", () => c.createRadialGradient(0, 0, -1, 0, 0, 1));
+const g = c.createLinearGradient(0, 0, 1, 1);
+tries("stop", () => g.addColorStop(2, "red"));
+tries("stop's colour", () => g.addColorStop(0, "reddish"));
+tries("an object for a style", () => { c.fillStyle = g; return c.fillStyle === g && `${g}`; });
+tries("pattern", () => `${c.createPattern(own, "repeat-x")} ${c.createPattern(own, null)}`);
+tries("pattern's way", () => c.createPattern(own, "Repeat"));
+const none = document.createElement("canvas");
+none.width = 0;
+tries("a canvas without width", () => c.drawImage(none, 0, 0));
+tries("its address", () => none.toDataURL());
+tries("an image without address", () => c.drawImage(new Image, 0, 0));
+tries("sizes", () => { own.width = "12"; own.height = -4; return [own.width, own.height, own.getAttribute("height"), c.font, c.lineWidth]; });
+tries("a size that is none", () => { own.setAttribute("width", "a"); own.setAttribute("height", "7.9px"); return [own.width, own.height]; });
+tries("reset", () => { c.lineWidth = 5; c.reset(); return c.lineWidth; });
+tries("image data", () => { const d = new ImageData(2, 3); return [d.width, d.height, d.data.length, d.colorSpace, d.pixelFormat, `${d.data}`.length]; });
+tries("image data of an array", () => { const a = new Uint8ClampedArray(16), d = new ImageData(a, 2); return [d.height, d.data === a]; });
+for (const given of [[0, 1], [new Uint8ClampedArray(15), 2], [new Uint8ClampedArray(16), 3], [new Uint8ClampedArray(16), 2, 3], [new Uint8ClampedArray(0), 1]]) {
+  tries("image data refused", () => new ImageData(...given));
+}
+tries("made", () => { const d = c.createImageData(-3, 2); return [d.width, d.height, c.createImageData(d).data.length]; });
+tries("made of nothing", () => c.createImageData(0, 2));
+tries("read of nothing", () => c.getImageData(0, 0, 0, 2));
+tries("read of a fraction", () => c.getImageData(0.5, 0, 1.9, 2).width);
+tries("read of no number", () => c.getImageData(NaN, 0, 1, 1));
+tries("path", () => `${new Path2D} ${new Path2D(new Path2D("M0 0"))}`);
+tries("a path without new", () => Path2D());
+tries("a path given", () => c.fill({}));
+const p = new Path2D("M1 1h8v8h-8zM3 3h4v4h-4z");
+for (const [x, y, rule] of [[2, 2], [5, 5], [5, 5, "evenodd"], [1, 1], [9, 9], [9.5, 5], [NaN, 5]]) {
+  tries(`point ${x} ${y} ${rule}`, () => [c.isPointInPath(p, x, y, rule), c.isPointInStroke(p, x, y)]);
+}
+tries("point in the own path", () => { c.beginPath(); c.arc(10, 10, 5, 0, 7); c.translate(100, 0); return [c.isPointInPath(10, 10), c.isPointInPath(14.9, 10), c.isPointInPath(14, 14)]; });
+none.width = 1;
+none.toBlob(blob => print("blob", blob.type, blob.size > 50, blob instanceof Blob));
+none.toBlob(blob => print("blob of another kind", blob.type), "image/unknown");
+tries("address", () => none.toDataURL().slice(0, 32));
+tries("address of another kind", () => none.toDataURL("image/unknown").slice(0, 22));
+</script>

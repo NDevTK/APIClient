@@ -1,13 +1,16 @@
 //! ECMAScript §27.1 Iteration: the prototypes that iterators have.
 
-use crate::builtins::{Call, ConstantOf, Native, Stop, now, steps, tag};
+use crate::builtins::{ConstantOf, Native, now, steps, tag};
 use crate::convert::Unary;
 use crate::iterate::Taken;
 use crate::machine::native::{OWN, THIS};
-use crate::machine::{Next, Step};
+use crate::machine::{Machine, Next, Step};
+use crate::need;
 use crate::object::{Class, ObjectValue};
+use crate::pattern;
 use crate::realm::Intrinsic::*;
 use crate::store::Name;
+use crate::unknown::{self, Question};
 use renderer_heap::{List, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -16,7 +19,7 @@ pub const NATIVES: &[Native] = &[
         Ok(call.this)
     }),
     steps(ArrayIteratorPrototype, "next", 0, 3, next_of_array).is(ArrayIteratorNext),
-    now(TextIteratorPrototype, "next", 0, next_of_text).is(TextIteratorNext),
+    steps(TextIteratorPrototype, "next", 0, 5, next_of_text).is(TextIteratorNext),
 ];
 
 pub const CONSTANTS: &[ConstantOf] = &[
@@ -89,20 +92,67 @@ fn next_of_array(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §22.1.5.1.1 %StringIteratorPrototype%.next ( ). The iterator's cells: the text and the next unit.
-fn next_of_text(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let r = call.this_of(Class::TextIterator, "String Iterator.prototype.next")?;
-    let iterator = call.mem.get(r);
-    let (from, at) = (iterator.own_cell(0), iterator.own_cell(1));
-    let at = at.as_number().expect("a unit's index") as u32;
-    let (v, done) = match call.interpreter.take_character(call.mem, from, at) {
-        Taken::Value(v, next) => {
-            let next = Value::number(f64::from(next));
-            call.mem.edit(r).set_own_cell(1, next);
-            (v, false)
-        }
-        _ => (Value::UNDEFINED, true),
+///
+/// Of an unknown text the path is asked whether it goes on, and whether the units there are a surrogate pair where it has any surrogate.
+fn next_of_text(s: &mut Step<'_, '_>) -> Next {
+    const PAIR: usize = OWN;
+    const FIRST: usize = OWN + 1;
+    const SECOND: usize = OWN + 2;
+    let r = s
+        .at(THIS)
+        .as_object()
+        .filter(|r| s.mem.get(*r).is(Class::TextIterator));
+    let Some(r) = r else {
+        let v = s.show(s.at(THIS));
+        return s.type_error(&format!(
+            "String Iterator.prototype.next called on incompatible receiver {v}"
+        ));
     };
-    Ok(call.interpreter.iterator_result(call.mem, v, done))
+    let iterator = s.mem.get(r);
+    let (from, at) = (iterator.own_cell(0), iterator.own_cell(1));
+    let at = at.as_number().expect("a unit's index");
+    let result = |s: &mut Step<'_, '_>, v: Value, units: f64| {
+        s.mem.edit(r).set_own_cell(1, Value::number(at + units));
+        Next::Return(s.interpreter.iterator_result(s.mem, v, units == 0.0))
+    };
+    if let Some(from) = unknown::known(s.mem, from) {
+        return match s.interpreter.take_character(s.mem, from, at as u32) {
+            Taken::Value(v, next) => result(s, v, f64::from(next) - at),
+            _ => result(s, Value::UNDEFINED, 0.0),
+        };
+    }
+    let unit = |s: &mut Step<'_, '_>, by: f64, into, then| {
+        s.run(Machine::UnitOf, [from, Value::number(at + by)], into, then)
+    };
+    let store = s.interpreter.store;
+    let matches = |s: &mut Step<'_, '_>, v: Value, units: &str| {
+        s.ask_whether(Question::Match(pattern::ready(store, units, ""), v, 0))
+    };
+    match s.stage() {
+        0 => unit(s, 0.0, FIRST, 1),
+        1 if s.at(FIRST) == Value::UNDEFINED => result(s, Value::UNDEFINED, 0.0),
+        1 => {
+            let may_pair = need!(matches(s, from, "[\\ud800-\\udfff]"))
+                && need!(matches(s, s.frame[FIRST], "[\\ud800-\\udbff]"));
+            match may_pair {
+                true => unit(s, 1.0, SECOND, 2),
+                false => result(s, s.frame[FIRST], 1.0),
+            }
+        }
+        2 if s.at(SECOND) != Value::UNDEFINED
+            && need!(matches(s, s.frame[SECOND], "[\\udc00-\\udfff]")) =>
+        {
+            let both = [
+                from,
+                Value::number(at),
+                Value::number(at + 2.0),
+                Value::TRUE,
+            ];
+            s.run(Machine::Slice, both, PAIR, 3)
+        }
+        2 => result(s, s.frame[FIRST], 1.0),
+        _ => result(s, s.frame[PAIR], 2.0),
+    }
 }
 
 /// A new iterator of the elements of an object.

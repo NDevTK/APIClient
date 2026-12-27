@@ -8,9 +8,10 @@ use std::collections::BTreeSet;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
 use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
-    AddressRoot, ApiRow, Body, BodyContent, Domain, FindingRow, InputClass, LeftRequest,
-    Provenance, RecordClass, Root, Row, UrlAuthority,
+    ApiRow, Body, BodyContent, Domain, FindingRow, InputClass, LeftRequest, Location, Provenance,
+    RecordClass, Row, UrlAuthority,
 };
+use apiclient_view::unknown::{Unknown, spelled};
 
 use crate::plain_words;
 use crate::poc_page::{AttackPage, Look};
@@ -18,6 +19,7 @@ use crate::poc_steps::{self, Actor};
 use crate::record_row::{self, counted};
 use crate::request_text::{Input, Mark, RequestText, unnamed_part};
 use crate::send_form::LineAct;
+use apiclient_view::attack::{Gesture, Step};
 
 /// The columns of a label, and of the gap between it and its value.
 pub const LABEL_COLUMNS: usize = 16;
@@ -248,26 +250,14 @@ pub fn class_name(c: RecordClass) -> &'static str {
     }
 }
 
-/// A PoC's or a witness's steps (poc_steps.rs) from its `acts` and its `attack`, one numbered line each naming
-/// who performs it; texts outside their grammar are shown as the engine wrote them.
-fn steps(l: &mut Lines, acts: Option<&str>, attack: Option<&str>) {
-    match poc_steps::steps(acts, attack) {
-        Some(steps) => {
-            if steps.is_empty() {
-                l.field("steps", "none: the page reaches it on its own");
-            }
-            for (k, s) in steps.iter().enumerate() {
-                let who = match s.actor {
-                    Actor::Person => "you",
-                    Actor::Attacker => "attacker",
-                };
-                l.field(&format!("{} {who}", k + 1), &s.text);
-            }
-        }
-        None => {
-            l.opt("acts", &acts.map(str::to_owned));
-            l.opt("attack", &attack.map(str::to_owned));
-        }
+/// The steps of an attack, one numbered line each naming who performs it.
+fn steps(l: &mut Lines, attack: &[Step]) {
+    for (k, step) in poc_steps::said(attack).iter().enumerate() {
+        let who = match step.actor {
+            Actor::Person => "you",
+            Actor::Attacker => "attacker",
+        };
+        l.field(&format!("{} {who}", k + 1), &step.text);
     }
 }
 
@@ -279,23 +269,12 @@ fn authority(u: &UrlAuthority) -> &str {
     }
 }
 
-/// A request finding's request that left, and the egress signals the zone computed from it: the destination as
-/// the egress policy's signal beside Fetch's word, which may be the empty string.
+/// The request of a request finding.
 fn left_request(l: &mut Lines, r: &LeftRequest) {
-    l.heading("Request that left");
+    l.heading("The request");
     l.field("method", &r.method);
     l.field("address", &r.url);
-    l.field("address class", &r.address_class);
-    l.heading("Egress signals");
-    l.field(
-        "destination",
-        &format!(
-            "{} (Fetch destination \"{}\")",
-            r.destination_signal, r.destination
-        ),
-    );
-    l.field("credentials", &r.credentials);
-    l.field("URL authority", authority(&r.url_authority));
+    l.field("credentials", r.credentials);
 }
 
 /// What the page's checks and the form control ask of a value, a claim each.
@@ -389,9 +368,6 @@ fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) 
             m => (m.word(), Tone::Plain),
         };
         l.toned(label, &format!("{name}: {value}"), tone);
-    }
-    for from in &r.nameless {
-        l.field("", &format!("and a header whose name is {from}"));
     }
     let marked = |l: &mut Lines, mark: Option<Mark>, text: &str| {
         let tone = if mark == Some(Mark::Unknown) {
@@ -545,22 +521,26 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         l.heading("What an attacker can do");
         l.toned("", &can, Tone::Attacker);
         if !a.safe_method {
-            let said = format!("{} may change something on the server", a.method);
+            let method = match a.method.unknown {
+                None => a.method.spelled(),
+                Some(_) => "another method".to_owned(),
+            };
+            let said = format!("{method} may change something on the server");
             l.field("method", &said);
         }
     }
     if let Some(r) = &a.attacker {
-        let words = |root: &str| plain_words::source(root, &a.partition);
-        if let Some(root) = &r.address {
-            l.toned("address", &words(root), Tone::Attacker);
+        let mut piece = |piece: &str, names: &[String]| {
+            if !names.is_empty() {
+                let said = plain_words::sources(names, &a.partition);
+                l.toned(piece, &said, Tone::Attacker);
+            }
+        };
+        piece("address", &r.address);
+        for (name, names) in &r.headers {
+            piece(&format!("header {name}"), names);
         }
-        for (name, root) in &r.headers {
-            l.toned(&format!("header {name}"), &words(root), Tone::Attacker);
-        }
-        // Sources the engine keeps apart, as each message a path takes, read alike are said once.
-        for said in r.body.iter().map(|x| words(x)).collect::<BTreeSet<_>>() {
-            l.toned("body", &said, Tone::Attacker);
-        }
+        piece("body", &r.body);
         l.field(
             "victim",
             if r.victim_act {
@@ -606,7 +586,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
 fn engine_record(l: &mut Lines, a: &ApiRow) {
     l.engine_record();
     l.field("class", class_name(a.class));
-    l.field("address", &a.address);
+    l.field("address", &spelled(&a.address));
     l.field("origin", &a.partition);
     l.field("identity", &a.identity.to_string());
     l.field(
@@ -618,29 +598,41 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
         },
     );
     l.field("door", &a.door);
-    l.field("address class", &a.address_class);
-    l.field(
-        "address root",
-        &match &a.address_root {
-            AddressRoot::Concrete => "concrete".to_owned(),
-            AddressRoot::Unrooted => "no source".to_owned(),
-            AddressRoot::Sources(s) => s.clone(),
-        },
-    );
+    let unknowns: Vec<&Unknown> = a
+        .address
+        .iter()
+        .filter_map(|of| of.unknown.as_ref())
+        .collect();
+    let class = if unknowns.is_empty() {
+        "concrete"
+    } else {
+        "concolic"
+    };
+    l.field("address class", class);
+    let all = Unknown::of(unknowns.iter().copied());
+    let names: Vec<&str> = all.reads.iter().map(|read| &read.source[..]).collect();
+    let root = match (unknowns.is_empty(), names.is_empty()) {
+        (true, _) => "concrete".to_owned(),
+        (_, true) => "no source".to_owned(),
+        _ => names.join(" and "),
+    };
+    l.field("address root", &root);
     l.field("same-origin test", &a.destinations.join(", "));
     // Which of the address's bytes each source supplied, where some did: a concrete address is one literal span.
-    if a.address_spans.iter().any(|x| x.root != Root::Literal) {
+    if !unknowns.is_empty() {
         l.heading("Address bytes");
-        for x in &a.address_spans {
-            let (label, from) = match &x.root {
-                Root::Literal => ("the page's", None),
-                Root::Attacker(r) => ("attacker's", Some(r.as_str())),
-                Root::Other(r) => ("other source's", Some(r.as_str())),
-                Root::Unsourced => ("unsourced", None),
-            };
-            match from {
-                Some(r) => l.field(label, &format!("{} from {r}", x.text)),
-                None => l.field(label, &x.text),
+        for of in &a.address {
+            let example = of.text.as_deref().unwrap_or("(no example)");
+            match &of.unknown {
+                None => l.field("the page's", example),
+                Some(unknown) if unknown.reads.is_empty() => l.field("unsourced", example),
+                Some(unknown) => {
+                    let whose = match unknown.is_attackers() {
+                        true => "attacker's",
+                        false => "other source's",
+                    };
+                    l.field(whose, &format!("{example} from {}", unknown.spelled()));
+                }
             }
         }
     }
@@ -651,12 +643,14 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
     l.field("URL authority", authority(&a.url_authority));
     if let Some(r) = &a.attacker {
         l.heading("Attacker roots");
-        l.opt("address", &r.address);
-        for (name, root) in &r.headers {
-            l.field(&format!("header {name}"), root);
+        for name in &r.address {
+            l.field("address", name);
         }
-        for root in &r.body {
-            l.field("body", root);
+        for (header, names) in &r.headers {
+            l.field(&format!("header {header}"), &names.join(" and "));
+        }
+        for name in &r.body {
+            l.field("body", name);
         }
         l.field(
             "victim act",
@@ -721,7 +715,7 @@ pub fn observed_address(row: &ObservedRow) -> String {
                 ..
             } => {
                 let sent = row.requests.iter().flat_map(|r| &r.params);
-                let sent = sent.filter(|p| p.location == "path" && p.name == *name);
+                let sent = sent.filter(|p| p.location == Location::Path && p.name == *name);
                 let values: BTreeSet<&str> = sent
                     .flat_map(|p| p.examples.iter().map(|e| e.text.as_str()))
                     .collect();
@@ -747,7 +741,7 @@ fn finding_title(f: &FindingRow) -> String {
     if f.request.is_some() {
         "A request to a site the attacker picks".to_owned()
     } else {
-        format!("The attacker's script runs, by {}", f.sink)
+        format!("The attacker's script runs{}, by {}", after(f), f.sink)
     }
 }
 
@@ -801,13 +795,26 @@ pub fn guesses(row: &Row, columns: usize) -> Vec<DetailLine> {
     l.0
 }
 
+/// That a finding waits for the person, where it does.
+fn after(f: &FindingRow) -> &'static str {
+    let act = f.attack.iter().find_map(|step| match step {
+        Step::Act(act) => Some(&act.gesture),
+        _ => None,
+    });
+    match act {
+        None => "",
+        Some(Gesture::Click | Gesture::KeyClick(_)) => " after a click",
+        Some(_) => " after what the person does",
+    }
+}
+
 /// What a finding is, as one sentence.
 pub fn finding_sentence(f: &FindingRow) -> String {
-    let from = plain_words::entrance(&f.source, &f.partition);
+    let from = plain_words::sources(&f.sources, &f.partition);
     if f.request.is_some() {
         format!("A request goes where the attacker says, from {from}")
     } else {
-        format!("The attacker's script runs, from {from}")
+        format!("The attacker's script runs{}, from {from}", after(f))
     }
 }
 
@@ -819,16 +826,19 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     l.opt("not asked", &plain_words::not_asked(&f.not_asked));
     l.field(
         "how",
-        "the solver delivered this payload, and it ran in this browser",
+        match f.request {
+            Some(_) => "the solver did these steps, and the page asked the attacker's server",
+            None => "the solver delivered this payload, and it ran in this browser",
+        },
     );
     l.toned("payload", &f.poc, Tone::Plain);
     l.heading("Steps");
-    steps(l, f.acts.as_deref(), Some(&f.attack));
+    steps(l, &f.attack);
     l.heading("From the attacker to the sink");
     let words = |s: &str| plain_words::source(s, &f.partition);
-    l.toned("input", &words(&f.source), Tone::Attacker);
+    let input = plain_words::sources(&f.sources, &f.partition);
+    l.toned("input", &input, Tone::Attacker);
     l.field("sink", &f.sink);
-    l.field("  runs on", &f.fires_on);
     // What the page checks of an attacker's input, whose value the steps hold.
     let checked = f.input_class.iter().filter(|i| i.class != InputClass::Any);
     for said in checked.map(|i| words(&i.source)).collect::<BTreeSet<_>>() {
@@ -842,7 +852,7 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     }
     l.engine_record();
     l.field("class", class_name(f.class));
-    l.field("source", &f.source);
+    l.field("source", &f.sources.join(" and "));
     l.field("origin", &f.partition);
     l.field("identity", &f.identity.to_string());
 }
@@ -867,31 +877,11 @@ pub const COPY_FORMS: [(CopyForm, &str); 5] = [
     (CopyForm::Page, "PoC page"),
 ];
 
-/// The address of an attack whose one step is to open it, under no name and from no page of the
-/// attacker's.
-fn opened_address(attack: &str) -> Option<String> {
-    let steps: serde_json::Value = serde_json::from_str(attack).ok()?;
-    let [step] = steps.as_array()?.as_slice() else {
-        return None;
-    };
-    let bare = step.get("name").is_none() && step.get("referrer").is_none();
-    (step.get("step")?.as_str()? == "open" && bare)
-        .then(|| step.get("address")?.as_str().map(str::to_owned))
-        .flatten()
-}
-
-/// The address whose opening is all of the proof `f`: no act follows it.
-pub fn proof_address(f: &FindingRow) -> Option<String> {
-    f.acts.is_none().then(|| opened_address(&f.attack))?
-}
-
 /// The attacker's page that performs the steps of finding `row` (poc_page.rs), as they fired. None for a record that is none.
 fn attack_page(row: &Row) -> Option<String> {
     match row {
-        Row::Finding(f) => AttackPage {
-            acts: f.acts.as_deref(),
-            attack: Some(&f.attack),
-            page: &f.partition,
+        Row::Finding(f) => Some(AttackPage {
+            attack: &f.attack,
             origin: &f.partition,
             not_asked: plain_words::not_asked(&f.not_asked),
             look: match &f.request {
@@ -902,7 +892,7 @@ fn attack_page(row: &Row) -> Option<String> {
                 None => Look::Alert,
             },
         }
-        .page(),
+        .page()),
         _ => None,
     }
 }
@@ -916,7 +906,9 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
         Row::Api(a) => RequestText::new(a),
         Row::Observed(o) => RequestText::observed(&o.key.method, o.requests.first()?),
         // The address the attacker's one act opens; a proof with other acts is no address.
-        Row::Finding(f) if form == CopyForm::Address => return proof_address(f),
+        Row::Finding(f) if form == CopyForm::Address => {
+            return poc_steps::opened_address(&f.attack).map(str::to_owned);
+        }
         _ => return None,
     };
     match form {
@@ -941,15 +933,30 @@ pub fn lines(row: &Row, opened: bool, columns: usize) -> Vec<DetailLine> {
     l.folded(opened)
 }
 
+/// What was read from a source by these names on the way.
+#[cfg(test)]
+pub fn tests_unknown(is_attackers: bool, source: &str, path: &[&str]) -> Unknown {
+    use apiclient_view::unknown::{How, Read};
+    Unknown {
+        reads: vec![Read {
+            source: source.to_owned(),
+            is_attackers,
+            path: path.iter().map(|name| (*name).to_owned()).collect(),
+            how: How::Same,
+        }],
+    }
+}
+
 /// An API row of `https://a.test` whose address each kind of source supplies a part of.
 #[cfg(test)]
 pub fn tests_row() -> ApiRow {
     use apiclient_view::identity::{Identity, Kind};
-    use apiclient_view::surface::{Provenance, Segment};
-    let span = |text: &str, root: Root| Segment {
-        text: text.to_owned(),
-        provenance: Provenance::Observed,
-        root,
+    use apiclient_view::unknown::Span;
+    let read =
+        |is_attackers, source: &str, path: &str| tests_unknown(is_attackers, source, &[path]);
+    let span = |text: Option<&str>, unknown| Span {
+        text: text.map(str::to_owned),
+        unknown: Some(unknown),
     };
     ApiRow {
         partition: "https://a.test".to_owned(),
@@ -959,24 +966,20 @@ pub fn tests_row() -> ApiRow {
         },
         class: RecordClass::SecurityApi,
         kind: apiclient_view::endpoint::RequestKind::Call,
-        method: "GET".to_owned(),
-        address: "/api/users/{id}/{t}{u}?v=1".to_owned(),
+        method: Span::own("GET"),
+        address: vec![
+            Span::own("/api/users/"),
+            span(Some("42"), read(true, "location.search", "id")),
+            Span::own("/"),
+            span(Some("t1"), read(false, "window.name", "token")),
+            span(None, Unknown::default()),
+        ],
         resolved: None,
         operations: vec![],
         operations_by_example: false,
         sent_here: Default::default(),
-        address_spans: vec![
-            span("/api/users/", Root::Literal),
-            span("{id}", Root::Attacker("location.search:id".to_owned())),
-            span("/", Root::Literal),
-            span("{t}", Root::Other("reply".to_owned())),
-            span("{u}", Root::Unsourced),
-            span("?v=1", Root::Literal),
-        ],
         provenance: Provenance::Observed,
         door: "fetch".to_owned(),
-        address_class: "concolic".to_owned(),
-        address_root: AddressRoot::Sources("location.search:id".to_owned()),
         attacker: None,
         credentials: vec![],
         destinations: vec![],
@@ -999,17 +1002,12 @@ mod tests {
     use super::*;
 
     const COLUMNS: usize = 45;
-    use apiclient_view::surface::Segment;
+    use apiclient_view::unknown::Span;
 
     /// An address some sources supplied states each span with the source it came from; a concrete one states no
     /// span.
     #[test]
     fn address_bytes_by_source() {
-        let span = |text: &str, root: Root| Segment {
-            text: text.to_owned(),
-            provenance: Provenance::Observed,
-            root,
-        };
         let mut a = tests_row();
         let bytes = |a: &ApiRow| -> Vec<(String, String)> {
             let mut l = Lines::new(COLUMNS);
@@ -1026,32 +1024,25 @@ mod tests {
             bytes(&a),
             [
                 pair("the page's", "/api/users/"),
-                pair("attacker's", "{id} from location.search:id"),
+                pair("attacker's", "42 from {location.search.id}"),
                 pair("the page's", "/"),
-                pair("other source's", "{t} from reply"),
-                pair("unsourced", "{u}"),
-                pair("the page's", "?v=1"),
+                pair("other source's", "t1 from {window.name.token}"),
+                pair("unsourced", "(no example)"),
             ]
         );
-        a.address_spans = vec![span("/api/users/42", Root::Literal)];
+        a.address = vec![Span::own("/api/users/42")];
         assert_eq!(bytes(&a), []);
     }
 
-    /// A request finding states the request that left and its egress signals, the destination as the signal
-    /// beside Fetch's word, the empty string spelled as such.
     #[test]
-    fn a_request_finding_states_its_egress_signals() {
+    fn a_request_finding_states_its_request() {
         let mut l = Lines::new(COLUMNS);
         left_request(
             &mut l,
             &LeftRequest {
                 method: "GET".to_owned(),
                 url: "https://attacker.test/x".to_owned(),
-                address_class: "concrete".to_owned(),
-                destination: String::new(),
-                destination_signal: "value",
-                credentials: "include".to_owned(),
-                url_authority: UrlAuthority::Unknown,
+                credentials: "include",
             },
         );
         let v: Vec<(bool, &str, &str)> =
@@ -1061,14 +1052,10 @@ mod tests {
         assert_eq!(
             v,
             [
-                (true, "Request that left", ""),
+                (true, "The request", ""),
                 (false, "method", "GET"),
                 (false, "address", "https://attacker.test/x"),
-                (false, "address class", "concrete"),
-                (true, "Egress signals", ""),
-                (false, "destination", "value (Fetch destination \"\")"),
                 (false, "credentials", "include"),
-                (false, "URL authority", "unknown"),
             ]
         );
     }
@@ -1150,45 +1137,25 @@ mod tests {
         }
     }
 
-    /// A proof is an address to open where opening it is all the attacker does.
     #[test]
-    fn an_opened_address() {
-        let open = r##"{"step":"open","address":"https://v.test/#x"}"##;
-        assert_eq!(
-            opened_address(&format!("[{open}]")).as_deref(),
-            Some("https://v.test/#x")
-        );
-        for other in [
-            format!("[{open},{open}]"),
-            r#"[{"step":"open","address":"https://v.test/","name":"n"}]"#.to_owned(),
-            r#"[{"step":"post","address":"https://v.test/"}]"#.to_owned(),
-            "[]".to_owned(),
-            "torn".to_owned(),
-        ] {
-            assert_eq!(opened_address(&other), None, "{other}");
-        }
-    }
-
-    /// A PoC's steps are numbered with who performs each, and texts outside their grammar stand as written.
-    #[test]
-    fn poc_steps_are_numbered() {
+    fn the_steps_of_an_attack_are_numbered() {
+        use crate::poc_steps::tests::{does, open};
+        use apiclient_view::attack::{Gesture, Place};
         let mut l = Lines::new(COLUMNS);
-        steps(
-            &mut l,
-            Some(r##"[{"kind":"click","target":"#go","type":"click"}]"##),
-            Some(r#"[{"step":"open","address":"https://v.test/#x"}]"#),
-        );
-        steps(&mut l, Some("not json"), None);
-        let v: Vec<(&str, &str)> =
+        let steps_of = [
+            open("https://v.test/#x", Place::Window(None)),
+            does(Gesture::Click, "#go", &[]),
+        ];
+        steps(&mut l, &steps_of);
+        let lines: Vec<(&str, &str)> =
             l.0.iter()
-                .map(|x| (x.label.as_str(), x.value.as_str()))
+                .map(|line| (line.label.as_str(), line.value.as_str()))
                 .collect();
         assert_eq!(
-            v,
+            lines,
             [
                 ("1 you", "Open https://v.test/#x"),
                 ("2 you", "Click the element #go"),
-                ("acts", "not json"),
             ]
         );
     }

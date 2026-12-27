@@ -1641,6 +1641,7 @@ fn destination_host(group: &GroupId) -> &str {
 mod tests {
     use super::*;
     use crate::base::auth::AuthCredentials;
+    use crate::base::rand_util::OsRng;
     use crate::base::scheme_host_port::SchemeHostPort;
     use crate::cert::cert_verify_proc::InstanceParams;
     use crate::cert::x509_util::parse_all_valid_certs;
@@ -1929,7 +1930,7 @@ mod tests {
                 .expect("the clock is after 1970")
         };
         ConnectionInputs {
-            rng: Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+            rng: Box::new(OsRng),
             current_time: Box::new(move || since_epoch().as_secs()),
             verify_time: Time::from_milliseconds_since_unix_epoch(
                 i64::try_from(since_epoch().as_millis())

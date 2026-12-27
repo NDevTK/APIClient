@@ -1,0 +1,75 @@
+//! What a file of sound or video says of itself, read from its container and never from its samples: ISO/IEC 14496-12 (MP4), Matroska
+//! (RFC 9559, WebM), Ogg (RFC 3533), MPEG audio (ISO/IEC 11172-3), ADTS (ISO/IEC 13818-7), FLAC (RFC 9639) and WAVE.
+//!
+//! The bytes are a stranger's. A field that is cut off or that nothing follows ends the reading there, and nothing here is as deep as the
+//! file wants it.
+
+mod isobmff;
+mod matroska;
+mod mpeg;
+mod ogg;
+mod riff;
+
+/// What is known of a file before a sample of it is decoded.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Facts {
+    /// In seconds, or infinite where the file does not say.
+    pub duration: f64,
+    /// The width and height at which its video is shown, or none for sound alone.
+    pub size: Option<[u32; 2]>,
+    pub has_sound: bool,
+}
+
+/// Reads them, or none where the bytes are no file whose sound or video Chrome plays.
+pub fn facts(bytes: &[u8]) -> Option<Facts> {
+    let facts = isobmff::facts(bytes)
+        .or_else(|| matroska::facts(bytes))
+        .or_else(|| ogg::facts(bytes))
+        .or_else(|| riff::facts(bytes))
+        .or_else(|| mpeg::facts(bytes))?;
+    (facts.size.is_some() || facts.has_sound).then_some(facts)
+}
+
+/// The number in `count` bytes there, the highest first.
+fn number(bytes: &[u8], at: usize, count: usize) -> Option<u64> {
+    let field = bytes.get(at..at.checked_add(count)?)?;
+    let more = |all: u64, byte: &u8| all << 8 | u64::from(*byte);
+    Some(field.iter().fold(0, more))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_no_media_has_no_facts() {
+        for bytes in [
+            &b""[..],
+            b"<!DOCTYPE html>",
+            b"RIFF",
+            b"OggS",
+            &[0x1A, 0x45, 0xDF, 0xA3],
+            &[0; 64],
+        ] {
+            assert_eq!(facts(bytes), None);
+        }
+    }
+
+    /// Each start of a file is read without a panic.
+    #[test]
+    fn a_file_may_end_anywhere() {
+        let sizes = [(b"ftyp", 16u32), (b"moov", 124), (b"mvhd", 116)];
+        let mut file = Vec::new();
+        for (name, size) in sizes {
+            file.extend(size.to_be_bytes());
+            file.extend(name);
+            if name == b"ftyp" {
+                file.extend(b"isom\0\0\0\0");
+            }
+        }
+        file.extend([0; 108]);
+        for end in 0..file.len() {
+            let _ = facts(&file[..end]);
+        }
+    }
+}

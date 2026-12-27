@@ -69,8 +69,8 @@ pub trait Grammar<U> {
         work: &mut Work,
     ) -> Poll<Begun<Self::Context>>;
 
-    /// The rule begun last ends.
-    fn end(&mut self, context: Self::Context);
+    /// The rule begun last ends. `block`: its first token, and the one that closes it, which may stand behind the text.
+    fn end(&mut self, text: Text<'_, U>, context: Self::Context, block: Span);
 }
 
 /// A text and its tokens.
@@ -158,7 +158,9 @@ impl<U: Unit> Text<'_, U> {
 #[derive(Debug)]
 struct Open<C> {
     context: C,
-    /// The index of the token that closes it.
+    /// The index of its first token.
+    start: u32,
+    /// That of the token that closes it.
     end: u32,
     contents: Contents,
     /// A rule stands before the next declaration. As in Chrome 159 an invalid one leaves the list of declarations whole, where
@@ -209,6 +211,7 @@ impl<C: Copy> Parser<C> {
     fn begin(&mut self, context: C, contents: Contents, end: u32) {
         self.open.push(Open {
             context,
+            start: self.at,
             end,
             contents,
             behind_rule: false,
@@ -229,11 +232,11 @@ impl<C: Copy> Parser<C> {
             let passed = if self.at < limit {
                 self.item(text, limit, grammar, work)
             } else {
-                let context = open.context;
+                let (context, block) = (open.context, open.start..open.end);
                 self.open.pop();
                 if !self.open.is_empty() {
                     self.at = text.end().min(self.at + 1);
-                    grammar.end(context);
+                    grammar.end(text, context, block);
                 }
                 0
             };

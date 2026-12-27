@@ -457,6 +457,8 @@ pub struct Function {
     pub to: u32,
     /// Names of properties it assigns to `this`: the room an object it constructs starts with.
     pub this_names: Vec<Name>,
+    /// The member that a function without a name is assigned to, by which the stack of an error names it, or 0.
+    pub given_to: At,
 }
 
 impl Function {

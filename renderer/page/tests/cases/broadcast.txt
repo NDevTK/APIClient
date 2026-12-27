@@ -1,0 +1,10 @@
+# Google Chrome for Testing 159.0.8154.112
+[object BroadcastChannel] x close,constructor,name,onmessage,onmessageerror,postMessage true
+closed threw InvalidStateError: Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed
+a function threw DataCloneError: Failed to execute 'postMessage' on 'BroadcastChannel': () => 1 could not be cloned.
+nothing threw TypeError: Failed to execute 'postMessage' on 'BroadcastChannel': 1 argument required, but only 0 present.
+posted, two 1 true  0  true, one 2 true  0  true
+four 1,4
+five 1
+number "5"
+no name threw TypeError: Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.

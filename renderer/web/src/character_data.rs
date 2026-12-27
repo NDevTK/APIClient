@@ -2,16 +2,16 @@
 
 use crate::exception;
 use crate::given::Given;
-use crate::member::{Built, NEW, attribute, does, steps};
+use crate::member::{Built, NEW, attribute, does, steps, web};
 use crate::platform;
-use crate::tree::{self, Mode};
+use crate::tree::Mode;
 use crate::window;
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, Tree};
+use renderer_dom::{Kind, Tree, ranges};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
-use renderer_js::machine::{B, Next};
+use renderer_js::machine::{B, Next, OWN, Step};
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -22,7 +22,7 @@ pub const MEMBERS: &[Built] = &[
         |call| Ok(call.mem.get(call.this_node()).data()),
         |call| {
             let (this, data) = (call.this_node(), call.given(0));
-            node::set_data(call.mem, this, data);
+            set_whole(call.interpreter.store, call.mem, this, data);
             Ok(Value::UNDEFINED)
         },
     ),
@@ -68,8 +68,13 @@ pub const TEXT: &[Built] = &[
         let r = node::text(call.mem, document, data);
         platform::made(call, r)
     }),
-    steps("splitText", 0, |s| {
+    steps("splitText", 2, |s| {
         let this = s.object(B);
+        if s.stage() == 1 {
+            let (new, offset) = (s.object(OWN), s.given(0).as_number());
+            ranges::split(s.mem, this, new, offset.expect("a number") as u32);
+            return Next::Return(Value::object(new));
+        }
         let offset = s.given(0).as_number().expect("converted to a number");
         let store = s.interpreter.store;
         let data = s.mem.get(this).data();
@@ -77,26 +82,7 @@ pub const TEXT: &[Built] = &[
         if offset > f64::from(length) {
             return exception::next(s, "IndexSizeError", &beyond(offset, length));
         }
-        let offset = offset as u32;
-        let rest = text::cut(store, s.mem, data, offset, length - offset);
-        let kept = text::cut(store, s.mem, data, 0, offset);
-        let (owner, parent, next) = {
-            let node = s.mem.get(this);
-            (node.owner(), node.parent(), node.next())
-        };
-        let new = node::text(s.mem, owner, rest);
-        node::set_data(s.mem, this, kept);
-        if parent.is_none() {
-            return Next::Return(Value::object(new));
-        }
-        tree::insert_last(
-            s,
-            new,
-            parent,
-            next,
-            Value::object(new),
-            Mode::InsertUnchecked,
-        )
+        split(s, this, offset as u32, OWN, OWN + 1, 1)
     }),
     does("wholeText", |call| {
         let is_text = |mem: &Mem, r: Ref<Node>| {
@@ -177,6 +163,45 @@ fn range(call: &mut Call<'_, '_>, offset: f64, count: f64) -> Result<(u32, u32),
     Ok((offset, count.min(f64::from(length - offset)) as u32))
 }
 
+/// The part of §4.11 "split" a Text node before `ranges::split`: a new one with what is behind the offset, which the machine finds in the cell
+/// `new`, goes behind the node if that has a parent.
+pub fn split(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    offset: u32,
+    new: usize,
+    got: usize,
+    then: i32,
+) -> Next {
+    let store = s.interpreter.store;
+    let node = s.mem.get(r);
+    let (data, owner, parent, next) = (node.data(), node.owner(), node.parent(), node.next());
+    let length = text::len(store, s.mem, data);
+    let rest = text::cut(store, s.mem, data, offset, length - offset);
+    let kept = text::cut(store, s.mem, data, 0, offset);
+    let rest = node::text(s.mem, owner, rest);
+    node::set_data(s.mem, r, kept);
+    s.set(new, Value::object(rest));
+    if parent.is_none() {
+        return s.to(then);
+    }
+    let given = [
+        Value::object(rest),
+        Value::object(parent),
+        node::value(next),
+        Value::UNDEFINED,
+        Value::int(Mode::InsertUnchecked as i32),
+    ];
+    s.run(web(store).insert, given, got, then)
+}
+
+/// "Replace data" of the whole of a node's.
+pub fn set_whole(store: &Store, mem: &mut Mem, r: Ref<Node>, data: Value) {
+    let count = text::len(store, mem, mem.get(r).data());
+    node::set_data(mem, r, data);
+    ranges::replaced(mem, r, 0, count, text::len(store, mem, data));
+}
+
 /// "Replace data".
 fn replace(call: &mut Call<'_, '_>, offset: f64, count: f64, by: Value) -> Result<Value, Stop> {
     let (offset, count) = range(call, offset, count)?;
@@ -190,5 +215,7 @@ fn replace(call: &mut Call<'_, '_>, offset: f64, count: f64, by: Value) -> Resul
     let new = call.join(before, by)?;
     let new = call.join(new, after)?;
     node::set_data(call.mem, this, new);
+    let added = text::len(store, call.mem, by);
+    ranges::replaced(call.mem, this, offset, count, added);
     Ok(Value::UNDEFINED)
 }

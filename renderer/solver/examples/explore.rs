@@ -1,14 +1,32 @@
-//! Explores a saved document as the solver does and says how its paths ended: `explore <file> [name=text]... [@<list>] [<turns>]`,
-//! with the sources and the list of `visit`. What the list does not name fails, and what is only a forced path's does not leave.
+//! Explores a saved document as the solver does and says how its paths ended: `explore <file> [name=text]... [@<list>] [<work>]`,
+//! with the sources and the list of `visit`, and as much work in millions of units, in turns as long as the product's. What the list does not name fails, and what is only a forced path's does not leave.
+
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
 
 use renderer_page::Visit;
+use renderer_solver::record::Runs;
 use renderer_solver::{Answer, Came, Explorer, Reply, Waits};
 use std::collections::{BTreeMap, HashMap};
+
+/// How much work the product gives each turn: `QUANTUM` of renderer_process.
+const QUANTUM: u32 = 1000;
+
+/// A text of a record, with what stands for each part that no example is known of.
+fn whole(runs: &Runs) -> String {
+    let runs = runs.iter();
+    let texts = runs.map(|run| run.text.as_deref().unwrap_or("{unknown}"));
+    texts.collect()
+}
+
+/// It ends as the product does where memory ends.
+#[global_allocator]
+static MEMORY: renderer_heap::Counting = renderer_heap::Counting;
 
 fn main() {
     let mut given = std::env::args().skip(1);
     let file = given.next().expect("a file");
-    let (mut sources, mut files, mut turns) = (Vec::new(), HashMap::new(), u32::MAX);
+    let (mut sources, mut files, mut most) = (Vec::new(), HashMap::new(), u64::MAX);
     for given in given {
         if let Some(list) = given.strip_prefix('@') {
             let list = std::fs::read_to_string(list).expect("a list that is read");
@@ -17,7 +35,7 @@ fn main() {
         } else if let Some((name, text)) = given.split_once('=') {
             sources.push((name.to_owned(), text.to_owned()));
         } else {
-            turns = given.parse().expect("a number of turns");
+            most = given.parse::<u64>().expect("a number") * 1_000_000;
         }
     }
     let sources: Vec<(&str, &str)> = sources
@@ -31,13 +49,19 @@ fn main() {
         &String::from_utf8_lossy(&markup),
         &Visit::of(&sources),
     );
-    let mut taken = 0;
-    while taken < turns {
+    explorer.measures_with(Box::new(ahem::Ahem::read()));
+    let (mut taken, mut done, mut count) = (0, 0, 0);
+    while done < most {
         taken += 1;
-        let waits = explorer.turn(1 << 20);
+        let waits = explorer.turn(QUANTUM);
+        done += explorer.spent();
         let asks = explorer.asks();
         let is_idle =
             asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Answers | Waits::Again(4..));
+        if waits == Waits::Full {
+            println!("its paths take all memory at {done}");
+            break;
+        }
         for ask in asks {
             let body = files
                 .get(&ask.sent.address)
@@ -63,11 +87,17 @@ fn main() {
                 },
             );
         }
-        for threw in explorer.threw() {
-            println!("threw {threw}");
+        for (threw, is_visits) in explorer.threw.drain(..) {
+            println!("threw {threw}, on the visit: {is_visits}");
         }
         if is_idle {
             break;
+        }
+        for record in explorer.records.drain(..) {
+            count += 1;
+            let needs = record.needs.len();
+            let (method, address) = (whole(&record.method), whole(&record.address));
+            println!("record at {done}: {method} {address}, {needs} needs");
         }
     }
     let mut gaps = BTreeMap::new();
@@ -88,8 +118,11 @@ fn main() {
     for (gap, count) in gaps {
         println!("{count} with the gap {gap}");
     }
-    for words in explorer.assumed() {
-        println!("assumed: {words}");
+    for (words, is_visits) in explorer.assumed() {
+        println!("assumed: {words}, on the visit: {is_visits}");
     }
-    println!("{} records", explorer.records.len());
+    let [[arms, served], [acts, tried]] = explorer.arms();
+    println!("{arms} arms, {served} served; {acts} acts, {tried} done");
+    println!("{} functions called", explorer.called);
+    println!("{count} records, {done} work");
 }
