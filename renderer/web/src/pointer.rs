@@ -15,7 +15,7 @@ use crate::state::{States, is_disabled_control};
 use crate::target::{self, OUTSIDE};
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
-use crate::{frames, others, rendering, tasks, window};
+use crate::{frames, others, picker, rendering, tasks, window};
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
@@ -272,6 +272,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
     match s.stage() {
+        0 if picker::is_own(s.interpreter, s.mem) && !matches!(act.act, Act::Wheel(_)) => {
+            picker::points(s, &act)
+        }
         0 | LEFT => {
             let found = match act.act {
                 Act::Leave => None,
@@ -546,6 +549,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                         s.run(web(store).choice_tells, given, GOT, TELLS)
                     }
                 };
+            }
+            let states = States { store, mem: s.mem };
+            if stage == PRESSES && select_type::is_select(states, at) && states.is_menu(at) {
+                return s.run(web(store).picker_opens, [Value::object(at)], GOT, TELLS);
             }
             match stage {
                 PRESSES => need!(select_type::presses(s, at, act.keys)),

@@ -1,0 +1,74 @@
+# Google Chrome for Testing 159.0.8154.112
+NotAllowedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires user activation. true 0
+focus menu  0 one false true FocusEvent true false false true 0     
+keyup menu Tab 0 one false true KeyboardEvent true true true true 0     
+keydown menu   0 one false true KeyboardEvent true true true true 0     
+keypress menu   0 one false true KeyboardEvent true true true true 0     
+input menu  3 three false true Event true true false true      
+change menu  3 three false true Event true true false false      
+click menu  3 three false true PointerEvent true true true true 0 8 12 0  -1
+keyup menu Enter 3 three false true KeyboardEvent true true true true 0     
+keydown menu F4 3 three false true KeyboardEvent true true true true 0     
+input menu  1 Two false true Event true true false true      
+change menu  1 Two false true Event true true false false      
+keyup menu Escape 1 Two false true KeyboardEvent true true true true 0     
+keydown menu Alt 1 Two false true KeyboardEvent true true true true 0     
+keydown menu ArrowDown 1 Two false true KeyboardEvent true true true true 0     
+keyup menu Escape 1 Two false true KeyboardEvent true true true true 0     
+keydown menu Alt 1 Two false true KeyboardEvent true true true true 0     
+keydown menu ArrowUp 1 Two false true KeyboardEvent true true true true 0     
+keyup menu ArrowDown 1 Two false true KeyboardEvent true true true true 0     
+keyup menu Alt 1 Two false true KeyboardEvent true true true true 0     
+keydown menu   1 Two false true KeyboardEvent true true true true 0     
+keypress menu   1 Two false true KeyboardEvent true true true true 0     
+input menu  9 five false true Event true true false true      
+change menu  9 five false true Event true true false false      
+click menu  9 five false true PointerEvent true true true true 0 8 12 0  -1
+keyup menu Tab 9 five false true KeyboardEvent true true true true 0     
+keydown menu   9 five false true KeyboardEvent true true true true 0     
+keypress menu   9 five false true KeyboardEvent true true true true 0     
+input menu  0 one false true Event true true false true      
+change menu  0 one false true Event true true false false      
+click menu  0 one false true PointerEvent true true true true 0 8 12 0  -1
+keyup menu Enter 0 one false true KeyboardEvent true true true true 0     
+keydown menu   0 one false true KeyboardEvent true true true true 0     
+keypress menu   0 one false true KeyboardEvent true true true true 0     
+click menu  0 one false true PointerEvent true true true true 0 8 12 0  -1
+keyup menu Enter 0 one false true KeyboardEvent true true true true 0     
+keydown menu ArrowDown 0 one false true KeyboardEvent true true true true 0     
+input menu  1 Two false true Event true true false true      
+change menu  1 Two false true Event true true false false      
+keyup menu ArrowDown 1 Two false true KeyboardEvent true true true true 0     
+keydown menu g 1 Two false true KeyboardEvent true true true true 0     
+keypress menu g 1 Two false true KeyboardEvent true true true true 0     
+keyup menu g 1 Two false true KeyboardEvent true true true true 0     
+keydown menu Tab 1 Two false true KeyboardEvent true true true true 0     
+blur menu  1 Two false true FocusEvent true false false true 0     
+focus told  0 a false true FocusEvent true false false true 0     
+keyup told Tab 0 a false true KeyboardEvent true true true true 0     
+keydown told   0 a false true KeyboardEvent true true true true 0     
+keypress told   0 a false true KeyboardEvent true true true true 0     
+input told  2 t false true Event true true false true      
+change told  2 t false true Event true true false false      
+click told  2 t false true PointerEvent true true true true 0 124 12 0  -1
+keyup told Enter 2 t false true KeyboardEvent true true true true 0     
+keydown told Tab 2 t false true KeyboardEvent true true true true 0     
+blur told  2 t false true FocusEvent true false false true 0     
+focus script  0 x false true FocusEvent true false false true 0     
+keyup script Tab 0 x false true KeyboardEvent true true true true 0     
+keydown script   0 x false true KeyboardEvent true true true true 0     
+keypress script   0 x false true KeyboardEvent true true true true 0     
+input script  1 y false true Event true true false true      
+change script  1 y false true Event true true false false      
+click script  1 y false true PointerEvent true true true true 0 180 12 0  -1
+keyup script Enter 1 y false true KeyboardEvent true true true true 0     
+keydown script a 1 y false true KeyboardEvent true true true true 0     
+keypress script a 1 y false true KeyboardEvent true true true true 0     
+keyup script a 1 y false true KeyboardEvent true true true true 0     
+InvalidStateError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() cannot be used on immutable controls. / NotSupportedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires the select is rendered. / shown / true false / NotAllowedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires user activation.
+blur script  1 y false false FocusEvent true false false true 0     
+false
+false
+InvalidStateError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() cannot be used on immutable controls. / NotSupportedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires the select is rendered. / NotSupportedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires the select is rendered. / false true / NotSupportedError Failed to execute 'showPicker' on 'HTMLSelectElement': showPicker() requires the select is rendered.
+false
+false

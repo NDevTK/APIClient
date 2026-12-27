@@ -18,8 +18,9 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Comes, Destination, Ends, Filter, Heard, ImageFile, Images, Key,
-    Keys, Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Wants, Window,
+    Act, Answer, Asked, Changed, Comes, Destination, Ends, Filter, Happened, Heard, ImageFile,
+    Images, Key, Keys, Leaves, Noted, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit,
+    Wants, Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -154,6 +155,11 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
         "Backspace" => (8, name),
         "Tab" => (9, name),
         "Enter" => (13, name),
+        "Alt" => (18, "AltLeft"),
+        "Escape" => (27, name),
+        "PageUp" => (33, name),
+        "PageDown" => (34, name),
+        "F4" => (115, name),
         "Shift" => (16, "ShiftLeft"),
         "Control" => (17, "ControlLeft"),
         "Space" => (32, name),
@@ -177,9 +183,10 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
     match name {
         "Shift" => keys.shift = is_down,
         "Control" => keys.control = is_down,
+        "Alt" => keys.alt = is_down,
         _ => {}
     }
-    let types = is_down && !keys.control;
+    let types = is_down && !keys.control && !keys.alt;
     Changed::Key(Key {
         is_down,
         key: if name == "Space" { " " } else { name },
@@ -305,6 +312,26 @@ impl Images for Files {
     }
 }
 
+/// Shows the last picker that the page asked for, as who runs the page does. Whether there was one.
+fn shows_picker(pages: &mut Pages<'_>, world: &mut World) -> bool {
+    let all = pages.happened(world).into_iter();
+    let picks = |noted: Noted| match noted.what {
+        Happened::Picks { number, size, .. } => Some((number, size)),
+        _ => None,
+    };
+    let Some((number, size)) = all.filter_map(picks).last() else {
+        return false;
+    };
+    let shown = Changed::Picker {
+        number,
+        window: picker::WINDOWS + number,
+        document: 1000 + number,
+        size,
+    };
+    pages.changed(world, &shown);
+    true
+}
+
 /// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest, and with
 /// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
@@ -317,6 +344,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
+    pages.notes = name.starts_with("picker");
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -530,6 +558,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             Rest::Done => {
                 for threw in pages.threw() {
                     eprintln!("{name}: not caught: {threw}");
+                }
+                if shows_picker(&mut pages, &mut world) {
+                    continue;
                 }
                 if let Some(act) = acts.next() {
                     pages.changed(&mut world, &act);
@@ -1008,6 +1039,11 @@ fn a_select_is_chosen_in_as_in_chrome() {
     check("select-keys");
     check("list-acts");
     check("disabled-press");
+}
+
+#[test]
+fn a_picker_has_the_keys_as_in_chrome() {
+    check("picker-keys");
 }
 
 #[test]
