@@ -609,14 +609,14 @@ pub fn of_element(
 }
 
 /// Asks for what will be needed, unless that is out already: HTML §13.2.8 "list of speculative fetch URLs" and §4.6.7.20 "map of
-/// preloaded resources". None for an address that no server is asked for.
+/// preloaded resources". `policy`: the referrer policy that is stated for it, or a hole. None for an address that no server is asked for.
 pub fn ask_ahead(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     address: Value,
     how: How,
-    integrity: Value,
+    (integrity, policy): (Value, Value),
 ) -> Option<Ref<Request>> {
     let whole = text::whole(interpreter.store, mem, address).to_string();
     if !whole.starts_with("http:") && !whole.starts_with("https:") {
@@ -624,7 +624,7 @@ pub fn ask_ahead(
     }
     let r = Request::new(interpreter, mem, address, how);
     let new = mem.edit(r);
-    (new.purpose, new.integrity) = (purpose as u16, integrity);
+    (new.purpose, new.integrity, new.policy) = (purpose as u16, integrity, policy);
     let all = tasks::of(interpreter, mem);
     if let Some(place) = place_ahead(interpreter, mem, r) {
         return mem.get(all).ahead.get(mem, place).map(request);
