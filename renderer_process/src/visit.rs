@@ -479,6 +479,17 @@ fn happened(of: Happened) -> Option<Did> {
             said: shown(said),
             first: shown(first),
         },
+        Happened::Saves(of) => Did::Saves {
+            file: told::Saved {
+                number: of.number,
+                from: of.from,
+                whole: of.whole,
+                name: Str::new(of.name)?,
+                address: Str::new(of.address)?,
+                kind: Str::new(of.kind)?,
+                bytes: Bytes::new(of.bytes)?,
+            },
+        },
         Happened::MayLeave(asks) => Did::MayLeave { asks },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,
@@ -622,7 +633,10 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         window: Str::new(aim.window)?,
         is_behind: aim.is_behind,
         policy: Str::new(aim.policy)?,
-        is_download: aim.download.is_some(),
+        download: match aim.download {
+            Some(name) => Some(Str::new(name)?),
+            None => None,
+        },
         other: (aim.other != 0).then_some(Navigable(aim.other)),
     })
 }

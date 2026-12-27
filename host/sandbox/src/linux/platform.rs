@@ -190,6 +190,25 @@ extern "C" fn on_stop(sig: libc::c_int) {
     }
 }
 
+/// `XDG_DOWNLOAD_DIR` of xdg-user-dirs' `user-dirs.dirs`, as base::nix::GetXDGUserDirectory reads it, or `Downloads` at home.
+pub(crate) fn downloads() -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").filter(|home| !home.is_empty())?);
+    let settings = std::env::var_os("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty());
+    let settings = settings.map_or_else(|| home.join(".config"), std::path::PathBuf::from);
+    let stated = std::fs::read_to_string(settings.join("user-dirs.dirs")).unwrap_or_default();
+    let stated = stated.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("XDG_DOWNLOAD_DIR=")?;
+        value.strip_prefix('"')?.strip_suffix('"')
+    });
+    Some(
+        match stated.map(|value| (value.strip_prefix("$HOME/"), value)) {
+            Some((Some(inside), _)) => home.join(inside),
+            Some((None, whole)) if whole.starts_with('/') => whole.into(),
+            _ => home.join("Downloads"),
+        },
+    )
+}
+
 /// SIGTERM ends the session, SIGINT and SIGHUP count a close request, and each wakes the pumps; the handler writes
 /// one lock-free atomic and the eventfd, all async-signal-safe.
 pub(crate) fn arm_stop_request() {
