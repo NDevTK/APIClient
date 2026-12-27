@@ -1,6 +1,6 @@
 //! Calls between JavaScript and WebAssembly, and between instances: WebAssembly JavaScript Interface §5.6 "Exported Functions".
 
-use super::{Activation, Function, Global, Rest, run};
+use super::{Activation, Exception, Function, Global, Rest, run};
 use crate::builtins::{Native, Role, steps};
 use crate::bytes::Element;
 use crate::call::Args;
@@ -96,6 +96,8 @@ pub enum Into {
     /// A register of the activation, by its number in its row.
     Register(Ref<Activation>, u32),
     Global(Ref<Global>),
+    /// A value of an exception, by its number in its row.
+    Exception(Ref<Exception>, u32),
 }
 
 impl Into {
@@ -103,6 +105,7 @@ impl Into {
         match self {
             Into::Register(r, at) => mem.get(r).numbers.set(mem, at, bits),
             Into::Global(r) => mem.edit(r).number = bits,
+            Into::Exception(r, at) => mem.get(r).numbers.set(mem, at, bits),
         }
     }
 
@@ -110,6 +113,7 @@ impl Into {
         match self {
             Into::Register(r, at) => mem.get(r).references.set(mem, at, v),
             Into::Global(r) => mem.edit(r).reference = v,
+            Into::Exception(r, at) => mem.get(r).references.set(mem, at, v),
         }
     }
 }
@@ -119,7 +123,7 @@ pub fn reference(mem: &Mem, of: Type, v: Value) -> Result<Value, &'static str> {
     let Type::Ref(heap, may_be_null) = of else {
         unreachable!("a number is no reference");
     };
-    if v == Value::NULL && may_be_null {
+    if v == Value::NULL && may_be_null && of.is_open() {
         return Ok(v);
     }
     // §2.3.4 "Heap Types", i31: an integer of 31 bits, and here the number that a script has for it.
@@ -143,6 +147,11 @@ pub fn reference(mem: &Mem, of: Type, v: Value) -> Result<Value, &'static str> {
             .ok_or("function-typed object must be null (if nullable) or a Wasm function object"),
         Heap::Struct => Err("structref object must be null (if nullable) or a wasm struct"),
         Heap::Array => Err("arrayref object must be null (if nullable) or a wasm array"),
+        // No script has a value of theirs, null neither.
+        Heap::Exn if v == Value::NULL && may_be_null => Err("invalid type (ref null exn)"),
+        Heap::Exn => Err("invalid type (ref exn)"),
+        Heap::NoExn if v == Value::NULL && may_be_null => Err("invalid type (ref null noexn)"),
+        Heap::NoExn => Err("invalid type (ref noexn)"),
         Heap::NoFunc | Heap::NoExtern | Heap::None => Err("only null allowed for null types"),
     }
 }
@@ -166,9 +175,15 @@ fn gives(mem: &mut Mem, into: Into, of: Type, v: Value) -> bool {
 /// The machine that does the rest of it: the value, the number of the type, and what it goes into with the register.
 pub fn give(s: &mut Step<'_, '_>) -> Next {
     let of = Type::of_number(s.at(B).as_int().expect("a type's number") as u16);
+    let holder = s.at(C);
+    let kind = holder.as_handle::<{ tag::STATE }, Global>();
+    let kind = s
+        .mem
+        .kind_of(kind.expect("the record of what it goes into"));
     let into = match s.at(D).as_int() {
-        Some(at) => Into::Register(Activation::at(s.at(C)), at as u32),
-        None => Into::Global(Global::at(s.at(C))),
+        Some(at) if kind == Exception::KIND => Into::Exception(Exception::at(holder), at as u32),
+        Some(at) => Into::Register(Activation::at(holder), at as u32),
+        None => Into::Global(Global::at(holder)),
     };
     if s.stage() == 0 {
         match of {
@@ -197,6 +212,7 @@ pub fn give_to(s: &mut Step<'_, '_>, v: Value, of: Type, into: Into, then: i32) 
     let (holder, at) = match into {
         Into::Register(r, at) => (Activation::value(r), Value::int(at as i32)),
         Into::Global(r) => (Global::value(r), Value::HOLE),
+        Into::Exception(r, at) => (Exception::value(r), Value::int(at as i32)),
     };
     s.run(
         Machine::GiveWasm,
@@ -207,7 +223,7 @@ pub fn give_to(s: &mut Step<'_, '_>, v: Value, of: Type, into: Into, then: i32) 
 }
 
 /// The register behind this one, by the row that the type is of, beside the row's number.
-fn places(of: &[Type], at: [u32; 2]) -> impl Iterator<Item = (Type, u32)> {
+pub fn places(of: &[Type], at: [u32; 2]) -> impl Iterator<Item = (Type, u32)> {
     let mut next = at;
     of.iter().map(move |of| {
         let next = &mut next[usize::from(of.is_reference())];
@@ -232,6 +248,8 @@ pub const RUNS: i32 = -1;
 const CAME_BACK: i32 = -2;
 const GAVE: i32 = -3;
 const LISTED: i32 = -4;
+/// What was called threw.
+const THREW: i32 = -5;
 
 /// Goes on with the activation in the cell `own`, at its own stages. None once it has returned.
 pub fn execute(s: &mut Step<'_, '_>, own: usize) -> Option<Next> {
@@ -241,6 +259,7 @@ pub fn execute(s: &mut Step<'_, '_>, own: usize) -> Option<Next> {
         CAME_BACK => Some(of.came_back(s)),
         GAVE => of.gave(s),
         LISTED => of.listed(s),
+        THREW => Some(of.threw(s)),
         stage => unreachable!("no stage of a call: {stage}"),
     }
 }
@@ -266,15 +285,35 @@ impl Runs {
         Some(match run(s.mem, store, window, r, s.work) {
             Rest::Work => Next::More,
             Rest::Returned => return None,
-            Rest::Trap(trap) => s.error(Intrinsic::WasmRuntimeErrorPrototype, trap.words()),
-            Rest::Deep => s.range_error("Maximum call stack size exceeded"),
+            Rest::Trap(trap) => {
+                let of = Intrinsic::WasmRuntimeErrorPrototype;
+                Next::Throw(s.interpreter.error_of_wasm(s.mem, of, trap.words()))
+            }
+            Rest::Throws(exception) => Next::Throw(s.interpreter.thrown_by_wasm(s.mem, exception)),
+            Rest::Deep => Next::Throw(s.interpreter.too_deep(s.mem)),
             Rest::Calls { function, at } => self.call(s, function, at),
         })
+    }
+
+    /// WebAssembly JavaScript Interface §5.6 "run a host function", for one that threw: the instance goes on with that where it called.
+    fn threw(&self, s: &mut Step<'_, '_>) -> Next {
+        let v = s.caught();
+        s.set(self.own + CHILD, Value::HOLE);
+        let Some(exception) = s.interpreter.exception_of(s.mem, v) else {
+            return Next::Throw(v);
+        };
+        let r = self.activation(s);
+        s.mem.edit(r).thrown = Exception::value(exception);
+        s.to(RUNS)
     }
 
     fn call(&self, s: &mut Step<'_, '_>, function: Ref<Function>, at: [u32; 2]) -> Next {
         let store = s.interpreter.store;
         let r = self.activation(s);
+        let caller = s.mem.get(r).instance.some();
+        if caller.is_some_and(|of| store.compiled(s.mem.get(of).module).catches) {
+            s.catch_at(THREW);
+        }
         s.set_number(self.own + NUMBERS, at[0].into());
         s.set_number(self.own + REFERENCES, at[1].into());
         s.set(self.own + CALLED, Function::value(function));
@@ -292,7 +331,7 @@ impl Runs {
                 CAME_BACK,
             );
         }
-        if has_vectors(signature) {
+        if is_closed(signature) {
             return s.type_error(NO_VALUE);
         }
         let values = values(s, &signature.params, r, at);
@@ -308,6 +347,7 @@ impl Runs {
         let into = (self.activation(s), self.at(s));
         copy(s.mem, &signature.results, (child, [0, 0]), into);
         s.set(self.own + CHILD, Value::HOLE);
+        s.catch_no_more();
         s.to(RUNS)
     }
 
@@ -316,6 +356,7 @@ impl Runs {
         if s.mem.get(self.activation(s)).instance.is_none() {
             return None;
         }
+        s.catch_no_more();
         Some(s.to(RUNS))
     }
 
@@ -379,9 +420,12 @@ fn values(s: &mut Step<'_, '_>, of: &[Type], r: Ref<Activation>, at: [u32; 2]) -
     all.collect()
 }
 
-/// Whether no script can call the function or be called as it: none has a vector.
-fn has_vectors(of: &Signature) -> bool {
-    of.params.contains(&Type::V128) || of.results.contains(&Type::V128)
+/// Whether no script can call the function or be called as it: none has a value of one of its types.
+fn is_closed(of: &Signature) -> bool {
+    of.params
+        .iter()
+        .chain(&of.results[..])
+        .any(|of| !of.is_open())
 }
 
 type Registers = (Ref<Activation>, [u32; 2]);
@@ -419,7 +463,7 @@ fn called(s: &mut Step<'_, '_>) -> Next {
     let function = Function::at(callee);
     let signature = Function::signature(s.mem, store, function);
     if s.stage() >= 0 {
-        if has_vectors(signature) {
+        if is_closed(signature) {
             return s.type_error(NO_VALUE);
         }
         if s.stage() == 0 {

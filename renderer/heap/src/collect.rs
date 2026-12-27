@@ -7,7 +7,7 @@
 //! and a block with nothing alive leaves the table.
 
 use crate::arena::{Arena, CONTENT, RECORDS, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
-use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES};
+use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES, run_blocks};
 use crate::packed;
 use crate::record::{Head, Kind, Record, Ref, words_as};
 use crate::stack::Stack;
@@ -153,7 +153,7 @@ impl Tracer<'_> {
             let head = words.first().map_or(0, |word| word.load(Relaxed));
             match head as u8 {
                 RUN_VALUES => {
-                    for block in block..block + (head >> 8) {
+                    for block in block..block + run_blocks(head) {
                         let unit = self.table.find(self.arena, block);
                         if unit != ZERO {
                             self.cells(unit, PLACES);
@@ -281,7 +281,7 @@ impl Sweep<'_> {
             if block >= self.run.0 {
                 // The first block of a run begins with its head.
                 let head = packed::word(arena, unit, 0);
-                self.run = (block + (head >> 8), live != 0);
+                self.run = (block + run_blocks(head), live != 0);
             }
             self.kept += u32::from(self.run.1);
             return if self.run.1 { unit } else { ZERO };

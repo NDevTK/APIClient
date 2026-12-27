@@ -153,6 +153,10 @@ macro_rules! whats {
             TailCall,
             TailCallIndirect,
             Trap,
+            /// An exception of the tag `k`, whose values are the numbers from `a` on and the references from `c` on.
+            Throw,
+            /// The exception that the reference `b` is.
+            ThrowReference,
             GetGlobal,
             /// The global `k` is `c`.
             SetGlobal,
