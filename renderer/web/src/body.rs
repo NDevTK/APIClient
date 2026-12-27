@@ -87,8 +87,7 @@ pub fn decoded(store: &Store, mem: &mut Mem, body: Value) -> Value {
     if bytes.is_ascii() {
         return body;
     }
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    let units = Decoder::default().decode(bytes, true);
+    let units = Decoder::default().decode(&bytes, true);
     let units: Vec<u16> = units.iter().flat_map(|text| text.units()).collect();
     match body.as_name() {
         Some(_) => Value::name(store.intern(Text::from_units(&units)).0),
