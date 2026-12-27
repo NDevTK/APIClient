@@ -332,6 +332,7 @@ pub struct Web {
     pub reads_file: Machine,
     /// That of `kept`.
     pub keep: Machine,
+    pub leaves_page: Machine,
     pub reset: Machine,
     pub exchange: Machine,
     /// `web_socket::told`.
@@ -1067,6 +1068,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
     let keep = machine(&mut tables, "keep", 4, crate::kept::write);
+    let leaves_page = machine(&mut tables, "leaves_page", 3, crate::channel::says);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
     let traverse = machine(&mut tables, "traverse", 0, crate::history::traverse);
@@ -1423,6 +1425,7 @@ pub fn tables(is_asked: bool) -> Tables {
         collect,
         reads_file,
         keep,
+        leaves_page,
         reset,
         exchange,
         socket,

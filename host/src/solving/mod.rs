@@ -7,6 +7,7 @@
 
 mod again;
 mod frames;
+mod ports;
 mod posted;
 mod replay;
 mod requests;
@@ -20,6 +21,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::picture::{Frame, Wanted};
+use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
@@ -1249,9 +1251,12 @@ impl Solving {
 
     /// It posts a message to a window of another renderer.
     pub fn posts(&mut self, page: PageId, post: Post) {
-        if let Some(bytes) = self.windows.posts(page, post) {
-            self.does(page, |renderer, at| took_posts(renderer, at, bytes));
-        }
+        self.windows.posts(page, post);
+    }
+
+    /// It does something with a port that the zone knows.
+    pub fn port_does(&mut self, page: PageId, does: &PortDoes) {
+        self.windows.ports.does(page, does);
     }
 
     /// A document of this page goes somewhere, or has another window go there. What is left to be done for that.
@@ -1336,6 +1341,15 @@ impl Solving {
                 self.goes(page, goes);
             }
         }
+        let owed = std::mem::take(&mut self.windows.ports.owed);
+        let mut all: BTreeMap<PageId, u32> = BTreeMap::new();
+        for (page, bytes) in owed {
+            let of = all.entry(page).or_default();
+            *of = of.saturating_add(bytes);
+        }
+        for (page, bytes) in all {
+            self.does(page, |renderer, at| took_posts(renderer, at, bytes));
+        }
         (!is_all).then(|| Instant::now() + LOOKS)
     }
 
@@ -1350,10 +1364,17 @@ impl Solving {
                     });
                 });
             }
-            Goes::Message { posted, by } => {
-                let bytes = posted.value.len() as u32;
+            Goes::Message(posted) => {
                 self.does(page, |renderer, at| renderer.brings(DOCUMENT, at, &posted));
-                self.does(by, |renderer, at| took_posts(renderer, at, bytes));
+            }
+            Goes::PortCloses(port) => {
+                self.does(page, |renderer, at| {
+                    renderer.say(&ToRenderer::Input {
+                        document: DOCUMENT,
+                        at,
+                        input: Input::PortCloses { port },
+                    });
+                });
             }
         }
     }

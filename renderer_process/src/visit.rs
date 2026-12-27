@@ -1,16 +1,18 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
+use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
     self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Size, Target,
     Window as Sizes,
 };
-use apiclient_messages::windows::{Change, Navigable, Post, Posted};
+use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
     Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Happened, Hints,
-    How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sent, Typed, Visit, Window,
+    How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed, Visit, Window,
+    others,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -164,6 +166,7 @@ pub fn done(input: &Given) -> Input {
             replaces: *replaces,
         },
         Given::PostsTaken { bytes } => Input::PostsTaken(*bytes),
+        Given::PortCloses { port } => Input::PortCloses(port.0),
         Given::Key { key } => Input::Key(Typed {
             is_down: key.is_down,
             key: key.key.to_string(),
@@ -227,12 +230,23 @@ fn change(of: Became) -> Change {
     }
 }
 
+fn goes(of: &others::PortGoes) -> ports::Goes {
+    ports::Goes {
+        port: Port(of.number),
+        is_new: of.is_new,
+        heard: of.heard,
+    }
+}
+
 /// A message from a document of another renderer.
 pub fn posted(of: Posted) -> Input {
     Input::Posted {
-        windows: [of.from.0, of.to.0],
-        origin: of.origin.to_string(),
+        from: match of.from {
+            From::Window { from, to, origin } => Sender::Window([from.0, to.0], origin.to_string()),
+            From::Port { port } => Sender::Port(port.0),
+        },
         value: of.value.to_vec(),
+        ports: of.ports.iter().map(|port| port.0).collect(),
     }
 }
 
@@ -362,10 +376,26 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Windows(of) => Did::Windows { change: change(of) },
         Happened::Posts(of) => Did::Posts {
             post: Post {
-                from: Navigable(of.from),
-                to: Navigable(of.to),
-                target: Str::new(of.target)?,
+                to: match of.to {
+                    others::To::Window { from, to, target } => To::Window {
+                        from: Navigable(from),
+                        to: Navigable(to),
+                        target: Str::new(target)?,
+                    },
+                    others::To::Port(number) => To::Port { port: Port(number) },
+                },
+                ports: List::new(of.ports.iter().map(goes).collect())?,
                 value: Bytes::new(of.value)?,
+            },
+        },
+        Happened::Port(does) => Did::Ports {
+            does: match does {
+                others::Does::Starts(of) => ports::Does::Starts { port: Port(of) },
+                others::Does::Closes(of) => ports::Does::Closes { port: Port(of) },
+                others::Does::Heard(of, count) => ports::Does::Heard {
+                    port: Port(of),
+                    count,
+                },
             },
         },
         Happened::ContentLoaded => Did::ContentLoaded,

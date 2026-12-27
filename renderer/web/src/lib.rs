@@ -214,6 +214,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<coming::Coming>(),
     Kind::of::<worker::Worker>(),
     Kind::of::<outside::Outside>(),
+    Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
