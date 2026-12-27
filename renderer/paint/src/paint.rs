@@ -481,7 +481,10 @@ impl Drawing {
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
         let of = (style, page.image, Kind::Mask);
-        for (shape, paint) in background::layers(of, ground, None, current, gaps) {
+        let layers = background::layers(of, ground, None, current, gaps);
+        // §3.1: an image that is not there, for good or not yet, is transparent, and so nothing of the box is seen.
+        self.put_with((space, None), Shape::Rect(area), Paint::Color([0; 4]));
+        for (shape, paint) in layers {
             self.put_with((space, None), shape, paint);
         }
     }
