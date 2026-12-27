@@ -983,6 +983,11 @@ fn the_sheet_of_a_link_holds_until_the_next_one_came() {
 }
 
 #[test]
+fn a_button_stands_on_its_last_line_as_in_chrome() {
+    check("button-lines");
+}
+
+#[test]
 fn lines_are_cut_as_in_chrome() {
     check("cut-lines");
 }

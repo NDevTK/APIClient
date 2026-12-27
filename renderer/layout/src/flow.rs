@@ -2221,7 +2221,7 @@ impl State {
         let last = match style.inner {
             Inner::Table => None,
             Inner::Flex | Inner::Grid => first,
-            Inner::Flow | Inner::FlowRoot if style.scrolls() => {
+            Inner::Flow | Inner::FlowRoot if style.scrolls() && style.source.is_none() => {
                 Some(top + kid.size[1] + margin(style, BOTTOM, whole))
             }
             _ => last,
