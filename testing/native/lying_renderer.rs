@@ -401,7 +401,7 @@ fn run(programs: &Programs, place: usize, lie: &Lie) -> Result<(), String> {
     let server: Server = Arc::new(answer);
     let has = Has {
         solver: lie.is_solvers,
-        grants: false,
+        ..Has::default()
     };
     let path = format!("/?{place}");
     let mut host = Host::start(programs, &place.to_string(), server, &path, has);
