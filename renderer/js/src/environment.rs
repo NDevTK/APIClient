@@ -65,19 +65,16 @@ impl Interpreter<'_> {
 /// forks here; until then the record of the path says that it assumed the text.
 pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 0 {
-        let text = s.at(A);
-        // A host may have the text of an object, as of a trusted script.
-        let text = need!(evaluated(s, text)).unwrap_or(text);
-        if !text::is_text(text) && text.as_object().is_none() {
-            return Next::Return(text);
+        let given = s.at(A);
+        let code = need!(evaluated(s, given)).unwrap_or(given);
+        let code = (s.interpreter.store.tables.code_of)(s.mem, code);
+        if !text::is_text(code) {
+            return Next::Return(code);
         }
-        return ask_host(s, text, Compiles::Eval, A, 1);
+        return ask_host(s, (code, given), Compiles::Eval, A, 1);
     }
     if s.stage() == 1 {
         let text = s.at(A);
-        if !text::is_text(text) {
-            return Next::Return(text);
-        }
         let number = |s: &Step<'_, '_>, cell: usize| s.at(cell).as_int().expect("a number") as u32;
         let store = s.interpreter.store;
         let source = store.source_number(number(s, C));

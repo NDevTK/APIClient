@@ -16,11 +16,13 @@ mod gradient;
 mod image;
 mod line;
 mod marks;
+mod outline;
 mod paint;
 mod server;
 mod shadow;
 mod style;
 pub mod svg;
+mod swatches;
 mod table;
 
 pub use bars::Seen;

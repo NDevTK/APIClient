@@ -190,7 +190,8 @@ pub enum Rest {
     /// The page wants what stands at the address: who runs it gives [`Pages::answer`] now or later.
     Ask(Asked),
     /// There is nothing to do before a request is answered, or before so many milliseconds pass on the page's clock, if it has a
-    /// task for that time. They pass when the page goes on without an answer.
+    /// task for that time. They pass when the page goes on without an answer. The text of its own document counts among the requests until
+    /// it had all of it: see [`Pages::feed`].
     Waits {
         requests: u32,
         time: Option<f64>,
@@ -223,9 +224,6 @@ pub enum Rest {
     Acts(Option<By>),
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
-    /// The parser has read what it has: more of the document goes to [`Parser::feed`], or [`Parser::close`]. It never comes again
-    /// once a script opened the document, whose rest is for nobody then.
-    Input,
     /// An agent of the page has had its turn while another does nothing ([`Pages::is_idle`]), which may have what comes until this moment of its
     /// clock: an answer, or something that a person does. The page goes on in any case.
     Turn(f64),
@@ -349,7 +347,8 @@ impl<'s> Pages<'s> {
         let path = Self::path(world);
         let document = javascript::renew(&mut self.interpreter, &mut world.mem);
         self.load(world, path, document);
-        self.feed(world, text);
+        self.feed(world, Some(text));
+        self.feed(world, None);
         let restore = web(self.store).restore;
         self.begin(world, Runs::Jobs, restore, &operands([]));
     }
@@ -364,26 +363,36 @@ impl<'s> Pages<'s> {
         self.stands(world, path, document);
     }
 
-    /// The page's document gets its whole text, which is a parser's or, of a type that is no markup, what the browser puts into its own.
-    pub fn feed(&mut self, world: &mut World, text: Value) {
+    /// The page's document gets the next piece of its text, which is a parser's or, of a type that is no markup, what the browser puts into its
+    /// own; or, for none, it had the last. A page whose parser has read what there is rests with [`Rest::Waits`] until then. What comes behind
+    /// a script's `document.open()` is nobody's.
+    pub fn feed(&mut self, world: &mut World, text: Option<Value>) {
         self.at_top(world, |interpreter, mem| {
             let top = frames::top(interpreter, mem);
-            loading::feed(interpreter, mem, top, text);
+            if mem.get(tasks::of(interpreter, mem)).opened != Opened::No as u16 {
+                return;
+            }
+            match text {
+                Some(text) => loading::feed(interpreter, mem, top, text),
+                None => loading::close(interpreter, mem, top),
+            }
         });
+        self.waits_again(world);
     }
 
-    /// The same of what the visit opened: its text, or its file where it is a picture.
+    /// The same of all that the visit opened: its text, or its file where it is a picture.
     pub fn feed_visit(&mut self, world: &mut World, visit: &Visit<'_>, markup: &str) {
-        if loading::Comes::of(visit.kind) != Some(loading::Comes::Picture) {
-            let markup = Value::name(self.store.name(markup).0);
-            return self.feed(world, markup);
-        }
-        let reply = Reply {
-            body: visit.file.to_vec(),
-            ..Reply::default()
+        let whole = if loading::Comes::of(visit.kind) == Some(loading::Comes::Picture) {
+            let reply = Reply {
+                body: visit.file.to_vec(),
+                ..Reply::default()
+            };
+            body::reply(&self.interpreter, &mut world.mem, &reply)
+        } else {
+            Value::name(self.store.name(markup).0)
         };
-        let reply = body::reply(&self.interpreter, &mut world.mem, &reply);
-        self.feed(world, reply);
+        self.feed(world, Some(whole));
+        self.feed(world, None);
     }
 
     /// The world is that of the page with this document.
@@ -1060,10 +1069,7 @@ impl<'s> Pages<'s> {
         let due = first.and_then(|_| tasks::due(&self.interpreter, &mut world.mem));
         let now = world.mem.get(Self::path(world)).time;
         if due.is_none_or(|due| due > 0.0 && now + due > self.limit) {
-            if wants {
-                return Some(Rest::Input);
-            }
-            let requests = self.open_requests(world);
+            let requests = self.open_requests(world) + u32::from(wants);
             if due.is_none() && requests == 0 {
                 return Some(Rest::Done);
             }

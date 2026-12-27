@@ -744,6 +744,7 @@ impl Step<'_> {
                 true
             }
             SCRIPT | SVG_SCRIPT if self.has(flag::AHEAD) => true,
+            _ if name == self.names.uses => !self.has(flag::AHEAD),
             // `tell_style` has it once its text is there.
             STYLE | SVG_STYLE => false,
             // A policy may refuse a handler or a style, or have the nonce hidden, and a style may ask for something.
@@ -885,6 +886,9 @@ impl Step<'_> {
         let node = self.insert_with(name, attributes);
         if origin != Value::HOLE {
             node::set_origin(self.mem, node, origin);
+        }
+        if self.has(flag::TWICE) && matches!(name, SCRIPT | SVG_SCRIPT) {
+            node::set_has_twice(self.mem, node);
         }
         if kinds::is_annotation(name) && self.takes_html() {
             self.mem.edit(node).set_flag(node_flag::HTML_INSIDE, true);

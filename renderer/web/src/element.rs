@@ -22,6 +22,7 @@ use crate::script;
 use crate::security_policy;
 use crate::sheets;
 use crate::shown;
+use crate::svg_files;
 use crate::tokens;
 use crate::tree::{self, Mode};
 use crate::window;
@@ -299,6 +300,9 @@ pub fn begins(
     }
     match mem.get(r).name() {
         _ if image::may_show(mem, r) => image::update(interpreter, mem, r),
+        _ if svg_files::is_one(interpreter.store, mem, r) => {
+            svg_files::update(interpreter, mem, r);
+        }
         _ if frames::is_container(mem, r) => {
             if tree::is_connected(mem, r)
                 && mem.get(r).owner() == window::document(interpreter, mem)

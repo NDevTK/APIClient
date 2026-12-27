@@ -129,6 +129,7 @@ pub mod stylesheet;
 pub mod submission;
 mod subtle;
 pub mod svg;
+mod svg_files;
 pub mod svg_geometry;
 pub mod svg_length;
 pub mod svg_load;
@@ -189,6 +190,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<import_map::ImportMap>(),
     Kind::of::<headers::Headers>(),
     Kind::of::<image::Loader>(),
+    Kind::of::<svg_files::File>(),
     Kind::of::<player::Player>(),
     Kind::of::<canvas::Context>(),
     Kind::of::<canvas::Track>(),

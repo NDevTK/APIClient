@@ -1,6 +1,7 @@
 //! SVG 2 §10 Basic Shapes and §9 Paths: what the shapes draw.
 
 use crate::length::{diagonal, length, measured};
+use crate::marker::{self, Vertex};
 use crate::tree::Tree;
 use raster::arc::Arc as Ellipse;
 use raster::list::Shape;
@@ -89,6 +90,12 @@ impl Figure {
 
 /// §9.5: a path that goes through the segments of its data.
 fn path_of(segments: &[Segment]) -> Path {
+    path_with_ends(segments).0
+}
+
+/// The same, and how many steps it has behind each segment.
+fn path_with_ends(segments: &[Segment]) -> (Path, Vec<usize>) {
+    let mut ends = Vec::with_capacity(segments.len());
     let (mut path, mut begin, mut at) = (Path::new(), Spot::default(), Spot::default());
     // The control point that a smooth curve behind it mirrors, and the kind of the curve it is of.
     let mut last = (b'M', Spot::default());
@@ -144,8 +151,9 @@ fn path_of(segments: &[Segment]) -> Path {
             path.line_to(to);
         }
         (last, at) = ((kind, control), to);
+        ends.push(path.steps().len());
     }
-    path
+    (path, ends)
 }
 
 fn oval(x: f32, y: f32, [across, down]: [f32; 2]) -> Figure {
@@ -197,18 +205,39 @@ impl Figure {
             tag @ ("line" | "polyline" | "polygon") => {
                 Figure::of_points(tag, &|name| tree.attribute(r, name), port)?
             }
-            "path" => {
-                let of = style.named("d");
-                let text = of.items().iter().find_map(|item| match item {
-                    Item::String(at) => Some(&of.values().texts[*at as usize]),
-                    _ => None,
-                })?;
-                let units: Vec<u16> = text.units().collect();
-                path_of(&svg_path::parse(&units)?)
-            }
+            "path" => path_of(&data(style)?),
             _ => return None,
         };
         (!path.steps().is_empty()).then_some(Figure::Path(path))
+    }
+}
+
+/// The segments that `d` says.
+fn data(style: &Style) -> Option<Vec<Segment>> {
+    let of = style.named("d");
+    let text = of.items().iter().find_map(|item| match item {
+        Item::String(at) => Some(&of.values().texts[*at as usize]),
+        _ => None,
+    })?;
+    let units: Vec<u16> = text.units().collect();
+    svg_path::parse(&units)
+}
+
+/// §13.7: the vertices of an element whose figure this is, none for one that has no markers.
+pub fn vertices(tree: &Tree<'_>, r: Ref<Node>, style: &Style, figure: &Figure) -> Vec<Vertex> {
+    let Figure::Path(path) = figure else {
+        return Vec::new();
+    };
+    match tree.tag(r).as_deref() {
+        Some("path") => {
+            let (path, ends) = path_with_ends(&data(style).unwrap_or_default());
+            marker::vertices(&path, &ends)
+        }
+        Some("line" | "polyline" | "polygon") => {
+            let ends: Vec<usize> = (1..=path.steps().len()).collect();
+            marker::vertices(path, &ends)
+        }
+        _ => Vec::new(),
     }
 }
 

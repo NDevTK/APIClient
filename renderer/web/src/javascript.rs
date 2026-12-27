@@ -19,7 +19,7 @@ use renderer_js::object::ObjectValue;
 use renderer_js::realm::Intrinsic;
 use renderer_js::text;
 use renderer_js::unknown::example;
-use url::percent;
+use url::{Url, percent};
 
 const SCHEME: &str = "javascript:";
 
@@ -89,10 +89,17 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
             if !text::is_text(source) {
                 return Next::Return(Value::UNDEFINED);
             }
+            // "If the parser returns a failure, return "Blocked"", which Chrome 159 reports as well.
+            let (given, store) = (s.frame[A], s.interpreter.store);
+            let whole = format!("{SCHEME}{}", text::whole(store, s.mem, source));
+            if source != given && Url::parse(&whole, None).is_none() {
+                security_policy::blocks_sink(s.interpreter, s.mem, "Location href", given);
+                return Next::Return(Value::UNDEFINED);
+            }
             s.read_valued(source, GOT, READ)
         }
         REFUSED => Next::Return(Value::UNDEFINED),
-        READ => match s.script_read(GOT, Value::UNDEFINED, Value::HOLE) {
+        READ => match s.script_read(GOT, Value::UNDEFINED, Value::UNDEFINED) {
             Ok(script) => {
                 s.catch_at(THREW);
                 let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);

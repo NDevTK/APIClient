@@ -16,6 +16,7 @@ use crate::node as nodes;
 use crate::player;
 use crate::request::{self, How, Request, Use, request};
 use crate::security_policy;
+use crate::svg_files;
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
 use crate::trusted_types;
@@ -27,7 +28,7 @@ use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
-use renderer_js::object::{Class, ObjectValue};
+use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::operate::Fault;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
@@ -96,6 +97,7 @@ pub fn changed(
     }
     links::changed(interpreter, mem, r, name);
     image::changed(interpreter, mem, r, name);
+    svg_files::changed(interpreter, mem, r, name);
     frames::changed(interpreter, mem, r, name);
     player::changed(interpreter, mem, r, name, is_set);
     canvas::changed(interpreter, mem, r, name);
@@ -133,14 +135,17 @@ pub enum Prepares {
 /// So it has for an unknown one of which the path does not know whether it is empty.
 fn is_open(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, source: Value) -> bool {
     let store = interpreter.store;
-    if text::len(store, mem, source) == 0 {
-        return nodes::emptiness(store, mem, source).is_some();
+    if text::len(store, mem, source) == 0 && nodes::emptiness(store, mem, source).is_some() {
+        return true;
     }
     if !security_policy::requires_types(interpreter, mem) {
         return false;
     }
-    let trusted = node::script_text(mem, r);
-    trusted == Value::HOLE || text::whole(store, mem, trusted) != text::whole(store, mem, source)
+    let trusted = match node::script_text(mem, r) {
+        Value::HOLE => Value::name(Name::EMPTY.0),
+        trusted => trusted,
+    };
+    text::whole(store, mem, trusted) != text::whole(store, mem, source)
 }
 
 /// "Prepare the script element", which is connected.
@@ -399,7 +404,7 @@ pub fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<
             let deferred = of.deferred.push(mem, me);
             mem.edit(all).deferred = deferred;
         }
-        Use::Image | Use::Backdrop => of.images += 1,
+        Use::Image | Use::Backdrop | Use::Drawing => of.images += 1,
         _ => {}
     }
 }
@@ -473,20 +478,24 @@ pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// What the stack of an error says that an inline script's text was loaded as: the document's address where its parser made the script, and
-/// nothing where another did. A hole for a script from outside, whose own address is said.
+/// What the stack of an error says that an inline script's text was loaded as, as `Interpreter::root` takes it: the document's address and the
+/// place there where its parser read the script, and nothing where a script wrote or made it.
 ///
-/// Residual: lines are counted from the text's beginning, and an address that a path has as unknown is said as the visit has it. The diff
-/// that has the parser tell the line of each script adds that; until then an error of a document's second script says a line too low.
-fn shown(s: &mut Step<'_, '_>) -> Value {
-    if !matches!(s.at(C), Value::HOLE | Value::NULL) {
-        return Value::HOLE;
-    }
-    let r: Ref<Node> = s.object(A).cast();
-    if !s.mem.get(r).has(node_flag::NOT_ASYNC) {
+/// Residual: an address that a path has as unknown is said as the visit has it. The next diff builds: `stack` as a text with the units of
+/// that. Absence shows as: a page that writes its own stack, of which no attack by the address is sought.
+pub fn shown(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Value {
+    let place = node::text_place(mem, r);
+    let is_written = place.is_none() && node::is_html_document(mem, mem.get(r).owner());
+    if !mem.get(r).has(node_flag::NOT_ASYNC) || is_written {
         return Value::UNDEFINED;
     }
-    window::shown(s)
+    let address = window::shown(interpreter, mem);
+    let Some(place) = place else {
+        return address;
+    };
+    let [line, column] = place.map(|of| Value::int(of as i32));
+    let cells = List::default().extend(mem, [address, line, column]);
+    Row::value(Row::of(mem, cells))
 }
 
 /// Trusted Types §3.8 "Prepare the script text" of the script in `A` with the text in `B`; then it is prepared again and does what comes of
@@ -502,9 +511,7 @@ fn judges(s: &mut Step<'_, '_>) -> Next {
         {
             return Next::Ask(question);
         }
-        if text::len(store, s.mem, source) == 0
-            || !security_policy::requires_types(s.interpreter, s.mem)
-        {
+        if !is_open(s.interpreter, s.mem, r, source) {
             return s.give(GOT, source, JUDGED);
         }
         let sink = match s.mem.get(r).name().is_html() {
@@ -550,11 +557,11 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
     let all = tasks::of(s.interpreter, s.mem);
     let is_module = module::parts(s.mem, s.at(B)).is_some();
     let is_map = s.at(C) == Value::NULL;
-    let address = match s.at(C) {
-        Value::HOLE | Value::NULL => Value::HOLE,
-        me => s.mem.get(request(me)).address,
-    };
-    let is_outside = address != Value::HOLE;
+    let asked = Some(s.at(C)).filter(|me| !matches!(*me, Value::HOLE | Value::NULL));
+    let asked = asked.map(|me| s.mem.get(request(me)));
+    let outside = asked.filter(|asked| asked.address != Value::HOLE);
+    let outside = outside.map(|asked| (asked.module, asked.address));
+    let is_outside = outside.is_some();
     match s.stage() {
         0 => {
             let element = s.object(A);
@@ -589,8 +596,6 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
                         s.catch_at(THREW);
                         return s.run(web(s.interpreter.store).import_map, [source], GOT, RAN);
                     }
-                    let brought = is_outside.then(|| request(s.at(C)));
-                    module::runs(s.interpreter, s.mem, s.object(A), brought);
                     return s.read_script(source, GOT, READ);
                 };
                 at = above;
@@ -599,16 +604,15 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             s.give(GOT, Value::object(at), ROOT)
         }
         READ => {
-            let shown = shown(s);
-            match s.script_read(
-                GOT,
-                if is_outside {
-                    address
-                } else {
-                    Value::UNDEFINED
-                },
-                shown,
-            ) {
+            let (host, shown) = match outside {
+                Some(outside) => outside,
+                None => {
+                    let element = s.object(A);
+                    let host = module::inline(s.interpreter, s.mem, element);
+                    (host, shown(s.interpreter, s.mem, element))
+                }
+            };
+            match s.script_read(GOT, host, shown) {
                 Ok(script) => {
                     s.catch_at(THREW);
                     let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);

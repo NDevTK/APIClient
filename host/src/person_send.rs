@@ -104,6 +104,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         streams: false,
         last_event_id: None,
         not_before: Instant::now(),
+        is_behind: false,
         client: Some(s.record.clone()),
         user_activation: false,
         asker: Asker::PersonSend,

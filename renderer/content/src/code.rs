@@ -52,7 +52,8 @@ pub enum Math {
 /// In the place of the count of an `Eval`'s arguments: an array in the cell behind `this` holds them.
 pub const SPREADS: u8 = u8::MAX;
 
-/// `at` is a target in `ops`, `site` a place in the thread's caches, counted from the code's first.
+/// `at` is a target in `ops`, `site` a place in the thread's caches, counted from the code's first. An instruction writes `to` where it ends
+/// without a throw and never before, as that may be the cell of a variable.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
     Move {

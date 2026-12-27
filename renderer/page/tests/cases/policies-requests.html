@@ -1,4 +1,4 @@
-<!-- lasts 13000 -->
+<!-- lasts 27000 -->
 <!doctype html>
 <body>
 <script>/*print*/</script>
@@ -71,10 +71,13 @@
     ]) {
       all.push([`-- ${policy}`, []]);
       const is = ([title]) => !only.length || only.includes(title);
-      for (const [title, content] of Object.entries(parsed).filter(is)) one(policy, title, content);
-      for (const [title, run] of Object.entries(made).filter(is)) one(policy, title, `<script nonce=a>(${run.toString().replaceAll("</", "<\\/")})()<\/script>`);
-      await new Promise(done => setTimeout(done, 2500));
-      for (const frame of [...document.querySelectorAll("iframe")]) frame.remove();
+      const lines = Object.entries(parsed).concat(Object.entries(made).map(([title, run]) => [title, `<script nonce=a>(${run.toString().replaceAll("</", "<\\/")})()<\/script>`])).filter(is);
+      // A few at a time, so that a page never has the frames of all.
+      while (lines.length) {
+        for (const [title, content] of lines.splice(0, 6)) one(policy, title, content);
+        await new Promise(done => setTimeout(done, 1500));
+        for (const frame of [...document.querySelectorAll("iframe")]) frame.remove();
+      }
     }
     for (const [title, lines] of all) print(title, lines.sort().join("; "));
   };

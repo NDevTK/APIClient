@@ -2,10 +2,11 @@
 
 use raster::Tile;
 use raster::filter::{Backdrop, Filter, Filters};
-use raster::list::{Clip, Group, Item, List, Node, Paint, Picture, Shape, Transform};
+use raster::list::{Clip, Group, Item, List, Node, Paint, Picture, Shape, Swatch, Transform};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Area, Rect};
+use raster::pattern::Pattern;
 
 const AREA: Area = Area {
     left: 0,
@@ -84,6 +85,7 @@ fn page() -> List {
             },
         ],
         items: Vec::new(),
+        swatches: Vec::new(),
     };
     for at in 0..12_u8 {
         let [x, y] = [at % 4, at / 4].map(|at| f32::from(at) * 45.0);
@@ -224,6 +226,37 @@ fn a_tile_that_nothing_changed_in_is_kept() {
     };
     assert_eq!(kept(blur), [0; 2]);
     assert_eq!(kept(|list| drop(list.items.remove(13))), [0; 2]);
+}
+
+/// What a pattern repeats is no item, and those that are painted with it change with it.
+#[test]
+fn a_pattern_changes_with_what_it_repeats() {
+    let painted = |color: u8| {
+        move |list: &mut List| {
+            let own = item([Some(0), None, None], [0.0, 0.0, 2.0, 3.0], [color; 4]);
+            list.swatches.push(Swatch {
+                transforms: vec![Transform {
+                    parent: None,
+                    matrix: Matrix::IDENTITY,
+                }],
+                clips: Vec::new(),
+                groups: Vec::new(),
+                items: vec![own],
+            });
+            list.items[6].paint = Paint::Pattern(Box::new(Pattern {
+                swatch: 0,
+                size: [4.0, 5.0],
+                matrix: Matrix::IDENTITY,
+                alpha: 0.5,
+            }));
+        }
+    };
+    assert_eq!(kept_from(painted(200), painted(200)), [80; 2]);
+    let [tiles, below] = kept_from(painted(200), painted(100));
+    assert!(
+        (50..80).contains(&tiles) && tiles == below,
+        "{tiles} {below}"
+    );
 }
 
 /// A clip of the page within one that the painter made, which stands behind those of the page.

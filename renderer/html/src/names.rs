@@ -47,6 +47,8 @@ pub struct Names {
     definition_url: (Name, QName),
     /// The attribute that makes an element of HTML a custom one: HTML §4.13.1.
     pub is: QName,
+    /// SVG 2 §5.6 The use element, which may ask for a file.
+    pub uses: QName,
     /// Of the names of attributes that were asked about whether they are judged, each at the place of its number.
     judged: Box<[(Name, bool); JUDGED]>,
 }
@@ -83,6 +85,7 @@ impl Names {
                 QName::plain(store.name("definitionURL")),
             ),
             is: QName::plain(store.name("is")),
+            uses: QName::svg(store.name("use")),
             judged: Box::new([(Name::EMPTY, false); JUDGED]),
         }
     }

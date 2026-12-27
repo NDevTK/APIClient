@@ -22,6 +22,7 @@ use crate::referrer;
 use crate::script;
 use crate::security_policy;
 use crate::sheets;
+use crate::svg_files;
 use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
@@ -36,7 +37,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
 use renderer_js::realm::Realm;
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_layout::style::Float;
 use renderer_layout::tree::{Natural, Pictured};
@@ -57,7 +58,7 @@ record! {
         pub realm: Ref<Realm>,
         /// The element that asked, or none.
         pub element: Ref<Node>,
-        /// The request of the style sheet or the module script that names what is asked for, or none where the document itself does.
+        /// The request of the style sheet or the script that names what is asked for, or none where the document itself does.
         pub by: Ref<Request>,
         /// The number of the request that left for it: its own, or that of the one whose answer it has.
         out: u32,
@@ -65,7 +66,7 @@ record! {
         says: u32,
         /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
-        /// The module script that waits for it, or a hole.
+        /// The module script that waits for it, or the classic one that came of it: `module::Script`, or a hole.
         pub module: Value,
         pub method: Value,
         /// The serialized URL.
@@ -174,6 +175,8 @@ pub enum Use {
     Import,
     /// An image that a style names: see `shown`.
     Backdrop,
+    /// The file that a `use` names: see `svg_files`.
+    Drawing,
     /// WebSockets Standard §3.1 "establish a WebSocket connection", and no request but what the page does with the one of the request
     /// `sheet`: see `web_socket`.
     Socket,
@@ -230,7 +233,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 32] = [
+const USES: [Use; 33] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -258,6 +261,7 @@ const USES: [Use; 32] = [
     Use::Shown,
     Use::Import,
     Use::Backdrop,
+    Use::Drawing,
     Use::Socket,
     Use::Says,
     Use::Events,
@@ -545,6 +549,8 @@ pub enum Comes {
     Head(Reply),
     Bytes(Vec<u8>),
     Ends(Ends),
+    /// The next piece of the text of the page's own document, or none for its end. No request of the page waits for it.
+    Markup(Option<Name>),
     /// It is a network error since an address behind a redirect did not match these of [`Sent::guards`].
     Forbidden(Vec<u32>),
 }
@@ -554,8 +560,8 @@ impl Comes {
     pub fn is_last(&self) -> bool {
         match self {
             Comes::Socket(heard) => heard.is_last(),
-            Comes::Ends(_) | Comes::Forbidden(_) => true,
-            Comes::Head(_) | Comes::Bytes(_) => false,
+            Comes::Ends(_) | Comes::Forbidden(_) | Comes::Markup(None) => true,
+            Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) => false,
         }
     }
 }
@@ -629,15 +635,16 @@ pub fn of_element(
 }
 
 /// Asks for what will be needed, unless that is out already: HTML §13.2.8 "list of speculative fetch URLs" and §4.6.7.20 "map of
-/// preloaded resources". None for an address that no server is asked for. `is_scanned`: no element asks as yet, so that no violation is
-/// reported, and what a policy blocks is not asked for.
+/// preloaded resources". Given are its integrity, its nonce and the referrer policy that is stated for it, or a hole for each. None for an
+/// address that no server is asked for. `is_scanned`: no element asks as yet, so that no violation is reported, and what a policy blocks is
+/// not asked for.
 pub fn ask_ahead(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     address: Value,
     how: How,
-    ([integrity, nonce], is_scanned): ([Value; 2], bool),
+    ([integrity, nonce, policy], is_scanned): ([Value; 3], bool),
 ) -> Option<Ref<Request>> {
     let whole = text::whole(interpreter.store, mem, address).to_string();
     if !whole.starts_with("http:") && !whole.starts_with("https:") {
@@ -645,7 +652,7 @@ pub fn ask_ahead(
     }
     let r = Request::new(interpreter, mem, address, how);
     let new = mem.edit(r);
-    (new.purpose, new.integrity) = (purpose as u16, integrity);
+    (new.purpose, new.integrity, new.policy) = (purpose as u16, integrity, policy);
     (new.nonce, new.is_parsers) = (nonce, 1);
     security_policy::upgrade(interpreter, mem, r);
     let all = tasks::of(interpreter, mem);
@@ -708,10 +715,31 @@ fn is_image(purpose: Use) -> bool {
 }
 
 /// Sends the request, unless a policy of its document blocks it, which is a network error.
-pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    security_policy::upgrade(interpreter, mem, r);
-    let is_blocked = security_policy::blocks(interpreter, mem, r);
+pub fn ask(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let is_blocked = by_its_client(interpreter, mem, r, |interpreter, mem| {
+        security_policy::upgrade(interpreter, mem, r);
+        security_policy::blocks(interpreter, mem, r)
+    });
     send(interpreter, mem, r, is_blocked);
+}
+
+/// Runs this in the realm of its "client": the one that runs, or that of its worker's owner for one that the owner asks.
+pub fn by_its_client<R>(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Request>,
+    run: impl FnOnce(&mut Interpreter<'_>, &mut Mem) -> R,
+) -> R {
+    match client(interpreter, mem, r) {
+        realm if realm == interpreter.realm => run(interpreter, mem),
+        realm => frames::within(interpreter, mem, realm, run),
+    }
+}
+
+pub fn client(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Ref<Realm> {
+    let worker = worker::of_realm(mem, interpreter.realm);
+    let worker = worker.filter(|_| mem.get(r).is_owners != 0);
+    worker.map_or(interpreter.realm, |of| worker::owner(mem, of))
 }
 
 /// `is_blocked`: it is not sent, and its answer is a network error.
@@ -910,14 +938,14 @@ pub fn is_said(mem: &mut Mem, r: Ref<Request>) {
 
 /// Nobody waits for the answer of the request any more, and who sends it is told so. The answer of an image is for others that ask for
 /// the same.
-pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+pub fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     if is_left(interpreter, mem, r) {
         does(interpreter, mem, r, Says::Drops, Value::NULL);
     }
 }
 
 /// The same as the document that asked for it goes away, which one whose "keepalive" is set outlives.
-pub fn orphans(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+pub fn orphans(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     if is_left(interpreter, mem, r) && mem.get(r).keepalive == 0 {
         does(interpreter, mem, r, Says::Drops, Value::NULL);
     }
@@ -946,7 +974,7 @@ fn is_left(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> boo
 /// Has who runs the page hear what the page does with the request `r`. A message over a socket has no method: `SEND` tells it from the
 /// opening in what is said of a page's requests.
 pub fn does(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Request>,
     says: Says,
@@ -1050,6 +1078,7 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
         Comes::Head(reply) => event_source::begins(interpreter, mem, r, reply),
         Comes::Bytes(bytes) => event_source::goes_on(interpreter, mem, r, bytes),
         Comes::Ends(how) => event_source::ends(interpreter, mem, r, *how),
+        Comes::Markup(_) => unreachable!("it is for no request of the page"),
         Comes::Forbidden(_) => unreachable!("told as what it ends with"),
     }
     if comes.is_last() {
@@ -1066,7 +1095,9 @@ fn reads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, come
     let is_exchange = mem.get(r).purpose() == Use::Exchange;
     let body = mem.get(r).coming.some();
     match comes {
-        Comes::Socket(_) | Comes::Forbidden(_) => unreachable!("not what comes of a reply"),
+        Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {
+            unreachable!("not what comes of a reply")
+        }
         Comes::Head(head) => {
             let response = body::begins(interpreter, mem, head, r);
             if is_exchange {
@@ -1188,6 +1219,10 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             image::style_answered(interpreter, mem, r);
             answers_all(interpreter, mem, r, answer);
         }
+        Use::Drawing => {
+            mem.edit(r).answer = answer;
+            svg_files::answered(interpreter, mem, r);
+        }
         Use::Frame => {
             mem.edit(r).answer = answer;
             frames::answered(interpreter, mem, r);
@@ -1204,6 +1239,10 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         _ => {
             let reply = (answer != Value::NULL).then(|| body::of(answer));
             let reply = reply.filter(|reply| body::is_taken(mem, *reply));
+            if let Some(reply) = reply {
+                let script = module::classic(interpreter, mem, r, reply);
+                mem.edit(r).module = script;
+            }
             mem.edit(r).answer = reply.map_or(Value::NULL, |reply| {
                 let around = Some(encoding_for(interpreter, mem, r));
                 body::text_of(interpreter.store, mem, reply, Kind::Text, around).0
@@ -1259,6 +1298,8 @@ pub enum Destination {
     None,
     Script,
     Image,
+    /// That of an image, of a file whose elements the page shows itself.
+    Drawing,
     Style,
     Json,
     Text,
@@ -1364,6 +1405,33 @@ impl FrameOf {
 }
 
 impl Sent {
+    /// The navigation that brings the page its own document, for who runs it.
+    pub fn of_page(address: &str) -> Sent {
+        Sent {
+            method: "GET".to_owned(),
+            address: address.to_owned(),
+            headers: Vec::new(),
+            body: None,
+            mode: MODES[usize::from(How::NAVIGATE)],
+            credentials: CREDENTIALS[2],
+            cache: CACHES[0],
+            redirect: REDIRECTS[0],
+            integrity: String::new(),
+            destination: Destination::Document,
+            by: None,
+            policy: "",
+            is_prefetch: false,
+            keepalive: false,
+            document: 0,
+            client: Client::Itself,
+            frame: None,
+            guards: Vec::new(),
+            loads: 0,
+            says: None,
+            wants: Wants::Pieces,
+        }
+    }
+
     /// Whether the document that a frame asks for is none for the renderer of a page at this address: it is of another origin, or `sandbox`
     /// gives it one of its own. It is said by who runs the page, and this is for one that has no zone beside it.
     pub fn is_far(&self, page: &str) -> bool {
@@ -1385,6 +1453,10 @@ impl Sent {
             Use::Says => None,
             _ => of.by.some().and_then(|by| mem.get(by).left()),
         };
+        debug_assert!(
+            by.is_none() || mem.get(of.by).answer != Value::HOLE,
+            "what names a request was read, so it came"
+        );
         let asker = match worker::of_realm(mem, of.realm) {
             Some(r) if of.is_owners != 0 => worker::owner(mem, r),
             _ => of.realm,
@@ -1437,6 +1509,7 @@ impl Sent {
                 Use::Font => Destination::Font,
                 Use::Track => Destination::Track,
                 Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,
+                Use::Drawing => Destination::Drawing,
                 Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => {
                     Destination::Style
                 }

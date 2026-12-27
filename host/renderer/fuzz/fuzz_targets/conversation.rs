@@ -26,14 +26,15 @@ fn hear(stream: &[u8], cut: usize) -> (Vec<Heard>, Result<(), Broken>) {
         conversation.say(&ToRenderer::Opens {
             document: Document(number),
             bytes: Bytes::new(*b"").expect("short"),
-            last: true,
-        });
-        conversation.say(&ToRenderer::Body {
-            document: Document(number),
-            bytes: Bytes::new(*b"").expect("short"),
             last: number == 1,
         });
     }
+    conversation.say(&ToRenderer::Body {
+        document: Document(1),
+        at: 0,
+        bytes: Bytes::new(*b"").expect("short"),
+        last: true,
+    });
     let mut heard = Vec::new();
     for piece in stream.chunks(cut) {
         let (said, result) = conversation.hear(piece);

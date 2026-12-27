@@ -131,6 +131,10 @@ impl Policy {
     pub fn parse(text: &str) -> Option<Policy> {
         let mut directives: Vec<Directive> = Vec::new();
         for token in text.split(';').filter(|token| token.is_ascii()) {
+            // Chrome 159 passes over a directive whose value has another character than its grammar does.
+            if token.contains(|c: char| c.is_ascii_control() && !is_space(c)) {
+                continue;
+            }
             let mut words = token.split(is_space).filter(|word| !word.is_empty());
             let Some(name) = words.next().map(str::to_ascii_lowercase) else {
                 continue;
@@ -293,9 +297,14 @@ impl Policy {
     /// Trusted Types §4.2.2 "trusted-types directive".
     pub fn type_names(&self) -> Option<TypeNames<'_>> {
         let of = self.directive("trusted-types")?;
-        let has = |word: &str| of.value.iter().any(|of| of == word);
+        let has = |word: &str| of.value.iter().any(|of| of.eq_ignore_ascii_case(word));
+        let is_name = |word: &&str| {
+            let is_one = |c: char| c.is_ascii_alphanumeric() || "-#=_/@.%".contains(c);
+            word.chars().all(is_one)
+        };
+        let names = of.value.iter().map(|word| &word[..]);
         Some(TypeNames {
-            names: of.value.iter().map(|word| &word[..]).collect(),
+            names: names.filter(is_name).collect(),
             any: has("*"),
             duplicates: has("'allow-duplicates'"),
         })
@@ -329,6 +338,8 @@ fn has(list: &[Source], keyword: Keyword) -> bool {
 
 /// §6.7.2.3 "Does nonce match source list?".
 fn has_nonce(list: &[Source], nonce: &str) -> bool {
+    // Chrome 159 looks at no space around the attribute's value.
+    let nonce = nonce.trim_matches(is_space);
     let is_it = |source: &Source| matches!(source, Source::Nonce(of) if of == nonce);
     !nonce.is_empty() && list.iter().any(is_it)
 }

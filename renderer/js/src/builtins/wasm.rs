@@ -298,7 +298,7 @@ fn construct_module(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             need!(is_called(s, "Module"));
-            ask_host(s, Value::UNDEFINED, Compiles::Wasm, GOT, 1)
+            ask_host(s, (Value::UNDEFINED, Value::HOLE), Compiles::Wasm, GOT, 1)
         }
         1 => {
             if s.at(GOT) != Value::UNDEFINED {

@@ -229,7 +229,7 @@ impl Realm<'_> {
                 };
                 let script = self.name_of(&at, "js");
                 self.interpreter
-                    .new_module(&mut self.world.mem, code, script)
+                    .new_module(&mut self.world.mem, code, script, script)
             };
             let path = self.world.anchor();
             self.interpreter
@@ -307,7 +307,7 @@ impl Realm<'_> {
         let store = self.interpreter.store;
         let text = |mem: &Mem, v| renderer_js::text::whole(store, mem, v).to_string();
         let mem = &self.world.mem;
-        let from = text(mem, wanted.script);
+        let from = text(mem, wanted.host);
         let from = PathBuf::from(from.strip_prefix("js ").expect("a file's name"));
         let at = beside(&from, &text(mem, wanted.specifier));
         let kind = match wanted.attributes.len() {

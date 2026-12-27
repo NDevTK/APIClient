@@ -59,7 +59,9 @@ record! {
         /// 1 while the document around it waits for this one to be loaded.
         delays: u32,
         /// `FAR` while it shows a document that no script here sees, with `COMES` where the next one is such.
-        is_far: u32,
+        is_far: u16,
+        /// 1 once its parser got a text: see `loading`.
+        pub has_text: u16,
         /// How far who runs the page is with the document: its own `Phase`.
         pub phase: u32,
         /// The number of the document that it shows (`number`), and that of the one that comes with the next task.
@@ -104,8 +106,8 @@ pub fn set_kind(store: &Store, mem: &mut Mem, frame: Ref<Frame>, kind: &str) {
     };
 }
 
-const COMES: u32 = 1;
-const FAR: u32 = 2;
+const COMES: u16 = 1;
+const FAR: u16 = 2;
 
 pub fn value(frame: Ref<Frame>) -> Value {
     Value::handle::<{ tag::STATE }, _>(frame)
@@ -418,7 +420,7 @@ fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Fram
 }
 
 /// Nobody waits any more for what a realm asked for.
-pub(crate) fn drop_requests(interpreter: &Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
+pub(crate) fn drop_requests(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
     let requests = mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
@@ -468,7 +470,7 @@ fn leaves_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame
 }
 
 /// Its navigation that is under way ends.
-fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     if let Some(r) = std::mem::take(&mut mem.edit(frame).request).some() {
         request::cancel(interpreter, mem, r);
     }
@@ -711,13 +713,13 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
             comes_in(s.interpreter, s.mem, frame, (address, encoding));
             let is_srcdoc = address == about_srcdoc(s.interpreter);
             if !is_srcdoc || !text::has_parts(s.interpreter.store, s.mem, text) {
-                loading::feed(s.interpreter, s.mem, frame, text);
+                loading::takes(s.interpreter, s.mem, frame, text);
                 return Next::Return(Value::UNDEFINED);
             }
             let parser = s.mem.get(frame).parser;
             return markup::tell_host(s, Gives::Srcdoc, Reads::Html(parser), text, OWN, 2);
         }
-        loading::feed(s.interpreter, s.mem, frame, text);
+        loading::takes(s.interpreter, s.mem, frame, text);
         return Next::Return(Value::UNDEFINED);
     }
     goes_far(s.interpreter, s.mem, frame);
@@ -894,7 +896,7 @@ fn is_elsewhere(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>,
 /// Content Security Policy §6.4.2.1 "frame-ancestors Navigation Response Check", or, where no policy has that directive, HTML §7.4.4 The
 /// `X-Frame-Options` header, for a document whose ancestors are all of its origin.
 fn refuses(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
     r: Ref<body::Response>,
@@ -905,15 +907,19 @@ fn refuses(
         let value = Headers::get(store, mem, headers, name)?;
         Some(text::whole(store, mem, value).to_string())
     };
-    let [policy, options] = ["content-security-policy", "x-frame-options"].map(&mut get);
-    let policy = policy.unwrap_or_default();
-    let all = csp::split(&policy).filter_map(csp::Policy::parse);
-    let mut all = all
-        .filter(|policy| policy.directive("frame-ancestors").is_some())
-        .peekable();
-    if all.peek().is_none() {
-        let options = options.unwrap_or_default().to_ascii_lowercase();
-        return options.split(',').any(|of| of.trim() == "deny");
+    let mut all = Vec::new();
+    for (name, is_enforced) in security_policy::HEADERS {
+        let header = get(name).unwrap_or_default();
+        let of = csp::split(&header).map(|text| (text.to_owned(), csp::Policy::parse(text)));
+        let of = of.filter_map(|(text, policy)| Some((is_enforced, text, policy?)));
+        all.extend(of.filter(|of| of.2.directive("frame-ancestors").is_some()));
+    }
+    let options = get("x-frame-options").unwrap_or_default();
+    if !all.iter().any(|of| of.0) {
+        let options = options.to_ascii_lowercase();
+        if options.split(',').any(|of| of.trim() == "deny") {
+            return true;
+        }
     }
     let above = std::iter::successors(above(mem, frame), |at| above(mem, *at));
     let origin = |at: Ref<Frame>| {
@@ -922,9 +928,16 @@ fn refuses(
         Url::parse(&text::whole(store, mem, origin).to_string(), None)
     };
     let around: Vec<Option<Url>> = above.map(origin).collect();
-    let own = text::whole(store, mem, body::parts(mem, r).0).to_string();
+    let (own, status, _) = body::parts(mem, r);
+    let own = text::whole(store, mem, own).to_string();
     let own = Url::parse(&own, None);
-    all.any(|policy| policy.blocks_ancestors(&around, own.as_ref()))
+    all.retain(|(_, _, policy)| policy.blocks_ancestors(&around, own.as_ref()));
+    if let Some(own) = &own {
+        for violated in &all {
+            security_policy::reports_frame(interpreter, mem, violated, own, status);
+        }
+    }
+    all.iter().any(|of| of.0)
 }
 
 /// §7.4.6 "load a document" of what came, in the realm around the frame.
@@ -995,7 +1008,7 @@ pub fn commit(
     let of = mem.edit(frame);
     (of.kind, of.reply) = (Value::HOLE, Ref::NONE);
     comes_in(interpreter, mem, frame, (address, Encoding::UTF_8));
-    loading::feed(interpreter, mem, frame, text);
+    loading::takes(interpreter, mem, frame, text);
 }
 
 /// The new document of the frame, and its parser before it was given a text.

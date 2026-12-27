@@ -48,9 +48,11 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 8,
-        /// The next bytes of a document, and whether they are its last.
+        /// The next bytes of a document, which came so many milliseconds after its page began, and whether nothing comes behind them. The page
+        /// runs in between: each of its paths reads them at that moment.
         Body {
             document: Document,
+            at: u32,
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 2,

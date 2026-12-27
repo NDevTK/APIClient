@@ -116,6 +116,8 @@ record! {
         pub blobs: Ref<Map>,
         /// HTML §4.8.4.3.3 "list of available images": see `image::listed`.
         pub images: Ref<Map>,
+        /// The files that `use` elements name: see `svg_files`.
+        pub drawings: Ref<Map>,
         /// See `locks`: a `Row` of the requests.
         pub locks: Ref<Row>,
         /// The channels of `broadcast` that are open.
@@ -706,10 +708,10 @@ pub fn visited(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> String {
 }
 
 /// The document's address as the stack of an error says it.
-pub fn shown(s: &mut Step<'_, '_>) -> Value {
-    let address = visited(s.interpreter, s.mem, "location.href");
+pub fn shown(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Value {
+    let address = visited(interpreter, mem, "location.href");
     let whole = address.split('#').next().expect("one part at least");
-    text::of_str(s.mem, whole)
+    text::of_str(mem, whole)
 }
 
 /// The same as the value that it is.

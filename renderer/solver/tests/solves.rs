@@ -1289,6 +1289,24 @@ fn the_sort_of_a_value_of_json_is_asked() {
     );
 }
 
+/// A list inside of another is gone into wherever the text may have one, and not just where the text at hand has it.
+#[test]
+fn an_unknown_list_is_flattened() {
+    let lists = [("", ""), ("0", "1"), ("[null,null]", "2")];
+    for made in ["[v].flat()", "[0].flatMap(() => v)", "[].concat(v)"] {
+        let source = format!("var v = JSON.parse(unknown('h', '')); print({made}.length);");
+        finds(&source, &lists);
+    }
+    finds(
+        "var v = JSON.parse(unknown('h', '[[1],[2,3]]')); print(v.flat().length);",
+        &[
+            ("[[1],[2,3]]", "3"),
+            ("[[1],[2,3],null]", "4"),
+            ("[[1],[2,3,null]]", "4"),
+        ],
+    );
+}
+
 /// The characters of an unknown text are asked for one by one, and pairs of surrogates are one each.
 #[test]
 fn an_unknown_text_is_iterated() {

@@ -11,6 +11,7 @@ use crate::store::{One, Ones};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_content::store::{Name, Store};
+use renderer_css::compute::{FACE, Face};
 use renderer_css::containers;
 use renderer_css::grammar::Grammar;
 use renderer_css::numeric::Unit;
@@ -1279,6 +1280,11 @@ impl TextStyle {
     }
 
     pub fn of(store: &Store, style: &Style, faces: &PageFaces) -> TextStyle {
+        TextStyle::with_face(store, style, &face(style), faces)
+    }
+
+    /// The same with the values of another style for those that choose its face.
+    pub fn with_face(store: &Store, style: &Style, face: &Face, faces: &PageFaces) -> TextStyle {
         let number = |name: &str| style.named(name).number();
         let spacing = |name: &str| Float::of(number(name).map_or(0.0, |(number, _)| number));
         let height = |name: &str| match number(name) {
@@ -1288,7 +1294,7 @@ impl TextStyle {
         };
         let letter_spacing = spacing("letter-spacing");
         TextStyle {
-            font: Font::of(store, style, faces, letter_spacing.get() != 0.0),
+            font: Font::of(store, style, face, faces, letter_spacing.get() != 0.0),
             line_height: height("line-height"),
             letter_spacing,
             word_spacing: spacing("word-spacing"),
@@ -1321,8 +1327,7 @@ impl TextStyle {
     }
 }
 
-fn axes(style: &Style) -> Vec<([u8; 4], Float)> {
-    let all = style.named("font-variation-settings");
+fn axes(all: &Computed) -> Vec<([u8; 4], Float)> {
     let axis = |of: &[Item]| {
         let [Item::String(tag), value] = of else {
             return None;
@@ -1335,10 +1340,21 @@ fn axes(style: &Style) -> Vec<([u8; 4], Float)> {
     each.filter_map(axis).collect()
 }
 
+/// The values by which the first face of a style is chosen.
+fn face(style: &Style) -> Face {
+    FACE.map(|name| style.named(name).clone())
+}
+
 impl Font {
-    fn of(store: &Store, style: &Style, faces: &PageFaces, is_spaced: bool) -> Font {
-        let number = |name: &str| style.named(name).number().map_or(0.0, |(number, _)| number);
-        let families = style.named("font-family");
+    /// `face`: values for the style's own.
+    fn of(
+        store: &Store,
+        style: &Style,
+        [families, weight, slope, stretch, variations]: &Face,
+        faces: &PageFaces,
+        is_spaced: bool,
+    ) -> Font {
+        let number = |of: &Computed| of.number().map_or(0.0, |(number, _)| number);
         let names = &Grammar::get().keywords;
         let family = |item: &Item| match *item {
             Item::String(at) | Item::Tokens(at) => Some(Family::Named(
@@ -1350,12 +1366,12 @@ impl Font {
         };
         let mut font = Font {
             families: families.items().iter().filter_map(family).collect(),
-            size: Float::of(number("font-size")),
-            weight: Float::of(number("font-weight")),
-            stretch: Float::of(number("font-stretch")),
-            is_italic: word(style, "font-style") != "normal",
+            size: Float::of(number(style.named("font-size"))),
+            weight: Float::of(number(weight)),
+            stretch: Float::of(number(stretch)),
+            is_italic: words(slope).first() != Some(&"normal"),
             is_optical: word(style, "font-optical-sizing") == "auto",
-            axes: axes(style),
+            axes: axes(variations),
             features: features::of(style, is_spaced),
         };
         let own = font.families.iter().map(|family| match family {

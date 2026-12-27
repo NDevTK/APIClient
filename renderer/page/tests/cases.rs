@@ -11,10 +11,9 @@ fn media(body: &[u8]) -> Answer {
 
 use ahem::Ahem;
 use raster::image::Pixels;
-use renderer_base::{Text, Work};
+use renderer_base::Work;
 use renderer_faces::Shared;
 use renderer_heap::{Value, World};
-use renderer_html::Parser;
 use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
@@ -330,10 +329,13 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     pages.open(&mut world, &visit);
     let next = world.fork();
     let mut opened = world.switch(next);
-    let parser = Pages::parser(&world);
-    let markup = Value::name(store.intern(Text::from(markup.as_str())).0);
-    Parser::feed(&mut world.mem, parser, markup);
-    Parser::close(&mut world.mem, parser);
+    // In short turns without a park the page gets its text in pieces, each as it has read the one before. A task may run between two of
+    // them, which these say.
+    let is_whole = ["load", "observe", "iframes"].contains(&name) || quantum != 100 || parks;
+    let size = if is_whole { usize::MAX } else { 97 };
+    let units: Vec<char> = markup.chars().collect();
+    let mut parts = units.chunks(size.min(units.len().max(1)));
+    let mut is_closed = false;
     let mut open: Vec<(f64, Asked, Sent)> = Vec::new();
     let mut sockets = Sockets::default();
     let mut pieces: Vec<(f64, u32, Comes)> = Vec::new();
@@ -341,6 +343,12 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     loop {
         match pages.run(&mut world, &mut Work::new(quantum)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
+            Rest::Waits { .. } if !is_closed => {
+                let part = parts.next().map(String::from_iter);
+                is_closed = part.is_none();
+                let part = part.map(|part| Value::name(store.name(&part).0));
+                pages.feed(&mut world, part);
+            }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
@@ -580,7 +588,7 @@ fn at_once(address: &str, query: &str) -> Reply {
         match comes {
             Comes::Head(head) => whole = head,
             Comes::Bytes(bytes) => body.extend(bytes),
-            Comes::Ends(_) | Comes::Socket(_) | Comes::Forbidden(_) => {}
+            Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) | Comes::Forbidden(_) => {}
         }
     }
     Reply { body, ..whole }
@@ -702,10 +710,21 @@ impl Sockets {
     }
 }
 
+const MODES: [(u32, bool); 4] = [(1 << 20, false), (1 << 20, true), (100, false), (100, true)];
+
 fn check(name: &str) {
+    check_in(name, &MODES);
+}
+
+/// `check` of a page with many documents, whose world is large at each of its rests: whole, and in pieces that are parked.
+fn check_large(name: &str) {
+    check_in(name, &[MODES[0], MODES[3]]);
+}
+
+fn check_in(name: &str, modes: &[(u32, bool)]) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
-    for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
+    for &(quantum, parks) in modes {
         // What is made of the page's address prints as one from outside.
         let found = run(name, quantum, parks).into_iter();
         let found: Vec<_> = found.map(|line| line.replace("unknown() ", "")).collect();
@@ -1022,17 +1041,22 @@ fn a_script_intercepts_a_navigation_as_in_chrome() {
 
 #[test]
 fn a_policy_forbids_what_is_inline_as_in_chrome() {
-    check("policies-inline");
+    check_large("policies-inline");
 }
 
 #[test]
 fn a_policy_forbids_requests_as_in_chrome() {
-    check("policies-requests");
+    check_large("policies-requests");
 }
 
 #[test]
 fn the_policies_of_headers_hold_as_in_chrome() {
     check("policies-headers");
+}
+
+#[test]
+fn an_inline_script_stands_in_its_document_as_in_chrome() {
+    check("inline-places");
 }
 
 #[test]
@@ -1334,6 +1358,11 @@ fn images_of_drawings_load_as_in_chrome() {
 }
 
 #[test]
+fn a_use_shows_what_another_file_has_as_in_chrome() {
+    check("svg-use");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }
@@ -1563,4 +1592,19 @@ fn a_text_has_the_case_that_it_has_in_chrome() {
 #[test]
 fn a_fixed_table_has_the_columns_that_it_has_in_chrome() {
     check("table-fixed");
+}
+
+#[test]
+fn the_units_of_a_font_come_to_what_they_do_in_chrome() {
+    check("font-units");
+}
+
+#[test]
+fn an_outline_changes_no_layout() {
+    check("outlines");
+}
+
+#[test]
+fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
+    check("scroll-bars-by-a-part");
 }

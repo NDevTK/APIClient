@@ -35,6 +35,15 @@ fn is_value(bytes: &[u8]) -> bool {
     !bytes.iter().any(is_bad) && !is_blank(bytes.first()) && !is_blank(bytes.last())
 }
 
+/// The fields by which a page has its request answered with less than the whole.
+const CONDITIONAL: [&str; 5] = [
+    "If-Modified-Since",
+    "If-None-Match",
+    "If-Unmodified-Since",
+    "If-Match",
+    "If-Range",
+];
+
 /// The request that the zone judges and sends for what a page asked, `document` being the zone's record of the page. An error says
 /// which rule of Fetch the renderer broke that a page cannot break.
 ///
@@ -58,6 +67,12 @@ pub fn request(
     {
         return Err(format!("the method {:?}", asked.method));
     }
+    // Fetch §4.6 HTTP-network-or-cache fetch has such a one leave with "no-store", where Chrome 159 says `Cache-Control: max-age=0` with it
+    // and freshens what it keeps by a 304.
+    let is_conditional = asked.headers.iter().any(|(name, _)| {
+        let mut all = CONDITIONAL.iter();
+        all.any(|of| name.eq_ignore_ascii_case(of))
+    });
     let is_socket = asked.destination == Destination::Socket;
     if is_socket && !is_handshake(asked) {
         return Err(format!(
@@ -165,6 +180,7 @@ pub fn request(
         use_cors_preflight: false,
         integrity: asked.integrity.clone(),
         cache_mode: match asked.cache {
+            Cache::Default if is_conditional => CacheMode::NoCache,
             Cache::Default => CacheMode::Default,
             Cache::NoStore => CacheMode::NoStore,
             Cache::Reload => CacheMode::Reload,
@@ -175,6 +191,7 @@ pub fn request(
         streams: asked.wants != Wants::Whole,
         last_event_id,
         not_before,
+        is_behind: false,
         client: Some(client),
         user_activation: false,
         asker: role.into(),
@@ -270,9 +287,13 @@ impl Namer {
             }
             _ => return None,
         };
+        // Chrome 159 has a classic script name others by its element's policy alone.
+        let is_classic =
+            asked.destination == Destination::Script && matches!(asked.mode, Mode::NoCors);
+        let own = stated_policy(&response.headers).filter(|_| !is_classic);
         Some(Namer {
             address: response.url_list.last().cloned().expect("it has one"),
-            policy: stated_policy(&response.headers).or(above),
+            policy: own.or(above),
         })
     }
 }

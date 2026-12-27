@@ -18,6 +18,7 @@ use crate::script::{self, Prepared, Prepares};
 use crate::security_policy;
 use crate::sheets;
 use crate::stylesheet;
+use crate::svg_files;
 use crate::window;
 use renderer_dom::custom::{self, Agent, Walk};
 use renderer_dom::focus as kept;
@@ -590,6 +591,9 @@ pub fn adopt(
         node::set_owner(s.interpreter.store, s.mem, at, owner);
         if image::may_show(s.mem, at) {
             image::update(s.interpreter, s.mem, at);
+        }
+        if svg_files::is_one(s.interpreter.store, s.mem, at) {
+            svg_files::update(s.interpreter, s.mem, at);
         }
         at = node::inclusive_after(s.mem, root, at)?;
     }

@@ -464,6 +464,11 @@ pub(crate) enum How {
 }
 
 impl Maker {
+    /// The style of the initial values.
+    pub fn initial(&self) -> &Arc<Style> {
+        self.styles.initial()
+    }
+
     pub fn new(store: &Store, rules: &Rules, environment: Environment) -> Maker {
         Maker {
             styles: Styles::new(store, environment, rules.registered.clone()),

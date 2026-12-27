@@ -293,7 +293,7 @@ impl<'s> Interpreter<'s> {
         self.enter_script(mem, stack, path, code, Value::UNDEFINED);
     }
 
-    /// The same of a script that was loaded as this text says, which is the base of its `import()`s.
+    /// The same of a script that was loaded as this text says, which is its [[HostDefined]] too.
     pub fn enter_script(
         &mut self,
         mem: &mut Mem,
@@ -303,7 +303,7 @@ impl<'s> Interpreter<'s> {
         script: Value,
     ) {
         self.stand(mem, path);
-        let root = self.root(mem, script, Value::HOLE, Value::HOLE);
+        let root = self.root(mem, script, Value::HOLE, script);
         let function = self.closure(mem, code, root, renderer_content::code::Form::Plain);
         let global = Value::object(mem.get(self.realm).global);
         let code = self.store.code(code);
