@@ -878,8 +878,14 @@ impl Drawing {
         {
             self.put_with(clip, shape, paint);
         }
-        for (shape, color) in borders.shapes(area, &mut self.painted.gaps) {
-            self.put(clip, shape, color);
+        let drawn = borders.shapes(area, &mut self.painted.gaps);
+        let (space, within) = clip;
+        let within = match drawn.clip {
+            Some(shape) => self.clipped(space, within, shape),
+            None => within,
+        };
+        for (shape, color) in drawn.shapes {
+            self.put((space, within), shape, color);
         }
     }
 
