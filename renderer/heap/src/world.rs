@@ -2,7 +2,7 @@
 //! where a thread runs one, a root at a time.
 
 use crate::arena::Arena;
-use crate::collect::collect;
+use crate::collect::{collect, each};
 use crate::list::{Plain, Row};
 use crate::mem::{Mem, PLACES, RUN_PLAIN, Shared, YOUNG};
 use crate::park;
@@ -328,6 +328,11 @@ impl World {
         let roots = self.roots(held(true));
         self.kept = collect(&mut self.mem, &mut self.stack, &roots, from, true);
         self.whole = self.kept.saturating_mul(2).max(WHOLE);
+    }
+
+    /// Shows every record of the type `T` that the world can reach, in the order in which they were made. How many it reached of any type.
+    pub fn each<T: Record + ?Sized>(&self, show: &mut dyn FnMut(Ref<T>, &T)) -> usize {
+        each(&self.mem, &self.stack, &self.roots(Vec::new()), show)
     }
 
     fn roots(&self, held: Vec<Value>) -> Vec<u64> {

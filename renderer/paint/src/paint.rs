@@ -15,14 +15,13 @@ use crate::filter;
 use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
-use crate::server;
 use crate::shadow;
 use crate::style::{color, has, unpainted, word};
 use crate::svg::{self, Canvas};
 use crate::table;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
-use raster::list::{self, Item, List, Paint, Shape, pen_scale};
+use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Rect, Rule};
@@ -43,6 +42,8 @@ use renderer_layout::stacking::{self, is, is_visible, opacity};
 use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP};
 use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured};
 use renderer_layout::unit::LayoutUnit;
+use renderer_svg::figure::shape_of;
+use renderer_svg::tree::Tree;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::task::Poll;
@@ -210,7 +211,7 @@ impl Canvas for Drawing {
     fn moved(&mut self, within: Space, map: Flat) -> Space {
         self.transforms.push(list::Transform {
             parent: within.transform,
-            matrix: server::matrix(&map),
+            matrix: renderer_svg::view::matrix(&map),
         });
         let transform = Some((self.transforms.len() as u32 - 1) | OWN);
         Space {
@@ -219,14 +220,24 @@ impl Canvas for Drawing {
         }
     }
 
-    fn scale(&self, within: Space) -> f32 {
+    fn matrix(&self, within: Space) -> Matrix {
         let own = |at: Option<u32>| at.filter(|at| at & OWN != 0).map(|at| (at & !OWN) as usize);
         let all =
             std::iter::successors(own(within.transform), |at| own(self.transforms[*at].parent));
-        let matrix = all.fold(Matrix::IDENTITY, |inner, at| {
+        all.fold(Matrix::IDENTITY, |inner, at| {
             self.transforms[at].matrix.after(&inner)
-        });
-        pen_scale(&matrix)
+        })
+    }
+
+    fn outer(&self, within: Space) -> Space {
+        let mut at = within.transform;
+        while let Some(own) = at.filter(|at| at & OWN != 0) {
+            at = self.transforms[(own & !OWN) as usize].parent;
+        }
+        Space {
+            transform: at,
+            ..within
+        }
     }
 
     fn clipped(&mut self, within: Space, clip: Option<u32>, shape: Shape) -> Option<u32> {
@@ -405,7 +416,8 @@ impl Painter {
             }
             if let Some(mut walk) = drawing.walk.take() {
                 work.charge(1);
-                if walk.step(&svg::Tree { laid: page.laid }, drawing) {
+                let letters = (&mut *faces, page.pictures);
+                if walk.step(&Tree { laid: page.laid }, drawing, letters) {
                     drawing.walk = Some(walk);
                 }
                 continue;
@@ -687,12 +699,12 @@ impl Drawing {
         }
         Some(match shape::cut(style, || Edges::of(laid, unit)) {
             None => clip,
-            Some(Cut::Shape(of) | Cut::Box(of)) => self.clipped(space, clip, svg::shape_of(&of)),
+            Some(Cut::Shape(of) | Cut::Box(of)) => self.clipped(space, clip, shape_of(&of)),
             Some(Cut::Named(address)) => {
                 let of = (unit.shown(laid).of, &*address);
                 let size = unit.fragment(laid).size;
                 let area = [unit.at, size].map(|at| at.map(LayoutUnit::float));
-                svg::clip_box(&svg::Tree { laid }, of, area, (space, clip), self)?
+                svg::clip_box(&Tree { laid }, of, area, (space, clip), self)?
             }
         })
     }
@@ -730,7 +742,7 @@ impl Drawing {
         self.lay((space, None), layers);
         if let Some(of) = background::element(style, ground) {
             debug_assert!(self.walk.is_none(), "one drawing is painted at a time");
-            let tree = &svg::Tree { laid };
+            let tree = &Tree { laid };
             self.walk = svg::Walk::masks(tree, unit.shown(laid).of, &of, space, self);
         }
     }
@@ -1034,7 +1046,7 @@ impl Drawing {
         }
         if let Content::Replaced(natural) = &laid.contents.get(unit.of).content {
             let clip = image_clip(style, laid, found, unit);
-            let tree = svg::Tree { laid };
+            let tree = Tree { laid };
             match tree.tag(shown.of).as_deref() {
                 Some("svg") => self.begin_svg(&tree, found, (unit, clip), shown.of),
                 _ => self.paint_image(page, (unit, clip), style, natural),
@@ -1045,7 +1057,7 @@ impl Drawing {
     /// Has the elements of an `svg` painted next.
     fn begin_svg(
         &mut self,
-        tree: &svg::Tree<'_>,
+        tree: &Tree<'_>,
         found: &mut Found,
         (unit, clip): (Unit, Option<u32>),
         element: Ref<Node>,

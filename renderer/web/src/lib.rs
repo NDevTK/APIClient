@@ -127,6 +127,7 @@ pub mod stylesheet;
 pub mod submission;
 mod subtle;
 pub mod svg;
+pub mod svg_geometry;
 pub mod svg_length;
 pub mod svg_load;
 pub mod tables;
@@ -139,6 +140,7 @@ mod touch;
 pub mod traversal;
 pub mod tree;
 mod typing;
+pub mod uncalled;
 pub mod unload;
 pub mod url;
 pub mod url_record;
@@ -268,6 +270,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::GainNode, &[audio::node::GAIN]),
     (Home::IIRFilterNode, &[audio::node::IIR]),
     (Home::OfflineAudioContext, &[audio::context::OFFLINE]),
+(Home::OffscreenCanvas, &[canvas::OFFSCREEN]),
+    (Home::OffscreenCanvasRenderingContext2D, canvas::CONTEXT),
     (Home::OscillatorNode, &[audio::node::OSCILLATOR]),
     (Home::PannerNode, &[audio::node::PANNER]),
     (Home::PeriodicWave, &[audio::context::WAVE]),
@@ -502,7 +506,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLTitleElement, &[&[script::TEXT]]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
-        (Home::ImageData, &[canvas::IMAGE_DATA]),
+        (Home::ImageBitmap, &[canvas::BITMAP]),
+    (Home::ImageBitmapRenderingContext, &[canvas::RENDERER]),
+    (Home::ImageData, &[canvas::IMAGE_DATA]),
     (Home::InputEvent, &[event::NEW_ONE, keyboard::INPUT]),
     (Home::IntersectionObserver, &[intersection::OBSERVER]),
     (Home::IntersectionObserverEntry, &[intersection::ENTRY]),
@@ -592,7 +598,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGAnimatedString, &[svg::ANIMATED]),
     (Home::SVGAnimatedTransformList, &[svg::ANIMATED_OBJECT]),
     (Home::SVGElement, &[named::DATASET, style::INLINE, focus::ELEMENT, html_element::NONCE, svg::ELEMENT]),
-    (Home::SVGGraphicsElement, &[svg::GRAPHICS]),
+    (Home::SVGGeometryElement, &[svg_geometry::GEOMETRY]),
+    (Home::SVGGraphicsElement, &[svg::GRAPHICS, svg_geometry::GRAPHICS]),
+    (Home::SVGTextContentElement, &[svg_geometry::TEXT]),
     (Home::SVGLength, &[svg::QUANTITY]),
     (Home::SVGLengthList, &[svg::LIST]),
     (Home::SVGMarkerElement, &[svg::MARKER]),
@@ -635,6 +643,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         storage::WINDOW,
         fetch::WINDOW,
         tasks::TIMERS,
+        canvas::CREATES,
         crypto::WINDOW,
         indexed_db::members::WINDOW,
         caches::WINDOW,

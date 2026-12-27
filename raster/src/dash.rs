@@ -260,12 +260,30 @@ fn begin(lengths: &[f32], shift: f32) -> (usize, f32) {
 }
 
 impl Path {
-    /// How long it is.
-    pub fn length(&self) -> f32 {
-        self.contours(1.0)
+    /// How long it is. `scale`: as for `dashed`.
+    pub fn length(&self, scale: f32) -> f32 {
+        self.contours(scale)
             .iter()
             .map(|contour| contour.length)
             .sum()
+    }
+
+    /// The point that is so far along it: its first or its last for one that is not on it, and none where it has no length.
+    pub fn point_at(&self, distance: f32, scale: f32) -> Option<Point> {
+        let all = self.contours(scale);
+        let mut left = distance.max(0.0);
+        let last = all.len().checked_sub(1)?;
+        for (i, contour) in all.iter().enumerate() {
+            if left <= contour.length || i == last {
+                let (part, at) = contour.at(left.min(contour.length));
+                return Some(match contour.parts[part] {
+                    Part::Line([a, b]) => between(a, b, at),
+                    Part::Curve(curve) => curve.at(at),
+                });
+            }
+            left -= contour.length;
+        }
+        None
     }
 
     /// The dashes along the path: by turns a length that is drawn and one that is not, an even count of them that come to something,

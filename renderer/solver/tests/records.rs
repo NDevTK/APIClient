@@ -67,6 +67,7 @@ fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Record>
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(visit));
+    explorer.calls_uncalled = false;
     for _ in 0..20_000 {
         let waits = explorer.turn(1000);
         let asks = explorer.asks();

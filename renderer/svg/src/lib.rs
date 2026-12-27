@@ -1,0 +1,9 @@
+//! SVG 2: the figures and the places of its elements, which `renderer-paint` paints and `renderer-web` tells a script.
+
+pub mod figure;
+pub mod length;
+pub mod place;
+pub mod stroke;
+pub mod text;
+pub mod tree;
+pub mod view;

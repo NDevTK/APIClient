@@ -1229,6 +1229,11 @@ fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
 }
 
 #[test]
+fn drawings_say_where_their_elements_are_as_in_chrome() {
+    check("svg-geometry");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }
@@ -1413,4 +1418,9 @@ fn a_value_at_the_edge_of_what_is_read_is_that_of_chrome() {
 #[test]
 fn a_box_before_the_content_is_laid_out_as_in_chrome() {
     check("pseudo-boxes");
+}
+
+#[test]
+fn a_canvas_that_is_no_element_does_what_it_does_in_chrome() {
+    check("offscreen");
 }

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>
+  body { margin: 8px; font: 10px Ahem } svg { display: block; font: 10px Ahem } #css { transform: translate(5px, 6px) scale(2) }
+</style>
+<svg id="a" width="200" height="100" viewBox="0 0 400 100" style="margin: 3px; padding: 5px; border: 2px solid">
+  <rect id="rect" x="10" y="20" width="30" height="40" stroke="red" stroke-width="6" />
+  <rect id="round" x="10" y="20" width="30" height="40" rx="5" /><circle id="circle" cx="50" cy="50" r="10" /><ellipse id="ellipse" cx="50" cy="50" rx="20" ry="10" />
+  <line id="line" x1="5" y1="6" x2="35" y2="46" stroke="red" stroke-width="4" /><polyline id="polyline" points="0,0 30,40 30,50" /><polygon id="polygon" points="0,0 30,40 30,50" />
+  <path id="path" d="M10 10C20 40 60 -20 90 10S100 60 80 80" /><path id="none" /><path id="two" d="M0 0H10M20 20H40" /><path id="arc" d="M10 50A30 20 0 0 1 70 50Z" />
+  <g id="g" transform="translate(10 20)"><rect width="10" height="10" /><g id="inner" transform="scale(2)"><rect id="deep" x="20" width="5" height="5" /></g><rect width="0" height="0" x="-50" /></g>
+  <g id="css"><rect id="styled" width="7" height="8" /></g>
+  <g id="empty"></g><g id="hidden" display="none"><rect id="away" x="3" width="4" height="5" /></g><defs><rect id="defined" x="3" width="4" height="5" /></defs>
+  <use id="use" href="#rect" x="100" /><svg id="nested" x="200" y="10" width="50" height="50" viewBox="0 0 10 10"><rect id="there" x="2" y="3" width="20" height="4" /></svg>
+  <image id="image" x="1" y="2" width="30" height="20" /><foreignObject id="foreign" x="4" y="5" width="60" height="7"></foreignObject>
+  <text id="text" x="10" y="30">ab c</text><text id="spread" x="10 30 60" y="50" dy="1">abc<tspan id="span" dx="5" font-size="20">de</tspan></text><text id="middle" x="50" y="80" text-anchor="middle">mid</text>
+  <text id="long" x="5" y="90" textLength="100">abcde</text><text id="turned" x="5" y="90" rotate="90">ab</text><text id="nothing"></text><text id="spaces" y="5">  a  b  </text>
+  <symbol id="symbol"><rect id="of-symbol" width="3" height="3" /></symbol><clipPath id="clip"><rect id="clipped" width="3" height="3" /></clipPath>
+</svg>
+<div style="transform: translate(20px, 30px) scale(2); width: 100px"><svg id="b" width="20" height="10"><rect id="far" width="5" height="5" /></svg></div>
+<script>
+  const id = (name) => document.getElementById(name), round = (v) => (typeof v === 'number' ? +v.toFixed(1) : v);
+  const told = new Set();
+  const said = (f) => { try { const v = f(); return v === null || typeof v !== 'object' ? round(v) : 'a' in v ? [v.a, v.b, v.c, v.d, v.e, v.f].map(round).join() : 'width' in v ? [v.x, v.y, v.width, v.height].map(round).join() : [v.x, v.y].map(round).join(); } catch (e) { return told.has(e.message) ? 'again' : (told.add(e.message), `${e.name}: ${e.message}`); } };
+  for (const r of document.querySelectorAll('svg [id], svg')) {
+    if (!r.getBBox) continue;
+    const parts = [`${r.id}: ${said(() => r.getBBox())} | ${said(() => r.getCTM())} | ${said(() => r.getScreenCTM())}`];
+    if (r.getTotalLength) parts.push(said(() => r.getTotalLength()), ...[0, 7, 1e4, -3].map((at) => said(() => r.getPointAtLength(at))), said(() => r.isPointInFill({ x: 15, y: 25 })), said(() => r.isPointInStroke({ x: 10, y: 25 })));
+    if (r.getComputedTextLength) {
+      const count = r.getNumberOfChars();
+      parts.push(count, said(() => Math.round(r.getComputedTextLength())), said(() => Math.round(r.getSubStringLength(1, 2))));
+      for (let i = 0; i <= Math.min(count, 5); i++) parts.push([said(() => r.getStartPositionOfChar(i)), said(() => r.getEndPositionOfChar(i)), said(() => r.getExtentOfChar(i)), said(() => r.getRotationOfChar(i))].join('/'));
+      parts.push(r.getCharNumAtPosition({ x: 15, y: 25 }));
+    }
+    print(parts.join(' | '));
+  }
+  print(said(() => id('rect').getBBox({ fill: false, stroke: true })), said(() => id('line').getBBox({ stroke: true })), String(id('rect').getBBox()), id('rect').getBBox() === id('rect').getBBox());
+  const lone = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  lone.innerHTML = '<g transform="translate(1 2)"><rect width="4" height="5" transform="scale(3)"/><path d="M0 0H9"/><text>ab</text></g>';
+  const [g, rect, path, text] = [lone.firstChild, ...lone.firstChild.children];
+  for (const r of [lone, g, rect, path, text]) print(said(() => r.getBBox()), said(() => r.getCTM()), said(() => r.getScreenCTM()), r.getTotalLength ? said(() => r.getTotalLength()) + ' ' + said(() => r.getPointAtLength(3)) : '', r.getComputedTextLength ? said(() => r.getComputedTextLength()) + ' ' + r.getNumberOfChars() : '');
+  for (const name of ['rect', 'line', 'g', 'deep', 'there', 'text', 'span', 'turned', 'use', 'away', 'far', 'empty']) print(name, said(() => id(name).getBoundingClientRect()), id(name).getClientRects().length);
+  // What a script changed counts at once.
+  id('rect').setAttribute('width', 99); print(said(() => id('rect').getBBox())); id('text').textContent = 'longer text'; print(said(() => id('text').getBBox()), Math.round(id('text').getComputedTextLength())); scrollTo(0, 50); print(said(() => id('far').getScreenCTM()));
+</script>

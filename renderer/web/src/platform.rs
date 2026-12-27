@@ -137,6 +137,11 @@ pub fn home(mem: &Mem, r: Ref<Object>) -> Option<Home> {
     Some(Home::number(object.own_cell(HOME).as_int()? as usize))
 }
 
+/// Whether any object is one of this interface, which is none of the nodes'.
+pub fn is_made_as(mem: &Mem, r: Ref<Object>, of: Home) -> bool {
+    mem.get(r).is(Class::Platform) && home(mem, r) == Some(of)
+}
+
 /// What an object that is no node keeps for its interface.
 pub fn state(mem: &Mem, r: Ref<Object>) -> Value {
     let object = mem.get(r);

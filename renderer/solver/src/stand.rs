@@ -123,6 +123,7 @@ impl Item {
             }
             Item::Seek(seek) => seek.let_go(),
             Item::Attack(attack) => attack.let_go(),
+            Item::Uncalled(all) => all.stand.let_go(),
         }
     }
 }
