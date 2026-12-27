@@ -273,19 +273,27 @@ fn solves(
                 did.for_each(|did| say_did(&mut requests, document, of, did));
                 faces::asks(&mut faces.table()).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
-                let (records, sightings) = of.records();
-                let records = records.iter().map(|of| {
-                    let asked = of
-                        .asked
-                        .and_then(|number| requests.number(document, number));
-                    records::record(of, asked)
-                });
-                let sightings = sightings.iter().map(records::sighting);
-                let findings = of.findings();
-                let findings = findings.iter().map(records::finding);
-                for long in records.chain(sightings).chain(findings) {
-                    records::said(document, long).iter().for_each(say);
+                let (questions, records, sightings) = of.records();
+                let mut say_long = |long| records::said(document, long).iter().for_each(say);
+                for question in &questions {
+                    let long = records::question(question, &mut of.texts);
+                    of.texts.new().into_iter().map(Some).for_each(&mut say_long);
+                    say_long(long);
                 }
+                for record in &records {
+                    let asked = record.asked;
+                    let asked = asked.and_then(|number| requests.number(document, number));
+                    let long = records::record(record, asked, &mut of.texts);
+                    of.texts.new().into_iter().map(Some).for_each(&mut say_long);
+                    say_long(long);
+                }
+                for sighting in &sightings {
+                    let long = records::sighting(sighting, &mut of.texts);
+                    of.texts.new().into_iter().map(Some).for_each(&mut say_long);
+                    say_long(long);
+                }
+                let findings = of.findings();
+                findings.iter().map(records::finding).for_each(say_long);
                 if of.runs {
                     running.push_back(document);
                 } else if of.rests(&waits) {
