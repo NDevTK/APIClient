@@ -66,6 +66,7 @@ const INTERFACES = `
   ChannelSplitterNode
   ChapterInformation
   CharacterData
+  Clipboard
   ClipboardEvent
   CloseEvent
   CloseWatcher

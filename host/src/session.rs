@@ -21,6 +21,7 @@ use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
+use apiclient_window::clipboard::{self, Selection};
 use apiclient_window::{Display, Key, Modifiers, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
@@ -838,6 +839,7 @@ impl Session {
             }
             Did::Captures { is_held } => return self.solving.captures((page, of), is_held),
             Did::Cursor { name } => return self.points((page, of), &name),
+            Did::Copies { text } => return self.copies((page, of), &text),
             Did::Picks { picker } => return self.picks((page, of), &picker),
             Did::PickerGone { picker } => {
                 if self.solving.picker_gone(page, picker)
@@ -919,6 +921,7 @@ impl Session {
             | Did::Tabs { .. }
             | Did::Passes { .. }
             | Did::Cursor { .. }
+            | Did::Copies { .. }
             | Did::Picks { .. }
             | Did::PickerGone { .. }
             | Did::Asks { .. }
@@ -1796,6 +1799,7 @@ impl Session {
     }
 
     fn act(&mut self, act: PersonAct) {
+        let is_own_field = self.view.is_some() && self.has_own_field();
         let view = self.view.as_mut().expect("the person acts in a window");
         // What they do to the page is seen in its next picture.
         view.changed |= !matches!(
@@ -1831,6 +1835,27 @@ impl Session {
             PersonAct::Key(key) if tab_key(&key).is_some() => {
                 if let Some(does) = tab_key(&key).filter(|_| key.pressed) {
                     self.tab_key(does);
+                }
+            }
+            PersonAct::Key(key) if key.pressed && pastes(&key) && is_own_field => {
+                self.asks_clipboard(None);
+            }
+            PersonAct::Pastes(Some(root), text) => {
+                if self.tabs[self.tabs.active()].solved == Some(root) {
+                    self.solving.pastes(root, &text);
+                }
+            }
+            // A field of the window's own is one line.
+            PersonAct::Pastes(None, text) => {
+                let text = text
+                    .trim_end_matches(['\r', '\n'])
+                    .replace(['\r', '\n'], " ");
+                if !text.is_empty() && is_own_field {
+                    self.act(PersonAct::Key(Key {
+                        pressed: true,
+                        text,
+                        ..Key::default()
+                    }));
                 }
             }
             PersonAct::Key(key) if self.tabs[self.tabs.active()].editing.is_some() => {
@@ -1873,6 +1898,38 @@ impl Session {
                 view.panel.leave_field();
                 self.toolbar(act);
             }
+        }
+    }
+
+    /// Whether the keys go to a field that the window has itself, and not to the page.
+    fn has_own_field(&self) -> bool {
+        let view = self.view.as_ref().expect("the person acts in a window");
+        let of = &self.tabs[self.tabs.active()];
+        of.editing.is_some() || of.dialog.is_some() || !view.is_in_page && view.is_panel_open
+    }
+
+    /// Has the text of the clipboard come as `PersonAct::Pastes`, for a paste of the person's.
+    fn asks_clipboard(&self, to: Option<solving::Root>) {
+        let view = self.view.as_ref().expect("the person acts in a window");
+        let (later, waker) = (view.link.later.clone(), self.pump.waker());
+        clipboard::read_text(Selection::Clipboard, move |text| {
+            // A session that has ended takes nothing.
+            if text.is_some_and(|text| later.send(PersonAct::Pastes(to, text)).is_ok()) {
+                waker.wake();
+            }
+        });
+    }
+
+    /// The page that the person has before them puts a text on the clipboard, for what they did in it just now.
+    fn copies(&mut self, root: solving::Root, text: &str) {
+        let shown = self.tabs[self.tabs.active()].window;
+        let is_shown = self.view.is_some() && self.solving.tab_of(root) == Some(shown);
+        let refused = match is_shown && self.solving.is_active(root.0) {
+            true => clipboard::write_text(Selection::Clipboard, text).err(),
+            false => Some("no act of the person's is behind it".to_owned()),
+        };
+        if let Some(why) = refused {
+            eprintln!("[host] @COPYREFUSED {}", json_object!("why": why));
         }
     }
 
@@ -2219,4 +2276,14 @@ fn sender(sender: &SentBy) -> Option<Speaker> {
         top_level_site: sender.top_level_site.clone()?,
         place: "the page".to_owned(),
     })
+}
+
+/// Whether it is the key of a paste: Ctrl+V, or Shift+Insert.
+fn pastes(key: &Key) -> bool {
+    let of = &key.modifiers;
+    match &key.key.to_ascii_lowercase()[..] {
+        "v" => (of.control || of.meta) && !of.alt,
+        "insert" => of.shift && !of.control && !of.alt,
+        _ => false,
+    }
 }

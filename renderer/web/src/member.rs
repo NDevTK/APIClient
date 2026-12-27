@@ -314,6 +314,9 @@ pub struct Web {
     /// `editing::frame_selection::selects_all` and `editing::selection_controller::selects`.
     pub selects_all: Machine,
     pub selects: Machine,
+    /// `editing::clipboard`.
+    pub copies: Machine,
+    pub pastes: Machine,
     /// `editing::selection_controller::autoscrolls`.
     pub selection_scrolls: Machine,
     pub streams: Machine,
@@ -1299,6 +1302,8 @@ pub fn tables(is_asked: bool) -> Tables {
         1,
         crate::editing::selection_controller::selects,
     );
+    let copies = machine(&mut tables, "copies", 1, crate::editing::clipboard::copies);
+    let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
     let selection_scrolls = machine(
         &mut tables,
         "selection_scrolls",
@@ -1511,6 +1516,8 @@ pub fn tables(is_asked: bool) -> Tables {
         selected,
         selects_all,
         selects,
+        copies,
+        pastes,
         selection_scrolls,
         streams,
         settings,

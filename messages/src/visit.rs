@@ -10,6 +10,9 @@ use crate::{Bytes, Document, Field, List, Piece, Str, ToRenderer, Wrong};
 /// (renderer/web/src/storage.rs), three bytes each.
 pub const LONGEST: usize = 16 * 1024 * 1024;
 
+/// The most bytes of a text that a page puts on the system's clipboard or gets from there.
+pub const CLIPBOARD: usize = 1 << 20;
+
 type Text = Str<LONGEST>;
 
 record! {
@@ -406,6 +409,8 @@ choice! {
         Captures { is_held: bool, } = 40,
         /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
         Closes { window: Navigable, } = 41,
+        /// A text is to go to the system's clipboard, which it does for something that the person did in the page just now.
+        Copies { text: Str<CLIPBOARD>, } = 43,
     }
 }
 

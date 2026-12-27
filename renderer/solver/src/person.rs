@@ -58,6 +58,8 @@ pub enum Input {
         size: [u32; 2],
     },
     PickerRefused(u32),
+    /// See `Changed::Pastes`.
+    Pastes(String),
     Moves {
         window: u32,
         address: String,
@@ -161,6 +163,7 @@ impl Input {
                 document: *document,
                 size: *size,
             },
+            Input::Pastes(text) => Changed::Pastes(text),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
             Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
