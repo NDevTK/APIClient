@@ -134,6 +134,15 @@ impl Interpreter<'_> {
         );
         of.list
     }
+
+    /// The same of an array that is not used any more, which has none from now on: no two lists that are alive have the same places.
+    pub fn taken_from(&self, mem: &mut Mem, r: Ref<Object>) -> List {
+        let list = self.list_of(mem, r);
+        let of = array_elements(mem.get(r));
+        let of = mem.edit(of);
+        (of.list, of.length) = (List::default(), 0);
+        list
+    }
 }
 
 /// §22.1.3.36 String.prototype [ %Symbol.iterator% ] ( ), of a text.
@@ -307,7 +316,7 @@ pub fn append_all(s: &mut Step<'_, '_>) -> Next {
 /// arguments are the values of an array the engine made.
 pub fn call_with(s: &mut Step<'_, '_>) -> Next {
     let array = s.object(C);
-    let list = s.interpreter.list_of(s.mem, array);
+    let list = s.interpreter.taken_from(s.mem, array);
     let row = Row::value(Row::of(s.mem, list));
     let arguments = Args::of_row(s.mem, row);
     let constructs = s.at(C + 1) == Value::TRUE;

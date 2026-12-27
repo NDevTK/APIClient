@@ -122,6 +122,8 @@ pub struct Tracer<'a> {
     left: Vec<u64>,
     /// Blocks found last and their units: what is named together lies together.
     near: Box<[(u64, u32); NEAR]>,
+    /// Who names what is reached now, for what a dev build says of it.
+    by: &'static str,
 }
 
 const NEAR: usize = 256;
@@ -131,8 +133,40 @@ impl Tracer<'_> {
     #[inline]
     pub(crate) fn reach(&mut self, place: u64) {
         if place >= self.from && self.marks.mark(place) {
+            debug_assert!(
+                self.is_head(place),
+                "{} names the place {place}, where nothing begins",
+                self.by
+            );
             self.left.push(place);
         }
+    }
+
+    /// The run or the row with the head at `place` is that of a live list. Of two that name one the first that lets go of values, or has
+    /// others before them, would leave the other with a place inside of the run.
+    #[inline]
+    pub(crate) fn reach_list(&mut self, place: u64) {
+        debug_assert!(
+            place < self.from || self.marks.of(place / PLACES) >> (place % PLACES) & 1 == 0,
+            "a list of {} has the places of another list, at {place}",
+            self.by
+        );
+        self.reach(place);
+    }
+
+    /// Whether a record that stands, or a run, begins at `place`.
+    fn is_head(&self, place: u64) -> bool {
+        let unit = self.table.find(self.arena, place / PLACES);
+        let offset = (place % PLACES) as usize;
+        if self.arena.state(unit) & CONTENT == RECORDS {
+            let whole = packed::unpack(self.arena, unit);
+            return packed::heads(&whole).any(|(at, kind, _)| at == offset && kind != 0);
+        }
+        let head = packed::word(self.arena, unit, offset);
+        // A sweep goes by the first word of the block.
+        let first = packed::word(self.arena, unit, 0);
+        let of = |head: u64| (head as u8, run_blocks(head));
+        head as u8 >= RUN_PLAIN && of(first) == of(head)
     }
 
     /// The unit of `block`.
@@ -153,6 +187,7 @@ impl Tracer<'_> {
             let head = words.first().map_or(0, |word| word.load(Relaxed));
             match head as u8 {
                 RUN_VALUES => {
+                    self.by = "a list";
                     for block in block..block + run_blocks(head) {
                         let unit = self.table.find(self.arena, block);
                         if unit != ZERO {
@@ -174,6 +209,7 @@ impl Tracer<'_> {
                 "a live record names one of kind {kind} (0 is reclaimed), which the heap was not told of"
             );
         };
+        self.by = kind.name;
         (kind.trace)(&words[..head.places as usize], self);
     }
 
@@ -333,11 +369,13 @@ pub(crate) fn each<T: Record + ?Sized>(
         marks: Marks::new(0),
         left: Vec::new(),
         near: Box::new([(u64::MAX, ZERO); NEAR]),
+        by: "the host",
     };
     for &place in roots {
         tracer.reach(place);
     }
     let (cells, below) = stack.window();
+    tracer.by = "a frame";
     for place in cells.iter().filter_map(|cell| cell.place()) {
         tracer.reach(place);
     }
@@ -397,6 +435,7 @@ pub(crate) fn collect(
         left: Vec::new(),
         // No block has the last number.
         near: Box::new([(u64::MAX, ZERO); NEAR]),
+        by: "the host",
     };
     for &place in roots {
         tracer.reach(place);
@@ -406,6 +445,7 @@ pub(crate) fn collect(
     } else {
         (stack.unread(), stack.aside.clone())
     };
+    tracer.by = "a frame";
     for place in cells.iter().filter_map(|cell| cell.place()) {
         tracer.reach(place);
     }

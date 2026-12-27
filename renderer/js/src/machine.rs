@@ -139,7 +139,8 @@ pub enum Next {
 pub struct Step<'a, 's> {
     pub interpreter: &'a mut Interpreter<'s>,
     pub mem: &'a mut Mem,
-    pub frame: &'a mut [Value; FRAME],
+    /// The cells that the machine is said to have, and no more.
+    pub frame: &'a mut [Value],
     pub work: &'a mut Work,
 }
 
