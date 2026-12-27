@@ -111,6 +111,11 @@ lto = "fat"
 debug = false
 opt-level = 1
 
+[profile.dev.package.raster]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
 # For a corpus (renderer/js/examples/test262.rs): fast, with every assert, and a panic ends one test and not the run.
 [profile.corpus]
 inherits = "release"

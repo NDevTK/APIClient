@@ -13,6 +13,7 @@ mod sockets;
 mod vectors;
 mod visit;
 
+use ::raster::spare as raster_memory;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
@@ -37,6 +38,9 @@ static MEMORY: Counting = Counting;
 /// Work of one turn, behind which the messages that came are taken. It is as small as the solver's own tests use, since a turn
 /// costs little and a message waits for no more than one.
 const QUANTUM: u32 = 1000;
+
+/// How many pixels a thread that draws keeps memory for: those of a window of 1920 by 1080 pixels, four times.
+const KEPT: usize = 1 << 23;
 
 static CHANNEL: OnceLock<Channel> = OnceLock::new();
 /// Held while a message is sent, since two threads do.
@@ -310,10 +314,15 @@ fn main() {
         let files = files.clone();
         let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
         let (hands, others) = Hands::new(hands::count(processors) - 1);
-        let draws = move || raster::run(&drawn, &Arc::new(memory), &hands, files, &say);
-        threads.push(Box::new(draws));
+        threads.push(Box::new(move || {
+            raster_memory::keep(KEPT);
+            raster::run(&drawn, &Arc::new(memory), &hands, files, &say);
+        }));
         for other in others {
-            threads.push(Box::new(other));
+            threads.push(Box::new(move || {
+                raster_memory::keep(KEPT);
+                other();
+            }));
         }
     }
     let listens = draw.clone();

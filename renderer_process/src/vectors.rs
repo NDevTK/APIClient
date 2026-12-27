@@ -76,7 +76,7 @@ pub fn pixels(list: &List, size: [i32; 2]) -> Pixels {
     };
     let mut tile = Tile::new(area);
     Picture::new(list, area).draw(&mut tile);
-    Pixels::multiplied(size, tile.pixels)
+    Pixels::multiplied(size, tile.take())
 }
 
 /// The number of an image that is an SVG file.
