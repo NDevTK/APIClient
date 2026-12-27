@@ -8,6 +8,7 @@ use crate::requests::{
     Cache, Credentials, Destination, End, Filter, FrameOf, Mode, Redirect, Request, Way,
 };
 use crate::sockets::{Hears, Says};
+use crate::streams::Comes;
 use crate::visit::Input;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
@@ -132,6 +133,8 @@ choice! {
         /// This came of the socket that the request opened, so many milliseconds behind the asking. The renderer of all paths is told what
         /// the visit's socket brought, but for `Read`.
         Socket { request: Request, took: u32, hears: Hears, } = 16,
+        /// This came of the answer to a request that is wanted as it comes, so many milliseconds behind the asking.
+        Stream { request: Request, took: u32, comes: Comes, } = 17,
     }
 }
 
@@ -238,6 +241,11 @@ choice! {
         FrameGone { document: Document, request: Request, } = 12,
         /// The visit does this with the socket that the request opens.
         Socket { request: Request, says: Says, } = 13,
+        /// Fetch §4 "terminate" of a fetch controller: the page wants no answer to the request any more. What the zone says of it until it
+        /// has said its end crossed this.
+        Cancel { request: Request, } = 14,
+        /// The visit has taken so many more bytes of what came of the request by `ToRenderer::Stream`.
+        Taken { request: Request, bytes: u32, } = 15,
     }
 }
 

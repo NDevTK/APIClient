@@ -55,6 +55,8 @@ pub fn request(to: To<'_>) -> FetchRequest {
             "POST" => CacheMode::NoCache,
             _ => to.cache_mode,
         },
+        streams: false,
+        last_event_id: None,
         method: form.method,
         url: to.address.to_owned(),
         destination: Destination::Document,
@@ -119,7 +121,7 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
     let response = match outcome {
         Outcome::Response(response) => response,
         Outcome::Declined(why) => return Err(format!("the zone refused {address}: {why}")),
-        Outcome::NetworkError { why, .. } => {
+        Outcome::NetworkError { why } | Outcome::Lost { why } => {
             return Err(format!("{address} is a network error: {why}"));
         }
         Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
