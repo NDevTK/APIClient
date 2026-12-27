@@ -70,7 +70,7 @@ function browserPid(child, profile) {
   return parseInt(browsers[0], 10);
 }
 
-// Starts `chrome` on `url` with the caller's `flags` after the common ones, and answers `stop()`, which ends
+// Starts `chrome` on `url` with the caller's `flags` after the common ones, and answers `pid()`, its browser process, and `stop()`, which ends
 // Chrome and removes the profile once none of its processes is left. Only the browser process is signalled, and it
 // ends the others: a browser that outlives its network process starts another, whose StartNetLog opens the
 // --log-net-log file with FLAG_CREATE_ALWAYS and so empties it (content/browser/network_service_instance_impl.cc).
@@ -100,5 +100,5 @@ export function launchChrome(chrome, url, flags = []) {
     // Windows releases a killed process's files shortly after it ends.
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   };
-  return { stop };
+  return { stop, pid: () => browserPid(child, profile) };
 }

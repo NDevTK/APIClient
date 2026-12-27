@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{Size, Target, Within};
+use apiclient_messages::visit::{Owner, Size, Target, Window, Within};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Cache, FrameOf, List, Policy, Request, Str};
 use apiclient_net::Header;
@@ -49,8 +49,8 @@ pub struct Framed {
     /// "Fallback base URL" of one whose address is none that others are resolved by, or empty.
     pub base: String,
     pub top_level_site: String,
-    /// The content box of its container.
-    pub size: Size,
+    /// The content box of its container, and what the document has of that.
+    pub sized: (Size, Owner),
 }
 
 /// What a request for the document of a frame led to in no renderer of its container.
@@ -328,10 +328,7 @@ impl Container<'_> {
             document,
             base,
             top_level_site: top,
-            size: Size {
-                width: 0,
-                height: 0,
-            },
+            sized: (Window::COMMON.page, Owner::NONE),
         }))
     }
 }

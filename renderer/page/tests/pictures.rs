@@ -109,7 +109,7 @@ impl<'s> Opened<'s> {
         let mut painting = Painting::default();
         let shown = loop {
             let work = &mut Work::new(quantum);
-            match pages.paint(world, &mut painting, faces, work) {
+            match pages.paint(world, 0, &mut painting, faces, work) {
                 Poll::Pending => {}
                 Poll::Ready(None) => {
                     answer(faces);
