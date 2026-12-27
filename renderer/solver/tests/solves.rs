@@ -1159,6 +1159,20 @@ fn the_members_of_json_are_sought() {
     );
 }
 
+/// An address whose origin the path took for a text that is shorter than what it was made of, or for none that an address has.
+#[test]
+fn an_address_is_read_whatever_its_origin_was_said_to_be() {
+    for said in ["null", "", "a:", "https://longer.than.it.was.test:81"] {
+        let source = format!(
+            "var u = new URL(unknown('at', 'https://a.test/p')), is = u.origin === '{said}' ? 'true' : 'false';
+            print(is, [u.protocol, u.host, u.port, u.username, u.origin, u.href].length);"
+        );
+        let ends = explore_for(&source, 1000, 500).0;
+        let is = |is: &str| ends.iter().any(|end| end.printed == [format!("{is} 6")]);
+        assert!(is("true") && is("false"), "{said:?}");
+    }
+}
+
 /// One whose scheme and host are from outside too: what is asked of its host is sought in the text.
 #[test]
 fn an_address_whose_host_is_unknown_is_solved() {
