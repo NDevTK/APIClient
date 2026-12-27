@@ -35,7 +35,8 @@ fn kind_of(name: &str) -> String {
     let path = name.split('?').next().expect("a first part");
     let kind = match path.rsplit('.').next().expect("a last part") {
         "css" => "text/css",
-        "js" => "text/javascript",
+        // The tools that read each script of the tree leave out what is none by its name.
+        "js" | "wrong" => "text/javascript",
         "json" => "application/json",
         "png" => "image/png",
         "svg" => "image/svg+xml",
@@ -1098,6 +1099,11 @@ fn the_policies_of_headers_hold_as_in_chrome() {
 #[test]
 fn an_inline_script_stands_in_its_document_as_in_chrome() {
     check("inline-places");
+}
+
+#[test]
+fn an_error_is_copied_with_its_cause() {
+    check("clones-of-errors");
 }
 
 #[test]

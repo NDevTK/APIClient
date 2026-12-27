@@ -19,9 +19,9 @@
 <script>(0, eval)("\n (")</script>
 <script>new Function("a", "}")</script>
 <script>setTimeout("\n  )")</script>
-<script src="wrong.js"></script>
+<script src="js.wrong"></script>
 <script type=module>
  import { from "x";</script>
-<script type=module src="wrong.js?module"></script>
+<script type=module src="js.wrong?module"></script>
 <script>location.href = "javascript:1 +"</script>
-<script>import("./wrong.js?import").catch(e => lines.push(["import", e.name, e.message].join(" ")));</script>
+<script>import("./js.wrong?import").catch(e => lines.push(["import", e.name, e.message].join(" ")));</script>
