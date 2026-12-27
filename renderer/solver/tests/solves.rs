@@ -1351,6 +1351,23 @@ fn further_members_of_json_are_solved() {
     );
 }
 
+/// A method that is read from a member which the text at hand lacks, or has as another sort, is the one of that sort.
+#[test]
+fn a_method_of_a_member_of_json_is_called() {
+    finds(
+        "var v = JSON.parse(unknown('h', '{}')); print(v.a.toLowerCase() === 'k' ? 'k' : 'other');",
+        &[(r#"{"a":""}"#, "other"), (r#"{"a":"k"}"#, "k")],
+    );
+    finds(
+        "var v = JSON.parse(unknown('h', '{\"a\":\"x\"}')); print(v.a.startsWith('k') ? 'k' : 'other', v.a.match(/z/) ? 'z' : 'none');",
+        &[
+            (r#"{"a":"x"}"#, "other none"),
+            (r#"{"a":"k"}"#, "k none"),
+            (r#"{"a":"z"}"#, "other z"),
+        ],
+    );
+}
+
 /// Each setter that takes a text is given that of an unknown, of a number too, and of an object whose text is one.
 #[test]
 fn an_unknown_is_given_where_a_text_is_wanted() {

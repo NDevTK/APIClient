@@ -22,7 +22,6 @@ use renderer_dom::{Attributes, QName, Tree, element_interface};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Parser;
 use renderer_idl::Home;
-use renderer_js::assumed::Assumed;
 use renderer_js::builtins::{Call, Stop, promise};
 use renderer_js::call::is_constructor;
 use renderer_js::interpret::Interpreter;
@@ -292,8 +291,7 @@ fn define(s: &mut Step<'_, '_>) -> Next {
             asks(s, "formAssociated", HAS_ASSOCIATED)
         }
         HAS_ASSOCIATED => {
-            let got = need!(s.assume(s.at(GOT), Assumed::Conversion));
-            if operate::truthy(store, s.mem, got) {
+            if need!(s.truth(s.at(GOT))) {
                 let flags = s.number(FLAGS) as u16 | flag::FORM_ASSOCIATED;
                 s.set_number(FLAGS, flags.into());
                 return s.to(CALLBACK);
@@ -377,12 +375,12 @@ pub fn behind(
         Ok(value) => (value, Value::FALSE),
         Err(Stop::Throw(error)) => (error, Value::TRUE),
         Err(stop) => {
-            let Stop::Run(machine, given) = stop else {
-                unreachable!("a member with [CEReactions] gives a value, throws or runs a machine");
-            };
             let own = Registry::pop(call.mem, registry, from);
-            debug_assert!(own.is_empty(), "nothing is done before the machine runs");
-            return Err(within(call, machine, given));
+            debug_assert!(own.is_empty(), "nothing is done before it leaves");
+            return Err(match stop {
+                Stop::Run(machine, given) => within(call, machine, given),
+                stop => stop,
+            });
         }
     };
     if call.mem.get(registry).is_idle(from) {

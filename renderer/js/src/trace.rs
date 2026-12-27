@@ -83,6 +83,10 @@ impl Trace {
         mem: &mut Mem,
         r: Ref<Object>,
     ) -> Option<Ref<Trace>> {
+        // A thrown proxy is no error, and nobody asks its handler.
+        if mem.get(r).is(Class::Proxy) {
+            return None;
+        }
         let v = interpreter.field(mem, r, Name::TRACE)?;
         v.as_handle::<{ tag::STATE }, Trace>()
     }

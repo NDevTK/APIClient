@@ -836,6 +836,9 @@ pub const MADE_OF_JSON: &[Built] = &[steps("static json", 1, |s| {
         return s.call(stringify, Value::UNDEFINED, &[s.given(0)], OWN, 1);
     }
     let written = s.at(OWN);
+    if renderer_js::unknown::as_unknown(written).is_some() {
+        return crate::convert::text_in(s, OWN, 1);
+    }
     if written == Value::UNDEFINED {
         return crate::member::next_type_error(s, "The data is not JSON serializable");
     }

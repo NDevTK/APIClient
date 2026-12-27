@@ -165,7 +165,7 @@ impl Question {
     /// The answer for values that are known, or why a machine finds it.
     pub fn of_known(self, store: &Store, mem: &Mem) -> Result<bool, Fault> {
         match self {
-            Question::Truth(v) => Ok(operate::truthy(store, mem, v)),
+            Question::Truth(v) => Ok(operate::truthy(store, mem, v).expect("a value")),
             Question::Nullish(v) => Ok(v == Value::UNDEFINED || v == Value::NULL),
             Question::Compare(compare, a, b) => operate::compare(store, mem, compare, a, b),
             Question::Match(pattern, v, at) => {
@@ -817,7 +817,7 @@ pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool
         let r = as_unknown(v).expect("a question of known values is answered before");
         mem.edit(r).truth = if yes { 2 } else { 1 };
         let shown = spot::of(mem, v).and_then(|_| example(mem, v));
-        if shown.is_some_and(|v| operate::truthy(store, mem, v) != yes) {
+        if shown.is_some_and(|v| operate::truthy(store, mem, v) != Some(yes)) {
             mem.edit(r).example = if yes { Value::TRUE } else { Value::NULL };
         }
         return;
