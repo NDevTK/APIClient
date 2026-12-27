@@ -406,6 +406,8 @@ pub struct Explorer<'s> {
     pub(crate) reached: BTreeSet<String>,
     /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
     pub(crate) outside: Vec<Waiting>,
+    /// How often something came.
+    heard: u32,
     pub ended: Vec<End>,
     pub counts: Counts,
     /// How many functions of the page some path called.
@@ -504,6 +506,7 @@ impl<'s> Explorer<'s> {
             unreached: BTreeSet::new(),
             reached: BTreeSet::new(),
             outside: Vec::new(),
+            heard: 0,
             ended: Vec::new(),
             counts: Counts::default(),
             called: 0,
@@ -540,6 +543,7 @@ impl<'s> Explorer<'s> {
     /// are any.
     pub fn hears(&mut self) -> bool {
         self.picture_hears();
+        self.heard = self.heard.wrapping_add(1);
         let waiting = std::mem::take(&mut self.outside);
         let is_heard = !waiting.is_empty();
         for path in waiting {
@@ -1172,6 +1176,10 @@ impl<'s> Explorer<'s> {
                     here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
                     self.assumes(&mut here);
                     let root = self.leave();
+                    // It rested since it saw what it needs, which may have come by now: it looks once more before it waits.
+                    if std::mem::replace(&mut here.way.heard, self.heard) != self.heard {
+                        return self.queues(Self::rested(root, here, work));
+                    }
                     return self.outside.push(*Self::rested(root, here, work));
                 }
                 Rest::Script(Script::Missing(code)) => {
