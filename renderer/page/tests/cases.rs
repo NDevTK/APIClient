@@ -235,7 +235,7 @@ impl Images for Files {
             // As any image that comes over the network.
             return Some(ImageFile::of([3, 4], 1));
         };
-        let image = Drawings::new(Shared::default()).image(&file, fragment)?;
+        let image = Drawings::new(Shared::default()).image(&file.as_slice().into(), fragment)?;
         let mut files = self.0.lock().expect("no one panicked");
         files.push(file);
         let name = files.len() as u32;
@@ -919,6 +919,11 @@ fn a_ratio_gives_a_box_its_other_side_as_in_chrome() {
 #[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
+}
+
+#[test]
+fn a_style_attribute_asks_for_its_images() {
+    check("style-asks");
 }
 
 #[test]
