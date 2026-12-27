@@ -379,16 +379,22 @@ pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
 
 /// Who decodes the images of a page, of which the same bytes are the same at any time.
 pub trait Images {
-    /// An image by its file and whether that is an SVG, or none for bytes that are none.
-    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile>;
+    /// An image by its file, or none for bytes that are none. `drawn`: the fragment of its address, of an SVG.
+    fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile>;
+    /// What another fragment names in the SVG that this image is of.
+    fn part(&self, image: u32, fragment: &str) -> Option<ImageFile>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
 }
 
 /// One that has sizes only.
-impl<F: Fn(Vec<u8>, bool) -> Option<ImageFile>> Images for F {
-    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
-        self(file, is_svg)
+impl<F: Fn(Vec<u8>, Option<&str>) -> Option<ImageFile>> Images for F {
+    fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
+        self(file, drawn)
+    }
+
+    fn part(&self, _: u32, _: &str) -> Option<ImageFile> {
+        None
     }
 
     fn pixels(&self, _: u32) -> Option<Pixels> {
