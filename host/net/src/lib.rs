@@ -32,6 +32,7 @@ use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spe
 use apiclient_net_stack::base::auth::AuthCredentials;
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::ip_address::IpAddress;
+use apiclient_net_stack::base::net_errors::ERR_ABORTED;
 #[cfg(unix)]
 use apiclient_net_stack::base::net_errors_posix::map_io_error;
 #[cfg(windows)]
@@ -411,7 +412,7 @@ impl NetProcess {
                     PeerEvent::Ended(exit) => {
                         drop(self.peer.take());
                         let why = format!("{why} (the network process ended: {exit:?})");
-                        self.broken = Some(why.clone());
+                        self.set_broken(&why);
                         why
                     }
                     _ => self.break_with(why, END_GRACE),
@@ -535,11 +536,6 @@ impl NetProcess {
         };
         self.proxy_auth.end(id);
         self.written.remove(&id);
-        if self.connecting.as_ref().is_some_and(|c| c.send == id) {
-            return Err(format!(
-                "the network process answered send {id} while its connection was being made"
-            ));
-        }
         self.record_once();
         Ok((!out.cancelled).then_some((id, answer)))
     }
@@ -619,8 +615,22 @@ impl NetProcess {
             .connecting
             .take()
             .expect("a connection is handed once it was being made");
-        let (Some(peer), Some(out)) = (&self.peer, self.out.get(&c.send)) else {
+        let Some(peer) = &self.peer else {
             // The process broke or ended meanwhile; the socket closes here.
+            return;
+        };
+        let Some(out) = self.out.get(&c.send) else {
+            // An HTTP/2 session that stood meanwhile served the send, and the pool gave its connect job up
+            // (cancel_connect_job): the socket closes here, and the pool, which asks one Connect at a time, is told.
+            let why = protocol::NoConnection {
+                error: ERR_ABORTED,
+                why: "its send was served over another connection".to_owned(),
+            };
+            let m = ToProcess::Connected {
+                id: c.send,
+                socket: Err(why),
+            };
+            peer.send(m.encode());
             return;
         };
         // The broker reaches only the peer the zone decided for the send, at one of the addresses it resolved.
@@ -759,8 +769,18 @@ impl NetProcess {
             .expect("the process is held until it breaks")
             .end_and_reap(grace);
         let why = format!("{why} (the network process ended: {exit:?})");
-        self.broken = Some(why.clone());
+        self.set_broken(&why);
         why
+    }
+
+    /// Residual. Not covered: another network process in its place, as Chrome starts one (NetworkService's restart): every later
+    /// send fails. The next diff starts one for the next send. Absence shows as a page that loads nothing behind an @NETWORKGONE.
+    fn set_broken(&mut self, why: &str) {
+        eprintln!(
+            "[host] @NETWORKGONE {}",
+            apiclient_net_stack::json_object!("why": why)
+        );
+        self.broken = Some(why.to_owned());
     }
 
     /// Test endpoints only: resolves `host:port:address` (Chromium's `--host-resolver-rules`-style triple) in `partition`, in
