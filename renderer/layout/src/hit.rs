@@ -6,11 +6,12 @@
 //! image's map. The next diff builds: the shape of the first by shape.rs, as that of a box is. Absence shows as: what is in a round box found
 //! at the point beside its corner.
 
-use crate::fragment::{Line, Piece, Point, Shows};
+use crate::fragment::{FragmentId, Line, Piece, Point, Shows};
 use crate::order::{ClipTo, Eye, Found, Lines, Order, PieceOf, Unit};
 use crate::place::Laid;
 use crate::scrolls::Scrolls;
 use crate::shape::{self, Cut, Edges, Shape};
+use crate::store::BoxId;
 use crate::tree::{Content, ShownId};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
@@ -20,6 +21,7 @@ use renderer_dom::node::Node;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::Ref;
 use renderer_js::store::Name;
+use std::sync::Arc;
 
 /// From a corner on the page, whose own is that of its first box as nothing is scrolled, to before the other, in the space of a transform.
 #[derive(Clone, Copy)]
@@ -74,6 +76,9 @@ pub struct Places {
     scrolls: Scrolls,
     /// What the walk cost, which each path pays that asks for it.
     work: u64,
+    /// What the page was laid out as, and the styles that said where each box is among the others.
+    of: Option<(BoxId, FragmentId)>,
+    styles: Vec<(ShownId, Option<Arc<Style>>)>,
 }
 
 /// See `Places::shapes`.
@@ -161,8 +166,25 @@ impl Places {
             (area, clip.parent)
         }));
         places.scrolls = Scrolls::of(laid, &mut found);
+        places.of = laid.boxes.root.map(|root| (root, laid.run.fragment()));
         places.work = work.charged();
         places
+    }
+
+    /// Whether it is that of these boxes as well, which others of the same layout were made for: a change of a colour moves none.
+    pub fn is_of(&self, laid: Laid<'_>) -> bool {
+        let alike = |a: &Option<Arc<Style>>, b: &Option<Arc<Style>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.is_placed_as(b),
+            (None, None) => true,
+            _ => false,
+        };
+        let is_kept = |(id, style): &(ShownId, Option<Arc<Style>>)| {
+            let now = laid.boxes.find(*id);
+            now.is_some_and(|now| alike(style, &now.style))
+        };
+        self.of.is_some()
+            && self.of == laid.boxes.root.map(|root| (root, laid.run.fragment()))
+            && self.styles.iter().all(is_kept)
     }
 
     /// Makes it hold for the same boxes as they are scrolled now, unless what stands where has to be found again.
@@ -291,6 +313,8 @@ impl Eye for Places {
     }
 
     fn block(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
+        self.styles
+            .push((unit.shown, unit.shown(laid).style.clone()));
         // As in Chrome 159 an image is where it is painted, and a drawing where its background is, with its elements where they are.
         let content = &laid.contents.get(unit.of).content;
         if !matches!(content, Content::Replaced(..)) || is_drawing(laid, unit) {
@@ -355,6 +379,10 @@ impl Places {
     fn put_piece(&mut self, laid: Laid<'_>, unit: Unit, piece: &Piece) {
         let shown = unit.shown(laid).kids[piece.item as usize];
         let shown = shown.expect("what is seen says how");
+        if let Shows::Inline(_) = piece.shows {
+            let style = laid.boxes.shown(shown).style.clone();
+            self.styles.push((shown, style));
+        }
         let r = laid.boxes.shown(shown).of;
         let of_text = laid.mem.get(r).is_a(Kind::Text);
         self.all.push(Place {

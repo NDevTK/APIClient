@@ -182,6 +182,10 @@ pub fn places() -> &'static [(u8, u16)] {
     })
 }
 
+/// The row of `color` and what else of a text places nothing, and that of borders and backgrounds.
+const TEXT: usize = 1;
+const EDGES: usize = 4;
+
 pub fn is_inherited(row: usize) -> bool {
     row < INHERITED
 }
@@ -259,6 +263,22 @@ impl Style {
     #[inline(always)]
     pub fn named(&self, name: &str) -> &Computed {
         self.get(longhand(name))
+    }
+
+    /// Whether two styles of a box that is laid out the same have it painted in the same place among the others, cut and moved the same way: they
+    /// may have other colours, borders and backgrounds, but no other corners.
+    pub fn is_placed_as(&self, other: &Style) -> bool {
+        const CORNERS: [&str; 4] = [
+            "border-top-left-radius",
+            "border-top-right-radius",
+            "border-bottom-right-radius",
+            "border-bottom-left-radius",
+        ];
+        let rows = self.rows.iter().zip(&other.rows).enumerate();
+        let mut rows = rows.filter(|(row, _)| ![TEXT, EDGES].contains(row));
+        rows.all(|(_, (a, b))| Arc::ptr_eq(a, b) || a == b)
+            && (Arc::ptr_eq(&self.rows[EDGES], &other.rows[EDGES])
+                || (CORNERS.iter()).all(|name| self.named(name) == other.named(name)))
     }
 
     /// Whether the two say the same.
