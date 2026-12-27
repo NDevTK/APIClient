@@ -212,6 +212,20 @@ impl Spot {
     }
 }
 
+/// The number that a text from outside spells, as JSON does: an unknown one where the text is, whose other values are sought as those in JSON are.
+pub fn number_in(store: &Store, mem: &mut Mem, text: Value) -> Value {
+    let example = unknown::example(mem, text).expect("a text that was read");
+    let spelled = text::whole(store, mem, example).to_string();
+    let number = Value::number(spelled.parse().expect("a number as JSON has it"));
+    if as_unknown(text).is_none() {
+        return number;
+    }
+    let spot = Spot::whole(mem, text);
+    let v = held(mem, spot, number);
+    unknown::always(mem, v, Sort::Number);
+    v
+}
+
 /// Whether an object of the text has no member of this key in any text that the path stands for, which it is asked where nothing says it.
 /// One that it has after all is a property of the object from now on.
 pub fn has_none(
