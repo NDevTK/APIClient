@@ -3,16 +3,20 @@
  *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--list] [<app>...]
  * <program> is the solver's example `explore`, and <directory> keeps the archives, each fetched once, and what each run said. A run is as
  * long as the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
- *   in scripts   those whose path the front end's files spell, the most that a run can come to
+ *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
  *   named        those that a request of some path goes to, its method and its path
  *   usable       those of them with an example for each unknown of one such request
  *   wrong        requests to the app's API that no endpoint takes: another path, or the path with another method
- * --list names those in scripts that no run came to, and the wrong ones. */
+ * Of those in scripts that the run did not come to, by where they are spelled:
+ *   called       some path called the function, and did not come to the request
+ *   not called   the file came, and no path called the function
+ *   not come     no path asked for the file, or read it
+ * --list names each of them, and the wrong ones. */
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 
 const die = (said) => { console.error('[apps] ' + said); process.exit(2); };
 
@@ -110,14 +114,31 @@ function prepared(name, dir) {
 
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/* Whether the scripts spell the path of an endpoint: its own parts, an expression or a name in braces for each parameter, from the
- * start or behind the base that they put before it, which leaves two parts of it at least. */
-function isSpelled(path, text) {
+/* Where the scripts spell an endpoint: the own parts of its path, an expression or a name in braces for each parameter, behind the base
+ * that they put before it, with its method beside that, which is GET where they say none. */
+function spelledAt([method, path], scripts) {
   const segments = path.split('/').slice(1);
   const own = segments.findIndex((of) => !/^(api|v\d+)$/.test(of));
   const spelled = segments.slice(Math.max(own, 0))
     .map((of) => (of.startsWith('{') ? '(?:\\$\\{[^`]{1,80}?\\}|\\{\\w+\\})' : escaped(of)));
-  return new RegExp(`/${spelled.join('/')}(?=["'\`?]|\\$\\{\\w+\\}["'\`])`).test(text);
+  const pattern = new RegExp(`/${spelled.join('/')}(?=["'\`?]|\\$\\{\\w+\\}["'\`])`, 'g');
+  const says = /(?:method: ?|\.open\()["'`](\w+)["'`]/;
+  return scripts.flatMap(({ file, text }) => [...text.matchAll(pattern)].map((of) => of.index).filter((at) => {
+    const beside = says.exec(text.slice(at, at + 300)) ?? says.exec(text.slice(Math.max(0, at - 40), at));
+    return (beside?.[1].toUpperCase() ?? 'GET') === method;
+  }).map((at) => ({ file, at })));
+}
+
+/* How far a run came with an endpoint that it did not name, by the places where that is spelled. */
+function reached(places, came) {
+  const each = places.map(({ file, at }) => {
+    const functions = came.get(file);
+    if (!functions?.length) return 'not come';
+    const around = functions.filter(([from, to]) => from <= at && at < to);
+    const inner = around.reduce((a, b) => (b[1] - b[0] < a[1] - a[0] ? b : a));
+    return inner[2] ? 'called' : 'not called';
+  });
+  return ['called', 'not called', 'not come'].find((of) => each.includes(of));
 }
 
 /* The segments of a request's path, each with its text and whether an unknown is in it, or null where that is no address of the app. */
@@ -211,8 +232,10 @@ for (const name of names) {
   const site = join(own, 'site');
   const stated = new Map(app.endpoints(join(own, 'archive')).map((of) => [of.join(' '), of]));
   const endpoints = [...stated.values()].filter((of) => app.api.test(of[1] + '/'));
-  const scripts = filesOf(site).filter((of) => of.endsWith('.js')).map((of) => readFileSync(of, 'utf8')).join('\n');
-  const spelled = new Set(endpoints.filter((of) => isSpelled(of[1], scripts)).map((of) => of.join(' ')));
+  const files = filesOf(site).filter((of) => of.endsWith('.js'));
+  const scripts = files.map((of) => ({ file: `${ORIGIN}/${relative(site, of)}`, text: readFileSync(of, 'utf8') }));
+  const all = endpoints.map((of) => [of.join(' '), spelledAt(of, scripts)]);
+  const spelled = new Map(all.filter(([, places]) => places.length));
   const said = join(own, 'said.txt');
   const sources = { href: `${ORIGIN}/`, protocol: 'https:', host: 'app.test', hostname: 'app.test', origin: ORIGIN, pathname: '/', search: '', hash: '' };
   const given = Object.entries(sources).map(([of, text]) => `location.${of}=${text}`);
@@ -230,8 +253,13 @@ for (const name of names) {
     const share = Math.round((known / spelled.size) * 1000) / 10;
     console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.wrong.size} wrong`);
   }
+  const functions = lines.filter((line) => line.startsWith('{"came":')).map((line) => JSON.parse(line));
+  const came = new Map(functions.map((of) => [of.came, of.functions]));
+  const missed = [...spelled].filter(([of]) => !last.named.has(of)).map(([of, places]) => [reached(places, came), of]);
+  const count = (how) => missed.filter(([of]) => of === how).length;
+  console.log(`  not reached: ${['called', 'not called', 'not come'].map((how) => `${count(how)} ${how}`).join(', ')}`);
   if (isListed) {
-    for (const of of [...spelled].filter((of) => !last.named.has(of)).sort()) console.log(`  not reached: ${of}`);
+    for (const [how, of] of missed.sort()) console.log(`  ${how}: ${of}`);
     for (const of of [...last.wrong].sort()) console.log(`  wrong: ${of}`);
   }
 }

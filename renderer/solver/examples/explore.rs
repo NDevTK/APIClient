@@ -8,10 +8,11 @@
 #[path = "../../layout/tests/common/ahem.rs"]
 mod ahem;
 
+use renderer_js::store::Store;
 use renderer_page::Visit;
 use renderer_solver::record::{Body, Record, Runs};
 use renderer_solver::{Answer, Came, Destination, Explorer, Reply, Waits};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// How much work the product gives each turn: `QUANTUM` of renderer_process.
@@ -61,6 +62,27 @@ fn in_json(record: &Record, at: u64) -> String {
     format!(
         "{{\"at\":{at},\"method\":{method},\"address\":{address},\"body\":{body},\"made_up\":{made_up}}}"
     )
+}
+
+/// Of each file that came as a script, as a line of JSON: where its functions stand, from and to a unit, and whether some path called them.
+fn say_functions(store: &Store, called: &[u32], came: &BTreeMap<String, PathBuf>) {
+    let mut sources: Vec<u32> = called.iter().map(|of| store.source_number(*of)).collect();
+    sources.sort_unstable();
+    sources.dedup();
+    let called: HashSet<&u32> = called.iter().collect();
+    let mut functions = HashMap::new();
+    for source in sources.into_iter().map(|of| store.source(of)) {
+        let all = (0..).zip(&source.tree.functions).map(|(i, function)| {
+            let is_called = called.contains(&(source.first_code + i));
+            format!("[{},{},{is_called}]", function.from, function.to)
+        });
+        functions.insert(source.text.to_string(), listed(all));
+    }
+    for (address, file) in came {
+        let text = String::from_utf8_lossy(&std::fs::read(file).expect("it was read")).into_owned();
+        let functions = functions.get(&text).map_or("[]", |of| &of[..]);
+        println!("{{\"came\":{},\"functions\":{functions}}}", quoted(address));
+    }
 }
 
 /// The type of a file, by its name as servers do it.
@@ -130,6 +152,8 @@ fn main() {
     if let Some(memory) = memory {
         explorer.limit(memory);
     }
+    let (mut came, mut gaps) = (BTreeMap::new(), BTreeMap::new());
+    let (mut ended, mut thrown) = (0, 0);
     let (mut taken, mut done, mut count) = (0, 0, 0);
     while done < most {
         taken += 1;
@@ -141,6 +165,11 @@ fn main() {
                 waits,
                 Waits::Nothing | Waits::Answers | Waits::Time(_) | Waits::Again(4..)
             );
+        for end in explorer.ended.drain(..) {
+            ended += 1;
+            thrown += usize::from(end.thrown > 0);
+            *gaps.entry(end.gap.unwrap_or("none")).or_insert(0) += 1;
+        }
         if waits == Waits::Full {
             println!("its paths take all memory at {done}");
             break;
@@ -168,8 +197,9 @@ fn main() {
             let answer = match file {
                 _ if is_shown => Answer::Failed,
                 Some(file) => {
-                    let body = std::fs::read(file).expect("a file that is read");
+                    let body = std::fs::read(&file).expect("a file that is read");
                     let path = address.split('?').next().unwrap_or_default();
+                    came.insert(path.to_owned(), file);
                     reply(200, kind_of(path), body)
                 }
                 None if directory.is_some() && address.starts_with(&origin) => {
@@ -204,19 +234,8 @@ fn main() {
             println!("record at {done}: {method} {address}, {needs} needs");
         }
     }
-    let mut gaps = BTreeMap::new();
-    for end in &explorer.ended {
-        if end.thrown > 0 || end.gap.is_some() {
-            println!(
-                "{} threw, gap {:?}, {} answers given, with {:?}",
-                end.thrown, end.gap, end.given, end.held
-            );
-        }
-        *gaps.entry(end.gap.unwrap_or("none")).or_insert(0) += 1;
-    }
     println!(
-        "{taken} turns, {} paths ended, {:?}",
-        explorer.ended.len(),
+        "{taken} turns, {ended} paths ended, {thrown} of them threw, {:?}",
         explorer.counts
     );
     for (gap, count) in gaps {
@@ -227,6 +246,9 @@ fn main() {
     }
     let [[arms, served], [acts, tried]] = explorer.arms();
     println!("{arms} arms, {served} served; {acts} acts, {tried} done");
-    println!("{} functions called", explorer.called);
+    println!("{} functions called", explorer.called.len());
+    if says_json {
+        say_functions(&store, &explorer.called, &came);
+    }
     println!("{count} records, {done} work");
 }
