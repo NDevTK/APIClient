@@ -210,6 +210,82 @@ fn a_focus_that_moves_draws_two_rings_again() {
     assert_eq!(changed, expected);
 }
 
+/// Whatever changes, a picture that takes over parts of the one before is the one that is painted anew. A script asks for a size, by which the
+/// page has its boxes, and not the world that is forked for a picture.
+#[test]
+fn parts_of_a_picture_are_those_of_the_next() {
+    let changes = [
+        "0",
+        "a.className = 'on'",
+        "a.className = ''",
+        "u.style.textDecorationColor = 'red'",
+        "u.style.textDecorationLine = 'none'",
+        "t.firstChild.data = 'xx'",
+        "t.append('x')",
+        "document.body.style.color = 'navy'",
+        "g.firstElementChild.setAttribute('fill', 'lime')",
+        "stop.setAttribute('stop-color', 'yellow')",
+        "stop.style.stopColor = 'blue'",
+        "s.firstElementChild.setAttribute('x', '3')",
+        "s.append(s.firstElementChild.cloneNode())",
+        "s.id = 'other'",
+        "c.checked = true",
+        "c.focus({ focusVisible: true })",
+        "c.disabled = true",
+        "f.focus()",
+        "f.value = 'xxx'",
+        "f.setSelectionRange(1, 1)",
+        "f.blur()",
+        "scroller.scrollTop = 7",
+        "scroller.firstElementChild.textContent = 'x x x'",
+        "faded.style.opacity = '.3'",
+        "faded.style.opacity = '1'",
+        "faded.style.transform = 'rotate(9deg)'",
+        "faded.style.clipPath = 'inset(2px)'",
+        "faded.style.filter = 'blur(1px)'",
+        "wide.style.width = '150px'",
+        "wide.style.width = '60px'",
+        "wide.style.visibility = 'hidden'",
+        "document.styleSheets[0].insertRule('u::before { content: \"x\"; background: lime }')",
+        "document.styleSheets[0].insertRule('p { background: linear-gradient(red, blue); border-radius: 3px }')",
+        "canvas.getContext('2d').fillRect(0, 0, 5, 5)",
+        "canvas.style.background = 'red'",
+        "f.remove()",
+    ];
+    let markup = format!(
+        "<!doctype html><style>
+            body {{ margin: 0; font: 10px/1.2 Ahem; height: 900px }} p {{ margin: 3px; border: 1px solid }} a.on {{ color: red }}
+            .q {{ container-type: inline-size; width: 100px }} @container (width > 120px) {{ i {{ color: green }} }}
+            #scroller {{ height: 20px; overflow: auto }} #faded {{ opacity: .5; background: silver }}
+            #cut {{ width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }}
+        </style>
+        <svg width=0 height=0><symbol id=s viewBox='0 0 9 9'><rect width=5 height=5 fill=url(#grad) /></symbol>
+            <linearGradient id=grad><stop stop-color=red /><stop id=stop offset=1 stop-color=lime /></linearGradient></svg>
+        <p><u id=u>xx <a id=a href=#>x x</a> x<b style='display: inline-block; width: 9px; border: 1px solid'>x</b> x</u> <span id=t>x</span></p>
+        <p id=cut>xxxxx <i>xx</i> xx</p>
+        <svg id=g width=20 height=20><rect width=9 height=9 /><use href=#s /></svg><svg width=20 height=20><use href=#s /></svg>
+        <input type=checkbox id=c><input id=f size=5>
+        <div id=scroller><p style='height: 50px'>x</p></div><div id=faded>x <u>x</u></div>
+        <div class=q id=wide><i>x x x</i></div><canvas id=canvas width=9 height=9></canvas>
+        <script>[{}].forEach((change, at) => setTimeout(change, at * 100 + 50))</script>",
+        changes.map(|change| format!("() => {{ {change}; document.body.offsetWidth }}")).join(","),
+    );
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, &markup);
+    opened.run(&store);
+    let mut last = List::default();
+    for change in changes {
+        opened.pages.pass(&mut opened.world, 100.0);
+        opened.run(&store);
+        let own = opened.painted(1 << 20);
+        assert!(own != last, "`{change}` is seen");
+        let parts = std::mem::take(&mut opened.parts);
+        last = opened.painted(1 << 20);
+        opened.parts = parts;
+        assert!(own == last, "{change}");
+    }
+}
+
 #[test]
 fn frames_show_their_documents() {
     let markup = include_str!("pictures/frames.html");
