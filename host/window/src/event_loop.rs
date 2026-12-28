@@ -16,6 +16,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::monitor::MonitorHandle;
 #[cfg(target_os = "macos")]
 use winit::platform::macos::ActiveEventLoopExtMacOS;
+#[cfg(target_os = "linux")]
+use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
 use crate::input_method::{InputMethod, Makes, Said};
@@ -93,6 +95,10 @@ struct App<S> {
     is_up: bool,
 }
 
+/// What the desktop knows this program's windows by.
+#[cfg(target_os = "linux")]
+const APP: &str = "apiclient";
+
 impl<S: Shell> Open<S> {
     fn new(el: &ActiveEventLoop, spec: Spec, mut shell: S) -> Open<S> {
         let monitor = el
@@ -100,6 +106,9 @@ impl<S: Shell> Open<S> {
             .or_else(|| el.available_monitors().next())
             .expect("the platform reports no monitor to open a window on");
         let attributes = Window::default_attributes().with_title(spec.title);
+        // WM_CLASS under X11 and the application id under Wayland, by which testing/ci/package/menu/apiclient.desktop has their name and icon.
+        #[cfg(target_os = "linux")]
+        let attributes = WindowAttributesExtWayland::with_name(attributes, APP, APP);
         let attributes = match spec.at {
             Some((x, y)) => attributes.with_position(LogicalPosition::new(x, y)),
             None => attributes.with_position(monitor.position()),
@@ -485,6 +494,8 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
     let el = EventLoop::<Wake<S>>::with_user_event()
         .build()
         .unwrap_or_else(|e| panic!("the platform refused the host an event loop: {e}"));
+    #[cfg(target_os = "linux")]
+    crate::clipboard::follow(el.owned_display_handle());
     // Not each system's may be asked by two threads at once.
     let proxy: Mutex<EventLoopProxy<Wake<S>>> = Mutex::new(el.create_proxy());
     begin(Windows::new(move |wake| {

@@ -1191,6 +1191,9 @@ impl Shell for Ui {
     }
 
     fn is_whole(&mut self) -> bool {
+        if !self.texts.is_whole() {
+            return false;
+        }
         let Some((shown, _)) = &self.shown else {
             return false;
         };
