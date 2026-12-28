@@ -1554,6 +1554,7 @@ impl Session {
                 }
                 return;
             }
+            Did::HadKey { act } => return self.solving.had_key(page, act),
             Did::LeavesKey { act } => {
                 match self.solving.leaves_key(page, act) {
                     Some((Command::Paste, of)) => self.asks_clipboard(of),
@@ -1721,6 +1722,7 @@ impl Session {
             | Did::MayLeave { .. }
             | Did::Saves { .. }
             | Did::LeavesKey { .. }
+            | Did::HadKey { .. }
             | Did::LeavesWheel { .. }
             | Did::Stops
             | Did::Turns { .. } => unreachable!("they were taken before"),

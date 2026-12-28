@@ -14,7 +14,7 @@ pub mod values;
 use crate::animation::{clock, item, items, kept, row, set_item};
 use crate::member::web;
 use crate::state::States;
-use crate::{platform, rendering, target, tasks, window};
+use crate::{pace, platform, rendering, target, tasks, window};
 use renderer_base::Text;
 use renderer_css::block::Of;
 use renderer_css::effects::{Composite, Layer};
@@ -713,7 +713,7 @@ impl Page {
             let is_running = clock.is_started && item(mem, *own, on::IS_PAUSED) != Value::TRUE;
             if is_running && next.is_finite() {
                 let due = self.now + next.less(clock.at).as_seconds().max(0.0) * 1000.0;
-                rendering::ask_at(interpreter, mem, due);
+                pace::ask_at(interpreter, mem, due);
             }
         }
     }

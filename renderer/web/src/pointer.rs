@@ -20,7 +20,7 @@ use crate::target::{self, OUTSIDE};
 use crate::temporal;
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
-use crate::{frames, others, picker, rendering, scroll_bar, tasks, window};
+use crate::{frames, others, pace, picker, rendering, scroll_bar, tasks, window};
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
@@ -40,7 +40,10 @@ use renderer_js::store::Store;
 pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Pointer) {
     // It is in pixels of the screen already.
     let given = held(mem, what, 1.0);
-    tasks::queue(interpreter, mem, web(interpreter.store).points, [given]);
+    tasks::queue_of_person(interpreter, mem, web(interpreter.store).points, [given]);
+    if matches!(what.act, Act::Press(..) | Act::Release(..)) {
+        pace::is_awaited(interpreter, mem);
+    }
 }
 
 /// The `Row` that `act` reads, in pixels of the screen, of an act in the pixels of a window with this zoom.

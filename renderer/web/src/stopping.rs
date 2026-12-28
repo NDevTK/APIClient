@@ -106,11 +106,15 @@ fn ends_text(mem: &mut Mem, frame: Ref<Frame>) {
     (of.blocks, of.ended, of.phase) = (Ref::NONE, Ref::NONE, DONE);
 }
 
-/// What the document asked for and has no answer to: who sends it ends it, and the page has it as a network error.
+/// What the document asked for and has no answer to: who sends it ends it, and the page has it as a network error. One whose "keepalive" is set
+/// goes on: Fetch §2.4 Fetch groups.
 fn ends_requests(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let requests = *mem.get(window::site(interpreter, mem)).requests;
-    let own =
-        |r: &Ref<Request>| mem.get(*r).realm == interpreter.realm && request::is_open(mem, *r);
+    let own = |r: &Ref<Request>| {
+        mem.get(*r).realm == interpreter.realm
+            && request::is_open(mem, *r)
+            && mem.get(*r).keepalive == 0
+    };
     let all = requests.iter(mem).map(request::request).filter(own);
     // A promise of `fetch()` hears of it before all events.
     let is_fetch = |r: &Ref<Request>| mem.get(*r).purpose() == Use::Fetch;
