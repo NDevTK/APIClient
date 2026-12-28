@@ -32,6 +32,7 @@ iframe { border: 0; width: 100px; height: 50px; }
 <img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='30' height='15'/>"><canvas id="k" width="30" height="15"></canvas><canvas id="k300"></canvas><input id="check" type="checkbox"><input id="range" type="range">
 <iframe id="f" srcdoc="<!doctype html><body style='margin: 0'><div style='width: 50vw; height: 10px'></div>"></iframe><iframe id="g" srcdoc="<!doctype html><body style='margin: 0'><div style='width: 50vw; height: 10px'></div>"></iframe>
 <div style="font-size: 0"><svg id="v" width="60" height="30" style="zoom: 2"><g id="gg" style="zoom: 3"><rect id="r" x="1" y="2" width="10" height="5" stroke-width="1" stroke="red"/></g></svg><svg id="w" width="60" height="30" viewBox="0 0 30 15"><rect id="wr" x="1" y="2" width="50%" height="5"/></svg></div>
+<div id="own" style="font-size: 100px; zoom: calc(2 + sign(1em - 50px))"></div>
 <script>/*print*/
 const at = (id) => document.getElementById(id), short = (of) => typeof of === "number" ? +of.toFixed(2) : of;
 const all = (of) => of.map(short).join(" "), rect = (r) => all([r.x, r.y, r.width, r.height]);
@@ -60,6 +61,7 @@ const tell = () => {
   print(style("a", "width", "border-top-width", "padding-top", "margin-top", "outline-width"), style("per", "zoom", "width"), style("reset", "zoom", "width"));
   print(style("b", "width", "border-top-width", "border-left-width", "border-bottom-width", "outline-width", "outline-offset", "box-shadow", "height"));
   print(style("p", "text-indent", "letter-spacing", "width", "height"), style("grid", "grid-template-columns"), style("gg", "zoom"), style("r", "zoom", "stroke-width"));
+  print(style("own", "zoom"));
   at("s").scrollTop = 7; at("s").scrollLeft = 1000;
   print("scrolled", all([at("s").scrollTop, at("s").scrollLeft]), rect(at("si").getBoundingClientRect()));
   at("s").scrollTo(0, 0); scrollTo(0, 33.3); print(short(scrollY)); scrollBy(0, 10); print(short(scrollY)); at("t").scrollIntoView(); print(short(scrollY)); scrollTo(0, 0);
