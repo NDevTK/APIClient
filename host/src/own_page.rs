@@ -22,8 +22,9 @@ use url::Url;
 
 use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
-use crate::fetch::{DocumentRecord, origin_of_url, site_of_origin};
+use crate::fetch::{DocumentRecord, origin_of_url};
 use crate::page_view;
+use crate::site::Site;
 use crate::solving::{self, ACTIVE, PageId, Solving};
 
 /// How often its process may end before it is not started again by itself.
@@ -210,7 +211,7 @@ impl OwnPage {
             ..Opens::at(self.of.address).expect("it is short")
         };
         solving::Page {
-            top_level_site: site_of_origin(&origin),
+            top_level_site: Site::of_origin(&origin),
             document: DocumentRecord {
                 name: self.of.name.to_owned(),
                 place: DocumentPlace::new(self.of.address.to_owned(), origin),

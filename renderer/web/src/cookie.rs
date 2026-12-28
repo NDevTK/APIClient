@@ -49,8 +49,8 @@ pub struct Row {
     pub name: Value,
     /// A hole where there is none any more.
     pub value: Value,
-    /// The names of its host or domain and of its path: two cookies of one name that have both alike are one. A domain begins with a
-    /// dot.
+    /// The names of its host or domain and of its path: two cookies of one name that have both alike are one, but for one
+    /// that is `Partitioned` and one that is not. A domain begins with a dot.
     domain: Value,
     path: Value,
     order: u32,
@@ -136,7 +136,9 @@ impl Row {
     }
 
     fn is_same(&self, other: &Row) -> bool {
+        let is_partitioned = |row: &Row| row.attributes & attribute::PARTITIONED != 0;
         (self.name, self.domain, self.path) == (other.name, other.domain, other.path)
+            && is_partitioned(self) == is_partitioned(other)
     }
 
     fn stands(&self, now: f64) -> bool {
