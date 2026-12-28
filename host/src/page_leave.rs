@@ -14,13 +14,23 @@ use crate::visit::Form;
 
 pub const HELD: Duration = Duration::from_millis(500);
 
+/// Whose act a navigation is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Whose {
+    Person,
+    /// The page's, whose request may state that a person did it all the same: see `visit::request`.
+    Page {
+        is_active: bool,
+    },
+}
+
 /// The request of a navigation, made once the page that stands there may be left.
 #[derive(Clone)]
 pub struct Load {
     pub entry: Entry,
     pub cache_mode: CacheMode,
     pub navigation: NavigationId,
-    pub is_person: bool,
+    pub whose: Whose,
     pub form: Option<Form>,
 }
 

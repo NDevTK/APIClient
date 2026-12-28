@@ -46,7 +46,7 @@ use crate::download_name::{self, Asked};
 use crate::downloads::{self, Downloads, From};
 use crate::edit_line::Field;
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type, get,
+    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, address_of, computed_type, get,
     origin_of_url, serialized_origin, site_of_origin, type_is_inside,
 };
 use crate::file_chooser::{self, Accept, FileChooser, Giving};
@@ -59,7 +59,7 @@ use crate::navigation_controller::{Entry, NavigationController, NavigationId, Wi
 use crate::opener_policy::{self, Stands};
 use crate::own_page::OwnPage;
 use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
-use crate::page_leave::{self, Load, PageLeave, Why};
+use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
@@ -813,7 +813,13 @@ impl Session {
             is_attack: by == Named::Attack,
             ..Entry::default()
         };
-        self.load(tab, entry, CacheMode::Default, (navigation, true), None);
+        self.load(
+            tab,
+            entry,
+            CacheMode::Default,
+            (navigation, Whose::Person),
+            None,
+        );
     }
 
     /// The person came to a page by an act of theirs or of the page's, which a window alone keeps.
@@ -871,7 +877,7 @@ impl Session {
         tab: TabId,
         entry: Entry,
         cache_mode: CacheMode,
-        (navigation, is_person): (NavigationId, bool),
+        (navigation, whose): (NavigationId, Whose),
         form: Option<Form>,
     ) {
         self.is_changed(tab);
@@ -886,7 +892,7 @@ impl Session {
             entry,
             cache_mode,
             navigation,
-            is_person,
+            whose,
         };
         if kept.is_some() && is_again {
             if self.views.is_empty() {
@@ -898,7 +904,7 @@ impl Session {
             let shown = page_dialog::sends_again();
             return self.shows_dialog(tab, PageDialog::of(shown, By::Resend));
         }
-        self.leaves_page_for(tab, Why::Loads(Box::new(load)), is_person);
+        self.leaves_page_for(tab, Why::Loads(Box::new(load)), whose == Whose::Person);
     }
 
     /// The page of the tab, where there is one, is to be left. Its documents are asked first whether they want the person to be asked.
@@ -1026,7 +1032,7 @@ impl Session {
             page_leave::Then::Asks => {
                 let (shown, is_pages) = (
                     of.why.shown(),
-                    matches!(&of.why, Why::Loads(load) if !load.is_person),
+                    matches!(&of.why, Why::Loads(load) if load.whose != Whose::Person),
                 );
                 self.closes_dialog(tab);
                 if !is_pages {
@@ -1081,7 +1087,7 @@ impl Session {
             entry,
             cache_mode,
             navigation,
-            is_person,
+            whose,
             form,
         } = load;
         if !self.tabs[tab].history.is_ongoing(navigation) {
@@ -1091,7 +1097,7 @@ impl Session {
             address: &entry.address,
             cache_mode,
             by: entry.by.as_ref(),
-            is_person,
+            whose,
             form,
         });
         let fetch = self.zone.begin(&mut self.net, request, None);
@@ -1608,13 +1614,15 @@ impl Session {
         );
     }
 
-    /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too.
-    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> String {
+    /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too. An
+    /// origin that is no one else's has none.
+    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> Option<String> {
+        address_of(&document.origin)?;
         let origin = serialized_origin(&document.origin);
-        match document.is_cross_site {
+        Some(match document.is_cross_site {
             true => format!("{origin}^{top_level_site}"),
             false => origin,
-        }
+        })
     }
 
     /// What the page finds as it opens, from the zone's own stores. `of`: for a document in a frame.
@@ -1627,6 +1635,10 @@ impl Session {
     ) -> Option<Opens> {
         let own = site_of_origin(&document.record.origin);
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
+        let items = |of: &StorageAreas| match &origin {
+            Some(origin) => of.items(origin),
+            None => List::new(Vec::new()).expect("nothing is no more than there may be"),
+        };
         let cookies = self.zone.document_cookies(&document.record);
         let (before, behind) = self.tabs[tab].history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
@@ -1656,8 +1668,8 @@ impl Session {
             kind,
             referrer: Str::new(&document.referrer[..])?,
             cookies: List::new(cookies.into_iter().map(Str::new).collect::<Option<_>>()?)?,
-            local: self.local.items(&origin),
-            session: self.tabs[tab].session.items(&origin),
+            local: items(&self.local),
+            session: items(&self.tabs[tab].session),
             state: Bytes::new(state)?,
             before: count(before),
             behind: count(behind),
@@ -1895,7 +1907,6 @@ impl Session {
         let Some(tab) = self.tab_of((page, of)) else {
             return;
         };
-        let origin = serialized_origin(&document.origin);
         match did {
             Did::Title { title } => {
                 let of = &mut self.tabs[tab];
@@ -1924,12 +1935,9 @@ impl Session {
             }
             Did::Cookie { cookie } => self.sets_cookie(page, &document, &cookie),
             Did::Stored { area, key, value } => {
-                self.stored(
-                    (Some(tab), page),
-                    (area, key, value),
-                    &origin,
-                    &document.url,
-                );
+                // No other site is around it.
+                let origin = Session::storage_key(&document, "");
+                self.stored((Some(tab), page), (area, key, value), origin, &document.url);
             }
             Did::Entry {
                 address,
@@ -1943,8 +1951,8 @@ impl Session {
                 };
                 let address = address.to_string();
                 let history = &mut self.tabs[tab].history;
-                history.stands(address.clone(), state.to_vec(), how);
-                if how == Goes::Pushed && !self.tabs[tab].history.is_attack() {
+                let is_there = history.stands(address.clone(), state.to_vec(), how);
+                if is_there && how == Goes::Pushed && !self.tabs[tab].history.is_attack() {
                     self.visits(tab, &address, false);
                 }
                 self.is_changed(tab);
@@ -1956,7 +1964,7 @@ impl Session {
                         by: Some(document),
                         ..entry
                     };
-                    let by = (navigation, false);
+                    let by = (navigation, Whose::Page { is_active: false });
                     self.load(tab, entry, CacheMode::NoCache, by, None);
                 }
             }
@@ -1987,7 +1995,7 @@ impl Session {
             Did::Goes { delta } => {
                 let history = &mut self.tabs[tab].history;
                 if let Some((navigation, entry)) = history.traverse_by_delta(delta.0, false) {
-                    let by = (navigation, true);
+                    let by = (navigation, Whose::Page { is_active: true });
                     self.load(tab, entry, CacheMode::Default, by, None);
                 }
             }
@@ -2329,7 +2337,7 @@ impl Session {
             Did::Stored { area, key, value } => {
                 let origin = Session::storage_key(document, site);
                 let tab = tab.and_then(|tab| self.tab_with(tab));
-                self.stored((tab, page), (area, key, value), &origin, &document.url);
+                self.stored((tab, page), (area, key, value), origin, &document.url);
             }
             did => unreachable!("{did:?} is not taken of such a page"),
         }
@@ -2341,15 +2349,18 @@ impl Session {
         &mut self,
         (tab, page): (Option<TabId>, solving::PageId),
         (area, key, value): Wrote,
-        origin: &str,
+        origin: Option<String>,
         by: &str,
     ) {
+        let Some(origin) = origin else {
+            return;
+        };
         let areas = match (&area, tab) {
             (Area::Local, _) => &mut self.local,
             (Area::Session, Some(tab)) => &mut self.tabs[tab].session,
             (Area::Session, None) => return,
         };
-        areas.stored(origin, (key.as_deref(), value.as_deref()));
+        areas.stored(&origin, (key.as_deref(), value.as_deref()));
         if area == Area::Local {
             let by = Str::cut(by);
             let stores = Stores::Stored {
@@ -2359,7 +2370,7 @@ impl Session {
                 by,
             };
             self.solving.stored(page, &stores, |document, site| {
-                Session::storage_key(document, site) == origin
+                Session::storage_key(document, site).as_ref() == Some(&origin)
             });
         }
     }
@@ -2428,12 +2439,7 @@ impl Session {
                 let site = self.solving.site((page, of));
                 let origin = Session::storage_key(document, &site);
                 if let Some(tab) = self.tab_of((page, of)) {
-                    self.stored(
-                        (Some(tab), page),
-                        (area, key, value),
-                        &origin,
-                        &document.url,
-                    );
+                    self.stored((Some(tab), page), (area, key, value), origin, &document.url);
                 }
             }
             Did::Reloads => {
@@ -2633,7 +2639,7 @@ impl Session {
             tab,
             entry,
             CacheMode::Default,
-            (navigation, false),
+            (navigation, Whose::Page { is_active: false }),
             Some(form),
         );
     }
@@ -2972,7 +2978,13 @@ impl Session {
         if std::mem::take(&mut self.tabs[tab].is_restored)
             && let Some((navigation, entry)) = self.tabs[tab].history.again()
         {
-            self.load(tab, entry, CacheMode::Default, (navigation, true), None);
+            self.load(
+                tab,
+                entry,
+                CacheMode::Default,
+                (navigation, Whose::Person),
+                None,
+            );
         }
     }
 
@@ -4300,7 +4312,7 @@ impl Session {
 
     fn reloads(&mut self, tab: TabId, cache_mode: CacheMode) {
         if let Some((navigation, entry)) = self.tabs[tab].history.reload(true) {
-            self.load(tab, entry, cache_mode, (navigation, true), None);
+            self.load(tab, entry, cache_mode, (navigation, Whose::Person), None);
         }
     }
 
@@ -4344,7 +4356,13 @@ impl Session {
             }
             let history = &mut session.tabs[tab].history;
             if let Some((navigation, entry)) = history.traverse_by_delta(by, true) {
-                session.load(tab, entry, CacheMode::Default, (navigation, true), None);
+                session.load(
+                    tab,
+                    entry,
+                    CacheMode::Default,
+                    (navigation, Whose::Person),
+                    None,
+                );
             }
         };
         match act {

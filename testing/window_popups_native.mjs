@@ -24,7 +24,7 @@ const DOES = [
   `w.focus()`,
   `fetch('/asks').then(() => says('answered')); await later(700); w.moveTo(5, 5); w.focus(); await later(300); says('stays', has(w))`,
   `open('/pop', '_blank', 'popup,noopener,width=5000,height=100,left=9000')`,
-  `const f = document.createElement('iframe'); f.src = 'http://localhost:' + location.port + '/inner'; const b = open('', 'bare', 'popup'); b.document.body.append(f); await later(1500); b.close()`,
+  `const f = document.createElement('iframe'); f.src = 'http://localhost:' + location.port + '/inner'; const b = open('', 'bare', 'popup'); b.history.replaceState(1, ''); b.document.body.append(f); await later(1500); b.close()`,
 ];
 const PAGES = {
   '/': `<!doctype html><title>First</title><body style="background:#00f"><script>${COMMON} let w; const does = [${DOES.map((of) => `async () => { ${of} }`)}];
