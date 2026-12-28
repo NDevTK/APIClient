@@ -2,8 +2,6 @@
 #![forbid(unsafe_code)]
 
 pub mod check;
-#[allow(missing_docs)]
-pub mod zz;
 pub mod decode;
 pub mod hash;
 pub mod json;
