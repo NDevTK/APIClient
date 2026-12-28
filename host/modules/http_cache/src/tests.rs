@@ -52,10 +52,26 @@ fn hop(
     }
 }
 
+/// A site that has everything kept has as much kept as there is room for, and of that what was asked for last.
+#[test]
+fn the_store_has_an_end() {
+    let mut c = HttpCache::new(16 << 30);
+    let body = "x".repeat(1 << 20);
+    let mut hears = |path: &str| {
+        let fresh = reply(200, &[("Cache-Control", "max-age=1000")], &body);
+        hop(&mut c, path, "GET", &[], T, fresh).1.is_some()
+    };
+    for at in 0..60 {
+        assert!(hears(&format!("/{at}")));
+        assert!(!hears("/0") || at == 0, "the first is asked for each time");
+    }
+    assert!(!hears("/59") && hears("/1"));
+}
+
 /// "force-cache" and "only-if-cached" use a stale response, but not one that another request's fields chose.
 #[test]
 fn a_stale_response_is_used_where_it_is_asked_for() {
-    let mut c = HttpCache::new();
+    let mut c = HttpCache::new(16 << 30);
     let stale = [("Cache-Control", "max-age=0"), ("Vary", "X")];
     let mut plan = |stale, req: &[Field]| c.plan_as(stale, Some(key("/a")), "GET", req, T);
     assert!(matches!(plan(Stale::Only, &[]), Plan::Miss));
@@ -74,7 +90,7 @@ fn a_stale_response_is_used_where_it_is_asked_for() {
 
 #[test]
 fn one_writer_per_key() {
-    let mut c = HttpCache::new();
+    let mut c = HttpCache::new(16 << 30);
     let fresh = [("Cache-Control", "max-age=600")];
     let Plan::Send(first) = c.plan(Some(key("/a")), "GET", &[], T) else {
         panic!("an empty store sends")
@@ -104,7 +120,7 @@ fn one_writer_per_key() {
 
 #[test]
 fn invalidation_dooms_the_writer() {
-    let mut c = HttpCache::new();
+    let mut c = HttpCache::new(16 << 30);
     let fresh = [("Cache-Control", "max-age=600")];
     let Plan::Send(get) = c.plan(Some(key("/d")), "GET", &[], T) else {
         panic!("an empty store sends")
@@ -139,7 +155,7 @@ fn key_format() {
 
 #[test]
 fn no_store_is_sent_every_time() {
-    let mut c = HttpCache::new();
+    let mut c = HttpCache::new(16 << 30);
     let ns = [("Cache-Control", "no-store, max-age=600")];
     let (a, sa) = hop(&mut c, "/n", "GET", &[], T, reply(200, &ns, "1"));
     let (b, sb) = hop(&mut c, "/n", "GET", &[], T + S, reply(200, &ns, "2"));
@@ -149,7 +165,7 @@ fn no_store_is_sent_every_time() {
 
 #[test]
 fn fresh_is_answered_and_stale_is_validated() {
-    let mut c = HttpCache::new();
+    let mut c = HttpCache::new(16 << 30);
     let h = [
         ("Cache-Control", "max-age=60"),
         ("ETag", "\"v1\""),
@@ -202,7 +218,7 @@ fn first_value(h: &[Field], n: &str) -> Option<Vec<u8>> {
 
 #[test]
 fn request_fields_steer_the_cache() {
-    let mut c = HttpCache::new();
+    let mut c = HttpCache::new(16 << 30);
     let h = [
         ("Cache-Control", "max-age=600"),
         ("Last-Modified", "Sun, 06 Nov 1994 08:49:37 GMT"),
@@ -252,7 +268,7 @@ fn request_fields_steer_the_cache() {
 
 #[test]
 fn vary_and_invalidation() {
-    let mut c = HttpCache::new();
+    let mut c = HttpCache::new(16 << 30);
     let h = [
         ("Cache-Control", "max-age=600"),
         ("Vary", "X-A"),
@@ -315,7 +331,7 @@ fn vary_and_invalidation() {
 /// A page that has validators of its own is given the 304, which freshens the stored response where they are its.
 #[test]
 fn the_pages_own_validators() {
-    let mut c = HttpCache::new();
+    let mut c = HttpCache::new(16 << 30);
     let get =
         |c: &mut HttpCache, request: &[Field], answer| hop(c, "/o", "GET", request, T, answer);
     let first = [("ETag", "\"1\""), ("X-N", "1")];

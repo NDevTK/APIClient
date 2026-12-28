@@ -7,7 +7,7 @@
 //! and `complete` answers the response from the network's reply. Clocks are the caller's, in microseconds.
 //!
 //! Named residual. Not covered: `Range` requests (passed through), asynchronous stale-while-revalidate
-//! (validated before use, as Chromium without LOAD_SUPPORT_ASYNC_REVALIDATION), No-Vary-Search, eviction, the
+//! (validated before use, as Chromium without LOAD_SUPPORT_ASYNC_REVALIDATION), No-Vary-Search, the
 //! cache lock's timeout, and the store outliving the session. Next diff: the store persisted in the profile
 //! (host/src/profile.rs), never the shared object store, since its entries are one person's responses. Their absence shows as a send where Chrome answers from its cache (a repeated range request, a
 //! stale-while-revalidate resource sent before use, a resource loaded in a new session), and as a request
@@ -16,13 +16,15 @@
 mod date;
 mod fields;
 mod freshness;
+mod store;
 
 pub use fields::Field;
 pub use freshness::{Lifetimes, Validation, current_age, lifetimes, requires_validation};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use fields::{comma_values, first, has_value, request_value, trim_lws, values};
+use store::Store;
 
 /// A cache key: net::HttpCache::GenerateCacheKey with the split cache Chrome enables
 /// (`credential_key/upload_id/_dk_[s_][cn_]<top-frame site> <frame site> <url>`).
@@ -292,9 +294,8 @@ fn freshened(stored: &[Field], not_modified: &[Field]) -> Vec<Field> {
 /// concurrent, so a key has one writer at a time, as net::HttpCache's ActiveEntry admits one writer and queues
 /// the rest (the cache lock): a hop that would read or write a key another send is writing is answered `Busy`,
 /// and an unsafe method's invalidation while the key is written dooms the writer's entry.
-#[derive(Default)]
 pub struct HttpCache {
-    entries: HashMap<Key, Entry>,
+    entries: Store,
     /// The keys a send out is writing (each held by one Transaction).
     writing: HashSet<Key>,
     /// The written keys an invalidation doomed while their send was out: that send's reply is not stored.
@@ -302,8 +303,13 @@ pub struct HttpCache {
 }
 
 impl HttpCache {
-    pub fn new() -> HttpCache {
-        HttpCache::default()
+    /// `memory`: how many bytes the machine has, of which the store takes a part.
+    pub fn new(memory: u64) -> HttpCache {
+        HttpCache {
+            entries: Store::new(memory),
+            writing: HashSet::new(),
+            doomed: HashSet::new(),
+        }
     }
 
     /// The plan for one hop: `method`, and `request` the hop's fields as composed (Chromium's extra headers, the
@@ -322,6 +328,9 @@ impl HttpCache {
         request: &[Field],
         now: i64,
     ) -> Plan {
+        if let Some(key) = &key {
+            self.entries.uses(key);
+        }
         let plan = match self.plan_unheld(stale, key, method, request, now) {
             Plan::Send(_) if stale == Stale::Only => Plan::Miss,
             plan => plan,
