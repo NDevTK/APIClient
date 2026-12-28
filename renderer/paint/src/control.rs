@@ -139,11 +139,20 @@ pub fn radius(look: Look, style: &Style, area: Rect) -> Option<f32> {
     let is_drawn = is_own(look.kind, style);
     match look.kind {
         Drawn::Radio => Some((area.right - area.left).max(area.bottom - area.top) / 2.0),
-        Drawn::Checkbox => Some(2.0),
-        Drawn::Button | Drawn::Field => is_drawn.then_some(2.0),
+        Drawn::Checkbox => Some(round(style)),
+        Drawn::Button | Drawn::Field => is_drawn.then_some(round(style)),
         Drawn::Select | Drawn::Range | Drawn::Progress => None,
         Drawn::Calendar | Drawn::Clock => None,
     }
+}
+
+/// NativeThemeBase's AdjustBorderWidthByZoom and AdjustBorderRadiusByZoom: how wide a line of a control is and how round its corners are.
+fn wide(style: &Style) -> f32 {
+    (style.zoom as f32).floor().max(1.0)
+}
+
+fn round(style: &Style) -> f32 {
+    (2.0 * style.zoom as f32).floor().max(2.0)
 }
 
 /// A rectangle so far inside of another one, with round corners.
@@ -159,7 +168,7 @@ fn inside(area: Rect, by: f32, radius: f32) -> Rounded {
 }
 
 /// What is drawn for the control in its box, and whether that stands for the background and the borders of its style. `inner`: its content
-/// box.
+/// box, whose sides may be between pixels.
 pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec<Fill>) {
     let own = is_own(look.kind, style);
     if let Drawn::Calendar | Drawn::Clock = look.kind {
@@ -180,6 +189,12 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
     if let (Drawn::Range | Drawn::Progress, true) = (look.kind, own) {
         return (own, gauge(look, style, [area, inner], (&palette, accent)));
     }
+    let zoom = style.zoom as f32;
+    // ApplyZoomToRect: a box to check is drawn as if nothing were zoomed, and the whole of it larger.
+    let (one, round) = match look.kind {
+        Drawn::Checkbox | Drawn::Radio => (zoom, 2.0 * zoom),
+        _ => (wide(style), round(style)),
+    };
     let mut shapes = Vec::new();
     let pick = |of: Colors| of[look.touch as usize];
     let accent = accent.unwrap_or(pick(palette.accent));
@@ -191,7 +206,7 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
         }
         shapes.push((whole, pick(ground)));
         if let Some(edge) = edge {
-            shapes.push((line(inside(area, 0.5, radius)), edge));
+            shapes.push((line(inside(area, 0.5 * one, radius), one), edge));
         }
     };
     match look.kind {
@@ -199,14 +214,14 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
         Drawn::Range | Drawn::Progress | Drawn::Calendar | Drawn::Clock => {}
         Drawn::Button => {
             let edge = Some(pick(palette.button_border));
-            framed(area, [0.5, 2.0], palette.button, edge);
+            framed(area, [0.5 * one, round], palette.button, edge);
         }
         Drawn::Field | Drawn::Select => {
             // Chrome stretches a small picture of a field, by which the four pixels at its corners alone are left out.
             if is_disabled {
-                shapes.push((inside(area, 0.5, 2.0).shape(), palette.lighten));
+                shapes.push((inside(area, 0.5 * one, round).shape(), palette.lighten));
             }
-            shapes.push((inside(area, 1.0, 0.0).shape(), pick(palette.ground)));
+            shapes.push((inside(area, one, 0.0).shape(), pick(palette.ground)));
             let Rect {
                 left,
                 top,
@@ -214,17 +229,18 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
                 bottom,
             } = area;
             for side in [
-                Rect::new(left + 1.0, top, right - 1.0, top + 1.0),
-                Rect::new(right - 1.0, top + 1.0, right, bottom - 1.0),
-                Rect::new(left + 1.0, bottom - 1.0, right - 1.0, bottom),
-                Rect::new(left, top + 1.0, left + 1.0, bottom - 1.0),
+                Rect::new(left + one, top, right - one, top + one),
+                Rect::new(right - one, top + one, right, bottom - one),
+                Rect::new(left + one, bottom - one, right - one, bottom),
+                Rect::new(left, top + one, left + one, bottom - one),
             ] {
                 shapes.push((Shape::Rect(side), pick(palette.border)));
             }
         }
         Drawn::Checkbox | Drawn::Radio => {
             // PaintCheckboxRadioCommon: the largest square in the middle.
-            let [width, height] = [area.right - area.left, area.bottom - area.top];
+            let own = |side: f32| (side / zoom).trunc() * zoom;
+            let [width, height] = [own(area.right - area.left), own(area.bottom - area.top)];
             let side = width.min(height);
             let [left, top] = [
                 area.left + (width - side) / 2.0,
@@ -233,7 +249,7 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
             let square = Rect::new(left, top, left + side, top + side);
             let at = |x: f32, y: f32| Point::new(left + side * x, top + side * y);
             let is_box = look.kind == Drawn::Checkbox;
-            let radius = if is_box { 2.0 } else { side / 2.0 };
+            let radius = if is_box { round } else { side / 2.0 };
             let edge = if look.is_on {
                 accent
             } else {
@@ -241,7 +257,7 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
             };
             let is_marked = look.is_on || look.is_mixed;
             let edge = (!(is_box && is_marked)).then_some(edge);
-            framed(square, [0.2, radius], palette.ground, edge);
+            framed(square, [0.2 * one, radius], palette.ground, edge);
             if is_box && is_marked {
                 shapes.push((Rounded::alike(square, radius).shape(), accent));
                 shapes.push(match look.is_mixed {
@@ -269,7 +285,7 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
     }
     if look.kind == Drawn::Select {
         let edge = |name| match own {
-            true => 1.0,
+            true => one,
             false => {
                 let width = style.named(name).number();
                 width.map_or(0.0, |(width, _)| width.floor() as f32)
@@ -277,17 +293,18 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
         };
         let [x, y] = [
             match word(style, "direction") {
-                "rtl" => area.left + edge("border-left-width") + 7.0,
-                _ => area.right - edge("border-right-width") - 8.0,
+                "rtl" => area.left + edge("border-left-width") + 7.0 * zoom,
+                _ => area.right - edge("border-right-width") - 8.0 * zoom,
             },
             ((area.top + area.bottom) / 2.0).floor(),
         ];
         let mut arrow = Path::new();
-        arrow.move_to(Point::new(x - 4.0, y - 2.0));
-        arrow.line_to(Point::new(x, y + 2.0));
-        arrow.line_to(Point::new(x + 4.0, y - 2.0));
+        let (half, high) = (4.0 * zoom, 2.0 * zoom);
+        arrow.move_to(Point::new(x - half, y - high));
+        arrow.line_to(Point::new(x, y + high));
+        arrow.line_to(Point::new(x + half, y - high));
         let ink = color(style, "color").unwrap_or([0, 0, 0, 255]);
-        shapes.push((Shape::Line(arrow, pen(2.0, true)), ink));
+        shapes.push((Shape::Line(arrow, pen(high, true)), ink));
     }
     let fill = |(shape, color)| Fill {
         clips: Vec::new(),
@@ -310,7 +327,9 @@ fn sign(kind: Drawn, style: &Style, inner: Rect) -> impl Iterator<Item = Fill> {
         Drawn::Clock => (&CLOCK, [14.0; 2]),
         _ => (&CALENDAR, [16.0, 15.0]),
     };
-    let room = [inner.right - inner.left, inner.bottom - inner.top];
+    let whole = |side: f32| (side + 0.5).floor();
+    let [left, top] = [inner.left, inner.top].map(whole);
+    let room = [whole(inner.right) - left, whole(inner.bottom) - top];
     // As with every image that is contained, the side that is not filled is a whole number of pixels.
     let by = [0, 1].map(|axis: usize| room[axis] / sides[axis]);
     let size = match by[0] < by[1] {
@@ -326,8 +345,8 @@ fn sign(kind: Drawn, style: &Style, inner: Rect) -> impl Iterator<Item = Fill> {
         b: 0.0,
         c: 0.0,
         d: scale,
-        e: inner.left + by[0],
-        f: inner.top + by[1],
+        e: left + by[0],
+        f: top + by[1],
     };
     let color = if style.is_dark {
         [255; 4]
@@ -349,7 +368,7 @@ fn gauge(
     (palette, accent): (&Palette, Option<Color>),
 ) -> Vec<Fill> {
     // kSliderThumbThickness, of which the track has half.
-    const THUMB: f32 = 16.0;
+    let (thick, one) = (16.0 * style.zoom as f32, wide(style));
     const ROUND: f32 = 40.0;
     let pick = |of: Colors| of[look.touch as usize];
     let is_range = look.kind == Drawn::Range;
@@ -365,11 +384,16 @@ fn gauge(
         bottom,
     } = area;
     let (width, middle) = (right - left, (top + bottom) / 2.0);
-    let half = if is_range { THUMB } else { bottom - top } / 4.0;
+    let half = if is_range { thick } else { bottom - top } / 4.0;
     // Where the value ends, or from where to where one goes that does not say how far it is.
-    let thumb = ((inner.right - inner.left - THUMB) * look.share.unwrap_or(0.0)).round();
+    let before = (inner.right - inner.left - thick) * look.share.unwrap_or(0.0);
+    let thumb = match is_rtl {
+        true => (inner.right - before - thick + 0.5).floor(),
+        false => (inner.left + before + 0.5).floor(),
+    };
     let [from, to] = match (is_range, look.share) {
-        (true, _) => [0.0, inner.left - left + thumb + half],
+        (true, _) if is_rtl => [0.0, right - thumb - half],
+        (true, _) => [0.0, thumb + half - left],
         (false, Some(share)) => match (width * share).trunc() {
             0.0 => [0.0; 2],
             long => [0.0, long.max(2.0)],
@@ -380,7 +404,7 @@ fn gauge(
         true => [right - to, right - from],
         false => [left + from, left + to],
     };
-    let beside = if is_range { 1.0 } else { 0.0 };
+    let beside = if is_range { one } else { 0.0 };
     let edges = [(middle - half).max(top), (middle + half).min(bottom)];
     let track = Rect::new(left + beside, edges[0], right - beside, edges[1]);
     let value = Rect::new(from, edges[0], to, edges[1]);
@@ -400,19 +424,15 @@ fn gauge(
         },
     });
     let edge = pick(palette.slider_border);
-    all.push(plain(line(inside(track, 0.5, ROUND)), edge));
+    all.push(plain(line(inside(track, 0.5 * one, ROUND), one), edge));
     if is_range {
-        let start = match is_rtl {
-            true => inner.right - thumb - THUMB,
-            false => inner.left + thumb,
-        };
-        let top = ((inner.top + inner.bottom - THUMB) / 2.0).round();
-        let thumb = Rect::new(start, top, start + THUMB, top + THUMB);
-        all.push(plain(inside(thumb, 0.5, THUMB / 2.0).shape(), accent));
+        let top = ((inner.top + inner.bottom - thick + 1.0) / 2.0).floor();
+        let thumb = Rect::new(thumb, top, thumb + thick, top + thick);
+        all.push(plain(inside(thumb, 0.5 * one, thick / 2.0).shape(), accent));
     }
     all
 }
 
-fn line(around: Rounded) -> Shape {
-    Shape::Line(around.line(), pen(1.0, true))
+fn line(around: Rounded, wide: f32) -> Shape {
+    Shape::Line(around.line(), pen(wide, true))
 }

@@ -724,10 +724,10 @@ impl Maker {
                 _ => ElementKind::Plain,
             },
         };
-        let kind = if is_svg(element) && parent.is_some_and(|r| !is_svg(r)) {
-            ElementKind::Svg
-        } else {
-            of_html()
+        let kind = match is_svg(element).then_some(parent).flatten() {
+            Some(parent) if is_svg(parent) => ElementKind::Drawn,
+            Some(_) => ElementKind::Svg,
+            None => of_html(),
         };
         let place =
             |block: &Option<Arc<Block>>| block.as_ref().map_or(0, |b| Arc::as_ptr(b) as usize);

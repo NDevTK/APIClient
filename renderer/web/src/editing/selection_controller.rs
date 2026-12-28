@@ -490,7 +490,7 @@ pub fn autoscrolls(s: &mut Step<'_, '_>) -> Next {
         let [at, size] = match of == document {
             true => {
                 let port = view.window();
-                [port.start, port.size].map(|of| of.map(|side| side.pixels()))
+                [port.start, port.size].map(|of| of.map(|side| view.pixels(side)))
             }
             false => {
                 let (_, [left, top, width, height]) = view.port_of(of)?;
@@ -507,7 +507,8 @@ pub fn autoscrolls(s: &mut Step<'_, '_>) -> Next {
         }))
     }));
     let by = by.flatten().unwrap_or_default();
-    let goal = |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis]));
+    let goal =
+        |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis] * port.zoom));
     let goes = by != [0.0; 2] && need!(view::scroll_on(s, of, goal));
     let root = crate::node::document_element(s.mem, document).some();
     let Some(root) = root.filter(|_| goes) else {
