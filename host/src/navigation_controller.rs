@@ -100,6 +100,16 @@ impl NavigationController {
         self.ongoing.is_some_and(is_one)
     }
 
+    /// Whether the address that the ongoing navigation leads to may stand for the tab before its document is there, as NavigationControllerImpl's
+    /// GetVisibleEntry has it: that of a new one which the person began, or one of a tab that has no document whatever (`is_bare`), for else the
+    /// page that is there would be seen under an address of its own choice.
+    pub fn shows_ongoing(&self, is_bare: bool) -> bool {
+        let is_new =
+            |of: &Ongoing| matches!(of.application, Application::Push | Application::Replace);
+        self.ongoing
+            .is_some_and(|of| is_new(&of) && (of.is_person || is_bare))
+    }
+
     fn is_the_persons(&self) -> bool {
         self.ongoing.is_some_and(|of| of.is_person)
     }
