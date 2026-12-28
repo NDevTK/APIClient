@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 600x500; move 30 25; press; release; down End; up End; down x; up x; down Space; up Space; down y; up y; down Backspace; up Backspace; down ArrowLeft; up ArrowLeft; down ArrowLeft; up ArrowLeft; down z; up z; down Control; down Backspace; up Backspace; up Control; down Delete; up Delete; down Shift; down Enter; up Enter; up Shift; down a; up a; down Enter; up Enter; down b; up b; down Backspace; up Backspace; down Backspace; up Backspace; down Backspace; up Backspace; down Shift; down ArrowLeft; up ArrowLeft; down ArrowLeft; up ArrowLeft; up Shift; down c; up c; down Control; down a; up a; up Control; down d; up d; down Control; down ArrowLeft; up ArrowLeft; down Delete; up Delete; up Control; down q; up q; down r; up r; move 30 125; press; release; down Home; up Home; down x; up x; down Tab; up Tab; down m; up m; down Control; down ArrowRight; up ArrowRight; up Control; down n; up n; down Enter; up Enter; down o; up o; move 30 225; press; release; down Home; up Home; down x; up x; down Enter; up Enter; down y; up y; down Backspace; up Backspace; move 30 325; press; release; down p; up p; move 30 425; press; release; down p; up p; down Enter; up Enter; down Backspace; up Backspace; down Control; down b; up b; up Control; down s; up s; down Control; down b; up b; down i; up i; up Control; down t; up t; down Shift; down ArrowLeft; up ArrowLeft; down ArrowLeft; up ArrowLeft; up Shift; down Control; down u; up u; up Control -->
+<style>body { margin: 0; font: 20px/20px Ahem } div { position: absolute; left: 20px; width: 500px; height: 80px; outline: none } #two { top: 100px } #three { top: 200px; white-space: pre-wrap } #four { top: 300px } #five { top: 400px }</style>
+<div id=one contenteditable>one two three</div>
+<div id=two contenteditable><p style="margin:0">four five</p></div>
+<div id=three contenteditable=plaintext-only>six</div>
+<div id=four contenteditable><span contenteditable=false>off</span></div>
+<div id=five contenteditable></div>
+<script>
+/*print*/
+  const hosts = [...document.querySelectorAll('div[contenteditable]')];
+  const place = (node, at) => {
+    const path = [];
+    let r = node;
+    for (; r && !hosts.includes(r); r = r.parentNode) path.unshift([...r.parentNode?.childNodes ?? []].indexOf(r));
+    return `${r?.id} ${path.join('.')}:${at}`;
+  };
+  const chosen = () => { const of = getSelection(); return of.rangeCount ? place(of.anchorNode, of.anchorOffset) + (of.isCollapsed ? '' : ' ' + place(of.focusNode, of.focusOffset)) : 'none'; };
+  const shown = (r) => JSON.stringify(r.innerHTML.replaceAll('\u00a0', '&nbsp;'));
+  for (const kind of ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'focus', 'blur', 'change'])
+    addEventListener(kind, (e) => {
+      // Chrome's window gets the keys at some time around the first press.
+      if (e.target === window) return;
+      const r = e.target.closest?.('div');
+      const more = e instanceof InputEvent ? `${e.inputType} ${JSON.stringify(e.data)} ${e.getTargetRanges().map((of) => place(of.startContainer, of.startOffset) + ' ' + place(of.endContainer, of.endOffset)).join()} ${e.cancelable} ${e.isComposing} ` : e.key ? e.key + ' ' : '';
+      print(kind, e.target.id, more + (r ? shown(r) : ''), chosen(), e.defaultPrevented);
+    }, true);
+  document.addEventListener('selectionchange', () => print('selectionchange', chosen()));
+</script>

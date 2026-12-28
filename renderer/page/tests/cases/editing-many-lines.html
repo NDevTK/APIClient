@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Very many lines with nothing in them. -->
+<div id=h contenteditable></div><script>/*print*/
+const h = document.getElementById('h');
+for (const n of [3000]) for (const where of [0, 0.5, 1]) for (const [name, given] of [['insertLineBreak'], ['insertParagraph'], ['insertText', 'x'], ['delete'], ['forwardDelete']]) {
+  h.innerHTML = '<br>'.repeat(n);
+  getSelection().collapse(h, Math.floor(n * where));
+  const said = document.execCommand(name, false, given);
+  const of = getSelection();
+  print(n, where, name, said, h.childNodes.length, of.anchorNode === h ? 'h' : of.anchorNode.nodeName + [...h.childNodes].indexOf(of.anchorNode), of.anchorOffset);
+}
+</script>
