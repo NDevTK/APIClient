@@ -418,8 +418,8 @@ choice! {
         /// `button`, and how many presses there were in a row with this one.
         Press { button: u32, clicks: u32, } = 3,
         Release { button: u32, clicks: u32, } = 4,
-        /// How far the wheel turns, to the right and down.
-        Wheel { by: Place, } = 5,
+        /// How far the wheel turns, to the right and down, and how far that scrolls the document: less by as much as its container makes it larger.
+        Wheel { by: Place, scrolls: Place, } = 5,
         /// It is there though it did not move, since another document had it until now: what it comes into or goes out of by that hears of it.
         Over = 6,
     }

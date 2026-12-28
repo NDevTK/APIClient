@@ -159,6 +159,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         tiles,
         backdrops,
         embeds,
+        groups,
         number: _,
         at: _,
         width: _,
@@ -171,6 +172,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         thumb: _,
         track: _,
         holds: _,
+        map: _,
         ground: _,
     } = frame;
     // Each is moved by one that is before it, so that no two move each other.
@@ -184,6 +186,9 @@ fn names_what_it_has(frame: &Frame) -> bool {
         && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
         && backdrops.iter().all(|of| is_layer(of.layer))
         && embeds.iter().all(|of| is_layer(of.layer))
+        // Each group ends before the next begins.
+        && groups.is_sorted_by(|a, b| a.end <= b.first)
+        && groups.iter().all(|of| of.first < of.end && of.end as usize <= layers.len())
 }
 
 impl Conversation {
@@ -1024,6 +1029,8 @@ mod tests {
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
             embeds: List::new(Vec::new()).unwrap(),
+            groups: List::new(Vec::new()).unwrap(),
+            map: None,
         };
         ToHost::Drawn {
             document: Document(document),
@@ -1138,6 +1145,7 @@ mod tests {
                 seen: all.clone(),
                 all,
                 scrollers: List::new(Vec::new()).expect("none"),
+                map: None,
             },
         });
         assert_eq!(conversation.hear(&said(3)).1, Ok(()));

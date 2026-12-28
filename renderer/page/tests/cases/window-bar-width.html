@@ -1,0 +1,21 @@
+<!doctype html>
+<body></body>
+<script>/*print*/
+  // css-scrollbars-1 §3 Scrollbar Thickness: the window has the width that the root says, and not its body.
+  const tall = '<div style="height: 3000px; width: 3000px"></div>';
+  const styles = ["", "html { scrollbar-width: none }", "html { scrollbar-width: thin }", "body { scrollbar-width: none }",
+    "body { scrollbar-width: thin; overflow: scroll }", "html { scrollbar-width: none; overflow: scroll }", "html { scrollbar-width: thin; zoom: 2 }"];
+  const all = styles.map((style) => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc = `<!doctype html><style>${style}</style>${tall}`;
+    document.body.append(frame);
+    return new Promise((r) => frame.onload = () => r(frame));
+  });
+  Promise.all(all).then((frames) => {
+    for (const [i, { contentDocument: { documentElement: of } }] of frames.entries()) {
+      print(styles[i], of.clientWidth, of.clientHeight);
+    }
+    frames[0].contentDocument.documentElement.style.scrollbarWidth = "none";
+    print("later", frames[0].contentDocument.documentElement.clientWidth);
+  });
+</script>
