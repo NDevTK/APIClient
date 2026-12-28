@@ -63,6 +63,11 @@ const STEPS = {
   twice: `const all = [open("", "five"), open("", "six")]; says("one act", () => all.map((w) => w && w.name)); all[0].close(); await until(() => document.visibilityState === "visible");`,
   disowned: `const w = open("/d?n=disowned"); await after("disowned"); says("here", () => about(w)); w.close(); await until(() => document.visibilityState === "visible"); says("closed", () => w.closed);`,
   apart: `const w = open("/d?n=apart&coop=same-origin", "seven"); says("at once", () => w.closed); await after("apart"); await later(300); says("there", () => [w.closed, w.opener, seen(w)]); await until(() => document.visibilityState === "visible");`,
+  keeps: `const w = open("/d?n=kept", "nine"), got = []; w.mine = 1; w.onload = () => got.push("onload"); for (const name of ["DOMContentLoaded", "load"]) w.addEventListener(name, () => got.push(name));
+    await after("kept"); await later(300); says("its window", () => [w.mine, w.mark, got]); w.location = "/d?n=kept again"; await after("kept again"); await later(300); says("the next one's", () => [w.mine, w.mark, got]);
+    w.close(); await until(() => document.visibilityState === "visible");`,
+  changes: `const w = open("", "ten"), got = []; w.mine = 1; w.onload = () => got.push("onload"); w.location = "/d?n=changed"; await after("changed"); await later(300); says("its window", () => [w.mine, w.mark, got]);
+    w.close(); await until(() => document.visibilityState === "visible");`,
   leads: `const w = open(B + "/d?n=leads"); await after("leads"); await until(() => location.hash === "#led"); says("led", () => location.hash); await until(() => w.closed); says("closed", () => w.closed);`,
   stores: `const heard = []; const hears = (e) => heard.push([e.key, e.oldValue, e.newValue, new URL(e.url).search, e.storageArea === localStorage].join()); addEventListener("storage", hears); document.cookie = "mine=1";
     open("/d?n=stores", "", "noopener"); await after("stores"); await until(() => document.visibilityState === "visible"); await later(200);
@@ -80,6 +85,9 @@ const DOCUMENTS = {
   far: `addEventListener("message", (e) => { opener.postMessage("heard " + [e.data, e.source === opener, e.origin], "*"); });
     says("finds", () => [opener.closed, opener.length, opener.opener, opener.top === opener, name, document.referrer, history.length]); says("its document", () => opener.document); says("its location", () => opener.location.href);
     addEventListener("load", async () => { await done(); opener.postMessage("hello", "*"); await later(2500); opener.postMessage("goes", "*"); await later(300); close(); opener.postMessage("closing " + closed, "*"); });`,
+  kept: `addEventListener("load", () => done());`,
+  'kept again': `addEventListener("load", () => done());`,
+  changed: `addEventListener("load", () => done());`,
   later: `says("finds", () => [opener.closed, name, document.referrer]); addEventListener("load", () => done());`,
   back: `says("finds", () => [seen(opener), name]); addEventListener("load", () => done());`,
   first: `says("finds", () => [seen(opener), name]); addEventListener("load", () => done());`,
