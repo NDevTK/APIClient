@@ -2,9 +2,9 @@
 
 use crate::images::{self, Asked, Files};
 use crate::records::{Texts, renewed, set};
-use crate::visit::{Found, Told, all_of, done, filled, posted, stored};
+use crate::visit::{Found, Told, all_of, done, filled, goes_on, posted, stored};
 use apiclient_messages::records::Compose;
-use apiclient_messages::visit::{self, Content, Input as Given, Opens, Size, Stores};
+use apiclient_messages::visit::{self, Content, Goes, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits, custom_data};
 use encoding::{Decoder, Encoding};
@@ -437,6 +437,16 @@ impl<'s> Document<'s> {
             let bytes = std::mem::take(&mut self.content);
             let message = Posted::of(&bytes).expect("the zone says what it brings");
             self.does(at, posted(message));
+        }
+    }
+
+    /// The next bytes of what it does for a traversal of its page's history.
+    pub fn goes(&mut self, at: u32, bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let goes = Goes::of(&bytes).expect("the zone says where it goes");
+            self.does(at, goes_on(goes));
         }
     }
 
