@@ -214,7 +214,25 @@ impl Making {
         let document = source.document;
         let mut now = stage.take().unwrap_or(Stage::Begins);
         let layouts = &mut *held(&self.layouts);
+        let mut zc = renderer_base::zz::cpu();
+        let mut zs = 9;
         let done = loop {
+            {
+                let c = renderer_base::zz::cpu();
+                if zs < 9 {
+                    renderer_base::zz::add(zs, c - zc);
+                }
+                zc = c;
+                zs = match &now {
+                    Stage::Begins => 0,
+                    Stage::Boxes(..) => 1,
+                    Stage::Sized(..) => 2,
+                    Stage::Faces(..) => 3,
+                    Stage::Lines(..) => 4,
+                    Stage::Fits(..) => 5,
+                    _ => 6,
+                };
+            }
             now = match now {
                 Stage::Begins => {
                     let Poll::Ready(told) = source.styled.told(source.answers, work) else {
@@ -282,6 +300,8 @@ impl Making {
                         now = Stage::Boxes(builder, rests);
                         break Poll::Pending;
                     }
+                    renderer_base::zz::add(7, builder.made as f64);
+                    renderer_base::zz::add(8, f64::from(held(&self.before).is_none()));
                     if held(&self.before).is_none() {
                         let others = rests.as_ref().map_or(0, |_| layouts.whole);
                         layouts.whole = others + builder.made;
@@ -384,6 +404,19 @@ impl Making {
                 }
             };
         };
+        if zs < 9 {
+            renderer_base::zz::add(zs, renderer_base::zz::cpu() - zc);
+        }
+        if done == Poll::Ready(There::Yes) && until == Until::Lines {
+            use renderer_base::zz;
+            let t: Vec<String> = (0..9).map(|at| format!("{:.2}", zz::take(at))).collect();
+            zz::say(&format!(
+                "B at {:.0} doc {:?} begin,make,sized,faces,lines,fits,rest,made,anew {}",
+                zz::now(),
+                document,
+                t.join(" ")
+            ));
+        }
         *stage = Some(now);
         self.is_between.store(done.is_pending(), Ordering::Relaxed);
         done
