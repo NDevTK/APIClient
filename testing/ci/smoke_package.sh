@@ -67,5 +67,6 @@ display=()
 step "a second start on one profile" "${display[@]}" bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
 step "what a person does in the window" node testing/window_native.mjs --host "$pkg/apiclient-host$exe"
 step "each act of a person in the window" node testing/window_acts_native.mjs --host "$pkg/apiclient-host$exe"
+step "a request of the solver panel that a person sends" node testing/window_sends_native.mjs --host "$pkg/apiclient-host$exe"
 step "several pages in one window" node testing/window_tabs_native.mjs --host "$pkg/apiclient-host$exe"
 report_close

@@ -114,6 +114,19 @@ impl Span {
         }
     }
 
+    /// What a reader calls it: the name that the page's code has for it, or the member that it was read from. The place of an argument is no name.
+    pub fn name(&self) -> Option<&str> {
+        let member = || self.unknown.as_ref()?.member();
+        let is_name = |member: &&str| !member.starts_with("argument ");
+        self.called.as_deref().or_else(|| member().filter(is_name))
+    }
+
+    /// What can be sent there: its text, or what stands for one that is not known.
+    pub fn value(&self) -> Option<&str> {
+        let stands = self.stands.as_ref().map(|of| &of.text);
+        self.text.as_ref().or(stands).map(String::as_str)
+    }
+
     /// The page's own bytes, or the unknown's spelling.
     pub fn spelled(&self) -> String {
         match (&self.unknown, &self.text) {
