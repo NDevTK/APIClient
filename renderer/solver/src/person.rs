@@ -313,6 +313,8 @@ pub(crate) struct Person {
     /// The path while it waits, and when the page does something by itself, where that is known.
     asleep: Option<Waiting>,
     due: Option<f64>,
+    /// Whether the frame that shows what the person did last is still to come.
+    is_awaited: bool,
     /// What the person did that the page has not come to, with the moment of each.
     inputs: VecDeque<(f64, Input)>,
     /// When the last of all was done.
@@ -470,7 +472,9 @@ impl Explorer<'_> {
         self.assumes(&mut here);
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         self.pages.waits_again(&mut self.world);
-        let person = self.person.as_ref().expect("the visit is alone");
+        let is_awaited = self.pages.is_awaited(&mut self.world);
+        let person = self.person.as_mut().expect("the visit is alone");
+        person.is_awaited = is_awaited;
         // It may go on for ever, and what it came to that is not built is said now.
         if person.due.is_none() || here.way.missed.is_some() {
             let thrown = Pages::thrown(&self.world);
@@ -480,6 +484,11 @@ impl Explorer<'_> {
         let stand = Stand::at(self.leave(), here.way);
         let person = self.person.as_mut().expect("just seen");
         person.asleep = Some(Waiting::at(stand));
+    }
+
+    /// Whether the visit, which rests, has yet to make the frame that shows what the person did last.
+    pub fn is_awaited(&self) -> bool {
+        self.person.as_ref().is_some_and(|person| person.is_awaited)
     }
 
     /// What the visit waits for behind a turn.

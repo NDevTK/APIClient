@@ -108,6 +108,11 @@ pub fn is_awaited(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     mem.edit(r).is_awaited = 1;
 }
 
+/// Whether one is to come that shows what the person did.
+pub fn is_to_come(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    is_framed(interpreter, mem) && mem.get(of(interpreter, mem)).is_awaited != 0
+}
+
 /// Before a task is chosen on the person's visit, whose clock goes on by itself: whether the next frame has another place among them. One that
 /// is awaited, or that was due and has starved, goes before all, and where nothing else is due (`is_idle`) nobody waits for more than the beat.
 pub fn has_turn(interpreter: &Interpreter<'_>, mem: &mut Mem, is_idle: bool) -> bool {

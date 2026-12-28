@@ -473,6 +473,7 @@ fn made(last: u32, how: u64) -> ToHost {
             waits: chance.one(&waits),
             at: chance.one(&[0, 1, u32::MAX]),
             inputs: chance.below(2) as u32,
+            is_awaited: false,
             memory: chance.one(&[0, u64::MAX]),
             done: chance.one(&[0, u64::MAX]),
         },

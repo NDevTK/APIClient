@@ -707,6 +707,23 @@ impl<'s> Pages<'s> {
         })
     }
 
+    /// Whether a frame is to come that shows what the person did last.
+    pub fn is_awaited(&mut self, world: &mut World) -> bool {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let here = world.mem.get(world.anchor::<Page>()).here;
+        let all = frames::all(&self.interpreter, &world.mem).into_iter();
+        let all: Vec<_> = all
+            .chain(frames::roots(&self.interpreter, &world.mem))
+            .filter(|frame| !world.mem.get(*frame).realm.is_none())
+            .collect();
+        let is_awaited = all.into_iter().any(|frame| {
+            self.enter(world, frame);
+            pace::is_to_come(&self.interpreter, &world.mem)
+        });
+        self.enter(world, here);
+        is_awaited
+    }
+
     /// Whether the page's own document is there with all that it was loaded with.
     pub fn is_loaded(&self, world: &World) -> bool {
         let top = world.mem.get(world.anchor::<Page>()).top;
