@@ -398,8 +398,8 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     Next::Return(Value::UNDEFINED)
                 }
                 _ if is_free || of.key == "Home" || of.key == "End" => {
-                    let height = window::sizes(s.interpreter, s.mem).view[1];
-                    let Some(by) = of.scrolls(height.into()) else {
+                    let height = window::sizes(s.interpreter, s.mem).viewport()[1];
+                    let Some(by) = of.scrolls(height) else {
                         return of.is_left(s);
                     };
                     if !need!(view::turn(s, at, by)) {

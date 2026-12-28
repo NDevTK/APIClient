@@ -275,7 +275,7 @@ fn reach(
 ) -> Option<Sides> {
     let area = view.own(r)?;
     let size = area.fragment.size.map(|side| side.pixels());
-    let now = view.rect(r);
+    let now = view.rect(r).map(|side| side * view.zoom());
     let style = view.style(r);
     let origin = |style: &renderer_css::style::Style| {
         let still = transform::origin(style, size);
@@ -295,7 +295,7 @@ fn reach(
     let mut most: f64 = 0.0;
     for text in keyframes::texts(store, mem, own, &MAPPED) {
         let style = styled.over(&answers, r, Text::from(text.as_str()))?;
-        most = most.max(far(mapped(&style)));
+        most = most.max(far(mapped(&style.laid())));
     }
     // Where its corner is without the transform, from where the box with it is now.
     let corners = mapped(&style);
@@ -306,6 +306,6 @@ fn reach(
             .fold(f64::INFINITY, f64::min)
     };
     let at = [now[0] - side(0) + x, now[1] - side(1) + y];
-    let [left, top, right, bottom] = grown([at[0] - most, at[1] - most, 2.0 * most, 2.0 * most]);
-    Some([left, top, right, bottom])
+    let around = [at[0] - most, at[1] - most, 2.0 * most, 2.0 * most];
+    Some(grown(around.map(|side| side / view.zoom())))
 }

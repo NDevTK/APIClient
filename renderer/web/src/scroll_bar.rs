@@ -13,7 +13,7 @@ use crate::boxes::View;
 use crate::member::web;
 use crate::view::{asked, scroll};
 use crate::{rendering, tasks, window};
-use raster::scroll_bar::{self, END, Range};
+use raster::scroll_bar::{self, Range};
 use renderer_dom::node::Node;
 use renderer_dom::pointed::{self, Holds, Slide};
 use renderer_heap::{Ref, Value};
@@ -32,7 +32,7 @@ const STEPS: f64 = 20.0;
 const LINE: f64 = 40.0;
 const PAGE: f64 = 0.875;
 
-/// A bar and what it says.
+/// A bar and what it says, in pixels of the screen: a bar is as wide at any zoom.
 #[derive(Clone, Copy)]
 struct Bar {
     axis: usize,
@@ -98,13 +98,22 @@ impl Bar {
         self.along[1] - self.along[0]
     }
 
+    /// How wide it is, and how long the part at each end is that has an arrow.
+    fn width(&self) -> f32 {
+        (self.over[1] - self.over[0]) as f32
+    }
+
+    fn end(&self) -> f64 {
+        scroll_bar::end(self.width()).into()
+    }
+
     fn thumb(&self) -> Option<[f64; 2]> {
-        let thumb = scroll_bar::thumb(self.length() as f32, self.range);
+        let thumb = scroll_bar::thumb([self.length() as f32, self.width()], self.range);
         thumb.map(|of| of.map(f64::from))
     }
 
     fn part(&self, at: f64) -> Part {
-        let end = f64::from(END).min(self.length() / 2.0);
+        let end = self.end().min(self.length() / 2.0);
         match self.thumb() {
             _ if at < end => Part::Arrow(-1.0),
             _ if at >= self.length() - end => Part::Arrow(1.0),
@@ -119,7 +128,7 @@ impl Bar {
         let Some([from, to]) = self.thumb() else {
             return 0.0;
         };
-        let room = self.length() - 2.0 * f64::from(END) - (to - from);
+        let room = self.length() - 2.0 * self.end() - (to - from);
         let goes = f64::from(self.range.whole - self.range.seen);
         if room > 0.0 { goes / room } else { 0.0 }
     }
@@ -127,7 +136,7 @@ impl Bar {
     /// How far a step of one of its parts goes.
     fn step(&self, part: Part) -> f64 {
         match part {
-            Part::Arrow(way) => way * LINE,
+            Part::Arrow(way) => way * LINE * f64::from((self.width() / scroll_bar::WIDTH).max(1.0)),
             Part::Track(way) => way * (f64::from(self.range.seen) * PAGE).floor().max(1.0),
             Part::Thumb => 0.0,
         }
@@ -168,6 +177,7 @@ fn bars(view: &View<'_>, of: Ref<Node>) -> Vec<Bar> {
 
 /// What bar of the window a point of it is on.
 pub fn of_window(view: &View<'_>, point: [f64; 2]) -> Option<Place> {
+    let point = point.map(|side| side * view.zoom());
     place(view, view.laid().document(), point)
 }
 
@@ -206,6 +216,7 @@ pub fn presses(s: &mut Step<'_, '_>, on: Place, at: [f64; 2]) -> Early<()> {
     if part != Part::Thumb {
         goes(s, on.of, on.axis, bar.step(part), "smooth")?;
     }
+    let at = at[on.axis] * window::sizes(s.interpreter, s.mem).zoom;
     let document = window::document(s.interpreter, s.mem);
     let timer = match part {
         Part::Thumb => Value::HOLE,
@@ -227,7 +238,7 @@ pub fn presses(s: &mut Step<'_, '_>, on: Place, at: [f64; 2]) -> Early<()> {
                 Part::Thumb => bar.rate(),
             },
             // Where the bar begins in the window, by which later places of the pointer are places along it.
-            begins: at[on.axis] - on.at,
+            begins: at - on.at,
             grabbed: on.at,
             from: f64::from(bar.range.at),
             at: on.at,
@@ -253,7 +264,7 @@ fn goes(s: &mut Step<'_, '_>, of: Ref<Node>, axis: usize, by: f64, how: &str) ->
 /// The pointer moved to `at` of the window while a bar is held.
 pub fn moves(s: &mut Step<'_, '_>, held: Slide, at: [f64; 2]) -> Early<()> {
     let axis = held.axis as usize;
-    let along = at[axis] - held.begins;
+    let along = at[axis] * window::sizes(s.interpreter, s.mem).zoom - held.begins;
     if held.what == Holds::Thumb as u16 {
         let to = held.from + (along - held.grabbed) * held.way;
         let goal = |port: &crate::boxes::Port| {

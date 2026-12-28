@@ -11,7 +11,7 @@ use crate::requests::{
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
 use crate::timing::Load;
-use crate::visit::{Input, Owner, Size};
+use crate::visit::{Input, Owner, Size, Zoom};
 use crate::windows::Navigable;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
@@ -308,7 +308,7 @@ choice! {
         FrameGone { document: Document, request: Request, } = 12,
         /// The frame of the visit that shows what this request led to in another renderer has a content box of this size and this owner from now
         /// on. The first comes behind the word that it is there, and before that the document does not begin.
-        FrameSized { document: Document, request: Request, size: Size, owner: Owner, } = 17,
+        FrameSized { document: Document, request: Request, size: Size, zoom: Zoom, owner: Owner, } = 17,
         /// The visit does this with the socket that the request opens.
         Socket { request: Request, says: Says, } = 13,
         /// Fetch §4 "terminate" of a fetch controller: the visit wants no answer to the request any more. What the zone says of it until it

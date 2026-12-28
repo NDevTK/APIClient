@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use apiclient_messages::Str;
-use apiclient_messages::visit::{Content, Input, Opens, Owner, Size, Window};
+use apiclient_messages::visit::{Content, Input, Opens, Owner, Size, Window, Zoom};
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -32,8 +32,8 @@ pub struct Written {
 pub struct OwnPage {
     of: Written,
     page: Option<PageId>,
-    /// The size of its area that it was told of, in the window's pixels.
-    size: [u32; 2],
+    /// The size of its area that it was told of, in the window's pixels, and how many of these one of its own is wide.
+    size: ([u32; 2], f64),
     ends: u32,
 }
 
@@ -42,7 +42,7 @@ impl OwnPage {
         OwnPage {
             of,
             page: None,
-            size: [0; 2],
+            size: ([0; 2], 1.0),
             ends: 0,
         }
     }
@@ -78,14 +78,18 @@ impl OwnPage {
     }
 
     /// Has it stand in an area of this size. Whether there is a process that shows it.
-    pub fn stands(&mut self, (pump, solving): (&Pump, &mut Solving), size: [u32; 2]) -> bool {
-        if size.contains(&0) || self.is_gone() {
+    pub fn stands(
+        &mut self,
+        (pump, solving): (&Pump, &mut Solving),
+        size: ([u32; 2], f64),
+    ) -> bool {
+        if size.0.contains(&0) || self.is_gone() {
             return false;
         }
         let window = window(size);
         match self.page {
             None => {
-                let page = solving.open_own(pump, self.opened(window), page_view::first(size));
+                let page = solving.open_own(pump, self.opened(window), page_view::first(size.0));
                 self.page = Some(page.unwrap_or_else(|why| crate::refused(&why)));
             }
             Some(page) if self.size != size => {
@@ -155,12 +159,19 @@ fn text(of: &str) -> Str<{ apiclient_messages::visit::LONGEST }> {
     Str::new(of).unwrap_or_else(|| Str::new("There is more to show than fits.").expect("short"))
 }
 
-fn window([width, height]: [u32; 2]) -> Window {
+fn window(([width, height], scale): ([u32; 2], f64)) -> Window {
     let size = Size { width, height };
+    let whole = [width, height].map(|side| (f64::from(side) / scale).round() as u32);
+    let whole = Size {
+        width: whole[0],
+        height: whole[1],
+    };
     Window {
         page: size.clone(),
-        whole: size.clone(),
-        screen: size,
+        zoom: Zoom::near(scale),
+        scale: Zoom::near(scale),
+        whole: whole.clone(),
+        screen: whole,
         owner: Owner::NONE,
         is_hidden: false,
     }

@@ -84,7 +84,7 @@ const ROWS = [
   ['another tab by its number', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...held('Control', 17, key('1', 'Digit1', 49))], /told hidden[^]*told visible/],
   ['the whole screen by F11', '', [key('F11', 'F11', 122)], /told resize 1280 \S+$/m],
   ['a load stopped by Escape', '<a class="at a" href="/slow">link</a>', [...click(30, 90), 'wait 500', key('Escape', 'Escape', 27)], /gone \/slow/],
-  ['larger by a key', '', held('Control', 17, key('=', 'Equal', 187)), /told resize \d+ 1\.1/, 'zoom'],
+  ['larger by a key', '', held('Control', 17, key('=', 'Equal', 187)), /told resize \d+ 1\.1/],
   ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...held('Control', 17, ...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/],
 ];
 

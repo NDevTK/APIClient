@@ -1,6 +1,7 @@
 //! What a window says of the browser and the machine: HTML §8.11 System state and capabilities, and the Console standard's
 //! namespace.
 
+use crate::boxes;
 use crate::frames;
 use crate::member::{Built, does, steps};
 use crate::visit::Window;
@@ -105,8 +106,9 @@ fn sizes(call: &Call<'_, '_>) -> Window {
 
 fn inner<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     need!(frames::measures(s));
-    let side = window::sizes(s.interpreter, s.mem).view[AXIS];
-    Next::Return(Value::int(side as i32))
+    let sizes = window::sizes(s.interpreter, s.mem);
+    let side = boxes::whole_side(sizes.view[AXIS] as f32, sizes.zoom);
+    Next::Return(Value::number(side))
 }
 
 const fn pixels<const N: u32>(name: &'static str) -> Built {
@@ -122,7 +124,10 @@ pub const VIEWS: &[Built] = &[
     does("outerHeight", |call| {
         Ok(Value::int(sizes(call).outer[1] as i32))
     }),
-    pixels::<1>("devicePixelRatio"),
+    steps("devicePixelRatio", 0, |s| {
+        need!(frames::measures(s));
+        Next::Return(Value::number(window::sizes(s.interpreter, s.mem).zoom))
+    }),
     pixels::<0>("screenX"),
     pixels::<0>("screenY"),
     pixels::<0>("screenLeft"),

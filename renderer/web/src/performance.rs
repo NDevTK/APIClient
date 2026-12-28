@@ -13,6 +13,7 @@ use crate::platform;
 use crate::tasks;
 use crate::timeline;
 use crate::visibility;
+use crate::window;
 use crate::worker;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -24,15 +25,20 @@ use renderer_js::realm::Intrinsic;
 use renderer_js::store::Name;
 use renderer_js::text;
 
-/// "Current high resolution time" in milliseconds: High Resolution Time §8.1 has it in tenths of these where the page is not isolated.
+/// "Current high resolution time" in milliseconds.
 pub fn now(interpreter: &Interpreter<'_>, mem: &mut Mem) -> f64 {
-    coarse(interpreter.clock(mem) - tasks::origin(interpreter, mem))
+    let time = interpreter.clock(mem) - tasks::origin(interpreter, mem);
+    coarse(interpreter, mem, time)
 }
 
-/// "Coarsen time", of milliseconds.
-pub fn coarse(time: f64) -> f64 {
+/// High Resolution Time §8.1 "coarsen time", of milliseconds: five microseconds where the page is isolated, and a hundred where it is not.
+pub fn coarse(interpreter: &Interpreter<'_>, mem: &Mem, time: f64) -> f64 {
+    let steps = match window::is_isolated(interpreter, mem) {
+        true => 200.0,
+        false => 10.0,
+    };
     // What the numbers lose takes no step away.
-    (time * 10.0 + 1e-4).floor() / 10.0
+    (time * steps + 1e-4).floor() / steps
 }
 
 pub const PERFORMANCE: &[Built] = &[
@@ -107,11 +113,7 @@ pub const ENTRY: &[Built] = &[
     does("name", |call| part(call, NAME)),
     does("entryType", |call| part(call, KIND)),
     does("startTime", |call| part(call, START)),
-    does("duration", |call| {
-        let time = part(call, DURATION)?;
-        let time = time.as_number().expect("a length of time");
-        Ok(Value::number(coarse(time)))
-    }),
+    does("duration", |call| part(call, DURATION)),
     // The number of the navigation that the entry came behind, of which each document here has one.
     does("navigationId", |call| {
         let origin = tasks::origin(call.interpreter, call.mem);
@@ -269,7 +271,8 @@ const SEEN: f64 = 0.1;
 /// Paint Timing §4.1 "report paint timing".
 pub fn paints(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) {
     let [name, kind] = [name, "paint"].map(|of| Value::name(interpreter.store.name(of).0));
-    let seen = Value::number(coarse(now(interpreter, mem) + SEEN));
+    let seen = now(interpreter, mem) + SEEN;
+    let seen = Value::number(coarse(interpreter, mem, seen));
     let parts = [name, kind, seen, Value::int(0), Value::HOLE];
     let entry = make(interpreter, mem, Home::PerformancePaintTiming, parts);
     let performance = own(interpreter, mem);
@@ -588,7 +591,8 @@ fn time(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
 pub const PAINT: &[Built] = &[
     does("paintTime", |call| {
         let seen = part(call, START)?.as_number().expect("a time");
-        Ok(Value::number(coarse(seen - SEEN)))
+        let painted = coarse(call.interpreter, call.mem, seen - SEEN);
+        Ok(Value::number(painted))
     }),
     does("presentationTime", |call| part(call, START)),
     does("toJSON", to_json),
