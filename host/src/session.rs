@@ -344,7 +344,7 @@ struct View {
     is_panel_open: bool,
     /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
     is_full: bool,
-    /// The person clicked in the page last, and it has the keys.
+    /// The page has the keys, unless something of the browser's own over it has them: the person clicked not in the panel last.
     is_in_page: bool,
     panel_width: PanelWidth,
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
@@ -483,7 +483,7 @@ impl View {
             history_page: HistoryPage::default(),
             is_panel_open,
             is_full: false,
-            is_in_page: false,
+            is_in_page: true,
             panel_width,
             areas: [[0; 2]; 3],
             display: None,
@@ -3117,8 +3117,7 @@ impl Session {
         // A loop that has ended takes no waker.
         let _ = link.waker.send(self.pump.waker());
         let mut view = View::new(link, confirm, (panel_width, is_panel_open));
-        let tab = &self.tabs[self.tabs.active(id)];
-        (view.is_popup, view.is_in_page) = (is_popup, tab.solved.is_some());
+        view.is_popup = is_popup;
         self.views.insert(id, view);
     }
 
@@ -3185,7 +3184,7 @@ impl Session {
                 self.is_changed(next);
                 self.loads_restored(next);
                 let view = self.views.get_mut(&from).expect("it is there");
-                view.is_in_page = self.tabs[next].solved.is_some();
+                view.is_in_page = true;
                 view.panel.leave_field();
             }
             false => self.view_goes(from),
@@ -3194,7 +3193,7 @@ impl Session {
         self.solving.comes_to_front(self.tabs[tab].window);
         self.is_changed(tab);
         let view = self.views.get_mut(&now).expect("it is there");
-        view.is_in_page = self.tabs[tab].solved.is_some();
+        view.is_in_page = true;
         (view.link.raise)();
     }
 
@@ -3382,7 +3381,7 @@ impl Session {
         let Some(view) = self.views.get_mut(&at).filter(|_| tab != was) else {
             return;
         };
-        view.is_in_page = self.tabs[tab].solved.is_some();
+        view.is_in_page = true;
         view.panel.leave_field();
     }
 
@@ -4900,7 +4899,8 @@ impl Session {
     fn edits_address(&mut self, at: BrowserId) -> &mut Omnibox {
         let view = self.views.get_mut(&at);
         let view = view.expect("the person acts in a window");
-        view.is_in_page = false;
+        // Once the bar has the keys no more, the page has them.
+        view.is_in_page = true;
         view.panel.leave_field();
         let tab = self.tabs.active(at);
         let of = &mut self.tabs[tab];
