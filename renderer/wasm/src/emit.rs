@@ -361,6 +361,25 @@ impl Emitter {
         self.put(what, at, k);
     }
 
+    /// The operand with so many above it, a number of 64 bits, becomes one of 32: see `What::Narrow`.
+    pub fn narrow(&mut self, depth: usize, how: u16, k: u64) {
+        let at = self.stack.len() - 1 - depth;
+        let operand = self.stack[at];
+        let from = self.register(operand);
+        self.put(What::Narrow, [operand.slot, from, how], k);
+        self.stack[at].is = Is::There;
+    }
+
+    /// The last instruction is one of this memory.
+    pub fn of_memory(&mut self, memory: u32) {
+        if memory != 0 {
+            let last = self.ops.pop().expect("it was just put there");
+            self.put(What::Memory, [0; 3], memory.into());
+            self.ops.push(last);
+            self.put(What::Memory, [0; 3], 0);
+        }
+    }
+
     /// `table.grow`: a reference and a number, and a number comes of it.
     pub fn grow(&mut self, k: u64) {
         let count = self.read();

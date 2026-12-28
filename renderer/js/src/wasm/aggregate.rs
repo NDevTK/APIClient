@@ -143,7 +143,7 @@ impl Array {
         mem.edit(r).references = references;
     }
 
-    fn number(mem: &Mem, r: Ref<Array>, size: u32, index: u32) -> u64 {
+    pub fn number(mem: &Mem, r: Ref<Array>, size: u32, index: u32) -> u64 {
         let (bytes, at) = (*mem.get(r).bytes, u64::from(index) * u64::from(size));
         match size {
             1 => bytes.load::<1>(mem, at),
@@ -164,6 +164,14 @@ impl Array {
         if size == 16 {
             bytes.store::<8>(mem, at + 8, halves[1]);
         }
+    }
+}
+
+/// The array that a reference is to, if it is to one.
+pub fn array(mem: &Mem, v: Value) -> Option<Ref<Array>> {
+    match is(mem, v) {
+        Is::Array(r) => Some(r),
+        _ => None,
     }
 }
 

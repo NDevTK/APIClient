@@ -2624,3 +2624,18 @@ fn an_array_waits_for_what_it_is_of() {
     let expected: Vec<&str> = include_str!("texts/from_async.txt").lines().collect();
     check(include_str!("texts/from_async.js"), &expected);
 }
+
+/// The builtins of WebAssembly for texts; made by Chrome 159, which printed the lines of `texts/wasm_strings.txt`.
+#[test]
+fn a_module_has_the_functions_of_texts() {
+    let expected: Vec<&str> = include_str!("texts/wasm_strings.txt").lines().collect();
+    check(include_str!("texts/wasm_strings.js"), &expected);
+}
+
+/// Memories and tables of WebAssembly with addresses of 64 bits, and several memories of a module; made by Chrome 159, which printed the
+/// lines of `texts/wasm_wide.txt`.
+#[test]
+fn a_module_has_memories_of_each_width() {
+    let expected: Vec<&str> = include_str!("texts/wasm_wide.txt").lines().collect();
+    check(include_str!("texts/wasm_wide.js"), &expected);
+}
