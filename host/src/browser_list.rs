@@ -36,10 +36,43 @@ impl<T> BrowserList<T> {
     /// Another window, in front of the others, with this tab in it.
     pub fn opens(&mut self, tab: T) -> (BrowserId, TabId) {
         let id = self.next_tab();
+        (self.puts(id, tab), id)
+    }
+
+    fn puts(&mut self, id: TabId, tab: T) -> BrowserId {
         self.windows += 1;
         let own = BrowserId(self.windows);
         self.all.push((own, TabStripModel::new(id, tab)));
-        (own, id)
+        own
+    }
+
+    /// Takes a tab out of its window into this one, to a place among those there or, for none, into one of its own in front of the others. Gives
+    /// the window that it was in, and the one that it is in now. None where nothing goes: that is its window already, or it is alone in it and
+    /// has no other to go to.
+    pub fn moves(
+        &mut self,
+        tab: TabId,
+        to: Option<(BrowserId, usize)>,
+    ) -> Option<(BrowserId, BrowserId)> {
+        let from = self.of(tab)?;
+        if to.is_some_and(|(to, _)| to == from) {
+            return None;
+        }
+        let own = match (self.strip_mut(from).close(tab), to) {
+            (Some(own), _) => own,
+            (None, None) => return None,
+            (None, Some(_)) => self.closes(from)?.into_last(),
+        };
+        let now = match to {
+            Some((to, place)) => {
+                let strip = self.strip_mut(to);
+                strip.add(tab, own, Opened::ByPerson);
+                strip.moves(tab, place);
+                to
+            }
+            None => self.puts(tab, own),
+        };
+        Some((from, now))
     }
 
     /// The window that the person used last.
@@ -162,6 +195,16 @@ mod tests {
         );
         assert_eq!((all.front(), all.of(a)), (second, None));
         assert!(all.closes(second).is_none() && all.is_only());
+        // A tab keeps its number where it goes.
+        let d = all.adds(second, "d", Opened::ByPerson);
+        let (_, third) = all.moves(d, None).expect("it has one beside it");
+        assert_eq!(
+            (all.of(d), all.active(third), all[d]),
+            (Some(third), d, "d")
+        );
+        assert!(all.moves(d, None).is_none() && all.moves(d, Some((third, 0))).is_none());
+        assert_eq!(all.moves(d, Some((second, 0))), Some((third, second)));
+        assert_eq!((all.tabs(), all.is_only()), (vec![d, c], true));
         // No number comes again.
         assert!(all.adds(second, "d", Opened::ByPerson) > c);
     }

@@ -20,7 +20,7 @@ use crate::kept;
 use crate::member::{Act, Built, attribute, does, steps, thread, web};
 use crate::navigation::{self, Api, By, Going, Kind};
 use crate::platform;
-use crate::request::{self, Aim, Request, Use};
+use crate::request::{self, Aim, Disposition, Request, Use};
 use crate::root;
 use crate::saving;
 use crate::security_policy;
@@ -860,7 +860,7 @@ pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
         (aim.window, aim.is_alone) = ("_blank".to_owned(), true);
         aim.give(s.interpreter.store, s.mem, r);
     }
-    let is_apart = aim.download.is_some() || aim.is_alone || aim.is_behind;
+    let is_apart = aim.download.is_some() || aim.is_alone || aim.stands != Disposition::Front;
     let Some(frame) = frame.or_else(|| {
         let name = match aim.window.eq_ignore_ascii_case("_blank") {
             true => "",

@@ -270,6 +270,13 @@ impl TabView {
         own.map(|of| (of.of, of.frame.number)).collect()
     }
 
+    /// The pictures that it has, but for that of a picker.
+    pub fn pictures(&self) -> impl Iterator<Item = Picture> + '_ {
+        let inner = self.embeds.all.values().map(|of| &of.view);
+        let all = inner.chain([&self.page]);
+        all.filter_map(|of| of.picture().cloned())
+    }
+
     pub fn gone(&mut self, root: Root) {
         self.embeds.gone(root);
         self.picker = self.picker.take().filter(|of| of.offer.of != root);
