@@ -261,7 +261,8 @@ pub const MEMBERS: &[Built] = &[
     // modify ( alter, direction, granularity ), whose words are of any case.
     steps("modify", 0, |s| {
         let word = |s: &Step<'_, '_>, i: usize| match s.given(i) {
-            Value::UNDEFINED => String::new(),
+            // It was not given.
+            Value::HOLE => String::new(),
             word => {
                 let word = text::whole(s.interpreter.store, s.mem, word).to_string();
                 word.to_ascii_lowercase()

@@ -8,6 +8,7 @@ mod attack;
 mod breakout;
 mod explorer;
 mod fact;
+mod in_place;
 mod network;
 mod person;
 mod pictures;

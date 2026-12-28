@@ -160,6 +160,8 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
         "PageUp" => (33, name),
         "PageDown" => (34, name),
         "F4" => (115, name),
+        "F10" => (121, name),
+        "ContextMenu" => (93, name),
         "Shift" => (16, "ShiftLeft"),
         "Control" => (17, "ControlLeft"),
         "Space" => (32, name),
@@ -1369,6 +1371,11 @@ fn a_caret_goes_by_steps_as_in_chrome() {
 #[test]
 fn the_pointer_and_the_keys_select_as_in_chrome() {
     check("selection-acts");
+}
+
+#[test]
+fn a_press_of_any_button_selects_as_in_chrome() {
+    check("selection-presses");
 }
 
 #[test]

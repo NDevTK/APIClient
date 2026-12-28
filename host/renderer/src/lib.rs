@@ -13,7 +13,7 @@ pub use requests::{Answer, Asked, Comes, Reply};
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::Long;
-use apiclient_messages::visit::{Content, Opens, Size};
+use apiclient_messages::visit::{Content, Input, Opens, Size, Stores, Window};
 use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
@@ -140,6 +140,29 @@ impl Renderer {
         document
     }
 
+    /// The `about:blank` in the window that a document of the page opened has a number from now on, which this is: see `Input::Stands`.
+    pub fn stands(
+        &mut self,
+        page: Document,
+        at: u32,
+        window: Navigable,
+        sizes: Window,
+    ) -> Document {
+        self.last += 1;
+        let document = Document(self.last);
+        let input = Input::Stands {
+            document,
+            window,
+            sizes,
+        };
+        self.say(&ToRenderer::Input {
+            document: page,
+            at,
+            input,
+        });
+        document
+    }
+
     fn finds(&mut self, document: Document, opens: &Opens) {
         self.pieces(&opens.bytes(), |bytes, last| ToRenderer::Opens {
             document,
@@ -183,6 +206,16 @@ impl Renderer {
     /// Brings a document a message of another renderer's.
     pub fn brings(&mut self, document: Document, at: u32, posted: &Posted) {
         self.pieces(&posted.bytes(), |bytes, last| ToRenderer::Posted {
+            document,
+            at,
+            bytes,
+            last,
+        });
+    }
+
+    /// Tells a document what its origin's stores have by another.
+    pub fn stores(&mut self, document: Document, at: u32, stores: &Stores) {
+        self.pieces(&stores.bytes(), |bytes, last| ToRenderer::Stores {
             document,
             at,
             bytes,

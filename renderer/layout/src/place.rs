@@ -462,6 +462,19 @@ impl<'a> Laid<'a> {
         finds.collect()
     }
 
+    /// From where to where on the page the line goes that the box of an element stands in, or none for one that is in no line.
+    pub fn line_of(self, r: Ref<Node>) -> Option<[LayoutUnit; 2]> {
+        let found = self.finds(r, Asks::Lines).next()?;
+        let Found::Inline(areas, _, texts) = found else {
+            return None;
+        };
+        let (corner, piece) = (areas[0][0], texts.pieces[0]);
+        let has = |line: &&Line| line.pieces.iter().any(|of| std::ptr::eq(of, piece));
+        let line = texts.lines.iter().find(has)?;
+        let top = corner[1] - piece.at[1] + line.top;
+        Some([top, top + line.height])
+    }
+
     /// The lines of the text that a field shows, or none for an element that is no field.
     pub fn field_lines(self, field: Ref<Node>) -> Option<Lined<'a>> {
         let own = self.own(field)?;

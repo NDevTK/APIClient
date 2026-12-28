@@ -163,7 +163,8 @@ fn event_of(s: &mut Step<'_, '_>, kind: &str, act: &Pointer, related: Value) -> 
         }
         _ if is_of_mouse(kind) => Home::MouseEvent,
         _ => {
-            let pressure = if act.buttons == 0 { 0.0 } else { 0.5 };
+            let is_down = act.buttons != 0 && kind != "contextmenu";
+            let pressure = if is_down { 0.5 } else { 0.0 };
             given.extend([
                 ("pointerId", Value::int(1)),
                 ("pointerType", mouse),
@@ -447,7 +448,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 (Act::Wheel(_), Some(r)) => plan.has("wheel", r, None),
                 (Act::Press(button, _), Some(r)) => {
                     // Nothing is clicked on a scroll bar.
-                    let pressed = if is_off(s, r) || bar.is_some() {
+                    let pressed = if button == 0 && is_off(s, r) || bar.is_some() {
                         Ref::NONE
                     } else {
                         r
@@ -472,7 +473,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let pressed = std::mem::take(&mut pointed::edit(s.mem, document).pressed);
                     let pressed = pressed.some();
                     let on = pressed.and_then(|pressed| common(store, s.mem, pressed, r));
-                    if let Some(on) = on.filter(|_| !is_off(s, r)) {
+                    if let Some(on) = on.filter(|_| button != 0 || !is_off(s, r)) {
                         plan.has(if button == 0 { "click" } else { "auxclick" }, on, None);
                         if button == 0 && clicks == 2 {
                             plan.has("dblclick", on, None);
@@ -498,7 +499,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let Some(kind) = get(s, 0) else {
                 if matches!(act.act, Act::Release(..)) {
                     pointed::edit(s.mem, document).is_quiet = 0;
-                    // What was selected is let go of behind the click.
+                    // What was selected is let go of behind the click, but by the button of the menu, which is for that.
+                    if matches!(act.act, Act::Release(2, _)) {
+                        selection_controller::ends(s.interpreter, s.mem);
+                    }
                     if act.buttons & 1 == 0
                         && selection_controller::is_pressed(s.interpreter, s.mem)
                     {
@@ -645,13 +649,12 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 }
             }
         }
-        BARE => {
-            let then = match act.act {
-                Act::Press(0, _) => PRESSES,
-                _ => TELLS,
-            };
-            s.run(web(store).refocus, [Value::HOLE, Value::int(0)], GOT, then)
-        }
+        BARE => s.run(
+            web(store).refocus,
+            [Value::HOLE, Value::int(0)],
+            GOT,
+            PRESSES,
+        ),
         TAKEN => {
             let found = s.at(GOT);
             if found == Value::NULL {
@@ -663,11 +666,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let is_seen = focus::is_always_seen(states, node::of_value(found));
             let flags = if is_seen { 0 } else { focus::UNSEEN } | focus::PRESSED;
             kept::set_pointed(s.mem, document, true);
-            let then = match act.act {
-                Act::Press(0, _) => PRESSES,
-                _ => TELLS,
-            };
-            s.run(web(store).refocus, [found, Value::int(flags)], GOT, then)
+            s.run(web(store).refocus, [found, Value::int(flags)], GOT, PRESSES)
         }
         // What the event of the last one of the plan does to a select, and to what is selected.
         stage @ (PRESSES | DRAGS | RELEASES) => {
@@ -683,6 +682,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                         s.run(web(store).choice_tells, given, GOT, TELLS)
                     }
                 };
+            }
+            // Another button does nothing to a control, and what is selected goes by it all the same.
+            if matches!(act.act, Act::Press(button, _) if button != 0) {
+                return selects(s, &act, (Goes::Press, at), [GOT, TELLS as usize]);
             }
             if stage == PRESSES && at_date(s, at) {
                 let part = pointed::parts(s.mem, at)[0].unwrap_or(0);

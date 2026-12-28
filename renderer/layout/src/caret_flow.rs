@@ -301,25 +301,23 @@ impl<'a> Walk<'a> {
             (Cursor::Before(r) | Cursor::Behind(r), _) => (r, false),
             (Cursor::In(r), _) => return Some((r, false, beyond(r, is_on))),
         };
-        if is_at {
-            let is_in = matches!(self.seen(r), Seen::Inside(_) | Seen::Table);
-            let to = match self.child(r, is_on).filter(|_| is_in) {
-                Some(child) => ahead(child, is_on),
-                None if is_in => Cursor::In(r),
-                None => beyond(r, is_on),
-            };
-            return Some((r, true, to));
-        }
-        if r == self.root {
+        let r = if is_at {
+            r
+        } else if r == self.root {
             return None;
-        }
-        match self.beside(r, is_on) {
-            Some(next) => self.step(ahead(next, is_on), is_on),
-            None => {
-                let around = shadow::flat_parent(self.laid.store, self.laid.mem, r)?;
-                Some((around, false, beyond(around, is_on)))
-            }
-        }
+        } else if let Some(next) = self.beside(r, is_on) {
+            next
+        } else {
+            let around = shadow::flat_parent(self.laid.store, self.laid.mem, r)?;
+            return Some((around, false, beyond(around, is_on)));
+        };
+        let is_in = matches!(self.seen(r), Seen::Inside(_) | Seen::Table);
+        let to = match self.child(r, is_on).filter(|_| is_in) {
+            Some(child) => ahead(child, is_on),
+            None if is_in => Cursor::In(r),
+            None => beyond(r, is_on),
+        };
+        Some((r, true, to))
     }
 
     /// The runs from a place to the edge of the block, in the order in which they were met, and where the walk is then. `stays`: not over the

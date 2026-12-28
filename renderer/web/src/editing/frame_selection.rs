@@ -365,8 +365,7 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, field: Ref<Node>
     changes(interpreter, mem, state, old, Some(field));
 }
 
-/// This element has the focus by a press, by which another that is a field lets go of the selection of the page: FocusController's
-/// ClearSelectionIfNeeded.
+/// This field has the focus by a press, by which another lets go of the selection of the page.
 pub fn leaves(interpreter: &Interpreter<'_>, mem: &mut Mem, new: Ref<Node>) {
     if let Some(state) = found(interpreter, mem)
         && field(interpreter, mem, state).is_some_and(|field| field != new)

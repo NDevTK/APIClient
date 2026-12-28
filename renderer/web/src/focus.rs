@@ -90,7 +90,11 @@ pub const SCOPE: &[Built] = &[does("activeElement", |call| {
 pub const WINDOW: &[Built] = &[
     steps("focus", 0, |s| {
         let own = frames::value(frames::current(s.interpreter, s.mem));
-        s.run_last(web(s.interpreter.store).views_focus, [own])
+        let caller = s.interpreter.caller;
+        let by = frames::within(s.interpreter, s.mem, caller, |interpreter, mem| {
+            frames::value(frames::current(interpreter, mem))
+        });
+        s.run_last(web(s.interpreter.store).views_focus, [own, by])
     }),
     does("blur", |_| Ok(Value::UNDEFINED)),
 ];
@@ -653,7 +657,9 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             };
             let is_line = states.is_one(new, &["input"]);
             if !new.is_none() && flags & PRESSED != 0 {
-                frame_selection::leaves(s.interpreter, s.mem, new);
+                if frame_selection::takes(states, new) {
+                    frame_selection::leaves(s.interpreter, s.mem, new);
+                }
             } else if !new.is_none() && frame_selection::takes(states, new) {
                 let length = states.written_in(new).len() as u32;
                 frame_selection::enters(s.interpreter, s.mem, new);

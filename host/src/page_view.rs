@@ -34,8 +34,8 @@ use std::collections::HashSet;
 #[derive(Clone)]
 pub struct Picture {
     pub of: Root,
-    /// The page of the tab that it is in.
-    pub top: PageId,
+    /// The document of the tab that it is in.
+    pub top: Root,
     /// Where that is in a frame: the page of its container, and the container's window by the number that this page has for it.
     pub within: Option<(PageId, Navigable)>,
     /// It is that of the picker which is open: see `picker`.
@@ -948,7 +948,7 @@ pub mod tests {
         };
         Picture {
             of: (PageId::for_test(7), Document(1)),
-            top: PageId::for_test(7),
+            top: (PageId::for_test(7), Document(1)),
             within: None,
             is_picker: false,
             memory: Arc::new(memory),
@@ -1195,7 +1195,7 @@ pub mod tests {
             };
             let new = || Picture {
                 of: (PageId::for_test(7), Document(1)),
-                top: PageId::for_test(7),
+                top: (PageId::for_test(7), Document(1)),
                 within: None,
                 is_picker: false,
                 memory: memory.clone(),
@@ -1230,7 +1230,7 @@ pub mod tests {
         memory.write(11 * TILE_BYTES, &[[9; 4]; (TILE * TILE) as usize]);
         view.show(Some(Picture {
             of: (PageId::for_test(7), Document(1)),
-            top: PageId::for_test(7),
+            top: (PageId::for_test(7), Document(1)),
             within: None,
             is_picker: false,
             memory,

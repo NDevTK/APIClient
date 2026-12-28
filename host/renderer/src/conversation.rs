@@ -6,6 +6,7 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, Ground, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::{Finding, Long, Step, Words};
 use apiclient_messages::streams::Comes;
+use apiclient_messages::visit::Input;
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
@@ -252,6 +253,11 @@ impl Conversation {
                 last: true,
                 ..
             }
+            | ToRenderer::Stores {
+                document,
+                last: true,
+                ..
+            }
             | ToRenderer::Pasted {
                 document,
                 last: true,
@@ -263,6 +269,14 @@ impl Conversation {
                 let is_visit = self.paths.get(&page) == Some(&Paths::Visit);
                 assert!(stands && is_visit, "{document:?} has no person before it");
                 *self.inputs.entry(page).or_default() += 1;
+                if let ToRenderer::Input {
+                    input: Input::Stands { document, .. },
+                    ..
+                } = message
+                {
+                    let was = self.pages.insert(*document, page);
+                    assert!(was.is_none(), "{document:?} is known");
+                }
                 return;
             }
             ToRenderer::Joins { document, page, .. }
@@ -286,7 +300,10 @@ impl Conversation {
                 }
                 return;
             }
-            ToRenderer::Content { .. } | ToRenderer::Posted { .. } | ToRenderer::Pasted { .. } => {
+            ToRenderer::Content { .. }
+            | ToRenderer::Posted { .. }
+            | ToRenderer::Stores { .. }
+            | ToRenderer::Pasted { .. } => {
                 return;
             }
             ToRenderer::Commit {
@@ -667,7 +684,7 @@ mod tests {
     use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
-    use apiclient_messages::visit::{Input, Owner, Size};
+    use apiclient_messages::visit::{Owner, Size};
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,

@@ -14,7 +14,7 @@ use apiclient_messages::{List, Str};
 /// what is beyond it here comes from none of ours.
 const MOST: usize = 5 << 20;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Items {
     of: BTreeMap<String, String>,
     /// The units of all keys and values.
@@ -22,7 +22,7 @@ struct Items {
 }
 
 /// The items of each origin, by how it is serialized: those of all local storage, or those of the session storage of a tab.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct StorageAreas {
     all: BTreeMap<String, Items>,
 }

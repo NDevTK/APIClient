@@ -1,8 +1,7 @@
 //! css-pseudo-4 §3 Highlight Pseudo-elements: what of a page is selected, and in which colours that is drawn.
 //!
-//! Residual. Not covered: the line below and above an image that is selected, whose own place alone is tinted; and what is selected in a page
-//! that has not the focus of the person, which Chrome has in grey. The next diffs build: the boxes of a line where its texts are painted; and
-//! whether the window has the focus. Absence shows as: a gap in the ground of a selected line beside an image.
+//! Residual. Not covered: what is selected in a page that has not the focus of the person, which Chrome has in grey. The next diff builds:
+//! whether the window has the focus. Absence shows as: a selection that stays blue as the person goes to the address bar.
 
 use crate::style::Color;
 use renderer_base::hash::Seeded;

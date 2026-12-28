@@ -4,7 +4,7 @@
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
 use crate::windows::{Change, Navigable, Post};
-use crate::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
+use crate::{Bytes, Document, Field, List, Piece, Str, ToRenderer, Wrong};
 
 /// The most bytes of one thing that a page did, and so of a text in it: an item that fills Chrome's quota of 5 Mi units
 /// (renderer/web/src/storage.rs), three bytes each.
@@ -50,6 +50,8 @@ record! {
         pub apart: bool,
         /// Of a document that a frame shows what is around it, or none of the page's own.
         pub within: Option<Within>,
+        /// The other windows that it can reach, each as it is there, and who opened its own.
+        pub others: List<Change, WINDOWS>,
         /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
         /// of the former tells.
         pub seed: u64,
@@ -60,6 +62,9 @@ record! {
 /// How many documents a frame may be in, one in the other.
 pub const DEEPEST: usize = 1000;
 
+/// How many changes tell a document of all windows that it can reach.
+pub const WINDOWS: usize = 1 << 16;
+
 record! {
     /// What a document in a frame knows of the documents around it, which are none of its renderer's.
     pub struct Within {
@@ -67,8 +72,6 @@ record! {
         pub around: List<Str<1024>, DEEPEST>,
         /// Their windows, in the same order.
         pub windows: List<Navigable, DEEPEST>,
-        /// The other windows of the page, each as it is there.
-        pub others: List<Change, DEEPEST>,
         /// HTML §7.1.5 Sandboxing: what the sandboxes around it forbid, as the number of `csp::sandbox::Flags`.
         pub sandbox: u32,
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
@@ -254,6 +257,8 @@ choice! {
         PickerRefused { picker: u32, } = 16,
         /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
         Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
+        /// The window that one of the documents opened is a tab, of these sizes, and the `about:blank` that it shows has this number.
+        Stands { document: Document, window: Navigable, sizes: Window, } = 40,
     }
 }
 
@@ -284,6 +289,8 @@ choice! {
         Release { button: u32, clicks: u32, } = 4,
         /// How far the wheel turns, to the right and down.
         Wheel { by: Place, } = 5,
+        /// It is there though it did not move, since another document had it until now: what it comes into or goes out of by that hears of it.
+        Over = 6,
     }
 }
 
@@ -397,6 +404,11 @@ choice! {
         /// HTML §8.9.1 Simple dialogs: a script of the document stands still until the dialog of this number is answered. `said` is its text, and `first`
         /// what is in the field of a prompt at first.
         Asks { number: u32, kind: Dialog, said: Str<{ DIALOG }>, first: Str<{ DIALOG }>, } = 21,
+        /// The document that the last press of the pointer went to has all that it does until its last button is let go, wherever that is, or no more
+        /// than what is over it: Pointer Events §4 "pointer capture", and what Chrome does by itself for a press in a frame.
+        Captures { is_held: bool, } = 40,
+        /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
+        Closes { window: Navigable, } = 41,
         /// A text is to go to the system's clipboard, which it does for something that the person did in the page just now.
         Copies { text: Str<CLIPBOARD>, } = 43,
     }
@@ -455,6 +467,29 @@ choice! {
     pub enum Area {
         Local = 1,
         Session = 2,
+    }
+}
+
+choice! {
+    /// What the stores of a document's origin have that it did not do itself.
+    pub enum Stores {
+        /// The cookies that a script of it may see, from now on: `Opens::cookies`. So many of the `Did::Cookie` that its page said are in it.
+        Cookies { all: List<Text, 4096>, written: u32, } = 1,
+        /// `Did::Stored` of the document at the address `by`, which another renderer has.
+        Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
+    }
+}
+
+impl Stores {
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Stores, Wrong> {
+        Piece::whole(bytes)
     }
 }
 
@@ -530,6 +565,7 @@ impl Opens {
             charset: Str::new("")?,
             apart: false,
             within: None,
+            others: List::new(Vec::new())?,
             seed: 0,
             secret: [0; 4],
         })

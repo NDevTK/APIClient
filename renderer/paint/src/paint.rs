@@ -1843,10 +1843,20 @@ impl Drawing {
         self.put_with((unit.space, clip), Shape::Rect(to), picture);
         // Of a canvas Chrome 159 shows nothing of it.
         let is_image = own.is_none() && matches!(natural.shows, Pictured::Image(_));
+        let of = unit.shown(laid).of;
         let selected = page.selected.filter(|_| is_image);
-        let selected = selected.and_then(|all| all.of_element(unit.shown(laid).of));
+        let selected = selected.and_then(|all| all.of_element(of));
         if let Some(color) = selected.and_then(|of| of.ground) {
-            self.put((unit.space, clip), Shape::Rect(pixels(at, size)), color);
+            // LayoutReplaced::LocalSelectionVisualRect: as high as its line.
+            let own = laid.own(of).map(|own| own.area[0][1]);
+            let line = laid.line_of(of).zip(own);
+            let (from, high) = match line {
+                Some(([top, bottom], own)) => (top - own, bottom - top),
+                None => (LayoutUnit::ZERO, fragment.size[1]),
+            };
+            let corner = [unit.at[0], unit.at[1] + from];
+            let area = pixels(corner, [fragment.size[0], high]);
+            self.put((unit.space, unit.clip), Shape::Rect(area), color);
         }
     }
 
@@ -2214,6 +2224,7 @@ impl Drawing {
                 };
                 let ends_line = lines[line].pieces.iter().all(|of| {
                     matches!(of.shows, Shows::Inline(_) | Shows::Away)
+                        || matches!(inline.items[of.item as usize], OfText::Aside(_))
                         || of.item_and_unit() <= piece.item_and_unit()
                 });
                 let goes_on = chosen.units[1] > to || chosen.units[1] == to && chosen.goes_on;

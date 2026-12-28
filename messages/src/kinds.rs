@@ -155,6 +155,13 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 19,
+        /// The next bytes of a `visit::Stores` for the document, and whether they are the last, as `Content` has them.
+        Stores {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 40,
         /// The next bytes of a text that the person pastes into the document, and whether they are the last. Nothing else brings a page what is on
         /// the system's clipboard.
         Pasted {

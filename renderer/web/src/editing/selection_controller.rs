@@ -6,6 +6,7 @@
 //! Residual. Not covered: what is selected as something to drag. The next diff builds: drags. Absence shows as: a selected text that stays
 //! where it is while the pointer goes.
 
+use crate::activation;
 use crate::boxes::Port;
 use crate::editing::frame_selection::{self, State, adjusted, order};
 use crate::editing::steps::{self, By, Place};
@@ -265,6 +266,17 @@ fn is_selected(s: &Step<'_, '_>, state: State, place: Place) -> bool {
     }
 }
 
+/// Node::CanStartSelection: a press on what a drag takes with it, a link or an image, leaves what is selected as it is.
+fn begins(s: &Step<'_, '_>, at: Ref<Node>) -> bool {
+    let store = s.interpreter.store;
+    let states = States { store, mem: s.mem };
+    let mut around = std::iter::successors(Some(at), |r| shadow::flat_parent(store, s.mem, *r));
+    let is_element = |r: Ref<Node>| s.mem.get(r).is_a(renderer_dom::Kind::Element);
+    !around.any(|r| {
+        is_element(r) && (states.is_one(r, &["img"]) || activation::link(store, s.mem, r).is_some())
+    })
+}
+
 /// The machine: `A` has the act, as `given` wrote it.
 pub fn selects(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
@@ -277,6 +289,9 @@ pub fn selects(s: &mut Step<'_, '_>) -> Next {
     match (s.stage(), act.kind) {
         (0, Kind::Press) => {
             frame_selection::set_press(s.mem, state, NOTHING);
+            if !begins(s, act.at) {
+                return done;
+            }
             let Some(hit) = need!(hit(s, &act, None)) else {
                 return done;
             };
