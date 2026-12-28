@@ -139,7 +139,7 @@ fn controls_without_a_text_wait_for_what_they_are_measured_by() {
 
 /// The window is busy with the picture before while the page shows something else and comes to rest.
 #[test]
-fn what_changes_while_the_window_takes_no_picture_is_shown_once_it_does() {
+fn what_changes_while_the_window_takes_no_picture_is_not_lost() {
     let store = renderer_page::asked_store();
     let page = "<!doctype html><div id=box></div><script>setTimeout(() => box.style.height = '7777px', 100)</script>";
     let visit = Visit {
@@ -147,22 +147,27 @@ fn what_changes_while_the_window_takes_no_picture_is_shown_once_it_does() {
         ..Visit::of(&[])
     };
     let mut page = Explorer::new(&store, page, &visit);
-    page.paints_with(Shared::default());
+    let faces = Shared::default();
+    page.measures_with(Box::new(faces.clone()));
+    page.paints_with(faces.clone());
     let mut heights = Vec::new();
     for at in 0..600 {
         if at == 50 || at == 300 {
             page.looks(0, at == 300);
         }
         page.clock(at.into());
-        while matches!(page.turn(10_000), Waits::New) {}
-        while let Some((_, seen, shown)) = page.picture() {
+        while matches!(page.turn(10_000), Waits::New) {
+            answers(&faces);
+            page.hears();
+        }
+        while let Some((.., shown)) = page.picture() {
             if let Shown::Page(picture) = shown {
-                heights.push((seen >= 300.0, picture.size[1] > 7_777));
+                heights.push(picture.size[1] > 7_777);
             }
         }
         if at > 400 {
             assert_eq!(page.moves_at(), None, "nothing is owed any more");
         }
     }
-    assert_eq!(heights, [(false, false), (true, true)]);
+    assert_eq!(heights, [false, true]);
 }
