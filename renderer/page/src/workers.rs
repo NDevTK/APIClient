@@ -131,6 +131,10 @@ impl Pages<'_> {
     fn goes_to(&mut self, world: &mut World, agent: u32) {
         world.stack.turn_to(&mut world.mem, agent);
         self.interpreter.stand(&world.mem, Self::path(world));
+        debug_assert!(
+            agent == 0 || self.interpreter.realm == world.mem.get(Self::worker(world, agent)).realm,
+            "a worker was left standing in another realm than its own"
+        );
     }
 
     /// Whether a script of the agent is on its stack and does not stand still.
