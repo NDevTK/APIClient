@@ -1,0 +1,46 @@
+[] 13 true cast,test,fromCharCodeArray,intoCharCodeArray,fromCharCode,fromCodePoint,charCodeAt,codePointAt,length,concat,substring,equals,compare,array,at,put
+cast RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast a aß€😀b RuntimeError: illegal cast
+test 0 0 0 0 1 1 0
+length RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast 1 6 RuntimeError: illegal cast
+equals 0 RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast 1 0 RuntimeError: illegal cast 0 RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast 1 0 RuntimeError: illegal cast 1 1
+compare RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast 0 1 RuntimeError: illegal cast RuntimeError: illegal cast -1 1 1 0
+concat RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast az aß€😀bz RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast
+at 97 223 8364 55357 56832 98 RuntimeError: string offset out of bounds RuntimeError: string offset out of bounds
+point 97 223 8364 128512 56832 98 RuntimeError: string offset out of bounds RuntimeError: string offset out of bounds
+RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: illegal cast
+sub "aß€" "" "ß€😀b" "b" "" "" "" "aß€😀b" "\ud83d" RuntimeError: illegal cast RuntimeError: illegal cast
+code "\u0000" "A" "B" "￿" "\ud800" "A" "😀" "􏿿" "RuntimeError: Invalid code point 1114112" "RuntimeError: Invalid code point 4294967295" "\ud800"
+into 6 0 97 223 8364 55357 56832 98 0 RuntimeError: array element access out of bounds RuntimeError: array element access out of bounds 0 RuntimeError: array element access out of bounds RuntimeError: illegal cast RuntimeError: illegal cast RuntimeError: dereferencing a null pointer RuntimeError: illegal cast
+from "aß€😀b" "\u0000aß€😀b\u0000" "" "" "RuntimeError: array element access out of bounds" "RuntimeError: array element access out of bounds" "RuntimeError: array element access out of bounds" "RuntimeError: array element access out of bounds" RuntimeError: dereferencing a null pointer
+CompileError: WebAssembly.Module(): Imported builtin function "wasm:js-string" "length" has incorrect signature @+98
+CompileError: WebAssembly.Module(): Imported builtin function "wasm:js-string" "cast" has incorrect signature @+98
+[{"module":"wasm:js-string","name":"nope","kind":"function"}] ok
+[{"module":"wasm:js-string","name":"nope","kind":"function"}] TypeError: WebAssembly.Instance(): Import #0 "wasm:js-string": module is not an object or function
+[{"module":"wasm:js-string","name":"cast","kind":"function"}] ok
+[{"module":"wasm:js-string","name":"length","kind":"global"}] ok
+[] ok
+[] ok
+[] ok
+[] ok
+[] ok
+[] ok
+[] ok
+[] ok
+undefined: undefined
+[{"module":"wasm:js-string","name":"cast","kind":"function"}] TypeError: WebAssembly.Instance(): Imports argument must be present and must be an object
+builtins,has importedStringConstants,importedStringConstants
+["hé€","two",""] [] ["hé€","two",""] false
+CompileError: WebAssembly.Module(): String constant import #0 "q" must be an immutable global subtyping externref @+98
+CompileError: WebAssembly.Module(): String constant import #0 "q" must be an immutable global subtyping externref @+98
+CompileError: WebAssembly.Module(): String constant import #0 "q" must be an immutable global subtyping externref @+98
+CompileError: WebAssembly.Module(): String constant import #0 "q" must be an immutable global subtyping externref @+98
+[{"module":"other","name":"q","kind":"global"}] TypeError: WebAssembly.Instance(): Import #0 "other": module is not an object or function
+[{"module":"other","name":"q","kind":"global"}] ok
+CompileError: WebAssembly.Module(): String constant import #0 "cast" must be an immutable global subtyping externref @+98
+[{"module":"5","name":"q","kind":"global"}] TypeError: WebAssembly.Instance(): Imports argument must be present and must be an object
+[] ok
+[]
+3 1 1
+0 1 3 bc 1 RuntimeError: illegal cast ab true function 0() { [native code] } true TypeError: y.len is not a constructor
+4 RuntimeError: illegal cast
+20004 xĀxx 256 1 -1 40008

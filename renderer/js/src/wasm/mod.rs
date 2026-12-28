@@ -4,6 +4,7 @@
 mod aggregate;
 mod call;
 mod constant;
+mod js_string;
 mod link;
 mod modules;
 mod run;
@@ -12,7 +13,7 @@ mod thrown;
 pub use aggregate::{Array, Struct};
 pub use call::{Into, NATIVE, exported, give, give_to, places, reference, runs, shown};
 pub use link::{held, instantiate, object_under};
-pub use modules::{Compiled, Made, Modules};
+pub use modules::{Compiled, Made, Modules, options_named};
 use run::{Rest, run};
 pub use thrown::{Exception, Tag};
 
@@ -22,7 +23,7 @@ use crate::object::tag;
 use crate::realm::Realm;
 use crate::store::Store;
 use renderer_heap::{List, Mem, Ref, Value, record};
-use renderer_wasm::{Limits, Signature, Type};
+use renderer_wasm::{Builtin, Limits, Signature, Type};
 
 record! {
     /// §4.2.6 "Module Instances". Its functions, tables, memories and globals are the records of those, in the order of their numbers.
@@ -48,7 +49,8 @@ record! {
 record! {
     /// §4.2.7 "Function Instances": of an instance, or a function of JavaScript.
     pub struct Function = 144 {
-        gap: u16,
+        /// One more than the number of the `Builtin` that it is, or 0. Such a one is of no instance and has no callee.
+        pub builtin: u16,
         /// Its number in the instance's module.
         pub index: u32,
         /// None for one of JavaScript, which is the callee.
@@ -185,6 +187,12 @@ impl Function {
         r
     }
 
+    pub fn of_builtin(mem: &mut Mem, builtin: Builtin, signature: u32) -> Ref<Function> {
+        let r = Function::of_callee(mem, Value::HOLE, signature);
+        mem.edit(r).builtin = builtin as u16 + 1;
+        r
+    }
+
     pub fn signature<'s>(mem: &Mem, store: &'s Store, r: Ref<Function>) -> &'s Signature {
         store.wasm.types.signature(mem.get(r).signature)
     }
@@ -219,18 +227,20 @@ impl Activation {
 impl Memory {
     /// A memory of zeros with so many pages, or none where there is no room for them.
     pub fn new(mem: &mut Mem, limits: Limits) -> Option<Ref<Memory>> {
-        if limits.least > MOST_PAGES {
-            return None;
-        }
-        let most = limits.most.unwrap_or(u32::MAX);
-        let room = most.min(MOST_PAGES).max(limits.least);
-        let bytes = Bytes::of_memory(mem, limits.least * PAGE, room * (PAGE / 8));
+        let least = u32::try_from(limits.least).ok();
+        let least = least.filter(|least| *least <= MOST_PAGES)?;
+        // More than fit are as many as one can never have.
+        let most = limits.most.unwrap_or(u64::MAX);
+        let most = u32::try_from(most).unwrap_or(u32::MAX);
+        let room = most.min(MOST_PAGES).max(least);
+        let bytes = Bytes::of_memory(mem, least * PAGE, room * (PAGE / 8));
         if limits.is_shared {
             Bytes::share(mem, bytes);
             mem.edit(bytes).most = most.min(MOST_PAGES) * PAGE;
         }
         let (r, new) = mem.make::<Memory>(0);
         (new.most, new.bytes) = (most, bytes);
+        new.is_wide = limits.is_wide.into();
         (new.buffer, new.object) = (Value::HOLE, Value::HOLE);
         Some(r)
     }
@@ -303,9 +313,10 @@ impl Memory {
 
 impl Table {
     /// One without elements yet.
-    pub fn new(mem: &mut Mem, of: Type, most: Option<u64>) -> Ref<Table> {
+    pub fn new(mem: &mut Mem, of: Type, most: Option<u64>, is_wide: bool) -> Ref<Table> {
         let (r, new) = mem.make::<Table>(0);
         (new.of, new.most) = (of.number(), most.unwrap_or(u64::MAX));
+        new.is_wide = is_wide.into();
         new.object = Value::HOLE;
         r
     }
