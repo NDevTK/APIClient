@@ -507,7 +507,7 @@ fn to_text(call: &mut super::Call<'_, '_>) -> Result<Value, super::Stop> {
         let id = object.own_cell(function::CODE).as_int().expect("its code");
         let (source, number) = store.source_of(id as u32);
         let of = &source.tree.functions[number as usize];
-        let whole = Value::name(store.intern(renderer_base::Text::clone(&source.text)).0);
+        let whole = Value::name(source.whole(store).0);
         return Ok(text::cut(store, call.mem, whole, of.from, of.to - of.from));
     }
     let name = match object.class() {
