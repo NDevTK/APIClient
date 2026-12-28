@@ -1,8 +1,7 @@
 //! A window with no screen, for a test: `run`'s place taken at the `Shell` boundary by a script of what a person does.
 //! What an act may do is what the person's may. Only who starts the process names a script: one act a line, but for blank lines and those
 //! that begin with `#`:
-//!   wait <milliseconds>
-//!   drawn                                the acts behind it wait until the page is in the window, with what is in its frames
+//!   wait <milliseconds> | drawn          drawn: until the page is in the window, with what is in its frames
 //!   resize <width> <height>              the window's inner area, in pixels
 //!   move <x> <y>                         the pointer, in window pixels
 //!   press | release [secondary | auxiliary]   a button of the pointer, the primary one where none is named
