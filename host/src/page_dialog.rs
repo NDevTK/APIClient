@@ -23,7 +23,7 @@ use crate::file_chooser::PAGE;
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
 use crate::screen::{BLUE, CHOSEN, FAINT, INK, MUTED, PAPER};
-use crate::solving::Root;
+use crate::solving::{PageId, Root};
 use crate::text_edit::TextEdit;
 
 /// What the window shows of one.
@@ -106,6 +106,8 @@ pub enum By {
     Files(Asker),
     /// A document, for what its page's site may not have by itself: see `permission_store`.
     Permission(Asker, Permission),
+    /// The zone, whether the person waits for a page that does not answer: see `solving::silent`.
+    Silent(PageId),
 }
 
 /// What waits for credentials.
@@ -126,6 +128,7 @@ impl By {
             | By::Site
             | By::SignIn(_)
             | By::Files(_)
+            | By::Silent(_)
             | By::Permission(..) => None,
         }
     }
@@ -148,6 +151,26 @@ pub fn asks_for(what: Permission, origin: &PermittedOrigin) -> Shown {
         ok: "Allow",
         cancel: Some("Block"),
         is_question: true,
+        on: None,
+        fields: Vec::new(),
+        at: 0,
+        rows: None,
+    }
+}
+
+/// The box over a page that does not answer, in the words of Chrome's (chrome/browser/ui/views/hung_renderer_view.cc). `frame`: the host of the
+/// document in it that does not, where that is not its own, and the title of the page.
+pub fn waits(frame: Option<(&str, &str)>) -> Shown {
+    let mut said = "You can wait for it to become responsive or exit the page.".to_owned();
+    if let Some((host, title)) = frame {
+        said += &format!("\n{host}, in {title}.");
+    }
+    Shown {
+        title: "Page Unresponsive".to_owned(),
+        said,
+        ok: "Wait",
+        cancel: Some("Exit page"),
+        is_question: false,
         on: None,
         fields: Vec::new(),
         at: 0,
