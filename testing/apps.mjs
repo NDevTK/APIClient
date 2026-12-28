@@ -149,8 +149,9 @@ function runsOf(body) {
   return body?.text ?? [];
 }
 
-/* What stands in the parts of a request that a path computed or did not have, and in the values of its body, each `known`, `example` or `made up`; and
- * its body as JSON, with that in it, where it is such a one. */
+/* What stands in the parts of a request that a path computed or did not have, and in the values of its body, each `known`, `example` or `made up`;
+ * its body as JSON, with that in it, where it is such a one; and the fields of the body, by their names. A member that an object of a caller's has
+ * for no more than that something asked for it, whose value nobody had, is no field. */
 function written(record) {
   const holes = new Map(record.holes.map((of) => [of.run, of]));
   const worst = (runs, first) => {
@@ -161,18 +162,22 @@ function written(record) {
   let at = record.method.length;
   const address = record.address.flatMap((of, i) => (of.from.length ? [worst([of], at + i)] : []));
   at += record.address.length + record.headers.reduce((sum, [, runs]) => sum + runs.length, 0);
-  const values = [];
+  const [values, fields] = [[], []];
+  const named = (runs) => runs.every((run) => run.text !== null) && runs.map((run) => run.text).join('');
+  const key = (path) => path?.split('/').at(-1).replaceAll('~1', '/').replaceAll('~0', '~');
   if (record.body?.entries) {
     for (const { name, runs, file } of record.body.entries) {
+      fields.push(named(name));
       values.push(worst(runs, at + name.length));
       at += name.length + runs.length + (file?.length ?? 0);
     }
   }
-  if (!record.body?.nodes) return { address, values, json: null, isOpen: false };
+  if (!record.body?.nodes) return { address, values, fields: fields.filter(Boolean), json: null, isOpen: false };
   let json = '';
   const open = [];
-  for (const { name, is, runs, count } of record.body.nodes) {
+  for (const { name, is, runs, count, open: isOpen } of record.body.nodes) {
     const holder = open.at(-1);
+    const own = name && named(name);
     if (holder?.isBehind) json += ',';
     if (holder) [holder.left, holder.isBehind] = [holder.left - 1, true];
     if (name) json += `${JSON.stringify(text(name, at))}:`;
@@ -180,17 +185,21 @@ function written(record) {
     if (runs) {
       const [kind, value] = [is ?? holes.get(at).kind, text(runs, at)];
       json += kind === 'Text' ? JSON.stringify(value) : value;
-      values.push(worst(runs, at));
+      const how = worst(runs, at);
+      values.push(how);
+      const isAsked = holder?.isOpen && how === 'made up' && runs.some((run) => run.from.some(([, place]) => key(place) === own));
+      if (!isAsked) fields.push(own);
       at += runs.length;
     } else {
+      if (!(holder?.isOpen && isOpen && !count)) fields.push(own);
       json += is === 'list' ? '[' : '{';
-      open.push({ end: is === 'list' ? ']' : '}', left: count, isBehind: false });
+      open.push({ end: is === 'list' ? ']' : '}', left: count, isBehind: false, isOpen });
     }
     while (open.at(-1)?.left === 0) json += open.pop().end;
   }
   const [root] = record.body.nodes;
   /* An argument that is sent as it is, or an object that has members of a caller's. */
-  return { address, values, json, isOpen: record.body.nodes.some((of) => of.open) || (root.is === null && json === '{}') };
+  return { address, values, fields: fields.filter(Boolean), json, isOpen: record.body.nodes.some((of) => of.open) || (root.is === null && json === '{}') };
 }
 
 /* The numbers of a table, by what they are of. */
@@ -218,12 +227,8 @@ function read(records, endpoints, app, scripts, most) {
     }
     if (!named.has(best)) named.set(best, record.at);
     if (record.body) bodies.add(best);
-    if (record.body?.nodes || record.body?.entries) {
-      const own = (record.body.nodes ?? record.body.entries).map((of) => of.name ?? []);
-      const known = own.filter((name) => name.length && name.every((run) => run.text !== null)).map((name) => name.map((run) => run.text).join(''));
-      fields.set(best, new Set([...fields.get(best) ?? [], ...known]));
-    }
     const says = written(record);
+    if (record.body?.nodes || record.body?.entries) fields.set(best, new Set([...fields.get(best) ?? [], ...says.fields]));
     /* The one whose body has the most values, and of those the one with the fewest that are made up. */
     const madeUp = (of) => [...of.address, ...of.values].filter((how) => how === 'made up').length;
     const saysMost = (of) => [of.record.body ? 1 + of.says.values.length : 0, -madeUp(of.says)];

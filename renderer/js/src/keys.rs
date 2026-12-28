@@ -240,7 +240,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
                 (true, true) => Next::Return(s.at(OUT)),
             }
         }
-        // The members that another text has there. Those that the path was given before are among the names already.
+        // The members that another text has there. Some of those that the path was given before are among the names already.
         7 => {
             let out = *s.mem.get(s.row(OUT)).cells;
             let known: Vec<Value> = (0..out.len()).filter_map(|i| out.get(s.mem, i)).collect();
