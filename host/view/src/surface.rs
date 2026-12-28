@@ -210,6 +210,8 @@ pub struct ApiRow {
     pub strays: u32,
     /// What its path was asked on its way.
     pub asked: Trail,
+    /// The path that said it last, where a page of this session did.
+    pub made: Option<MadeBy>,
     pub door: String,
     pub attacker: Option<AttackerRoots>,
     /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.
@@ -232,6 +234,14 @@ pub struct ApiRow {
     pub sent_here: SentHere,
     /// How many times the runs asked for it, as of the row's last statement: at least so many.
     pub sightings: u64,
+}
+
+/// Where a request can be made again: a page, a document of its solver, and the number of the record there. It names nothing to anybody else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MadeBy {
+    pub page: u64,
+    pub document: u32,
+    pub record: u32,
 }
 
 impl ApiRow {

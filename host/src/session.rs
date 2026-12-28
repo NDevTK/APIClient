@@ -2505,6 +2505,12 @@ impl Session {
                     );
                 }
             }
+            solving::Said::Composed(number, of) => {
+                eprintln!(
+                    "[host] @COMPOSED {}",
+                    json_object!("url": &document.url, "number": number, "what": format!("{of:?}"))
+                );
+            }
             solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
                 json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))

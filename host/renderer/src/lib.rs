@@ -12,7 +12,7 @@ pub use requests::{Answer, Asked, Comes, Reply};
 
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
-use apiclient_messages::records::Long;
+use apiclient_messages::records::{Compose, Long};
 use apiclient_messages::visit::{Content, Input, Opens, Size, Stores, Window};
 use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
@@ -230,6 +230,15 @@ impl Renderer {
         self.pieces(text.as_bytes(), |bytes, last| ToRenderer::Pasted {
             document,
             at,
+            bytes,
+            last,
+        });
+    }
+
+    /// Has the page's own code make a request of a record again.
+    pub fn composes(&mut self, document: Document, compose: &Compose) {
+        self.pieces(&compose.bytes(), |bytes, last| ToRenderer::Compose {
+            document,
             bytes,
             last,
         });

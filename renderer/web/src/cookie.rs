@@ -263,6 +263,23 @@ fn without(mem: &mut Mem, list: List, row: &Row) -> List {
     }
 }
 
+/// Gives the document whose scripts did not run yet these in the place of what the visit found. What `document.cookie` reads then.
+pub fn anew(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) -> String {
+    let r = cookies(interpreter, mem);
+    let of = mem.edit(r);
+    (of.found, of.written) = (List::default(), List::default());
+    fill(interpreter, mem, found);
+    let Some(address) = Address::of(interpreter, mem) else {
+        return String::new();
+    };
+    let found = Row::all(mem, *mem.get(r).found);
+    let now = interpreter.now(mem) / 1000.0;
+    let store = interpreter.store;
+    let whole = said(store, mem, found, &address.path, now);
+    let whole = whole.map(|whole| text::whole(store, mem, whole).to_string());
+    whole.unwrap_or_default()
+}
+
 /// Has the document whose realm runs find these from now on, in which are so many of what the scripts of the page set. What they set since then
 /// stands as they did, and so does what this document does not see, for others that share it.
 pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, found: &[String], written: u32) {
