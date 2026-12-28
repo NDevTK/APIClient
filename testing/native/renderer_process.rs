@@ -16,7 +16,7 @@ use apiclient_messages::records::{
 };
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Area, Delta, Did, How, Input, Item, Opens, Owner, Size, Target, Window, Zoom,
+    Area, Bounds, Delta, Did, How, Input, Item, Opens, Owner, Size, Target, Window, Zoom,
 };
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, Filter, List, Mode, On, Paths,
@@ -801,6 +801,7 @@ fn a_visit_finds_what_another_left() {
         policy: Str::new("").expect("short"),
         download: None,
         is_behind: false,
+        popup: None,
         other: None,
     };
     let expected = [
@@ -846,10 +847,16 @@ fn a_visit_finds_what_another_left() {
             page: size(700, 500),
             zoom: Zoom::ONE,
             scale: Zoom::ONE,
-            whole: size(710, 600),
+            whole: Bounds {
+                left: -5,
+                top: 7,
+                width: 710,
+                height: 600,
+            },
             screen: size(1600, 900),
             owner: Owner::NONE,
             is_hidden: false,
+            is_popup: false,
         },
         referrer: text("https://b.test/"),
         cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),

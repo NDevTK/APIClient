@@ -457,6 +457,7 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
         replaces: false,
         is_alone: has("noopener") || has("noreferrer") || window == "_blank" && !has("opener"),
         is_behind: false,
+        popup: None,
         window,
         policy,
         download: get(r, "download"),

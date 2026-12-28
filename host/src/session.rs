@@ -9,9 +9,9 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{
-    Act as OfPointer, Area, Brand, Browser, Delta, Dialog, Did, Hints, How, Input, Key as OfKey,
-    Keys, LONGEST, Menu, Opens, Owner, Picks, Pointer, Policy, Size, Stores, Target, Window,
-    Within, Zoom,
+    Act as OfPointer, Area, Bounds, Brand, Browser, Delta, Dialog, Did, Hints, How, Input,
+    Key as OfKey, Keys, LONGEST, Menu, Opens, Owner, Picks, Pointer, Policy, Size, Stores, Target,
+    Window, Within, Zoom,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -26,7 +26,7 @@ use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
 use apiclient_window::clipboard::{self, Contents, Selection, Stamp};
-use apiclient_window::{Display, Key, Modifiers, Rect};
+use apiclient_window::{Display, Key, Modifiers};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
@@ -109,6 +109,8 @@ enum Then {
 /// What stands in a tab, which is all that another one has of its own.
 struct Tab {
     window: WindowId,
+    /// It is a popup, whose page has none of the bars: HTML §7.2.2.5.
+    is_popup: bool,
     /// The document that the person has there.
     solved: Option<Root>,
     /// What of that says which tabs reach this one: see `opener_policy::parts`.
@@ -149,6 +151,7 @@ impl Tab {
     fn new(window: WindowId) -> Tab {
         Tab {
             window,
+            is_popup: false,
             solved: None,
             stands: None,
             icon: TabIcon::default(),
@@ -339,19 +342,24 @@ impl View {
     fn window(&self, zoom: f64) -> Option<Window> {
         let [width, height] = self.areas[0];
         let display = self.display.filter(|_| width > 0 && height > 0)?;
-        let size = |of: Rect| Size {
-            width: of.width.round() as u32,
-            height: of.height.round() as u32,
-        };
         Some(Window {
             page: Size { width, height },
             // A product of single floats, as Chrome's is.
             zoom: Zoom::near(f64::from(display.scale_factor as f32 * zoom as f32)),
             scale: Zoom::near(display.scale_factor),
-            whole: size(display.outer),
-            screen: size(display.monitor),
+            whole: Bounds {
+                left: display.outer.x.round() as i32,
+                top: display.outer.y.round() as i32,
+                width: display.outer.width.round() as u32,
+                height: display.outer.height.round() as u32,
+            },
+            screen: Size {
+                width: display.monitor.width.round() as u32,
+                height: display.monitor.height.round() as u32,
+            },
             owner: Owner::NONE,
             is_hidden: false,
+            is_popup: false,
         })
     }
 }
@@ -1323,6 +1331,7 @@ impl Session {
             None => (None, self.window_name(tab)),
         };
         window.is_hidden = tab != self.tabs.active();
+        window.is_popup = self.tabs[tab].is_popup;
         match &within {
             Some((_, (size, zoom, owner))) => {
                 (window.page, window.zoom, window.owner) = (size.clone(), *zoom, *owner);
@@ -1493,6 +1502,14 @@ impl Session {
                 }
                 return;
             }
+            Did::Places { .. } => {
+                // Its window is that of the other tabs too, and stays as it is, which the page is told.
+                if let Some(tab) = self.tab_of((page, of)) {
+                    self.tabs[tab].told = None;
+                    self.resize();
+                }
+                return;
+            }
             Did::Turns { by } => return self.solving.turns(page, of, by),
             Did::Passes {
                 act,
@@ -1632,6 +1649,7 @@ impl Session {
             | Did::Closes { .. }
             | Did::MayLeave { .. }
             | Did::Saves { .. }
+            | Did::Places { .. }
             | Did::LeavesKey { .. }
             | Did::LeavesWheel { .. }
             | Did::Stops
@@ -2098,6 +2116,7 @@ impl Session {
                     replaces: true,
                     window: Str::new("").expect("it is short"),
                     is_behind: false,
+                    popup: None,
                     policy: Str::new("").expect("it is short"),
                     download: None,
                     other: None,
@@ -2253,7 +2272,11 @@ impl Session {
         let was = self.tabs.active();
         let name = Some(&to.window[..]).filter(|name| !name.eq_ignore_ascii_case("_blank"));
         let window = self.solving.named_tab(name.unwrap_or_default());
-        let tab = self.tabs.add(Tab::new(window), opened);
+        let tab = Tab {
+            is_popup: to.popup.is_some(),
+            ..Tab::new(window)
+        };
+        let tab = self.tabs.add(tab, opened);
         self.comes_to_front(was);
         self.page_navigates(tab, to, document);
         if self.tabs[tab].solved.is_none() && !self.tabs[tab].history.is_loading() {
@@ -2275,7 +2298,10 @@ impl Session {
         };
         let zoom = self.zooms.factor("about:blank");
         let window = self.view.as_ref().and_then(|view| view.window(zoom));
-        let window = window.unwrap_or(Window::COMMON);
+        let window = Window {
+            is_popup: opened.popup.is_some(),
+            ..window.unwrap_or(Window::COMMON)
+        };
         let area = self.view.as_ref().map_or([0; 2], |view| view.areas[0]);
         let origin = opened.document.origin.clone();
         // Its renderer was told that it has no hold on such a window.
@@ -2294,6 +2320,7 @@ impl Session {
             is_initial: true,
         };
         let tab = Tab {
+            is_popup: window.is_popup,
             solved: Some(root),
             stands: Some(stands),
             session: by.session.clone(),
@@ -2856,7 +2883,10 @@ impl Session {
             let of = &mut self.tabs[tab];
             let was = of.told.clone();
             let new = match tab == active {
-                true => window.clone(),
+                true => window.clone().map(|now| Window {
+                    is_popup: of.is_popup,
+                    ..now
+                }),
                 // It keeps its size until it comes again.
                 false => was.clone().map(|was| Window {
                     is_hidden: true,
