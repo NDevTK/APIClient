@@ -3,7 +3,7 @@
 use crate::requests::{Asked, Asking, is_first_of_worker};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
-use apiclient_messages::picture::{Frame, Ground, TILES, Tile, UNSHOWN};
+use apiclient_messages::picture::{Frame, Ground, TILES, UNSHOWN};
 use apiclient_messages::records::{Composed, Content, Finding, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::visit::Input;
@@ -141,6 +141,42 @@ enum Asks {
     Nothing,
     Asked,
     Has,
+}
+
+/// Whether each place among the parts of a frame that it names is one that it has: the window looks there without another look. Every field stands
+/// here, so that one more is not forgotten. The others are numbers, of which the window takes any.
+fn names_what_it_has(frame: &Frame) -> bool {
+    let Frame {
+        scrollers,
+        layers,
+        tiles,
+        backdrops,
+        embeds,
+        number: _,
+        at: _,
+        width: _,
+        height: _,
+        left: _,
+        top: _,
+        wheels: _,
+        across: _,
+        down: _,
+        thumb: _,
+        track: _,
+        holds: _,
+        ground: _,
+    } = frame;
+    // Each is moved by one that is before it, so that no two move each other.
+    let stands = |on: &Ground, before: usize| match on {
+        Ground::Window | Ground::Page => true,
+        Ground::Scroller { at } => (*at as usize) < before,
+    };
+    let is_layer = |of: u32| (of as usize) < layers.len();
+    (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
+        && layers.iter().all(|of| stands(&of.on, scrollers.len()))
+        && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
+        && backdrops.iter().all(|of| is_layer(of.layer))
+        && embeds.iter().all(|of| is_layer(of.layer))
 }
 
 impl Conversation {
@@ -637,19 +673,7 @@ impl Conversation {
         let [last, shown] = self.frames.entry(document).or_default();
         let is_next = last.checked_add(1) == Some(frame.number);
         let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
-        let layers = frame.layers.len();
-        let is_there =
-            |tile: &Tile| (tile.place as usize) < TILES && (tile.layer as usize) < layers;
-        // Each is moved by one that is before it, so that no two move each other.
-        let stands = |on: &Ground, before: usize| match on {
-            Ground::Window | Ground::Page => true,
-            Ground::Scroller { at } => (*at as usize) < before,
-        };
-        let scrollers = frame.scrollers.iter().enumerate();
-        let is_moved = scrollers.into_iter().all(|(at, of)| stands(&of.on, at))
-            && (frame.layers.iter()).all(|of| stands(&of.on, frame.scrollers.len()))
-            && (frame.embeds.iter()).all(|of| (of.layer as usize) < layers);
-        if !is_next || !is_in_time || !is_moved || !frame.tiles.iter().all(is_there) {
+        if !is_next || !is_in_time || !names_what_it_has(frame) {
             return Err(Broken::Frame(frame.number));
         }
         *last = frame.number;

@@ -8,7 +8,9 @@
 #[path = "hosts.rs"]
 mod hosts;
 
-use apiclient_messages::picture::Frame;
+use apiclient_messages::picture::{
+    Area, Backdrop, Cut, Embed, Frame, Ground, Layer, Number, Scroller, Step, Tile,
+};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
@@ -635,6 +637,10 @@ fn renderer() -> ! {
     if let Some(own) = address.strip_suffix("/left") {
         speaks_as_a_left_one(&mut channel, reader, own);
     }
+    if let Some((own, place)) = address.split_once("/pictures") {
+        let place = place.parse().expect("the place of a lie");
+        shows_pictures(&mut channel, reader, own, place);
+    }
     if let Some(own) = address.strip_suffix("/presses") {
         passes_presses(&mut channel, reader, own, true);
     }
@@ -891,6 +897,156 @@ fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, o
     }
 }
 
+/// Pictures of which the window finds what they name, or that end their renderer, and whether it goes on behind them.
+const PICTURES: [(&str, bool); 3] = [
+    ("numbers as large as they go", true),
+    ("a filter of a layer that there is not", false),
+    ("a frame in a layer that there is not", false),
+];
+
+/// The picture of this number that the lie at this place among `PICTURES` has.
+fn lying_picture(place: usize, number: u32) -> ToHost {
+    fn all<T: Clone, const N: usize>(of: T) -> List<T, N> {
+        List::new(vec![of; N]).expect("as many as there may be")
+    }
+    let far = Area {
+        left: 0,
+        top: 0,
+        right: u32::MAX,
+        bottom: u32::MAX,
+    };
+    let most = Number(f32::MAX);
+    let mut said = drawn(number);
+    let ToHost::Drawn { frame, .. } = &mut said else {
+        unreachable!("it was just made");
+    };
+    let backdrop = |layer: u32| Backdrop {
+        layer,
+        area: far.clone(),
+        map: [most; 6],
+        steps: all(Step::Blur { sigma: most }),
+    };
+    let embed = |layer: u32, at: Number| Embed {
+        layer,
+        window: Navigable(1),
+        at: [at; 2],
+        width: u32::MAX,
+        height: u32::MAX,
+        cut: far.clone(),
+        is_masked: true,
+    };
+    let layer = |on: Ground| Layer { on, opacity: most };
+    match place {
+        0 => {
+            let most_of = if number % 2 == 0 { u32::MAX } else { 1 << 31 };
+            (frame.width, frame.height) = (most_of, most_of);
+            (frame.left, frame.top, frame.wheels) = (most_of, most_of, u32::MAX);
+            (frame.across, frame.down) = (number * 300, number * 300);
+            let scrollers = (0..16).map(|at| Scroller {
+                number: at,
+                on: match at {
+                    0 => Ground::Page,
+                    _ => Ground::Scroller { at: at - 1 },
+                },
+                port: far.clone(),
+                cut: Cut {
+                    area: far.clone(),
+                    corners: [most; 4],
+                },
+                width: u32::MAX,
+                height: u32::MAX,
+                left: most_of,
+                top: most_of,
+            });
+            frame.scrollers = List::new(scrollers.collect()).expect("as many as there may be");
+            let layers = (0..32).map(|at| layer(Ground::Scroller { at: at % 16 }));
+            let layers = layers.chain([layer(Ground::Page), layer(Ground::Window)]);
+            frame.layers = List::new(layers.skip(2).collect()).expect("as many as there may be");
+            let tiles = (0..320).map(|place| Tile {
+                place,
+                column: if place % 3 == 0 { u32::MAX } else { place },
+                row: if place % 5 == 0 { most_of / 256 } else { 0 },
+                layer: place % 32,
+            });
+            frame.tiles = List::new(tiles.collect()).expect("as many as there may be");
+            frame.backdrops = all(backdrop(number % 32));
+            frame.embeds = all(embed(
+                31,
+                if number % 2 == 0 {
+                    most
+                } else {
+                    Number(f32::MIN)
+                },
+            ));
+            frame.holds = all(far);
+        }
+        1 => {
+            frame.layers = List::new(vec![layer(Ground::Page)]).expect("short");
+            frame.backdrops = List::new(vec![backdrop(1)]).expect("short");
+        }
+        _ => {
+            frame.layers = List::new(vec![layer(Ground::Page)]).expect("short");
+            frame.embeds = List::new(vec![embed(1, Number(0.0))]).expect("short");
+        }
+    }
+    said
+}
+
+/// The page has one picture after the other, each once the window showed the one before it.
+fn shows_pictures(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    place: usize,
+) -> ! {
+    for number in 1..=4 {
+        // Where it lied, the zone may be gone by now.
+        let _ = channel.write_all(&frame(&lying_picture(place, number)));
+        let is_it = |message: &ToRenderer| matches!(message, ToRenderer::Shown { frame, .. } if *frame == number);
+        while !next(channel, &mut reader, is_it) {}
+    }
+    let _ = channel.write_all(&frame(&ask(1, &format!("{own}/after"))));
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// The window has what a renderer drew, whatever the picture says of itself.
+fn a_picture_ends_no_window(
+    programs: &Programs,
+    place: usize,
+    goes_on: bool,
+) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let path = format!("/pictures{place}");
+    let mut host = Host::start(programs, &path[1..], Arc::new(answer), &path, has);
+    host.person("resize 1200 800\nmove 200 300\nwheel 0 100\n");
+    loop {
+        match host.next(Duration::from_secs(30)) {
+            Some(Seen::Asked(path)) if path == "/after" => {
+                return match goes_on {
+                    true => host.stop(),
+                    false => Err("the renderer goes on".to_owned()),
+                };
+            }
+            Some(Seen::Said(line)) if line.contains("@PAGEGONE") => {
+                return match goes_on {
+                    true => Err(line),
+                    false => host.stop(),
+                };
+            }
+            Some(Seen::Ended(status)) => {
+                return Err(host.states(format!("the host ended with {status}")));
+            }
+            None => return Err(host.states("nothing came of it".to_owned())),
+            Some(_) => {}
+        }
+    }
+}
+
 /// The page of a tab passes each press on to its frame, whose document is of another site, and that passes it to every window that it knows by a
 /// number. Each asks for something by the first press that it hears of, and the page for something else by the same one again.
 fn passes_presses(
@@ -900,6 +1056,7 @@ fn passes_presses(
     is_tabs: bool,
 ) -> ! {
     use apiclient_messages::visit::{Act as OfPointer, Owner, Place, Size, Zoom};
+    use apiclient_messages::windows::Change;
     let far = own.replace("localhost", "far.test");
     let (mut request, mut heard) = (0, Vec::new());
     if is_tabs {
@@ -1333,6 +1490,11 @@ fn main() {
     if let Err(why) = a_left_document_is_not_heard(&programs) {
         failed.push(format!("a document that its frame has left: {why}"));
     }
+    let pictures: Vec<_> = PICTURES.iter().enumerate().collect();
+    failed.extend(all(3, &pictures, |(place, (what, goes_on))| {
+        let result = a_picture_ends_no_window(&programs, *place, *goes_on);
+        result.map_err(|why| format!("a picture with {what}: {why}"))
+    }));
     if let Err(why) = a_press_goes_into_frames_alone(&programs) {
         failed.push(format!("a frame that passes a press out: {why}"));
     }
