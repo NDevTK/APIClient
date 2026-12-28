@@ -92,6 +92,9 @@ impl<'s> Opened<'s> {
                 Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                     renderer_js::read(store, world, text, entry, u32::MAX).expect("built")
                 }
+                Rest::Script(interpret::Rest::Pattern(id)) => {
+                    renderer_js::pattern::make(store, id, u32::MAX >> 1)
+                }
                 Rest::Script(interpret::Rest::Outside) => answer(faces),
                 // What comes later is no part of the picture.
                 Rest::Done | Rest::Waits { requests: 0, .. } => break,
@@ -253,6 +256,10 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "cut.style.cssText = 'background: linear-gradient(red, blue); background-clip: text; color: transparent'",
         "cut.firstChild.data = 'xx '",
         "faded.firstElementChild.style.background = 'text blue'",
+        "h.focus()",
+        "getSelection().collapse(h.firstChild, 1)",
+        "getSelection().collapse(e, 0)",
+        "getSelection().collapse(h, 2)",
         "f.remove()",
     ];
     let markup = format!(
@@ -270,6 +277,7 @@ fn parts_of_a_picture_are_those_of_the_next() {
         <input type=checkbox id=c><input id=f size=5>
         <div id=scroller><p style='height: 50px'>x</p></div><div id=faded>x <u>x</u></div>
         <div class=q id=wide><i>x x x</i></div><canvas id=canvas width=9 height=9></canvas>
+        <div id=h contenteditable>xx<br><div id=e style='height: 9px'></div></div>
         <script>[{}].forEach((change, at) => setTimeout(change, at * 100 + 50))</script>",
         changes.map(|change| format!("() => {{ {change}; document.body.offsetWidth }}")).join(","),
     );
@@ -449,4 +457,120 @@ fn the_words_of_a_person_are_found_and_drawn_over() {
 fn a_field_with_suggestions_has_its_arrow() {
     let markup = include_str!("pictures/listed.html");
     check(markup, include_str!("pictures/listed.txt"), 14);
+}
+
+/// The lines of a tile's pixels that show something else than those of another, by their edges, and the first colour.
+fn differs(ours: &[[u8; 4]], without: &[[u8; 4]]) -> String {
+    let width = SIZE[0] as usize;
+    let all = (0..ours.len()).filter(|at| ours[*at] != without[*at]);
+    let all: Vec<[usize; 2]> = all.map(|at| [at % width, at / width]).collect();
+    let Some(first) = all.first() else {
+        return "none".to_owned();
+    };
+    let ends = |axis: usize| {
+        let of = all.iter().map(|at| at[axis]);
+        (of.clone().min().expect("some"), of.max().expect("some"))
+    };
+    let ((left, right), (top, bottom)) = (ends(0), ends(1));
+    let [r, g, b, _] = ours[first[1] * width + first[0]];
+    let size = [right - left + 1, bottom - top + 1];
+    let parts = if size[0] * size[1] == all.len() {
+        ""
+    } else {
+        " in parts"
+    };
+    format!(
+        "{left} {top} {} {} {r:02x}{g:02x}{b:02x}{parts}",
+        size[0], size[1]
+    )
+}
+
+/// What a caret changes of each case of `carets.html`: pictures.mjs asked Chrome with --carets.
+#[test]
+fn carets_stand_where_they_do_in_chrome() {
+    let markup = include_str!("pictures/carets.html");
+    let area = Area {
+        left: 0,
+        top: 0,
+        right: SIZE[0],
+        bottom: SIZE[1],
+    };
+    let store = renderer_page::asked_store();
+    let mut wrong = Vec::new();
+    for (which, theirs) in include_str!("pictures/carets.txt")
+        .lines()
+        .skip(1)
+        .enumerate()
+    {
+        let [ours, without] = [false, true].map(|hides| {
+            let own = format!("which = {which}, hides = {hides}");
+            let markup = markup.replace("which = 0, hides = false", &own);
+            let mut opened = Opened::new(&store, &markup);
+            opened.run(&store);
+            let mut tile = Tile::new(area);
+            tile.pixels.fill([255; 4]);
+            Picture::new(&opened.painted(1 << 20), area).draw(&mut tile);
+            tile.pixels.clone()
+        });
+        let ours = differs(&ours, &without);
+        // What is seen through twice is off by the least that there is.
+        let is_near = |ours: &str, theirs: &str| {
+            let of = |text: &str| u32::from_str_radix(text, 16).ok().map(u32::to_be_bytes);
+            let all = of(ours).zip(of(theirs));
+            all.is_some_and(|(ours, theirs)| (0..4).all(|i| ours[i].abs_diff(theirs[i]) <= 2))
+        };
+        let (own, their) = (ours.split(' '), theirs.split(' '));
+        let is_alike = ours.split(' ').count() == theirs.split(' ').count()
+            && own
+                .zip(their)
+                .enumerate()
+                .all(|(i, (a, b))| a == b || i == 4 && is_near(a, b));
+        if !is_alike {
+            wrong.push(format!("{which}: ours {ours}, not {theirs}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A caret is seen and is not by turns of 500 ms from when it came, with no painting between. `caret-animation: manual` has it stay.
+#[test]
+fn a_caret_blinks_by_the_picture_of_its_first_moment() {
+    for (style, turns) in [("auto", true), ("manual", false)] {
+        let markup = format!(
+            "<!doctype html><div id=h contenteditable style='caret-animation: {style}'>x</div><script>h.focus()</script>"
+        );
+        let store = renderer_page::asked_store();
+        let mut opened = Opened::new(&store, &markup);
+        opened.run(&store);
+        opened.painted(1 << 20);
+        let mut painting = Painting::default();
+        let Opened {
+            pages,
+            world,
+            faces,
+            ..
+        } = &mut opened;
+        let shown = pages.paint(world, 0, &mut painting, faces, &mut Work::new(1 << 20));
+        let Poll::Ready(Some(shown)) = shown else {
+            panic!("the faces are there");
+        };
+        let group = shown.painted.caret.expect("it has the focus") as usize;
+        assert_eq!(shown.painted.list.groups[group].opacity, 1.0);
+        let (next, motion) = painting.moves();
+        assert_eq!(
+            next.is_some_and(|next| (next - 500.0).abs() < 0.01),
+            turns,
+            "{next:?}"
+        );
+        let mut motion = motion.expect("it is whole");
+        for is_lit in [0.0, 1.0] {
+            pages.pass(world, 500.0);
+            let (further, next) = pages
+                .follows(world, 0, &mut motion, faces)
+                .expect("nothing changed");
+            let opacities = further.map(|further| further.moves.opacities);
+            assert_eq!(opacities, turns.then(|| vec![(group as u32, is_lit)]));
+            assert_eq!(next.is_some(), turns);
+        }
+    }
 }

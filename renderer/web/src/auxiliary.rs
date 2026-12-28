@@ -30,7 +30,7 @@ use renderer_js::store::Name;
 pub fn opens(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> Option<Ref<Frame>> {
     let opener = frames::current(interpreter, mem);
     let may = frames::flags(interpreter, mem).may_open_free();
-    if !may || !window::is_active(interpreter, mem) {
+    if !may || !window::may_open(interpreter, mem) {
         return None;
     }
     window::spends(interpreter, mem);

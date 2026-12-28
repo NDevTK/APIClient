@@ -1,0 +1,33 @@
+# Google Chrome for Testing 159.0.8154.112
+<div contenteditable=""></div> 100 16 16 16 ""
+<div contenteditable="" style="display:inline-block;width:auto"></div> 0 16 16 16 ""
+<div contenteditable=""><p></p></div> 100 0 0 0 ""
+<div contenteditable="" style="display:flex"></div> 100 16 16 16 ""
+<div contenteditable="" style="display:grid"></div> 100 16 16 16 ""
+<ul contenteditable=""></ul> 1264 16 16 16 ""
+<div contenteditable="">  </div> 100 16 16 16 ""
+<div contenteditable=""><!--x--></div> 100 16 16 16 ""
+<div contenteditable=""><div></div></div> 100 0 0 0 ""
+<div contenteditable="false"></div> 100 0 0 0 ""
+<div contenteditable="" style="line-height:30px"></div> 100 30 30 30 ""
+<div contenteditable=""><span></span></div> 100 16 16 16 ""
+<div contenteditable="" style="columns:2"></div> 100 16 16 16 ""
+<table contenteditable=""></table> 0 0 0 0 ""
+<div contenteditable=""><span style="float:left">a</span></div> 100 16 16 16 "a"
+<div contenteditable="" data-x="" class="h"></div> 100 19 19 19 ""
+<div contenteditable="" style="display:inline-flex;width:auto"></div> 0 16 16 16 ""
+<div contenteditable=""><div contenteditable=""></div></div> 100 0 0 0 ""
+<div contenteditable=""></div> 100 0 0 0 ""
+<div contenteditable="" style="padding:3px"></div> 106 22 22 22 ""
+<div contenteditable=""><div style="position:absolute">a</div></div> 100 16 16 16 "a"
+<div contenteditable="" style="display:list-item"></div> 100 16 16 16 ""
+<h1 contenteditable=""></h1> 1264 32 32 32 ""
+<button contenteditable=""></button> 16 20 20 16 ""
+none 0
+host 16
+text 16
+emptied 16
+block 16
+without 16
+no host 0
+plain 16

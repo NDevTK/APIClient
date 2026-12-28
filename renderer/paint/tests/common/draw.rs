@@ -34,7 +34,7 @@ pub fn draw(
         let page = Page {
             laid,
             body: page.body,
-            caret: None,
+            is_lit: true,
             selected: None,
             image: &|_, _| None,
             pictured: 0,

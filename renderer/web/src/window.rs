@@ -162,8 +162,8 @@ record! {
         pub menu: Ref<Node>,
         /// How many cookies its scripts set: see `cookie::sets`.
         pub baked: u32,
-        /// See `is_isolated`.
-        is_isolated: u32,
+        /// `ISOLATED`, see `is_isolated`, and `FREE`, see `may_open`.
+        grants: u32,
     }
 }
 
@@ -235,11 +235,20 @@ pub fn is_active(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     site.touched != 0 && tasks::now(interpreter, mem) - site.touched_at < 5000.0
 }
 
+/// Whether a script opens a window now: behind an act of the person (Chrome 159's PopupBlocker), or always in a browser that was started so.
+pub fn may_open(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    is_active(interpreter, mem) || mem.get(site(interpreter, mem)).grants & FREE != 0
+}
+
 /// §6.4.2 "consume user activation".
 pub fn spends(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     let site = site(interpreter, mem);
     mem.edit(site).touched_at = f64::NEG_INFINITY;
 }
+
+/// Bits of `Site::grants`.
+const ISOLATED: u32 = 1;
+const FREE: u32 = 2;
 
 /// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address. The
 /// scheme and the host of its address are those of the visit on every path, and `location.href` is made of its parts.
@@ -433,7 +442,8 @@ pub fn open(
         let agent = custom_elements::agent(interpreter, mem);
         let (site, new) = mem.make::<Site>(0);
         (new.focus, new.posting, new.agent) = (frame, posting, agent);
-        new.is_isolated = visit.is_isolated.into();
+        new.grants =
+            (u32::from(visit.is_isolated) * ISOLATED) | (u32::from(visit.opens_freely) * FREE);
         (frame, site)
     });
     mem.edit(frame).realm = interpreter.realm;
@@ -1077,7 +1087,7 @@ pub fn is_secure(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
 
 /// HTML §8.1.3.5 "cross-origin isolated capability": whether the scripts of its origin may share memory.
 pub fn is_isolated(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    mem.get(site(interpreter, mem)).is_isolated != 0
+    mem.get(site(interpreter, mem)).grants & ISOLATED != 0
 }
 
 /// Takes from the global object that is made what only a secure context has, and what only an isolated one: Chrome 159 has there no

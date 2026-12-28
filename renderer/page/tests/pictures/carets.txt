@@ -1,0 +1,82 @@
+# Google Chrome for Testing 159.0.8154.112, drawn in software
+0 3 1 10 ff00ff
+20 3 1 10 ff00ff
+0 3 1 10 ff00ff
+40 3 1 10 ff00ff
+28 0 1 9 ff00ff
+39 3 1 10 ff00ff
+20 19 1 10 ff00ff
+0 19 1 10 ff00ff
+0 10 1 10 ff00ff
+20 10 1 10 ff00ff
+12 13 1 10 ff00ff
+50 3 1 10 ff00ff
+99 3 1 10 ff00ff
+99 3 1 10 ff00ff
+99 3 1 10 ff00ff
+80 3 1 10 ff00ff
+99 3 1 10 ff00ff
+20 3 1 10 ff00ff
+20 3 1 10 ff00ff
+0 3 1 10 ff00ff
+0 19 1 10 ff00ff
+0 19 1 10 ff00ff
+0 19 1 10 ff00ff
+10 6 1 10 ff00ff
+30 0 1 18 ff00ff
+10 6 1 10 ff00ff
+19 0 1 35 ff00ff
+0 0 1 35 ff00ff
+29 0 1 35 ff00ff
+10 22 1 10 ff00ff
+0 0 1 16 ff00ff
+19 0 1 16 ff00ff
+99 16 1 40 ff00ff
+20 3 1 10 ff0000
+20 7 1 6 0000ff
+0 3 1 10 ff0000
+20 3 1 10 006600
+20 7 1 6 ff0000
+none
+20 3 1 10 f77777
+20 3 1 10 ff80ff
+40 12 1 10 ff00ff
+40 6 2 20 f777f7
+0 9 2 30 eeeaee
+none
+30 12 1 4 1a5b1a
+none
+20 3 1 10 ff00ff
+0 19 1 10 ff00ff
+39 3 1 10 ff00ff
+160 3 1 10 ff00ff
+20 3 1 10 ff00ff
+20 3 1 10 ff00ff
+none
+2 6 1 10 ff00ff
+13 6 1 10 ff00ff
+15 16 1 10 ff00ff
+none
+0 3 1 10 ff00ff
+0 3 1 10 ff00ff
+20 3 1 10 ff00ff
+none
+20 3 1 10 ff00ff
+0 3 1 10 ff00ff
+1 4 1 10 ff00ff
+20 3 1 10 ff00ff
+0 3 1 10 ff00ff
+none
+20 3 1 10 ff00ff
+0 3 1 10 ff00ff
+0 3 1 10 ff00ff
+20 3 1 10 ff0000
+19 10 1 10 ff00ff
+99 3 1 10 ff00ff
+80 3 1 10 ff00ff
+20 3 1 10 000000
+20 3 1 10 ff00ff
+20 3 1 10 ff00ff
+0 3 1 10 ff00ff
+0 35 1 10 ff00ff
+39 3 1 10 ff00ff
