@@ -297,6 +297,7 @@ known! {
     HEADER = "header",
     HGROUP = "hgroup",
     HR = "hr",
+    HREF = "href",
     HTML = "html",
     I = "i",
     IFRAME = "iframe",

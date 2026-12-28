@@ -135,7 +135,7 @@ pub fn is_answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node
         let new = node::element(store, mem, document, name, Ref::NONE, 0);
         node::append(mem, new, title);
         node::append(mem, head, new);
-        Changes::note_tree(mem, head);
+        Changes::note_children(mem, head);
     }
     fits(interpreter, mem, r, &of);
 }
