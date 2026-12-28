@@ -20,13 +20,17 @@ use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::panel::ConfirmLink;
 use crate::picker::{Offer, Open, Picked};
 use crate::pointer::{Area, Pointer, PointerInput};
-use crate::quit_watch::QuitWatch;
+use crate::quit_watch::{QuitWatch, Rests};
 use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
 use crate::solving::{Hearer, Root};
 use crate::tab_strip_model::TabId;
 
 /// What the person did in the window.
 pub enum PersonAct {
+    /// The window has the keys from now on.
+    Comes,
+    /// They ask to close it.
+    Closes,
     /// An act on a part of the toolbar, by the pointer.
     On(Act),
     /// A key pressed or let go.
@@ -160,6 +164,7 @@ const PLAIN: Cursor = Cursor::Named(CursorIcon::Default);
 /// Both ends of a window whose event loop `window` wakes, with the panel as wide as the person made it last.
 pub fn ends(
     window: apiclient_window::Waker,
+    rests: Arc<Rests>,
     panel_width: Option<u32>,
     is_panel_open: bool,
 ) -> (Ui, Link, ConfirmLink) {
@@ -168,7 +173,7 @@ pub fn ends(
     let (answer, answers) = std::sync::mpsc::channel();
     let (give, wakers) = std::sync::mpsc::channel();
     let closer = window.clone();
-    let quit = QuitWatch::new(move || {
+    let quit = QuitWatch::new(rests, move || {
         closer.close();
     });
     let later = do_act.clone();
@@ -451,6 +456,10 @@ impl Ui {
 impl Ui {
     /// An input. Whether the window is to be painted again for it.
     fn hears(&mut self, input: Input) -> bool {
+        if input == Input::Came {
+            self.act(PersonAct::Comes);
+            return false;
+        }
         if let Input::PointerMoved { x, y, .. } = input {
             self.pointer = (x, y);
             if let Some(held) = self.dragged {
@@ -1048,8 +1057,11 @@ impl Shell for Ui {
     }
 
     fn closed(&mut self) {
-        platform::raise_close_request();
         self.quit.watch();
-        self.wake_zone();
+        self.act(PersonAct::Closes);
+        if self.zone.is_none() {
+            // The session has not begun, and is not to.
+            platform::raise_close_request();
+        }
     }
 }
