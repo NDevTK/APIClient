@@ -64,6 +64,8 @@ pub enum PersonAct {
     Pastes(Option<Hearer>, Contents),
     /// The same for a read of this document, which the person allows.
     Clipboard(Root, Contents),
+    /// What `Shell::permits` says.
+    Permits([String; 3]),
     /// The menu of this number is closed, by this choice or none.
     Menu(u32, Option<context_menu::Does>),
 }
@@ -1180,6 +1182,10 @@ impl Shell for Ui {
             self.asked.clear();
         }
         is_whole
+    }
+
+    fn permits(&mut self, said: [&str; 3]) {
+        self.act(PersonAct::Permits(said.map(str::to_owned)));
     }
 
     fn closed(&mut self) {

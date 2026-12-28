@@ -11,8 +11,8 @@
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   clipboard | copied <text>            from now on, the system's in place of its own | another program puts this there
-//!   says <word>                          `@SAYS <word>` on stderr, once all above is done
-//!   close                                as the window's close button asks
+//!   permits <origin> <name> granted | denied | prompt   what they allow that site from now on, by the permission's name
+//!   says <word> | close                  `@SAYS <word>` on stderr, once all above is done | as the window's close button asks
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::BufRead;
@@ -37,6 +37,7 @@ enum Act {
     Clipboard,
     Copied(String),
     Says(String),
+    Permits([String; 3]),
     Close,
 }
 
@@ -142,6 +143,9 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
             ("picture", 2) => acts.push(Act::Picture(f[1].to_owned())),
             ("copied", 2) => acts.push(Act::Copied(f[1].to_owned())),
             ("says", 2) => acts.push(Act::Says(f[1].to_owned())),
+            ("permits", 4) if matches!(f[3], "granted" | "denied" | "prompt") => {
+                acts.push(Act::Permits([1, 2, 3].map(|k| f[k].to_owned())));
+            }
             ("clipboard", 1) => acts.push(Act::Clipboard),
             ("close", 1) => acts.push(Act::Close),
             _ => return Err(line.to_owned()),
@@ -395,6 +399,10 @@ impl<S: Shell> Screen<S> {
             Act::Picture(file) => {
                 let size = open.size();
                 keep(open.pixels.painted(&mut open.shell, size), size, &file);
+                false
+            }
+            Act::Permits([origin, name, state]) => {
+                open.shell.permits([&origin, &name, &state]);
                 false
             }
             Act::Close => {
