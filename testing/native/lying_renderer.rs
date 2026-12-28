@@ -254,6 +254,8 @@ fn drawn(number: u32) -> ToHost {
             track: 0,
             holds: none(),
             writes: None,
+            lines: List::new(Vec::new()).expect("none"),
+            letters: List::new(Vec::new()).expect("none"),
             ground: 0,
             scrollers: none(),
             layers: none(),
@@ -1051,6 +1053,7 @@ fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, o
             to: to.clone(),
             ports: none(),
             value: value.clone(),
+            came: 0,
         };
         let mut part = did_of(Did::Posts { post });
         if let ToHost::Part { document, .. } = &mut part {
@@ -1174,6 +1177,7 @@ fn posts_to(window: u32, bytes: usize) -> Did {
         },
         ports: none(),
         value: Bytes::new(vec![0; bytes]).expect("as long as one may be"),
+        came: 0,
     };
     Did::Posts { post }
 }
@@ -1235,6 +1239,7 @@ fn posts_much(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str, 
                 to,
                 ports,
                 value: empty(),
+                came: 0,
             },
         },
     );
@@ -1242,6 +1247,7 @@ fn posts_much(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str, 
         to: To::Port { port },
         ports: none(),
         value: empty(),
+        came: 0,
     };
     let post = frame(&did_of(Did::Posts { post }));
     // Where it said too much, the zone may be gone by now.

@@ -10,6 +10,7 @@ use raster::path::{Area, Path, Point, Rect};
 
 use crate::edit_line::{EditLine, Field};
 use crate::lettering::{Sheet, plain};
+use crate::own_text::OwnTexts;
 use crate::page_view::Place;
 use crate::screen::{BLUE, FAINT, INK, MUTED, PAPER};
 use crate::solving::Root;
@@ -178,7 +179,7 @@ const OVER: f32 = 5.0;
 const APART: f32 = 24.0;
 
 impl Layout {
-    pub fn of(shown: &Shown, page: Place, scale: f64) -> Layout {
+    pub fn of(shown: &Shown, page: Place, scale: f64, texts: &mut OwnTexts) -> Layout {
         let by = scale as f32;
         let side = |v: u32| v as f32;
         let right = (side(page.left + page.width) - APART * by).round();
@@ -262,7 +263,7 @@ impl Layout {
             } else {
                 Err(&text[..])
             };
-            EditLine::draw(Field::Find, (&mut sheet, by), own, field, edit)
+            EditLine::draw(Field::Find, (&mut sheet, texts), (own, by), field, edit)
         });
         if shown.has_keys {
             let below = Rect {
@@ -395,7 +396,7 @@ mod tests {
                 width,
                 height: 200,
             };
-            let of = Layout::of(&shown, page, scale);
+            let of = Layout::of(&shown, page, scale, &mut OwnTexts::default());
             of.paint(&mut vec![0; width as usize * 300], width);
         }
         let page = Place {
@@ -404,7 +405,7 @@ mod tests {
             width: 900,
             height: 200,
         };
-        let of = Layout::of(&shown, page, 1.0);
+        let of = Layout::of(&shown, page, 1.0, &mut OwnTexts::default());
         for (x, part) in [
             (480.0, Part::Field),
             (848.0, Part::Closes),

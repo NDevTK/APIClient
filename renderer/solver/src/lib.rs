@@ -40,9 +40,10 @@ pub use breakout::breakouts;
 pub use compose::{Composed, Input as ComposeInput, Present, Renewed};
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
-pub use person::{Finds, Input, Sender, Typed};
+pub use person::{Finds, Input, Posted, Sender, Typed};
 pub use pictures::Shown;
 pub use renderer_heap::{Counting, taken};
+pub use renderer_page::own_lines::Line as OwnLine;
 pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Bounds, Browser, Choice, Client, Clip, Comes,
