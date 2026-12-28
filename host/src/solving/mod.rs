@@ -2146,7 +2146,7 @@ impl Solving {
 
     /// The document of a page says this of a window.
     fn windows_are(&mut self, by: Root, change: Change, heard: &mut Heard) {
-        if let Change::Leaves { window } = &change {
+        if let Change::Leaves { window } | Change::Local { window } = &change {
             let page = self.pages.get_mut(&by.0).expect("it speaks");
             page.stands.comes(*window, by.1, None, Instant::now());
         }
