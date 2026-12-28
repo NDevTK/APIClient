@@ -3850,6 +3850,7 @@ impl Session {
             }
             self.fold();
             self.take_person();
+            self.solving.gives_pointer();
             let next_key = self.gives_keys();
             let next_read = self.clipboard_goes_on();
             self.aborts();
