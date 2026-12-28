@@ -640,7 +640,7 @@ impl Colours {
             }
             return out
                 + &format!(
-                    "</div><button id=p{} data-on=other>Other\u{2026}</button></div>",
+                    "</div><button id=p{} class=other data-on=other>Other\u{2026}</button></div>",
                     part::OTHER
                 );
         }
@@ -664,7 +664,10 @@ impl Colours {
             }
             out += "</div>";
         }
-        out += &format!("<div id=p{} tabindex=0 data-on=format>", part::FORMAT);
+        out += &format!(
+            "<div id=p{} class=format tabindex=0 data-on=format>",
+            part::FORMAT
+        );
         for (format, labels) in FORMATS.iter().enumerate() {
             out += &format!("<div id=label{format}>");
             for label in *labels {

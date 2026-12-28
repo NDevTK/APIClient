@@ -28,6 +28,8 @@ pub struct Offer {
     /// How much wider it is where it is lower than that.
     pub bar: u32,
     pub is_rtl: bool,
+    /// The page has the keys all the while, and the pointer where that is elsewhere.
+    pub is_loose: bool,
 }
 
 /// What the person does with it.
@@ -158,6 +160,7 @@ mod tests {
             size,
             bar: 15,
             is_rtl,
+            is_loose: false,
         }
     }
 

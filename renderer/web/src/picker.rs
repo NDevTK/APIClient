@@ -11,11 +11,14 @@
 
 mod colours;
 mod dates;
+pub mod suggestions;
 pub use self::colours::Colours;
 pub use self::dates::Dates;
+pub use self::suggestions::Suggested;
 
 use self::colours::Has;
 use self::dates::Given;
+use self::suggestions::Takes;
 use crate::frames::{self, Frame};
 use crate::member::web;
 use crate::select_type::{self, Does, Fires};
@@ -24,8 +27,8 @@ use crate::target::OUTSIDE;
 use crate::tree::is_connected;
 use crate::visit::{Act, Happened, Keys, Pointer, Window, happened};
 use crate::{
-    boxes, computed, control, document, event, loading, markup, page_focus, tasks, tree, view,
-    window,
+    boxes, computed, control, document, event, loading, markup, page_focus, tasks, tree, typing,
+    view, window,
 };
 use renderer_css::block::Of;
 use renderer_css::properties::Property;
@@ -62,6 +65,9 @@ record! {
         /// last.
         dates: Ref<Dates>,
         colours: Ref<Colours>,
+        suggested: Ref<Suggested>,
+        /// How large the window was asked to be.
+        size: [u32; 2],
         before: Value,
         at: [f64; 2],
     }
@@ -88,13 +94,16 @@ pub enum Then {
 enum Panel {
     Dates(Ref<Dates>),
     Colours(Ref<Colours>),
+    Suggested(Ref<Suggested>),
 }
 
 impl Panel {
-    fn size(self, mem: &Mem) -> [u32; 2] {
+    /// How large it is, or none for one that is as large as what is in it.
+    fn size(self, mem: &Mem) -> Option<[u32; 2]> {
         match self {
-            Panel::Dates(r) => mem.get(r).size(),
-            Panel::Colours(r) => mem.get(r).size(),
+            Panel::Dates(r) => Some(mem.get(r).size()),
+            Panel::Colours(r) => Some(mem.get(r).size()),
+            Panel::Suggested(_) => None,
         }
     }
 }
@@ -128,14 +137,16 @@ pub fn is_own(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     open(interpreter, mem).is_some_and(|picker| mem.get(picker).frame == own)
 }
 
-/// The navigable that has the keys while a picker is open.
+/// The navigable that has the keys while a picker is open, but for suggestions, whose field has them.
 pub fn has_keys(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> {
-    open(interpreter, mem).map(|picker| mem.get(picker).frame)
+    let picker = open(interpreter, mem).map(|picker| mem.get(picker))?;
+    picker.suggested.is_none().then_some(picker.frame)
 }
 
 /// That of the picker in the window of this number, or none where it is gone.
 pub fn find(interpreter: &Interpreter<'_>, mem: &Mem, window: u32) -> Option<Ref<Frame>> {
-    has_keys(interpreter, mem).filter(|frame| mem.get(*frame).number == window)
+    let picker = open(interpreter, mem).map(|picker| mem.get(picker).frame);
+    picker.filter(|frame| mem.get(*frame).number == window)
 }
 
 /// Whether the document whose realm runs is one of a picker that nobody is to see yet.
@@ -189,10 +200,13 @@ fn is_colour(states: States<'_>, field: Ref<Node>) -> bool {
 /// Whether the field may have a picker now.
 fn may_have(states: States<'_>, field: Ref<Node>) -> bool {
     let is_one = states.temporal(field).is_some() && states.is_written(field);
-    is_one || drops_down(states, field) || is_colour(states, field) && !states.is_disabled(field)
+    is_one
+        || drops_down(states, field)
+        || suggestions::has(states, field)
+        || is_colour(states, field) && !states.is_disabled(field)
 }
 
-/// The machine that opens the picker of the field in `A`.
+/// The machine that opens the picker of the field in `A`. `B`: whether the first of its suggestions is selected.
 pub fn opens(s: &mut Step<'_, '_>) -> Next {
     let select = s.object(A);
     let is_one = may_have(states_of(s.interpreter, s.mem), select);
@@ -206,13 +220,25 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
     let is_dark = is_dark.unwrap_or(false);
     let states = states_of(s.interpreter, s.mem);
     let (is_date, is_colour) = (states.temporal(select).is_some(), is_colour(states, select));
-    let (mut dates, mut colours) = (Ref::NONE, Ref::NONE);
+    let (mut dates, mut colours, mut suggested) = (Ref::NONE, Ref::NONE, Ref::NONE);
     let markup = if is_date {
         dates = dated(s, select);
         framed(is_dark, dates::SHEET)
     } else if is_colour {
         colours = coloured(s, select);
         framed(false, colours::SHEET)
+    } else if suggestions::has(states, select) {
+        let all = suggestions::of(states, select);
+        if all.is_empty() {
+            return Next::Return(Value::UNDEFINED);
+        }
+        let all = suggestions::cells(s.mem, all);
+        let is_first = s.at(B) == Value::TRUE;
+        suggested = s.mem.make::<Suggested>(0).0;
+        s.mem.edit(suggested).shows(all, is_first);
+        s.mem.edit(suggested).wide = (area[2] - area[0]).ceil() as u32;
+        let markup = s.mem.get(suggested).markup(s.interpreter.store, s.mem);
+        framed(false, suggestions::SHEET) + &markup
     } else {
         Written::of(s, select).whole(is_dark)
     };
@@ -229,11 +255,14 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
     let (picker, new) = s.mem.make::<Picker>(0);
     (new.frame, new.of, new.goes_to) = (frame, select, Value::HOLE);
     (new.number, new.is_focused) = (number, is_focused.into());
-    (new.dates, new.colours) = (dates, colours);
+    (new.dates, new.colours, new.suggested) = (dates, colours, suggested);
     (new.before, new.at) = (before, [-1.0; 2]);
     s.mem.edit(site).picker = picker;
-    node::control_mut(s.mem, select).set(flag::OPEN, true);
-    Changes::note(s.mem, select);
+    // In Chrome 159 `:open` is not about suggestions.
+    if suggested.is_none() {
+        node::control_mut(s.mem, select).set(flag::OPEN, true);
+        Changes::note(s.mem, select);
+    }
     let width = Value::number(area[2] - area[0]);
     frames::inside(s.interpreter, s.mem, frame, |interpreter, mem| {
         tasks::queue(
@@ -530,9 +559,20 @@ fn list(s: &Step<'_, '_>) -> Option<Ref<Node>> {
 /// `fixWindowSize_`: the picker says how large it wants to be, once its document is parsed. `A`: how wide its field is.
 pub fn fits(s: &mut Step<'_, '_>) -> Next {
     let picker = open(s.interpreter, s.mem).filter(|_| is_own(s.interpreter, s.mem));
-    if let Some(panel) = panel(s) {
-        let size = panel.size(s.mem);
-        need!(wants(s, picker.expect("it has dates"), size, (0, false)));
+    if let (Some(picker), Some(panel)) = (picker, panel(s)) {
+        let is_loose = matches!(panel, Panel::Suggested(_));
+        let (size, bar) = match panel.size(s.mem) {
+            Some(size) => (size, 0),
+            None => (need!(size_of_all(s)), BAR as u32),
+        };
+        let least = match panel {
+            Panel::Suggested(r) => s.mem.get(r).wide,
+            _ => 0,
+        };
+        let size = [size[0].max(least), size[1]];
+        if s.mem.get(picker).size != size {
+            need!(wants(s, picker, size, (bar, false, is_loose)));
+        }
         return Next::Return(Value::UNDEFINED);
     }
     let (Some(picker), Some(list)) = (picker, list(s)) else {
@@ -575,8 +615,22 @@ pub fn fits(s: &mut Step<'_, '_>) -> Next {
     }));
     let whole = |side: f64| side.ceil().max(1.0) as u32;
     let (size, bar) = ([whole(width), whole(height)], bar as u32);
-    need!(wants(s, picker, size, (bar, is_rtl.unwrap_or(false))));
+    need!(wants(
+        s,
+        picker,
+        size,
+        (bar, is_rtl.unwrap_or(false), false)
+    ));
     Next::Return(Value::UNDEFINED)
+}
+
+/// How large the element is that all suggestions are in, with the border around it.
+fn size_of_all(s: &mut Step<'_, '_>) -> Early<[u32; 2]> {
+    let document = window::document(s.interpreter, s.mem);
+    let all = by_id(states_of(s.interpreter, s.mem), document, "all");
+    let all = all.expect("the markup has it");
+    let [_, _, width, height] = view::rect_of(s, all)?.unwrap_or_default();
+    Ok([width, height].map(|side| (side + 2.0 * BORDER).ceil() as u32))
 }
 
 /// Asks who runs the page for a window of this size by the field. `bar`: how much narrower the list is where it is not cut.
@@ -584,15 +638,25 @@ fn wants(
     s: &mut Step<'_, '_>,
     picker: Ref<Picker>,
     size: [u32; 2],
-    (bar, is_rtl): (u32, bool),
+    (bar, is_rtl, is_loose): (u32, bool, bool),
 ) -> Early<()> {
-    let Picker {
-        of: field, number, ..
-    } = *s.mem.get(picker);
+    let field = s.mem.get(picker).of;
     let Some((area, root)) = place(s, field)? else {
         ends(s.interpreter, s.mem, None, End::Left);
         return Ok(());
     };
+    // Who runs the page takes a window of another size for another picker's, and the one before is none of this one's any more.
+    if s.mem.get(picker).size != [0; 2] {
+        let site = window::site(s.interpreter, s.mem);
+        let site = s.mem.edit(site);
+        site.picked += 1;
+        let number = site.picked;
+        s.mem.edit(picker).number = number;
+        let frame = s.mem.get(picker).frame;
+        s.mem.edit(frame).number = 0;
+    }
+    s.mem.edit(picker).size = size;
+    let number = s.mem.get(picker).number;
     frames::within_that_of(s.interpreter, s.mem, root, |interpreter, mem| {
         happened(interpreter, mem, || Happened::Picks {
             number,
@@ -600,6 +664,7 @@ fn wants(
             size,
             bar,
             is_rtl,
+            is_loose,
         });
     });
     Ok(())
@@ -723,9 +788,12 @@ pub fn shows_chosen(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// `scrollIntoView(false)` of the option that is selected in the list `A`.
+/// `scrollIntoView(false)` of the option that is selected in the list `A`, or of `A` itself where that is a suggestion.
 pub fn brings_chosen(s: &mut Step<'_, '_>) -> Next {
     let list = s.object(A);
+    if panel(s).is_some() {
+        return view::bring(s, list, "instant", ["nearest"; 2], true);
+    }
     let states = states_of(s.interpreter, s.mem);
     let options = states.options(list);
     let chosen = states.selected(list, &options).iter().position(|is| *is);
@@ -762,6 +830,7 @@ pub fn types(s: &mut Step<'_, '_>, (key, text): (&str, &str), keys: Keys) -> Nex
         let does = match panel {
             Panel::Dates(r) => s.mem.edit(r).key(key, keys),
             Panel::Colours(r) => s.mem.edit(r).key(key, keys, s.work),
+            Panel::Suggested(_) => Then::Nothing,
         };
         return happens(s, does, web(s.interpreter.store).types);
     }
@@ -852,7 +921,9 @@ fn panel(s: &Step<'_, '_>) -> Option<Panel> {
     let picker = open(s.interpreter, s.mem).filter(|_| is_own(s.interpreter, s.mem))?;
     let picker = s.mem.get(picker);
     let dates = picker.dates.some().map(Panel::Dates);
-    dates.or(picker.colours.some().map(Panel::Colours))
+    let colours = picker.colours.some().map(Panel::Colours);
+    let suggested = picker.suggested.some().map(Panel::Suggested);
+    dates.or(colours).or(suggested)
 }
 
 /// What of a picker an element is in, by the attribute that its markup gives it.
@@ -902,9 +973,165 @@ fn points_at(s: &mut Step<'_, '_>, panel: Panel, act: &Pointer) -> Next {
             let swatch = s.mem.get(r).swatch(clicked, s.mem);
             s.mem.edit(r).goes_up(clicked, swatch)
         }
+        (Panel::Suggested(r), Act::Move | Act::Leave) => {
+            let over = dates::parted(&name).1.max(0) as u32;
+            match std::mem::replace(&mut s.mem.edit(r).selected, over) == over {
+                true => Then::Nothing,
+                false => Then::Draws,
+            }
+        }
+        (Panel::Suggested(r), Act::Release(0, _)) => {
+            s.mem.edit(r).selected = dates::parted(clicked.unwrap_or_default()).1 as u32;
+            accepts(s, r);
+            Then::Nothing
+        }
         _ => Then::Nothing,
     };
     happens(s, does, web(store).points)
+}
+
+/// The field has the suggestion that is selected, if one is.
+fn accepts(s: &mut Step<'_, '_>, suggested: Ref<Suggested>) {
+    let picker = open(s.interpreter, s.mem).expect("it is open");
+    let field = s.mem.get(picker).of;
+    if let Some(value) = s.mem.get(suggested).value(s.mem) {
+        let document = s.mem.get(field).owner();
+        frames::within_that_of(s.interpreter, s.mem, document, |interpreter, mem| {
+            let given = [Value::object(field), value];
+            tasks::queue(
+                interpreter,
+                mem,
+                web(interpreter.store).picker_suggests,
+                given,
+            );
+        });
+    }
+}
+
+/// The suggestions that are open: the navigable of their document, their field, and how they stand.
+type Offered = (Ref<Frame>, Ref<Node>, Ref<Suggested>);
+
+fn offered(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Offered> {
+    let picker = open(interpreter, mem).map(|picker| mem.get(picker))?;
+    Some((picker.frame, picker.of, picker.suggested.some()?))
+}
+
+/// A key goes down or up in a page. Whether the suggestions of a field take it, and the value of the one that is taken by it before the page
+/// hears of it.
+pub fn hears(
+    s: &mut Step<'_, '_>,
+    key: &str,
+    keys: Keys,
+    is_down: bool,
+) -> (bool, Option<[Value; 2]>) {
+    let site = window::site(s.interpreter, s.mem);
+    if !is_down {
+        return (s.mem.get(site).mutes != 0, None);
+    }
+    let own = offered(s.interpreter, s.mem);
+    let takes = own.map_or(Takes::No, |(.., r)| s.mem.edit(r).hears(key, keys));
+    let is_taken = !matches!(takes, Takes::No | Takes::Accepts { goes_on: true });
+    if (s.mem.get(site).mutes != 0) != is_taken {
+        s.mem.edit(site).mutes = is_taken.into();
+    }
+    let Some((frame, field, r)) = own else {
+        return (false, None);
+    };
+    match takes {
+        Takes::No => {}
+        Takes::Closes => ends(s.interpreter, s.mem, None, End::Left),
+        Takes::Whole => {
+            frames::inside(s.interpreter, s.mem, frame, |interpreter, mem| {
+                tasks::queue(interpreter, mem, web(interpreter.store).picker_draws, []);
+            });
+        }
+        Takes::Accepts { goes_on: false } => accepts(s, r),
+        Takes::Accepts { goes_on: true } => {
+            let value = s.mem.get(r).value(s.mem).expect("one is selected");
+            return (false, Some([Value::object(field), value]));
+        }
+    }
+    (is_taken, None)
+}
+
+/// The machine by which a person who writes in the field in `A` has its suggestions, where it has any that fit. `B`: whether the first is selected.
+pub fn offers(s: &mut Step<'_, '_>) -> Next {
+    let field = s.object(A);
+    let states = states_of(s.interpreter, s.mem);
+    if !suggestions::has(states, field) {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let all = suggestions::of(states, field);
+    let own = offered(s.interpreter, s.mem).filter(|(_, of, _)| *of == field);
+    let Some((frame, _, suggested)) = own.filter(|_| !all.is_empty()) else {
+        if own.is_some() {
+            ends(s.interpreter, s.mem, None, End::Left);
+        }
+        let given = [s.at(A), s.at(B)];
+        return s.run_last(web(s.interpreter.store).picker_opens, given);
+    };
+    let all = suggestions::cells(s.mem, all);
+    let is_first = s.at(B) == Value::TRUE;
+    s.mem.edit(suggested).shows(all, is_first);
+    frames::inside(s.interpreter, s.mem, frame, |interpreter, mem| {
+        tasks::queue(interpreter, mem, web(interpreter.store).picker_draws, []);
+    });
+    Next::Return(Value::UNDEFINED)
+}
+
+/// WebFormControlElement::SetAutofillValue: the field in `A` has the suggestion in `B`, and the page hears of a key that is none, of `input`, and of
+/// `change` where the value is another than the page heard of last.
+pub fn suggests(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const HAD_FOCUS: usize = OWN + 1;
+    const FOCUSED: i32 = 1;
+    const DOWN: i32 = 2;
+    const WRITTEN: i32 = 3;
+    const CHANGED: i32 = 4;
+    const UP: i32 = 5;
+    const DONE: i32 = 6;
+    let field = s.object(A);
+    let document = s.mem.get(field).owner();
+    let store = s.interpreter.store;
+    let has_focus = focus::focused(s.mem, document) == Some(field);
+    match s.stage() {
+        0 => {
+            ends(s.interpreter, s.mem, None, End::Left);
+            s.set(HAD_FOCUS, Value::boolean(has_focus));
+            match has_focus {
+                true => s.to(FOCUSED),
+                false => crate::focus::tell(s, field, "focus", Ref::NONE, GOT, FOCUSED),
+            }
+        }
+        FOCUSED => fires(s, field, "keydown", 0, (GOT, DOWN)),
+        DOWN => {
+            let value = text::whole(store, s.mem, s.at(B)).to_string();
+            let states = states_of(s.interpreter, s.mem);
+            let value = suggestions::taken(states, field, &value);
+            let old = control::value(store, s.mem, field);
+            if focus::before(s.mem, document).is_none() {
+                focus::note_before(s.mem, document, Some(old));
+            }
+            let new = text::of_str(s.mem, &value);
+            control::set_value(s.mem, field, new);
+            let length = value.encode_utf16().count() as u32;
+            control::place(s.mem, field, Some((length, length)));
+            fires(s, field, "input", event::flag::COMPOSED, (GOT, WRITTEN))
+        }
+        WRITTEN => {
+            let is_changed = typing::is_changed(store, s.mem, document, field);
+            focus::note_before(s.mem, document, None);
+            match is_changed {
+                true => fires(s, field, "change", 0, (GOT, CHANGED)),
+                false => s.to(CHANGED),
+            }
+        }
+        CHANGED => fires(s, field, "keyup", 0, (GOT, UP)),
+        UP if s.at(HAD_FOCUS) == Value::FALSE => {
+            crate::focus::tell(s, field, "blur", Ref::NONE, GOT, DONE)
+        }
+        _ => Next::Return(Value::UNDEFINED),
+    }
 }
 
 /// PagePopupController.setValue and closePopup: what an act in a picker that is no list leads to. `machine`: what does the act in a page.
@@ -1021,6 +1248,7 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const DRAWN: i32 = 1;
     const LOOKS: i32 = 2;
+    const SIZES: i32 = 3;
     let Some(panel) = panel(s) else {
         return Next::Return(Value::UNDEFINED);
     };
@@ -1041,10 +1269,16 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
                 }
                 s.mem.get(r).markup(s.mem)
             }
+            Panel::Suggested(r) => s.mem.get(r).markup(store, s.mem),
         };
         s.work.charge(markup.len() as u64 / 16);
         let new = markup::of_browser(s.interpreter, s.mem, body, &markup);
         return tree::fill(s, new, body, GOT, DRAWN);
+    }
+    if s.stage() == SIZES {
+        let given = [Value::int(0)];
+        tasks::queue(s.interpreter, s.mem, web(store).picker_fits, given);
+        return s.to(LOOKS);
     }
     if s.stage() == LOOKS {
         let at = s.mem.get(picker).at;
@@ -1054,6 +1288,14 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
         Changes::note(s.mem, document);
         return Next::Return(Value::UNDEFINED);
     }
+    if let Panel::Suggested(r) = panel {
+        let selected = format!("p{}", s.mem.get(r).selected);
+        if let Some(r) = by_id(states_of(s.interpreter, s.mem), document, &selected) {
+            let given = [Value::object(r)];
+            return s.run(web(store).picker_chosen, given, GOT, SIZES);
+        }
+        return s.to(SIZES);
+    }
     let (part, is_field) = match panel {
         Panel::Dates(r) => (s.mem.get(r).focus, false),
         Panel::Colours(r) => {
@@ -1061,6 +1303,7 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
             let of = s.mem.get(r);
             (of.focus, of.field().is_some())
         }
+        Panel::Suggested(_) => unreachable!("they have no focus"),
     };
     let found = by_id(
         states_of(s.interpreter, s.mem),
@@ -1158,6 +1401,7 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
         number,
         dates,
         colours,
+        suggested,
         before,
         ..
     } = *mem.get(picker);
@@ -1165,10 +1409,13 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
     mem.edit(site).picker = Ref::NONE;
     frames::goes_for_good(interpreter, mem, frame);
 
-    let held = node::control_mut(mem, of);
-    held.set(flag::OPEN, false);
-    held.start = 0;
-    Changes::note(mem, of);
+    let is_loose = !suggested.is_none();
+    if !is_loose {
+        let held = node::control_mut(mem, of);
+        held.set(flag::OPEN, false);
+        held.start = 0;
+        Changes::note(mem, of);
+    }
     let at = match end {
         End::Left => goes_to,
         _ => at.map_or(Value::HOLE, |at| Value::number(at.into())),
@@ -1177,6 +1424,9 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
     frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
         let given = [Value::object(of), at, Value::int(end as i32)];
         happened(interpreter, mem, || Happened::PickerGone(number));
+        if is_loose {
+            return;
+        }
         pointed::set_active(interpreter.store, mem, document, None);
         let web = web(interpreter.store);
         if dates.is_none() && colours.is_none() {

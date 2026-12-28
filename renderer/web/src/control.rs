@@ -431,6 +431,12 @@ impl States<'_> {
         words.collect::<Vec<_>>().join(" ")
     }
 
+    /// Its "label".
+    pub fn option_label(self, r: Ref<Node>) -> String {
+        let label = self.text(r, "label").filter(|label| !label.is_empty());
+        label.unwrap_or_else(|| self.option_text(r))
+    }
+
     pub fn option_value(self, r: Ref<Node>) -> String {
         self.text(r, "value").unwrap_or_else(|| self.option_text(r))
     }
