@@ -1,10 +1,11 @@
 //! Find in page, as Blink's TextFinder has it: where the words of a person stand in the documents of a window, which of the places they are
 //! at, and what becomes of that once they are done. Who runs the page has the bar, and goes from one renderer's documents to the next.
 //!
-//! Residual. Not covered: what is found only once something is shown for it, `hidden=until-found` and a `details` that is shut; a frame that is
-//! out of sight in the document around it; the focus that a link gets whose words were found last; and places that a script changes the
-//! text of, which stay until the next search. The next diffs build: HTML §6.8.2 "Find-in-page"'s own part with `beforematch`; the frame's
-//! container brought into view as well. Absence shows as: words in a shut `details` that are not counted.
+//! Residual. Not covered: what is found only once something is shown for it, `hidden=until-found` and a `details` that is shut (HTML §6.9.2
+//! "Interaction with details and hidden=until-found"); a frame that is out of sight in the document around it; the focus that a link gets
+//! whose words were found last; and places that a script changes the text of, which stay until the next search. The next diffs build:
+//! `beforematch` with what it shows; the frame's container brought into view as well. Absence shows as: words in a shut `details` that are
+//! not counted.
 
 use crate::editing::frame_selection;
 use crate::frames::{self, Frame};
