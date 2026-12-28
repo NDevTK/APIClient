@@ -6,6 +6,7 @@
 //! a width that goes by a text it was sent.
 
 use crate::animation::{self, css};
+use crate::editing::styled_markup::Looks;
 use crate::focus;
 use crate::fonts;
 use crate::frames;
@@ -26,7 +27,8 @@ use renderer_css::matching::Elements;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::pseudo::State;
-use renderer_css::resolved::Used;
+use renderer_css::resolved::{self, Resolved, Used};
+use renderer_css::resolver::Said;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind as Node_, QName, Tree, flag, raised};
@@ -184,22 +186,6 @@ impl Making {
         }
     }
 
-    /// Those of the same document in another world, which has yet to make them and has the same of before.
-    pub fn apart(&self) -> Making {
-        // Who goes on with one holds its stage first.
-        let _stage = held(&self.stage);
-        Making {
-            layouts: self.layouts.clone(),
-            stage: Mutex::default(),
-            before: Mutex::new(held(&self.before).clone()),
-            by_examples: AtomicBool::new(false),
-            is_between: AtomicBool::new(false),
-            asked: AtomicBool::new(self.asked.load(Ordering::Relaxed)),
-            places: self.places.clone(),
-            this: Arc::default(),
-        }
-    }
-
     /// Goes on with the boxes of a document. They are made once it is ready with `There::Yes`, and behind `There::Comes` it goes on
     /// where the faces are there. `Until::Styles`: it is ready once each element that is shown has its style.
     fn step(
@@ -209,31 +195,12 @@ impl Making {
         until: Until,
         work: &mut Work,
     ) -> Poll<There> {
-        let _zs = renderer_base::zz::scope(3);
         let mut stage = held(&self.stage);
         let States { store, mem } = source.answers.states;
         let document = source.document;
         let mut now = stage.take().unwrap_or(Stage::Begins);
         let layouts = &mut *held(&self.layouts);
-        let mut zc = renderer_base::zz::cpu();
-        let mut zs = 9;
         let done = loop {
-            {
-                let c = renderer_base::zz::cpu();
-                if zs < 9 {
-                    renderer_base::zz::add(zs, c - zc);
-                }
-                zc = c;
-                zs = match &now {
-                    Stage::Begins => 0,
-                    Stage::Boxes(..) => 1,
-                    Stage::Sized(..) => 2,
-                    Stage::Faces(..) => 3,
-                    Stage::Lines(..) => 4,
-                    Stage::Fits(..) => 5,
-                    _ => 6,
-                };
-            }
             now = match now {
                 Stage::Begins => {
                     let Poll::Ready(told) = source.styled.told(source.answers, work) else {
@@ -301,8 +268,6 @@ impl Making {
                         now = Stage::Boxes(builder, rests);
                         break Poll::Pending;
                     }
-                    renderer_base::zz::add(7, builder.made as f64);
-                    renderer_base::zz::add(8, f64::from(held(&self.before).is_none()));
                     if held(&self.before).is_none() {
                         let others = rests.as_ref().map_or(0, |_| layouts.whole);
                         layouts.whole = others + builder.made;
@@ -405,19 +370,6 @@ impl Making {
                 }
             };
         };
-        if zs < 9 {
-            renderer_base::zz::add(zs, renderer_base::zz::cpu() - zc);
-        }
-        if done == Poll::Ready(There::Yes) && until == Until::Lines {
-            use renderer_base::zz;
-            let t: Vec<String> = (0..9).map(|at| format!("{:.2}", zz::take(at))).collect();
-            zz::say(&format!(
-                "B at {:.0} doc {:?} begin,make,sized,faces,lines,fits,rest,made,anew {}",
-                zz::now(),
-                document,
-                t.join(" ")
-            ));
-        }
         *stage = Some(now);
         self.is_between.store(done.is_pending(), Ordering::Relaxed);
         done
@@ -656,15 +608,10 @@ pub fn ready_as_is(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
 pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
     let document = window::document(s.interpreter, s.mem);
     loop {
-        {
-            let _z = renderer_base::zz::scope(12);
-            animation::tick(s.interpreter, s.mem);
-        }
+        animation::tick(s.interpreter, s.mem);
         made_ready(s, Until::Styles)?;
         let count = Changes::count(s.mem, document);
-        let zz = renderer_base::zz::scope(13);
         let styled = css::settled(s.interpreter, s.mem);
-        drop(zz);
         if Changes::count(s.mem, document) == count {
             styled.forget_past();
             return Ok(());
@@ -677,7 +624,6 @@ pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
 fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let mut styled = sheets::styled(s.interpreter, s.mem);
-    let _z = renderer_base::zz::scope(14);
     if !styled.boxes.is_done() && fonts::follow(s.interpreter, s.mem, styled.rules()) {
         styled = sheets::styled(s.interpreter, s.mem);
     }
@@ -740,19 +686,6 @@ pub fn for_picture(
             Err(_) | Ok(Poll::Ready(There::Yes)) => {}
             Ok(step) => return step,
         }
-    }
-}
-
-/// Has a world that was forked from another make its own boxes, unless those of that one are made: the other's go on by its answers. Both go
-/// on from the boxes of before the last changes.
-pub fn part_for_picture(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let styled = sheets::styled(interpreter, mem);
-    if styled.boxes.is_done() {
-        return;
-    }
-    match styled.boxes.took_examples() {
-        true => mem.forget_derived(),
-        false => sheets::part(mem, &styled),
     }
 }
 
@@ -955,6 +888,7 @@ pub struct View<'a> {
     document: Ref<Node>,
     scrolled: Name,
     making: &'a Making,
+    styled: &'a Styled,
     length: &'a dyn Fn(Ref<Node>, Unit) -> Option<f64>,
 }
 
@@ -1009,9 +943,54 @@ pub fn view<R>(
         document,
         scrolled,
         making: &styled.boxes,
+        styled,
         length: &|r, unit| styled.length(&answers, r, unit),
     };
     ask(Some(view))
+}
+
+/// What getComputedStyle() says of an element of this style, in one of the other.
+fn resolved_text(
+    store: &Store,
+    styled: &Styled,
+    (style, around): (&Style, Option<Arc<Style>>),
+    own: Option<Own<'_>>,
+    name: &str,
+) -> String {
+    let resolved = Resolved {
+        store,
+        style,
+        registered: &styled.rules().registered,
+        is_item: around.is_some_and(|around| around.blockifies),
+        has_box: own.is_some(),
+        used: own.as_ref().map(used_of),
+        in_lines: false,
+    };
+    String::from_utf16_lossy(&resolved.text(name))
+}
+
+/// The looks in a document that no window shows, and that has no boxes: see `sheets::staged`.
+pub fn looks_of<R>(
+    store: &Store,
+    mem: &Mem,
+    styled: &Styled,
+    ask: impl FnOnce(&Looks<'_>) -> R,
+) -> R {
+    let answers = Answers::new(store, mem);
+    let style = |r| styled.whole_style(&answers, r, None);
+    ask(&Looks {
+        style: &style,
+        said: &|r| {
+            style(r);
+            styled.said(r)
+        },
+        text: &|r, name| {
+            let around = tree::around(store, mem, r).next().map(style);
+            resolved_text(store, styled, (&style(r), around), None, name)
+        },
+        height: &|_| 0.0,
+        is_quirky: mem.get(styled.document()).has(flag::QUIRKS),
+    })
 }
 
 /// How far the box of an element is scrolled, or the window for the document, as a script or a person left it, in the pixels of the zoom that it
@@ -1268,6 +1247,18 @@ impl<'a> View<'a> {
         (self.laid.style)(r)
     }
 
+    /// See `Resolver::said`.
+    pub fn said(&self, r: Ref<Node>) -> Said {
+        self.styled.said(r)
+    }
+
+    /// What getComputedStyle() says of an element.
+    pub fn text(&self, r: Ref<Node>, name: &str) -> String {
+        let own = self.own(r).filter(|_| resolved::asks_for_box(name));
+        let around = self.around(r).next().map(|r| self.style(r));
+        resolved_text(self.store, self.styled, (&self.style(r), around), own, name)
+    }
+
     /// The pixels that one of a unit is on an element.
     pub fn length(&self, r: Ref<Node>, unit: Unit) -> Option<f64> {
         (self.length)(r, unit)
@@ -1321,7 +1312,6 @@ impl<'a> View<'a> {
 
     /// cssom-view-1 §6 getClientRects(): from the corner of what the window shows.
     pub fn rects(&self, r: Ref<Node>) -> Vec<Rect> {
-        let _z = renderer_base::zz::scope(8);
         let all = self.laid.rects(r, self.window().at).into_iter();
         if self.zoom == 1.0 {
             return all.collect();

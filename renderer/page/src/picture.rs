@@ -29,7 +29,7 @@ use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
 use renderer_web::editing::{frame_selection, text_finder};
 use renderer_web::select::Answers;
-pub use renderer_web::sheets::Styled;
+use renderer_web::sheets::Styled;
 use renderer_web::{
     canvas, document, frames, member, node, pace, picker, rendering, scheme, sheets, visibility,
     window,
@@ -178,7 +178,7 @@ pub struct Motion {
 /// the page had.
 pub type Shows = [u32; 5];
 
-/// A page that is being painted, in a world forked from the page's for that alone.
+/// A page that is being painted, in its own world, in which nothing else goes on until it is.
 #[derive(Default)]
 pub struct Painting {
     /// Its document, and those of its frames, each behind the one that it stands in.
@@ -189,8 +189,6 @@ pub struct Painting {
     beside: Shows,
     count: u32,
     scrolled: u32,
-    /// See `Pages::takes`.
-    ahead: Option<Arc<Styled>>,
     /// See `One`: of the first of all.
     next: Option<f64>,
     motion: Option<Motion>,
@@ -210,7 +208,6 @@ struct One {
     canvases: canvas::Shown,
     /// What of it is selected, once that was asked.
     selected: Option<Option<Arc<Selected>>>,
-    is_begun: bool,
     /// What it shows.
     shows: Option<Picture>,
     /// How many milliseconds later something in it that is seen is another by an animation alone.
@@ -227,7 +224,6 @@ impl One {
             painter: None,
             selected: None,
             canvases: canvas::Shown::default(),
-            is_begun: false,
             shows: None,
             next: None,
             motion: None,
@@ -241,15 +237,7 @@ impl One {
         mem: &mut Mem,
         (faces, parts, work): (&Shared, &mut Parts, &mut Work),
     ) -> Poll<There> {
-        let _zs = renderer_base::zz::scope(4);
-        if !std::mem::replace(&mut self.is_begun, true) {
-            boxes::part_for_picture(interpreter, mem);
-        }
-        let zc = renderer_base::zz::cpu();
-        let zstep = boxes::for_picture(interpreter, mem, work);
-        renderer_base::zz::add(10, renderer_base::zz::cpu() - zc);
-        let zc = renderer_base::zz::cpu();
-        match zstep {
+        match boxes::for_picture(interpreter, mem, work) {
             Poll::Ready(There::Yes) => {}
             step => return step,
         }
@@ -387,8 +375,6 @@ impl One {
                 })
         });
         member::thread(interpreter).images = reads;
-        renderer_base::zz::add(11, renderer_base::zz::cpu() - zc);
-        let zc = renderer_base::zz::cpu();
         if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
             let next = moving::next(interpreter, mem, &styled, &mut faces.clone());
             let (next, seen) = next.unzip();
@@ -413,43 +399,6 @@ impl One {
                 count: 0,
                 scrolled: 0,
             });
-        }
-        renderer_base::zz::add(12, renderer_base::zz::cpu() - zc);
-        if step.is_ready() {
-            use renderer_base::zz;
-            zz::totals();
-            zz::ops();
-            let all = zz::dearest(false);
-            let sum = |is: &dyn Fn(usize) -> bool| -> f64 {
-                all.iter().filter(|of| is(of.0)).map(|of| of.2).sum()
-            };
-            let name = |at: usize| match at >= 1 << 15 {
-                true => format!("machine{}", at - (1 << 15)),
-                false => {
-                    let native = store.tables.native(at as u32);
-                    format!("{:?}.{}", native.home, native.name)
-                }
-            };
-            zz::say(&format!(
-                "M at {:.0} script {:.1} natives {:.1} machines {:.1} | {}",
-                zz::now(),
-                zz::script() as f64 / 1e6,
-                sum(&|at| at < 1 << 15),
-                sum(&|at| at >= 1 << 15),
-                all.iter()
-                    .take(45)
-                    .map(|(at, count, ms)| format!("{}:{count}:{ms:.1}", name(*at)))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ));
-            zz::say(&format!(
-                "P at {:.0} doc {:?} boxes {:.2} paint {:.2} moving {:.2}",
-                zz::now(),
-                self.document,
-                zz::take(10),
-                zz::take(11),
-                zz::take(12)
-            ));
         }
         step
     }
@@ -516,7 +465,7 @@ impl Pages<'_> {
         number: u32,
         run: impl FnOnce(&mut Interpreter<'_>, &mut Mem) -> R,
     ) -> Option<R> {
-        self.interpreter.stand(&world.mem, Self::path(world));
+        self.interpreter.stand(&world.mem, Self::own_path(world));
         let mut roots = frames::roots(&self.interpreter, &world.mem).into_iter();
         let frame = roots.find(|frame| world.mem.get(*frame).shown == number)?;
         let (interpreter, mem) = (&mut self.interpreter, &mut world.mem);
@@ -565,10 +514,12 @@ impl Pages<'_> {
         self.at_root(world, number, asks).unwrap_or_default()
     }
 
-    /// The page goes on from the styles and the boxes that a picture of it made, unless it has made its own: the next picture then makes no more
-    /// than what changed since.
-    pub fn takes(&mut self, world: &mut World, number: u32, ahead: &Arc<Styled>) {
-        self.at_root(world, number, |_, mem| sheets::takes(mem, ahead));
+    /// A picture of a document is made, which took a part of the time of its frame.
+    pub fn is_painted(&mut self, world: &mut World, number: u32) {
+        self.interpreter.real = self.now.unwrap_or(f64::NEG_INFINITY);
+        self.at_root(world, number, |interpreter, mem| {
+            pace::is_over(interpreter, mem)
+        });
     }
 
     /// Goes on with the picture of a document. Ready with none where a font comes first, or where there is none at all.
@@ -739,9 +690,11 @@ impl Painting {
             });
             if own == 0 {
                 let document = window::document(interpreter, mem);
-                let is_same = Changes::count(mem, document) == painting.count;
-                let styled = motion.as_ref().map(|motion| motion.styled.clone());
-                painting.ahead = styled.filter(|of| is_same && of.boxes.is_whole());
+                debug_assert_eq!(
+                    Changes::count(mem, document),
+                    painting.count,
+                    "a page is not changed while it is painted"
+                );
                 painting.motion = motion;
             } else if one.next.is_some() {
                 // What moves in a frame has the page painted.
@@ -751,11 +704,6 @@ impl Painting {
         }
         painting.parts.painted.turn();
         Poll::Ready(painting.whole())
-    }
-
-    /// The styles and boxes that it made of the document as it was when it began, where nothing was another since.
-    pub fn ahead(&mut self) -> Option<Arc<Styled>> {
-        self.ahead.take()
     }
 
     /// How many milliseconds after what it shows something of that is another by an animation alone, and what the pictures up to another

@@ -152,6 +152,8 @@ pub mod flag {
     pub const TEXT_BEGINS: u32 = 1 << 16;
     /// The tag has an attribute twice.
     pub const TWICE: u32 = 1 << 17;
+    /// `Start::is_inert`.
+    pub const INERT: u32 = 1 << 18;
 }
 
 record! {
@@ -226,6 +228,8 @@ pub struct Start {
     pub keeps_mode: bool,
     /// HTML §13.2.4.5 "allow declarative shadow roots".
     pub shadow_roots: bool,
+    /// Nothing in it can run a script: see `inert`.
+    pub is_inert: bool,
 }
 
 impl Parser {
@@ -239,6 +243,7 @@ impl Parser {
             (start.scripting, flag::SCRIPTING),
             (start.keeps_mode, flag::KEEP_MODE),
             (start.shadow_roots, flag::SHADOW_ROOTS),
+            (start.is_inert, flag::INERT),
         ] {
             new.flags |= if is_set { flag } else { 0 };
         }

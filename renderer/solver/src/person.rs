@@ -8,8 +8,8 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Edit, File, Key, Keys, Pages, Pointer, TextPiece, Visit,
-    Window,
+    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Pointer, TextPiece,
+    Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -69,7 +69,7 @@ pub enum Input {
     },
     PickerRefused(u32),
     /// See `Changed::Pastes`.
-    Pastes(String),
+    Pastes(Clip),
     /// See `Changed::Finds`, and the two behind it.
     Finds {
         window: u32,
@@ -195,7 +195,7 @@ impl Input {
                 document: *document,
                 size: *size,
             },
-            Input::Pastes(text) => Changed::Pastes(text),
+            Input::Pastes(clip) => Changed::Pastes(clip),
             Input::Finds {
                 window,
                 number,
@@ -476,7 +476,9 @@ impl Explorer<'_> {
     /// first, which shows what moves as well: two clocks that count from other moments round it by less than a millisecond.
     pub fn moves_at(&self) -> Option<f64> {
         let due = self.person.as_ref()?.due;
+        // One that is owed is so from when the visit came to rest.
         let at = self.pictures.as_ref()?.moves_at()?;
+        let at = at.max(self.visit_at.min(self.gone));
         due.is_none_or(|due| at + 1.0 < due).then_some(at)
     }
 

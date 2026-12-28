@@ -7,6 +7,8 @@
 //! the address bar. The next diffs build: each row with what it does, and the clipboard's word on whether it has a text. Absence shows as: a
 //! menu that is shorter than Chrome's.
 
+use std::time::{Duration, Instant};
+
 use raster::path::{Area, Rect};
 
 use apiclient_messages::visit::{Choice, Menu};
@@ -101,6 +103,8 @@ pub struct Offer {
     pub top: Root,
     /// Where a key asked for it, in the window of this document. Else it stands where the pointer is.
     pub at: Option<(Root, (f64, f64))>,
+    /// See `LATE`.
+    pub is_late: bool,
     pub rows: Vec<Option<Row>>,
 }
 
@@ -117,7 +121,14 @@ pub struct Open {
     /// The pointer came to a row or pressed one, so that a button that is let go there chooses it: the press that asked for the menu may
     /// still be down as it opens.
     is_taken: bool,
+    /// When it opened, where that was late.
+    late: Option<Instant>,
 }
+
+/// A menu that opens so long behind the press that asked for it is late, for a page has it open when it likes. A button does nothing in such a
+/// one for a moment: the press may be for what stood there before.
+pub const LATE: Duration = Duration::from_millis(250);
+const EARLY: Duration = Duration::from_millis(500);
 
 /// What an act comes to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -163,7 +174,7 @@ impl Open {
         };
         let window = window.map(|side| side as f32);
         Some(Open::at(
-            (offer.number, offer.rows),
+            (offer.number, offer.rows, offer.is_late),
             [at.0 as f32, at.1 as f32],
             window,
             scale as f32,
@@ -171,7 +182,7 @@ impl Open {
     }
 
     fn at(
-        (number, rows): (u32, Vec<Option<Row>>),
+        (number, rows, is_late): (u32, Vec<Option<Row>>, bool),
         at: [f32; 2],
         window: [f32; 2],
         scale: f32,
@@ -223,6 +234,7 @@ impl Open {
             scale,
             on: None,
             is_taken: false,
+            late: is_late.then(Instant::now),
         }
     }
 
@@ -262,6 +274,7 @@ impl Open {
         let row = self.row_at(at);
         match (is_down, self.holds(at)) {
             (true, false) => Came::Closes(None),
+            _ if self.late.is_some_and(|at| at.elapsed() < EARLY) => Came::Stays,
             (true, true) => {
                 self.is_taken = true;
                 Came::Stays
@@ -386,27 +399,46 @@ mod tests {
         assert_eq!(labels(&of), ["Cut", "Copy", "Paste", "Select all"]);
     }
 
-    fn open(at: [f32; 2]) -> Open {
-        Open::at((1, rows(&asked(), [true, false])), at, [900.0, 600.0], 1.0)
+    fn open(at: [f32; 2], is_late: bool) -> Open {
+        Open::at(
+            (1, rows(&asked(), [true, false]), is_late),
+            at,
+            [900.0, 600.0],
+            1.0,
+        )
     }
 
     #[test]
     fn it_stands_beside_its_place_and_in_the_window() {
         for at in [[10.0, 10.0], [890.0, 590.0], [890.0, 10.0], [10.0, 599.0]] {
-            let of = open(at).frame;
+            let of = open(at, false).frame;
             assert!(of.left >= 0.0 && of.right <= 900.0, "{of:?}");
             assert!(of.top >= 0.0 && of.bottom <= 600.0, "{of:?}");
         }
-        assert_eq!(open([10.0, 10.0]).frame.left, 10.0);
-        assert_eq!(open([890.0, 590.0]).frame.right, 890.0);
+        assert_eq!(open([10.0, 10.0], false).frame.left, 10.0);
+        assert_eq!(open([890.0, 590.0], false).frame.right, 890.0);
         let mut small = vec![0; 40 * 30];
-        Open::at((1, rows(&asked(), [true; 2])), [5.0; 2], [40.0, 30.0], 1.0).paint(&mut small, 40);
+        Open::at(
+            (1, rows(&asked(), [true; 2]), false),
+            [5.0; 2],
+            [40.0, 30.0],
+            1.0,
+        )
+        .paint(&mut small, 40);
     }
 
     #[test]
     fn a_row_is_chosen_by_the_pointer_and_by_the_keys() {
-        let mut of = open([10.0, 10.0]);
+        let mut of = open([10.0, 10.0], true);
         let on = |row: usize| (40.0, 14.0 + 30.0 * row as f64 + 15.0);
+        // The second press of a double click, over which it opened.
+        assert!(of.moves(on(0)));
+        for is_down in [true, false] {
+            assert_eq!(of.button(on(0), is_down), Came::Stays);
+        }
+        of.late = Instant::now().checked_sub(EARLY);
+        of.is_taken = false;
+        assert!(of.moves((10.0, 10.0)));
         // The button that asked for it goes up.
         assert_eq!(of.button((10.0, 10.0), false), Came::Stays);
         assert!(of.moves(on(0)));
@@ -419,7 +451,7 @@ mod tests {
         assert_eq!(of.button(on(1), false), Came::Stays);
         assert_eq!(of.button((500.0, 500.0), true), Came::Closes(None));
 
-        let mut of = open([10.0, 10.0]);
+        let mut of = open([10.0, 10.0], false);
         assert_eq!(of.key("Enter"), Came::Stays);
         assert_eq!(of.key("ArrowDown"), Came::Stays);
         assert_eq!(of.key("ArrowDown"), Came::Stays);

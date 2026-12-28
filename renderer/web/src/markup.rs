@@ -153,22 +153,28 @@ pub fn tell_host(
 
 /// HTML §13.4 Parsing HTML fragments: the fragment that the text in `C` makes in the context `A`, whose nodes have the document
 /// of the node in `B`. `D` is which of `Gives` asks, and `E` is true where templates in the text may be shadow roots. The
-/// host sees the parser before it reads.
+/// host sees the parser before it reads. For what a person pastes `D` is null: nobody is told, and nothing in it runs (`Start::is_inert`).
 pub fn parse(s: &mut Step<'_, '_>) -> Next {
     const PARSER: usize = OWN;
     let store: &Store = s.interpreter.store;
+    let is_inert = s.at(D) == Value::NULL;
     if s.stage() == 0 {
         let (context, document) = (s.object(A), s.mem.get(s.object(B)).owner());
         let start = Start {
             document,
             // The standard asks the context's document; of a template Chrome 159 asks that of its contents, where no script runs.
-            scripting: document == window::document(s.interpreter, s.mem)
-                && node::runs_scripts(s.mem, document),
+            scripting: is_inert
+                || document == window::document(s.interpreter, s.mem)
+                    && node::runs_scripts(s.mem, document),
             keeps_mode: true,
             shadow_roots: s.at(E) == Value::TRUE,
+            is_inert,
         };
         let parser = html(s.interpreter).fragment(store, s.mem, context, start);
         s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
+        if is_inert {
+            return s.to(1);
+        }
         let (by, text) = (Gives::of(s.at(D)), s.at(C));
         return tell_host(s, by, Reads::Html(parser), text, D, 1);
     }
@@ -214,6 +220,7 @@ pub fn of_browser(
         scripting: false,
         keeps_mode: true,
         shadow_roots: false,
+        is_inert: false,
     };
     let parser = html(interpreter).fragment(store, mem, context, start);
     let text = text::of_str(mem, text);
@@ -267,6 +274,7 @@ pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
             scripting: false,
             keeps_mode: false,
             shadow_roots: s.at(C) == Value::TRUE,
+            is_inert: false,
         };
         let parser = Parser::new(s.mem, start);
         let text = s.at(A);
@@ -384,6 +392,13 @@ pub fn for_edits(s: &mut Step<'_, '_>, given: usize, into: usize) -> Next {
     let name = QName::html(Name::BODY);
     let context = node::element(s.interpreter.store, s.mem, document, name, Ref::NONE, 0);
     fragment(s, Gives::Inner, [context, document], given, into, false)
+}
+
+/// A body element of a document, in the context of which markup is read that has none of its own.
+pub fn body_of(s: &mut Step<'_, '_>, document: Ref<Node>) -> Value {
+    let name = QName::html(Name::BODY);
+    let r = node::element(s.interpreter.store, s.mem, document, name, Ref::NONE, 0);
+    Value::object(r)
 }
 
 /// The body element that stands for a context that markup cannot have.
@@ -585,7 +600,7 @@ fn is_raw(s: &Step<'_, '_>, parent: Ref<Node>) -> bool {
 }
 
 /// HTML §13.3 "an attribute's serialized name".
-fn attribute_name(store: &Store, name: QName) -> Name {
+pub fn attribute_name(store: &Store, name: QName) -> Name {
     if name.space() != Space::Other {
         return name.qualified(store);
     }

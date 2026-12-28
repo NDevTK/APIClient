@@ -1,11 +1,11 @@
 //! The commands that write in what is edited, as Blink's core/editing/commands of Chrome 159: each works on a `Draft`, and says where the
 //! selection is behind it. What is not here Chrome has and this does not do.
 //!
-//! Residual. Not covered: the places of a caret before and behind a table, by which Chrome selects it first and takes a paragraph behind it out
-//! of its element; `smart delete`, by which a word goes with a space beside it; quotations of a mail; and the blocks that `display: contents` and
-//! an inline flex box or grid make of what is in them. The next diffs build: those from delete_selection_command.cc and
-//! break_blockquote_command.cc, and the boxes in `Draft::show`. Absence shows as: a deletion before a table that does nothing, and a text that
-//! goes into the flex box before it.
+//! Residual. Not covered: the places of a caret before and behind a table, by which Chrome selects it first and takes a paragraph behind it
+//! out of its element; `smart delete`, by which a word goes with a space beside it; quotations of a mail; a line that begins with an
+//! element that is not edited, into which Chrome puts the text before that; and the blocks that `display: contents` and an inline flex box
+//! or grid make of what is in them. The next diffs build: those from delete_selection_command.cc and break_blockquote_command.cc, and the
+//! boxes in `Draft::show`. Absence shows as: a deletion before a table that does nothing, and a text that goes into the flex box before it.
 
 use crate::editing::backspace::{backspace, delete};
 use crate::editing::draft::{Draft, Id, Meet, NO_BREAK_SPACE, New, Show, Spot, is_space};
@@ -1046,7 +1046,20 @@ impl<'a> Command<'a> {
                 let mut places: Vec<&mut Spot> = vec![&mut target];
                 places.extend(before.iter_mut().chain(after.iter_mut()));
                 self.unwraps_for(&mut at, &mut places);
-                self.draft.prune(self.draft.holder(at), &mut places);
+                // What is left there and is not seen goes with it.
+                let left = self.draft.holder(at);
+                let holds = |of: &Spot| self.draft.is_in(self.draft.holder(*of), left);
+                if left != self.draft.host
+                    && self.draft.is_block(left)
+                    && !self.draft.is_of_table(left)
+                    && self.draft.is_start_of_block(self.draft.end_of(left))
+                    && !holds(places[0])
+                {
+                    for kid in self.draft.kids(left) {
+                        self.draft.remove(kid, &mut places);
+                    }
+                }
+                self.draft.prune(left, &mut places);
             }
         }
         if self.draft.is_there(block) {
@@ -1215,7 +1228,8 @@ impl<'a> Command<'a> {
                 }
             }
         }
-        found.sort_by_key(|of| TEXT_PROPS.iter().position(|name| *name == of.0));
+        let place = |name: &str| TEXT_PROPS.iter().position(|of| *of == name);
+        found.sort_by_key(|of| place(of.0).unwrap_or(TEXT_PROPS.len()));
         found
     }
 
@@ -1230,7 +1244,7 @@ impl<'a> Command<'a> {
         } else if self.draft.show(id) == Show::Inline {
             let own = self.draft.attribute(id, "style");
             let own = own.filter(|own| !own.is_empty());
-            let all = own.map_or_else(|| style.to_owned(), |own| format!("{own} {style}"));
+            let all = own.map_or_else(|| style.to_owned(), |own| self.draft.over(style, &own));
             self.draft.says(id, "style", Some(all));
         }
     }

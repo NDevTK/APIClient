@@ -4,7 +4,7 @@ use crate::images::{Asked, Files};
 use crate::records::{Texts, renewed, set};
 use crate::visit::{Found, Told, did, done, filled, posted, stored};
 use apiclient_messages::records::Compose;
-use apiclient_messages::visit::{Content, Input as Given, Opens, Size, Stores};
+use apiclient_messages::visit::{self, Content, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use encoding::{Decoder, Encoding};
@@ -13,8 +13,8 @@ use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Better, Question, Record, Sighting};
 use renderer_solver::{
-    Ask, Came, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds, Input, Load, Present,
-    Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
+    Ask, Came, Clip, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds, Input, Load,
+    Present, Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -361,16 +361,15 @@ impl<'s> Document<'s> {
         self.paths == Paths::Visit
     }
 
-    pub fn is_painting(&self) -> bool {
-        self.explorer.as_ref().is_some_and(|of| of.is_painting())
+    pub fn is_painted(&self) -> bool {
+        self.explorer.as_ref().is_some_and(|of| of.is_painted())
     }
 
-    /// Goes on with the pictures of the visit. The next one once it is whole, with the number of the document beside this one that it is of,
-    /// or 0, what was left out of it said, and when the page was so.
-    pub fn paint(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Option<(u32, u32, Shown)> {
+    /// The next picture of the visit, with the number of the document beside this one that it is of, or 0, and when the page was so. What was
+    /// left out of it is said.
+    pub fn picture(&mut self, say: &mut dyn FnMut(Said)) -> Option<(u32, u32, Shown)> {
         let explorer = self.explorer.as_mut()?;
-        let _z = renderer_base::zz::scope(17);
-        let (number, at, shown) = explorer.paint(quantum)?;
+        let (number, at, shown) = explorer.picture()?;
         if let Shown::Page(picture) = &shown {
             for what in &picture.painted.gaps {
                 if let Some((what, on)) = self.gaps.of(what, true) {
@@ -447,13 +446,18 @@ impl<'s> Document<'s> {
         }
     }
 
-    /// The next bytes of a text that the person pastes.
+    /// The next bytes of what the person pastes.
     pub fn pasted(&mut self, at: u32, bytes: &[u8], last: bool) {
         self.pasted.extend_from_slice(bytes);
         if last {
             let bytes = std::mem::take(&mut self.pasted);
-            let text = String::from_utf8(bytes).expect("the zone brings a text");
-            self.does(at, Input::Pastes(text));
+            let clip = visit::Clip::of(&bytes).expect("the zone says what it brings");
+            let clip = Clip {
+                text: clip.text.map(|text| text.to_string()),
+                html: clip.html.map(|html| html.to_string()),
+                part: clip.part,
+            };
+            self.does(at, Input::Pastes(clip));
         }
     }
 
@@ -632,10 +636,7 @@ impl<'s> Document<'s> {
     pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Waits {
         let explorer = self.explorer.as_mut();
         let explorer = explorer.expect("a document runs once enough of it came");
-        let zz = renderer_base::zz::scope(16);
         let waits = explorer.turn(quantum);
-        drop(zz);
-        let _z = renderer_base::zz::scope(18);
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let ended = explorer.ended.drain(..);
         let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));
@@ -698,9 +699,11 @@ impl<'s> Document<'s> {
         waits
     }
 
-    /// Whether the document rests behind a turn that said this, once all that it asked is on its way.
+    /// Whether the document rests behind a turn that said this, once all that it asked is on its way. One that waits for answers goes on by
+    /// itself, but for the visit: the zone has the clock by which something moves in it meanwhile.
     pub fn rests(&mut self, waits: &Waits) -> bool {
-        let rests = !self.runs && (self.work == 0 || *waits != Waits::Answers);
+        let goes_on = *waits == Waits::Answers && !self.is_visits();
+        let rests = !self.runs && (self.work == 0 || !goes_on);
         if rests {
             self.work = 0;
             self.moves = None;
@@ -708,16 +711,20 @@ impl<'s> Document<'s> {
         rests
     }
 
-    /// The window takes another picture of a document, this one or one beside it, from now on, or no more until it says so.
-    pub fn looks(&mut self, beside: Option<Number>, is_on: bool) {
+    /// The window takes another picture of a document, this one or one beside it, from now on, or no more until it says so. Whether its next
+    /// turn is due now and was not before.
+    pub fn looks(&mut self, beside: Option<Number>, is_on: bool) -> bool {
         // It may be gone by now.
         let number = match beside {
             None => Some(0),
             Some(document) => self.beside.get(&document).map(|of| of.number),
         };
         if let Some((explorer, number)) = self.explorer.as_mut().zip(number) {
-            explorer.looks(number, is_on);
+            let was = self.runs;
+            self.runs |= explorer.looks(number, is_on) && self.work > 0;
+            return self.runs && !was;
         }
+        false
     }
 
     /// When something that the person sees of the visit at rest moves, once for each such moment.

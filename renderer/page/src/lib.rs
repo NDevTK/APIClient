@@ -55,8 +55,8 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Bounds, Browser, Changed, Entry, File, Framing, Happened, Hints, How, Key, Keys, Load,
-    Navigated, NavigationType, Noted, Pointer, Sizes, TextPiece, Timing, Visit, Window,
+    Act, Bounds, Browser, Changed, Clip, Entry, File, Framing, Happened, Hints, How, Key, Keys,
+    Load, Navigated, NavigationType, Noted, Pointer, Sizes, TextPiece, Timing, Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -532,6 +532,10 @@ impl<'s> Pages<'s> {
 
     /// What runs next is of this frame.
     fn enter(&mut self, world: &mut World, frame: Ref<Frame>) {
+        debug_assert!(
+            self.interpreter.path == Self::own_path(world),
+            "a worker's agent enters a document of its page"
+        );
         let realm = world.mem.get(frame).realm;
         world.mem.edit(world.anchor::<Page>()).here = frame;
         self.interpreter.enter_realm(&mut world.mem, realm);
@@ -709,7 +713,7 @@ impl<'s> Pages<'s> {
 
     /// Whether a frame is to come that shows what the person did last.
     pub fn is_awaited(&mut self, world: &mut World) -> bool {
-        self.interpreter.stand(&world.mem, Self::path(world));
+        self.interpreter.stand(&world.mem, Self::own_path(world));
         let here = world.mem.get(world.anchor::<Page>()).here;
         let all = frames::all(&self.interpreter, &world.mem).into_iter();
         let all: Vec<_> = all
@@ -1064,7 +1068,6 @@ impl<'s> Pages<'s> {
 
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
-        let _zs = renderer_base::zz::scope(0);
         self.interpreter.stand(&world.mem, Self::path(world));
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
@@ -1579,6 +1582,7 @@ impl<'s> Pages<'s> {
             scripting: node::runs_scripts(&world.mem, document),
             keeps_mode: false,
             shadow_roots: true,
+            is_inert: false,
         };
         let parser = Parser::new(&mut world.mem, start);
         let of = world.mem.edit(frame);

@@ -174,8 +174,8 @@ fn solves(
     let mut running: VecDeque<Number> = VecDeque::new();
     let mut requests = Requests::new(files.clone());
     loop {
-        let is_painting = documents.values().any(Document::is_painting);
-        let next = if running.is_empty() && !is_painting {
+        let is_painted = documents.values().any(Document::is_painted);
+        let next = if running.is_empty() && !is_painted {
             Some(from.recv().expect("the listener ends the process"))
         } else {
             from.try_recv().ok()
@@ -186,7 +186,9 @@ fn solves(
                 let around = beside.get(&document).copied();
                 let page = around.unwrap_or(document);
                 let of = documents.get_mut(&page).expect("it was committed");
-                of.looks(around.map(|_| document), is_on);
+                if of.looks(around.map(|_| document), is_on) {
+                    running.push_back(page);
+                }
                 say_moves(page, of);
                 continue;
             }
@@ -393,13 +395,13 @@ fn solves(
                         if of.goes_on() {
                             running.push_back(*document);
                         }
+                        say_moves(*document, of);
                     }
                     continue;
                 };
                 if let Some((document, number, news)) = requests.hear(message, &say) {
                     let of = documents.get_mut(&document).expect("it was committed");
                     let was = of.runs;
-                    let _z = renderer_base::zz::scope(19);
                     match news {
                         News::Came(came) => of.came(number, came),
                         News::Heard(comes, took) => of.heard(number, comes, took),
@@ -413,7 +415,7 @@ fn solves(
             }
             None => {
                 for (number, of) in &mut documents {
-                    let picture = of.paint(QUANTUM, &mut |said| say(&said.of(*number)));
+                    let picture = of.picture(&mut |said| say(&said.of(*number)));
                     if let Some((of_its, at, picture)) = picture {
                         let document = requests.document(*number, of_its);
                         let told = Draws::Looks(document, at, picture);

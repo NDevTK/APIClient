@@ -6,7 +6,6 @@
 //! Residual. Not covered: a node that has another `display` or `white-space` where a command puts it than where it stood. The next diff builds:
 //! the style of a moved node, from the resolver, for the new place. Absence shows as: a space that goes missing in a moved text.
 
-use crate::editing::commands::TAB_STYLE;
 use crate::state::States;
 use renderer_dom::attributes::Attributes;
 use renderer_dom::node::Node;
@@ -124,6 +123,8 @@ pub struct Draft<'a> {
     pub changes: Vec<Change>,
     links: HashMap<Id, Links>,
     texts: RefCell<HashMap<Id, Rc<Vec<u16>>>>,
+    /// Which nodes of the tree are in the document, which no change of the plan alters.
+    connected: RefCell<HashMap<Ref<Node>, bool>>,
     says: HashMap<(Id, String), Option<String>>,
     /// How many nodes and units were looked at.
     pub work: std::cell::Cell<u64>,
@@ -168,6 +169,7 @@ impl<'a> Draft<'a> {
             made: Vec::new(),
             changes: Vec::new(),
             links: HashMap::new(),
+            connected: RefCell::new(HashMap::new()),
             texts: RefCell::default(),
             says: HashMap::new(),
             work: std::cell::Cell::new(0),
@@ -302,14 +304,22 @@ impl<'a> Draft<'a> {
             return said.clone();
         }
         match id {
-            Id::Own(r) => self.states.text(r, name),
+            Id::Own(_) => self.own_attribute(id, name),
             Id::New(at) => match &self.made[at as usize] {
                 New::Element {
                     like: Some(like), ..
-                } => self.attribute(*like, name),
+                } => self.own_attribute(*like, name),
                 _ => None,
             },
         }
+    }
+
+    /// What a node of the tree itself has, before the plan.
+    fn own_attribute(&self, id: Id, name: &str) -> Option<String> {
+        let Id::Own(r) = id else {
+            unreachable!("what is copied is of the tree");
+        };
+        self.states.text(r, name)
     }
 
     /// Whether a person may change what is in it: HTML §6.8.4 "editable".
@@ -367,7 +377,16 @@ impl<'a> Draft<'a> {
                 };
             }
             Id::Own(_) if !self.is_element(id) => return Show::Nothing,
-            Id::Own(_) if self.is_fresh(id) => return show_of(&self.name(id)),
+            Id::Own(_) if self.is_fresh(id) => {
+                let show = show_of(&self.name(id));
+                let is_shut = self.attribute(id, "contenteditable");
+                let is_shut = is_shut.is_some_and(|says| says.eq_ignore_ascii_case("false"));
+                return match show {
+                    Show::Block if is_shut => Show::Atom(true),
+                    Show::Inline if is_shut => Show::Atom(false),
+                    show => show,
+                };
+            }
             Id::Own(r) => r,
         };
         let style = (self.style)(r);
@@ -404,10 +423,9 @@ impl<'a> Draft<'a> {
 
     /// The nearest block around a node, or itself.
     pub fn block(&self, id: Id) -> Id {
-        let path = self.path(id);
-        path.into_iter()
-            .find(|id| self.is_block(*id))
-            .unwrap_or(self.host)
+        let up = |id: &Id| self.parent(*id).filter(|_| *id != self.host);
+        let mut path = std::iter::successors(Some(id), up);
+        path.find(|id| self.is_block(*id)).unwrap_or(self.host)
     }
 
     pub fn is_cell(&self, id: Id) -> bool {
@@ -434,14 +452,27 @@ impl<'a> Draft<'a> {
 
     /// Whether spaces of a text collapse, and whether its line feeds are kept.
     pub fn spaces(&self, id: Id) -> (bool, bool) {
-        let around = self.parent(id).filter(|_| matches!(id, Id::New(_)));
-        if around.is_some_and(|id| self.attribute(id, "style").as_deref() == Some(TAB_STYLE)) {
-            return (false, true);
-        }
-        let Some(style) = self.computed(id) else {
-            return (true, false);
+        // An element that is not in the page yet has it from its `style`, its name or what is around it.
+        const NAMES: [&str; 5] = ["pre", "listing", "xmp", "plaintext", "textarea"];
+        let own = |id: &Id| {
+            let said = self
+                .is_restyled(*id)
+                .then(|| self.says_spaces(*id))
+                .flatten();
+            let by_name = || {
+                let is_kept = self.origin(*id).is_none() && self.is(*id, &NAMES);
+                is_kept.then(|| "preserve".to_owned())
+            };
+            let computed = || {
+                let style = self.origin(*id).and_then(|_| self.computed(*id))?;
+                Some(word(&style, "white-space-collapse").to_owned())
+            };
+            said.or_else(by_name).or_else(computed)
         };
-        let collapses = word(&style, "white-space-collapse");
+        let path = std::iter::successors(Some(id), |id| self.parent(*id));
+        let mut path = path.filter(|id| self.is_element(*id));
+        let collapses = path.find_map(|id| own(&id));
+        let collapses = collapses.as_deref().unwrap_or("collapse");
         let keeps = matches!(collapses, "preserve" | "break-spaces");
         (!keeps, keeps || collapses == "preserve-breaks")
     }
@@ -598,9 +629,27 @@ impl<'a> Draft<'a> {
     /// Whether the page has laid nothing of it out, as it is made here or comes from a fragment.
     fn is_fresh(&self, id: Id) -> bool {
         match id {
-            Id::Own(r) => !renderer_dom::node::is_connected(self.states.mem, r),
+            Id::Own(r) => !self.is_connected(r),
             Id::New(_) => true,
         }
+    }
+
+    fn is_connected(&self, r: Ref<Node>) -> bool {
+        let (mem, mut known) = (self.states.mem, self.connected.borrow_mut());
+        let mut path = Vec::new();
+        let mut at = r;
+        let is_in = loop {
+            if let Some(is_in) = known.get(&at) {
+                break *is_in;
+            }
+            path.push(at);
+            match mem.get(at).parent().some() {
+                Some(parent) => at = parent,
+                None => break renderer_dom::node::is_connected(mem, at),
+            }
+        };
+        known.extend(path.into_iter().map(|r| (r, is_in)));
+        is_in
     }
 
     /// The element of the page that this one has its look by the sheets from: itself, or that which it is a copy of.
@@ -629,20 +678,20 @@ impl<'a> Draft<'a> {
         if !self.is_element(id) {
             return Vec::new();
         }
-        let mut names = match id {
-            Id::Own(r) => {
-                let mem = self.states.mem;
-                let all = Attributes::all(mem, renderer_dom::node::attributes(mem, r));
-                let name = |name: QName| self.states.store.text(name.local()).to_string();
-                all.map(|of| name(of.0)).collect()
-            }
+        let real = match id {
+            Id::Own(_) => Some(id),
             Id::New(at) => match &self.made[at as usize] {
-                New::Element {
-                    like: Some(like), ..
-                } => self.attribute_names(*like),
-                _ => Vec::new(),
+                New::Element { like, .. } => *like,
+                New::Text => None,
             },
         };
+        let mut names = Vec::new();
+        if let Some(Id::Own(r)) = real {
+            let mem = self.states.mem;
+            let all = Attributes::all(mem, renderer_dom::node::attributes(mem, r));
+            let name = |name: QName| self.states.store.text(name.local()).to_string();
+            names = all.map(|of| name(of.0)).collect();
+        }
         for ((of, name), said) in &self.says {
             if *of == id {
                 names.retain(|other| other != name);
@@ -1021,17 +1070,21 @@ impl<'a> Draft<'a> {
 
     /// The same element once more, with nothing in it.
     pub fn copy(&mut self, id: Id) -> Id {
-        let name = match id {
+        let (name, like) = match id {
             Id::New(at) => match &self.made[at as usize] {
-                New::Element { name, .. } => name,
+                New::Element { name, like } => (*name, *like),
                 New::Text => unreachable!("an element is copied"),
             },
-            Id::Own(_) => "",
+            Id::Own(_) => ("", Some(id)),
         };
-        self.make(New::Element {
-            name,
-            like: Some(id),
-        })
+        let copy = self.make(New::Element { name, like });
+        // The nodes are made before the first change, so what the plan says of the one is said of the other too.
+        let said = self.says.iter().filter(|of| of.0.0 == id);
+        let said: Vec<_> = said.map(|of| (of.0.1.clone(), of.1.clone())).collect();
+        for (name, new) in said {
+            self.says(copy, &name, new);
+        }
+        copy
     }
 
     pub fn insert(&mut self, node: Id, at: Spot) {

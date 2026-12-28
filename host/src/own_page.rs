@@ -1,22 +1,30 @@
 //! A document of the browser's own: HTML without scripts that this process writes, in a renderer process that has nothing else
-//! (docs/spec/host.md). It shows what sites wrote, as text alone, and its process may fetch, send and store nothing.
+//! (docs/spec/host.md). It shows what sites wrote, as text alone, and its process may fetch, send and store nothing. What the person can act on in
+//! it is a link to a fragment, whose words are those of who wrote the document. Its process may be anybody's by the words that stand in it, so
+//! that nothing it says is an act of the person's unless they did something in it: `did`.
 
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
+use std::time::Instant;
 
-use apiclient_messages::visit::{Bounds, Content, Edit, Input, Opens, Owner, Size, Window, Zoom};
+use apiclient_messages::visit::{
+    Bounds, Content, Did, Edit, Input, Opens, Owner, Size, Window, Zoom,
+};
 use apiclient_messages::{List, Str};
+use apiclient_net_stack::json_object;
 use apiclient_sandbox::pump::Pump;
+use apiclient_window::Cursor;
 use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use url::Url;
 
+use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_origin};
 use crate::page_view;
-use crate::solving::{self, PageId, Solving};
+use crate::solving::{self, ACTIVE, PageId, Solving};
 
 /// How often its process may end before it is not started again by itself.
 const ENDS: u32 = 3;
@@ -39,6 +47,16 @@ pub struct OwnPage {
     /// What the elements of its body hold, as it was told last: see `Part`.
     given: Vec<Part>,
     ends: u32,
+    /// When the person last let a button go in it or pressed Enter there, until its page had one thing asked by that.
+    acted: Option<Instant>,
+}
+
+/// What such a page did that is anything to the browser.
+pub enum Own {
+    /// The person followed the link with these words.
+    Asks(String),
+    /// The shape of the pointer over it.
+    Points(Cursor),
 }
 
 /// An element of the body by its id, or the body itself by an empty one, and the elements in it, each as its markup.
@@ -52,6 +70,7 @@ impl OwnPage {
             size: ([0; 2], 1.0),
             given: Vec::new(),
             ends: 0,
+            acted: None,
         }
     }
 
@@ -141,6 +160,45 @@ impl OwnPage {
         }
     }
 
+    /// The person did what a link is followed by.
+    pub fn is_acted(&mut self) {
+        self.acted = Some(Instant::now());
+    }
+
+    /// What its process says that the page did, where the browser has something to do for that: one thing for each act of the person in it, soon
+    /// behind that.
+    pub fn did(&mut self, did: Did) -> Option<Own> {
+        let address = match did {
+            Did::Entry { address, .. } => address,
+            Did::Cursor { name } => {
+                let cursor = solving::cursor(&name).expect("no other was heard");
+                return Some(Own::Points(cursor));
+            }
+            _ => return None,
+        };
+        let is_persons = |at: Instant| at.elapsed() < ACTIVE;
+        if !self.acted.take().is_some_and(is_persons) {
+            self.refuses(&address, "the person did nothing in it");
+            return None;
+        }
+        let words = address.strip_prefix(self.of.address);
+        match words.and_then(|words| words.strip_prefix('#')) {
+            Some(words) => Some(Own::Asks(words.to_owned())),
+            None => {
+                self.refuses(&address, "it is no link of the page");
+                None
+            }
+        }
+    }
+
+    /// Says that nothing is done for what it asks.
+    pub fn refuses(&self, address: &str, why: &str) {
+        eprintln!(
+            "[host] @OWNREFUSED {}",
+            json_object!("page": self.of.name, "address": address, "why": why)
+        );
+    }
+
     /// The page as the renderer finds it.
     fn opened(&self, window: Window) -> solving::Page {
         let url = Url::parse(self.of.address, None).expect("it is an address");
@@ -155,8 +213,7 @@ impl OwnPage {
             top_level_site: site_of_origin(&origin),
             document: DocumentRecord {
                 name: self.of.name.to_owned(),
-                url: self.of.address.to_owned(),
-                origin,
+                place: DocumentPlace::new(self.of.address.to_owned(), origin),
                 referrer_policy: ReferrerPolicy::NoReferrer,
                 record: DocRecord {
                     reach: Reach::Observed,
@@ -176,6 +233,7 @@ impl OwnPage {
             stream: None,
             length: self.of.document.len() as u64,
             is_anew: false,
+            is_for_own_site: false,
         }
     }
 }
@@ -325,6 +383,8 @@ impl std::fmt::Display for Plain<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_messages::Bytes;
+    use apiclient_messages::visit::How;
 
     /// Whatever stood there, the edits lead to what is to stand there, and what is in both in the same order is not written again.
     #[test]
@@ -357,6 +417,36 @@ mod tests {
         assert_eq!(does("a b c d", "d a b c"), (2, 3));
         assert_eq!(does("a a b a", "a b a a"), (2, 1));
         assert_eq!(does("a *a b", "*a a b").1, 1);
+    }
+
+    #[test]
+    fn a_page_asks_one_thing_for_each_act() {
+        let address = "https://own.invalid/";
+        let mut page = OwnPage::of(Written {
+            name: "own",
+            address,
+            document: "",
+        });
+        let did = |page: &mut OwnPage, address: String| {
+            let did = page.did(Did::Entry {
+                address: Str::new(address).expect("it is short"),
+                state: Bytes::new(Vec::new()).expect("it is short"),
+                how: How::Pushed,
+            });
+            match did? {
+                Own::Asks(words) => Some(words),
+                Own::Points(_) => unreachable!("it asks"),
+            }
+        };
+        let link = || format!("{address}#1-a");
+        assert_eq!(did(&mut page, link()), None);
+        page.is_acted();
+        assert_eq!(did(&mut page, link()), Some("1-a".to_owned()));
+        assert_eq!(did(&mut page, link()), None);
+        page.acted = Instant::now().checked_sub(ACTIVE);
+        assert_eq!(did(&mut page, link()), None);
+        page.is_acted();
+        assert_eq!(did(&mut page, "https://a.test/#1-a".to_owned()), None);
     }
 
     #[test]
