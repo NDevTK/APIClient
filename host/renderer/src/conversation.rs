@@ -6,7 +6,8 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, Ground, TILES, UNSHOWN};
 use apiclient_messages::records::{Composed, Content, Finding, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
-use apiclient_messages::visit::Input;
+use apiclient_messages::visit::{Did, Input};
+use apiclient_messages::windows::{Post, ROOM};
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
@@ -36,6 +37,8 @@ pub enum Broken {
     Frame(u32),
     /// It said more than the zone keeps of one renderer.
     Much,
+    /// It does not read what the zone says.
+    Unread,
     /// It ended its stream inside of a message.
     Cut,
 }
@@ -77,6 +80,8 @@ pub struct Conversation {
     reader: Reader<ToHost>,
     /// How many bytes it said of these.
     kept: usize,
+    /// How much of messages for other renderers it said that it was not told to have gone on: see `windows::ROOM`.
+    posted: u32,
     documents: HashMap<Document, State>,
     /// Those whose bytes are not all there, and those beside another one that were not sent all of what they find.
     reads: HashSet<Document>,
@@ -182,6 +187,14 @@ fn names_what_it_has(frame: &Frame) -> bool {
 impl Conversation {
     /// Records what the zone is about to say. The zone's own order is checked: it is this program's.
     pub fn say(&mut self, message: &ToRenderer) {
+        if let ToRenderer::Input {
+            input: Input::PostsTaken { weight },
+            ..
+        } = message
+        {
+            let left = self.posted.checked_sub(*weight);
+            self.posted = left.expect("it posted what went on");
+        }
         let (document, from, to) = match message {
             ToRenderer::Answered { request, .. }
             | ToRenderer::AnswerHeader { request, .. }
@@ -601,6 +614,16 @@ impl Conversation {
         if matches!(&long, Long::Finding { finding } if !opens(finding)) {
             return Err(Broken::Attack(document));
         }
+        if let Long::Did {
+            did: Did::Posts { post },
+            ..
+        } = &long
+        {
+            if self.posted >= ROOM {
+                return Err(Broken::Much);
+            }
+            self.posted += Post::weight(post.value.len(), post.ports.len());
+        }
         self.judge_texts(document, &long)?;
         Ok(Some(Heard::Long(document, Box::new(long))))
     }
@@ -730,7 +753,7 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::picture::{Area, Layer, Number, Wanted};
+    use apiclient_messages::picture::{Area, Layer, Number, Tile, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
     use apiclient_messages::visit::{Owner, Size, Zoom};

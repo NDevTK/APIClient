@@ -295,8 +295,13 @@ pub fn is_named(interpreter: &mut Interpreter<'_>, mem: &Mem, name: Value) {
     visit::happened(interpreter, mem, || Happened::Windows(named()));
 }
 
-/// How many bytes of messages may be with who runs the page, beside a first one of any length.
+/// How much of messages may be with who runs the page, beside a first one of any length. Who runs it counts too, and ends a page that says more.
 const ROOM: u32 = 1 << 20;
+
+/// What a message counts for, by its bytes and its ports: apiclient_messages has the same.
+fn weight(post: &Post) -> u32 {
+    (post.value.len() + post.ports.len() * 512 + 256) as u32
+}
 
 /// How many ports a message to another renderer takes along.
 const PORTS: u32 = 1000;
@@ -383,11 +388,11 @@ fn number(v: Value) -> u32 {
     v.as_number().expect("a number that is held") as u32
 }
 
-/// So many bytes of them went on.
-pub fn taken(interpreter: &mut Interpreter<'_>, mem: &mut Mem, bytes: u32) {
+/// So much of them went on.
+pub fn taken(interpreter: &mut Interpreter<'_>, mem: &mut Mem, weight: u32) {
     let of = posting(interpreter, mem);
     let of = mem.edit(of);
-    of.said = of.said.saturating_sub(bytes);
+    of.said = of.said.saturating_sub(weight);
     goes_on(interpreter, mem);
 }
 
@@ -432,7 +437,7 @@ fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             ports: ports.collect(),
             value: kept::bytes(interpreter, mem, Row::at(kept)),
         };
-        mem.edit(posting).said += post.value.len() as u32;
+        mem.edit(posting).said += weight(&post);
         visit::happened(interpreter, mem, || Happened::Posts(post));
     }
     if said > 0 {

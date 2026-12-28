@@ -109,5 +109,13 @@ impl Posted {
     }
 }
 
-/// How many bytes of messages a renderer may have said that were not `Input::PostsTaken`, beside a first one of any length.
-pub const ROOM: usize = 1 << 20;
+impl Post {
+    /// What a message of so many bytes and ports counts for, which an empty one does too: the zone has a record of it and of each port.
+    pub fn weight(bytes: usize, ports: usize) -> u32 {
+        (bytes + ports * 512 + 256) as u32
+    }
+}
+
+/// How much of messages a renderer may have said that was not `Input::PostsTaken`, by `Post::weight`, beside a first one of any length. The zone
+/// ends one that says more: it keeps them for others, who may not read.
+pub const ROOM: u32 = 1 << 20;

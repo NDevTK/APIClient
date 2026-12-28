@@ -11,11 +11,14 @@ mod hosts;
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Layer, Number, Scroller, Step, Tile,
 };
+use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Did, Disposition, Header, How, Input, Opens, Target};
-use apiclient_messages::windows::Navigable;
+use apiclient_messages::visit::{
+    Did, Disposition, Header, How, Input, Opens, Owner, Size, Target, Zoom,
+};
+use apiclient_messages::windows::{Change, Navigable, Post, To};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -598,6 +601,13 @@ fn renderer() -> ! {
     if let Some(own) = address.strip_suffix("/left") {
         speaks_as_a_left_one(&mut channel, reader, own);
     }
+    if let Some((own, count)) = address.split_once("/posts") {
+        shows_a_poster(&mut channel, reader, own, count);
+    }
+    if let Some((own, count)) = address.split_once("/poster") {
+        let count = count.parse().expect("how many it posts");
+        posts_much(&mut channel, reader, own, count);
+    }
     if let Some((own, place)) = address.split_once("/pictures") {
         let place = place.parse().expect("the place of a lie");
         shows_pictures(&mut channel, reader, own, place);
@@ -853,6 +863,108 @@ fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, o
     }
 }
 
+/// Its frame has a document of another site.
+fn shows_far(channel: &mut Channel, reader: &mut Reader<ToRenderer>, address: &str) {
+    let (window, name) = (Navigable(1), Str::new("").expect("short"));
+    let change = Change::Enters {
+        window,
+        around: Navigable::OWN,
+        place: 0,
+        name,
+    };
+    did_so(channel, Did::Windows { change });
+    let asked = for_frame(ask(1, address));
+    channel.write_all(&frame(&asked)).expect("the zone hears");
+    let is_there = |message: &ToRenderer| matches!(message, ToRenderer::Ended { request, .. } if request.0 == 1);
+    while !next(channel, reader, is_there) {}
+    let sized = ToHost::FrameSized {
+        document: PAGE,
+        request: Request(1),
+        size: Size {
+            width: 100,
+            height: 100,
+        },
+        zoom: Zoom::ONE,
+        owner: Owner::NONE,
+    };
+    channel.write_all(&frame(&sized)).expect("the zone hears");
+}
+
+/// It has a port of its frame's, which it never starts.
+fn shows_a_poster(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    count: &str,
+) -> ! {
+    let far = own.replace("localhost", "far.test");
+    shows_far(channel, &mut reader, &format!("{far}/poster{count}"));
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// It posts so many messages to that port, whatever the zone says of the room for them.
+fn posts_much(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str, count: usize) -> ! {
+    let port = Port(1);
+    let empty = || Bytes::new(vec![0; 30_000]).expect("short");
+    let goes = Goes {
+        port,
+        is_new: true,
+        heard: 0,
+    };
+    let to = To::Window {
+        from: Navigable::OWN,
+        // The page around it has the first number that the zone gives.
+        to: Navigable(Navigable::OTHERS),
+        target: Str::new("*").expect("short"),
+    };
+    let ports = List::new(vec![goes]).expect("short");
+    did_so(
+        channel,
+        Did::Posts {
+            post: Post {
+                to,
+                ports,
+                value: empty(),
+            },
+        },
+    );
+    let post = Post {
+        to: To::Port { port },
+        ports: none(),
+        value: empty(),
+    };
+    let post = frame(&did_of(Did::Posts { post }));
+    // Where it said too much, the zone may be gone by now.
+    (0..count).for_each(|_| _ = channel.write_all(&post));
+    let _ = channel.write_all(&frame(&ask(1, &format!("{own}/after"))));
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// The zone keeps so much of what one renderer posts for others and no more.
+fn posts_end_somewhere(programs: &Programs, count: usize, goes_on: bool) -> Result<(), String> {
+    let path = format!("/posts{count}");
+    let mut host = Host::start(
+        programs,
+        &path[1..],
+        Arc::new(answer),
+        &path,
+        Has::default(),
+    );
+    let found = waits_for(
+        &mut host,
+        "/after",
+        Duration::from_secs(if goes_on { 30 } else { 5 }),
+    )?;
+    host.stop()?;
+    (found == goes_on)
+        .then_some(())
+        .ok_or_else(|| host.states(format!("the poster goes on: {found}")))
+}
+
 /// Pictures of which the window finds what they name, or that end their renderer, and whether it goes on behind them.
 const PICTURES: [(&str, bool); 3] = [
     ("numbers as large as they go", true),
@@ -1011,8 +1123,7 @@ fn passes_presses(
     own: &str,
     is_tabs: bool,
 ) -> ! {
-    use apiclient_messages::visit::{Act as OfPointer, Owner, Place, Size, Zoom};
-    use apiclient_messages::windows::Change;
+    use apiclient_messages::visit::{Act as OfPointer, Place};
     let far = own.replace("localhost", "far.test");
     let (mut request, mut heard) = (0, Vec::new());
     if is_tabs {
@@ -1020,21 +1131,12 @@ fn passes_presses(
         channel
             .write_all(&frame(&drawn(1)))
             .expect("the zone hears");
-        let (window, name) = (Navigable(1), Str::new("").expect("short"));
-        let change = Change::Enters {
-            window,
-            around: Navigable::OWN,
-            place: 0,
-            name,
-        };
-        did_so(channel, Did::Windows { change });
+        shows_far(channel, &mut reader, &format!("{far}/forges"));
         request += 1;
-        let asked = for_frame(ask(request, &format!("{far}/forges")));
-        channel.write_all(&frame(&asked)).expect("the zone hears");
     }
     loop {
         let mut press = None;
-        let (mut is_there, mut is_moved) = (false, false);
+        let mut is_moved = false;
         next(channel, &mut reader, |message| {
             match message {
                 // The wheel stands still, and Tab goes on from no frame to the document around it itself.
@@ -1047,7 +1149,6 @@ fn passes_presses(
                         },
                     ..
                 } => is_moved = is_tabs,
-                ToRenderer::Ended { request, .. } => is_there = is_tabs && request.0 == 1,
                 ToRenderer::Input {
                     input: Input::Pointer { pointer },
                     ..
@@ -1056,25 +1157,12 @@ fn passes_presses(
                 }
                 _ => {}
             }
-            is_there || is_moved || press.is_some()
+            is_moved || press.is_some()
         });
         if is_moved {
             request += 1;
             let asked = ask(request, &format!("{own}/forged"));
             channel.write_all(&frame(&asked)).expect("the zone hears");
-        }
-        if is_there {
-            let sized = ToHost::FrameSized {
-                document: PAGE,
-                request: Request(1),
-                size: Size {
-                    width: 100,
-                    height: 100,
-                },
-                zoom: Zoom::ONE,
-                owner: Owner::NONE,
-            };
-            channel.write_all(&frame(&sized)).expect("the zone hears");
         }
         let Some(act) = press else {
             continue;
@@ -1435,6 +1523,11 @@ fn main() {
     failed.extend(all(3, &pictures, |(place, (what, goes_on))| {
         let result = a_picture_ends_no_window(&programs, *place, *goes_on);
         result.map_err(|why| format!("a picture with {what}: {why}"))
+    }));
+    // Less than there is room for before the zone says that some went on, and far more.
+    failed.extend(all(2, &[(30, true), (700, false)], |(count, goes_on)| {
+        let result = posts_end_somewhere(&programs, *count, *goes_on);
+        result.map_err(|why| format!("{count} messages for a port that nobody starts: {why}"))
     }));
     if let Err(why) = a_press_goes_into_frames_alone(&programs) {
         failed.push(format!("a frame that passes a press out: {why}"));
