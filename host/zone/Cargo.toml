@@ -14,6 +14,7 @@ url.workspace = true
 crypto.workspace = true
 fetch_metadata.workspace = true
 mime_sniff.workspace = true
+public_suffix.workspace = true
 
 [dev-dependencies]
 url.workspace = true
