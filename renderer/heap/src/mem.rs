@@ -23,7 +23,7 @@ pub(crate) const PLACES: u64 = WORDS as u64;
 const HANDLES_END: u64 = 1 << 48;
 
 /// Blocks whose address a thread remembers.
-const WAYS: usize = if cfg!(miri) { 16 } else { 512 };
+const WAYS: usize = if cfg!(miri) { 16 } else { 4096 };
 /// The same for what goes over bytes, which has addresses of its own: it reads far more blocks than records lie in.
 const BYTE_WAYS: usize = if cfg!(miri) { 16 } else { 2048 };
 /// Bits of a remembered block's tag below its number: that it may be written, that it is packed, and above those which
@@ -58,8 +58,8 @@ fn content(kind: u8) -> u32 {
 /// Blocks a world makes between two traces of its young records, unless most of what it makes lives.
 pub(crate) const YOUNG: usize = 2048;
 
-/// A remembered block and its words. Of a packed one the address is not remembered, only, in its place, how often the
-/// block was read: two words an entry are found by a shift.
+/// A remembered block and its words. Of a packed one not the address is remembered but, in its place, its unit and below
+/// that how often it was read: two words an entry are found by a shift.
 #[derive(Clone, Copy)]
 struct Near {
     tag: u64,
@@ -70,9 +70,13 @@ const NONE: Near = Near { tag: 0, at: null() };
 
 /// Reads of a packed block after which it is worth a whole copy.
 const HOT: usize = 8;
+/// Bits of the number of reads below the unit of a packed block.
+const READS_BITS: u32 = 8;
+/// Whole copies that a run of the world may have.
+const COPIES: usize = if cfg!(miri) { 16 } else { 512 };
 
-/// Whole copies of the packed blocks that this run of the world reads much, no more than blocks are remembered. A copy
-/// is written once a run, before anything refers into it.
+/// Whole copies of the packed blocks that this run of the world reads much. A copy is written once a run, before anything
+/// refers into it.
 #[derive(Default)]
 struct Copies {
     blocks: OnceCell<Box<[[AtomicU64; WORDS]]>>,
@@ -215,23 +219,25 @@ impl Mem {
     fn read_far<const RECORD: bool, const BYTES: bool>(&self, place: u64) -> *const AtomicU64 {
         let (block, offset) = (place / PLACES, (place % PLACES) as usize);
         let arena = &self.heap.arena;
-        let unit = self.table.find(arena, block);
         let near = self.row::<BYTES>(block);
         let mut now = Near {
             tag: self.tag(block) & !MAY_WRITE,
             at: null(),
         };
+        let before = near.get();
+        let (unit, reads) = if before.tag == now.tag | PACKED {
+            let at = before.at.addr();
+            ((at >> READS_BITS) as u32, at % (1 << READS_BITS) + 1)
+        } else {
+            (self.table.find(arena, block), 1)
+        };
         let words = if arena.class(unit) == WHOLE {
             arena.words(unit)
         } else {
             now.tag |= PACKED;
-            let before = near.get();
-            let reads = if before.tag == now.tag {
-                before.at.addr() + 1
-            } else {
-                1
-            };
-            now.at = without_provenance(reads);
+            // One that found no room for a copy is counted no further.
+            let reads = reads.min(HOT);
+            now.at = without_provenance((unit as usize) << READS_BITS | reads);
             let copy = (reads >= HOT).then(|| self.copy(unit)).flatten();
             let Some(copy) = copy else {
                 near.set(now);
@@ -259,7 +265,7 @@ impl Mem {
     fn copy(&self, unit: u32) -> Option<&[AtomicU64]> {
         let Copies { blocks, used } = &self.copies;
         let blocks = blocks.get_or_init(|| {
-            (0..WAYS)
+            (0..COPIES)
                 .map(|_| [const { AtomicU64::new(0) }; WORDS])
                 .collect()
         });
