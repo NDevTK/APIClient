@@ -10,7 +10,7 @@
 
 use crate::address;
 use crate::frames;
-use crate::member::{Built, does};
+use crate::member::{Built, does, web};
 use crate::performance;
 use crate::platform;
 use crate::request::{self, Ahead, Request, Use};
@@ -24,7 +24,9 @@ use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, Next, Step};
 use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::realm::Realm;
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -387,11 +389,46 @@ pub fn gives_up(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
 pub fn is_over(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    (id, row): (u32, Ref<Row>),
+    of: (u32, Ref<Row>),
     sizes: Sizes,
 ) {
+    let (realm, entry) = entry(interpreter, mem, of, sizes);
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        performance::loads(interpreter, mem, entry);
+    });
+}
+
+/// The same of a reply that was whole as it came, once `fetch()` has it: a page goes on by the head, and hears of the end in the next task, as in
+/// Chrome 159. What it reads of the body is there behind that.
+pub fn is_over_later(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: (u32, Ref<Row>),
+    sizes: Sizes,
+) {
+    let (realm, entry) = entry(interpreter, mem, of, sizes);
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        let machine = web(interpreter.store).load_ends;
+        tasks::queue(interpreter, mem, machine, [entry]);
+    });
+}
+
+/// The task behind it: `A` has the entry.
+pub fn load_ends(s: &mut Step<'_, '_>) -> Next {
+    performance::loads(s.interpreter, s.mem, s.at(A));
+    Next::Return(Value::UNDEFINED)
+}
+
+/// The entry of a load that is over now, and the realm that hears of it.
+fn entry(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (id, row): (u32, Ref<Row>),
+    sizes: Sizes,
+) -> (Ref<Realm>, Value) {
     let r = request::by_number(interpreter, mem, id);
-    frames::within(interpreter, mem, mem.get(r).realm, |interpreter, mem| {
+    let realm = mem.get(r).realm;
+    let entry = frames::within(interpreter, mem, realm, |interpreter, mem| {
         let cells = *mem.get(row).cells;
         let now = tasks::now(interpreter, mem);
         // The page's clock is behind that of the times by less than a millisecond, since it is told that in whole ones how long an answer took.
@@ -407,9 +444,9 @@ pub fn is_over(
             has_sizes(interpreter, mem, cells, sizes);
         }
         let home = Home::PerformanceResourceTiming;
-        let entry = platform::make(interpreter, mem, home, Row::value(row));
-        performance::loads(interpreter, mem, Value::object(entry));
+        platform::make(interpreter, mem, home, Row::value(row))
     });
+    (realm, Value::object(entry))
 }
 
 /// The document whose realm runs is what the request of this row brought: its time begins with that.
