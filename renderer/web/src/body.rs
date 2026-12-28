@@ -10,6 +10,7 @@
 
 use crate::address::{self, Resolved};
 use crate::blob;
+use crate::caches::does::Head;
 use crate::coming::{self, Coming, Whole};
 use crate::encoding;
 use crate::fetch;
@@ -63,13 +64,25 @@ record! {
         /// That text once it was read, and until then a hole.
         text: Value,
         /// What came of its body while a page had it, or none where all was there.
-        coming: Ref<Coming>,
+        pub coming: Ref<Coming>,
         /// The status as a script reads it: a hole until then where that is another source, by `status_of`.
         status_read: Value,
+        /// The number that who runs the page has the request by that it answers, and that of the entry of a cache that it is: 0 for none.
+        pub by_request: u32,
+        pub by_entry: u32,
         /// The row of `load_timing` of the request that brought it, of one that is the document of a frame, or none.
         pub load: Ref<Row>,
     }
 }
+
+const FILTERS: [Filter; 6] = [
+    Filter::Basic,
+    Filter::Cors,
+    Filter::Default,
+    Filter::Error,
+    Filter::Opaque,
+    Filter::OpaqueRedirect,
+];
 
 const KINDS: [&str; 6] = [
     "basic",
@@ -172,7 +185,9 @@ pub fn is_for_scripts(store: &Store, mem: &mut Mem, r: Ref<Response>, to: Ref<Re
     let of = mem.get(to);
     let spelled = [of.method, of.address].map(|v| text::whole(store, mem, v).to_string());
     let source = store.name(&format!("reply {} to {}", of.id, spelled.join(" ")));
-    mem.edit(r).source = Value::name(source.0);
+    let by_request = of.number;
+    let of = mem.edit(r);
+    (of.source, of.by_request) = (Value::name(source.0), by_request);
 }
 
 /// The status of a reply for a script. One that is none of a success, or of a reply that nobody sent, is a source as the text is: another
@@ -244,12 +259,28 @@ pub fn copy(mem: &mut Mem, r: Ref<Response>, body: Value) -> Ref<Response> {
     let of = mem.get(r);
     let (kind, status, url, status_text) = (of.kind, of.status, of.url, of.status_text);
     let (headers, redirected, status_read) = (of.headers, of.redirected, of.status_read);
+    let (by_request, by_entry) = (of.by_request, of.by_entry);
     let headers = Headers::copy(mem, headers);
     let (r, new) = mem.make::<Response>(0);
     (new.kind, new.status, new.url, new.status_text) = (kind, status, url, status_text);
     (new.headers, new.redirected, new.body) = (headers, redirected, body);
     (new.headers_object, new.status_read) = (Value::HOLE, status_read);
+    (new.by_request, new.by_entry) = (by_request, by_entry);
     r
+}
+
+/// All of it but its body, as a cache keeps it.
+pub fn head(store: &Store, mem: &Mem, r: Ref<Response>) -> Head {
+    let of = mem.get(r);
+    let text = |v| text::whole(store, mem, v).to_string();
+    Head {
+        kind: FILTERS[usize::from(of.kind)],
+        address: text(of.url),
+        redirected: of.redirected != 0,
+        status: u16::try_from(of.status).expect("a status has three digits"),
+        status_text: text(of.status_text),
+        headers: Headers::all(store, mem, of.headers),
+    }
 }
 
 /// Its bytes, or null for none, where all of them came and no script has a stream of them.

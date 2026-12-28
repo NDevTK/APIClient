@@ -16,6 +16,7 @@ mod fit;
 mod frames;
 mod history;
 mod left;
+mod opaque_bodies;
 mod pickers;
 mod pointing;
 mod ports;
@@ -35,6 +36,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
@@ -76,6 +78,7 @@ use crate::font_service;
 use crate::page_leave;
 use crate::page_view::{self, Picture, Sees};
 use crate::site::Site;
+use crate::site_store::Kept;
 use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
@@ -84,6 +87,7 @@ pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use history::Coming;
 pub use history::Shows;
+use opaque_bodies::{Has as Opaque, OpaqueBodies};
 use pickers::Picker;
 pub use pointing::Passed;
 use pointing::{Axes, Held, Passing, Turned};
@@ -124,6 +128,16 @@ fn share(machine: u64, free: u64) -> u64 {
 
 /// How much of the messages that a visit hears its solver keeps for its paths, by `Post::weight`: a page may post for as long as it is there.
 const TOLD: u64 = 64 << 20;
+
+/// Whether a script may have made it, or had it of an address that no server answers.
+fn is_a_scripts(head: &caches::Head) -> bool {
+    let is_made = matches!(head.kind, caches::Kind::Default | caches::Kind::Error);
+    let mut here = ["data:", "blob:"].iter();
+    head.status < 1000 && (is_made || here.any(|of| head.address.starts_with(of)))
+}
+
+/// How many replies of a page the zone says something of where a script has a cache keep them.
+const HEADS: usize = 4096;
 
 /// How many solvers go on within so many bytes.
 fn most(all: u64) -> usize {
@@ -438,6 +452,11 @@ struct Visited {
     replay: Replay,
     sockets: Sockets,
     streams: Streams,
+    /// What its documents do to their caches, which the session was not told yet.
+    keeps: VecDeque<Owed>,
+    /// The last replies that the visit's scripts had, by request, as a cache keeps them, and the bodies that no script may read.
+    heads: BTreeMap<u32, caches::Head>,
+    opaque_bodies: OpaqueBodies,
     /// The send that the bytes of its document still come of.
     stream: Option<u64>,
     /// What it did whose moment on that clock has not come, in its order.
@@ -512,6 +531,14 @@ pub struct Owed {
 }
 
 impl Owed {
+    pub fn page(&self) -> PageId {
+        self.who.page
+    }
+
+    pub fn is_of_visit(&self) -> bool {
+        self.who.is_visits
+    }
+
     /// Whether it is this one of that renderer.
     pub fn is_of(&self, who: Who, request: Request) -> bool {
         self.who == who && self.asked.request == request
@@ -1499,6 +1526,9 @@ impl Solving {
             replay: Replay::default(),
             sockets: Sockets::default(),
             streams: Streams::default(),
+            keeps: VecDeque::new(),
+            heads: BTreeMap::new(),
+            opaque_bodies: OpaqueBodies::default(),
             stream: page.stream,
             acts: VecDeque::new(),
             acts_size: 0,
@@ -2805,7 +2835,12 @@ impl Solving {
             .get_mut(&shown)
             .expect("a page that shows a window");
         page.goes.insert(window, going);
-        self.has(shown, Input::FrameGoes { window, number });
+        let goes = Input::FrameGoes {
+            window,
+            number,
+            is_first: false,
+        };
+        self.has(shown, goes);
         Leads::Done
     }
 
@@ -3079,6 +3114,62 @@ impl Solving {
         owed
     }
 
+    /// What documents do to their caches, for each of which `caches_did` is owed: with the document that does, the site of its tab, and what it does, where
+    /// that names no reply that nobody has.
+    pub fn keeps(&mut self) -> Vec<(Owed, DocumentRecord, Site, Option<Does>)> {
+        let mut all = Vec::new();
+        for page in self.pages.values_mut() {
+            while let Some(owed) = page.keeps.pop_front() {
+                let does = owed.asked.kept.as_ref();
+                let does = does.expect("it asks for that alone");
+                if page.waits_for_body(does) {
+                    // Those behind it come behind it.
+                    page.keeps.push_front(owed);
+                    break;
+                }
+                let does = page.with_heads(does);
+                let worker = match owed.who.is_visits {
+                    true => page.visit.as_ref(),
+                    false => page.solver.as_ref(),
+                };
+                let Some(worker) = worker else {
+                    continue;
+                };
+                let document = owed.asked.document;
+                let record = worker.record(document, &page.document).clone();
+                all.push((owed, record, page.site(document).clone(), does));
+            }
+        }
+        all
+    }
+
+    /// This came of what a document did to its caches.
+    pub fn caches_did(&mut self, owed: Owed, kept: Kept) {
+        let Some(page) = self.pages.get_mut(&owed.who.page) else {
+            return;
+        };
+        let answer = match kept {
+            Kept::Done(done) => Answer::of_kept(done.bytes()),
+            Kept::Body(Some(body)) => Answer::of_kept(body),
+            Kept::Body(None) => Answer::Failed,
+        };
+        let took = took(owed.since);
+        if let Some(place) = owed.place {
+            page.replay.answered(place, answer.clone(), took, None);
+        }
+        page.answers(owed.who.is_visits, &owed.asked, answer, took);
+    }
+
+    /// The person took away all that the sites keep.
+    pub fn forget_caches(&mut self) {
+        let change = caches::Change::Ends;
+        let stores = Stores::Caches { change };
+        let pages = self.pages.iter();
+        let all = pages.flat_map(|(id, page)| page.roots.keys().map(|root| (*id, *root)));
+        let all = all.map(|root| (root, stores.clone())).collect();
+        self.tells_stores(all);
+    }
+
     /// The fetch for a request ended.
     pub fn answered(&mut self, owed: Owed, outcome: Outcome, zone: &mut Zone<'_>) {
         let Some(page) = self.pages.get_mut(&owed.who.page) else {
@@ -3133,6 +3224,7 @@ impl Solving {
         let place = (owed.who.is_visits, owed.asked.request.0);
         page.namers
             .extend(namer.clone().map(|namer| (place, namer)));
+        page.has_head(&owed, &outcome);
         let answer = requests::answer(&owed.asked, outcome);
         let took = took(owed.since);
         if let Some(place) = owed.place {
@@ -3570,6 +3662,67 @@ impl Visited {
             let by = asked.document;
             (self.stands).comes(frame.window, by, document, Instant::now());
         }
+    }
+
+    /// The outcome of a request of the visit's, whose reply a script may have a cache keep.
+    fn has_head(&mut self, owed: &Owed, outcome: &Outcome) {
+        if !owed.who.is_visits {
+            return;
+        }
+        if let Some(head) = requests::kept_head(&owed.asked, outcome) {
+            self.heads.insert(owed.asked.request.0, head);
+            if self.heads.len() > HEADS {
+                self.heads.pop_first();
+            }
+        }
+    }
+
+    /// Whether the body of a reply that is to be kept is still to come, of one that the renderer has not itself.
+    fn waits_for_body(&self, does: &Does) -> bool {
+        let Does::Puts { entries, .. } = does else {
+            return false;
+        };
+        entries.iter().any(|new| match &new.of {
+            Of::Reply { request } => self.opaque_bodies.of(request.0) == Opaque::Comes,
+            _ => false,
+        })
+    }
+
+    /// The same with the zone's own word of each reply in it, or none where it has none.
+    fn with_heads(&self, does: &Does) -> Option<Does> {
+        let Does::Puts { cache, entries } = does else {
+            return Some(does.clone());
+        };
+        let new = |new: &caches::New| {
+            let mut body = new.body.clone();
+            let of = match &new.of {
+                Of::Reply { request } => {
+                    let head = self.heads.get(&request.0)?.clone();
+                    if head.kind == caches::Kind::Opaque {
+                        let Opaque::Is(bytes) = self.opaque_bodies.of(request.0) else {
+                            return None;
+                        };
+                        body = Some(Bytes::new(bytes)?);
+                    }
+                    Of::Made { head }
+                }
+                // A server's reply has the number of its request, or that of its entry.
+                Of::Made { head } if !is_a_scripts(head) => return None,
+                of => of.clone(),
+            };
+            let (address, headers) = (new.address.clone(), new.headers.clone());
+            Some(caches::New {
+                address,
+                headers,
+                of,
+                body,
+            })
+        };
+        let entries = entries.iter().map(new).collect::<Option<Vec<_>>>()?;
+        Some(Does::Puts {
+            cache: *cache,
+            entries: List::new(entries)?,
+        })
     }
 
     /// The visit wants the socket of this request no more.
@@ -4070,7 +4223,8 @@ impl Visited {
                 self.answers(true, &asked, requests::stays(&asked), 0);
                 return Ok(None);
             };
-            how = (going.to.replaces || going.is_reload, going.back.clone());
+            how.0 |= going.to.replaces || going.is_reload;
+            how.1 = going.back.clone();
             by = Some(going.asks(&mut asked));
         }
         if is_frames {
@@ -4084,7 +4238,7 @@ impl Visited {
             .insert((who.is_visits, asked.request.0), (of, "is open"));
         if who.is_visits {
             self.replay.passes(asked.at);
-            let place = self.replay.makes((*asked).clone());
+            let place = self.replay.makes(replay::summed(&asked));
             return self.fetches((who, by), asked, Some(place), zone);
         }
         let of = AskedFor {
@@ -4095,6 +4249,11 @@ impl Visited {
         self.asked.insert(asked.request.0, of);
         if asked.way.forced || asked.way.pinned {
             return self.fetches((who, None), asked, None, zone);
+        }
+        if asked.kept.is_some() {
+            // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.
+            self.replay.asks(Box::new(replay::summed(&asked)));
+            return Ok(None);
         }
         if !requests::is_far(&asked, &self.document) {
             let from = (&self.document, self.namer_of(who, &asked)?);
@@ -4134,6 +4293,15 @@ impl Visited {
         place: Option<usize>,
         zone: &mut Zone<'_>,
     ) -> Result<Option<(FetchId, Owed)>, String> {
+        if asked.kept.is_some() {
+            self.keeps.push_back(Owed {
+                who,
+                asked,
+                place,
+                since: Instant::now(),
+            });
+            return Ok(None);
+        }
         if !who.is_visits && requests::is_far(&asked, &self.document) {
             // It is recorded, and nobody loads it.
             self.answers(false, &asked, Answer::Elsewhere, 0);

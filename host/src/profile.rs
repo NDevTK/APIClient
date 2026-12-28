@@ -86,6 +86,11 @@ impl Profile {
         self.dir.join("History")
     }
 
+    /// What the sites keep, a directory (site_store.rs).
+    pub fn site_storage(&self) -> PathBuf {
+        self.dir.join("Site Storage")
+    }
+
     /// What is in the machine's font files, as they were last read (apiclient_fonts).
     pub fn font_list(&self) -> PathBuf {
         self.dir.join("Font List")

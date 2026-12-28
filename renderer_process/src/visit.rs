@@ -1,5 +1,6 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
+use crate::caches;
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
@@ -294,9 +295,14 @@ pub fn done(own: u32, input: &Given) -> Input {
             heard: *heard,
         },
         Given::Windows { change } => Input::Windows(became(change)),
-        Given::FrameGoes { window, number } => Input::FrameGoes {
+        Given::FrameGoes {
+            window,
+            number,
+            is_first,
+        } => Input::FrameGoes {
             window: window.0,
             number: *number,
+            is_first: *is_first,
         },
         Given::Moves { address, replaces } => Input::Moves {
             window: own,
@@ -468,11 +474,13 @@ pub fn goes_on(of: Goes) -> Input {
             delta,
             address,
             state,
+            at,
         } => renderer_solver::Goes::Within {
             window: window.0,
             delta: delta.0,
             address: address.to_string(),
             state: state.to_vec(),
+            at,
         },
         Goes::Frame { window, state } => renderer_solver::Goes::Frame {
             window: window.0,
@@ -482,10 +490,12 @@ pub fn goes_on(of: Goes) -> Input {
             window,
             address,
             text,
+            is_first,
         } => renderer_solver::Goes::Blank {
             window: window.0,
             address: address.to_string(),
             markup: text.to_vec(),
+            is_first,
         },
     })
 }
@@ -528,6 +538,10 @@ pub fn stored(window: u32, stores: Stores) -> Input {
             key: key.map(|key| key.to_string()),
             value: value.map(|value| value.to_string()),
             by: by.to_string(),
+        },
+        Stores::Caches { change } => Input::Caches {
+            window,
+            change: caches::change(&change),
         },
     }
 }

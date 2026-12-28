@@ -5,10 +5,11 @@
 //   node testing/wire_partitioned_native.mjs --host <apiclient-host> [--chrome <Chrome's binary>] [--log <file>]
 "use strict";
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeProfile } from './chrome_launch.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 
 const args = hostArguments('wire_partitioned_native.mjs', ['host'], ' [--chrome <binary>] [--log <file>]');
@@ -99,8 +100,7 @@ if (args.chrome) {
     browser.kill();
     await new Promise((r) => browser.on('exit', r));
   });
-  // Chrome's other processes write to it a moment longer than the one that was ended.
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  await removeProfile(dir);
   compare('Chrome', chrome);
 }
 if (args.log) writeFileSync(args.log, last.text);

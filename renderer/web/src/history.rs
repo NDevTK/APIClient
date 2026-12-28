@@ -32,7 +32,7 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
+use renderer_js::machine::{A, B, C, D, E, Machine, Next, OWN, Step, operands};
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::property::Key;
 use renderer_js::realm::{Intrinsic, Realm};
@@ -64,7 +64,8 @@ record! {
     pub struct Stay = 137 {
         /// Its "scroll restoration mode" is `manual`.
         is_manual: u16,
-        gap: u32,
+        /// Which of all entries of the page it is, and one, where who runs the page said so as it had the document go there.
+        at: u32,
         pub address: Value,
         /// Its "classic history API state", a copy that no script sees.
         state: Value,
@@ -333,10 +334,11 @@ pub fn goes_to(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: Ref<Stay>, 
     let by = index as f64 - f64::from(of.index);
     (of.index, of.state) = (index as u32, state);
     // Where some are of other documents, who runs the page says it.
-    if !is_joint(interpreter, mem)
-        && let Some(at) = used(interpreter, mem).to(by)
-    {
-        let count = used(interpreter, mem).count;
+    let said = std::mem::take(&mut mem.edit(to).at).checked_sub(1);
+    let is_joint = is_joint(interpreter, mem);
+    let own = || (!is_joint).then(|| used(interpreter, mem).to(by)).flatten();
+    if let Some(at) = said.or_else(own) {
+        let count = used(interpreter, mem).count.max(at + 1);
         set_used(interpreter, mem, Steps { at, count });
     }
     let address = mem.get(to).address;
@@ -543,35 +545,50 @@ fn reloads(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Stop {
 }
 
 /// Who runs the page has the document whose realm runs go so many of its own entries on, to the one with this address and these states and names,
-/// which it may not have: it is made of these then.
+/// once it is through with those that it was told of before.
 pub fn goes_within(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    delta: i32,
+    (delta, at): (i32, u32),
     address: &str,
     state: &[u8],
 ) {
+    let state = kept::read(interpreter, mem, state).unwrap_or(Value::NULL);
+    let given = [
+        Value::int(delta),
+        Value::TRUE,
+        text::of_str(mem, address),
+        state,
+        Value::number(at.into()),
+    ];
+    let machine = web(interpreter.store).traverse;
+    tasks::queue(interpreter, mem, machine, given);
+}
+
+/// The entry so many from the active one, made with this address and state where the document does not have it.
+fn lands(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    delta: i32,
+    [address, state]: [Value; 2],
+) -> Ref<Stay> {
     let index = index(interpreter, mem) as i64 + i64::from(delta);
     let own = entries(interpreter, mem);
     let own = usize::try_from(index).ok().and_then(|at| own.get(at));
-    let to = own.copied().unwrap_or_else(|| {
-        let state = kept::read(interpreter, mem, state).unwrap_or(Value::NULL);
-        let address = text::of_str(mem, address);
-        let new = Stay::new(mem, address, Value::NULL);
-        gets(interpreter, mem, new, state);
-        let r = past(interpreter, mem);
-        let mut all: Vec<Value> = mem.get(r).entries.iter(mem).collect();
-        let at = if delta < 0 { 0 } else { all.len() };
-        all.insert(at, Value::handle::<{ tag::STATE }, _>(new));
-        let all = List::default().extend(mem, all);
-        let of = mem.edit(r);
-        of.entries = all;
-        of.index += u32::from(delta < 0);
-        new
-    });
-    let given = [Value::handle::<{ tag::STATE }, _>(to), Value::TRUE];
-    let machine = web(interpreter.store).traverse;
-    tasks::queue(interpreter, mem, machine, given);
+    if let Some(own) = own {
+        return *own;
+    }
+    let new = Stay::new(mem, address, Value::NULL);
+    gets(interpreter, mem, new, state);
+    let r = past(interpreter, mem);
+    let mut all: Vec<Value> = mem.get(r).entries.iter(mem).collect();
+    let at = if delta < 0 { 0 } else { all.len() };
+    all.insert(at, Value::handle::<{ tag::STATE }, _>(new));
+    let all = List::default().extend(mem, all);
+    let of = mem.edit(r);
+    of.entries = all;
+    of.index += u32::from(delta < 0);
+    new
 }
 
 /// The entry has what `tells` laid out of one, which is in this value.
@@ -663,13 +680,12 @@ fn update(s: &mut Step<'_, '_>, replaces: bool) -> Next {
                 Value::HOLE => s.mem.get(current(s.interpreter, s.mem)).address,
                 to => to,
             };
+            // §7.4.4 "URL and history update steps": an "initial about:blank" has no entry behind it.
+            let own = frames::current(s.interpreter, s.mem);
+            let kind = Kind::of(replaces || frames::is_first(s.mem, own));
             let going = Going {
                 states: [s.at(KEPT), s.at(GIVEN)],
-                ..Going::new(
-                    if replaces { Kind::Replace } else { Kind::Push },
-                    to,
-                    By::History,
-                )
+                ..Going::new(kind, to, By::History)
             };
             let given = [going.kept(s.mem)];
             s.run_last(web(s.interpreter.store).goes, given)
@@ -678,18 +694,27 @@ fn update(s: &mut Step<'_, '_>, replaces: bool) -> Next {
 }
 
 /// The task that goes as many entries on as the number in `A` says, or to the one that the row in `A` stands for: §7.4.4.3 "apply the
-/// traverse history step". `B`: whether a person did that by what the browser shows around the page.
+/// traverse history step". `B`: whether a person did that by what the browser shows around the page, or who runs it: then `C` and `D` have the
+/// address and the state of the entry, and `E` which of all it is.
 pub fn traverse(s: &mut Step<'_, '_>) -> Next {
+    if s.at(C) != Value::HOLE {
+        let delta = s.at(A).as_int().expect("how far it goes");
+        let to = lands(s.interpreter, s.mem, delta, [s.at(C), s.at(D)]);
+        s.mem.edit(to).at = s.number(E) as u32 + 1;
+        s.set(A, Value::handle::<{ tag::STATE }, _>(to));
+        s.set(C, Value::HOLE);
+    }
     let all = entries(s.interpreter, s.mem);
     let index = index(s.interpreter, s.mem);
     let to = match s.at(A).as_number() {
         Some(delta) => {
+            let is_joint = is_joint(s.interpreter, s.mem);
             if used(s.interpreter, s.mem).to(delta).is_none() {
                 return Next::Return(Value::UNDEFINED);
             }
             let to = index as f64 + delta;
             let is_own = 0.0 <= to && to < all.len() as f64;
-            if !is_own || is_joint(s.interpreter, s.mem) {
+            if !is_own || is_joint {
                 tasks::leave(s.interpreter, s.mem, delta as i32);
                 return Next::Return(Value::UNDEFINED);
             }
@@ -1063,7 +1088,8 @@ impl Going {
         let url = text::whole(s.interpreter.store, s.mem, to).to_string();
         let url = Url::parse(&url, None).expect("it was resolved");
         let is_here = url.fragment().is_some() && url.without_fragment() == from.without_fragment();
-        aim.replaces |= url == from;
+        let own = frames::current(s.interpreter, s.mem);
+        aim.replaces |= url == from || frames::is_first(s.mem, own);
         let kind = Kind::of(aim.replaces);
         if let Some(name) = &aim.download {
             let name = Value::name(s.interpreter.store.name(name).0);

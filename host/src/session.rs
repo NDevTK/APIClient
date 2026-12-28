@@ -2,12 +2,13 @@
 //! the person, and the records of both. Everything of it happens on one thread, in the order that the pump reports it, and
 //! nothing of it waits in place: a page, a server and the person are each taken when they have something.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
+use apiclient_messages::caches::Done;
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Dialog, Did,
     Disposition, Hints, How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType,
@@ -84,6 +85,7 @@ use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::session_store::{self, SessionStore};
 use crate::site::Site;
+use crate::site_store::{Asks, Kept, SiteStore};
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
@@ -406,6 +408,9 @@ pub struct Session {
     zone: ZoneFetch,
     store: RecordStore,
     fonts: FontService,
+    /// What the sites keep, and by the number of an answer that it owes who asked, and by which storage key.
+    sites: SiteStore,
+    keeps: HashMap<u64, (solving::Owed, String)>,
     zooms: ZoomLevels,
     visited: HistoryStore,
     permissions: PermissionStore,
@@ -763,7 +768,7 @@ impl Session {
         net: NetProcess,
         zone: ZoneFetch,
         store: RecordStore,
-        fonts: FontService,
+        (fonts, sites): (FontService, SiteStore),
         downloads: PathBuf,
         (zooms, visited, kept, engine, permissions): (
             ZoomLevels,
@@ -784,6 +789,8 @@ impl Session {
             zone,
             store,
             fonts,
+            sites,
+            keeps: HashMap::new(),
             zooms,
             visited,
             kept,
@@ -1340,10 +1347,10 @@ impl Session {
                 let of = &mut self.tabs[tab];
                 of.history.finalize(entry);
                 let places = match is_back {
-                    true => of.history.places(0),
+                    true => of.history.target(0).map(|of| of.1).unwrap_or_default(),
                     false => BTreeMap::new(),
                 };
-                self.solving.keeps(of.window, places);
+                self.solving.stays_at(of.window, places);
                 self.history_is(tab, None);
                 let next = Follows {
                     tab,
@@ -2171,7 +2178,7 @@ impl Session {
             | Did::Stops
             | Did::FrameStands { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
-            Did::Goes { delta } => self.traverses(tab, delta.0, false),
+            Did::Goes { delta } => self.traverses(tab, delta.0, Some((page, solving::DOCUMENT))),
         }
     }
 
@@ -2761,6 +2768,39 @@ impl Session {
         }
     }
 
+    /// Hands on what the documents do to their caches.
+    fn asks_caches(&mut self) {
+        for (owed, document, site, does) in self.solving.keeps() {
+            let key = Session::storage_key(&document, &site);
+            let (Some(key), Some(does)) = (key, does) else {
+                self.solving.caches_did(owed, Kept::Done(Done::Apart));
+                continue;
+            };
+            let is_visits = owed.is_of_visit();
+            let asks = Asks {
+                key: key.clone(),
+                does,
+                is_visits,
+            };
+            self.keeps.insert(self.sites.asks(asks), (owed, key));
+        }
+    }
+
+    /// Takes what came of it. The documents of the same key that other renderers have hear of a change before who made it goes on.
+    fn caches_go_on(&mut self) {
+        for (number, kept) in self.sites.answers().collect::<Vec<_>>() {
+            let (owed, key) = (self.keeps.remove(&number)).expect("it was asked for once");
+            if let Kept::Done(Done::Changed { change }) = &kept {
+                let change = change.clone();
+                let stores = Stores::Caches { change };
+                self.solving.stored(owed.page(), &stores, |document, site| {
+                    Session::storage_key(document, site).as_ref() == Some(&key)
+                });
+            }
+            self.solving.caches_did(owed, kept);
+        }
+    }
+
     fn sets_cookie(&mut self, page: solving::PageId, of: (&DocumentRecord, &Site), cookie: &str) {
         self.zone.document_sets_cookie(of, cookie);
         self.solving.writes(page);
@@ -2865,19 +2905,25 @@ impl Session {
             }
             Did::Goes { delta } => {
                 if let Some(tab) = self.tab_of((page, of)) {
-                    self.traverses(tab, delta.0, false);
+                    self.traverses(tab, delta.0, Some((page, of)));
                 }
             }
             _ => {}
         }
     }
 
-    /// The tab goes so many entries on, or back, as the person has it or its page: HTML §7.4.3 "traverse the history by a delta".
-    fn traverses(&mut self, tab: TabId, delta: i32, is_person: bool) {
+    /// The tab goes so many entries on, or back, as the person has it or a document of its page, `by`: HTML §7.4.3 "traverse the history by a delta".
+    fn traverses(&mut self, tab: TabId, delta: i32, by: Option<Root>) {
+        let Some(traversal) = self.tabs[tab].history.step(delta) else {
+            return;
+        };
+        if by.is_some_and(|by| !self.solving.may_traverse(by, &traversal)) {
+            return;
+        }
+        let is_person = by.is_none();
         let history = &mut self.tabs[tab].history;
-        match history.step(delta) {
-            None => {}
-            Some(Traversal::Loads) => {
+        match traversal {
+            Traversal::Loads => {
                 if let Some((navigation, entry)) = history.traverse_by_delta(delta, is_person) {
                     let whose = match is_person {
                         true => Whose::Person,
@@ -2887,11 +2933,11 @@ impl Session {
                     self.load(tab, entry, CacheMode::ForceCache, by, None);
                 }
             }
-            Some(Traversal::Within(moves)) => {
-                let places = history.places(delta);
+            Traversal::Within(moves) => {
+                let to = history.target(delta).expect("it was found");
                 let window = self.tabs[tab].window;
-                let is_told = self.solving.traverses(window, &moves, &places);
-                self.tabs[tab].history.goes(delta, is_told, is_person);
+                let told = self.solving.traverses(window, &moves, &to);
+                self.tabs[tab].history.goes(delta, told, is_person);
                 self.history_is(tab, None);
             }
         }
@@ -3017,6 +3063,8 @@ impl Session {
             Some(history_page::Asked::Clears) => {
                 self.visited.clears();
                 self.kept.forgets_last();
+                self.sites.clears();
+                self.solving.forget_caches();
             }
             None => return,
         }
@@ -3954,6 +4002,7 @@ impl Session {
                     self.says_gone(who, &document, &gone);
                 }
             }
+            self.caches_go_on();
             let mut zone = solving::Zone {
                 net: &mut self.net,
                 fetch: &mut self.zone,
@@ -3961,6 +4010,7 @@ impl Session {
             for (fetch, owed) in self.solving.replay(&mut zone) {
                 self.waiting.insert(fetch, Then::Solving(owed));
             }
+            self.asks_caches();
             self.fold();
             self.take_person();
             self.solving.gives_pointer();
@@ -4949,7 +4999,7 @@ impl Session {
             Act::Back | Act::Forward => {
                 let by = if matches!(act, Act::Back) { -1 } else { 1 };
                 if let Some(delta) = of.history.beyond(by) {
-                    self.traverses(tab, delta, true);
+                    self.traverses(tab, delta, None);
                 }
             }
             Act::Reload => self.reloads(tab, CacheMode::NoCache),

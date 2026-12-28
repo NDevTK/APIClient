@@ -1002,9 +1002,14 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
 
 /// §4.8.5 "navigate an iframe or frame" and §7.4.2.2 "navigate" have the entry of a frame replaced while its document is not loaded, or is the
 /// `about:blank` that it began with.
-fn is_new(mem: &Mem, frame: Ref<Frame>) -> bool {
+pub fn is_new(mem: &Mem, frame: Ref<Frame>) -> bool {
     let of = mem.get(frame);
-    of.delays != 0 || of.is_initial & INITIAL != 0
+    of.delays != 0 || is_first(mem, frame)
+}
+
+/// §7.5.1 "is initial about:blank".
+pub fn is_first(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).is_initial & INITIAL != 0
 }
 
 fn way(replaces: bool) -> Way {
@@ -1316,7 +1321,7 @@ pub fn navigate(
     mem.edit(frame).referrer = referrer;
     cancel(interpreter, mem, frame);
     let mut aim = Aim::of(interpreter.store, mem, r);
-    aim.replaces |= mem.get(frame).is_initial & INITIAL != 0;
+    aim.replaces |= is_first(mem, frame);
     aim.give(interpreter.store, mem, r);
     mem.edit(frame).way = way(aim.replaces) as u16;
     delays(mem, frame);
@@ -1352,17 +1357,30 @@ pub fn navigate(
     });
 }
 
+/// The frame of this number that who runs the page has go somewhere. With `is_first` it stood there before the page was left, and is not to go where
+/// it went somewhere by itself since it came.
+fn led(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    (window, is_first): (u32, bool),
+) -> Option<Ref<Frame>> {
+    let mut all = all(interpreter, mem).into_iter();
+    let frame = all.find(|frame| mem.get(*frame).number == window)?;
+    let went = !self::is_first(mem, frame) || !mem.get(frame).request.is_none();
+    (is_alive(mem, frame) && !(is_first && went)).then_some(frame)
+}
+
 /// A document of another renderer has the window of this number go somewhere. Who runs the page has the address and tells it to nobody but the
 /// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other, but the document around it waits
 /// neither for this one nor any more for the one that ends (Chrome 159, nav-cancelation-2 of WPT).
-pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, number: u32) {
-    let mut all = all(interpreter, mem).into_iter();
-    let frame = all.find(|frame| mem.get(*frame).number == window);
-    let Some(frame) = frame.filter(|frame| is_alive(mem, *frame)) else {
+/// `to`: see `led`.
+pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: (u32, bool), number: u32) {
+    let Some(frame) = led(interpreter, mem, to) else {
         return;
     };
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
+    let replaces = is_new(mem, frame);
     cancel(interpreter, mem, frame);
     is_there(interpreter, mem, frame);
     mem.edit(frame).way = Way::Returns as u16;
@@ -1370,6 +1388,7 @@ pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, numbe
         let nowhere = Value::name(Name::EMPTY.0);
         let aim = Aim {
             other: number,
+            replaces,
             ..Aim::default()
         };
         let r = history::request(interpreter, mem, nowhere, &aim);
@@ -1769,12 +1788,10 @@ pub fn is_kept(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, st
 pub fn goes_blank(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    window: u32,
+    to: (u32, bool),
     (address, markup): (&str, &[u8]),
 ) {
-    let mut all = all(interpreter, mem).into_iter();
-    let frame = all.find(|frame| mem.get(*frame).number == window);
-    let Some(frame) = frame.filter(|frame| is_alive(mem, *frame)) else {
+    let Some(frame) = led(interpreter, mem, to) else {
         return;
     };
     cancel(interpreter, mem, frame);

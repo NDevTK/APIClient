@@ -40,6 +40,8 @@ stands before the person, what the server was asked and what each page knows of 
 
 `testing/window_solvers_native.mjs` opens more pages that are solved than the machine has cores, and looks whether the last tab and the first take a key.
 
+`testing/window_caches_native.mjs` has two tabs of a site keep replies in the same caches, and looks what each finds of the other.
+
 `testing/window_silent_native.mjs` clicks in pages that compute for seconds or without end, and looks when the person is asked whether they wait, and
 what becomes of the page that they exit.
 
@@ -97,6 +99,7 @@ the pointer, `pickers_native` the lists that selects drop down, `window_keys_nat
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
+`wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again.
 `testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 

@@ -1,6 +1,7 @@
 //! What the host gives a page as it opens, and what of it the host hears while the person has it before them. Both are longer than
 //! a message may be, and go in parts of it.
 
+use crate::caches;
 use crate::custom_data::CUSTOM;
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
@@ -384,8 +385,8 @@ choice! {
         /// So much of the messages that the page posted to other renderers went on, by `Post::weight`, so it may say as much more.
         PostsTaken { weight: u32, } = 6,
         /// A document of another renderer has a window go somewhere whose container is in this one, which asks for it as a frame's document, with
-        /// this number.
-        FrameGoes { window: Navigable, number: u32, } = 7,
+        /// this number. `is_first`: it stood there before its page was left, and does not go where it went somewhere by itself meanwhile.
+        FrameGoes { window: Navigable, number: u32, is_first: bool, } = 7,
         /// A document of another renderer has this one go to this address, which is its own but for the fragment.
         Moves { address: Str<{ ToRenderer::ADDRESS }>, replaces: bool, } = 8,
         /// The other end of this port, or its owner, is gone, and all that it posted came.
@@ -753,12 +754,12 @@ choice! {
     /// §7.4.6.1 Updating the traversable: what the zone has a document do for a traversal, in the bytes of `ToRenderer::Goes`.
     pub enum Goes {
         /// The document of this window goes so many of its own entries on, or back, to the one with this address and these states and names. One
-        /// that was loaded again since has none but the one that it stands at, and that one is made of these.
-        Within { window: Navigable, delta: Delta, address: Text, state: Bytes<LONGEST>, } = 1,
+        /// that was loaded again since has none but the one that it stands at, and that one is made of these. `at`: which of all entries of the page it is.
+        Within { window: Navigable, delta: Delta, address: Text, state: Bytes<LONGEST>, at: u32, } = 1,
         /// The next document of this frame stands at an entry with these states and names.
         Frame { window: Navigable, state: Bytes<LONGEST>, } = 2,
-        /// This frame goes to an `about:` address, of which `about:srcdoc` has this markup.
-        Blank { window: Navigable, address: Text, text: Bytes<LONGEST>, } = 3,
+        /// This frame goes to an `about:` address, of which `about:srcdoc` has this markup. `is_first`: see `Input::FrameGoes`.
+        Blank { window: Navigable, address: Text, text: Bytes<LONGEST>, is_first: bool, } = 3,
     }
 }
 
@@ -805,6 +806,8 @@ choice! {
         Cookies { all: List<Text, 4096>, written: u32, } = 1,
         /// `Did::Stored` of the document at the address `by`, which another renderer has.
         Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
+        /// What another renderer's document, or the person, did to its caches.
+        Caches { change: caches::Change, } = 3,
     }
 }
 

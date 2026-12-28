@@ -271,6 +271,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<fonts::Face>(),
     Kind::of::<caches::Kept>(),
     Kind::of::<caches::Caches>(),
+    Kind::of::<caches::Queue>(),
     Kind::of::<fonts::FaceSet>(),
     Kind::of::<indexed_db::records::Records>(),
     Kind::of::<indexed_db::Factory>(),

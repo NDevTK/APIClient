@@ -2,6 +2,7 @@
 //! `LocalFrameHost`, as far as they are built.
 
 use crate::auxiliary;
+use crate::caches::{self, does::Change};
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
@@ -398,6 +399,8 @@ pub enum Goes {
         delta: i32,
         address: String,
         state: Vec<u8>,
+        /// Which of all entries of the page that is.
+        at: u32,
     },
     /// The next document of this frame stands at an entry with these.
     Frame { window: u32, state: Vec<u8> },
@@ -406,6 +409,7 @@ pub enum Goes {
         window: u32,
         address: String,
         markup: Vec<u8>,
+        is_first: bool,
     },
 }
 
@@ -674,6 +678,11 @@ pub enum Changed<'a> {
         value: Option<&'a str>,
         by: Option<&'a str>,
     },
+    /// Another renderer, or the person, changed the caches of the document in this window.
+    Caches {
+        window: u32,
+        change: &'a Change,
+    },
     /// Another renderer of the page has another window, or one of its windows is gone or has another name.
     Windows(&'a Became),
     /// The history of the page around all, whose window is this one, has these entries, as `messages::visit::Input::History` has it.
@@ -688,6 +697,7 @@ pub enum Changed<'a> {
     FrameGoes {
         window: u32,
         number: u32,
+        is_first: bool,
     },
     /// A document of another renderer has the document of this window go to this address, which is its own but for the fragment.
     Moves {
@@ -784,6 +794,11 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => at_root(interpreter, mem, window, |interpreter, mem| {
             storage::changed(interpreter, mem, kind, [key, value, by]);
         }),
+        Changed::Caches { window, change } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                caches::changed(interpreter, mem, change);
+            })
+        }
         Changed::Windows(what) => others::changed(interpreter, mem, what),
         Changed::History {
             window,
@@ -805,8 +820,9 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             delta,
             address,
             state,
+            at,
         }) => at_root(interpreter, mem, *window, |interpreter, mem| {
-            history::goes_within(interpreter, mem, *delta, address, state);
+            history::goes_within(interpreter, mem, (*delta, *at), address, state);
         }),
         Changed::Goes(Goes::Frame { window, state }) => {
             frames::is_kept(interpreter, mem, *window, state);
@@ -815,8 +831,13 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             window,
             address,
             markup,
-        }) => frames::goes_blank(interpreter, mem, *window, (address, markup)),
-        Changed::FrameGoes { window, number } => frames::goes(interpreter, mem, window, number),
+            is_first,
+        }) => frames::goes_blank(interpreter, mem, (*window, *is_first), (address, markup)),
+        Changed::FrameGoes {
+            window,
+            number,
+            is_first,
+        } => frames::goes(interpreter, mem, (window, is_first), number),
         Changed::Moves {
             window,
             address,

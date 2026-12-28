@@ -37,6 +37,7 @@ pub fn lie(asked: &Asked) -> Option<&'static str> {
         | Destination::Video
         | Destination::Socket
         | Destination::Events
+        | Destination::Kept
         | Destination::Report => false,
     };
     if asked.by.is_some() && !is_named {
@@ -46,6 +47,8 @@ pub fn lie(asked: &Asked) -> Option<&'static str> {
         Destination::Socket | Destination::Events => true,
         Destination::None => asked.mode != Mode::NoCors || is_simple(method, &asked.headers),
         Destination::Frame => is_form(method, &asked.headers, asked.body.is_some()),
+        // It never leaves.
+        Destination::Kept => asked.kept.is_some(),
         Destination::Report => {
             let is_its = |(name, value): &(String, Vec<u8>)| {
                 name.eq_ignore_ascii_case("content-type") && value == REPORT

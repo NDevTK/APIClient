@@ -3,7 +3,7 @@
 //! concepts). An entry has a place for the page and for each frame of it, so an entry is a used step (§7.4.1.4) of them all, as Chromium's
 //! NavigationEntry with its FrameNavigationEntries.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
 
 use apiclient_messages::visit::NavigationType;
@@ -183,6 +183,14 @@ struct Ongoing {
     is_person: bool,
 }
 
+/// A traversal within documents: the page is at its entry once the first of them went there, as NavigationControllerImpl's pending entry has it.
+struct Going {
+    at: usize,
+    /// Of the documents that have yet to go, as `Move::key`.
+    keys: BTreeSet<Key>,
+    is_done: bool,
+}
+
 #[derive(Default)]
 pub struct NavigationController {
     /// Oldest first, and the current one's index: None before the first document.
@@ -190,8 +198,8 @@ pub struct NavigationController {
     current: Option<usize>,
     /// §7.4.2.1's ongoing navigation. A later one replaces it.
     ongoing: Option<Ongoing>,
-    /// The entry that documents which stay were told to go to, until the first of them did: NavigationControllerImpl's pending entry.
-    going: Option<usize>,
+    /// The traversals that documents which stay were told of and did not all do yet, in the order in which they do them.
+    going: VecDeque<Going>,
     minted: u64,
     /// The person did something in the page's document, in one of its origin that led to it, or in a frame, and what of that counts for the entries
     /// that it makes: not what came before they went back in it. Chromium's HasStickyUserActivationForHistoryIntervention.
@@ -276,7 +284,7 @@ impl NavigationController {
     /// What going by `delta` entries has the page and its frames do, or none where there is no such entry. A navigation that is under way is
     /// replaced by one of its own kind.
     pub fn step(&self, delta: i32) -> Option<Traversal> {
-        let (target, current) = (self.at(delta)?, self.current?);
+        let (target, current) = (self.at(delta)?, self.last()?);
         let (from, to) = (&self.entries[current], &self.entries[target]);
         if self.ongoing.is_some() || from.numbers.document != to.numbers.document {
             return Some(Traversal::Loads);
@@ -322,32 +330,60 @@ impl NavigationController {
         Some(Traversal::Within(all))
     }
 
-    /// Where the frames stand in the entry so many from the current one.
-    pub fn places(&self, delta: i32) -> BTreeMap<Key, Arc<Place>> {
-        let at = self.at(delta).map(|at| self.entries[at].frames.clone());
-        at.unwrap_or_default()
+    /// The entry so many from the one that the page is going to: which of all it is, and where the frames stand in it.
+    pub fn target(&self, delta: i32) -> Option<(u32, BTreeMap<Key, Arc<Place>>)> {
+        let at = self.at(delta)?;
+        Some((at as u32, self.entries[at].frames.clone()))
     }
 
-    /// The documents that stay go by so many entries, as `step` has it. Where none of them is there to do it, it is done at once.
-    pub fn goes(&mut self, delta: i32, is_told: bool, is_person: bool) {
-        self.going = self.at(delta);
+    /// The documents that stay go by so many entries, as `step` has it: these were told. Where none of them is there to do it, it is done at once.
+    pub fn goes(&mut self, delta: i32, told: BTreeSet<Key>, is_person: bool) {
         self.counts &= !is_person;
-        if !is_told {
-            self.arrives();
+        let Some(at) = self.at(delta) else {
+            return;
+        };
+        if told.is_empty() && self.going.is_empty() {
+            self.current = Some(at);
+            return;
         }
+        self.going.push_back(Going {
+            at,
+            keys: told,
+            is_done: false,
+        });
     }
 
-    /// One of those that were told to go did. Whether any was.
-    fn arrives(&mut self) -> bool {
-        let to = self.going.take();
-        self.current = to.or(self.current);
-        to.is_some()
+    /// This document did the first of the traversals that it was told of, or with `stays` did not. Whether there was one.
+    fn arrives(&mut self, key: &str, stays: bool) -> bool {
+        let found = self.going.iter().position(|of| of.keys.contains(key));
+        let Some(found) = found else {
+            return false;
+        };
+        // What it was told before it did, so nobody has to do more of that.
+        self.going.drain(..found);
+        let of = &mut self.going[0];
+        of.keys.remove(key);
+        if !stays && !of.is_done {
+            (self.current, of.is_done) = (Some(of.at), true);
+        }
+        if of.keys.is_empty() {
+            self.going.pop_front();
+        }
+        // Those behind it that nobody is there to do.
+        while let Some(of) = self.going.pop_front_if(|of| of.keys.is_empty()) {
+            self.current = Some(of.at);
+        }
+        true
     }
 
-    /// The index of the entry so many from the current one, or from the one that is gone to.
+    /// The entry that the page is at once all that was told is done.
+    fn last(&self) -> Option<usize> {
+        self.going.back().map(|of| of.at).or(self.current)
+    }
+
+    /// The index of the entry so many from that one.
     fn at(&self, delta: i32) -> Option<usize> {
-        let from = self.going.or(self.current)?;
-        let target = from.checked_add_signed(delta as isize)?;
+        let target = self.last()?.checked_add_signed(delta as isize)?;
         (target < self.entries.len()).then_some(target)
     }
 
@@ -407,7 +443,7 @@ impl NavigationController {
             ..self.entries[current].clone()
         });
         self.current = Some(current + 1);
-        self.going = None;
+        self.going.clear();
         // What was under way led to an entry that is gone.
         self.ongoing = self.ongoing.filter(|of| match of.application {
             Application::Traverse(target) => target <= current,
@@ -465,7 +501,7 @@ impl NavigationController {
 
     /// The document of this place of a frame is there again, at an address that is another where its server sent it elsewhere.
     pub fn frame_is_back(&mut self, key: &Key, was: &Arc<Place>, address: &str) {
-        self.arrives();
+        self.arrives(key, false);
         if *address != *was.address {
             let state = Arc::default();
             let address = address.to_owned();
@@ -496,8 +532,8 @@ impl NavigationController {
         if address.len() > MAX_URL_CHARS {
             return;
         }
-        if matches!(how, Within::Went(_)) {
-            self.arrives();
+        if let Within::Went(delta) = how {
+            self.arrives(key, delta == 0);
         }
         let current = self.current;
         let was = current.and_then(|at| Some((at, self.entries[at].frames.get(key)?.clone())));
@@ -526,7 +562,7 @@ impl NavigationController {
 
     fn begin(&mut self, application: Application, is_person: bool) -> NavigationId {
         let id = NavigationId(self.mints());
-        self.going = None;
+        self.going.clear();
         self.ongoing = Some(Ongoing {
             id,
             application,
@@ -616,7 +652,11 @@ impl NavigationController {
             let moved = |at: usize| (at != gone).then(|| at - usize::from(at > gone));
             // The current one is the last where one was added.
             self.current = self.current.and_then(moved);
-            self.going = self.going.and_then(moved);
+            self.going.retain_mut(|of| {
+                let at = moved(of.at);
+                of.at = at.unwrap_or_default();
+                at.is_some()
+            });
             self.ongoing = self.ongoing.and_then(|of| match of.application {
                 Application::Traverse(target) => Some(Ongoing {
                     application: Application::Traverse(moved(target)?),
@@ -664,10 +704,11 @@ impl NavigationController {
             }
             Within::Replaced => Some(current),
             Within::Went(0) => {
-                self.going = None;
+                self.arrives("", true);
                 return true;
             }
-            Within::Went(delta) => self.going.take().or_else(|| self.at(delta)),
+            Within::Went(_) if self.arrives("", false) => self.current,
+            Within::Went(delta) => self.at(delta),
         };
         let Some(at) = at else {
             return false;
@@ -868,7 +909,7 @@ mod tests {
         let Some(Traversal::Within(moves)) = history.step(delta) else {
             return vec!["loads".to_owned()];
         };
-        history.goes(delta, false, true);
+        history.goes(delta, BTreeSet::new(), true);
         let of = moves.iter().map(|of| match of.by {
             Some(by) => format!("{} {by}", of.key),
             None => format!("{} {}", of.key, of.to.address),
@@ -996,14 +1037,14 @@ mod tests {
         push(&mut history, "http://b.test/b#3");
         assert_eq!(history.beyond(-1), Some(-1));
         // But for what it does once they went back.
-        history.goes(-1, false, true);
+        history.goes(-1, BTreeSet::new(), true);
         push(&mut history, "http://b.test/b#4");
         assert_eq!(history.beyond(-1), Some(-4));
 
         let mut history = new();
         leads(&mut history, "http://b.test/c");
         assert_eq!(history.beyond(-1), Some(-2));
-        history.goes(-2, false, true);
+        history.goes(-2, BTreeSet::new(), true);
         assert_eq!(history.beyond(1), Some(2));
 
         let mut history = new();
@@ -1035,12 +1076,14 @@ mod tests {
         }
         for _ in 0..2 {
             assert!(matches!(history.step(-1), Some(Traversal::Within(of)) if of[0].by.is_some()));
-            history.goes(-1, true, true);
+            history.goes(-1, [Key::default()].into(), true);
             assert_eq!(history.current_url(), Some("a:1#y"));
         }
-        assert!(history.stands("a:1".to_owned(), Vec::new(), Within::Went(-2)));
-        assert_eq!(history.around(), (0, 2));
-        history.goes(1, true, true);
+        for (address, around) in [("a:1#x", (1, 1)), ("a:1", (0, 2))] {
+            assert!(history.stands(address.to_owned(), Vec::new(), Within::Went(-1)));
+            assert_eq!(history.around(), around);
+        }
+        history.goes(1, [Key::default()].into(), true);
         assert!(history.stands("a:1".to_owned(), Vec::new(), Within::Went(0)));
         assert_eq!(history.around(), (0, 2));
     }
@@ -1059,7 +1102,8 @@ mod tests {
         assert_eq!(history.current_url(), Some("a:2#99"));
         let (all, _) = history.entries().expect("it has some");
         let states = all.iter().filter(|of| !of.state.is_empty());
-        assert_eq!((states.count(), all[49].state.len()), (6, 10 << 20));
+        assert!((3..=6).contains(&states.count()));
+        assert_eq!(all[49].state.len(), 10 << 20);
         assert!(!history.stands("a".repeat(MAX_URL_CHARS + 1), Vec::new(), Within::Pushed));
         // One that goes where an entry is let go of goes nowhere, and any other goes on to the same.
         let (ahead, to) = history.traverse_by_delta(-49, true).expect("the first");

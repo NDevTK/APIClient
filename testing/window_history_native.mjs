@@ -68,6 +68,10 @@ const ACTED = {
   states: [NEAR + FAR, 'history.replaceState("a", "")', run('far', 'history.pushState("f", "", "#f")'), run('near', to('near', 2)), 'history.replaceState("b", "")', run('far', 'history.replaceState("g", "")'), 'BACK', 'BACK', 'FORWARD', 'FORWARD'],
   state_left: [NEAR + FAR, run('near', 'history.pushState({ a: 1 }, "", "#p")'), run('far', 'history.pushState({ b: 1 }, "", "#q")'), 'location = "/?n=other"', 'BACK', 'BACK', 'BACK'],
   none: [NEAR + FAR, run('near', 'location = "/none"'), run('far', 'location = "/none"'), run('near', 'location = "about:blank"'), 'BACK'],
+  at_once: [NEAR + FAR, run('near', 'for (let i = 1; i < 4; i++) history.pushState(i, "")'), run('near', 'history.back(); history.back()'), run('near', 'history.forward(); history.forward()'), run('near', 'history.back(); history.forward()')],
+  first: ['<iframe id=e></iframe>', 'e.contentWindow.history.pushState(1, "")', 'e.src = "A/f?n=near&v=2"'],
+  led: [FAR, 'far.contentWindow.location.replace("B/f?n=far&v=2")', 'far.contentWindow.location = "B/f?n=far&v=3"', 'BACK'],
+  sandboxed: ['<iframe id=near sandbox="allow-scripts" src="B/f?n=near&v=1"></iframe><iframe id=far src="B/f?n=far&v=1"></iframe>', PUSH(1), run('far', to('far', 2)), run('near', 'history.back()'), run('near', 'history.pushState(1, "")'), run('near', 'history.back()'), run('near', 'history.go(-2)')],
   many: [NEAR, run('near', 'for (let i = 0; i < 60; i++) history.pushState(i, "")'), run('near', to('near', 2)), 'history.go(-3)', 'history.go(-60)', 'history.go(-46)'],
 };
 const PASSED = {

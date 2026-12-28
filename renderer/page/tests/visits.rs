@@ -84,6 +84,7 @@ impl Known {
             delta,
             address,
             state,
+            at: self.at.strict_add_signed(delta as isize) as u32,
         }
     }
 }

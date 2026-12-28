@@ -14,9 +14,9 @@ use apiclient_renderer::Asked;
 
 use super::frames::Going;
 use super::windows::Steps;
-use super::{DOCUMENT, PageId, Root, Solving, Visited, WindowId};
+use super::{ACTIVE, DOCUMENT, PageId, Root, Solving, Visited, WindowId};
 use crate::fetch::{DocumentRecord, Outcome};
-use crate::navigation_controller::{Key, Move, Place, Within, is_in};
+use crate::navigation_controller::{Key, Move, Place, Traversal, Within, is_in};
 use crate::visit::Form;
 
 /// A frame of a tab has another document.
@@ -220,7 +220,7 @@ impl Solving {
     }
 
     /// The page of a tab has a new document, in which the frames that the parser makes stand at these places.
-    pub fn keeps(&mut self, tab: WindowId, places: BTreeMap<Key, Arc<Place>>) {
+    pub fn stays_at(&mut self, tab: WindowId, places: BTreeMap<Key, Arc<Place>>) {
         self.windows.keeps(tab, "", places);
     }
 
@@ -229,17 +229,38 @@ impl Solving {
         self.windows.keeps(tab, frame, BTreeMap::new());
     }
 
-    /// The documents of a tab go where a traversal has them go, to an entry whose frames have these places. Whether one was told.
+    /// Whether a document may have its page go there: Chromium's NavigationControllerImpl::GoToOffsetInSandboxedFrame has one in a sandbox that
+    /// keeps it from the top move itself and what is in it alone.
+    pub fn may_traverse(&self, by: Root, to: &Traversal) -> bool {
+        let pressed = self.pages.get(&by.0).and_then(|page| page.pressed);
+        let is_active = pressed.is_some_and(|pressed| pressed.elapsed() < ACTIVE);
+        let Some(sandbox) = self.flags(by) else {
+            return false;
+        };
+        if sandbox.may_go_top(is_active) {
+            return true;
+        }
+        let Some((_, own)) = self.frame_of(by) else {
+            return false;
+        };
+        own.is_empty()
+            || match to {
+                Traversal::Loads => false,
+                Traversal::Within(moves) => moves.iter().all(|of| is_in(&of.key, &own)),
+            }
+    }
+
+    /// The documents of a tab go where a traversal has them go, to an entry whose frames have these places. Those that were told.
     pub fn traverses(
         &mut self,
         tab: WindowId,
         moves: &[Move],
-        places: &BTreeMap<Key, Arc<Place>>,
-    ) -> bool {
-        let mut is_told = false;
+        (at, places): &(u32, BTreeMap<Key, Arc<Place>>),
+    ) -> BTreeSet<Key> {
+        let mut told = BTreeSet::new();
         for of in moves {
-            is_told |= match of.by {
-                Some(delta) => self.goes_within(tab, of, delta),
+            let is_told = match of.by {
+                Some(delta) => self.goes_within(tab, of, (delta, *at)),
                 None => {
                     let is_inner = |key: &Key| *key != of.key && is_in(key, &of.key);
                     let inner = places.iter().filter(|(key, _)| is_inner(key));
@@ -247,14 +268,17 @@ impl Solving {
                     let inner = inner.collect();
                     self.windows.keeps(tab, &of.key, inner);
                     let holding = self.windows.holding(tab, &of.key);
-                    holding.is_some_and(|(page, window)| self.leads_back(page, window, &of.to))
+                    holding
+                        .is_some_and(|(page, window)| self.leads_back(page, window, &of.to, false))
                 }
             };
+            told.extend(is_told.then(|| of.key.clone()));
         }
-        is_told
+        told
     }
 
-    fn goes_within(&mut self, tab: WindowId, of: &Move, delta: i32) -> bool {
+    /// `at`: which of all entries it is.
+    fn goes_within(&mut self, tab: WindowId, of: &Move, (delta, at): (i32, u32)) -> bool {
         let Some((page, window)) = self.windows.showing(tab, &of.key) else {
             return false;
         };
@@ -269,6 +293,7 @@ impl Solving {
             delta: Delta(delta),
             address,
             state,
+            at,
         };
         self.does_go(page, &goes)
     }
@@ -278,7 +303,13 @@ impl Solving {
     }
 
     /// A frame whose container this page has goes back to where it was. Whether it is there to do so.
-    fn leads_back(&mut self, page: PageId, window: Navigable, place: &Arc<Place>) -> bool {
+    fn leads_back(
+        &mut self,
+        page: PageId,
+        window: Navigable,
+        place: &Arc<Place>,
+        is_first: bool,
+    ) -> bool {
         if place.is_made {
             let address = Str::new(&place.address[..]);
             let text = Bytes::new(&place.text[..]);
@@ -289,6 +320,7 @@ impl Solving {
                 window,
                 address,
                 text,
+                is_first,
             };
             let is_told = self.does_go(page, &goes);
             if let Some(of) = self.pages.get_mut(&page) {
@@ -301,7 +333,14 @@ impl Solving {
             return is_told;
         }
         match self.is_to_go_back(page, window, place) {
-            Some(number) => self.has(page, Input::FrameGoes { window, number }),
+            Some(number) => {
+                let goes = Input::FrameGoes {
+                    window,
+                    number,
+                    is_first,
+                };
+                self.has(page, goes)
+            }
             None => false,
         }
     }
@@ -338,7 +377,7 @@ impl Solving {
             return true;
         };
         if place.is_made {
-            self.leads_back(page, frame.window, &place);
+            self.leads_back(page, frame.window, &place, false);
             return false;
         }
         if let Some(number) = self.is_to_go_back(page, frame.window, &place) {
@@ -349,7 +388,7 @@ impl Solving {
 
     /// A frame came whose parser made it without a request, and that stood elsewhere before.
     pub(super) fn stood(&mut self, page: PageId, window: Navigable, place: &Arc<Place>) {
-        self.leads_back(page, window, place);
+        self.leads_back(page, window, place, true);
     }
 
     /// The history of a tab is so from now on. `by`: the page that has the document which did that, and how.
