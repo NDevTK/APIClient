@@ -85,6 +85,11 @@ pub enum Input {
         window: u32,
         selects: bool,
     },
+    /// See `Changed::Pings`.
+    Pings {
+        window: u32,
+        number: u32,
+    },
     /// See `Changed::Menu`.
     Menu(Choice),
     /// See `Changed::Chosen`.
@@ -217,6 +222,10 @@ impl Input {
             Input::EndsFind { window, selects } => Changed::EndsFind {
                 window: *window,
                 selects: *selects,
+            },
+            Input::Pings { window, number } => Changed::Pings {
+                window: *window,
+                number: *number,
             },
             Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
