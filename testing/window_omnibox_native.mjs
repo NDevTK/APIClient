@@ -12,7 +12,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments, report } from './host_session.mjs';
-import { ADDRESS as BAR, BACK, TOP, click } from './window_places.mjs';
+import { ADDRESS as BAR, BACK, IS_MAC, TOP, click, command } from './window_places.mjs';
 
 const args = hostArguments('window_omnibox_native.mjs', ['host'], ' [--log <file>]');
 const TITLES = { '/': 'home', '/first': 'one page of words', '/second': 'another', '/third': 'one more' };
@@ -30,9 +30,12 @@ const type = (text) => [...text].map((c) => (c === ' ' ? key('\\s', 'Space', 32,
 const held = (name, number, ...does) => [`down ${name} ${name}Left ${number}`, ...does, `up ${name} ${name}Left ${number}`];
 const control = (...does) => held('Control', 17, ...does), shift = (...does) => held('Shift', 16, ...does);
 const letter = (c) => key(c, `Key${c.toUpperCase()}`, c.toUpperCase().charCodeAt(0));
+// Those that Chrome for Mac has keys of its own for.
+const option = (...does) => held('Alt', 18, ...does), WORD = IS_MAC ? option : control;
+const SEARCH = IS_MAC ? command(...option(letter('f'))) : control(letter('k')), HISTORY = IS_MAC ? command(letter('y')) : control(letter('h'));
 const ENTER = key('Enter', 'Enter', 13, '\\r'), DOWN = key('ArrowDown', 'ArrowDown', 40), ESCAPE = key('Escape', 'Escape', 27);
 // A press soon after another there would be the second of two.
-const ADDRESS = ['wait 600', ...BAR, ...control(letter('a'))];
+const ADDRESS = ['wait 600', ...BAR, ...command(letter('a'))];
 const enter = (text) => [...ADDRESS, ...type(text), ENTER];
 /* The rows of what is proposed, and those of the list of the history, which a window of 1200 pixels has. */
 const proposed = (row) => click(300, 103 + 36 * row), listed = (row, x = 320) => click(x, TOP + 181 + 35 * row);
@@ -84,23 +87,23 @@ await session(profile, `http://${own}/`, [
   ['and so does the pointer', [...enter(`${own}/second`), 'wait 500', ...ADDRESS, ...type('one words'), 'wait 200', ...proposed(1)], /GET \/second\nGET \/first/],
   ['Escape gives back what was typed', [...ADDRESS, ...type('one words'), DOWN, ESCAPE, ENTER], looks('one\\+words')],
   ['a word of the address is chosen by two presses', [...enter(`${own}/first`), 'wait 500', ...ADDRESS, 'wait 600', ...click(700, 58), 'press', 'release', ...type('third'), ENTER], /GET \/first\nGET \/third/],
-  ['and with Shift by a key', [...ADDRESS, ...shift(key('ArrowLeft', 'ArrowLeft', 37)), 'wait 600', ...click(700, 58), ...control(...shift(key('ArrowLeft', 'ArrowLeft', 37))), ...type('second'), ENTER], /GET \/second/],
-  ['Ctrl+Z gives back what was there', [...ADDRESS, ...type('x'), ...control(letter('z')), ENTER], /GET \/second/],
+  ['and with Shift by a key', [...ADDRESS, ...shift(key('ArrowLeft', 'ArrowLeft', 37)), 'wait 600', ...click(700, 58), ...WORD(...shift(key('ArrowLeft', 'ArrowLeft', 37))), ...type('second'), ENTER], /GET \/second/],
+  ['Ctrl+Z gives back what was there', [...ADDRESS, ...type('x'), ...command(letter('z')), ENTER], /GET \/second/],
   // The page has the key first, and what is typed before it gave that back.
-  ['Ctrl+K looks for an address too', [...control(letter('k')), 'wait 300', ...type('foo.test'), ENTER], looks('foo\\.test')],
-  ['Ctrl+E too', [...control(letter('e')), ...type('foo.test'), ENTER], looks('foo\\.test')],
-  ['the list of the history leads to a page', [...enter(`${own}/first`), 'wait 700', ...control(letter('h')), 'wait 200', 'drawn', 'wait 800', ...listed(0)], /GET \/first\nGET \/first/],
-  ['a row of it that is taken away is proposed no more', [...control(letter('h')), 'wait 200', 'drawn', 'wait 800', ...listed(0, 990), 'wait 500', ...ADDRESS, ...type('one words'), DOWN, ENTER], looks('one\\+words')],
+  ['Ctrl+K looks for an address too', [...SEARCH, 'wait 300', ...type('foo.test'), ENTER], looks('foo\\.test')],
+  ['Ctrl+E too', [...IS_MAC ? SEARCH : control(letter('e')), ...type('foo.test'), ENTER], looks('foo\\.test')],
+  ['the list of the history leads to a page', [...enter(`${own}/first`), 'wait 700', ...HISTORY, 'wait 200', 'drawn', 'wait 800', ...listed(0)], /GET \/first\nGET \/first/],
+  ['a row of it that is taken away is proposed no more', [...HISTORY, 'wait 200', 'drawn', 'wait 800', ...listed(0, 990), 'wait 500', ...ADDRESS, ...type('one words'), DOWN, ENTER], looks('one\\+words')],
   ['what is typed goes nowhere before Enter', [...ADDRESS, ...type(`${own}/none`), 'wait 500', ESCAPE, ESCAPE], /^$/],
   ['a file is no address of this browser and no search', enter('/etc/passwd'), /^$/],
   ['neither is a page of its own', enter('panel.invalid'), /^$/],
-  ['Ctrl+K has another engine chosen', [...control(letter('k')), 'wait 500', ...proposed(2), 'wait 300', ...type('words'), ENTER], /duckduckgo\.com\/\?q=words"/],
-  ['Remove all, asked once more, leaves nothing', [...control(letter('h')), 'wait 200', 'drawn', 'wait 800', ...click(225, TOP + 99), 'wait 800', ...click(228, TOP + 155), 'wait 500', ...ADDRESS, ...type('one more'), DOWN, ENTER], /duckduckgo\.com\/\?q=one\+more"/],
-  ['a tab of its own', [...control(letter('t')), ...type(`${own}/second`), ENTER, 'wait 500', ...enter(`${own}/third`)], /GET \/second\nGET \/third/],
+  ['Ctrl+K has another engine chosen', [...SEARCH, 'wait 500', ...proposed(2), 'wait 300', ...type('words'), ENTER], /duckduckgo\.com\/\?q=words"/],
+  ['Remove all, asked once more, leaves nothing', [...HISTORY, 'wait 200', 'drawn', 'wait 800', ...click(225, TOP + 99), 'wait 800', ...click(228, TOP + 155), 'wait 500', ...ADDRESS, ...type('one more'), DOWN, ENTER], /duckduckgo\.com\/\?q=one\+more"/],
+  ['a tab of its own', [...command(letter('t')), ...type(`${own}/second`), ENTER, 'wait 500', ...enter(`${own}/third`)], /GET \/second\nGET \/third/],
 ]);
 await session(profile, `http://${own}/`, [
   ['the next session', ['drawn'], /GET \/$/],
-  ['Ctrl+Shift+T has the tabs of the last one, of which one loads', control(...shift(letter('t'))), /^GET \/third$/],
+  ['Ctrl+Shift+T has the tabs of the last one, of which one loads', command(...shift(letter('t'))), /^GET \/third$/],
   ['and the others once they are seen', [...before, 'wait 500', ...before, 'wait 500', ...before], /^(?=[^]*q=one\+more)(?=[^]*q=words)(?=[^]*GET \/first)/],
   ['Back goes to where that tab was', [...before, 'wait 1000', ...BACK], /GET \/first\n.*q=foo\.test"/],
   ['the history is there', [...ADDRESS, ...type('another'), DOWN, ENTER], /GET \/second/],

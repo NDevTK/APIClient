@@ -429,7 +429,7 @@ impl Command<'_> {
             && let Some(around) = self.look_around(at)
         {
             let parent = self.draft.parent(around).expect("it is below the host");
-            let next = self.splits_to(at, parent);
+            let next = self.splits_to(at, parent, &mut []);
             at = Spot::Gap(parent, next);
         }
         let is_text_alone = nodes.iter().all(|id| self.is_bare_line(*id));
@@ -488,7 +488,7 @@ impl Command<'_> {
             if has_line && of_one {
                 let end = self.draft.paragraph(came.end)[1];
                 let block = self.draft.block(self.draft.around(end));
-                let next = self.splits_to(end, block);
+                let next = self.splits_to(end, block, &mut []);
                 let new = self.draft.element("br");
                 self.draft.insert(new, Spot::Gap(block, next));
             }
@@ -762,7 +762,7 @@ impl Command<'_> {
             place = self.draft.behind(item);
         } else if !is_start {
             let parent = self.draft.parent(item).expect("it is below the host");
-            let next = self.splits_to(at, parent);
+            let next = self.splits_to(at, parent, &mut []);
             place = Spot::Gap(parent, next);
         }
         let mut last = item;
@@ -854,7 +854,7 @@ impl Command<'_> {
             false => {
                 let parent = self.draft.parent(around).expect("it is below the host");
                 let at = self.draft.before(id);
-                self.splits_to(at, parent);
+                self.splits_to(at, parent, &mut []);
                 self.draft.remove(id, &mut []);
                 self.draft.before(around)
             }

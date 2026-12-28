@@ -33,7 +33,7 @@ impl Contents {
 /// The most bytes of UTF-8 that a form written or read here has.
 pub const MOST: usize = 1 << 20;
 
-/// Which contents a holder has: another number each time that somebody puts something there. None where the system does not say.
+/// Which contents a holder had as this was made. None where the system does not say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stamp(Option<u64>);
 

@@ -8,6 +8,8 @@
 use crate::editing::backspace::{backspace, delete};
 use crate::editing::draft::{Draft, Id, Meet, NO_BREAK_SPACE, New, Show, Spot, is_space};
 use crate::editing::style::{Styles, merged};
+use renderer_layout::style::word;
+use std::collections::HashSet;
 
 /// What the element of a tab says.
 const TAB_STYLE: &str = "white-space:pre";
@@ -62,6 +64,15 @@ const WHOLE: Deletes = Deletes {
     cleans: true,
     expands: true,
 };
+
+/// What a paragraph that goes into another block says of its spaces: on each of its nodes, or in a `span` around each where the host alone
+/// was around it.
+struct Spaces {
+    own: Option<String>,
+    outer: Option<String>,
+    /// They are the same in what holds the place that it goes to.
+    is_alike: bool,
+}
 
 impl<'a> Command<'a> {
     pub fn is_caret(&self) -> bool {
@@ -492,7 +503,9 @@ impl<'a> Command<'a> {
         // SaveTypingStyleState: what is typed in place of it looks as its beginning did.
         let is_of_one = matches!((from, to), (Spot::Text(a, _), Spot::Text(b, _)) if a == b)
             && !is_whole_text(&self.draft, from, to);
-        let look = match is_of_one || self.draft.is_plain_text {
+        // As in Chrome 159 a `br` gives none.
+        let is_of_break = matches!(self.draft.break_at(first), Some((_, None)));
+        let look = match is_of_one || is_of_break || self.draft.is_plain_text {
             true => Styles::new(),
             false => self.look(self.draft.downstream(start)),
         };
@@ -719,7 +732,10 @@ impl<'a> Command<'a> {
         }
         if let Some(first) = there(self, first) {
             let behind = std::iter::successors(self.draft.next(first), |id| self.draft.next(*id));
-            rows.extend(behind.take_while(|id| Some(*id) != last));
+            // The two walks meet where both rows are left.
+            let behind = behind.take_while(|id| Some(*id) != last);
+            let known: HashSet<Id> = rows.iter().copied().collect();
+            rows.extend(behind.filter(|id| !known.contains(id)));
         }
         for row in rows {
             let is_at = self.draft.is_in(self.draft.holder(*ending), row);
@@ -838,15 +854,21 @@ impl<'a> Command<'a> {
             }
     }
 
-    /// The gap at a place among what is directly in a block around it: what holds the place is split where it is in the middle.
-    pub(super) fn splits_to(&mut self, at: Spot, block: Id) -> Option<Id> {
+    /// The gap at a place among what is directly in a block around it: what holds the place is split where it is in the middle, and these places
+    /// go with what is parted.
+    pub(super) fn splits_to(
+        &mut self,
+        at: Spot,
+        block: Id,
+        places: &mut [&mut Spot],
+    ) -> Option<Id> {
         let mut at = at;
         loop {
             at = match at {
                 Spot::Text(id, 0) => self.draft.before(id),
                 Spot::Text(id, unit) if unit == self.draft.length(id) => self.draft.behind(id),
                 Spot::Text(id, unit) => {
-                    self.draft.split_text(id, unit);
+                    self.draft.split_text(id, unit, places);
                     self.draft.before(id)
                 }
                 Spot::Gap(id, next) if id == block => return next,
@@ -864,11 +886,22 @@ impl<'a> Command<'a> {
     pub(super) fn moves(&mut self, [start, end]: [Spot; 2], target: Spot) -> [Spot; 2] {
         let block = self.draft.block(self.draft.around(start));
         let look = self.look(start);
-        let before = self.previous(start);
-        let after = self.next(end);
-        let line = self.draft.break_at(end);
-        let stop = self.splits_to(end, block);
-        let first = self.splits_to(start, block);
+        // While the block is where it was.
+        let to = self.draft.block(self.draft.around(target));
+        let spaces = Spaces {
+            own: self.spaces_of(block, to),
+            outer: self.spaces_of_host(block, to),
+            is_alike: self.has_same_spaces(block, self.draft.around(target)),
+        };
+        let (mut before, mut after) = (self.previous(start), self.next(end));
+        // The two ends, and what else is told of by its place, may be in one text.
+        let (mut target, mut from, mut to) = (target, start, end);
+        let mut places: Vec<&mut Spot> = vec![&mut target, &mut from, &mut to];
+        places.extend(before.iter_mut().chain(after.iter_mut()));
+        let stop = self.splits_to(end, block, &mut places);
+        let start = *places[1];
+        let first = self.splits_to(start, block, &mut places);
+        let line = self.draft.break_at(to);
         let mut all = Vec::new();
         let mut at = first;
         while let Some(id) = at
@@ -888,8 +921,6 @@ impl<'a> Command<'a> {
                 self.draft.remove(id, &mut []);
             }
         }
-        let (mut before, mut after) = (before, after);
-        let mut target = target;
         let mut places: Vec<&mut Spot> = vec![&mut target];
         places.extend(before.iter_mut().chain(after.iter_mut()));
         for id in &all {
@@ -934,7 +965,7 @@ impl<'a> Command<'a> {
                 self.draft.insert(new, before);
             }
         }
-        self.arrives(&all, (block, &look), target)
+        self.arrives(&all, (block, &look, &spaces), target)
     }
 
     fn unwraps_for(&mut self, at: &mut Spot, places: &mut [&mut Spot]) {
@@ -960,7 +991,12 @@ impl<'a> Command<'a> {
     }
 
     /// The nodes stand at the end of the paragraph that the place is in, and look as they did in the block that they come from.
-    fn arrives(&mut self, all: &[Id], (from, look): (Id, &Styles), target: Spot) -> [Spot; 2] {
+    fn arrives(
+        &mut self,
+        all: &[Id],
+        (from, look, spaces): (Id, &Styles, &Spaces),
+        target: Spot,
+    ) -> [Spot; 2] {
         let line = self
             .draft
             .break_at(target)
@@ -968,31 +1004,38 @@ impl<'a> Command<'a> {
         let block = self.draft.block(self.draft.around(target));
         // In an element that gives them the look that they had they stay in that.
         let is_alike = self.look_around(target).is_some()
+            && spaces.is_alike
             && self.unlike(look.clone(), target).is_empty()
             && all
                 .iter()
                 .all(|id| self.draft.show(*id) != Show::Block && !self.draft.gives_look(*id));
         let gap = match is_alike {
             true => self.gap_at(target),
-            false => Spot::Gap(block, self.splits_to(target, block)),
+            false => Spot::Gap(block, self.splits_to(target, block, &mut [])),
         };
         let came: Vec<Id> = all.iter().flat_map(|id| self.elements(*id, *id)).collect();
         for id in came {
             self.draft.rewrites(id);
         }
         let mut last = None;
-        let style = self.style_of(from, block);
+        let style = self.style_of(from, block, spaces);
         for id in all {
-            match &style {
-                Some(style) if self.draft.is_text(*id) => {
-                    let around = self.draft.element("span");
-                    self.draft.insert(around, gap);
-                    self.draft.says(around, "style", Some(style.clone()));
-                    self.draft.insert(*id, Spot::Gap(around, None));
-                }
-                _ => self.draft.insert(*id, gap),
+            let id = *id;
+            let style_says = |of: &Self| of.draft.attribute(id, "style");
+            let has_own = style_says(self).is_some_and(|says| says.contains("white-space"));
+            if let Some(outer) = spaces.outer.as_ref().filter(|_| !has_own) {
+                let around = self.draft.element("span");
+                self.draft.insert(around, gap);
+                self.draft.says(around, "style", Some(outer.clone()));
+                self.draft.insert(id, Spot::Gap(around, None));
+            } else if let Some(style) = &style {
+                self.draft.insert(id, gap);
+                self.declares_for(id, style);
+            } else {
+                self.draft.insert(id, gap);
+                self.undresses_span(id);
             }
-            last = Some(*id);
+            last = Some(id);
         }
         let mut ending = target;
         let mut behind = last.map(|last| self.draft.end_of_content(self.draft.deepest(last)));
@@ -1036,7 +1079,7 @@ impl<'a> Command<'a> {
             Spot::Text(id, 0) => self.draft.before(id),
             Spot::Text(id, unit) if unit == self.draft.length(id) => self.draft.behind(id),
             Spot::Text(id, unit) => {
-                self.draft.split_text(id, unit);
+                self.draft.split_text(id, unit, &mut []);
                 self.draft.before(id)
             }
             at => at,
@@ -1044,7 +1087,7 @@ impl<'a> Command<'a> {
     }
 
     /// What the texts of a block have by its own `style` that they would not have in another.
-    fn style_of(&self, from: Id, to: Id) -> Option<String> {
+    fn style_of(&self, from: Id, to: Id, spaces: &Spaces) -> Option<String> {
         const KEPT: [&str; 9] = [
             "color",
             "font-family",
@@ -1056,18 +1099,100 @@ impl<'a> Command<'a> {
             "line-height",
             "text-transform",
         ];
-        let is_alike = self.draft.attribute(from, "style") == self.draft.attribute(to, "style");
-        if from == to || is_alike || self.draft.is_in(to, from) {
+        if from == to || self.draft.is_in(to, from) {
             return None;
         }
-        let said = self.draft.attribute(from, "style")?;
+        let said = self.draft.attribute(from, "style");
+        let is_alike = said == self.draft.attribute(to, "style");
+        let said = said.filter(|_| !is_alike).unwrap_or_default();
         let own = said.split(';').filter_map(|one| one.split_once(':'));
         let own = own.map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim()));
         let kept: Vec<String> = own
             .filter(|(name, _)| KEPT.contains(&&name[..]))
             .map(|(name, value)| format!("{name}: {value};"))
+            .chain(spaces.own.clone())
             .collect();
         (!kept.is_empty()).then(|| kept.join(" "))
+    }
+
+    /// An inline node has declarations of its own, or a `span` around it that has them where it is a text.
+    fn declares_for(&mut self, id: Id, style: &str) {
+        if self.draft.is_text(id) {
+            let around = self.draft.element("span");
+            self.draft.insert(around, self.draft.before(id));
+            self.draft.says(around, "style", Some(style.to_owned()));
+            self.draft.remove(id, &mut []);
+            self.draft.insert(id, Spot::Gap(around, None));
+        } else if self.draft.show(id) == Show::Inline {
+            let own = self.draft.attribute(id, "style");
+            let own = own.filter(|own| !own.is_empty());
+            let all = own.map_or_else(|| style.to_owned(), |own| format!("{own} {style}"));
+            self.draft.says(id, "style", Some(all));
+        }
+    }
+
+    /// RemoveRedundantStylesAndKeepStyleSpanInline: a `span` that is there for its style goes where elements are in it, which have that then.
+    fn undresses_span(&mut self, id: Id) {
+        let names = self.draft.attribute_names(id);
+        let kids = self.draft.kids(id);
+        if !self.draft.is(id, &["span"])
+            || names != ["style"]
+            || kids.iter().all(|id| self.draft.is_text(*id))
+        {
+            return;
+        }
+        let style = self.draft.attribute(id, "style").expect("it has one");
+        self.draft.unwrap(id, &mut []);
+        for kid in kids {
+            self.declares_for(kid, &style);
+        }
+    }
+
+    /// How the spaces and the lines of an element's texts are kept: the two halves of `white-space`.
+    fn spaces_in(&self, id: Id) -> Option<[String; 2]> {
+        let style = self.draft.computed(id)?;
+        Some(["white-space-collapse", "text-wrap-mode"].map(|name| word(&style, name).to_owned()))
+    }
+
+    fn has_same_spaces(&self, one: Id, other: Id) -> bool {
+        self.spaces_in(one) == self.spaces_in(other)
+    }
+
+    /// What spaces a text of the host itself has, where they are something else in the block that it goes to.
+    fn spaces_of_host(&self, from: Id, to: Id) -> Option<String> {
+        let own = self.spaces_in(from)?;
+        let is_plain = own[0] == "collapse" && own[1] == "wrap";
+        let is_one = from == self.draft.host && from != to && is_plain;
+        (is_one && !self.has_same_spaces(from, to)).then(|| "white-space: normal".to_owned())
+    }
+
+    /// What spaces are in a block by what a page says of it or of one around it, where they are something else in the other: `pre` alone says
+    /// nothing, as its name goes with what is in it.
+    fn spaces_of(&self, from: Id, to: Id) -> Option<String> {
+        let draft = &self.draft;
+        if self.has_same_spaces(from, to) {
+            return None;
+        }
+        let own = self.spaces_in(from)?;
+        let says = |id: Id| {
+            let own = draft.attribute(id, "style");
+            let parent = draft.parent(id);
+            own.is_some_and(|own| own.contains("white-space"))
+                || !parent.is_some_and(|parent| self.has_same_spaces(id, parent))
+        };
+        let by = std::iter::successors(Some(from), |id| draft.parent(*id)).find(|id| says(*id))?;
+        if draft.is(by, &["pre", "listing", "xmp"]) || draft.is_in(to, by) {
+            return None;
+        }
+        let word = match [&own[0][..], &own[1][..]] {
+            ["collapse", "wrap"] => "normal",
+            ["collapse", _] => "nowrap",
+            ["preserve-breaks", "wrap"] => "pre-line",
+            ["preserve", "wrap"] => "pre-wrap",
+            ["preserve", _] => "pre",
+            _ => return None,
+        };
+        Some(format!("white-space: {word};"))
     }
 
     /// ShouldUseBreakElement: a `br`, or a line feed in what keeps those and has no elements.
@@ -1361,7 +1486,7 @@ impl<'a> Command<'a> {
         if let Some(Spot::Text(id, unit)) = self.space_before(at) {
             self.draft.replace(id, unit, 1, &[NO_BREAK_SPACE], &mut []);
         }
-        let first = self.splits_to(at, block);
+        let first = self.splits_to(at, block, &mut []);
         let mut rest = Vec::new();
         let mut next = first;
         while let Some(id) = next {
