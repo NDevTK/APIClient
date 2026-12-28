@@ -1148,6 +1148,7 @@ impl Session {
             policies: List::new(policies.collect::<Option<_>>()?)?,
             charset: charset(&document.computed_type),
             apart: document.opener_policy != opener_policy::Policy::UnsafeNone,
+            isolated: document.is_isolated,
             name,
             within: within.map(|(within, _)| within),
             seed: solving::random(),

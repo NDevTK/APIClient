@@ -46,6 +46,7 @@ use apiclient_zone::observed;
 use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
+use crate::embedder_policy;
 use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
@@ -68,6 +69,8 @@ pub struct DocumentRecord {
     pub is_cross_site: bool,
     /// HTML §7.1.5 Sandboxing: its "active sandboxing flag set".
     pub sandbox: Flags,
+    /// Its policy container's.
+    pub embedder: embedder_policy::Policy,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -2313,8 +2316,14 @@ impl ZoneFetch {
                         && (!safelisted_method(&f.method) || has_unsafe_request_header(&pairs))));
             Tainting::Cors
         };
-        let include_credentials = r.credentials == Credentials::Include
-            || (r.credentials == Credentials::SameOrigin && f.tainting == Tainting::Basic);
+        // Fetch §3.7: "cross-origin-embedder-policy allows credentials".
+        let is_credentialless = f.tainting == Tainting::Opaque
+            && r.client
+                .as_ref()
+                .is_some_and(|of| of.embedder == embedder_policy::Policy::Credentialless);
+        let include_credentials = !is_credentialless
+            && (r.credentials == Credentials::Include
+                || (r.credentials == Credentials::SameOrigin && f.tainting == Tainting::Basic));
         let headers = if classes.is_empty() {
             None
         } else {
@@ -2600,6 +2609,25 @@ impl ZoneFetch {
                 why: format!("{current} failed the CORS check"),
             });
         }
+        let from = origin_of_url(current);
+        let embedder =
+            f.r.client
+                .as_ref()
+                .map_or_else(Default::default, |of| of.embedder);
+        let own = embedder_policy::Response {
+            headers: &reply.headers,
+            origin: &from,
+            is_credentialed: h.include_credentials,
+        };
+        if f.tainting == Tainting::Opaque
+            && !embedder_policy::may_have((&f.request_origin, embedder), &own, false)
+        {
+            return Next::Done(Outcome::NetworkError {
+                why: format!(
+                    "{current} is not for other origins, by its Cross-Origin-Resource-Policy"
+                ),
+            });
+        }
         if matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
             let locations: Vec<&Header> = reply
                 .headers
@@ -2740,6 +2768,15 @@ impl ZoneFetch {
         if mime_blocked || nosniff_blocked {
             return Next::Done(Outcome::NetworkError {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
+            });
+        }
+        // HTML §7.1.4.2 "check a global object's embedder policy".
+        if f.r.destination == Destination::Worker
+            && embedder.isolates()
+            && !embedder_policy::stated(&headers, &from).isolates()
+        {
+            return Next::Done(Outcome::NetworkError {
+                why: format!("{current} is a worker without the embedder policy of its owner"),
             });
         }
         // Fetch §4.1 Main fetch's last steps, as Chrome 159.0.8154.112 takes them: the null body of a 204 or of a HEAD is an empty
@@ -2961,6 +2998,7 @@ pub(crate) mod tests {
             is_worker: false,
             is_cross_site: false,
             sandbox: Flags::NONE,
+            embedder: embedder_policy::Policy::UnsafeNone,
         });
         p.f = Fetch::new(
             r,
@@ -2994,6 +3032,7 @@ pub(crate) mod tests {
                 is_worker: false,
                 is_cross_site: false,
                 sandbox: Flags::NONE,
+                embedder: embedder_policy::Policy::UnsafeNone,
             });
             f.request_origin = origin_of_url(&seen);
             z.hop_facts(&mut f).map(|_| ())
@@ -3025,6 +3064,7 @@ pub(crate) mod tests {
             is_worker: false,
             is_cross_site: false,
             sandbox: Flags::NONE,
+            embedder: embedder_policy::Policy::UnsafeNone,
         });
         f.request_origin = origin_of_url(&seen);
         f.method = "POST".to_owned();
@@ -3191,6 +3231,7 @@ pub(crate) mod tests {
                 is_worker: false,
                 is_cross_site: false,
                 sandbox: Flags::NONE,
+                embedder: embedder_policy::Policy::UnsafeNone,
             });
             z.preview(r, site.to_owned()).expect("it would leave")
         };

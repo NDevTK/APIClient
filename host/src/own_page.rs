@@ -11,6 +11,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use url::Url;
 
+use crate::embedder_policy;
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_origin};
 use crate::page_view;
 use crate::solving::{self, PageId, Solving};
@@ -136,6 +137,7 @@ impl OwnPage {
                 is_worker: false,
                 is_cross_site: false,
                 sandbox: Flags::NONE,
+                embedder: embedder_policy::Policy::UnsafeNone,
             },
             opens,
             from: None,
