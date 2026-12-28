@@ -1,7 +1,9 @@
 //! When the next frame comes: HTML §8.1.7.3 "update the rendering" leaves that to the browser. It comes with the beat of a screen, and on the
-//! person's visit, where time goes on by itself, by the rules of Chrome 159's main thread scheduler (main_thread_scheduler_impl.cc): one that
-//! the person waits for goes before all other tasks (`kWaitingForInputResponse`), and so does one that has starved. What a person does goes
-//! before all, as its input queue has the highest priority.
+//! person's visit, whose clock is theirs, by the rules of Chrome 159.0.8154.112 (main_thread_scheduler_impl.cc):
+//! - what a person does goes before all other tasks, as the input queue has the highest priority;
+//! - the first frame that begins behind a press, a release or a key (`IsWebInteractionEvent`) is its answer, whatever it changes, and goes before
+//!   all but an input that was there first: `kWaitingForInputResponse`, which that frame ends;
+//! - a frame that comes to no turn for `STARVED` goes before all but inputs.
 //!
 //! One rule is our own: behind a frame the other tasks have as long as it took before the next one. Chrome leaves them the rest of a beat, which
 //! is most of the time where a frame takes a few milliseconds and next to none where it takes a hundred.

@@ -288,7 +288,8 @@ pub fn catches_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     }
 }
 
-fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+/// What its clock shows, in milliseconds since 1970.
+pub fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     mem.get(interpreter.path).time
 }
 

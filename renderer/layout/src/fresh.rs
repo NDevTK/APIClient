@@ -15,11 +15,11 @@ use crate::tree::{Content, Item, ShownId};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
-use renderer_css::transform;
+use renderer_css::transform::{self, Flat};
 use renderer_dom::Node;
 use renderer_heap::Ref;
 use std::collections::HashMap;
-use std::hash::{BuildHasher, Hash, Hasher};
+use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
 
 /// An element with a box of its own that is not as it was.
@@ -28,9 +28,34 @@ pub struct Fresh {
     pub of: Ref<Node>,
     /// The place among all of them of the element whose box is around.
     pub around: Option<u32>,
+    /// The nearest one around that carries it.
+    pub carrier: Option<Ref<Node>>,
+    /// As if nothing was scrolled, stuck or turned: from the corner of the nearest box around that sticks, or of the page.
+    pub at: Point,
     /// It is in a box that sticks, or is one, and it goes with the window.
     pub sticks: bool,
     pub is_fixed: bool,
+}
+
+/// How a box carries what is in it to another place than the one that the layout gave it: it is turned, scrolls or sticks, or cuts it off.
+#[derive(Clone, Copy, Debug)]
+pub struct Carries {
+    /// Its corner, as `Fresh::at`.
+    pub at: [f64; 2],
+    pub stuck: [f64; 2],
+    pub gone: [f64; 2],
+    pub map: Flat,
+    /// The left, the top, the right and the bottom of what it leaves, from its corner.
+    pub port: [f64; 4],
+}
+
+/// One that carries, and what carries it. Those around another are before it.
+#[derive(Clone, Copy, Debug)]
+pub struct Carrier {
+    pub of: Ref<Node>,
+    pub around: Option<Ref<Node>>,
+    pub sticks: bool,
+    pub now: Carries,
 }
 
 /// What was known of a box, by all that says where it and what is in it stand.
@@ -60,15 +85,14 @@ struct Open {
     /// All that moves or cuts it off beside its place.
     by: u64,
     around: Option<u32>,
+    carrier: Option<Ref<Node>>,
     sticks: bool,
     is_fixed: bool,
 }
 
 /// What is around with one thing more.
 fn with(names: Seeded, by: u64, more: impl Hash) -> u64 {
-    let mut state = names.build_hasher();
-    (by, more).hash(&mut state);
-    state.finish()
+    names.hash_one((by, more))
 }
 
 fn moved(at: Point, by: Point) -> Point {
@@ -76,15 +100,16 @@ fn moved(at: Point, by: Point) -> Point {
 }
 
 impl Before {
-    /// Those that are another than at the last look, each behind the one around it. `is_seen`: as well those of which something else can be
-    /// seen, since a box around was scrolled, moved or cuts them off elsewhere.
-    pub fn fresh(&mut self, laid: Laid<'_>, is_seen: bool) -> Vec<Fresh> {
+    /// Those that are another than at the last look, each behind the one around it, and those of them and around them that carry. `is_seen`: as
+    /// well those of which something else can be seen, since a box around was scrolled, moved or cuts them off elsewhere.
+    pub fn fresh(&mut self, laid: Laid<'_>, is_seen: bool) -> (Vec<Fresh>, Vec<Carrier>) {
         if self.all.len() > 2 * self.whole + 64 {
             // Much of it is of boxes that are gone.
             *self = Before::default();
         }
         let is_first = self.all.is_empty();
         let (mut found, mut numbers) = (Vec::new(), HashMap::<Ref<Node>, u32, Seeded>::default());
+        let mut carriers = Vec::new();
         let mut open = Vec::new();
         self.begin(laid, is_seen, &mut open);
         while let Some(next) = open.pop() {
@@ -114,13 +139,17 @@ impl Before {
             }
             self.all.insert(key, known);
             let style = &laid.contents.get(next.of).style;
-            let sticks = next.sticks || style.position == Position::Sticky;
+            let is_stuck = style.position == Position::Sticky;
+            let sticks = next.sticks || is_stuck;
             let is_own = shown.style.is_some() && next.shown.part == 0;
+            let is_first_of = is_own && !numbers.contains_key(&shown.of);
             let around = match is_own {
                 true => Some(*numbers.entry(shown.of).or_insert_with(|| {
                     found.push(Fresh {
                         of: shown.of,
                         around: next.around,
+                        carrier: next.carrier,
+                        at: next.at,
                         sticks,
                         is_fixed: next.is_fixed,
                     });
@@ -128,11 +157,39 @@ impl Before {
                 })),
                 false => next.around,
             };
-            let by = match is_seen {
-                true => inside(self.names, laid, &next, style, fragment),
-                false => next.by,
+            let map = laid.turned(shown.of, style, fragment);
+            let cuts = style.overflow != [Overflow::Visible; 2];
+            let carries = is_own && (map.is_some() || is_stuck || cuts);
+            if carries && is_first_of {
+                carriers.push(Carrier {
+                    of: shown.of,
+                    around: next.carrier,
+                    sticks: is_stuck,
+                    now: Carries {
+                        at: next.at.map(LayoutUnit::pixels),
+                        stuck: match is_stuck {
+                            true => stuck(laid, shown.of),
+                            false => [0.0; 2],
+                        },
+                        gone: gone(laid, shown.of, style, fragment),
+                        map: map.unwrap_or(Flat::IDENTITY),
+                        port: port(style, fragment),
+                    },
+                });
+            }
+            let by = match (is_seen, carries) {
+                (true, _) => inside(self.names, laid, &next, style, fragment),
+                // Which box carries them, and not whereto.
+                (false, true) => with(self.names, next.by, shown.of),
+                (false, false) => next.by,
             };
             let inner = Open {
+                at: if is_stuck { Point::default() } else { next.at },
+                carrier: if carries {
+                    Some(shown.of)
+                } else {
+                    next.carrier
+                },
                 around,
                 sticks,
                 by,
@@ -145,7 +202,7 @@ impl Before {
         if is_first {
             self.whole = self.all.len();
         }
-        found
+        (found, carriers)
     }
 
     /// The root's box, and those that the window holds.
@@ -168,6 +225,7 @@ impl Before {
             at: away.at,
             by: window(if away.is_fixed { Point::default() } else { at }),
             around: None,
+            carrier: None,
             sticks: false,
             is_fixed: away.is_fixed,
         });
@@ -180,10 +238,43 @@ impl Before {
             at: laid.run.corner(laid.contents, laid.layouter.get(fragment)),
             by: window(at),
             around: None,
+            carrier: None,
             sticks: false,
             is_fixed: false,
         });
     }
+}
+
+fn stuck(laid: Laid<'_>, of: Ref<Node>) -> [f64; 2] {
+    let own = laid.own(of);
+    own.map_or([0.0; 2], |own| own.stuck.map(LayoutUnit::pixels))
+}
+
+fn gone(laid: Laid<'_>, of: Ref<Node>, style: &BoxStyle, fragment: &Fragment) -> [f64; 2] {
+    match style.scrolls() {
+        true => laid.gone(of, style, fragment).map(LayoutUnit::pixels),
+        false => [0.0; 2],
+    }
+}
+
+fn port(style: &BoxStyle, fragment: &Fragment) -> [f64; 4] {
+    let ([start, size], mut all) = (fragment.port(style), [f64::NEG_INFINITY; 4]);
+    for axis in 0..2 {
+        let is_cut = style.overflow[axis] != Overflow::Visible;
+        let sides = [start[axis], start[axis] + size[axis]].map(LayoutUnit::pixels);
+        [all[axis], all[axis + 2]] = match is_cut {
+            true => sides,
+            false => [f64::NEG_INFINITY, f64::INFINITY],
+        };
+    }
+    all
+}
+
+/// How far a box that carries is stuck and scrolled now, which no change of it says.
+pub fn goes(laid: Laid<'_>, of: Ref<Node>) -> Option<[[f64; 2]; 2]> {
+    let own = laid.own(of)?;
+    let gone = gone(laid, of, own.style, own.fragment);
+    Some([own.stuck.map(LayoutUnit::pixels), gone])
 }
 
 /// What moves and cuts off what is in a box.
@@ -195,6 +286,9 @@ fn inside(names: Seeded, laid: Laid<'_>, own: &Open, style: &BoxStyle, fragment:
     {
         let map = matrix.flat().0;
         by = with(names, by, (own.at, map.map(|row| row.map(f64::to_bits))));
+    }
+    if style.position == Position::Sticky {
+        by = with(names, by, own.at);
     }
     if style.overflow != [Overflow::Visible; 2] {
         by = with(names, by, (own.at, fragment.port(style)));
@@ -212,7 +306,8 @@ pub fn joined(laid: Laid<'_>, element: Ref<Node>, own: &Own<'_>) -> Extent {
     let zero = [LayoutUnit::ZERO; 2];
     let lets = |style: &BoxStyle| style.overflow == [Overflow::Visible; 2];
     let is_in = |all: &Extent, at: Point, of: Option<Extent>| all.with(at, of) == *all;
-    if !lets(own.style) || is_in(&all, zero, Some(own.fragment.whole())) {
+    let is_cut = own.style.overflow.map(|of| of != Overflow::Visible);
+    if is_cut == [true; 2] || is_in(&all, zero, Some(own.fragment.whole())) {
         return all;
     }
     let shown = ShownId {
@@ -227,6 +322,7 @@ pub fn joined(laid: Laid<'_>, element: Ref<Node>, own: &Own<'_>) -> Extent {
         at: zero,
         by: 0,
         around: None,
+        carrier: None,
         sticks: false,
         is_fixed: false,
     };
@@ -247,6 +343,9 @@ pub fn joined(laid: Laid<'_>, element: Ref<Node>, own: &Own<'_>) -> Extent {
             texts(fragment, next.at, &mut all);
             goes_in(laid, &next, fragment, &mut open);
         }
+    }
+    for axis in (0..2).filter(|axis| is_cut[*axis]) {
+        (all.from[axis], all.to[axis]) = (LayoutUnit::ZERO, own.fragment.size[axis]);
     }
     all
 }

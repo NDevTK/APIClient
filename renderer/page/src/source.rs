@@ -78,6 +78,13 @@ pub fn replied_to(name: &str) -> Option<(u32, &str)> {
     Some((number.parse().ok()?, request))
 }
 
+/// Whether a source of this name is an item of one of the areas of HTML §12.2 "The API", by its key.
+pub fn is_item(name: &str) -> bool {
+    ["localStorage.", "sessionStorage."]
+        .iter()
+        .any(|area| name.starts_with(area))
+}
+
 /// What the name of the status of a reply has before that of its text.
 pub const STATUS: &str = "status of ";
 

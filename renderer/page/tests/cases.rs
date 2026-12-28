@@ -1672,6 +1672,11 @@ fn a_page_hears_which_boxes_moved() {
 }
 
 #[test]
+fn a_page_hears_which_boxes_moved_in_one_that_carries_them() {
+    check("layout-shifts-carried");
+}
+
+#[test]
 fn a_page_hears_how_long_the_person_waited() {
     check("event-timing");
 }
@@ -2347,6 +2352,39 @@ fn a_person_edits_around_controls_as_in_chrome() {
     )];
     check_apart("editing-focus", &MODES, APART);
     check("editing-order");
+}
+
+#[test]
+fn blocks_of_other_white_space_are_joined_as_in_chrome() {
+    check_large("editing-joins");
+    // A document of a frame, which each park has beside the page's.
+    const APART: Apart = &[
+        (
+            "d insertText ab[c / <div>d]ef</div> => true <head></head><body>abc</body><div>def</div> #text 2 in BODY BODY",
+            "a text over a selection that goes on behind the body: Chrome puts none, and has the caret where that began",
+        ),
+        (
+            "h insertText ab[c / <div>d]ef</div> => true <head></head><body>abc</body><div>def</div> #text 2 in BODY BODY",
+            "the same",
+        ),
+        (
+            "b insertText ab[c / <div>d]ef</div> => true <head></head><body contenteditable=\"\">abc</body><div>def</div> #text 2 in BODY BODY",
+            "the same",
+        ),
+        (
+            "d selectAll  / <div>|def</div> => true <head></head><body></body><div>def</div> BODY 0 in HTML BODY",
+            "a body with nothing in it has no first place here",
+        ),
+        (
+            "h selectAll  / <div>|def</div> => true <head></head><body></body><div>def</div> BODY 0 in HTML BODY",
+            "the same",
+        ),
+        (
+            "b selectAll  / <div>|def</div> => true <head></head><body contenteditable=\"\"></body><div>def</div> BODY 0 in HTML BODY",
+            "the same",
+        ),
+    ];
+    check_apart("editing-beyond-body", &[MODES[0], MODES[3]], APART);
 }
 
 #[test]

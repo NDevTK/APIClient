@@ -276,11 +276,12 @@ fn did(chance: &mut Chance) -> Did {
         11 | 12 => {
             let window = Navigable(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
             let is = chance.below(2) == 0;
-            match chance.below(7) {
+            match chance.below(9) {
                 4 => Did::Captures { is_held: is },
                 5 => Did::Closes { window },
                 6 => Did::LeavesKey { act: window.0 },
                 7 => Did::LeavesWheel { act: window.0 },
+                8 => Did::HadKey { act: window.0 },
                 0 => Did::Focuses {
                     window,
                     is_left: is,

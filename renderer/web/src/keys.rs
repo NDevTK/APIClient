@@ -27,10 +27,10 @@ use renderer_dom::shadow;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::need;
-use renderer_js::object::{ObjectValue, Row};
-use renderer_js::realm::Intrinsic;
+use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -41,9 +41,10 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let focused = picker::has_keys(interpreter, mem);
     let focused = focused.or_else(|| page_focus::hears_keys(interpreter, mem));
     let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
+    let given = [given, realm_value(interpreter.realm)];
     let realm = realm.unwrap_or(interpreter.realm);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
-        tasks::queue_of_person(interpreter, mem, web(interpreter.store).types, [given]);
+        tasks::queue_of_person(interpreter, mem, web(interpreter.store).hears_key, given);
         pace::is_awaited(interpreter, mem);
     });
 }
@@ -188,22 +189,6 @@ impl Given {
         self.is_down && is_one && !(alt || control || meta)
     }
 
-    /// Whether it is a key of the commands Copy or Cut, and then whether of the second. That of Paste comes back with the text.
-    fn copies(&self) -> Option<bool> {
-        let Keys {
-            alt,
-            control,
-            meta,
-            shift,
-        } = self.keys;
-        let key = self.key.to_ascii_lowercase();
-        match (&key[..], [control || meta, shift, alt]) {
-            ("c" | "insert", [true, false, false]) => Some(false),
-            ("x", [true, false, false]) | ("delete", [false, true, false]) => Some(true),
-            _ => None,
-        }
-    }
-
     /// How far the key scrolls, in pixels of a window of this height.
     fn scrolls(&self, height: f64) -> Option<[f64; 2]> {
         const LINE: f64 = 40.0;
@@ -249,7 +234,24 @@ pub fn clicks(s: &mut Step<'_, '_>, r: Ref<Node>, into: usize, then: i32) -> Nex
     s.run(web(s.interpreter.store).dispatch, given, into, then)
 }
 
-/// The task of a key: `A` has it, as `queue` wrote it.
+/// The task of a key: `A` has it, as `written` has it, and `B` the realm that it was given to, which who gives the page its keys hears of when the
+/// page is through with one. The picker that had it may be gone by then.
+pub fn hears_key(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() == 0 {
+        return s.run(web(s.interpreter.store).types, [s.at(A)], OWN, 1);
+    }
+    let of = given(s);
+    if of.is_down {
+        let realm = s.at(B).as_handle::<{ tag::STATE }, Realm>();
+        let realm = realm.expect("`queue` gave it");
+        frames::within(s.interpreter, s.mem, realm, |interpreter, mem| {
+            happened(interpreter, mem, || Happened::HadKey(of.act));
+        });
+    }
+    Next::Return(Value::UNDEFINED)
+}
+
+/// What a key does: `A` has it.
 pub fn types(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const DOWN: i32 = 1;
@@ -387,10 +389,10 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     WRITES,
                 );
             }
-            if let Some(is_cut) = of.copies() {
+            if let Some(is_cut) = key_bindings::copies(key, keys) {
                 return s.run_last(web(store).copies, [Value::boolean(is_cut), Value::FALSE]);
             }
-            if (keys.control || keys.meta) && !keys.alt && key.eq_ignore_ascii_case("a") {
+            if keys.control && !keys.alt && !keys.meta && key.eq_ignore_ascii_case("a") {
                 return s.run_last(web(store).selects_all, [Value::object(at)]);
             }
             let moves = need!(frame_selection::key(s, at, key, keys));

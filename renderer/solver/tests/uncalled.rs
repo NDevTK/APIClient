@@ -491,19 +491,67 @@ fn a_click_behind_no_reply_sends_what_the_page_has() {
 fn no_member_is_a_function() {
     let script = "const is = f => typeof f === 'function';
         window.send = data => { if (is(data.pipe) || !is(data.append) && 'symbol' == typeof data) fetch('stream'); else fetch('send'); };";
+    let all = all_parts(script).into_iter().map(|[_, to, _]| to);
+    assert_eq!(all.collect::<Vec<_>>(), [format!("{ADDRESS}send")]);
+}
+
+fn all_parts(script: &str) -> Vec<[String; 3]> {
     let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><body><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
-    for _ in 0..200 {
+    for _ in 0..400 {
         explorer.turn(1000);
         for ask in explorer.asks() {
             explorer.came(ask.number, Came::Unsent);
         }
     }
-    let all: Vec<_> = explorer
-        .records
-        .iter()
-        .map(|of| parts(of)[1].clone())
+    explorer.records.iter().map(parts).collect()
+}
+
+/// A client asks every body for the members that some have, whatever this one is: none of them is a field of it. One is that the page puts
+/// there, and one whose value it compares with its own.
+#[test]
+fn what_is_only_asked_for_is_no_field() {
+    let script = "const client = data => { if (data.getBoundary) fetch('form'); if (data.signal && data.signal.aborted) fetch('blob'); if (Array.isArray(data.$parts)) fetch('parts');
+            const copy = {}; Object.keys(data).forEach(key => copy[key] = data[key]); return fetch('send', { method: 'POST', body: JSON.stringify(copy) }); };
+        window.pass = given => client(given.body);
+        window.put = given => client({ title: given.title, size: 3 });
+        window.kind = given => given.body.kind === 'card' && client(given.body);";
+    let mut all: Vec<_> = all_parts(script)
+        .into_iter()
+        .filter(|[_, to, _]| to.ends_with("send"))
+        .map(|[.., body]| body)
         .collect();
-    assert_eq!(all, [format!("{ADDRESS}send")]);
+    all.sort_unstable();
+    all.dedup();
+    let without = r#"{"size":3}"#;
+    assert_eq!(
+        all,
+        [
+            r#"{"kind":"{}"}"#,
+            without,
+            r#"{"title":{},"size":3}"#,
+            "{}"
+        ]
+    );
+}
+
+/// A client of an interface puts what its caller gives over the parts of a request that it says itself: these are the page's own and known.
+#[test]
+fn what_a_caller_gives_leaves_the_address_as_it_is() {
+    let script = "const send = async ({ path, query, body, ...rest }) =>
+            fetch(path + (query ? '?' + Object.keys(query) : ''), { ...rest, body: body && JSON.stringify(body) });
+        window.api = { all: (more = {}) => send({ path: 'api/v1/all', method: 'GET', format: 'json', ...more }),
+            one: (id, more = {}) => send({ path: `api/v1/one/${id}`, method: 'POST', ...more }) };";
+    let all = all_parts(script);
+    let first: Vec<_> = all
+        .iter()
+        .take(2)
+        .map(|[method, to, _]| (&method[..], &to[..]))
+        .collect();
+    let expected = [
+        ("POST", "https://a.test/p/api/v1/one/{}"),
+        ("GET", "https://a.test/p/api/v1/all"),
+    ];
+    assert_eq!(first, expected);
 }

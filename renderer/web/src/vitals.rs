@@ -46,10 +46,12 @@ record! {
         pub painted: Ref<Map>,
         /// One more than how many changes the document and its pictures had as `largest_paint` looked last, or 0.
         pub looked: u32,
-        /// The same of `layout_shift`.
+        /// The same of `layout_shift`, with how often something was scrolled.
         pub shifted: u32,
         /// Where each box was in the last frame, as `layout_shift` has it, or none before the first.
         pub places: Ref<Map>,
+        /// The boxes that carried others elsewhere then, as `layout_shift` has them.
+        pub carriers: Ref<Map>,
         /// How far the window was scrolled then.
         pub scrolled: [f64; 2],
         /// By what `Looks` knows the last look of `largest_paint` and that of `layout_shift`: another number is none of theirs.

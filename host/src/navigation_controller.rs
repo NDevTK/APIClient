@@ -9,9 +9,17 @@
 use std::sync::Arc;
 
 use apiclient_messages::visit::NavigationType;
+use apiclient_net::MAX_URL_CHARS;
 
 use crate::fetch::DocumentRecord;
 use crate::visit::Form;
+
+/// How many entries there are at the most: blink::kMaxSessionHistoryEntries.
+const MOST: usize = 50;
+
+/// How many bytes the states of all of them have. Chrome 159 has no such bound; what a page says of itself is kept in the zone here, so the
+/// oldest have none where there would be more: who goes back to one of these finds `history.state` null, as a restored session does.
+const STATES: usize = 64 * 1024 * 1024;
 
 /// A navigation of the traversable (§7.4.2.1's navigation ID), which the zone mints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +40,12 @@ enum Application {
 #[derive(Clone, Debug, Default)]
 pub struct Entry {
     pub address: String,
+    /// What the document called itself last.
+    pub title: String,
+    /// The person typed the address.
+    pub is_typed: bool,
+    /// It is there to show an attack, which nothing keeps beyond the session.
+    pub is_attack: bool,
     /// The "classic history API state" as the page's renderer serialized it, empty for null.
     pub state: Vec<u8>,
     /// The document that asked for this one, as it was then: its "initiator origin" and "request referrer". None for one that the
@@ -191,11 +205,39 @@ impl NavigationController {
             self.entries[at] = entry;
         }
         self.current = Some(at);
+        self.prunes();
+    }
+
+    /// Lets go of what is more than the zone keeps, the oldest first: PruneOldestSkippableEntryIfFull.
+    fn prunes(&mut self) {
+        let over = self.entries.len().saturating_sub(MOST);
+        self.entries.drain(..over);
+        // The current one is the last where one was added.
+        self.current = self.current.map(|at| at - over);
+        self.ongoing = self.ongoing.and_then(|of| match of.application {
+            Application::Traverse(target) => Some(Ongoing {
+                application: Application::Traverse(target.checked_sub(over)?),
+                ..of
+            }),
+            _ => Some(of),
+        });
+        let mut size = 0;
+        let last_first = self.entries.iter_mut().rev();
+        for entry in last_first {
+            size += entry.state.len();
+            if size > STATES {
+                entry.state = Vec::new();
+            }
+        }
     }
 
     /// The document stands at another entry of its own: §7.4.4 Non-fragment synchronous "navigations", and what a fragment or
-    /// a traversal within it leads to. Whether there is such an entry, which a renderer of ours always names.
+    /// a traversal within it leads to. Whether there is such an entry. None has an address that is longer than `MAX_URL_CHARS`, with which
+    /// nobody is asked for it.
     pub fn stands(&mut self, address: String, state: Vec<u8>, how: Within) -> bool {
+        if address.len() > MAX_URL_CHARS {
+            return false;
+        }
         let Some(current) = self.current else {
             unreachable!("a document stands at an entry");
         };
@@ -220,6 +262,7 @@ impl NavigationController {
         let entry = &mut self.entries[at];
         (entry.address, entry.state) = (address, state);
         self.current = Some(at);
+        self.prunes();
         true
     }
 
@@ -235,6 +278,32 @@ impl NavigationController {
     pub fn current_url(&self) -> Option<&str> {
         self.current
             .map(|current| self.entries[current].address.as_str())
+    }
+
+    /// The document at the current entry calls itself so.
+    pub fn is_titled(&mut self, title: &str) {
+        if let Some(current) = self.current {
+            title.clone_into(&mut self.entries[current].title);
+        }
+    }
+
+    pub fn is_attack(&self) -> bool {
+        self.current.is_some_and(|at| self.entries[at].is_attack)
+    }
+
+    /// All of them, and which is the current one, if there is any.
+    pub fn entries(&self) -> Option<(&[Entry], usize)> {
+        self.current.map(|current| (&self.entries[..], current))
+    }
+
+    /// The history of a tab of another session, whose document is not there.
+    pub fn restored(entries: Vec<Entry>, current: usize) -> NavigationController {
+        assert!(current < entries.len(), "one of them is the current one");
+        NavigationController {
+            entries,
+            current: Some(current),
+            ..NavigationController::default()
+        }
     }
 
     /// How many entries are before the current one and behind it.
@@ -333,5 +402,32 @@ mod tests {
         assert_eq!(history.around(), (0, 1));
         let (_, ahead) = history.traverse_by_delta(1, true).expect("one ahead");
         assert_eq!((&ahead.address[..], &ahead.state[..]), ("a:1#y", &[2][..]));
+    }
+
+    #[test]
+    fn a_page_has_only_so_many_entries() {
+        let mut history = NavigationController::default();
+        go(&mut history, "a:1");
+        go(&mut history, "a:2");
+        for i in 0..100 {
+            let state = vec![0; if i < 90 { 0 } else { 10 << 20 }];
+            assert!(history.stands(format!("a:2#{i}"), state, Within::Pushed));
+        }
+        assert_eq!(history.around(), (49, 0));
+        assert_eq!(history.current_url(), Some("a:2#99"));
+        let (all, _) = history.entries().expect("it has some");
+        let states = all.iter().filter(|of| !of.state.is_empty());
+        assert_eq!((states.count(), all[49].state.len()), (6, 10 << 20));
+        assert!(!history.stands("a".repeat(MAX_URL_CHARS + 1), Vec::new(), Within::Pushed));
+        // One that goes where an entry is let go of goes nowhere, and any other goes on to the same.
+        let (ahead, to) = history.traverse_by_delta(-49, true).expect("the first");
+        assert!(history.stands("a:2#100".to_owned(), Vec::new(), Within::Pushed));
+        assert!(!history.is_ongoing(ahead) && to.address == "a:2#50");
+        let (ahead, to) = history.traverse_by_delta(-49, true).expect("the first");
+        history.stop();
+        assert_eq!(
+            (history.is_ongoing(ahead), &to.address[..]),
+            (false, "a:2#51")
+        );
     }
 }

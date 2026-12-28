@@ -7,6 +7,7 @@
 //! target of the pointer that a script sets; and the selection as something that is drawn. Absence shows as: a button in a frame that is
 //! turned that does nothing, a page's own image as the cursor that is an arrow, a menu that stays open under a pointer that nothing is under any more, and a slider that stops at its edge.
 
+use crate::editing::key_bindings;
 use crate::editing::selection_controller::{self, Kind as Goes};
 use crate::event;
 use crate::event_timing;
@@ -475,7 +476,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     plan.has("pointerdown", r, None);
                     plan.has("mousedown", r, None);
                     // On Linux and macOS, and of Windows with the release.
-                    if button == 2 {
+                    if key_bindings::asks_menu(button, act.keys) {
                         plan.has("contextmenu", r, None);
                     }
                 }
@@ -493,7 +494,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                         s.set(A, row);
                     }
                     let on = pressed.and_then(|pressed| common(store, s.mem, pressed, r));
-                    if let Some(on) = on.filter(|_| button != 0 || !is_off(s, r)) {
+                    let is_click = button != 0 || !key_bindings::asks_menu(button, act.keys);
+                    if let Some(on) = on.filter(|_| is_click && (button != 0 || !is_off(s, r))) {
                         plan.has(if button == 0 { "click" } else { "auxclick" }, on, None);
                         if button == 0 && clicks == 2 {
                             plan.has("dblclick", on, None);
@@ -543,7 +545,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 };
                 if let Act::Wheel(delta) = act.act {
                     let is_its = |r: &Ref<Node>| frames::is_free(s.interpreter, s.mem, *r);
-                    let is_turn = far.is_some() && !act.keys.control;
+                    let is_turn = far.is_some() && !key_bindings::resizes(act.keys);
                     if let Some(r) = over.filter(|_| is_turn).filter(is_its)
                         && !need!(view::turn(s, r, delta))
                     {
@@ -652,7 +654,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     return s.run(web(store).menu_opens, given, GOT, TELLS);
                 }
                 // The browser makes the page larger or smaller by it.
-                "wheel" if !is_canceled && act.keys.control => {
+                "wheel" if !is_canceled && key_bindings::resizes(act.keys) => {
                     happened(s.interpreter, s.mem, || Happened::LeavesWheel(act.number));
                 }
                 "wheel" if !is_canceled => return s.to(SCROLLS),

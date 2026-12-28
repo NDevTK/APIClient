@@ -2,7 +2,12 @@
 //! person sees, and whose words alone act for the person; the other runs all paths, that of the visit too, and says what it found. So
 //! solving delays no frame, and neither ends with the other.
 //!
-//! The clock of a visit is the real one, from the moment on that the page began: one that computes for long has passed the frames it missed.
+//! The clock of a visit is the real one, from the moment on that the page began: one that computes for long has passed the frames it missed, and
+//! it goes on while the tab is behind another. The solver's renderer has none of it: docs/spec/scheduler.md.
+//!
+//! Residual. Not covered: the time for which the machine sleeps, that `Instant` leaves out on Linux and macOS, as Chrome's performance.now()
+//! does; its Date has it. The next diff builds: the wall clock beside the other in what the visit is told. Absence shows as: `new Date()` that
+//! is late by as long as a laptop was closed.
 
 mod again;
 mod composing;
@@ -1739,6 +1744,15 @@ impl Solving {
         Hearer { tab, page, at }
     }
 
+    /// Until when the key that the person presses next waits, as the last one may be the browser's: until its page has said so or is through with
+    /// it, and no longer than what it would lead to may come.
+    pub fn next_key(&self, now: Instant) -> Option<Instant> {
+        let last = self.keys.back()?;
+        let until = last.pressed + ACTIVE;
+        let visit = self.pages.get(&last.page).map(|page| &page.visit);
+        (until > now && visit.is_some_and(Option::is_some)).then_some(until)
+    }
+
     /// Something else has the keys now: what a page says of those that it was given before does nothing any more.
     pub fn forgets_keys(&mut self) {
         self.keys.clear();
@@ -1783,8 +1797,13 @@ impl Solving {
         let found = self.keys.iter().find(is_it);
         let found = found.filter(|of| of.pressed.elapsed() < ACTIVE);
         let found = found.map(|of| (of.command, of.clipboard));
-        self.keys.retain(|of| of.page != page || of.act > act);
+        self.had_key(page, act);
         found
+    }
+
+    /// A page is through with the key of this number, and with those before it.
+    pub fn had_key(&mut self, page: PageId, act: u32) {
+        self.keys.retain(|of| of.page != page || of.act > act);
     }
 
     /// The document of a tab has such a window from now on, and what is in its frames is seen where that is.
@@ -1886,7 +1905,7 @@ impl Solving {
         let went = |acts: &VecDeque<_>| {
             let mut all = acts.iter();
             all.any(|(_, _, did, _): &(u32, Document, Did, DocumentRecord)| {
-                matches!(did, Did::Entry { .. })
+                matches!(did, Did::Entry { .. } | Did::LeavesKey { .. })
             })
         };
         let is_so = |visit: &Worker| visit.settled.has(inputs);

@@ -1,35 +1,37 @@
 //! Layout Instability: how much of the window was moved under the person's eyes from one frame to the next.
 //!
 //! Residual. Not covered: what an animation moves by another property than `transform`, which counts at the next change of the page; the
-//! shadow of a box, for which the box is taken; one whose lines go down, where the way that lines go is not across; what is in a box that sticks;
+//! shadow of a box, for which the box is taken; one whose lines go down, where the way that lines go is not across;
 //! and what a box, or the page for the person, scrolled itself to keep its place. The next diffs build: the places with what is painted around
 //! a box, from `renderer-paint`. Absence shows as: a card with a shadow that counts as less than in Chrome.
 
 use crate::boxes::View;
 use crate::geometry;
-use crate::intersection::{Clips, Sides, common, sides};
+use crate::intersection::{self, Sides, common, sides};
 use crate::member::{Built, does, thread, to_json};
 use crate::performance;
 use crate::platform;
+use crate::rendering;
 use crate::timeline;
 use crate::view;
 use crate::vitals::{self, Kind, OWN};
 use crate::window;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
+use renderer_css::transform::Flat;
 use renderer_css::value::Item;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind as Node_, Tree, shadow};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, OWN as CELL, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
-use renderer_js::object::{ObjectValue, Row};
+use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::store::Store;
-use renderer_layout::fresh;
+use renderer_layout::fresh::{self, Carrier, Carries, Fresh};
 use renderer_layout::place::{Advances, Own};
 use renderer_layout::style::{Position, word};
 use std::collections::HashSet;
@@ -47,10 +49,17 @@ const RECENTLY: u32 = OWN + 1;
 const LAST: u32 = OWN + 2;
 const SOURCES: u32 = OWN + 3;
 
+/// One more than how many changes there were, as `largest_paint` counts them, and how often something was scrolled. Never 0.
+fn count(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
+    let scrolls = mem.get(rendering::of(interpreter, mem)).scrolled;
+    let count = crate::largest_paint::count(interpreter, mem);
+    count.wrapping_add(scrolls).max(1)
+}
+
 /// Whether the next frame may have something elsewhere, and someone hears of it.
 pub fn waits(interpreter: &mut Interpreter<'_>, mem: &Mem) -> bool {
     let of = mem.get(vitals::of(interpreter, mem));
-    of.shifted != crate::largest_paint::count(interpreter, mem)
+    of.shifted != count(interpreter, mem)
         && thread(interpreter).faces.is_some()
         && timeline::is_followed(interpreter, mem, "layout-shift")
 }
@@ -60,13 +69,9 @@ struct Place {
     node: Ref<Node>,
     /// It is painted with the box around it, so that this goes as far as it does.
     joins: bool,
-    is_fixed: bool,
-    /// The corner where its line begins, in the window, and on the page without what scrolls and without transforms.
-    at: [f64; 2],
+    /// The corner where its line begins, as `Fresh::at` has it, and the whole of it from there.
     rest: [f64; 2],
-    /// The whole of it, and what the window and the boxes around leave of what is there.
     area: Sides,
-    left: Sides,
 }
 
 /// An element that is another than in the frame before: its box and its texts, and what else has its place in that box.
@@ -81,8 +86,151 @@ struct Looked {
 struct Of {
     r: Ref<Node>,
     around: Option<u32>,
-    sticks: bool,
+    carrier: Option<Ref<Node>>,
+    /// None for one that is in no box that sticks.
+    at: Option<[f64; 2]>,
     is_fixed: bool,
+}
+
+impl Of {
+    const CELLS: usize = 6;
+
+    fn write(of: &Fresh) -> [Value; Self::CELLS] {
+        let at = of.at.map(|side| match of.sticks {
+            true => Value::number(side.pixels()),
+            false => Value::HOLE,
+        });
+        [
+            Value::object(of.of),
+            of.around.map_or(Value::HOLE, |at| Value::number(at.into())),
+            of.carrier.map_or(Value::HOLE, Value::object),
+            at[0],
+            at[1],
+            Value::boolean(of.is_fixed),
+        ]
+    }
+
+    fn read(mem: &Mem, all: Cells<Value>, at: usize) -> Of {
+        let cell = |i: usize| all.get(mem, (at * Self::CELLS + i) as u32);
+        let cell = |i: usize| cell(i).expect("each has its cells");
+        let at = [cell(3), cell(4)].map(Value::as_number);
+        Of {
+            r: node::of_value(cell(0)),
+            around: cell(1).as_number().map(|at| at as u32),
+            carrier: noded(cell(2)),
+            at: at[0].zip(at[1]).map(|(across, down)| [across, down]),
+            is_fixed: cell(5) == Value::TRUE,
+        }
+    }
+}
+
+fn noded(of: Value) -> Option<Ref<Node>> {
+    (of != Value::HOLE).then(|| node::of_value(of))
+}
+
+/// The boxes that carry others, by their elements, each a row: what carries it or a hole, whether it sticks, and its `Carries`.
+#[derive(Clone, Copy)]
+struct Carriers(Ref<Map>);
+
+impl Carriers {
+    fn write(mem: &mut Mem, of: &Carrier) -> Value {
+        let Carries {
+            at,
+            stuck,
+            gone,
+            map,
+            port,
+        } = of.now;
+        let numbers = [at, stuck, gone].concat().into_iter();
+        let numbers = numbers.chain(map.0.concat()).chain(port).map(Value::number);
+        let around = of.around.map_or(Value::HOLE, Value::object);
+        let head = [around, Value::boolean(of.sticks)].into_iter();
+        let cells = List::default().extend(mem, head.chain(numbers));
+        Row::value(Row::of(mem, cells))
+    }
+
+    fn read(mem: &Mem, of: Ref<Node>, row: Value) -> Carrier {
+        let cells: Vec<Value> = mem.get(Row::at(row)).cells.iter(mem).collect();
+        let number = |i: usize| cells[2 + i].as_number().expect("a number");
+        let two = |i: usize| [number(i), number(i + 1)];
+        let three = |i: usize| [number(i), number(i + 1), number(i + 2)];
+        Carrier {
+            of,
+            around: noded(cells[0]),
+            sticks: cells[1] == Value::TRUE,
+            now: Carries {
+                at: two(0),
+                stuck: two(2),
+                gone: two(4),
+                map: Flat([three(6), three(9), three(12)]),
+                port: [number(15), number(16), number(17), number(18)],
+            },
+        }
+    }
+
+    fn get(self, store: &Store, mem: &Mem, of: Ref<Node>) -> Option<Carrier> {
+        let found = Map::get(store, mem, self.0, Value::object(of))?;
+        Some(Carriers::read(mem, of, found.value))
+    }
+
+    /// All that carries a node, the nearest first, and whether each does so by its own transform alone, since it is that box.
+    fn around(
+        self,
+        (store, mem): (&Store, &Mem),
+        node: Ref<Node>,
+        carrier: Option<Ref<Node>>,
+    ) -> Vec<(Carrier, bool)> {
+        let is_box = mem.get(node).is_a(Node_::Element);
+        let own = is_box.then(|| self.get(store, mem, node)).flatten();
+        let mut all: Vec<_> = own.into_iter().map(|own| (own, true)).collect();
+        let mut next = carrier;
+        while let Some(of) = next {
+            let of = self.get(store, mem, of);
+            let of = of.expect("what carries a box is seen before it");
+            all.push((of, false));
+            next = of.around;
+        }
+        all
+    }
+
+    /// Keeps those that a frame saw, and has none of the others that it came to.
+    fn takes(self, (store, mem): (&Store, &mut Mem), new: Carriers, seen: &[Ref<Node>]) {
+        for r in seen {
+            let key = Value::object(*r);
+            let known = Map::find(store, mem, self.0, key);
+            match (Map::get(store, mem, new.0, key), known) {
+                (Some(of), Some(at)) => Map::set(mem, self.0, at, of.value, Value::HOLE),
+                (Some(of), None) => {
+                    _ = Map::add(store, mem, self.0, key, of.value, Value::HOLE);
+                }
+                (None, Some(at)) => Map::remove(store, mem, self.0, at),
+                (None, None) => {}
+            }
+        }
+    }
+
+    /// Those of them that something scrolled since they were kept, as they go now. A frame comes to no box for that.
+    fn gone_on(self, view: &View<'_>) -> Vec<(u32, Carrier)> {
+        let (mem, laid) = (view.mem(), view.laid());
+        let all = (0..mem.get(self.0).end()).filter_map(|at| {
+            let entry = Map::entry(mem, self.0, at)?;
+            let (of, cells) = (
+                node::of_value(entry.key),
+                &mem.get(Row::at(entry.value)).cells,
+            );
+            let scrolled = (laid.scrolled)(of).map(|side| Some(Value::number(side.pixels())));
+            let gone = [6, 7].map(|at| cells.get(mem, at));
+            if cells.get(mem, 1) != Some(Value::TRUE) && scrolled == gone {
+                return None;
+            }
+            let mut of = Carriers::read(mem, of, entry.value);
+            let [stuck, gone] = fresh::goes(laid, of.of)?;
+            let is_same = [of.now.stuck, of.now.gone] == [stuck, gone];
+            (of.now.stuck, of.now.gone) = (stuck, gone);
+            (!is_same).then_some((at, of))
+        });
+        all.collect()
+    }
 }
 
 /// Whether something of a box itself can be seen: Chrome 159 counts no other that has nothing in it.
@@ -140,13 +288,10 @@ impl Moved {
         [self.was, self.now]
     }
 
-    /// As Chrome 159 has it: each part in that part, and one of which nothing was seen in none.
+    /// Each part in that part. As in Chrome 159 one of which nothing was seen is a point at the corner of the window.
     fn is_within(&self, other: &Moved) -> bool {
-        let parts = self.parts().into_iter().zip(other.parts());
-        { parts }.all(|(own, whole)| match is_empty(own) {
-            true => is_empty(whole),
-            false => is_in(own, whole),
-        })
+        let mut parts = self.parts().into_iter().zip(other.parts());
+        parts.all(|(own, whole)| is_in(own, whole))
     }
 
     fn area(&self) -> f64 {
@@ -177,7 +322,7 @@ fn union(all: &[Sides]) -> f64 {
 
 /// The machine of a frame that compares each place with that of the frame before, of the elements that the frame changed.
 pub fn looks(s: &mut Step<'_, '_>) -> Next {
-    /// Those elements, four cells each, each behind the one around it, and how many had their turn.
+    /// Those elements, each an `Of` behind the one around it, and how many had their turn.
     const FRESH: usize = CELL;
     const AT: usize = CELL + 1;
     /// How far each of them moved, two cells, or holes.
@@ -187,6 +332,8 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
     const FAR: usize = CELL + 4;
     /// The nodes that have their place no more in the box that they had it in.
     const LEFT: usize = CELL + 5;
+    /// The `Carriers` of this frame among them.
+    const CARRIERS: usize = CELL + 6;
     const LOOKS: i32 = 1;
     const ENDS: i32 = 2;
     let document = window::document(s.interpreter, s.mem);
@@ -201,25 +348,24 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                 before.fresh(view.laid(), false)
             }));
             let looks = &mut thread(s.interpreter).looks;
-            let found = found.unwrap_or_default();
+            let (found, carriers) = found.unwrap_or_default();
             looks.came_to += found.len();
             let name = looks.keep(before);
-            let count = crate::largest_paint::count(s.interpreter, s.mem);
+            let count = count(s.interpreter, s.mem);
             if s.mem.get(r).places.is_none() {
-                let places = Map::new(s.mem);
-                s.mem.edit(r).places = places;
+                let (places, carriers) = (Map::new(s.mem), Map::new(s.mem));
+                let own = s.mem.edit(r);
+                (own.places, own.carriers) = (places, carriers);
             }
+            let now = Map::new(s.mem);
+            for of in &carriers {
+                let row = Carriers::write(s.mem, of);
+                Map::add(store, s.mem, now, Value::object(of.of), row, Value::HOLE);
+            }
+            s.set(CARRIERS, Value::handle::<{ tag::STATE }, _>(now));
             let own = s.mem.edit(r);
             (own.shifted, own.names[1]) = (count, name);
-            let cells = found.into_iter().flat_map(|of| {
-                let around = of.around.map_or(Value::HOLE, |at| Value::number(at.into()));
-                [
-                    Value::object(of.of),
-                    around,
-                    Value::boolean(of.sticks),
-                    Value::boolean(of.is_fixed),
-                ]
-            });
+            let cells = found.iter().flat_map(Of::write);
             let fresh = List::default().extend(s.mem, cells);
             let fresh = Row::value(Row::of(s.mem, fresh));
             s.set(FRESH, fresh);
@@ -233,25 +379,27 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
         }
         LOOKS => {
             let (fresh, from) = (*s.mem.get(s.row(FRESH)).cells, s.number(AT) as usize);
-            let cell = |mem: &Mem, i: usize| fresh.get(mem, i as u32).expect("each has its cells");
-            let end = (from + PIECE).min(fresh.len() as usize / 4);
-            let all = (from..end).map(|at| Of {
-                r: node::of_value(cell(s.mem, at * 4)),
-                around: cell(s.mem, at * 4 + 1).as_number().map(|at| at as u32),
-                sticks: cell(s.mem, at * 4 + 2) == Value::TRUE,
-                is_fixed: cell(s.mem, at * 4 + 3) == Value::TRUE,
-            });
+            let count = fresh.len() as usize / Of::CELLS;
+            let end = (from + PIECE).min(count);
+            let all = (from..end).map(|at| Of::read(s.mem, fresh, at));
             let all: Vec<Of> = all.collect();
             let found = need!(view::asked_with_faces(s, document, |view, advances| {
-                let mut clips = Clips::default();
-                let one = |of: &Of| looked(store, view, (&mut clips, &mut *advances), of);
+                let one = |of: &Of| looked(store, view, &mut *advances, of);
                 let found: Vec<Looked> = all.iter().map(one).collect();
                 let at = view.window().at.map(|side| view.pixels(side));
-                (found, at)
+                (found, at, (view.zoom(), sides(intersection::window(view))))
             }));
-            let (found, scrolled) = found.unwrap_or_default();
-            let was = s.mem.get(r).scrolled;
-            let by = [0, 1].map(|axis: usize| scrolled[axis] - was[axis]);
+            let (found, scrolled, (zoom, window)) = found.unwrap_or_default();
+            let now = s.at(CARRIERS).as_handle::<{ tag::STATE }, Map>();
+            let now = Carriers(now.expect("it was made first"));
+            let own = s.mem.get(r);
+            let (was, before) = (own.scrolled, Carriers(own.carriers));
+            let known = Known {
+                places: own.places,
+                frames: [(before, was), (now, scrolled)],
+                zoom,
+                window,
+            };
             let mut cost = 0;
             for (of, looked) in all.iter().zip(found) {
                 let before = *s.mem.get(s.row(BY)).cells;
@@ -259,12 +407,23 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                     let [across, down] = [0, 1].map(|axis| before.get(s.mem, at * 2 + axis));
                     Some([across?.as_number()?, down?.as_number()?])
                 });
-                let places = s.mem.get(r).places;
+                let inner = match now.get(store, s.mem, of.r) {
+                    Some(_) => Some(of.r),
+                    None => of.carrier,
+                };
                 let mut moves = |s: &mut Step<'_, '_>, (node, place), around| {
-                    let (moved, is_other) = compared(store, s.mem, (places, by), (node, place));
+                    let carrier = if node == of.r { of.carrier } else { inner };
+                    let place: Option<&Place> = place;
+                    let is_fixed = of.is_fixed;
+                    let new = place.map(|place| New {
+                        place,
+                        carrier,
+                        is_fixed,
+                    });
+                    let (moved, is_other) = compared(store, s.mem, &known, (node, new));
                     cost += u64::from(is_other);
                     let (moved, by) = moved?;
-                    let place: &Place = place.expect("it moved");
+                    let place = place.expect("it moved");
                     // What is painted with the box around it and moved as that did is in its area.
                     if !(place.joins && around == Some(by)) {
                         let far = by[0].abs().max(by[1].abs()).max(s.number(FAR));
@@ -285,7 +444,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                 for of in own.map_or([Value::HOLE; 2], |by| by.map(Value::number)) {
                     Row::push(s.mem, row, of);
                 }
-                let left = leaves(store, s.mem, (places, of.r), &looked.placed);
+                let left = leaves(store, s.mem, (known.places, of.r), &looked.placed);
                 let row = s.row(LEFT);
                 for of in left {
                     cost += 1;
@@ -294,24 +453,34 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             }
             s.work.charge(cost);
             s.set_number(AT, end as f64);
-            if end < fresh.len() as usize / 4 {
+            if end < count {
                 return Next::More;
             }
+            let seen: Vec<Ref<Node>> = (0..count).map(|at| Of::read(s.mem, fresh, at).r).collect();
+            before.takes((store, s.mem), now, &seen);
+            s.work.charge(count as u64);
             s.mem.edit(r).scrolled = scrolled;
             s.to(ENDS)
         }
         ENDS => {
             let left: Vec<Value> = s.mem.get(s.row(LEFT)).cells.iter(s.mem).collect();
             let places = s.mem.get(r).places;
+            let carriers = Carriers(s.mem.get(r).carriers);
             let gone = need!(view::asked(s, document, |view| {
-                gone(store, view, places, left)
+                (gone(store, view, places, left), carriers.gone_on(view))
             }));
-            let gone = gone.unwrap_or_default();
-            s.work.charge(gone.len() as u64);
+            let (gone, went) = gone.unwrap_or_default();
+            s.work.charge((gone.len() + went.len()) as u64);
+            for (at, of) in went {
+                let row = Carriers::write(s.mem, &of);
+                Map::set(s.mem, carriers.0, at, row, Value::HOLE);
+            }
             for r in gone {
                 let key = Value::object(r);
-                if let Some(at) = Map::find(store, s.mem, places, key) {
-                    Map::remove(store, s.mem, places, at);
+                for map in [places, carriers.0] {
+                    if let Some(at) = Map::find(store, s.mem, map, key) {
+                        Map::remove(store, s.mem, map, at);
+                    }
                 }
             }
             let moved: Vec<Value> = s.mem.get(s.row(MOVED)).cells.iter(s.mem).collect();
@@ -338,20 +507,14 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
     }
 }
 /// Where an element that the frame changed is, and its texts.
-fn looked(
-    store: &Store,
-    view: &View<'_>,
-    (clips, advances): (&mut Clips, Advances<'_>),
-    of: &Of,
-) -> Looked {
+fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Looked {
     let (mem, r) = (view.mem(), of.r);
     let boxes = view.laid().boxes;
     let is_there = |r: &Ref<Node>| !mem.get(*r).is_a(Node_::Element) || !is_clear(&view.style(*r));
     let placed: Vec<Ref<Node>> = boxes.placed(r).filter(is_there).collect();
     let texts = placed.iter().copied();
     let texts = texts.filter(|r| mem.get(*r).is_a(Node_::Text));
-    let own = view.own(r).filter(|_| !of.sticks);
-    let Some(own) = own else {
+    let Some(own) = view.own(r) else {
         return Looked {
             own: None,
             texts: texts.map(|text| (text, None)).collect(),
@@ -359,19 +522,35 @@ fn looked(
         };
     };
     let style = view.style(r);
-    let less = |rect: [f64; 4]| rect.map(|side| side / view.zoom());
     let rest = view.resting_rects(r).first().copied().unwrap_or_default();
-    let (rest, rect) = (less(rest), view.rect(r));
-    // The corner that the line begins at.
-    let begins = |of: [f64; 4]| match word(&style, "direction") == "rtl" {
-        true => [of[0] + of[2], of[1]],
-        false => [of[0], of[1]],
+    // How far it and what is in it stand from there by what sticks.
+    let stuck = of
+        .at
+        .map_or([0.0; 2], |at| [rest[0] - at[0], rest[1] - at[1]]);
+    let is_stuck = own.style.position == Position::Sticky;
+    // A place by the corner that the line begins at.
+    let place = |node, joins, first: [f64; 4], area: Sides| {
+        // What is in one that sticks is from its corner.
+        let stuck = match is_stuck && node != r {
+            true => [rest[0], rest[1]],
+            false => stuck,
+        };
+        let at = match word(&style, "direction") == "rtl" && node == r {
+            true => [first[0] + first[2], first[1]],
+            false => [first[0], first[1]],
+        };
+        Place {
+            node,
+            joins,
+            rest: [at[0] - stuck[0], at[1] - stuck[1]],
+            area: [0, 1, 2, 3].map(|side| area[side] - at[side % 2]),
+        }
     };
     let is_apart = own.style.position != Position::Static || fresh::is_apart(&style);
     let is_mere = !own.fragment.is_replaced && !shadow::flat_children(store, mem, r).any(|_| true);
     let is_seen = word(&style, "visibility") == "visible" && view.is_shown(r);
-    let counts = is_seen && !(is_mere && !is_decorated(&style));
-    let (corner, resting) = (view.window().at, view.resting());
+    let counts = is_seen && !is_stuck && !(is_mere && !is_decorated(&style));
+    let resting = view.resting();
     let texts = texts.map(|text| {
         // Those of an inline box go by its style.
         let mut around = view.around(text).take_while(|of| *of != r);
@@ -380,34 +559,15 @@ fn looked(
         if !is_seen(above) || around.any(|of| is_clear(&view.style(of))) {
             return (text, None);
         }
-        let whole = [0, u32::MAX];
-        let at = view.laid().text_rects(text, whole, corner, advances);
-        let Some(begins) = at.first().copied().map(less) else {
-            return (text, None);
-        };
-        let rest = resting.text_rects(text, whole, Default::default(), advances);
-        let rest = rest.first().copied().map_or([0.0; 4], less);
-        let around = crate::boxes::around(&at.into_iter().map(less).collect::<Vec<_>>());
-        let place = Place {
-            node: text,
-            joins: true,
-            is_fixed: of.is_fixed,
-            at: [begins[0], begins[1]],
-            rest: [rest[0], rest[1]],
-            area: sides(around),
-            left: clips.left_in(view, r).unwrap_or_default(),
-        };
-        (text, Some(place))
+        let all = resting.text_rects(text, [0, u32::MAX], Default::default(), advances);
+        let first = all.first().copied();
+        let area = sides(crate::boxes::around(&all));
+        (text, first.map(|first| place(text, true, first, area)))
     });
     let texts = texts.collect();
-    let own = counts.then(|| Place {
-        node: r,
-        joins: !is_apart,
-        is_fixed: of.is_fixed,
-        at: begins(rect),
-        rest: begins(rest),
-        area: whole(view, (r, &own), (rect, rest), outlined(&style)),
-        left: clips.left_around(view, r).unwrap_or_default(),
+    let own = counts.then(|| {
+        let out = outlined(&style) * view.zoom();
+        place(r, !is_apart, rest, whole(view, (r, &own), rest, out))
     });
     Looked { own, texts, placed }
 }
@@ -417,58 +577,143 @@ fn is_clear(style: &Style) -> bool {
     opacity.is_some_and(|of| of.0 == 0.0)
 }
 
-/// A box that is at a place of the window, with its outline and with what goes out of it where it lets that.
-fn whole(
-    view: &View<'_>,
-    (r, own): (Ref<Node>, &Own<'_>),
-    (rect, rest): ([f64; 4], [f64; 4]),
-    out: f64,
-) -> Sides {
-    let mut all = sides(rect);
+/// A box that is at a place, with its outline and with what goes out of it where it lets that.
+fn whole(view: &View<'_>, (r, own): (Ref<Node>, &Own<'_>), rest: [f64; 4], out: f64) -> Sides {
+    let mut all = sides(rest);
     let reach = fresh::joined(view.laid(), r, own);
     for axis in 0..2 {
-        // As much larger as the box is made.
-        let by = if rest[axis + 2] > 0.0 {
-            rect[axis + 2] / rest[axis + 2]
-        } else {
-            1.0
-        };
-        let far = [reach.from[axis], reach.to[axis] - own.fragment.size[axis]];
-        let [before, behind] = far.map(|far| view.pixels(far) * by);
-        all[axis] += before.min(0.0);
-        all[axis + 2] += behind.max(0.0);
+        let behind = reach.to[axis] - own.fragment.size[axis];
+        all[axis] += reach.from[axis].pixels().min(0.0);
+        all[axis + 2] += behind.pixels().max(0.0);
     }
     let [left, top, right, bottom] = all;
     [left - out, top - out, right + out, bottom + out]
 }
 
-/// §2.2: what moved of a place since the last frame that had it otherwise, and by how much, and whether it is another than that. `by`: how far
-/// the window was scrolled since the last frame. A node without a place is not known from now on.
+/// What a frame knows of the one before it.
+struct Known {
+    /// By its node where each box or text was: its `Place::rest`, its `Place::area`, and what carried it or a hole.
+    places: Ref<Map>,
+    /// What carried them, and how far the window was scrolled, before and now.
+    frames: [(Carriers, [f64; 2]); 2],
+    zoom: f64,
+    window: Sides,
+}
+
+/// Where a node is now, what carries it, and whether the window holds it.
+struct New<'a> {
+    place: &'a Place,
+    carrier: Option<Ref<Node>>,
+    is_fixed: bool,
+}
+
+/// One that carries a node, as it is and as it was in the frame before, if it did so.
+struct Carried {
+    now: Option<Carries>,
+    was: Option<Carries>,
+    /// It is the node itself.
+    is_own: bool,
+    sticks: bool,
+}
+
+/// What is asked for of a place: where it is, where it was by the scrolling of now, or where it was seen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    Now,
+    Was,
+    Seen,
+}
+
+impl Carried {
+    /// How it carries for that. As in Chrome 159 a place of before goes by the boxes of now, but for how far they were shifted then.
+    fn of(&self, asks: Asks) -> Option<Carries> {
+        let was = self.was.map(|was| (was.map, was.gone));
+        let (map, gone) = was.unwrap_or((Flat::IDENTITY, [0.0; 2]));
+        let Some(now) = self.now else {
+            let mut was = self.was.filter(|_| asks != Asks::Now)?;
+            was.map = if map.is_shift() { map } else { Flat::IDENTITY };
+            was.gone = if asks == Asks::Seen { gone } else { [0.0; 2] };
+            return Some(was);
+        };
+        let is_shift = now.map.is_shift() && map.is_shift();
+        Some(Carries {
+            map: if asks != Asks::Now && is_shift {
+                map
+            } else {
+                now.map
+            },
+            gone: if asks == Asks::Seen { gone } else { now.gone },
+            ..now
+        })
+    }
+
+    /// Where a point and the sides of a rectangle in it come to in what is around it.
+    fn takes(&self, asks: Asks, (point, area): ([f64; 2], Sides)) -> ([f64; 2], Sides) {
+        let Some(of) = self.of(asks) else {
+            return (point, area);
+        };
+        let from = |axis: usize| match (self.is_own, self.sticks) {
+            (true, _) => -of.at[axis],
+            (false, true) => -of.gone[axis],
+            (false, false) => -of.gone[axis] - of.at[axis],
+        };
+        let from = [from(0), from(1)];
+        let mut area = [0, 1, 2, 3].map(|side| area[side] + from[side % 2]);
+        if !self.is_own {
+            area = common(area, of.port);
+        }
+        let to = [0, 1].map(|axis: usize| of.at[axis] + of.stuck[axis]);
+        let map = |x: f64, y: f64| {
+            let at = of.map.point([x, y]);
+            [at[0] + to[0], at[1] + to[1]]
+        };
+        let point = map(point[0] + from[0], point[1] + from[1]);
+        if is_empty(area) {
+            return (point, [0.0; 4]);
+        }
+        let [left, top, right, bottom] = area;
+        let corners = [[left, top], [right, top], [left, bottom], [right, bottom]];
+        let corners = corners.map(|[x, y]| map(x, y));
+        let end = |axis: usize, of: fn(f64, f64) -> f64| {
+            let all = corners.map(|corner| corner[axis]);
+            all.into_iter().reduce(of).expect("there are four")
+        };
+        let area = [
+            end(0, f64::min),
+            end(1, f64::min),
+            end(0, f64::max),
+            end(1, f64::max),
+        ];
+        (point, area)
+    }
+}
+
+/// §2.2: what moved of a place since the last frame that had it otherwise, and by how much, and whether it is another than that. A node without
+/// a place is not known from now on.
 fn compared(
     store: &Store,
     mem: &mut Mem,
-    (places, by): (Ref<Map>, [f64; 2]),
-    (node, place): (Ref<Node>, Option<&Place>),
+    known: &Known,
+    (node, new): (Ref<Node>, Option<New<'_>>),
 ) -> (Option<(Moved, [f64; 2])>, bool) {
-    let key = Value::object(node);
-    let known = Map::find(store, mem, places, key);
-    let entry = known.and_then(|at| Some((at, Map::entry(mem, places, at)?)));
+    let (key, places) = (Value::object(node), known.places);
+    let at = Map::find(store, mem, places, key);
+    let entry = at.and_then(|at| Some((at, Map::entry(mem, places, at)?)));
     let was = entry.as_ref().map_or(Value::HOLE, |(_, of)| of.value);
-    let old: Option<Vec<f64>> = (was != Value::HOLE).then(|| {
-        let cells = mem.get(Row::at(was)).cells.iter(mem);
-        cells.map(|v| v.as_number().expect("a number")).collect()
+    let old: Option<Vec<Value>> =
+        (was != Value::HOLE).then(|| mem.get(Row::at(was)).cells.iter(mem).collect());
+    let cells = new.as_ref().map(|New { place, carrier, .. }| {
+        let numbers = [place.rest.to_vec(), place.area.to_vec()].concat();
+        let carrier = carrier.map_or(Value::HOLE, Value::object);
+        let numbers = numbers.into_iter().map(Value::number);
+        numbers.chain([carrier]).collect::<Vec<Value>>()
     });
-    let numbers = place.map(|place| {
-        let from = |side: usize| place.area[side] - place.at[side % 2];
-        [place.rest.to_vec(), [0, 1, 2, 3].map(from).to_vec()].concat()
-    });
-    if old == numbers {
+    if old == cells {
         return (None, false);
     }
-    let kept = match &numbers {
-        Some(numbers) => {
-            let cells = numbers.iter().copied().map(Value::number);
-            let cells = List::default().extend(mem, cells);
+    let kept = match &cells {
+        Some(cells) => {
+            let cells = List::default().extend(mem, cells.iter().copied());
             Row::value(Row::of(mem, cells))
         }
         None => Value::HOLE,
@@ -478,34 +723,80 @@ fn compared(
         None => _ = Map::add(store, mem, places, key, kept, Value::HOLE),
     }
     let found = old
-        .zip(place)
-        .and_then(|(old, place)| moved(place, &old, by));
+        .zip(new)
+        .and_then(|(old, new)| moved((store, mem), known, new, &old));
     (found, true)
 }
 
-fn moved(place: &Place, old: &[f64], by: [f64; 2]) -> Option<(Moved, [f64; 2])> {
-    let own = [0, 1].map(|axis: usize| place.rest[axis] - old[axis]);
-    // What is fixed in the window does not go by with the page.
-    let by = if place.is_fixed { [0.0; 2] } else { by };
-    let seen = [0, 1].map(|axis: usize| own[axis] - by[axis]);
+fn moved(
+    states: (&Store, &Mem),
+    known: &Known,
+    New {
+        place,
+        carrier,
+        is_fixed,
+    }: New<'_>,
+    old: &[Value],
+) -> Option<(Moved, [f64; 2])> {
+    let number = |at: usize| old[at].as_number().expect("a number");
+    let rest = [number(0), number(1)];
     let far = |[x, y]: [f64; 2]| x.abs().max(y.abs());
-    if far(seen) < LEAST || far(own) < LEAST {
+    if far([0, 1].map(|axis: usize| (place.rest[axis] - rest[axis]) / known.zoom)) < LEAST {
         return None;
     }
-    // Where it would have been by what scrolled alone, cut as it is now.
-    let was = [0, 1, 2, 3].map(|side| place.at[side % 2] - own[side % 2] + old[2 + side]);
-    let cut = |of: Sides| common(place.left, of);
-    let now = Moved {
-        node: place.node,
-        was: cut(was),
-        now: cut(place.area),
+    let [(before, scrolled), (now, scrolls)] = known.frames;
+    let around = now.around(states, place.node, carrier);
+    let mut was = before.around(states, place.node, noded(old[6]));
+    let around = around.into_iter().map(|(of, is_own)| {
+        let at = was
+            .iter()
+            .position(|(was, own)| (was.of, *own) == (of.of, is_own));
+        let was = at.map(|at| was.remove(at).0);
+        let was = was.or_else(|| before.get(states.0, states.1, of.of));
+        Carried {
+            now: Some(of.now),
+            was: was.map(|was| was.now),
+            is_own,
+            sticks: of.sticks,
+        }
+    });
+    let mut around: Vec<Carried> = around.collect();
+    around.extend(was.into_iter().map(|(of, is_own)| Carried {
+        now: None,
+        was: Some(of.now),
+        is_own,
+        sticks: of.sticks,
+    }));
+    let stands = |asks: Asks, rest: [f64; 2], area: Sides| {
+        let area = [0, 1, 2, 3].map(|side| area[side] + rest[side % 2]);
+        let start = (rest, area);
+        let (at, area) = around.iter().fold(start, |at, of| of.takes(asks, at));
+        // What is fixed in the window does not go by with the page.
+        let scrolled = match (is_fixed, asks) {
+            (true, _) => [0.0; 2],
+            (false, Asks::Seen) => scrolled,
+            (false, _) => scrolls,
+        };
+        let seen = |of: f64, side: usize| of / known.zoom - scrolled[side % 2];
+        let area = [0, 1, 2, 3].map(|side| seen(area[side], side));
+        let area = Some(common(area, known.window)).filter(|of| !is_empty(*of));
+        ([seen(at[0], 0), seen(at[1], 1)], area.unwrap_or_default())
     };
+    let area = [2, 3, 4, 5].map(number);
+    let (at, now) = stands(Asks::Now, place.rest, place.area);
+    let (from, was) = stands(Asks::Was, rest, area);
+    let (seen, _) = stands(Asks::Seen, rest, area);
+    let by = |was: [f64; 2]| [at[0] - was[0], at[1] - was[1]];
+    if far(by(seen)) < LEAST || far(by(from)) < LEAST {
+        return None;
+    }
+    let (by, node) = (by(from), place.node);
     // One that comes into the window or goes out of it along its lines is a slide.
-    let is_out = [now.was, now.now].map(is_empty);
-    let is_slide = is_out != [false; 2] && own[1].abs() < LEAST;
+    let is_out = [was, now].map(is_empty);
+    let is_slide = is_out != [false; 2] && by[1].abs() < LEAST;
     match is_out == [true; 2] || is_slide {
         true => None,
-        false => Some((now, own)),
+        false => Some((Moved { node, was, now }, by)),
     }
 }
 
@@ -549,12 +840,10 @@ fn gone(store: &Store, view: &View<'_>, places: Ref<Map>, left: Vec<Value>) -> V
         if view.is_shown(r) && !(is_element && is_clear(&view.style(r))) {
             continue;
         }
-        let at = Map::find(store, mem, places, key);
-        let Some(entry) = at.and_then(|at| Map::entry(mem, places, at)) else {
-            continue;
-        };
-        if entry.beside != Value::HOLE {
-            open.extend(mem.get(Row::at(entry.beside)).cells.iter(mem));
+        let entry = Map::get(store, mem, places, key);
+        let beside = entry.map_or(Value::HOLE, |of| of.beside);
+        if beside != Value::HOLE {
+            open.extend(mem.get(Row::at(beside)).cells.iter(mem));
         }
         all.push(r);
     }

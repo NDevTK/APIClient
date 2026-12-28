@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- lasts 11000 -->
+<title>what moved in a box that carries it</title>
+<style>body { margin: 0; font: 20px/20px Ahem; } #h { position: relative; height: 500px; } #h div { background: #ccc; }</style>
+<div id="h"></div>
+<script>/*print*/
+const rect = (r) => [r.x, r.y, r.width, r.height].join(" ");
+let got = [];
+new PerformanceObserver((list) => list.getEntries().forEach((of) => got.push(of.value.toFixed(5) + " " + of.sources.map((s) => `${s.node && (s.node.id || s.node.nodeName)} [${rect(s.previousRect)} > ${rect(s.currentRect)}]`).join(" ")))).observe({ type: "layout-shift" });
+const nap = (time) => new Promise((done) => setTimeout(done, time));
+const S = 'style="overflow:auto;width:200px;height:200px"', K = "position:relative;width:100px;height:100px;";
+const scroller = `<div id=s ${S}><div id=t style="height:900px;background:none"><div id=k style="${K}top:100px"></div></div></div>`;
+const stuck = `<div id=b style="height:50px"></div><div id=c style="position:sticky;top:0;width:200px;height:100px"><div id=k style="${K}height:20px"></div>word</div>`;
+const T = {
+  counterscroll: [scroller, () => { k.style.top = "200px"; s.scrollTop = 100; }],
+  "with a scroll": [scroller, () => { k.style.top = "150px"; s.scrollTop = 80; }],
+  "after a scroll": [scroller, () => { s.scrollTop = 80; }, () => { k.style.top = "150px"; }],
+  "counter after a scroll": [scroller, () => { s.scrollTop = 80; }, () => { k.style.top = "130px"; s.scrollTop = 110; }],
+  "a scroll alone": [scroller, () => { s.scrollTop = 80; }],
+  "scrolls at first": [scroller.replace("auto", "visible"), () => { s.style.overflow = "auto"; }, () => { s.scrollTop = 80; }, () => { k.style.top = "130px"; s.scrollTop = 110; }],
+  "counter transform": [`<div id=k style="${K}transform:translateX(20px)">`, () => { k.style.cssText += "transform:translateY(100px);top:-100px;left:20px"; }],
+  "in a scale": [`<div id=s style="transform:scale(.1);width:300px"><div id=k style="${K}">`, () => { k.style.top = "20px"; }],
+  "in a larger scale": [`<div id=s style="transform:scale(.5);transform-origin:0 0;width:300px"><div id=k style="${K}">word`, () => { k.style.top = "20px"; }],
+  "in a turn": [`<div id=s style="transform:rotate(90deg);width:200px;height:200px"><div id=k style="${K}">word`, () => { k.style.left = "20px"; }],
+  "a transform goes": [`<div id=s style="transform:translateY(50px)"><div id=k style="${K}">word`, () => { s.style.transform = "none"; k.style.top = "50px"; }],
+  "a transform and a move": [`<div id=s style="transform:translateY(50px)"><div id=k style="${K}">word`, () => { s.style.transform = "translateY(10px)"; k.style.top = "20px"; }],
+  "in one that sticks": [stuck, () => { k.style.top = "40px"; }],
+  "above one that is stuck": [stuck, () => { scrollTo(0, 200); }, () => { b.style.height = "90px"; }],
+  "in one that is stuck": [stuck, () => { scrollTo(0, 200); }, () => { k.style.top = "40px"; }],
+  "above one that sticks": [stuck, () => { b.style.height = "90px"; }],
+  "above one that sticks with its own": [stuck, () => { b.style.height = "90px"; k.style.top = "20px"; }],
+  "above one that sticks and stays": [stuck, () => { b.style.height = "90px"; k.style.top = "-40px"; }],
+  "stuck with its own": [stuck, () => { scrollTo(0, 200); }, () => { b.style.height = "90px"; k.style.top = "20px"; }],
+  "comes to stick": [stuck, () => { scrollTo(0, 45); }, () => { b.style.height = "20px"; k.style.top = "20px"; }],
+  ...Object.fromEntries(["overflow:auto", "overflow:clip", "transform:scale(.5)", "transform:rotate(90deg)", "transform:translateX(5px)", "position:fixed"].flatMap((style) => {
+    const own = `<div id=r style="position:relative;top:0;width:100px;height:50px;${style}"><div style="height:400px;width:10px"></div><div id=k style="${K}position:absolute;top:10px;width:20px;height:30px"></div></div>`;
+    return [[`moves ${style}`, [own, () => { r.style.top = "50px"; }]], [`moves with its own ${style}`, [own, () => { r.style.top = "50px"; k.style.top = "20px"; }]], [`stays in ${style}`, [own, () => { r.style.top = "50px"; k.style.top = "-40px"; }]]];
+  })),
+  "a text in a scroller": [`<div id=s ${S}><p id=p style="margin:0;height:20px"></p>word<p style="height:900px">`, () => { s.scrollTop = 30; }, () => { p.style.height = "50px"; s.scrollTop = 60; }],
+};
+document.body.style.height = "3000px";
+document.documentElement.style.overflowAnchor = "none";
+onload = async () => {
+  await nap(300);
+  for (const [name, [markup, ...acts]] of Object.entries(T)) {
+    h.innerHTML = markup;
+    h.style.height = name.includes("stuck") ? "3000px" : "500px";
+    scrollTo(0, 0);
+    await nap(80);
+    got = [];
+    for (const act of acts) { act(); await nap(80); got.push("-"); }
+    print(name, got.join(" | "));
+  }
+};
+</script>

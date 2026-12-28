@@ -1,0 +1,40 @@
+# Google Chrome for Testing 159.0.8154.112
+counterscroll -
+with a scroll 0.00065 k [0 20 100 100 > 0 70 100 100] | -
+after a scroll - | 0.00065 k [0 20 100 100 > 0 70 100 100] | -
+counter after a scroll - | -
+a scroll alone -
+scrolls at first - | - | -
+counter transform -
+in a scale -
+in a larger scale 0.00003 k [0 0 50 50 > 0 10 50 50] | -
+in a turn 0.00021 k [100 0 100 100 > 100 20 100 100] | -
+a transform goes -
+a transform and a move 0.00021 k [0 50 100 100 > 0 30 100 100] | -
+in one that sticks 0.00014 k [0 50 100 20 > 0 90 100 20] | -
+above one that is stuck - | -
+in one that is stuck - | 0.00014 k [0 0 100 20 > 0 40 100 20] | -
+above one that sticks -
+above one that sticks with its own 0.00007 k [0 90 100 20 > 0 110 100 20] | -
+above one that sticks and stays 0.00014 k [0 90 100 20 > 0 50 100 20] | -
+stuck with its own - | 0.00007 k [0 0 100 20 > 0 20 100 20] | -
+comes to stick - | 0.00007 k [0 0 100 20 > 0 20 100 20] | -
+moves overflow:auto 0.00043 r [0 0 100 50 > 0 50 100 50] | -
+moves with its own overflow:auto 0.00052 r [0 0 100 50 > 0 50 100 50] | -
+stays in overflow:auto 0.00043 r [0 0 100 50 > 0 50 100 50] | -
+moves overflow:clip 0.00043 r [0 0 100 50 > 0 50 100 50] | -
+moves with its own overflow:clip 0.00052 r [0 0 100 50 > 0 50 100 50] | -
+stays in overflow:clip 0.00043 r [0 0 100 50 > 0 50 100 50] | -
+moves transform:scale(.5) 0.00024 r [25 37.5 50 200 > 25 62.5 50 200] | -
+moves with its own transform:scale(.5) 0.00029 r [25 37.5 50 200 > 25 62.5 50 200] | -
+stays in transform:scale(.5) 0.00024 r [25 37.5 50 200 > 25 62.5 50 200] | -
+moves transform:rotate(90deg) 0.00054 r [0 25 125 100 > 0 25 75 100] | -
+moves with its own transform:rotate(90deg) 0.00065 r [0 25 125 100 > 0 25 75 100] | -
+stays in transform:rotate(90deg) 0.00054 r [0 25 125 100 > 0 25 75 100] | -
+moves transform:translateX(5px) 0.00195 r [5 0 100 400 > 5 50 100 400] | -
+moves with its own transform:translateX(5px) 0.00234 r [5 0 100 400 > 5 50 100 400] | -
+stays in transform:translateX(5px) 0.00195 r [5 0 100 400 > 5 50 100 400] | -
+moves position:fixed 0.00195 r [0 0 100 400 > 0 50 100 400] | -
+moves with its own position:fixed 0.00234 r [0 0 100 400 > 0 50 100 400] | -
+stays in position:fixed 0.00195 r [0 0 100 400 > 0 50 100 400] | -
+a text in a scroller - | -

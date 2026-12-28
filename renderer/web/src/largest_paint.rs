@@ -139,7 +139,9 @@ fn has_ink(style: &Style) -> bool {
         _ => false,
     };
     let has_shadow = word(style, "text-shadow") != "none";
-    !is_clear("color") || has_shadow || !is_clear("-webkit-text-stroke-color")
+    let stroke = style.named("-webkit-text-stroke-width").number();
+    let has_stroke = stroke.is_some_and(|(wide, _)| wide > 0.0);
+    !is_clear("color") || has_shadow || has_stroke && !is_clear("-webkit-text-stroke-color")
 }
 
 /// The machine of a frame that looks for them, of the elements that the frame changed. Paint Timing §4.1 "mark paint timing" has the texts of a
@@ -157,7 +159,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
         let name = s.mem.get(r).names[0];
         let mut before = thread(s.interpreter).looks.take(name);
         let found = need!(view::asked(s, document, |view| {
-            before.fresh(view.laid(), true)
+            before.fresh(view.laid(), true).0
         }));
         let looks = &mut thread(s.interpreter).looks;
         let found = found.unwrap_or_default();

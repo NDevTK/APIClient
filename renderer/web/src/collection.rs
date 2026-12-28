@@ -42,8 +42,7 @@ record! {
         at_index: u32,
         at: Ref<Node>,
         is_counted: u32,
-        /// How many changes of all kinds the document had when `seen` was looked at last.
-        looked: u32,
+        gap: u32,
     }
 }
 
@@ -516,24 +515,19 @@ fn same(a: &[u16], b: &[u16], folds: bool) -> bool {
 /// goes through finds the next behind the last.
 fn changes(mem: &Mem, of: &Collection, filter: Filter) -> u32 {
     let document = mem.get(of.root).owner();
-    match by_names(of, filter) {
-        Some(by_names) => Changes::of_rows(mem, document, by_names),
-        None => Changes::count(mem, document),
-    }
-}
-
-/// Whether its nodes go by attributes beside which children there are, or none where they go by states as well: which form a control is of,
-/// and which options are selected.
-fn by_names(of: &Collection, filter: Filter) -> Option<bool> {
-    Some(match filter {
+    let by_names = match filter {
         Filter::Static | Filter::Children | Filter::ChildElements | Filter::All => false,
         Filter::Qualified | Filter::Named | Filter::HtmlChildren | Filter::Rows => false,
         Filter::Document => false,
         Filter::Html => !of.list.is_empty(),
         Filter::Classes | Filter::ByName | Filter::Global | Filter::DocumentNamed => true,
-        Filter::Options | Filter::Selected | Filter::Controls => return None,
-        Filter::Radios | Filter::Fields | Filter::Labels => return None,
-    })
+        // Which form a control is of, and which options are selected, are states as well.
+        Filter::Options | Filter::Selected | Filter::Controls => {
+            return Changes::count(mem, document);
+        }
+        Filter::Radios | Filter::Fields | Filter::Labels => return Changes::count(mem, document),
+    };
+    Changes::of_rows(mem, document, by_names)
 }
 
 /// The state of a collection with nothing in it that an older tree says.
@@ -544,17 +538,8 @@ fn fresh(mem: &mut Mem, r: Ref<Object>) -> (Ref<Collection>, Filter) {
     if filter != Filter::Static {
         let count = changes(mem, of, filter);
         if count != of.seen {
-            // What a page builds beside the tree of the collection is none of it.
-            let document = mem.get(of.root).owner();
-            let is_same = by_names(of, filter).is_some_and(|by_names| {
-                !Changes::may_be_in(mem, document, of.looked, (of.root, by_names))
-            });
-            let looked = Changes::count(mem, document);
             let of = mem.edit(state);
-            (of.seen, of.looked) = (count, looked);
-            if !is_same {
-                (of.is_counted, of.at) = (0, Ref::NONE);
-            }
+            (of.seen, of.is_counted, of.at) = (count, 0, Ref::NONE);
         }
     }
     (state, filter)

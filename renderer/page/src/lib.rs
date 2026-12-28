@@ -1376,25 +1376,11 @@ impl<'s> Pages<'s> {
 
     /// Begins the next task of all windows, or says that there is none now. `wants`: the page's parser has read what there is.
     fn task(&mut self, world: &mut World, all: &[Ref<Frame>], wants: bool) -> Option<Rest> {
-        let mut is_ahead = false;
         for frame in all {
             self.enter(world, *frame);
             rendering::wake(&mut self.interpreter, &mut world.mem);
-            is_ahead |=
-                self.now.is_some() && pace::has_turn(&self.interpreter, &mut world.mem, false);
         }
         let mut due = self.first(world, all);
-        if self.now.is_some() && !is_ahead && due.is_none_or(|due| due > 0.0) {
-            let mut has_other = false;
-            for frame in all {
-                self.enter(world, *frame);
-                has_other |= pace::has_turn(&self.interpreter, &mut world.mem, true);
-            }
-            if has_other {
-                due = self.first(world, all);
-            }
-        }
-        let now = world.mem.get(Self::path(world)).time;
         if self.heeds && !due.is_some_and(tasks::is_first) {
             self.heeds = false;
             return Some(Rest::Waits {
@@ -1402,6 +1388,19 @@ impl<'s> Pages<'s> {
                 time: due.map(|due| due.max(0.0)),
             });
         }
+        if self.now.is_some() {
+            let mut turns = |of: &mut Self, is_idle| {
+                all.iter().fold(false, |has_turn, frame| {
+                    of.enter(world, *frame);
+                    pace::has_turn(&of.interpreter, &mut world.mem, is_idle) || has_turn
+                })
+            };
+            if !turns(self, false) && due.is_none_or(|due| due > 0.0) {
+                turns(self, true);
+            }
+            due = self.first(world, all);
+        }
+        let now = world.mem.get(Self::path(world)).time;
         if due.is_none_or(|due| due > 0.0 && now + due > self.limit) {
             let requests = self.open_requests(world) + u32::from(wants);
             if due.is_none() && requests == 0 {

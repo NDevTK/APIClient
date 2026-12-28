@@ -10,8 +10,8 @@ use crate::map::Map;
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row};
 use crate::property::{Got, Key, elements, names_of, reaches, shared, shared_end};
-use crate::spot::{self, Sort};
-use crate::store::{DICTIONARY, ENUMERABLE, Name, PLAIN};
+use crate::spot::{self, Sort, Spot};
+use crate::store::{DICTIONARY, ENUMERABLE, Name, PLAIN, WRITABLE};
 use crate::unknown::{as_unknown, known};
 use renderer_heap::{List, Mem, Ref, Value};
 
@@ -240,7 +240,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
                 (true, true) => Next::Return(s.at(OUT)),
             }
         }
-        // The members that another text has there. Those that the path was given before are among the names already.
+        // The members that another text has there. Some of those that the path was given before are among the names already.
         7 => {
             let out = *s.mem.get(s.row(OUT)).cells;
             let known: Vec<Value> = (0..out.len()).filter_map(|i| out.get(s.mem, i)).collect();
@@ -362,6 +362,33 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// An object that a text of JSON spells is copied over another. What the text lacks stays as the target has it, and another text has it: what the
+/// target has as nothing yet or as a true or false, such as the settings that a page begins with, is that member's from now on. Any other value
+/// is what the page has to say, as the address of a request that it copies a caller's options over, and is taken not to be covered.
+///
+/// Residual. Not covered: an object or an array of the target, and a target that is a dictionary. The next diff builds: the same for an object,
+/// whose members are then those of the text's. Absence shows as: a page that keeps its settings in groups, of which no path has another.
+pub fn covers(s: &mut Step<'_, '_>, target: Ref<Object>, from: Ref<Object>) {
+    if !s.mem.get(from).is(Class::Json) || s.mem.get(target).shape() == DICTIONARY {
+        return;
+    }
+    for kept in (s.interpreter).shape_keys(s.mem, target, ALL | VISIBLE, false) {
+        s.work.charge(1);
+        let key = Key::from_kept(kept);
+        let own = s.interpreter.own(s.mem, target, key);
+        let Some(own) = own.filter(|own| own.has(WRITABLE) && !own.is_accessor()) else {
+            continue;
+        };
+        let is_open = [Value::NULL, Value::UNDEFINED, Value::TRUE, Value::FALSE];
+        if is_open.contains(&own.value)
+            && s.interpreter.own(s.mem, from, key).is_none()
+            && let Some(v) = Spot::covers(s.mem, from, key, own.value)
+        {
+            s.interpreter.define_own(s.mem, target, key, v, PLAIN);
+        }
+    }
+}
+
 /// ECMAScript §7.3.25 CopyDataProperties ( target, source, excludedItems ): the last a `Row` of keys as they are kept.
 pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
     const KEYS: usize = OWN;
@@ -386,6 +413,7 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
                 ALL | VISIBLE
             };
             let given = [Value::object(r), Value::int(i32::from(wanted))];
+            covers(s, target, r);
             s.run(Machine::Keys, given, KEYS, 1)
         }
         1 => {

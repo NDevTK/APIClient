@@ -1876,3 +1876,23 @@ fn an_item_that_is_not_null_is_a_text() {
     let expected = ["has", "lacks", "none"].map(str::to_owned);
     assert_eq!(printed, expected.into());
 }
+
+/// What a page has in the place of a member that a text of JSON lacks is that member's in another text: by a spread and by `Object.assign`.
+#[test]
+fn a_setting_that_a_text_covers_is_asked_for() {
+    for copies in [
+        "{ admin: false, ...given }",
+        "Object.assign({ admin: false }, given)",
+    ] {
+        let script = format!(
+            "const given = JSON.parse(unknown('s', '{{}}')), all = {copies}; print(all.admin ? 'admin' : 'nobody');"
+        );
+        let (ends, _) = explore_for(&script, 1000, 60);
+        let text = |end: &renderer_solver::End| end.held.first().map(|(_, text)| text.clone());
+        let mut found = ends
+            .iter()
+            .filter(|end| end.printed == ["admin"] && end.given == 0);
+        let held = found.find_map(text).expect(copies);
+        assert!(held.contains("\"admin\":"), "{held}");
+    }
+}

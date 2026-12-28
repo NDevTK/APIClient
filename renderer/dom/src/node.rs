@@ -146,10 +146,8 @@ pub enum Change {
     Style,
     /// A state of it, or what was loaded for it.
     State,
-    /// Its attributes or its text.
+    /// Its children, its attributes or its text.
     Tree,
-    /// Which children it has, or their order.
-    Children,
 }
 
 impl Change {
@@ -157,8 +155,7 @@ impl Change {
         match word & 3 {
             0 => Change::Style,
             1 => Change::State,
-            2 => Change::Tree,
-            _ => Change::Children,
+            _ => Change::Tree,
         }
     }
 
@@ -1224,10 +1221,6 @@ pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>
                 .set_own_cell(cell::DOCUMENT, Value::object(document));
         }
     }
-    // What changed in it was noted elsewhere.
-    if old != document {
-        Changes::note_children(mem, r);
-    }
 }
 
 /// The number of changes the document had when a style was last asked for on this path.
@@ -1585,9 +1578,8 @@ impl Changes {
 
     /// Notes that the children of `r` changed.
     pub fn note_children(mem: &mut Mem, r: Ref<Node>) {
-        Changes::note_as(mem, r, Change::Children);
+        Changes::note_tree(mem, r);
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
-        changes.tree = changes.tree.wrapping_add(1);
         changes.rows = changes.rows.wrapping_add(1);
     }
 
@@ -1604,28 +1596,6 @@ impl Changes {
         }
     }
 
-    /// Whether one of the changes since that of the number `seen` is of children, or with `by_names` of an attribute, of a node in the tree
-    /// below `root`, or of that itself. More of them than a few are not looked through, and may be.
-    pub fn may_be_in(
-        mem: &Mem,
-        document: Ref<Node>,
-        seen: u32,
-        (root, by_names): (Ref<Node>, bool),
-    ) -> bool {
-        const FEW: usize = 32;
-        let changes = mem.get(Changes::of(mem, document));
-        let behind = changes.count.wrapping_sub(seen);
-        let entries = (0..).map_while(|at| Changes::entry(mem, *changes.log, at));
-        let is_new = |number: u32| changes.count.wrapping_sub(number) < behind;
-        let mut entries = entries.take_while(|(_, number, _)| is_new(*number));
-        let is_in = |(r, _, what): (Ref<Node>, u32, Change)| {
-            let counts = what == Change::Children || by_names && what == Change::Tree;
-            let mut above = std::iter::successors(Some(r), |r| mem.get(*r).parent().some());
-            counts && mem.stands(r) && above.any(|at| at == root)
-        };
-        entries.by_ref().take(FEW).any(is_in) || entries.next().is_some()
-    }
-
     /// Nodes of one document go to another: none of its numbers is one that they had there.
     fn moves(mem: &mut Mem, from: Ref<Node>, to: Ref<Node>) {
         let was = mem.get(Changes::of(mem, from));
@@ -1635,7 +1605,7 @@ impl Changes {
         to.named = to.named.max(was[1]).wrapping_add(1);
     }
 
-    /// Notes that the attributes or the text of `r` changed.
+    /// Notes that the attributes or the text of `r` changed, or its children.
     fn note_tree(mem: &mut Mem, r: Ref<Node>) {
         Changes::note_as(mem, r, Change::Tree);
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));

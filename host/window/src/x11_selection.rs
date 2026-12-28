@@ -47,6 +47,8 @@ const SILENCE: Duration = Duration::from_secs(5);
 enum Command {
     Write(Selection, Contents, Sender<Result<(), String>>),
     Read(Selection, Stamp, Done),
+    /// The `Stamp` of this number is of what is there now.
+    Stamps(u64),
     /// Read `0` has heard nothing for SILENCE.
     Silent(u64),
 }
@@ -61,8 +63,11 @@ struct Link {
     counts: bool,
 }
 
-/// How often each selection changed its owner, or a connection was made that did not see those before it.
-static CHANGES: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// The numbers that `stamp` gave.
+static STAMPS: AtomicU64 = AtomicU64::new(0);
+
+/// For how many of the last ones the thread knows what they were of.
+const STAMPED: usize = 64;
 
 /// XFixes §6 "Selection Tracking", from version 1 on.
 fn counts(c: &RustConnection, window: Window, atoms: Atoms) -> Result<(), Failed> {
@@ -134,9 +139,6 @@ fn open() -> Result<Link, Failed> {
         &aux,
     )?;
     let counts = counts(&connection, window, atoms).is_ok();
-    for changes in &CHANGES {
-        changes.fetch_add(1, Ordering::Relaxed);
-    }
     let connection = Arc::new(connection);
     let (commands, taken) = channel();
     let commands = Arc::new(Mutex::new(commands));
@@ -149,7 +151,8 @@ fn open() -> Result<Link, Failed> {
         held: [None, None],
         reads: VecDeque::new(),
         asked: 0,
-        counts,
+        changes: [0; 2],
+        stamps: VecDeque::new(),
     };
     std::thread::Builder::new()
         .name("clipboard".to_owned())
@@ -190,14 +193,18 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
         .unwrap_or_else(|_| Err("the X server is gone".to_owned()))
 }
 
-/// The count of the owner's changes that this process heard of, which begins where a first connection is made.
-pub fn stamp(on: Selection) -> Option<u64> {
+/// The number of a mark among the changes of the owner. It is made where the thread hears of the command: by then it heard of all that the server
+/// did before, so what another program copied is in it however late the thread runs. None where the server does not tell of the changes.
+pub fn stamp(_: Selection) -> Option<u64> {
     let mut link = LINK.lock().unwrap_or_else(PoisonError::into_inner);
     if link.is_none() {
         *link = Some(open().ok()?);
     }
-    let counts = link.as_ref().is_some_and(|link| link.counts);
-    counts.then(|| CHANGES[on as usize].load(Ordering::Relaxed))
+    link.as_ref().filter(|link| link.counts)?;
+    drop(link);
+    let n = STAMPS.fetch_add(1, Ordering::Relaxed);
+    send(Command::Stamps(n)).ok()?;
+    Some(n)
 }
 
 pub fn read(on: Selection, of: Stamp, done: Done) {
@@ -259,8 +266,9 @@ struct Selections {
     /// The first is asked; the others wait for it, since each is answered in the one property.
     reads: VecDeque<Read>,
     asked: u64,
-    /// `Link::counts`.
-    counts: bool,
+    /// How often each selection changed its owner, by Selection's order, and how often it had where the last stamps were made, by their numbers.
+    changes: [u64; 2],
+    stamps: VecDeque<(u64, [u64; 2])>,
 }
 
 impl Selections {
@@ -277,11 +285,13 @@ impl Selections {
             .find(|s| self.atom(*s) == atom)
     }
 
-    fn stamp(&self, on: Selection) -> Stamp {
-        Stamp(
-            self.counts
-                .then(|| CHANGES[on as usize].load(Ordering::Relaxed)),
-        )
+    /// Whether the owner is the one it was as `of` was made.
+    fn stands(&self, on: Selection, of: Stamp) -> bool {
+        let is_so = |n| {
+            let made = self.stamps.iter().find(|made| made.0 == n);
+            made.is_some_and(|made| made.1[on as usize] == self.changes[on as usize])
+        };
+        of.0.is_none_or(is_so)
     }
 
     /// The conversions a text is asked for in, the best first.
@@ -305,7 +315,7 @@ impl Selections {
             }
             Event::XfixesSelectionNotify(e) => {
                 if let Some(s) = self.of(e.selection) {
-                    CHANGES[s as usize].fetch_add(1, Ordering::Relaxed);
+                    self.changes[s as usize] += 1;
                 }
                 Ok(())
             }
@@ -329,8 +339,13 @@ impl Selections {
                     // An asker that has gone takes nothing.
                     let _ = to.send(owned);
                 }
-                // What the server told of before this command was counted by now.
-                Command::Read(on, of, _) if !of.stands(self.stamp(on)) => {}
+                Command::Stamps(n) => {
+                    if self.stamps.len() == STAMPED {
+                        self.stamps.pop_front();
+                    }
+                    self.stamps.push_back((n, self.changes));
+                }
+                Command::Read(on, of, _) if !self.stands(on, of) => {}
                 Command::Read(on, _, done) => self.read(on, done, e.time)?,
                 Command::Silent(n) => {
                     if self.reads.front().is_some_and(|r| r.n == n) {
@@ -633,7 +648,6 @@ mod tests {
     fn a_read_is_of_the_text_that_was_there() {
         let _held = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
         let another = open().expect("a client");
-        write(&another, Selection::Clipboard, "first");
         let gets = |of| {
             let (to, answer) = channel();
             super::read(
@@ -643,11 +657,13 @@ mod tests {
             );
             answer.recv().expect("answered")
         };
-        stamp(Selection::Clipboard).expect("the server has XFixes");
-        // What was heard of by now is counted.
-        gets(Stamp::default());
-        let first = Stamp(stamp(Selection::Clipboard));
-        assert_eq!(gets(first).as_deref(), Some("first"));
+        let mut first = Stamp::default();
+        for text in ["one", "two", "first"] {
+            write(&another, Selection::Clipboard, text);
+            first = Stamp(stamp(Selection::Clipboard));
+            assert!(first.0.is_some(), "the server has XFixes");
+            assert_eq!(gets(first).as_deref(), Some(text));
+        }
         write(&another, Selection::Clipboard, "second");
         assert_eq!(gets(first), None, "another text is there");
         assert_eq!(gets(Stamp::default()).as_deref(), Some("second"));

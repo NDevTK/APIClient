@@ -2,13 +2,13 @@
 //! stands for a whole value, a part of one, or a name. So nobody has to read a text with holes. Nothing here recurses, since the page chooses
 //! how deep its values nest.
 
-use crate::fact::Asks;
+use crate::fact::{Asks, Held};
 use crate::protobuf;
-use crate::record::{Body, Entry, Kind, Node, Place, Run, Runs, Value};
+use crate::record::{Body, Entry, Kind, Node, Run, Runs, Value};
 use crate::way::Way;
 use renderer_js::spot::Sort;
 use renderer_js::store::Name;
-use std::collections::HashSet;
+use std::cmp::Reverse;
 
 /// A unit of the text, or a part without any, and the number of its run.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -318,8 +318,13 @@ fn without_unnamed(nodes: Vec<Node>) -> Vec<Node> {
 /// it was asked for: an argument, or a part of a reply that was made up. It is the one that has a member of that; or, since what goes through the
 /// members of an object copies them to one of its own, the first that is empty, or the whole.
 ///
+/// Of the members of such an object those are left out that it has for no more than that something asked for them, as a client that asks any body
+/// whether it has a method: a field of a body is one that the page put there, or of which the page knows the name and compares
+/// the value with one that it has.
+///
 /// Residual: which object the copy is, is not known. The next diff that keeps where an object's members were copied from says it of that one.
-/// Absence shows as: an empty object that the page's code made is called open beside an argument whose members went elsewhere.
+/// Absence shows as: an empty object that the page's code made is called open beside an argument whose members went elsewhere, and what a page
+/// takes out of an argument and puts beside a copy of all others, as in `{id, ...others}`, is missing in the body.
 pub(crate) fn with_open(body: Body, names: &[Name], way: &Way) -> Body {
     let Body::Json { kind, mut nodes } = body else {
         return body;
@@ -330,23 +335,26 @@ pub(crate) fn with_open(body: Body, names: &[Name], way: &Way) -> Body {
         let source = wanted.held.sources().next().filter(|_| is_none)?;
         way.source(source).filter(|of| of.is_made)?;
         let (above, _) = wanted.held.pointer.rsplit_once('/')?;
-        Some((source, above.to_owned()))
+        Some((above, source))
     });
-    for (source, above) in gone_through.collect::<HashSet<_>>() {
+    let mut gone_through: Vec<_> = gone_through.collect();
+    gone_through.sort_unstable_by_key(|(above, source)| (Reverse(above.len()), *above, source.0));
+    gone_through.dedup();
+    // Those that stand in others come first, so that an object is empty by its turn that has no field.
+    for (above, source) in gone_through {
+        let of = Caller {
+            way,
+            names,
+            source,
+            above,
+        };
         let mut holders: Vec<usize> = Vec::new();
         let mut found = None;
         for (i, node) in nodes.iter().enumerate() {
             holders.truncate(node.depth as usize);
-            if let Value::Leaf { runs, .. } = &node.value {
-                let is_of_it = |place: &Place| {
-                    let path = place.path.as_deref().and_then(|path| path.rsplit_once('/'));
-                    names[place.source as usize] == source
-                        && path.is_some_and(|(of, _)| of == above)
-                };
-                if runs.iter().flat_map(|run| &run.from).any(is_of_it) {
-                    found = holders.last().copied();
-                    break;
-                }
+            if of.has(node) {
+                found = holders.last().copied();
+                break;
             }
             holders.push(i);
         }
@@ -356,9 +364,105 @@ pub(crate) fn with_open(body: Body, names: &[Name], way: &Way) -> Body {
             .unwrap_or(0);
         if let Value::Object { is_open, .. } = &mut nodes[at].value {
             *is_open = true;
+            leave_out(&mut nodes, at, |node| of.is_only_asked(node));
         }
     }
     Body::Json { kind, nodes }
+}
+
+/// An object that nobody has, and whose members the page went through: a caller's, or one in a reply that was made up.
+struct Caller<'w> {
+    way: &'w Way,
+    names: &'w [Name],
+    source: Name,
+    /// Where it stands in the source, as a JSON Pointer.
+    above: &'w str,
+}
+
+impl Caller<'_> {
+    /// The name of its member that stands at this place.
+    fn member(&self, place: &str) -> Option<String> {
+        let (above, member) = place.rsplit_once('/')?;
+        (above == self.above).then(|| member.replace("~1", "/").replace("~0", "~"))
+    }
+
+    /// The places of its members that a value was read from.
+    fn places<'n>(&self, runs: &'n Runs) -> impl Iterator<Item = &'n str> {
+        let from = runs.iter().flat_map(|run| &run.from);
+        let from = from.filter(|place| self.names[place.source as usize] == self.source);
+        let places = from.filter_map(|place| place.path.as_deref());
+        places.filter(|place| self.member(place).is_some())
+    }
+
+    fn is_at(&self, held: &Held, place: &str) -> bool {
+        held.pointer == place && held.sources().next() == Some(self.source)
+    }
+
+    /// Whether the page asked for a member of this name.
+    fn is_asked(&self, name: Option<&Runs>) -> bool {
+        let name = name.into_iter().flatten().map(|run| run.text.as_deref());
+        let name: Option<String> = name.collect();
+        self.way.values.iter().any(|wanted| {
+            let is_its = wanted.held.sources().next() == Some(self.source);
+            is_its && self.member(&wanted.held.pointer) == name
+        })
+    }
+
+    /// Whether the node is a member of it.
+    fn has(&self, node: &Node) -> bool {
+        match &node.value {
+            Value::Leaf { runs, .. } => self.places(runs).next().is_some(),
+            _ => node.name.is_some() && self.is_asked(node.name.as_ref()),
+        }
+    }
+
+    /// Whether the member says no more than that something asked for it. One that the page asked for by no name, but as a further one, says so
+    /// whatever its name was led to.
+    fn is_only_asked(&self, node: &Node) -> bool {
+        let runs = match &node.value {
+            Value::Leaf { runs, .. } => runs,
+            Value::Object { count, .. } | Value::List(count) => {
+                return *count == 0 && self.is_asked(node.name.as_ref());
+            }
+        };
+        let name = node.name.iter().flatten().map(|run| run.text.as_deref());
+        let name: Option<String> = name.collect();
+        self.places(runs).any(|place| {
+            let asked = || {
+                let all = self.way.values.iter();
+                all.filter(|wanted| self.is_at(&wanted.held, place))
+            };
+            let texts = self.way.sources.iter();
+            let mut texts = texts
+                .filter(|of| (of.within.as_deref()).is_some_and(|held| self.is_at(held, place)));
+            let is_further = asked().any(|wanted| wanted.held.is_further);
+            let is_compared = asked().any(|wanted| wanted.is_literal())
+                || texts.any(|of| of.facts.iter().any(|fact| fact.is_literal()));
+            is_further || self.member(place) == name && !is_compared
+        })
+    }
+}
+
+/// Leaves the members of the object at this place out of which that is so, with all that stands in them.
+fn leave_out(nodes: &mut Vec<Node>, at: usize, is_out: impl Fn(&Node) -> bool) {
+    let depth = nodes[at].depth;
+    let end = nodes[at + 1..].iter().position(|node| node.depth <= depth);
+    let end = end.map_or(nodes.len(), |end| at + 1 + end);
+    let mut goes = false;
+    let mut left_out = 0;
+    let inner: Vec<Node> = nodes.drain(at + 1..end).collect();
+    let stays = inner.into_iter().filter(|node| {
+        if node.depth == depth + 1 {
+            goes = is_out(node);
+            left_out += u32::from(goes);
+        }
+        !goes
+    });
+    let stays: Vec<Node> = stays.collect();
+    nodes.splice(at + 1..at + 1, stays);
+    if let Value::Object { count, .. } = &mut nodes[at].value {
+        *count -= left_out;
+    }
 }
 
 /// Percent-decodes a text, where a `+` is a space if so. The bytes of what is no UTF-8 are what stands for one that is none.
