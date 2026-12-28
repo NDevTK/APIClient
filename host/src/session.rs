@@ -175,6 +175,21 @@ impl Tab {
         }
     }
 
+    /// The address that the person sees for it: that of the document which stands there, and before that is another one only where
+    /// `shows_ongoing` says so.
+    ///
+    /// Residual. Not covered: a tab that a page opened for an address, whose first empty document nobody reached into, which Chrome 159 shows that
+    /// address of from the start. The next diff builds: a message of the renderer when a script of another document first does. Absence shows as:
+    /// a tab that says about:blank while the server of its page is slow.
+    fn address(&self) -> &str {
+        match self.history.current_url() {
+            _ if self.history.shows_ongoing(self.solved.is_none()) => &self.loads,
+            Some(address) => address,
+            None if self.solved.is_some() => "about:blank",
+            None => "",
+        }
+    }
+
     /// What there is to have again of the one at this place as it closes.
     fn as_closed(&mut self, place: usize) -> Option<ClosedTab> {
         self.history.current_url()?;
@@ -4623,13 +4638,9 @@ fn named(title: &str) -> String {
 /// What of a tab stands in the strip.
 fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
     let is_open = tab.is_open && tab.solved.is_some_and(is_live);
-    let address = match tab.history.is_loading() {
-        true => &tab.loads,
-        false => tab.history.current_url().unwrap_or_default(),
-    };
     TabShown {
         id,
-        address: address.to_owned(),
+        address: tab.address().to_owned(),
         title: tab.title.trim().to_owned(),
         line: None,
         is_loading: tab.history.is_loading() || is_open,
