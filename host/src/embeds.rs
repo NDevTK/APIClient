@@ -87,6 +87,14 @@ impl Embeds {
         }
     }
 
+    /// Whether each window that a picture has a place for has a picture of its own.
+    fn has_all(&self, of: &PageView) -> bool {
+        let places = Self::places(of).into_iter();
+        places
+            .map(|(key, _)| key)
+            .all(|key| self.all.contains_key(&key))
+    }
+
     fn places(of: &PageView) -> VecDeque<(Key, [Area; 2])> {
         let Some(page) = of.page() else {
             return VecDeque::new();
@@ -244,6 +252,13 @@ impl TabView {
             None => self.page.show(Some(new)),
         }
         self.embeds.settle(&self.page);
+    }
+
+    /// Whether there is a picture of the page and of each document in its frames.
+    pub fn is_whole(&self) -> bool {
+        let inner = self.embeds.all.values().filter(|of| of.is_placed);
+        let mut all = inner.map(|of| &of.view).chain([&self.page]);
+        !self.page.is_empty() && all.all(|of| self.embeds.has_all(of))
     }
 
     pub fn gone(&mut self, root: Root) {

@@ -995,6 +995,11 @@ impl Shell for Ui {
         }
     }
 
+    fn is_whole(&self) -> bool {
+        let page = self.front.and_then(|of| self.pages.get(&of));
+        self.shows_page() && page.is_some_and(TabView::is_whole)
+    }
+
     fn closed(&mut self) {
         platform::raise_close_request();
         self.quit.watch();
