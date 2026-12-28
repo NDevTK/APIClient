@@ -24,12 +24,14 @@ const DOES = [
   `w.focus()`,
   `fetch('/asks').then(() => says('answered')); await later(700); w.moveTo(5, 5); w.focus(); await later(300); says('stays', has(w))`,
   `open('/pop', '_blank', 'popup,noopener,width=5000,height=100,left=9000')`,
+  `const f = document.createElement('iframe'); f.src = 'http://localhost:' + location.port + '/inner'; const b = open('', 'bare', 'popup'); b.document.body.append(f); await later(1500); b.close()`,
 ];
 const PAGES = {
   '/': `<!doctype html><title>First</title><body style="background:#00f"><script>${COMMON} let w; const does = [${DOES.map((of) => `async () => { ${of} }`)}];
     onclick = () => does.shift()(); says('first', document.visibilityState);</script>`,
   '/pop': `<!doctype html><title>Popup</title><body style="background:#0a0"><script>${COMMON} says('pop', has(window), Boolean(opener));
     onresize = () => says('resized', has(window)); onkeydown = (e) => says('key', e.key); onclick = () => open('/tab'); onpagehide = () => navigator.sendBeacon('/told?gone');</script>`,
+  '/inner': `<script>${COMMON} says('inner', location.ancestorOrigins.length)</script>`,
   '/tab': `<!doctype html><title>Tab</title><script>${COMMON} says('tab', toolbar.visible, Boolean(opener))</script>`,
 };
 
@@ -51,6 +53,7 @@ await step('a window comes to the front', page, ['[window 2] @RAISED']);
 await step('and none in front of what the browser asks', page, ['[window] @RAISED', 'stays 400,266,400,300,100,120,false']);
 await step('until that is answered', ['key Escape Escape 27'], ['answered']);
 await step('one that knows nobody is kept on the screen', page, ['[window 3] @OPENED 0 0 1400 134', 'pop 1400,100,1400,134,0,0,false false']);
+await step('a frame that comes into an empty one at once has its document', page, ['[window 4] @OPENED 0 0 1400 900', 'inner 1', '[window 4] @CLOSED']);
 await step('a tab that a popup opens stands beside the others', ['window 2', ...click(100, 100)], ['[window] @RAISED', 'tab true true']);
 await step('F12 and Ctrl+T are for a popup too', ['down Control ControlLeft 17', 'key t KeyT 84', 'up Control ControlLeft 17'], ['[window] @RAISED']);
 await step('its button closes a popup alone', ['close'], ['gone', '[window 2] @CLOSED']);

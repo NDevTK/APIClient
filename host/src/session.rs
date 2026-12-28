@@ -3190,7 +3190,23 @@ impl Session {
             fetch: &mut self.zone,
         };
         let document = self.solving.document(who).clone();
-        let heard = self.solving.hear(who, event, &mut zone);
+        let mut heard = self.solving.hear(who, event, &mut zone);
+        loop {
+            let rest = std::mem::take(&mut heard.rest);
+            self.has_heard(who, &document, heard);
+            if rest.is_empty() {
+                break;
+            }
+            let mut zone = solving::Zone {
+                net: &mut self.net,
+                fetch: &mut self.zone,
+            };
+            heard = self.solving.goes_on(who, rest, &mut zone);
+        }
+    }
+
+    /// Does what the renderer's words come to.
+    fn has_heard(&mut self, who: solving::Who, document: &DocumentRecord, heard: solving::Heard) {
         for (fetch, owed) in heard.owed {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
@@ -3209,15 +3225,11 @@ impl Session {
         for framed in heard.framed {
             self.frames(framed);
         }
-        for mut opened in heard.opened {
-            let then = std::mem::take(&mut opened.then);
+        for opened in heard.opened {
             self.is_opened(opened);
-            for (by, change) in then {
-                self.solving.changes(by, change);
-            }
         }
         if let Some(gone) = heard.gone {
-            self.says_gone(who, &document, &gone);
+            self.says_gone(who, document, &gone);
         }
         let own = self.owner(who.page()).map(|at| &self.views[&at]);
         let own = own.and_then(|view| view.own(who.page()));
