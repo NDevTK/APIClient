@@ -63,10 +63,15 @@ use renderer_xml::Parser as Xml;
 use std::cmp::Ordering;
 use url::Url;
 
+const INITIAL: u16 = 1;
+/// HTML §7.5.1 "create and initialize a Document object", step 2: the window of the `about:blank` is that of the next document too. In Chrome 159
+/// that is so where the navigable had somewhere to go as it was made; an empty one was loaded with that document, and has a window for each.
+const KEPT: u16 = 2;
+
 record! {
     /// HTML §7.3.1 "navigable".
     pub struct Frame = 126 {
-        /// 1 until another document takes the place of the `about:blank` that each begins with.
+        /// `INITIAL` until another document takes the place of the `about:blank` that each begins with, and `KEPT` with it: see there.
         is_initial: u16,
         /// 1 while the document around it waits for this one to be loaded.
         delays: u32,
@@ -155,6 +160,12 @@ const COMES: u16 = 1;
 const FAR: u16 = 2;
 const GONE: u16 = 4;
 const RETIRED: u16 = 8;
+/// Its document is to hear that it goes, with a task that waits.
+const RETIRES: u16 = 32;
+/// With `RETIRES`: another renderer has the next one already.
+const AWAY: u16 = 64;
+/// With `RETIRES`: it is gone itself.
+const LEAVES: u16 = 128;
 /// With `FAR`: what is in there has no use for the wheel.
 const FREE: u16 = 16;
 /// The first of the bits of `scheme` that who runs the page was told last with the size.
@@ -280,9 +291,12 @@ pub fn other(mem: &mut Mem, around: Ref<Frame>, number: u32) -> Ref<Frame> {
     r
 }
 
-/// The container of such a one is gone.
-pub fn leaves(mem: &mut Mem, frame: Ref<Frame>) {
-    mem.edit(frame).is_far |= GONE;
+/// The container of such a one is gone. Whether it is so now: not before its document heard that it goes.
+pub fn leaves(mem: &mut Mem, frame: Ref<Frame>) -> bool {
+    let of = mem.edit(frame);
+    let is_now = of.is_far & RETIRES == 0;
+    of.is_far |= if is_now { GONE } else { LEAVES };
+    is_now
 }
 
 /// A window that is a tab's own has this opener, or none any more.
@@ -573,13 +587,14 @@ pub fn begin_blank(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<
     mem.edit(all).ready = Ready::Complete as u16;
 }
 
-/// The realm that runs is that of the window that the frame, which shows nothing yet, has from now on.
-pub fn shows_here(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+/// The realm that runs is that of the window that the frame, which shows nothing yet, has from now on. `goes`: whether it goes somewhere at once.
+pub fn shows_here(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, goes: bool) {
     let realm = interpreter.realm;
     let proxy = mem.get(realm).global;
     let of = mem.edit(frame);
     (of.realm, of.proxy) = (realm, proxy);
-    (of.is_far, of.is_initial) = (0, 1);
+    of.is_far = 0;
+    of.is_initial = if goes { INITIAL | KEPT } else { INITIAL };
 }
 
 fn start(mem: &Mem, document: Ref<Node>) -> Start {
@@ -786,7 +801,7 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
     }
     let shown = number(interpreter, mem);
     let (frame, new) = mem.make::<Frame>(0);
-    (new.element, new.is_initial, new.shown) = (r, 1, shown);
+    (new.element, new.is_initial, new.shown) = (r, INITIAL, shown);
     let frames = std::mem::take(&mut mem.edit(site).frames).push(mem, value(frame));
     mem.edit(site).frames = frames;
     if given(interpreter, mem, frame).is_alone() {
@@ -798,6 +813,7 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
     match goal(interpreter, mem, r) {
         None => true,
         Some(goal) => {
+            mem.edit(frame).is_initial |= KEPT;
             process(interpreter, mem, frame, goal);
             false
         }
@@ -1001,8 +1017,7 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     if !is_meant || !is_alive(s.mem, frame) {
         return Next::Return(Value::UNDEFINED);
     }
-    let is_told = s.stage() != 0 || of.is_initial != 0;
-    if let Some(realm) = of.realm.some().filter(|_| !is_told) {
+    if let Some(realm) = of.realm.some().filter(|_| s.stage() == 0) {
         let hide = Value::int(web(s.interpreter.store).hide.number());
         return s.run(Machine::InRealm, [realm_value(realm), hide], OWN, 1);
     }
@@ -1361,17 +1376,23 @@ pub fn goes_for_good(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Re
     drop_requests(interpreter, mem, realm);
 }
 
-/// The realm for a document of this number that comes into the navigable, whose container is in another renderer. The object that stood for its
-/// window before stands for this one.
+/// The realm for a document of this number that comes into the navigable, whose container is in another renderer, and whether it has a window that
+/// stays. Else the object that stood for the window before stands for the one of this realm.
 pub fn is_joined(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     (frame, number): (Ref<Frame>, u32),
-) -> Ref<Realm> {
+) -> (Ref<Realm>, bool) {
     debug_assert!(
         mem.get(frame).element.is_none(),
         "one whose container is here shows what that asks for"
     );
+    let of = mem.get(frame);
+    let kept = realm_here(mem, frame).filter(|_| of.is_initial & KEPT != 0);
+    if let Some(realm) = kept {
+        joined(mem, frame, number);
+        return (realm, true);
+    }
     if realm_here(mem, frame).is_some() {
         goes_far(interpreter, mem, frame);
     }
@@ -1382,11 +1403,16 @@ pub fn is_joined(
     }
     let proxy = mem.get(realm).global;
     let of = mem.edit(frame);
-    (of.realm, of.proxy, of.is_far) = (realm, proxy, 0);
-    (of.is_initial, of.shown) = (0, number);
+    (of.realm, of.proxy) = (realm, proxy);
+    joined(mem, frame, number);
+    (realm, false)
+}
+
+fn joined(mem: &mut Mem, frame: Ref<Frame>, number: u32) {
+    let of = mem.edit(frame);
+    (of.is_far, of.is_initial, of.shown) = (0, 0, number);
     (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
     (of.deferred, of.phase) = (0.0, 0);
-    realm
 }
 
 /// Whether what stands for a navigable of another renderer's container is still for one.
@@ -1396,38 +1422,56 @@ pub fn is_known(mem: &Mem, frame: Ref<Frame>) -> bool {
     is_alive(mem, frame) || is_retired && of.outer.some().is_none_or(|of| is_alive(mem, of))
 }
 
-/// Another renderer has the document of a navigable, whose window no script here sees into from now on, or from the end of `retires` on where
-/// that has yet to run.
+/// Another renderer has the document of a navigable, whose window no script here sees into from now on.
 pub fn is_shown_elsewhere(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
-    let of = mem.get(frame);
-    if of.is_far & RETIRED != 0 {
+    if mem.get(frame).is_far & RETIRED != 0 {
         goes_far(interpreter, mem, frame);
-    } else if of.element.is_none() && of.is_far & FAR == 0 {
-        mem.edit(frame).is_far |= COMES;
+    } else if mem.get(frame).is_far & RETIRES != 0 {
+        mem.edit(frame).is_far |= AWAY;
     }
 }
 
-/// The document whose realm runs is none of the navigable in `A` any more, whose next one another renderer has, or nobody, or this one, which may
-/// have shown that by now: it hears that it goes. The window is one that is closed until `is_shown_elsewhere`, and stays that where the container
-/// is gone. The `about:blank` that a window began with goes without a word.
+/// The document whose realm runs is to go: see `retires`.
+pub fn is_to_retire(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let own = current(interpreter, mem);
+    mem.edit(own).is_far |= RETIRES;
+    let given = [value(own), Value::int(mem.get(own).shown as i32)];
+    tasks::queue(interpreter, mem, web(interpreter.store).retires, given);
+}
+
+/// The document of the number in `B`, whose realm runs, is none of the navigable in `A` any more, whose next one another renderer has, or nobody, or
+/// this one, which may have shown that by now: it hears that it goes. The window is one that is closed until `is_shown_elsewhere`, and stays that
+/// where the container is gone.
+///
+/// Residual. Not covered: the `about:blank` that a window begins with goes without a word. The next diff builds: a next document that waits until
+/// the one before it has heard. Absence shows as: no `pagehide` at a window that a script opened and that goes somewhere, as Chrome 159 has one.
 pub fn retires(s: &mut Step<'_, '_>) -> Next {
     let (frame, realm) = (at(s.at(A)), s.interpreter.realm);
+    let of = s.mem.get(frame);
     let is_there = realm_here(s.mem, frame) == Some(realm);
+    if is_there && Value::int(of.shown as i32) != s.at(B) {
+        // Its window is that of the next one.
+        return Next::Return(Value::UNDEFINED);
+    }
     let is_blank = window::visited(s.interpreter, s.mem, "location.href") == "about:blank";
-    let is_initial = is_blank && (!is_there || s.mem.get(frame).is_initial != 0);
+    let is_initial = is_blank && (!is_there || of.is_initial != 0);
     if s.stage() == 0 && !is_initial {
         return s.run(web(s.interpreter.store).hide, [], OWN, 1);
     }
     if !is_there {
         return Next::Return(Value::UNDEFINED);
     }
-    if s.mem.get(frame).is_far & COMES != 0 {
-        goes_far(s.interpreter, s.mem, frame);
-        return Next::Return(Value::UNDEFINED);
-    }
-    s.mem.edit(frame).is_far |= RETIRED;
+    let of = s.mem.edit(frame);
+    let was = of.is_far;
+    of.is_far = was & !(RETIRES | AWAY | LEAVES) | RETIRED;
     drop_requests(s.interpreter, s.mem, realm);
     worker::is_left(s.interpreter, s.mem, realm);
+    if was & AWAY != 0 {
+        goes_far(s.interpreter, s.mem, frame);
+    }
+    if was & LEAVES != 0 {
+        others::is_left(s.interpreter, s.mem, frame);
+    }
     Next::Return(Value::UNDEFINED)
 }
 
@@ -1575,7 +1619,7 @@ fn comes_in(
     frame: Ref<Frame>,
     (address, encoding): (Value, Encoding),
 ) {
-    let is_kept = mem.get(frame).is_initial != 0;
+    let is_kept = mem.get(frame).is_initial & KEPT != 0;
     if !is_kept {
         is_left(mem, frame);
         let of = mem.get(frame);
