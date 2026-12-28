@@ -532,6 +532,10 @@ impl<'s> Pages<'s> {
 
     /// What runs next is of this frame.
     fn enter(&mut self, world: &mut World, frame: Ref<Frame>) {
+        debug_assert!(
+            self.interpreter.path == Self::own_path(world),
+            "a worker's agent enters a document of its page"
+        );
         let realm = world.mem.get(frame).realm;
         world.mem.edit(world.anchor::<Page>()).here = frame;
         self.interpreter.enter_realm(&mut world.mem, realm);
@@ -709,7 +713,7 @@ impl<'s> Pages<'s> {
 
     /// Whether a frame is to come that shows what the person did last.
     pub fn is_awaited(&mut self, world: &mut World) -> bool {
-        self.interpreter.stand(&world.mem, Self::path(world));
+        self.interpreter.stand(&world.mem, Self::own_path(world));
         let here = world.mem.get(world.anchor::<Page>()).here;
         let all = frames::all(&self.interpreter, &world.mem).into_iter();
         let all: Vec<_> = all
