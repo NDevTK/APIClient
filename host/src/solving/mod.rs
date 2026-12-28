@@ -11,6 +11,7 @@
 
 mod again;
 mod composing;
+mod fit;
 mod frames;
 mod left;
 mod pickers;
@@ -79,7 +80,7 @@ pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;
 pub use pointing::Passed;
-use pointing::{Held, Passing};
+use pointing::{Held, Passing, Turned};
 use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
@@ -358,6 +359,8 @@ struct Shown {
     stream: Option<u64>,
     /// Whether its container's page was told that it may have a use for the wheel: see `Input::Holds`.
     is_held: bool,
+    /// How far the wheel was turned for it.
+    turned: Turned,
     /// The cookies that it was told of last.
     cookies: List<Str<LONGEST>, 4096>,
 }
@@ -718,6 +721,11 @@ impl Worker {
 
     /// Gives a document of it the next of its bytes, so many milliseconds after its page began. `last`: nothing comes behind them, and
     /// all were so many before their codings.
+    ///
+    /// Residual. Not covered: that these bytes and the answers to requests come in the order that they came here. The bytes have the moment that
+    /// they came at, and an answer comes so long after its script asked, by the page's clock, as it took: where that clock is behind, an answer
+    /// comes before what came before it. The next diff builds: a visit's clock that is the person's. Absence shows as: a page that has read a
+    /// reply to its last script's fetch() while its `readyState` is `loading` yet.
     fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: Option<u64>) {
         if self.state == State::Ends {
             return;
@@ -1054,6 +1062,7 @@ impl Solving {
                 sizes: page.opens.window.clone(),
                 stream: page.stream,
                 is_held: true,
+                turned: Turned::default(),
                 cookies: page.opens.cookies.clone(),
             };
             let document = self.joins(
@@ -1137,6 +1146,7 @@ impl Solving {
             sizes: sizes.clone(),
             stream: None,
             is_held: true,
+            turned: Turned::default(),
             cookies: List::new(Vec::new()).expect("none"),
         };
         let record = DocumentRecord {
@@ -1326,6 +1336,7 @@ impl Solving {
             sizes: page.opens.window.clone(),
             stream: None,
             is_held: true,
+            turned: Turned::default(),
             cookies: page.opens.cookies.clone(),
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
@@ -1886,6 +1897,9 @@ impl Solving {
             if self.hand.len() == Passing::MOST {
                 self.hand.pop_front();
             }
+            if let OfPointer::Wheel { by } = pointer.act {
+                self.is_turned((id, of), by);
+            }
             self.hand.push_back(Passing {
                 root: (id, of),
                 pointer: pointer.clone(),
@@ -2254,6 +2268,7 @@ impl Solving {
                 sizes,
                 stream: document.stream,
                 is_held: true,
+                turned: Turned::default(),
                 cookies: opens.cookies.clone(),
             };
             let whole = document.stream.is_none().then_some(document.length);
@@ -2489,6 +2504,12 @@ impl Solving {
                 let is_live = |of: &Visited| of.visit.as_ref().map(|of| of.renderer.unsent());
                 let unsent = self.pages.get(&page).and_then(is_live);
                 if unsent.is_some_and(|unsent| unsent > UNREAD) {
+                    if self.windows.is_unread(page)
+                        && let Some(visit) =
+                            self.pages.get_mut(&page).and_then(|of| of.visit.as_mut())
+                    {
+                        visit.renderer.is_unread();
+                    }
                     is_all = false;
                     break;
                 }
@@ -2500,12 +2521,11 @@ impl Solving {
         }
         let owed = std::mem::take(&mut self.windows.ports.owed);
         let mut all: BTreeMap<PageId, u32> = BTreeMap::new();
-        for (page, bytes) in owed {
-            let of = all.entry(page).or_default();
-            *of = of.saturating_add(bytes);
+        for (page, weight) in owed {
+            *all.entry(page).or_default() += weight;
         }
-        for (page, bytes) in all {
-            self.has(page, Input::PostsTaken { bytes });
+        for (page, weight) in all {
+            self.has(page, Input::PostsTaken { weight });
         }
         (!is_all).then(|| Instant::now() + LOOKS)
     }
@@ -2596,23 +2616,39 @@ impl Solving {
         to.filter(|_| own != to)
     }
 
-    /// Tab goes on from this page into a window that another shows, or into what is around one of its own.
+    /// Tab goes on from this page into the window of a frame in it that another shows, or into what is around one of its own.
     pub fn tabs(&mut self, page: PageId, window: Navigable, is_on: bool) {
         let to = match self.windows.shows_document(page, window) {
             Some((shown, _)) if shown == page => self.windows.container(page, window),
-            shown => shown,
+            shown => shown.filter(|_| self.windows.root_around(page, window).is_some()),
         };
         if let Some((page, window)) = to {
             self.has(page, Input::Tabs { window, is_on });
         }
     }
 
-    /// This document of the page has no use for a turn of the wheel.
+    /// This document of the page has no use for a turn of the wheel, which the one around it may have. It says so of no more than the person turned.
     pub fn turns(&mut self, page: PageId, of: Document, by: Place) {
-        let own = self.shown_with(page, of).map(|of| of.window);
-        let container = own.and_then(|own| self.windows.container(page, own));
-        if let Some((page, window)) = container {
+        let shown = self.pages.get_mut(&page).and_then(|page| {
+            let root = page.outer_of(of);
+            page.roots.get_mut(&root)
+        });
+        let Some((own, by)) = shown.and_then(|of| Some((of.window, of.turned.takes(by)?))) else {
+            return;
+        };
+        if let Some((page, window)) = self.windows.container(page, own) {
+            let around = self.windows.root_around(page, window);
+            let around = around.and_then(|around| self.root_at(page, around));
+            self.is_turned((page, around.unwrap_or(DOCUMENT)), by);
             self.has(page, Input::Turns { window, by });
+        }
+    }
+
+    /// The wheel was turned for this document.
+    fn is_turned(&mut self, (page, root): Root, by: Place) {
+        let page = self.pages.get_mut(&page);
+        if let Some(of) = page.and_then(|page| page.roots.get_mut(&root)) {
+            of.turned.adds(by);
         }
     }
 
@@ -3038,6 +3074,7 @@ fn is_heard_of_hidden(event: &Event) -> bool {
                 | ToHost::Gap { .. }
                 | ToHost::Threw { .. }
                 | ToHost::Crashed { .. }
+                | ToHost::Socket { .. }
         ),
         Event::Asked(asked) => asked.frame.is_none(),
         Event::Long(_, long) => {

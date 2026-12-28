@@ -118,6 +118,9 @@ pub struct Node {
     pub content_type: Option<String>,
 }
 
+/// The most nodes that a body is read into, whoever wrote it. A placeholder that no measurement stands behind.
+pub const MOST_NODES: usize = 16 * 1024;
+
 /// A structure: `nodes` starts with the body's own node, and every container is followed by exactly what it holds.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Composed {

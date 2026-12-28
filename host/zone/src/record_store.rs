@@ -364,6 +364,7 @@ mod tests {
             provenance: Provenance::Derived,
             made_up: vec![],
             uncalled: None,
+            is_cut: false,
             strays: 0,
             asked: Default::default(),
             made: None,

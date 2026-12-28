@@ -11,7 +11,7 @@ use crate::memo::Own;
 use crate::motion;
 use crate::pseudo::State;
 use crate::resolver::{Entry, Made, Maker, Resolver, Subject, may_ask, split};
-use crate::rules::{Key, Rules};
+use crate::rules::{Around, Difference, Filter, Found, Key, Rules};
 use crate::scopes::{self, Scopes, Sets};
 use crate::selector::Simple;
 use crate::selector_parser::lowered;
@@ -21,7 +21,7 @@ use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use renderer_dom::{Attributes, Kind, Node, QName, Tree, node, shadow};
 use renderer_heap::{Derived, Heap, Mem, Ref};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::task::Poll;
@@ -129,9 +129,6 @@ struct Walk {
     sets: Sets,
     /// It looks for parts, which may be those of a tree in this one.
     parts: bool,
-    zn: u32,
-    zw: u32,
-    zwhy: &'static str,
 }
 
 impl Walk {
@@ -146,9 +143,6 @@ impl Walk {
             set,
             sets,
             parts: false,
-            zn: 0,
-            zw: 0,
-            zwhy: "",
         }
     }
 
@@ -307,6 +301,55 @@ impl Resolver {
         }
     }
 
+    /// The document goes by these rules from now on, which differ by that from those before.
+    pub fn exchange(&mut self, mem: &Mem, rules: &Scopes, document: Ref<Node>, by: &Difference) {
+        // Nobody knows any more what those said of themselves whose changes are still to be looked at.
+        self.round.changed.any |= !self.memos.exchange(rules.document());
+        self.now = None;
+        let moves = |found: &Found| found.set == 0 && by.number(found.rule) != found.rule;
+        let moved = RefCell::new(Vec::new());
+        self.entries.keep(|r, entry| {
+            let mut all = entry
+                .rules
+                .iter()
+                .chain(entry.pseudo.iter().flat_map(|of| of.iter()));
+            if all.any(moves) {
+                moved.borrow_mut().push(r);
+            }
+            true
+        });
+        // Many elements have the same row, and go on to have it.
+        let mut known: HashMap<*const Found, Arc<[Found]>, Seeded> = HashMap::default();
+        let mut renumber = |all: &mut Arc<[Found]>| {
+            let new = known.entry(all.as_ptr()).or_insert_with(|| {
+                let one = |found: &Found| Found {
+                    rule: match moves(found) {
+                        true => by.number(found.rule),
+                        false => found.rule,
+                    },
+                    ..*found
+                };
+                all.iter().map(one).collect()
+            });
+            std::mem::replace(all, new.clone())
+        };
+        let mut before = Vec::new();
+        for r in moved.into_inner() {
+            let entry = self.entries.entry(r, || unreachable!("it is there"));
+            before.push(renumber(&mut entry.rules));
+            before.extend(entry.pseudo.as_mut().map(&mut renumber));
+        }
+        let Some(root) = children(mem, document).first().copied() else {
+            return;
+        };
+        let sets = rules.of(mem, root);
+        let mut walk = Walk::new(document, None, (sets, 0));
+        walk.deep.push(by.subjects.clone());
+        if !walk.deep[0].is_empty() {
+            self.round.walks.push(walk);
+        }
+    }
+
     /// The shadow tree of the root goes by other rules from now on. `renewed`: the number that those have, if others had it before.
     pub fn restyles(&mut self, mem: &Mem, root: Ref<Node>, renewed: Option<u16>) {
         if let Some(set) = renewed {
@@ -423,15 +466,12 @@ impl Resolver {
         if self.round.is_done() {
             return Poll::Ready(());
         }
-        let zc = renderer_base::zz::cpu();
         loop {
             if work.is_done() {
-                renderer_base::zz::add(20, renderer_base::zz::cpu() - zc);
                 return Poll::Pending;
             }
             // What the changes were of may be gone by now, and nothing goes by it any more.
             if let Some(r) = self.round.nodes.pop() {
-                renderer_base::zz::add(21, 1.0);
                 if of.mem.stands(r) {
                     self.look(rules, of, r);
                 }
@@ -464,7 +504,6 @@ impl Resolver {
                     .is_pending()
                 {
                     self.round.now = Some((r, matches));
-                    renderer_base::zz::add(20, renderer_base::zz::cpu() - zc);
                     return Poll::Pending;
                 }
             } else {
@@ -475,16 +514,6 @@ impl Resolver {
         self.round.climbed.clear();
         self.round.beside.clear();
         self.round.changed = Asks::default();
-        {
-            use renderer_base::zz;
-            zz::add(20, zz::cpu() - zc);
-            let t: Vec<String> = (20..30).map(|at| format!("{:.2}", zz::take(at))).collect();
-            zz::say(&format!(
-                "F at {:.0} ms,changed,matched,again,differ,tried,rest,rows,walked,made {}",
-                zz::now(),
-                t.join(" ")
-            ));
-        }
         Poll::Ready(())
     }
 
@@ -558,7 +587,8 @@ impl Resolver {
         self.look_within(rules, of, r);
         let parent = of.parent(r);
         let Some(entry) = self.entries.get(r).cloned() else {
-            // One that stood there already without being asked for: what it said of itself is not known.
+            // One that stood there already without being asked for: what it said of itself is not known, nor what it had in it.
+            self.round.changed.any = true;
             let siblings = parent.and_then(|parent| self.entries.get(parent));
             let siblings = siblings.map(|entry| entry.children.clone());
             let siblings = siblings.filter(|all| all.contains(&r));
@@ -738,8 +768,6 @@ impl Resolver {
             add(ways, &mut below, &mut beside);
         } else {
             (below, beside) = (Walk::all(r, None, by), Walk::all(r, None, by));
-            below.zwhy = "unknown";
-            beside.zwhy = "unknown";
         }
         memo.forget(r);
         below.forgets = true;
@@ -865,7 +893,9 @@ impl Resolver {
 
     /// Asks an element whether a rule asks something of what is in it, and those beside it whether one asks that of those behind them.
     fn asks(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
-        if self.entries.get(r).is_some() {
+        // Those beside one that nobody asked for may have a style by it.
+        let has_style = |r: &Ref<Node>| self.entries.get(*r).is_some();
+        if has_style(&r) || of.parent(r).as_ref().is_some_and(has_style) {
             let sets = rules.of(of.mem, r);
             for set in sets.iter() {
                 let own = rules.get(set);
@@ -918,13 +948,26 @@ impl Resolver {
         let by_keys = keys.iter().filter_map(|key| asked.get(key));
         let all = asked.values().filter(|_| own.open);
         let all = all.chain(by_keys.filter(|_| !own.open)).flatten();
+        // A name that comes or goes above it is a change of its own.
+        let mut above_it: Option<Filter> = None;
         for above in all {
             if !above.asks.meets(&self.round.changed) {
                 continue;
             }
+            if above.around != Around::default() {
+                let around = above_it.unwrap_or_else(|| {
+                    // Each change was looked at by now, so nothing is lost with a chain of before.
+                    let memo = self.memos.of(rules, of.store, by.1);
+                    let chain = memo.chain(of, r);
+                    memo.get(chain).above
+                });
+                above_it = Some(around);
+                if !around.may_have_all(above.around) {
+                    continue;
+                }
+            }
             // A state that comes up from what is in the element may be the one that it lost.
-            let mut keys = above.itself.keys.iter();
-            let by_state = keys.any(|key| matches!(key, Key::State(_)));
+            let by_state = !above.itself.states.is_empty();
             if by_state || self.has_one(rules, by.1, &above.itself, of, r) {
                 self.mark(r, true);
             }
@@ -965,7 +1008,6 @@ impl Resolver {
         };
         if !self.round.walks.iter().any(is_it) {
             let mut walk = Walk::new(root, None, by);
-            walk.zwhy = "anywhere";
             walk.deep.push(all.clone());
             self.round.walks.push(walk);
         }
@@ -978,81 +1020,16 @@ impl Resolver {
             (has_more || !walk.deep.is_empty() || walk.forgets) && self.entries.get(at).is_some()
         });
         walk.at = walk.next(of.mem, enters);
-        renderer_base::zz::add(28, 1.0);
         let Some((r, depth)) = walk.at else {
-            if walk.zn >= 60 || walk.zw >= 500 {
-                let class = |r: Ref<Node>| {
-                    if !of.mem.stands(r) || !of.mem.get(r).is_a(Kind::Element) {
-                        return "-".to_owned();
-                    }
-                    let own = Attributes::find(
-                        of.mem,
-                        node::attributes(of.mem, r),
-                        QName::plain(Name::CLASS),
-                    );
-                    let own =
-                        own.map(|v| renderer_js::text::whole(of.store, of.mem, v).to_string());
-                    format!(
-                        "{}.{}",
-                        of.store.text(of.mem.get(r).name().local_name(of.store)),
-                        own.unwrap_or_default().chars().take(80).collect::<String>()
-                    )
-                };
-                let keys = |of_it: &Subjects| {
-                    let one = |key: &Key| match key {
-                        Key::Id(n) => format!("#{}", of.store.text(*n)),
-                        Key::Class(n) => format!(".{}", of.store.text(*n)),
-                        Key::Tag(n) => format!("{}", of.store.text(*n)),
-                        Key::Attribute(n) => format!("[{}]", of.store.text(*n)),
-                        Key::State(state) => format!(":{state:?}"),
-                        Key::Any => "*".to_owned(),
-                        _ => "?".to_owned(),
-                    };
-                    format!(
-                        "any {} {}: {}",
-                        of_it.any,
-                        of_it.keys.len(),
-                        of_it
-                            .keys
-                            .iter()
-                            .take(12)
-                            .map(one)
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    )
-                };
-                renderer_base::zz::say(&format!(
-                    "w at {:.0} marks {} walked {} forgets {} why {} root {} behind {} near {} deep {}",
-                    renderer_base::zz::now(),
-                    walk.zn,
-                    walk.zw,
-                    walk.forgets,
-                    walk.zwhy,
-                    class(walk.root),
-                    walk.behind.map_or("none".to_owned(), class),
-                    walk.near
-                        .iter()
-                        .map(|(d, s)| format!("{d}>{}", keys(s)))
-                        .collect::<Vec<_>>()
-                        .join(" | "),
-                    walk.deep
-                        .iter()
-                        .map(|s| keys(s))
-                        .collect::<Vec<_>>()
-                        .join(" | "),
-                ));
-            }
             return;
         };
         self.round.counts[1] += 1;
-        walk.zw += 1;
         if self.entries.get(r).is_some() {
             let near = walk.near.iter().filter(|(near, _)| *near == depth);
             let near = near.map(|(_, all)| all);
             let set = rules.get(walk.set);
             let mut all = near.chain(&walk.deep);
             if all.any(|all| self.has_one(set, walk.set, all, of, r)) {
-                walk.zn += 1;
                 self.mark(r, true);
             }
             if walk.forgets {
@@ -1074,37 +1051,43 @@ impl Resolver {
         of: Matching<'_>,
         r: Ref<Node>,
     ) -> bool {
-        if all.any || all.keys.is_empty() {
-            return all.any;
+        if all.any {
+            return true;
         }
         let has = |key: Key| all.keys.contains(&key);
-        let tag = of.mem.get(r).name().local_name(of.store);
-        if has(Key::Tag(lowered(of.store, tag))) {
-            return true;
-        }
-        let mut keys = Vec::new();
-        let memo = self.memos.of(rules, of.store, set);
-        match memo.given(r) {
-            Some(chain) if chain.open => return true,
-            Some(chain) => chain.keys(|key| keys.push(key)),
-            None => {
-                let own = memo.own(of, r);
-                if own.open {
-                    return true;
+        if !all.keys.is_empty() {
+            let memo = self.memos.of(rules, of.store, set);
+            match memo.given(r) {
+                Some(chain) => {
+                    let classes = chain.classes.iter();
+                    if chain.open
+                        || has(Key::Tag(chain.tag))
+                        || chain.id.is_some_and(|id| has(Key::Id(id)))
+                        || { classes }.any(|class| has(Key::Class(*class)))
+                    {
+                        return true;
+                    }
                 }
-                own.keys(&mut keys);
+                None => {
+                    let own = memo.own(of, r);
+                    let tag = of.mem.get(r).name().local_name(of.store);
+                    let mut keys = vec![Key::Tag(lowered(of.store, tag))];
+                    own.keys(&mut keys);
+                    if own.open || keys.into_iter().any(has) {
+                        return true;
+                    }
+                }
             }
         }
-        if keys.into_iter().any(has) {
-            return true;
-        }
-        let mut attributes = Attributes::all(of.mem, node::attributes(of.mem, r));
-        attributes
-            .any(|(name, _)| has(Key::Attribute(lowered(of.store, name.local_name(of.store)))))
-            || all.keys.iter().any(|key| match key {
-                Key::State(State::Root) => of.is_root(r),
-                Key::State(state) => of.elements.is(r, *state),
-                _ => false,
+        let is_asked = |name: QName| {
+            let name = lowered(of.store, name.local_name(of.store));
+            all.attributes.contains(&name)
+        };
+        !all.attributes.is_empty()
+            && Attributes::all(of.mem, node::attributes(of.mem, r)).any(|(name, _)| is_asked(name))
+            || all.states.iter().any(|state| match state {
+                State::Root => of.is_root(r),
+                state => of.elements.is(r, *state),
             })
     }
 
@@ -1128,10 +1111,9 @@ impl Resolver {
             return;
         };
         let mut walk = Walk::new(root, None, (sets, set));
-        let keys = [Key::Attribute(of.store.name("part"))];
         walk.deep.push(Arc::new(Subjects {
-            any: false,
-            keys: keys.into_iter().collect(),
+            attributes: vec![of.store.name("part")],
+            ..Subjects::default()
         }));
         walk.parts = true;
         self.round.walks.push(walk);
@@ -1164,13 +1146,11 @@ impl Resolver {
             };
             self.now = None;
             self.round.counts[0] += 1;
-            renderer_base::zz::add(22, 1.0);
             split(rules, found)
         } else {
             (old.rules.clone(), old.pseudo.clone())
         };
         work.charge(8);
-        renderer_base::zz::add(23, 1.0);
         let asked = Cell::new(pseudo.as_ref().is_some_and(|all| may_ask(rules, all)));
         let subject = Subject {
             rules,
@@ -1202,7 +1182,6 @@ impl Resolver {
         }
         let is_same = Arc::ptr_eq(&style, &old.style) && Arc::ptr_eq(&passed, &old.passed);
         if !is_same {
-            renderer_base::zz::add(24, 1.0);
             self.round.anew |= parent.is_none();
             if node::has_shadows(of.mem, of.mem.get(r).owner()) {
                 for heir in scopes::heirs(of, r) {

@@ -479,7 +479,6 @@ impl<'s> Interpreter<'s> {
         if follows && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v))) {
             return self.lift(mem, callee, this, given).map(Some);
         }
-        let _zm = renderer_base::zz::member(number.as_int().expect("a number") as usize);
         let mut converted = Vec::new();
         if native.is_pure() {
             let original = this;

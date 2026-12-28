@@ -98,6 +98,25 @@ impl Known {
         self.layers().find_map(|layer| layer.lists.get(text))
     }
 
+    /// The same in one layer, with no rules found for any.
+    fn without_rows(&self) -> Known {
+        let layers: Vec<&Known> = self.layers().collect();
+        let mut all = Known::default();
+        for layer in layers.into_iter().rev() {
+            all.chains.extend(layer.chains.iter().map(|chain| Chain {
+                row: OnceLock::new(),
+                ..chain.clone()
+            }));
+            let numbers = layer.numbers.iter();
+            all.numbers
+                .extend(numbers.map(|(link, number)| (link.clone(), *number)));
+            let lists = layer.lists.iter();
+            all.lists
+                .extend(lists.map(|(text, list)| (text.clone(), list.clone())));
+        }
+        all
+    }
+
     fn weight(&self) -> usize {
         self.chains.len() + self.lists.len()
     }
@@ -186,6 +205,15 @@ impl Memo {
             chained: false,
             ..Memo::new(heap, store, &Rules::default())
         }
+    }
+
+    /// The same for other rules, if a chain says to them what it said to those before.
+    pub(crate) fn under(self, rules: &Rules) -> Option<Memo> {
+        let is_same = self.attributes == *rules.asked_around();
+        is_same.then(|| Memo {
+            known: Arc::new(self.known.without_rows()),
+            ..self
+        })
     }
 
     /// The tree changed, or an attribute or a text in it. What is known of a chain stays.

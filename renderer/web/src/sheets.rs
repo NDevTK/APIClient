@@ -844,7 +844,6 @@ pub fn back(interpreter: &mut Interpreter<'_>, mem: &mut Mem, beside: &Beside) {
 
 /// The styles of the page's document as it is now.
 pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
-    let _zs = renderer_base::zz::scope(1);
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
     let sizes = window::sizes(interpreter, mem);
@@ -899,12 +898,16 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let schemes = scheme::of_page(interpreter.store, mem, document, sizes.prefers_dark);
     let faces = fonts::of_page(interpreter, mem);
     let fonts = fonts_of(interpreter, &faces);
-    let stand = changed.as_ref().zip(old.as_ref()).filter(|(changed, old)| {
+    // Those that may go on under other rules.
+    let near = changed.as_ref().zip(old.as_ref()).filter(|(_, old)| {
         old.base.as_deref() == base.as_ref()
             && old.is_quirky == is_quirky
             && old.schemes == schemes
             && old.fonts == fonts
-            && old.adopted == adopted
+            && !held(&old.resolver).is_full()
+    });
+    let stand = near.filter(|(changed, old)| {
+        old.adopted == adopted
             && !old.has_other_sheets(mem, None, (&old.owners, &old.adopted.sheets), changed)
     });
     let (rules, maker, base, owners) = match stand {
@@ -927,39 +930,17 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 schemes,
                 ..Environment::default()
             };
-            let (rules, maker) = set(interpreter, used, environment, sizes);
+            let near = near.map(|(_, old)| &**old);
+            let (rules, maker) = set(interpreter, used, environment, (sizes, near));
             (rules, maker, base, owners.into())
         }
     };
-    let is_alike =
-        |old: &Arc<Styled>| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full();
-    if let Some(old) = &old {
-        if !(changed.is_some() && is_alike(old)) {
-            let is_full = held(&old.resolver).is_full();
-            renderer_base::zz::say(&format!(
-                "U at {:.0} sizes {} examples {} full {} rules {} base {} quirks {} schemes {} fonts {} adopted {} others {} sheets {}",
-                renderer_base::zz::now(),
-                old.sizes == sizes,
-                old.boxes.took_examples(),
-                is_full,
-                Arc::ptr_eq(&old.rules, &rules),
-                old.base.as_deref() == base.as_deref(),
-                old.is_quirky == is_quirky,
-                old.schemes == schemes,
-                old.fonts == fonts,
-                old.adopted == adopted,
-                changed.as_ref().map_or(9, |changed| old.has_other_sheets(
-                    mem,
-                    None,
-                    (&old.owners, &old.adopted.sheets),
-                    changed
-                ) as u32),
-                old.rules.sheets().len() == rules.sheets().len(),
-            ));
-        }
-    }
+    let by = near.filter(|(_, old)| !Arc::ptr_eq(&old.rules, &rules));
+    let by = by.map(|(_, old)| rules.since(&old.rules));
+    let is_kept = near.is_some() && by.as_ref().is_none_or(Option::is_some);
+    let by = by.flatten();
     let old = match old {
-        Some(old) if changed.is_some() && is_alike(&old) => Some(old),
+        Some(old) if is_kept => Some(old),
         Some(old) => {
             before = Some(Arc::new(held(&old.resolver).past()));
             None
@@ -984,7 +965,11 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let kept = old.as_ref().filter(|old| old.faces == faces);
     let boxes = Making::new(layouts, kept.map(|old| &old.boxes));
     let mut scopes = match &old {
-        Some(old) => old.scopes.clone(),
+        Some(old) => {
+            let mut scopes = old.scopes.clone();
+            scopes.exchange(rules.clone());
+            scopes
+        }
         None => Scopes::new(rules.clone()),
     };
     let mut others = Vec::new();
@@ -1011,6 +996,9 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             }
             resolver.changed(changed.into_iter().map(|(r, _)| r));
             resolver.restyled(restyled);
+            if let Some(by) = &by {
+                resolver.exchange(mem, &scopes, document, by);
+            }
             for (root, renewed) in others {
                 resolver.restyles(mem, root, renewed);
             }
@@ -1227,12 +1215,13 @@ fn shares(face: &Face) -> Shares {
     }
 }
 
-/// The rules of some sheets for a document, and what makes styles of them.
+/// The rules of some sheets for a document, and what makes styles of them: what did for those before, where they are for the same page and
+/// differ by selectors alone, so that a style that says the same is the same.
 fn set(
     interpreter: &mut Interpreter<'_>,
     used: Vec<Used>,
     environment: Environment,
-    sizes: Window,
+    (sizes, near): (Window, Option<&Styled>),
 ) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
     let sheets: Vec<_> = used.iter().map(place).collect();
     let store = interpreter.store;
@@ -1243,12 +1232,16 @@ fn set(
         None => {
             sets.truncate(SETS - 1);
             let rules = Arc::new(Rules::new(used, &media::machine(sizes)));
-            let maker = Maker::new(store, &rules, environment.clone());
+            let near = near.filter(|old| rules.since(&old.rules).is_some());
+            let maker = near.map(|old| old.maker.clone()).unwrap_or_else(|| {
+                let new = Maker::new(store, &rules, environment.clone());
+                Arc::new(Mutex::new(new))
+            });
             Set {
                 sheets,
                 environment,
                 rules,
-                maker: Arc::new(Mutex::new(maker)),
+                maker,
             }
         }
     };
@@ -1351,7 +1344,6 @@ impl Styled {
 
     /// `Resolver::take_told`, once all changes are followed up.
     pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Vec<Ref<Node>>>> {
-        let _zs = renderer_base::zz::scope(2);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         let step = resolver.follow(&mut maker, &self.scopes, of, work);
@@ -1371,7 +1363,6 @@ impl Styled {
 
     /// Has what the changes reach made again.
     pub fn follow(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<()> {
-        let _zs = renderer_base::zz::scope(2);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         resolver.follow(&mut maker, &self.scopes, of, work)
@@ -1542,7 +1533,6 @@ impl Styled {
         pseudo: Option<Pseudo>,
         work: &mut Work,
     ) -> Poll<Arc<Style>> {
-        let _zs = renderer_base::zz::scope(2);
         let of = self.matching(answers);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let style = resolver.style(&mut maker, &self.scopes, of, element, work);

@@ -248,8 +248,9 @@ impl NavigationController {
         if address.len() > MAX_URL_CHARS {
             return false;
         }
+        // The first empty document of a tab that a page opened is at none, and what comes next takes its place.
         let Some(current) = self.current else {
-            unreachable!("a document stands at an entry");
+            return false;
         };
         let at = match how {
             Within::Pushed => {
@@ -342,6 +343,13 @@ mod tests {
     fn addresses(history: &NavigationController) -> Vec<&str> {
         let entries = history.entries.iter();
         entries.map(|entry| &entry.address[..]).collect()
+    }
+
+    #[test]
+    fn a_document_at_no_entry_stands_at_none() {
+        let mut history = NavigationController::default();
+        assert!(!history.stands("a:1".to_owned(), Vec::new(), Within::Replaced));
+        assert_eq!(history.current_url(), None);
     }
 
     #[test]
