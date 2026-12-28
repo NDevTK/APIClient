@@ -29,6 +29,9 @@ pub enum Command {
     Location,
     /// The text of the clipboard into what has the keys: the browser's part of an editing command, since no page reads that.
     Paste,
+    /// The bar that finds words in the page, and its next place, or the one before.
+    Find,
+    FindNext(bool),
     FullScreen,
     /// The solver panel, which stands where Chrome's developer tools do.
     Panel,
@@ -65,6 +68,8 @@ impl Command {
                 ("r", _) => Command::Reload,
                 ("l", _) => Command::Location,
                 ("v", _) => Command::Paste,
+                ("f", _) => Command::Find,
+                ("g", _) => Command::FindNext(true),
                 (_, "F5" | "BrowserRefresh") => Command::ReloadAnew,
                 (_, "Tab" | "PageDown") => Command::Beside(1),
                 (_, "PageUp") => Command::Beside(-1),
@@ -73,6 +78,7 @@ impl Command {
             (true, false, true) => match (letter, code) {
                 ("t", _) => Command::RestoreTab,
                 ("v", _) => Command::Paste,
+                ("g", _) => Command::FindNext(false),
                 ("w", _) => Command::CloseWindow,
                 ("r", _) => Command::ReloadAnew,
                 (_, "Tab") => Command::Beside(-1),
@@ -89,11 +95,13 @@ impl Command {
             },
             (false, false, true) => match code {
                 "Insert" => Command::Paste,
+                "F3" => Command::FindNext(false),
                 "F5" | "BrowserRefresh" => Command::ReloadAnew,
                 _ => return None,
             },
             (false, false, false) => match code {
                 "Escape" => Command::Stop,
+                "F3" => Command::FindNext(true),
                 "F5" | "BrowserRefresh" => Command::Reload,
                 "BrowserBack" => Command::Back,
                 "BrowserForward" => Command::Forward,
@@ -124,7 +132,7 @@ impl Command {
     pub fn repeats(self) -> bool {
         matches!(
             self,
-            Command::Beside(_) | Command::MovesTab(_) | Command::Paste
+            Command::Beside(_) | Command::MovesTab(_) | Command::Paste | Command::FindNext(_)
         )
     }
 }
@@ -168,6 +176,8 @@ mod tests {
             ("Ctrl+Digit0", None),
             ("Ctrl+KeyV", Some(Command::Paste)),
             ("Shift+Insert", Some(Command::Paste)),
+            ("Ctrl+KeyF", Some(Command::Find)),
+            ("Shift+F3", Some(Command::FindNext(false))),
             ("F5", Some(Command::Reload)),
             ("Shift+F5", Some(Command::ReloadAnew)),
             ("Ctrl+F5", Some(Command::ReloadAnew)),

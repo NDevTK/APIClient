@@ -509,6 +509,19 @@ impl<'a> Laid<'a> {
         }
     }
 
+    /// Which units of its lines these are of a text or of a field's, or none where they stand in no lines any more.
+    pub fn units_of(self, r: Ref<Node>, part: [u32; 2]) -> Option<(&'a Inline, [u32; 2])> {
+        if self.mem.get(r).is_a(Kind::Element) {
+            let inline = self.field_lines(r)?.inline;
+            let most = inline.units.len() as u32;
+            return Some((inline, part.map(|at| at.min(most))));
+        }
+        let inline = self.lines_of(r)?;
+        let places = text_places(self, r, inline, self.boxes.items(r)?)?;
+        let last = places.len().checked_sub(1)?;
+        Some((inline, part.map(|at| places[(at as usize).min(last)])))
+    }
+
     /// cssom-view-1 §8 of a Range: the rectangles of a text's units from the one to before the other, one for each line that they go through,
     /// from a corner on the page. As Chrome 159 has it, pieces that the units only touch count where they are in none, and a part of a
     /// piece goes from the 64th of a pixel before its first unit.
