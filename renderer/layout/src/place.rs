@@ -609,6 +609,11 @@ impl<'a> Laid<'a> {
                 if from > end || to < start || start == end {
                     continue;
                 }
+                // All of it is where the line has it, however wide its letters are.
+                if from <= start && to >= end && from < to {
+                    full.push(rect([at, size]));
+                    continue;
+                }
                 let (from, to) = (from.max(start), to.min(end));
                 let widths = advances(style, &texts.of.units, piece.units());
                 let widths = widened(texts.lines, start, widths);
