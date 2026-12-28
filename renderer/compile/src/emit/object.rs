@@ -1,9 +1,9 @@
 //! Literals of objects, arrays and templates, and functions as values.
 
 use super::{Emitter, Task};
-use renderer_content::code::{Form, Literal, Math, Member, Op, Prefix, Reg};
+use renderer_content::code::{Literal, Math, Member, Op, Prefix, Reg};
 use renderer_content::store::Name;
-use renderer_content::tree::{At, Declared, FunctionKind, List, Node, PropertyKind};
+use renderer_content::tree::{At, Declared, List, Node, PropertyKind};
 use renderer_heap::Value;
 
 /// Properties of a literal that are made at once, each value in a cell.
@@ -11,14 +11,7 @@ const AT_ONCE: u32 = 60;
 
 impl Emitter<'_> {
     pub(super) fn closure(&mut self, function: u32, to: Reg) {
-        let of = &self.script.functions[function as usize];
-        let form = match (of.generator, of.is_async) {
-            (true, false) => Form::Generator,
-            (true, true) => Form::AsyncGenerator,
-            (false, true) => Form::Async,
-            (false, false) if of.kind == FunctionKind::Normal => Form::Normal,
-            (false, false) => Form::Plain,
-        };
+        let form = self.script.functions[function as usize].form();
         self.emit(Op::Closure {
             to,
             form,
@@ -185,14 +178,20 @@ impl Emitter<'_> {
         let free = self.free;
         let array = self.take();
         let mut tasks = Vec::new();
-        self.elements_into(list, array, &mut tasks);
+        self.elements_into(list, array, false, &mut tasks);
         tasks.extend([Task::Emit(Op::Move { to, from: array }), Task::Free(free)]);
         self.plan(&tasks);
     }
 
     /// An array of these elements into the cell: ECMAScript §13.2.4.1 Runtime Semantics: ArrayAccumulation, and
     /// §13.3.8.1 ArgumentListEvaluation of arguments with a spread.
-    pub(super) fn elements_into(&mut self, list: List, array: Reg, tasks: &mut Vec<Task>) {
+    pub(super) fn elements_into(
+        &mut self,
+        list: List,
+        array: Reg,
+        calls: bool,
+        tasks: &mut Vec<Task>,
+    ) {
         let from = self.free as Reg;
         let plain = self
             .items(list)
@@ -217,12 +216,19 @@ impl Emitter<'_> {
                 at: first,
                 array,
                 value: from,
+                calls,
             });
         }
     }
 
     /// Adds an element to an array, and then those behind it.
-    pub(super) fn push_element(&mut self, list: List, at: u32, array: Reg, value: Reg) {
+    pub(super) fn push_element(
+        &mut self,
+        list: List,
+        at: u32,
+        [array, value]: [Reg; 2],
+        calls: bool,
+    ) {
         let Some(&item) = self.items(list).get(at as usize) else {
             return;
         };
@@ -231,10 +237,16 @@ impl Emitter<'_> {
             at: at + 1,
             array,
             value,
+            calls,
         };
         if let Node::Spread(from) = self.node(item) {
             let add = Op::AppendAll { array, from: value };
-            return self.plan(&[Task::Value(from, value), Task::Emit(add), more]);
+            self.plan(&[more]);
+            // An error stands at the operand in an array, and at the call in a call.
+            if !calls {
+                self.place = self.script.places[self.script.bare(from) as usize];
+            }
+            return self.plan(&[Task::Value(from, value), Task::Emit(add)]);
         }
         let item = self.element(list, at, value);
         self.plan(&[item, Task::Emit(Op::Push { array, value }), more]);
@@ -322,6 +334,12 @@ impl Emitter<'_> {
                 let object = self.operand(object, &[key], &mut tasks);
                 let key = self.operand(key, &[], &mut tasks);
                 tasks.push(Task::Emit(Op::Delete { to, object, key }));
+            }
+            Node::Identifier {
+                name: Name::THIS | Name::NEW_TARGET,
+                ..
+            } => {
+                return self.emit_constant(to, Value::TRUE);
             }
             Node::Identifier { name, .. } => {
                 if self.binding(a).is_some() {

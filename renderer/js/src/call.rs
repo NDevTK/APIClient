@@ -6,9 +6,9 @@ use crate::builtins::{Call, Home, Role, Run, Stop};
 use crate::codes;
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
-use crate::machine::{self, A, B, C, D, Machine, Next, Step, native, operands};
+use crate::machine::{self, A, B, C, D, Machine, Next, OWN, Step, native, operands};
 use crate::need;
-use crate::object::{Class, Elements, Object, ObjectValue, Row, function};
+use crate::object::{Class, Elements, Object, ObjectValue, Row, function, tag};
 use crate::operate::{self, Fault};
 use crate::property::{Got, Key};
 use crate::reads::{self, Read};
@@ -158,7 +158,10 @@ impl<'s> Interpreter<'s> {
                         call.callee = known;
                         continue;
                     }
-                    if call.constructs() || self.is_of_page(mem, call.callee) {
+                    if call.constructs()
+                        || self.is_of_page(mem, call.callee)
+                        || spot::is_of_scope(self.store, mem, call.callee)
+                    {
                         let row = call.arguments.row(mem);
                         let given = [call.callee, call.this, call.new_target, row];
                         return Leave::Call(Machine::CallUnknown, operands(given));
@@ -208,6 +211,11 @@ impl<'s> Interpreter<'s> {
                     let row = call.arguments.row(mem);
                     let given = [call.callee, call.this, call.new_target, row];
                     return Leave::Call(Machine::ProxyCall, operands(given));
+                }
+                Class::Json if spot::is_of_scope(self.store, mem, call.callee) => {
+                    let row = call.arguments.row(mem);
+                    let given = [call.callee, call.this, call.new_target, row];
+                    return Leave::Call(Machine::CallUnknown, operands(given));
                 }
                 _ => return self.not_callable(mem, &call),
             }
@@ -277,7 +285,11 @@ impl<'s> Interpreter<'s> {
         if !call.constructs() {
             if code.class {
                 let name = self.store.text(code.name);
-                let text = format!("Class constructor {name} cannot be invoked without 'new'");
+                let text = if code.name == Name::EMPTY {
+                    "Class constructors cannot be invoked without 'new'".to_owned()
+                } else {
+                    format!("Class constructor {name} cannot be invoked without 'new'")
+                };
                 return Leave::Throw(self.type_error(mem, &text));
             }
         } else if !code.constructs {
@@ -551,6 +563,11 @@ impl<'s> Interpreter<'s> {
         new_target: Value,
         given: &[Value],
     ) -> Stop {
+        if fault == Fault::This {
+            let name = self.method_name(mem, Value::object(callee));
+            let text = format!("{name} called on null or undefined");
+            return Stop::Throw(self.type_error(mem, &text));
+        }
         if fault != Fault::Object {
             return match self.fault(mem, fault) {
                 Ok(thrown) => Stop::Throw(thrown),
@@ -707,6 +724,9 @@ impl<'s> Interpreter<'s> {
                 | Next::Host { .. }
                 | Next::Trace { .. }
                 | Next::Caller { .. }
+                | Next::Activation { .. }
+                | Next::Wait { .. }
+                | Next::NotIterable { .. }
                 | Next::Throw(_)
                 | Next::Invoke(_)
                 | Next::Tail(_)
@@ -920,6 +940,17 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
             }
             (true, at)
         }
+        Op::Use { of, .. } => {
+            frame[of as usize] = value;
+            return;
+        }
+        Op::Dispose { to, at, .. } => {
+            if value != Value::HOLE {
+                frame[to as usize] = value;
+                return;
+            }
+            (true, at)
+        }
         Op::StepOr { to, iterator } => {
             let done = value == Value::HOLE;
             frame[to as usize] = if done { Value::UNDEFINED } else { value };
@@ -957,9 +988,39 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
     }
 }
 
+/// The host's call that asks which function of the page it is that a name is called by which nothing says: a `Row` of it and its `this`, or
+/// undefined.
+pub const WHOSE: &str = "whose";
+
 /// Calls an unknown whose example is a function of the page, or makes an object by one: the path is asked whether it is that function. The
 /// function, `this`, new.target and a `Row` of the arguments.
+///
+/// One that stands in the scopes around a function that nobody made is the page's own that has its name, where the host says one, and else gives
+/// a member `()` of it, which is sought as all else there is. It is taken to do nothing then, and to give the same at each call.
 pub fn call_of_page(s: &mut Step<'_, '_>) -> Next {
+    match s.stage() {
+        0 if spot::is_of_scope(s.interpreter.store, s.mem, s.at(A)) => {
+            let whose = Value::name(s.interpreter.store.name(WHOSE).0);
+            return s.run(Machine::Host, [whose, s.at(A)], OWN, 1);
+        }
+        1 => {
+            let own = s.at(OWN).as_handle::<{ tag::STATE }, Row>();
+            let own = own.map(|own| *s.mem.get(own).cells);
+            let own = own.filter(|_| s.at(C) == Value::UNDEFINED);
+            if let Some([callee, this]) = own.map(|own| [0, 1].map(|i| own.get(s.mem, i))) {
+                return Next::Tail(Invoke {
+                    callee: callee.expect("a function"),
+                    this: this.expect("and what has it"),
+                    new_target: Value::UNDEFINED,
+                    arguments: Args::of_row(s.mem, s.at(D)),
+                });
+            }
+            let gives = s.interpreter.store.name("()");
+            return s.get_name(s.at(A), gives, OWN, 2);
+        }
+        2 => return Next::Return(s.at(OWN)),
+        _ => {}
+    }
     let (callee, this, row) = (s.at(A), s.at(B), s.at(D));
     let new_target = s.at(C);
     let example = unknown::example(s.mem, callee);

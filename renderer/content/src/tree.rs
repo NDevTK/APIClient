@@ -1,6 +1,7 @@
 //! What a text says: the parser's result and the compiler's input. Nodes are numbers into one table, children before
 //! their parents, so that a pass over a tree of any depth is a loop.
 
+use crate::code::Form;
 use crate::code::{Compare, Math};
 use crate::store::Name;
 use renderer_regexp::Program;
@@ -462,6 +463,17 @@ pub struct Function {
 }
 
 impl Function {
+    /// What a value of it is made as.
+    pub fn form(&self) -> Form {
+        match (self.generator, self.is_async) {
+            (true, false) => Form::Generator,
+            (true, true) => Form::AsyncGenerator,
+            (false, true) => Form::Async,
+            (false, false) if self.kind == FunctionKind::Normal => Form::Normal,
+            (false, false) => Form::Plain,
+        }
+    }
+
     /// Whether it has [[Construct]]: ECMAScript §10.2.5 MakeConstructor and §10.2.6 MakeClassConstructor.
     pub fn constructs(&self) -> bool {
         match self.kind {
@@ -632,6 +644,35 @@ impl Tree {
     }
 
     /// The node inside of any parentheses.
+    /// Where a value begins that is iterated, to an error of that.
+    pub fn begins(&self, at: At) -> u32 {
+        let mut at = self.bare(at);
+        while let Node::Member { object, .. } | Node::Index { object, .. } = self.node(at) {
+            at = self.bare(object);
+        }
+        self.places[at as usize]
+    }
+
+    /// Where an object pattern stands to an error of what it takes apart: at the first of its targets whose key the text has.
+    pub fn apart_place(&self, pattern: At) -> u32 {
+        let first = match self.node(pattern) {
+            Node::ObjectPattern(list) => self.items(list).first(),
+            node => unreachable!("{node:?} is no object pattern"),
+        };
+        let at = match first.map(|at| self.node(*at)) {
+            Some(Node::Property { key, value, .. })
+                if !matches!(self.node(key), Node::Computed(_)) =>
+            {
+                match self.node(value) {
+                    Node::Default { target, .. } => target,
+                    _ => value,
+                }
+            }
+            _ => pattern,
+        };
+        self.places[at as usize]
+    }
+
     pub fn bare(&self, mut at: At) -> At {
         while let Node::Group(inner) = self.node(at) {
             at = inner;

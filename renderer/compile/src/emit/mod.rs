@@ -3,6 +3,7 @@
 //! then it has one of an environment, which the scope's entry makes (`plan.rs`).
 
 use crate::plan::IN_FRAME;
+use dispose::Disposal;
 use renderer_base::{Numbered, Work};
 use renderer_content::code::{
     self, Code, Compare, Handler, Literal, Math, Op, Place, Reg, SPREADS, cell,
@@ -19,6 +20,7 @@ use std::ops::{Deref, DerefMut};
 
 mod ask;
 mod class;
+mod dispose;
 mod iterate;
 mod object;
 mod pattern;
@@ -58,10 +60,11 @@ enum Task {
         key: Reg,
         value: Reg,
     },
-    /// Gives a binding its first value.
+    /// Gives a binding its first value. `from`: the expression that a declaration has it from, or 0.
     Initialize {
         target: At,
         value: Reg,
+        from: At,
     },
     /// The same of a function's name, which no object of a `with` is asked for.
     Bind {
@@ -81,6 +84,8 @@ enum Task {
         to: Reg,
     },
     EndLoop,
+    /// What the statement has as its value so far, if anyone asks for it, counts no more.
+    NoCompletion,
     /// What is around ends here, and its throws go on at the label.
     EndRegion {
         to: Label,
@@ -121,6 +126,24 @@ enum Task {
         at: u32,
         array: Reg,
         value: Reg,
+        /// They are the arguments of a call.
+        calls: bool,
+    },
+    /// The turns of a `for` whose first part ran.
+    Turns {
+        scope: u32,
+        list: List,
+        jump: u32,
+    },
+    /// The resources of the scope that is open are disposed of where it closes.
+    OpenDisposal {
+        is_async: bool,
+    },
+    CloseDisposal,
+    Dispose(Disposal),
+    Use {
+        value: Reg,
+        is_async: bool,
     },
     Delete {
         a: At,
@@ -305,6 +328,8 @@ pub struct State {
     /// Each with the place of the node it is a part of.
     tasks: Vec<(Task, u32)>,
     around: Vec<Around>,
+    /// The scopes that are open whose resources are disposed of.
+    disposals: Vec<Disposal>,
     /// Where each optional chain that is open goes on when it ends early.
     chains: Vec<Label>,
     /// The first free cell, and the most there ever were in use.
@@ -400,7 +425,6 @@ impl DerefMut for Emitter<'_> {
 }
 
 // What the compiler does not have yet, where more than one place finds it.
-const USING: &str = "`using` is not compiled yet: disposal where a scope ends";
 
 impl Emitter<'_> {
     /// Plans the function: its parameters' cells, and then its body.
@@ -485,6 +509,10 @@ impl Emitter<'_> {
             self.completion = self.take();
         }
         let mut tasks = Vec::new();
+        if function.kind == FunctionKind::Eval {
+            // What declares in the function around it had the cell.
+            tasks.push(Task::NoCompletion);
+        }
         let sloppy = !function.strict
             && !matches!(
                 function.kind,
@@ -564,7 +592,7 @@ impl Emitter<'_> {
             let to = self.promise;
             tasks.extend([Task::Emit(Op::Generate { to }), Task::Place(from)]);
         }
-        tasks.extend(body);
+        tasks.extend(self.disposing(function.body_scope, body));
         let result = match self.completion {
             0 => self.undefined,
             completion => completion,
@@ -612,7 +640,11 @@ impl Emitter<'_> {
                 Node::Rest(target) => {
                     let from = index;
                     tasks.push(Task::Emit(Op::ArgumentsFrom { to, array, from }));
-                    tasks.push(Task::Initialize { target, value: to });
+                    tasks.push(Task::Initialize {
+                        target,
+                        value: to,
+                        from: 0,
+                    });
                     continue;
                 }
                 _ => parameter,
@@ -640,7 +672,11 @@ impl Emitter<'_> {
                 Task::Place(given),
             ]);
         }
-        tasks.push(Task::Initialize { target, value });
+        tasks.push(Task::Initialize {
+            target,
+            value,
+            from: 0,
+        });
     }
 
     fn step(&mut self, work: &mut Work) -> Result<Option<Code>, &'static str> {
@@ -682,6 +718,7 @@ impl Emitter<'_> {
                 | Op::JumpIf { at, .. }
                 | Op::JumpUnless { at, .. }
                 | Op::Step { at, .. }
+                | Op::Dispose { at, .. }
                 | Op::Done { at, .. }
                 | Op::NextKey { at, .. } => label(at),
                 op => unreachable!("{op:?} is no jump"),
@@ -858,11 +895,16 @@ impl Emitter<'_> {
                 (to, result) = (into, inner);
                 Task::Value(at, inner)
             }
-            Task::Initialize { target, value } if !is_kept(value) => {
+            Task::Initialize {
+                target,
+                value,
+                from,
+            } if !is_kept(value) => {
                 given = value;
                 Task::Initialize {
                     target,
                     value: inner,
+                    from,
                 }
             }
             Task::Assign { target, value } if !is_kept(value) => {
@@ -1175,6 +1217,17 @@ impl Emitter<'_> {
             Task::Place(label) => self.labels[label as usize] = self.ops.len() as u32,
             Task::Free(to) => self.free = to,
             Task::OpenScope(scope) => self.open(scope),
+            Task::Turns { scope, list, jump } => {
+                let &[_, test, update, body] = self.items(list) else {
+                    unreachable!("a for statement has four parts");
+                };
+                let turns = self.turns(jump, Some(test), test, update, body, Some(scope));
+                self.plan(&turns);
+            }
+            Task::OpenDisposal { is_async } => self.open_disposal(is_async),
+            Task::CloseDisposal => self.close_disposal(),
+            Task::Dispose(disposal) => self.dispose(disposal),
+            Task::Use { value, is_async } => self.uses(value, is_async),
             Task::CloseScope(scope) => {
                 if self.plan.sizes[scope as usize] != 0 {
                     self.environments -= 1;
@@ -1191,9 +1244,13 @@ impl Emitter<'_> {
                 key,
                 value,
             } => self.store_to(target, object, key, value),
-            Task::Initialize { target, value } => self.initialize(target, value),
+            Task::Initialize {
+                target,
+                value,
+                from,
+            } => self.initialize(target, value, from),
             Task::Bind { target, value } => match self.home(target) {
-                Some(_) => self.initialize(target, value),
+                Some(_) => self.initialize(target, value, 0),
                 None => self.bind_name(target, value),
             },
             Task::Ask {
@@ -1222,6 +1279,11 @@ impl Emitter<'_> {
             Task::Callee(callee, from) => self.callee(callee, from),
             Task::Leave(exit, value) => self.leave(exit, value),
             Task::Guarded { body, handler } => self.guarded(body, handler),
+            Task::NoCompletion if self.completion == 0 => {}
+            Task::NoCompletion => self.emit(Op::Move {
+                to: self.completion,
+                from: self.undefined,
+            }),
             Task::Finally(finalizer) => self.finally(finalizer),
             Task::EndChain => {
                 self.chains.pop();
@@ -1257,7 +1319,8 @@ impl Emitter<'_> {
                 at,
                 array,
                 value,
-            } => self.push_element(list, at, array, value),
+                calls,
+            } => self.push_element(list, at, [array, value], calls),
             Task::Delete { a, to } => self.delete(a, to),
             Task::OwnCell { class, index, to } => self.own_cell(class, index, to),
             Task::Renew(scope) => self.renew(scope),
@@ -1441,11 +1504,10 @@ impl Emitter<'_> {
             Node::Expression(at) => self.plan(&[Task::Effect(at)]),
             Node::Statements(list) => self.plan(&[Task::Statements(list, 0)]),
             Node::Block { scope, list } => {
-                self.plan(&[
-                    Task::OpenScope(scope),
-                    Task::Statements(list, 0),
-                    Task::CloseScope(scope),
-                ]);
+                self.plan(&[Task::CloseScope(scope)]);
+                let tasks = self.disposing(scope, vec![Task::Statements(list, 0)]);
+                self.plan(&tasks);
+                self.plan(&[Task::OpenScope(scope)]);
             }
             Node::Declare { value: 0, .. } | Node::Debugger => {}
             Node::Declare { target, value } => {
@@ -1455,7 +1517,11 @@ impl Emitter<'_> {
                     let to = self.take();
                     self.plan(&[
                         Task::Value(value, to),
-                        Task::Initialize { target, value: to },
+                        Task::Initialize {
+                            target,
+                            value: to,
+                            from: value,
+                        },
                     ]);
                 }
             }
@@ -1495,18 +1561,17 @@ impl Emitter<'_> {
                     first: parts,
                     count: 4,
                 };
-                let &[init, test, update, body] = self.items(list) else {
-                    unreachable!("a for statement has four parts");
-                };
-                let turns = self.turns(jump, Some(test), test, update, body, Some(scope));
-                self.plan(&[Task::CloseScope(scope)]);
-                self.plan(&turns);
+                let init = self.items(list)[0];
                 // Its value is nothing that the statement comes to.
                 let init = match self.node(init) {
                     Node::Expression(at) => Task::Effect(at),
                     _ => Task::Statement(init),
                 };
-                self.plan(&[Task::OpenScope(scope), init]);
+                self.plan(&[Task::CloseScope(scope)]);
+                let turns = Task::Turns { scope, list, jump };
+                let tasks = self.disposing(scope, vec![init, turns]);
+                self.plan(&tasks);
+                self.plan(&[Task::OpenScope(scope)]);
             }
             Node::Return(value) => {
                 let undefined = self.undefined;
@@ -1565,7 +1630,25 @@ impl Emitter<'_> {
                     ]);
                 }
             }
-            Node::Using { .. } => self.fail(USING),
+            Node::Using {
+                target,
+                value,
+                is_await,
+            } => {
+                let to = self.take();
+                self.plan(&[
+                    Task::Value(value, to),
+                    Task::Use {
+                        value: to,
+                        is_async: is_await,
+                    },
+                    Task::Initialize {
+                        target,
+                        value: to,
+                        from: value,
+                    },
+                ]);
+            }
             Node::With {
                 scope,
                 object,
@@ -1608,7 +1691,11 @@ impl Emitter<'_> {
         let bind = if target == 0 {
             Task::Free(self.free)
         } else {
-            Task::Initialize { target, value }
+            Task::Initialize {
+                target,
+                value,
+                from: 0,
+            }
         };
         let environments = self.environments;
         self.around.push(Around {
@@ -1632,6 +1719,8 @@ impl Emitter<'_> {
             }),
             Task::OpenScope(scope),
             bind,
+            // §14.15.3: what the block came to is not what the statement does.
+            Task::NoCompletion,
             Task::Statement(caught),
             Task::CloseScope(scope),
             Task::Place(end),
@@ -1964,15 +2053,15 @@ impl Emitter<'_> {
         let [top, next, leave] = [(); 3].map(|()| self.label());
         let copied = iteration.is_some_and(|scope| self.plan.sizes[scope as usize] != 0);
         let mut tasks = Vec::new();
+        if copied {
+            tasks.push(Task::Emit(Op::CopyEnvironment));
+        }
         if let Some(at) = first.filter(|at| *at != 0) {
             tasks.push(Task::Test {
                 at,
                 when: false,
                 to: leave,
             });
-        }
-        if copied {
-            tasks.push(Task::Emit(Op::CopyEnvironment));
         }
         tasks.extend([Task::Place(top), Task::Statement(body), Task::Place(next)]);
         if copied {
@@ -1991,7 +2080,7 @@ impl Emitter<'_> {
             }
         });
         tasks.extend([Task::Place(leave), Task::EndLoop]);
-        let environments = self.environments + u32::from(copied);
+        let environments = self.environments;
         self.around.push(Around {
             environments,
             region: Region::default(),
@@ -2004,8 +2093,9 @@ impl Emitter<'_> {
         self.home_of(self.binding(target)?)
     }
 
-    fn initialize(&mut self, target: At, value: Reg) {
+    fn initialize(&mut self, target: At, value: Reg, from: At) {
         let Node::Identifier { .. } = self.node(target) else {
+            self.place = self.script.begins(if from == 0 { target } else { from });
             return self.take_apart(target, value, true);
         };
         match self.home(target) {
@@ -2029,10 +2119,15 @@ impl Emitter<'_> {
         let bound = &self.script.bindings[binding as usize];
         match (bound.declared, self.home_of(binding)) {
             (Declared::Const | Declared::Using | Declared::AwaitUsing | Declared::Import, _) => {
-                self.emit(Op::ConstantAssigned);
+                let using = matches!(bound.declared, Declared::Using | Declared::AwaitUsing);
+                self.emit(Op::ConstantAssigned { using });
             }
-            // §10.2.11: the name of a function expression is immutable, and sloppy code writes it in vain.
-            (Declared::Itself, _) => {}
+            // §15.2.5: the name of a function expression is immutable, and sloppy code writes it in vain.
+            (Declared::Itself, _) => {
+                if self.script.functions[self.function as usize].strict {
+                    self.emit(Op::ConstantAssigned { using: false });
+                }
+            }
             (_, Some(Home::Environment(index))) => {
                 let up = self.up(bound.scope);
                 self.emit(Op::SetCell { value, up, index });
@@ -2086,7 +2181,6 @@ impl Emitter<'_> {
             }
             // `refuse_call` has thrown.
             Node::Call { .. } | Node::Eval(_) => {}
-            Node::Using { .. } => self.fail(USING),
             node => unreachable!("{node:?} is no target"),
         }
     }
@@ -2144,7 +2238,11 @@ impl Emitter<'_> {
         let binding = self.binding(target)?;
         if matches!(
             self.script.bindings[binding as usize].declared,
-            Declared::Const | Declared::Itself | Declared::Import
+            Declared::Const
+                | Declared::Using
+                | Declared::AwaitUsing
+                | Declared::Itself
+                | Declared::Import
         ) {
             return None;
         }
@@ -2643,7 +2741,7 @@ impl Emitter<'_> {
             return Some(list.count as u8);
         }
         let array = self.take();
-        self.elements_into(list, array, tasks);
+        self.elements_into(list, array, true, tasks);
         None
     }
 

@@ -299,14 +299,24 @@ impl<'a> Emitter<'a> {
             End::Binding(binding) => self.store_binding(binding, name, value),
             End::Around {
                 declared:
-                    Declared::Const | Declared::Using | Declared::AwaitUsing | Declared::Import,
+                    declared @ (Declared::Const
+                    | Declared::Using
+                    | Declared::AwaitUsing
+                    | Declared::Import),
                 ..
-            } => self.emit(Op::ConstantAssigned),
+            } => {
+                let using = matches!(declared, Declared::Using | Declared::AwaitUsing);
+                self.emit(Op::ConstantAssigned { using });
+            }
             // As in `store_binding`.
             End::Around {
                 declared: Declared::Itself,
                 ..
-            } => {}
+            } => {
+                if self.script.functions[self.function as usize].strict {
+                    self.emit(Op::ConstantAssigned { using: false });
+                }
+            }
             End::Around { up, index, .. } => self.emit(Op::SetCell { value, up, index }),
             End::Object { up, index } => {
                 let object = self.take_beside(value);

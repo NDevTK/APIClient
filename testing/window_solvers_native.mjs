@@ -24,7 +24,7 @@ const s = await scripted(args.host, (path, res) => {
   if (path === '/favicon.ico') return res.writeHead(404).end();
   res.writeHead(200, { 'content-type': 'text/html' });
   return res.end(PAGE(`page${path.slice(1)}`, ['/', `/${tabs - 1}`].includes(path)));
-}, [], true);
+}, [], { isSolved: true });
 const key = (letter) => `key ${letter} Key${letter.toUpperCase()} ${letter.toUpperCase().charCodeAt(0)} ${letter}`;
 await s.step('the first page is there', [], ['page ready']);
 for (let i = 1; i < tabs; i++) {

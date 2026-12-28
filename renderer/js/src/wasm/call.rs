@@ -1,6 +1,7 @@
 //! Calls between JavaScript and WebAssembly, and between instances: WebAssembly JavaScript Interface §5.6 "Exported Functions".
 
 use super::aggregate;
+use super::js_string::{self, Gives};
 use super::{Activation, Exception, Function, Global, Memory, Rest, run};
 use crate::builtins::{Native, Role, atomics, steps};
 use crate::bytes::{Bytes, Element};
@@ -13,7 +14,7 @@ use crate::property::Key;
 use crate::realm::Intrinsic;
 use crate::store::{CONFIGURABLE, Name};
 use renderer_heap::{List, Mem, Record, Ref, Value};
-use renderer_wasm::{Composite, Heap, Signature, Type, Types};
+use renderer_wasm::{Builtin, Composite, Heap, Signature, Type, Types};
 
 /// The function that a script has for one of an instance.
 pub const NATIVE: Native =
@@ -260,11 +261,13 @@ const LISTED: i32 = -4;
 const THREW: i32 = -5;
 /// It stood still.
 const WAITED: i32 = -6;
+/// A builtin had something done before.
+const PREPARED: i32 = -7;
 
-/// The bytes of the memory that an activation is over.
-fn memory_of(mem: &Mem, r: Ref<Activation>) -> Ref<Bytes> {
+/// The bytes of a memory of the instance that an activation is of.
+fn memory_of(mem: &Mem, r: Ref<Activation>, which: u32) -> Ref<Bytes> {
     let memories = &mem.get(mem.get(r).instance).memories;
-    let memory = memories.get(mem, 0).expect("validation saw it");
+    let memory = memories.get(mem, which).expect("validation saw it");
     mem.get(Memory::at(memory)).bytes
 }
 
@@ -278,6 +281,10 @@ pub fn execute(s: &mut Step<'_, '_>, own: usize) -> Option<Next> {
         LISTED => of.listed(s),
         THREW => Some(of.threw(s)),
         WAITED => Some(of.waited(s)),
+        PREPARED => {
+            let (function, at) = (Function::at(s.frame[own + CALLED]), of.at(s));
+            of.call(s, function, at)
+        }
         stage => unreachable!("no stage of a call: {stage}"),
     }
 }
@@ -297,7 +304,7 @@ impl Runs {
         if s.mem.get(r).instance.is_none() {
             // It is a call of what the function in the cell stands for.
             let function = Function::at(s.frame[self.own + CALLED]);
-            return Some(self.call(s, function, [0, 0]));
+            return self.call(s, function, [0, 0]);
         }
         let may_wait = s.mem.get(s.interpreter.path).can_suspend != 0;
         let window = &mut s.interpreter.registers;
@@ -310,15 +317,25 @@ impl Runs {
             }
             Rest::Throws(exception) => Next::Throw(s.interpreter.thrown_by_wasm(s.mem, exception)),
             Rest::Deep => Next::Throw(s.interpreter.too_deep(s.mem)),
-            Rest::Calls { function, at } => self.call(s, function, at),
-            Rest::Notifies { at, count, to } => {
-                let place = (memory_of(s.mem, r), at);
+            Rest::Calls { function, at } => return self.call(s, function, at),
+            Rest::Notifies {
+                memory,
+                at,
+                count,
+                to,
+            } => {
+                let place = (memory_of(s.mem, r, memory), at);
                 let woken = atomics::wake(s, place, count.into());
                 s.mem.get(r).numbers.set(s.mem, to, woken.into());
                 Next::More
             }
-            Rest::Waits { at, most, to } => {
-                let place = (memory_of(s.mem, r), at);
+            Rest::Waits {
+                memory,
+                at,
+                most,
+                to,
+            } => {
+                let place = (memory_of(s.mem, r, memory), at);
                 let most = if most < 0 {
                     f64::INFINITY
                 } else {
@@ -354,7 +371,7 @@ impl Runs {
         s.to(RUNS)
     }
 
-    fn call(&self, s: &mut Step<'_, '_>, function: Ref<Function>, at: [u32; 2]) -> Next {
+    fn call(&self, s: &mut Step<'_, '_>, function: Ref<Function>, at: [u32; 2]) -> Option<Next> {
         let store = s.interpreter.store;
         let r = self.activation(s);
         let caller = s.mem.get(r).instance.some();
@@ -371,20 +388,58 @@ impl Runs {
             copy(s.mem, &signature.params, (r, at), (child, [0, 0]));
             s.set(self.own + CHILD, Activation::value(child));
             let given = [Activation::value(child)];
-            return s.run(
+            return Some(s.run(
                 Machine::RunWasm,
                 given,
                 machine::cell::INTO.into(),
                 CAME_BACK,
-            );
+            ));
+        }
+        if let Some(builtin) = s.mem.get(function).builtin.checked_sub(1) {
+            return self.applies(s, Builtin::of(builtin), signature, (r, at));
         }
         if is_closed(signature) {
-            return s.type_error(NO_VALUE);
+            return Some(s.type_error(NO_VALUE));
         }
         let values = values(s, &signature.params, r, at);
         let (callee, arguments) = (s.mem.get(function).callee, Args::of_slice(s.mem, &values));
         s.set_number(self.own + INDEX, 0.0);
-        s.call_with(callee, Value::UNDEFINED, arguments, self.own + CHILD, GAVE)
+        Some(s.call_with(callee, Value::UNDEFINED, arguments, self.own + CHILD, GAVE))
+    }
+
+    /// A call of a builtin, whose result stands where its arguments did.
+    fn applies(
+        &self,
+        s: &mut Step<'_, '_>,
+        builtin: Builtin,
+        signature: &Signature,
+        (r, at): Registers,
+    ) -> Option<Next> {
+        let (numbers, references) = (*s.mem.get(r).numbers, *s.mem.get(r).references);
+        let given = places(&signature.params, at).map(|(of, at)| {
+            let v = match of.is_reference() {
+                true => references.get(s.mem, at),
+                false => numbers.get(s.mem, at).map(|v| Value::int(v as i32)),
+            };
+            v.expect("a register of the frame")
+        });
+        let given: Vec<Value> = given.collect();
+        let of = Intrinsic::WasmRuntimeErrorPrototype;
+        let why = match js_string::applies(s, builtin, &given, PREPARED) {
+            Err(next) => return Some(next),
+            Ok(Gives::Value(v)) => {
+                if signature.results[0].is_reference() {
+                    references.set(s.mem, at[1], v);
+                } else {
+                    let v = v.as_int().expect("an integer");
+                    numbers.set(s.mem, at[0], v as u32 as u64);
+                }
+                return self.is_back(s);
+            }
+            Ok(Gives::Traps(trap)) => trap.words().to_owned(),
+            Ok(Gives::NoCodePoint(code)) => format!("Invalid code point {code}"),
+        };
+        Some(Next::Throw(s.interpreter.error_of_wasm(s.mem, of, &why)))
     }
 
     fn came_back(&self, s: &mut Step<'_, '_>) -> Next {

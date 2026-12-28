@@ -14,6 +14,7 @@ use renderer_base::Work;
 use renderer_dom::{Changes, Node, Tree, node};
 use renderer_heap::{Heap, Kind, List, Mem, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
+use renderer_js::call::WHOSE;
 pub use renderer_js::closures::Held;
 use renderer_js::closures::{self, Closure, Met};
 use renderer_js::interpret::{self, Interpreter};
@@ -25,6 +26,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
+pub use renderer_web::editing::composition::Composes;
 use renderer_web::filling;
 pub use renderer_web::filling::Sort as Entered;
 use renderer_web::frames::Frame;
@@ -47,11 +49,11 @@ pub use renderer_web::request::{
 pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags, Inherited};
 use renderer_web::script::{self, Prepared, Prepares};
+pub use renderer_web::search_params::name_in;
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
 use renderer_web::simple_dialog::{self, Dialog};
 use renderer_web::stopping;
-pub use renderer_web::search_params::name_in;
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
@@ -255,6 +257,8 @@ pub enum Rest {
     Acts(Option<By>),
     /// The function that was called in the place of another returned, and who called it is to go on with that: [`Pages::call_in_place`].
     Gave,
+    /// It calls this value, which stands in the scopes around a function that nobody made: `Pages::is_whose` says which function that is.
+    Whose(Value),
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
     /// An agent of the page has had its turn while another does nothing ([`Pages::is_idle`]), which may have what comes until this moment of its
@@ -825,19 +829,35 @@ impl<'s> Pages<'s> {
 
     /// Calls a function of the page, of whose arguments, so many as it takes, the source of this name says what they are:
     /// `renderer_web::uncalled`. What the page was about to do waits until [`Pages::takes_aside`].
-    pub fn call(&mut self, world: &mut World, of: &Closure, source: Name) {
+    ///
+    /// `inside`: the code of a function that nobody made, which is called in the place of this one of the same text.
+    pub fn call(&mut self, world: &mut World, of: &Closure, source: Name, inside: Option<u32>) {
+        let this = inside.map_or(of.this, |code| Value::int(code as i32));
+        let called = Closure {
+            code: inside.unwrap_or(of.code),
+            ..of.clone()
+        };
         let machine = web(self.store).calls;
         let given = [
             Value::object(of.function),
-            of.this,
+            this,
             Value::name(source.0),
-            Value::int(of.takes(self.store)),
+            Value::int(called.takes(self.store)),
         ];
         self.at_top(world, |interpreter, mem| {
             tasks::sets_aside(interpreter, mem);
             tasks::queue(interpreter, mem, machine, given)
         });
         self.waits_again(world);
+    }
+
+    /// The answer to `Rest::Whose`.
+    pub fn is_whose(&mut self, world: &mut World, of: Option<&Closure>) {
+        let of = of.map_or(Value::UNDEFINED, |of| {
+            let own = List::default().extend(&mut world.mem, [Value::object(of.function), of.this]);
+            Row::value(Row::of(&mut world.mem, own))
+        });
+        machine::answer(&mut world.stack, of);
     }
 
     /// The call that the page is about to do, where it rests because the code of the function is not made or was to be met.
@@ -1815,6 +1835,9 @@ impl<'s> Pages<'s> {
                 if let Some(dialog) = simple_dialog::opened(self.store, call, value) {
                     world.mem.edit(page).dialog = dialog;
                     return None;
+                }
+                if call == self.store.name(WHOSE) {
+                    return Some(Rest::Whose(value));
                 }
                 machine::answer(&mut world.stack, Value::UNDEFINED);
                 if uncalled::is_gave(self.store, call) {

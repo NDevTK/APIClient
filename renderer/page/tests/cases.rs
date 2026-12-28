@@ -19,10 +19,10 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Clip, Comes, Copied, Destination, Ends, File, Filter, Happened,
-    Heard, ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits, Permitted,
-    Played, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window,
-    picker,
+    Act, Answer, Asked, Changed, Clip, Comes, Composes, Copied, Destination, Ends, File, Filter,
+    Happened, Heard, ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits,
+    Permitted, Played, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit,
+    Wants, Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -164,6 +164,7 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
         "F2" => (113, name),
         "F4" => (115, name),
         "F8" => (119, name),
+        "Process" => (229, name),
         "F9" => (120, name),
         "-" => (189, "Minus"),
         "." => (190, "Period"),
@@ -300,6 +301,17 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
                 let files: Box<[File]> = files.collect();
                 let files: Option<&'static [File]> = Some(Box::leak(files));
                 return Changed::Chosen(0, files.filter(|files| !files.is_empty()));
+            }
+            "compose" => {
+                let said = words.get(1).copied().unwrap_or_default();
+                let end = said.encode_utf16().count() as u32;
+                let unit = |at: usize, or| words.get(at).map_or(or, |of| number(of) as u32);
+                let from = unit(2, end);
+                return Changed::Composes(Composes::Text(said, [from, unit(3, from)], [0; 2]));
+            }
+            "commit" => {
+                let said = words.get(1).copied().unwrap_or_default();
+                return Changed::Composes(Composes::Writes(said));
             }
             "permit" => {
                 assert_eq!(words[1], "clipboard-read", "nothing else is asked for");
@@ -1081,6 +1093,11 @@ fn a_tag_and_an_exception_are_as_a_script_makes_them_in_chrome() {
 }
 
 #[test]
+fn a_module_is_compiled_with_options() {
+    check("wasm-strings");
+}
+
+#[test]
 fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
     check("encodings");
 }
@@ -1696,6 +1713,11 @@ fn what_a_site_has_types_of_its_own_for_is_pasted_as_in_chrome() {
 #[test]
 fn a_picture_is_copied_and_pasted_as_in_chrome() {
     check("clipboard-pictures");
+}
+
+#[test]
+fn an_input_method_composes_a_text_as_in_chrome() {
+    check("composition");
 }
 
 #[test]

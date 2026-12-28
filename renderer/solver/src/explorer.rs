@@ -22,7 +22,7 @@ use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand, drifts};
 use crate::stands::{self, Examples};
 use crate::trail::{self, Trail};
-use crate::uncalled::{Uncalled, is_arguments};
+use crate::uncalled::Uncalled;
 use crate::way::Acting;
 use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
@@ -30,6 +30,7 @@ use renderer_heap::{Heap, Root, Value, World};
 use renderer_js::assumed::words;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::object::Row;
+use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
@@ -501,6 +502,8 @@ pub struct Explorer<'s> {
     pub(crate) outside: Vec<Waiting>,
     /// How often something came.
     heard: u32,
+    /// What the visit heard of other renderers, each with its moment on the page's clock: see [`Explorer::is_told`].
+    told: Vec<(f64, crate::Input)>,
     pub ended: Vec<End>,
     pub counts: Counts,
     /// The functions of the page that some path called, by the numbers of their codes.
@@ -653,6 +656,7 @@ impl<'s> Explorer<'s> {
             reached: BTreeSet::new(),
             outside: Vec::new(),
             heard: 0,
+            told: Vec::new(),
             ended: Vec::new(),
             counts: Counts::default(),
             called: HashSet::new(),
@@ -767,6 +771,14 @@ impl<'s> Explorer<'s> {
     /// What the last turn cost, as units of work: what it did, and what each turn takes beside that.
     pub fn price(&self) -> u64 {
         self.spent + BESIDE
+    }
+
+    /// The visit heard this of other renderers, so many milliseconds after the page began: the windows that it reaches, and what they post.
+    ///
+    /// Residual. Not covered: a path that has it. The next diff builds: the path that nobody forced hears it at its moment, or is made again up to
+    /// that. Absence shows as: an endpoint that a page asks for once its container told it something, which no record has.
+    pub fn is_told(&mut self, at: f64, input: crate::Input) {
+        self.told.push((at, input));
     }
 
     /// It has so many bytes from now on, shared out as [`Explorer::within`] does it. Where that is less than it takes, worlds go until it is
@@ -1228,6 +1240,7 @@ impl<'s> Explorer<'s> {
                 | Rest::Acts(_)
                 | Rest::Missed(_) => {}
                 Rest::Gave => self.gave(&mut here),
+                Rest::Whose(value) => self.says_whose(&here, value),
                 Rest::Ask(asked) => {
                     if !self.asked(&mut here, asked, false) {
                         break false;
@@ -1652,6 +1665,7 @@ impl<'s> Explorer<'s> {
                 },
                 Rest::Missed(what) => here.way.missed = Some(what),
                 Rest::Gave => self.gave(&mut here),
+                Rest::Whose(value) => self.says_whose(&here, value),
                 Rest::Acts(by) => {
                     if !self.acts_by(&mut here, by) {
                         return self.loses(here);
@@ -1839,7 +1853,7 @@ impl<'s> Explorer<'s> {
     fn is_made(&self, way: &mut Way, source: Name) -> bool {
         let name = self.store.text(source).to_string();
         let Some((id, to)) = replied_to(&name).filter(|_| !name.starts_with(STATUS)) else {
-            return is_arguments(&name);
+            return is_of_code(&name);
         };
         if way.made.iter().any(|made| made.id == id) {
             return true;

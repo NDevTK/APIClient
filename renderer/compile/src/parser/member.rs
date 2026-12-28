@@ -150,12 +150,13 @@ impl<U: Unit> Parser<U> {
             (member.name, member.word) = (Some(name), true);
             return self.member_tail(store);
         }
-        let brace = self.is(mark("{"));
+        let (brace, next) = (self.is(mark("{")), self.at());
         let member = self.member_of();
         match name {
             Name::STATIC if brace => return self.static_block(),
             Name::STATIC => {
-                member.is_static = true;
+                // §15.7.15: a method's text begins behind it.
+                (member.is_static, member.from) = (true, next);
                 self.goals.push(Goal::MemberModifier);
             }
             Name::ASYNC => {

@@ -9,6 +9,7 @@ use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Bytes, List};
 
 use super::PageId;
+use super::exchange::Stamp;
 
 /// One end of a channel: which channel, and which of its two.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -31,6 +32,7 @@ pub type Numbers = List<Port, { ports::MOST }>;
 struct Letter {
     /// See `Post::weight`.
     weight: u32,
+    stamp: Stamp,
     value: Bytes<LONGEST>,
     /// None of these has an owner.
     ports: Vec<End>,
@@ -63,6 +65,7 @@ pub enum Comes {
     /// A message, with the ports that came along.
     Letter {
         to: Port,
+        stamp: Stamp,
         value: Bytes<LONGEST>,
         ports: Numbers,
     },
@@ -276,11 +279,18 @@ impl Ports {
         while self.end(end).expect("a port that has an owner").heard < count && self.forgets(end) {}
     }
 
+    /// The page that has the port at the other end of this one now.
+    pub fn across(&self, of: (PageId, Port)) -> Option<PageId> {
+        let end = self.owned.get(&of)?.other();
+        let (page, _) = self.all.get(&end.0)?[end.1].owner?;
+        Some(page)
+    }
+
     /// The page posts something of this weight by a port of its own.
     pub fn posts(
         &mut self,
         (page, port): (PageId, Port),
-        weight: u32,
+        (weight, stamp): (u32, Stamp),
         value: Bytes<LONGEST>,
         ports: Vec<End>,
     ) {
@@ -298,6 +308,7 @@ impl Ports {
         let kept = self.end(to).expect("just seen");
         kept.waits.push_back(Letter {
             weight,
+            stamp,
             value,
             ports,
             by: page,
@@ -438,6 +449,7 @@ impl Ports {
         self.is_done(&letter);
         let given = self.gives(page, letter.ports.clone());
         let (size, value) = (letter.weight as usize, letter.value.clone());
+        let stamp = letter.stamp.clone();
         let ports = given.clone();
         let all = self.sent.entry(page).or_default();
         *all += size;
@@ -452,13 +464,20 @@ impl Ports {
         while is_long(self) && self.forgets(end) {}
         self.looks(end);
         let to = owner.1;
-        Some(Comes::Letter { to, value, ports })
+        Some(Comes::Letter {
+            to,
+            stamp,
+            value,
+            ports,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::exchange::Exchange;
     use super::*;
+    use apiclient_messages::Str;
 
     const A: PageId = PageId(1);
     const B: PageId = PageId(2);
@@ -499,8 +518,19 @@ mod tests {
         [own, ports.gives(B, ends)[0]]
     }
 
+    /// One of this weight, with a stamp that no test of these reads.
+    fn weighs(weight: u32) -> (u32, Stamp) {
+        let stamp = Exchange::default().posts((A, None), 0, (Str::cut(""), false));
+        (weight, stamp)
+    }
+
     fn says(ports: &mut Ports, page: PageId, port: Port, text: &str) {
-        ports.posts((page, port), text.len() as u32, value(text), Vec::new());
+        ports.posts(
+            (page, port),
+            weighs(text.len() as u32),
+            value(text),
+            Vec::new(),
+        );
     }
 
     #[test]
@@ -562,7 +592,7 @@ mod tests {
         let [a, b] = channel(&mut ports);
         let own = Port(2);
         let ends = ports.go(A, &[goes(own, true, 0)]);
-        ports.posts((A, a), 8, value("with one"), ends);
+        ports.posts((A, a), weighs(8), value("with one"), ends);
         ports.does(B, &Does::Starts { port: b });
         let came = hears(&mut ports, B);
         assert_eq!(came[0].2.len(), 1);
@@ -593,7 +623,7 @@ mod tests {
         ports.does(B, &Does::Starts { port: b });
         let [one, two] = [Port(2), Port(3)];
         let ends = ports.go(A, &[goes(one, true, 0), goes(two, true, 0)]);
-        ports.posts((A, a), 8, value("with two"), ends);
+        ports.posts((A, a), weighs(8), value("with two"), ends);
         let came = hears(&mut ports, B).remove(0).2;
         // B passes the first on, and says of the message that brought it that it did not hear it.
         let ends = ports.go(B, &[goes(came[0], false, 0)]);
@@ -625,7 +655,7 @@ mod tests {
         const WEIGHT: u32 = 1 << 20;
         let mut ports = Ports::default();
         let large = |ports: &mut Ports, page, port| {
-            ports.posts((page, port), WEIGHT, value("x"), Vec::new());
+            ports.posts((page, port), weighs(WEIGHT), value("x"), Vec::new());
             std::mem::take(&mut ports.owed).len()
         };
         // One that nobody starts: its page hears of no more than there is room for, and another page's go on.
@@ -667,7 +697,7 @@ mod tests {
             for own in (1..=EACH).map(Port) {
                 let ends = ports.go(page, &[goes(own, true, 0)]);
                 ports.gives(PageId(1000 + page.0), ends);
-                ports.posts((page, own), 256, value(""), Vec::new());
+                ports.posts((page, own), weighs(256), value(""), Vec::new());
             }
             ports.closes(page);
         }

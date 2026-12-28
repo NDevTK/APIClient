@@ -25,6 +25,8 @@ pub enum Trap {
     Cast,
     ArrayIndex,
     ArrayLength,
+    /// Of a builtin that reads a unit of a text.
+    TextIndex,
     DataAccess,
     /// The threads proposal: an address that is no multiple of the size.
     Unaligned,
@@ -50,6 +52,7 @@ impl Trap {
             Trap::Cast => "illegal cast",
             Trap::ArrayIndex => "array element access out of bounds",
             Trap::ArrayLength => "requested new array is too large",
+            Trap::TextIndex => "string offset out of bounds",
             Trap::DataAccess => "data segment out of bounds",
             Trap::Unaligned => "operation does not support unaligned accesses",
             Trap::Wait => "Atomics.wait cannot be called in this context",

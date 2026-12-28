@@ -44,8 +44,8 @@ const fn error(name: &'static str, is: Intrinsic, prototype: Intrinsic) -> Nativ
 pub const NATIVES: &[Native] = &[
     wasm::NATIVE,
     // In the order that V8 has them in.
-    method(WebAssembly, "validate", 1, 1, validate),
-    constructor("Module", 2, construct_module)
+    method(WebAssembly, "validate", 1, 2, validate),
+    constructor("Module", 3, construct_module)
         .constructor(WasmModuleConstructor, WasmModulePrototype),
     constructor("Instance", 1, construct_instance)
         .constructor(WasmInstanceConstructor, WasmInstancePrototype),
@@ -261,15 +261,18 @@ pub fn bytes_of(s: &mut Step<'_, '_>, v: Value) -> Option<Name> {
 }
 
 /// §5 "compile a WebAssembly module" from the bytes whose name the cell has: the number of the module, which it then has, or why it is
-/// none. The step runs again until that is known.
-pub fn compiled(s: &mut Step<'_, '_>, cell: usize) -> Early<Result<u32, String>> {
-    let name = Name(s.at(cell).as_name().expect("the bytes' name"));
-    let id = s.interpreter.store.module_of(name);
+/// none, as `Invalid::said` has it. The step runs again until that is known. The other cell has its options, as `options` gives them.
+pub fn compiled(
+    s: &mut Step<'_, '_>,
+    [cell, options]: [usize; 2],
+    is_awaited: bool,
+) -> Early<Result<u32, String>> {
+    let name = |cell| Name(s.at(cell).as_name().expect("a name"));
+    let id = s.interpreter.store.module_of(name(cell), name(options));
     let made = wasm::module(s, id)?;
     Ok(match &made.module {
         Ok(_) => Ok(id),
-        Err(why) if why.why.ends_with("is empty") => Err(why.why.clone()),
-        Err(why) => Err(format!("{} @+{}", why.why, why.at)),
+        Err(why) => Err(why.said(is_awaited)),
     })
 }
 
@@ -288,16 +291,80 @@ pub fn module_of(mem: &Mem, v: Value) -> Option<u32> {
     Some(id.as_int().expect("a module's number") as u32)
 }
 
+/// The options that a page gives with a module's bytes: which sets of builtins there are, and the module whose imports are texts. What is
+/// neither an object nor a text in them is passed over, as by V8.
+pub fn options(s: &mut Step<'_, '_>) -> Next {
+    use crate::machine::{A, OWN};
+    const SETS: usize = OWN;
+    const COUNT: usize = OWN + 1;
+    const NOW: usize = OWN + 2;
+    const AT: usize = OWN + 3;
+    const HAS: usize = OWN + 4;
+    let store = s.interpreter.store;
+    let named = |s: &Step<'_, '_>, constants: Option<&str>| {
+        let name = wasm::options_named(s.at(HAS) == Value::TRUE, constants);
+        Next::Return(Value::name(store.name(&name).0))
+    };
+    let Some(of) = s.at(A).as_object() else {
+        return named(s, None);
+    };
+    match s.stage() {
+        0 => s.get_name(s.at(A), store.name("builtins"), SETS, 1),
+        1 if s.at(SETS).as_object().is_none() => s.to(5),
+        1 => s.get_name(s.at(SETS), Name::LENGTH, COUNT, 2),
+        2 => {
+            s.set(AT, Value::int(0));
+            s.convert(Unary::Length, COUNT, 3)
+        }
+        3 => {
+            let at = s.number(AT);
+            if at >= s.number(COUNT) {
+                return s.to(5);
+            }
+            s.set_number(AT, at + 1.0);
+            s.work.charge(1);
+            s.get(s.at(SETS), Key::Index(at as u32), NOW, 4)
+        }
+        4 => {
+            let v = s.at(NOW);
+            if text::is_text(v) && text::whole(store, s.mem, v).to_string() == renderer_wasm::SET {
+                s.set(HAS, Value::TRUE);
+            }
+            s.to(3)
+        }
+        5 => s.has(of, Key::Name(store.name("importedStringConstants")), NOW, 6),
+        6 if s.at(NOW) == Value::FALSE => named(s, None),
+        6 => s.get_name(s.at(A), store.name("importedStringConstants"), NOW, 7),
+        _ => {
+            let v = s.at(NOW);
+            let is_named = text::is_text(v);
+            let from = is_named.then(|| text::whole(store, s.mem, v).to_string());
+            named(s, from.as_deref())
+        }
+    }
+}
+
 /// §5 validate(bytes, options).
 fn validate(s: &mut Step<'_, '_>) -> Next {
-    if s.stage() == 0 {
-        let Some(bytes) = bytes_of(s, s.at(A)) else {
-            return wrong(s, "validate()", "Argument 0 must be a buffer source");
-        };
-        return s.give(OWN, Value::name(bytes.0), 1);
+    match s.stage() {
+        0 => {
+            let Some(bytes) = bytes_of(s, s.at(A)) else {
+                return wrong(s, "validate()", "Argument 0 must be a buffer source");
+            };
+            s.set(OWN, Value::name(bytes.0));
+            s.catch_at(2);
+            s.run(Machine::WasmOptions, [s.at(B)], OWN + 1, 1)
+        }
+        1 => {
+            let is = need!(compiled(s, [OWN, OWN + 1], false)).is_ok();
+            Next::Return(Value::boolean(is))
+        }
+        // V8 has it that such options are of no module.
+        _ => {
+            s.caught();
+            Next::Return(Value::FALSE)
+        }
     }
-    let is = need!(compiled(s, OWN)).is_ok();
-    Next::Return(Value::boolean(is))
 }
 
 /// Whether a constructor is called without `new`.
@@ -320,6 +387,7 @@ pub fn forbidden(member: &str, directive: &str) -> String {
 /// §5.1 Module(bytes, options).
 fn construct_module(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN + 1;
+    const OPTIONS: usize = OWN + 2;
     match s.stage() {
         0 => {
             need!(is_called(s, "Module"));
@@ -333,9 +401,10 @@ fn construct_module(s: &mut Step<'_, '_>) -> Next {
             let Some(bytes) = bytes_of(s, s.at(A)) else {
                 return wrong(s, "Module()", "Argument 0 must be a buffer source");
             };
-            s.give(OWN, Value::name(bytes.0), 2)
+            s.set(OWN, Value::name(bytes.0));
+            s.run(Machine::WasmOptions, [s.at(B)], OPTIONS, 2)
         }
-        2 => match need!(compiled(s, OWN)) {
+        2 => match need!(compiled(s, [OWN, OPTIONS], false)) {
             Ok(_) => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, GOT, 3),
             Err(why) => s.error(
                 WasmCompileErrorPrototype,
@@ -343,7 +412,7 @@ fn construct_module(s: &mut Step<'_, '_>) -> Next {
             ),
         },
         _ => {
-            let id = need!(compiled(s, OWN)).expect("it was valid before");
+            let id = need!(compiled(s, [OWN, OPTIONS], false)).expect("it was valid before");
             let above = s.class_above(GOT);
             Next::Return(module_under(s, id, above))
         }
@@ -357,9 +426,13 @@ fn parts(s: &mut Step<'_, '_>, which: &str) -> Next {
         return wrong(s, &name, "Argument 0 must be a WebAssembly.Module");
     };
     let store = s.interpreter.store;
-    let module = &store.compiled(id).module;
+    let of = store.compiled(id);
+    let module = &of.module;
     let all: Vec<[(&str, &str); 3]> = if which == "imports" {
-        let imports = module.imports.iter().map(|(from, name, of)| {
+        // Nobody is asked for what the engine gives.
+        let imports = module.imports.iter().zip(&of.given);
+        let imports = imports.filter(|(_, given)| given.is_none());
+        let imports = imports.map(|((from, name, of), _)| {
             [
                 ("module", &from[..]),
                 ("name", name),
@@ -598,14 +671,14 @@ fn construct_memory(s: &mut Step<'_, '_>) -> Next {
     }
     let above = s.class_above(PROTOTYPE);
     let limits = Limits {
-        least: size_in(s, INITIAL) as u32,
-        most: maximum(s).map(|most| most as u32),
+        least: size_in(s, INITIAL),
+        most: maximum(s),
+        is_wide: s.at(WIDE) == Value::TRUE,
         is_shared: s.at(SHARED) == Value::TRUE,
     };
     let Some(r) = Memory::new(s.mem, limits) else {
         return too_far(s, NAME, "could not allocate memory");
     };
-    s.mem.edit(r).is_wide = (s.at(WIDE) == Value::TRUE).into();
     let v = wasm::object_under(s, Memory::value(r), Class::WasmMemory, above);
     Next::Return(v)
 }
@@ -740,8 +813,8 @@ fn construct_table(s: &mut Step<'_, '_>) -> Next {
             }
         };
         s.set(B, v);
-        let table = Table::new(s.mem, of, maximum(s));
-        s.mem.edit(table).is_wide = (s.at(WIDE) == Value::TRUE).into();
+        let is_wide = s.at(WIDE) == Value::TRUE;
+        let table = Table::new(s.mem, of, maximum(s), is_wide);
         let above = s.class_above(PROTOTYPE);
         let made = wasm::object_under(s, Table::value(table), Class::WasmTable, above);
         return s.give(PROTOTYPE, made, 5 + LIMITS);

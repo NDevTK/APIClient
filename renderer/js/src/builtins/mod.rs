@@ -20,11 +20,13 @@ use std::any::Any;
 use std::ops::Range;
 
 pub mod array;
+pub mod array_async;
 pub mod atomics;
 pub mod base64;
 pub mod buffer;
 mod call_site;
 pub mod date;
+pub mod dispose;
 pub mod error;
 pub mod function_;
 pub mod global;
@@ -324,6 +326,7 @@ impl Tables {
             text::NATIVES,
             number::NATIVES,
             map::NATIVES,
+            dispose::NATIVES,
             sets::NATIVES,
             sum::NATIVES,
             reflect::NATIVES,
@@ -348,6 +351,7 @@ impl Tables {
             text::CONSTANTS,
             number::CONSTANTS,
             map::CONSTANTS,
+            dispose::CONSTANTS,
             reflect::CONSTANTS,
             promise::CONSTANTS,
             regexp::CONSTANTS,
@@ -590,22 +594,33 @@ impl Call<'_, '_> {
         Err(self.type_error(&text))
     }
 
-    /// ECMAScript §10.1.13 OrdinaryCreateFromConstructor ( constructor, intrinsicDefaultProto ): the prototype.
-    ///
-    /// Residual: a `prototype` that is a getter or that a proxy answers is not asked. The diff that reads it as a step of
-    /// every constructor calls it; until then such a new.target stops the path by name.
-    pub fn prototype(&mut self, default: Intrinsic) -> Result<Ref<Object>, Stop> {
-        let Some(from) = self.new_target.as_object() else {
-            return Ok(self.interpreter.intrinsic(self.mem, default));
-        };
-        let interpreter = &self.interpreter;
-        let default = interpreter.class_above(self.mem, self.callee, self.new_target);
+    /// ECMAScript §10.1.13 OrdinaryCreateFromConstructor ( constructor, intrinsicDefaultProto ) as the last thing that a constructor does, of a
+    /// class with one or two cells of its own.
+    pub fn make_under<const N: usize>(
+        &mut self,
+        class: Class,
+        own: [Value; N],
+    ) -> Result<Value, Stop> {
+        let from = self.new_target.as_object();
+        let from = from.expect("a constructor that `new` calls");
+        let default = (self.interpreter).class_above(self.mem, self.callee, self.new_target);
         let key = Key::Name(Name::PROTOTYPE);
-        match self.interpreter.get(self.mem, from, key) {
-            Got::Value(v) => Ok(v.as_object().unwrap_or(default)),
-            Got::Absent => Ok(default),
-            _ => Err(Stop::Gap("a new.target whose `prototype` runs code")),
-        }
+        let above = match self.interpreter.get(self.mem, from, key) {
+            Got::Value(v) => v.as_object().unwrap_or(default),
+            Got::Absent => default,
+            // A getter or a proxy gives it.
+            _ => {
+                let first = own.first().copied().unwrap_or(Value::HOLE);
+                let second = own.get(1).copied().unwrap_or(Value::HOLE);
+                let (callee, class) = (Value::object(self.callee), Value::int(class as i32));
+                let given = [callee, self.new_target, class, first, second];
+                return Err(Stop::Run(
+                    Machine::MakeUnder,
+                    crate::machine::operands(given),
+                ));
+            }
+        };
+        Ok(self.make(class, above, &own))
     }
 
     pub fn constructs(&self) -> bool {
@@ -620,6 +635,22 @@ impl Call<'_, '_> {
     pub fn text(&mut self, text: &str) -> Value {
         crate::text::of_str(self.mem, text)
     }
+}
+
+/// The rest of `Call::make_under`: the constructor, new.target, the class's number and its own cells.
+pub fn make_under(s: &mut Step<'_, '_>) -> Next {
+    use crate::machine::{A, B, C, D, OWN};
+    if s.stage() == 0 {
+        return s.get_name(s.at(B), Name::PROTOTYPE, OWN, 1);
+    }
+    let above = s.at(OWN).as_object();
+    let above = above.unwrap_or_else(|| s.interpreter.class_above(s.mem, s.object(A), s.at(B)));
+    let class = Class::of(s.number(C) as u8);
+    let own = [s.at(D), s.at(D + 1)];
+    let own = &own[..class.own() as usize];
+    Next::Return(Value::object(
+        s.interpreter.object_of(s.mem, class, above, own),
+    ))
 }
 
 impl Interpreter<'_> {
