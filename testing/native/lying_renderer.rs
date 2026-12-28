@@ -12,7 +12,7 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Did, Disposition, Header, How, Input, Opens, Target};
-use apiclient_messages::windows::{Change, Navigable};
+use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -103,15 +103,8 @@ fn for_frame(message: ToHost) -> ToHost {
     })
 }
 
-/// A frame came into the page, whose window has this number.
-fn enters(window: u32) -> Act {
-    let change = Change::Enters {
-        window: Navigable(window),
-        around: Navigable::OWN,
-        place: 0,
-        name: Str::new("").expect("short"),
-    };
-    asks(did_of(Did::Windows { change }))
+fn enters() -> Act {
+    asks(hosts::enters(PAGE, Navigable(1)))
 }
 
 fn in_window(window: Navigable, message: ToHost) -> ToHost {
@@ -291,7 +284,7 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "gives up a frame that is elsewhere",
             true,
-            vec![enters(1), asks(for_frame(ask(1, far))), cancel(1)],
+            vec![enters(), asks(for_frame(ask(1, far))), cancel(1)],
         ),
         (
             "has a document for a window that is not there",
@@ -539,7 +532,7 @@ fn lies(own: &str) -> Vec<Lie> {
             "has a frame go by a method that no form has",
             false,
             vec![
-                enters(1),
+                enters(),
                 asks(with(for_frame(ask(1, &own("behind"))), |message| {
                     if let ToHost::Ask { method, .. } = message {
                         *method = Str::new("DELETE").expect("short");

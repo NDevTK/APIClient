@@ -2104,9 +2104,12 @@ impl Solving {
     /// A renderer asked for the document of a window that is no frame of its page, or is none any more: whatever stands in it stays.
     fn stays(&mut self, page: PageId, asked: &Asked) {
         let page = self.pages.get_mut(&page).expect("it asks");
+        page.visit.as_mut().expect("it asks").open += 1;
         page.comes(asked.at);
-        page.replay.makes(asked.clone());
-        page.answers(true, asked, requests::stays(asked), 0);
+        let place = page.replay.makes(asked.clone());
+        let answer = requests::stays(asked);
+        page.replay.answered(place, answer.clone(), 0, None);
+        page.answers(true, asked, answer, 0);
     }
 
     /// The document that the frame of this request shows, where another renderer has it and the address is a fragment of its own: §7.4.2.2
