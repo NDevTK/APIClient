@@ -1,23 +1,20 @@
 //! What a renderer says of a page, as the solver panel's rows. The renderer states facts; what class a record is of, whose part in
 //! it an attacker has, and what its address names, is read from them here.
-//!
-//! Residual: the parts of a body that a source gave are shown as their examples, without what they are. The reader of a body's
-//! structure (zone/src/sent_body.rs) is to say which units each value stands for. It shows as a field of a JSON body that a send
-//! does not offer to fill from its source.
 
 use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    Bound, Class, Content, Finding, Key, Record, Run, SourceOf, Step,
+    self, Bound, Class, Content, Finding, Key, Record, Run, SourceOf, Step, Value,
 };
 use apiclient_view::attack;
+use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue};
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
-    ApiRow, AttackerPart, AttackerRoots, Construct, Domain, Example, FindingRow, Header,
-    InputClass, LeftRequest, Location, Param, PartKind, Provenance, RecordClass, RequestPart,
-    SentHere, SourceInput, UrlAuthority,
+    ApiRow, AttackerPart, AttackerRoots, Body, BodyContent, Construct, Domain, Example, FindingRow,
+    Header, InputClass, LeftRequest, Location, Param, PartKind, Provenance, RecordClass,
+    RequestPart, SentHere, SourceInput, UrlAuthority,
 };
-use apiclient_view::unknown::{Read, Span, Unknown, spelled};
+use apiclient_view::unknown::{Read, Span, Stands, Unknown, Why, spelled};
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{groups, operation, sent_body};
 use crypto::digest::EvpMd;
@@ -209,9 +206,24 @@ fn attackers<'r>(record: &'r Record, runs: impl IntoIterator<Item = &'r Run>) ->
 /// The text as one part: the page's own, or what was read from all that its unknown parts were.
 fn one(spans: &[Span]) -> Span {
     let unknowns: Vec<&Unknown> = spans.iter().filter_map(|of| of.unknown.as_ref()).collect();
+    let text: Option<String> = spans.iter().map(|of| of.text.as_deref()).collect();
+    let stands = || {
+        let part = |of: &Span| {
+            let own = of.text.clone();
+            own.or_else(|| Some(of.stands.as_ref()?.text.clone()))
+        };
+        let why = spans.iter().filter_map(|of| of.stands.as_ref());
+        Some(Stands {
+            text: spans.iter().map(part).collect::<Option<String>>()?,
+            why: why.map(|of| of.why.clone()).max()?,
+        })
+    };
     Span {
-        text: spans.iter().map(|of| of.text.as_deref()).collect(),
+        stands: text.is_none().then(stands).flatten(),
+        text,
         unknown: (!unknowns.is_empty()).then(|| Unknown::of(unknowns)),
+        called: spans.iter().find_map(|of| of.called.clone()),
+        is_optional: spans.iter().any(|of| of.is_optional),
     }
 }
 
@@ -221,14 +233,13 @@ struct Address {
     params: Vec<Param>,
 }
 
-fn address(record: &Record, provenance: Provenance) -> Address {
+fn address(all: &[Span], provenance: Provenance) -> Address {
     let mut spans = Vec::new();
     // The query cut into its fields.
     let mut query: Option<Vec<Vec<Span>>> = None;
     // An unknown that holds the `?` says no more of what is behind it: all of the address stands as it is.
     let mut is_whole = false;
-    for run in record.address.iter() {
-        let of = span(record, run);
+    for of in all.iter().cloned() {
         if query.is_none() {
             let cut = of.text.as_deref().and_then(|text| text.split_once('?'));
             let Some((path, behind)) = cut.filter(|_| of.unknown.is_none() && !is_whole) else {
@@ -299,6 +310,7 @@ fn without_values(spans: Vec<Span>) -> Vec<Span> {
             all.push(Span {
                 text: None,
                 unknown: Some(Unknown::default()),
+                ..Span::default()
             });
         }
         if !own.is_empty() {
@@ -322,6 +334,7 @@ fn put(fields: &mut Vec<Vec<Span>>, text: &str, unknown: Option<&Unknown>) -> bo
         field.push(Span {
             text: Some(part.to_owned()),
             unknown: unknown.cloned(),
+            ..Span::default()
         });
     }
     is_last
@@ -335,6 +348,14 @@ fn param(field: &[Span], provenance: Provenance) -> Option<Param> {
     (!name.is_empty()).then(|| Param {
         name: name.to_owned(),
         location: Location::Query,
+        is_optional: of.is_optional,
+        stands: of.stands.map(|of| Stands {
+            text: of
+                .text
+                .split_once('=')
+                .map_or(String::new(), |(_, value)| value.to_owned()),
+            why: of.why,
+        }),
         unknown: of.unknown,
         examples: vec![Example {
             text: value.to_owned(),
@@ -379,35 +400,28 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         (false, false) => Provenance::Derived,
         (false, true) => Provenance::Observed,
     };
-    let mut address = address(record, provenance);
+    let mut parts = spans(record).into_iter();
+    let mut take = |runs: &[Run]| -> Vec<Span> { parts.by_ref().take(runs.len()).collect() };
+    let method = one(&take(&record.method));
+    let whole_address = take(&record.address);
+    let headers = record.headers.iter().map(|of| Header {
+        name: of.name.to_string(),
+        value: take(&of.value),
+    });
+    let headers: Vec<Header> = headers.collect();
+    let body_spans: Vec<Span> = parts.collect();
+    let mut address = address(&whole_address, provenance);
     if provenance == Provenance::Forced {
         address.spans = without_values(address.spans);
     }
-    let spans = |runs: &[Run]| -> Vec<Span> { runs.iter().map(|run| span(record, run)).collect() };
-    let method = one(&spans(&record.method));
     // One that is not known may be any.
     let is_safe = method.unknown.is_none() && method_is_safe(&method.spelled());
-    let headers = record.headers.iter().map(|of| Header {
-        name: of.name.to_string(),
-        value: spans(&of.value),
-    });
-    let body = record.body.as_ref().map(|body| match body {
-        Content::Text { kind, runs } => sent_body::read(
-            Some(&**kind).filter(|of| !of.is_empty()),
-            whole(runs).as_bytes(),
-        ),
-        Content::Parts { .. } => sent_body::read(Some("multipart/form-data"), b""),
-        Content::Bytes { .. } => sent_body::read(None, b"\0"),
-    });
-    let body_runs: Vec<&Run> = match &record.body {
-        Some(Content::Text { runs, .. }) => runs.iter().collect(),
-        Some(Content::Parts { parts }) => {
-            let of = parts.iter();
-            of.flat_map(|part| part.name.iter().chain(part.value.iter()))
-                .collect()
-        }
-        _ => Vec::new(),
-    };
+    let body = record
+        .body
+        .as_ref()
+        .map(|body| read_body(record, body, &body_spans));
+    let runs = record.runs();
+    let body_runs = &runs[runs.len() - body_spans.len()..];
     let in_headers = record.headers.iter().filter_map(|of| {
         let names = attackers(record, of.value.iter());
         (!names.is_empty()).then(|| (of.name.to_string(), names))
@@ -450,8 +464,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
     let is_same = resolved
         .as_ref()
         .map(|url| url.origin().to_string() == page.partition);
-    let shape = spelled(&spans(&record.address));
-    let body_spans: Vec<Span> = body_runs.iter().map(|run| span(record, run)).collect();
+    let shape = spelled(&whole_address);
     let (spelled_method, body_shape) = (method.spelled(), spelled(&body_spans));
     let mut names: Vec<&[u8]> = record.headers.iter().map(|of| of.name.as_bytes()).collect();
     names.sort_unstable();
@@ -514,7 +527,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
                 .collect(),
         ),
         params: address.params,
-        headers: headers.collect(),
+        headers,
         body,
         sent_here: SentHere::default(),
         sightings: 1,
@@ -525,10 +538,141 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
     row
 }
 
-fn span(record: &Record, run: &Run) -> Span {
-    Span {
-        text: run.text.as_ref().map(|text| text.to_string()),
-        unknown: unknown(record, run),
+/// Its runs by their numbers, those that no path had with what may stand there.
+fn spans(record: &Record) -> Vec<Span> {
+    let mut holes = record.holes.iter().peekable();
+    let span = |(i, run): (u32, &Run)| {
+        while holes.next_if(|of| of.run < i).is_some() {}
+        let hole = holes.next_if(|of| of.run == i && run.text.is_none());
+        Span {
+            text: run.text.as_ref().map(|text| text.to_string()),
+            unknown: unknown(record, run),
+            is_optional: hole.is_some_and(|of| of.optional),
+            called: hole.and_then(|of| of.called.as_ref().map(|name| name.to_string())),
+            stands: hole.map(|of| Stands {
+                text: of.text.to_string(),
+                why: match &of.why {
+                    records::Why::Elsewhere { said } => Why::Elsewhere(said.to_string()),
+                    records::Why::Asked => Why::Asked,
+                    records::Why::Page { said } => Why::Page(said.to_string()),
+                    records::Why::Server { list } => {
+                        Why::Server(list.as_ref().map(|list| list.to_string()))
+                    }
+                    records::Why::Made => Why::Made,
+                },
+            }),
+        }
+    };
+    (0..).zip(record.runs()).map(span).collect()
+}
+
+fn leaf_kind(of: &records::Kind) -> LeafKind {
+    match of {
+        records::Kind::Text => LeafKind::String,
+        records::Kind::Number => LeafKind::Number,
+        records::Kind::Truth => LeafKind::Boolean,
+        records::Kind::Null => LeafKind::Null,
+        records::Kind::Json => LeafKind::Json,
+    }
+}
+
+/// The structure of a body, of whose runs these are the parts.
+fn read_body(record: &Record, body: &Content, parts: &[Span]) -> Body {
+    let first = record.runs().len() - parts.len();
+    let kind_at = |at: usize| {
+        let of = record.holes.iter().find(|of| of.run as usize == at);
+        of.map(|of| leaf_kind(&of.kind))
+    };
+    let mut at = 0;
+    let mut take = |runs: &[Run]| {
+        at += runs.len();
+        (first + at - runs.len(), parts[at - runs.len()..at].to_vec())
+    };
+    let node = |depth: usize, name: Option<Name>, value: NodeValue| Node {
+        depth,
+        name,
+        wire: None,
+        member: None,
+        packed: Vec::new(),
+        may_be_text: None,
+        value,
+        is_open: false,
+        submitter: false,
+        filename: None,
+        content_type: None,
+    };
+    let leaf = |kind, example_kind, spans| {
+        NodeValue::Leaf(Box::new(Leaf {
+            kind,
+            example_kind,
+            spans,
+            domain: Domain::default(),
+            others: Vec::new(),
+        }))
+    };
+    let named = |(_, spans): (usize, Vec<Span>)| {
+        let is_own = spans.iter().all(|of| of.unknown.is_none());
+        Name {
+            text: spans.iter().filter_map(|of| of.text.as_deref()).collect(),
+            spans: if is_own { Vec::new() } else { spans },
+        }
+    };
+    let (kind, encoding, nodes) = match body {
+        Content::Text { kind, runs } => {
+            return sent_body::read(
+                Some(&**kind).filter(|of| !of.is_empty()),
+                whole(runs).as_bytes(),
+            );
+        }
+        Content::Bytes { .. } => return sent_body::read(None, b"\0"),
+        Content::Json { kind, nodes } => {
+            let nodes = nodes.iter().map(|of| {
+                let name = of.name.as_ref().map(|name| named(take(name)));
+                let value = match &of.value {
+                    Value::Object { count, .. } => NodeValue::Object(*count as usize),
+                    Value::List { count } => NodeValue::Array(*count as usize),
+                    Value::Leaf { kind, runs } => {
+                        let (at, spans) = take(runs);
+                        match kind {
+                            Some(kind) => leaf(leaf_kind(kind), None, spans),
+                            None => leaf(LeafKind::Unknown, kind_at(at), spans),
+                        }
+                    }
+                };
+                Node {
+                    is_open: matches!(of.value, Value::Object { open: true, .. }),
+                    ..node(of.depth as usize, name, value)
+                }
+            });
+            (kind, Encoding::Json, nodes.collect())
+        }
+        Content::Form { kind, entries } => {
+            let whole = node(0, None, NodeValue::Fields(entries.len()));
+            let entries = entries.iter().map(|of| {
+                let name = named(take(&of.name));
+                let (_, value) = take(&of.value);
+                let file = of.file.as_ref().map(|name| named(take(name)).text);
+                let kind = match file {
+                    Some(_) => LeafKind::File,
+                    None => LeafKind::String,
+                };
+                Node {
+                    filename: file,
+                    content_type: of.kind.as_ref().map(|of| of.to_string()),
+                    ..node(1, Some(name), leaf(kind, None, value))
+                }
+            });
+            let nodes = std::iter::once(whole).chain(entries).collect();
+            let encoding = match kind.starts_with("multipart/") {
+                true => Encoding::Multipart,
+                false => Encoding::Form,
+            };
+            (kind, encoding, nodes)
+        }
+    };
+    Body {
+        mime: Some(kind.to_string()).filter(|of| !of.is_empty()),
+        content: BodyContent::Composed(Composed { encoding, nodes }),
     }
 }
 
@@ -554,6 +698,7 @@ mod tests {
         let id = || Span {
             text: None,
             unknown: Some(Unknown::default()),
+            ..Span::default()
         };
         let own = |text: &str| Span::own(text);
         let host = "https://a.test";

@@ -2100,13 +2100,16 @@ fn a_press_puts_the_caret_in_the_host_as_in_chrome() {
     check("editing-presses");
 }
 
-/// With a few empty lines and with 3000.
 #[test]
 fn empty_lines_are_edited_as_in_chrome() {
-    // The caret is behind the last of nothing but `br`s, which stands where ours before it does.
-    const APART: Apart = &[
-        ("1 1 insertLineBreak true 2 h 2", "one line"),
-        ("3000 1 insertLineBreak true 3001 h 3001", "many lines"),
+    const WHY: &str =
+        "a caret behind the last of nothing but `br`s, which stands where ours before it does";
+    const FEW: Apart = &[
+        ("1 1 insertLineBreak true 2 h 2", WHY),
+        ("4 1 insertLineBreak true 5 h 5", WHY),
     ];
-    check_apart("editing-lines", &MODES, APART);
+    check_apart("editing-lines", &MODES, FEW);
+    // Their layout is more than one piece, and one that is parked in the midst of it begins it anew: it would come to no end.
+    const MANY: Apart = &[("3000 1 insertLineBreak true 3001 h 3001", WHY)];
+    check_apart("editing-many-lines", &MODES[..1], MANY);
 }

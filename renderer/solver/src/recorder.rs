@@ -4,8 +4,10 @@ use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
 use crate::record::{
-    At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What,
+    At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What, Why,
 };
+use crate::stands::{self, Knows};
+use crate::structure;
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
 use renderer_base::{Text, json};
@@ -41,9 +43,9 @@ enum Bit {
 
 struct Said {
     /// The number of the record that was said last of it, and how the paths came to be of which one was said, each with whether a value
-    /// in JSON was made a text there that has none.
+    /// in JSON was made a text there that has none, and whether it began with a call that nothing in the page was seen to do.
     number: u32,
-    paths: Vec<(Marks, bool)>,
+    paths: Vec<(Marks, bool, bool)>,
     /// What the sources of its texts held.
     held: HashSet<Vec<Text>>,
 }
@@ -194,6 +196,8 @@ struct Named<'w> {
     lacks: bool,
     /// Where each source that is a value in JSON stands in the one that has it: a text may have thousands of them, and each fact about it.
     inside: HashMap<Name, Option<Rc<Inside>>>,
+    /// Of each run without a text that is of one source, that one, by where it is from.
+    holes: HashMap<Vec<Place>, Name>,
 }
 
 /// Where a value in JSON stands in what the page read.
@@ -229,6 +233,7 @@ impl<'w> Named<'w> {
             bounds: HashMap::new(),
             lacks: false,
             inside: HashMap::new(),
+            holes: HashMap::new(),
         }
     }
 
@@ -341,10 +346,12 @@ impl<'w> Named<'w> {
             let is_absent = read.iter().any(|of| of.is_absent);
             self.lacks |= is_absent;
             let is_built = is_absent || read.iter().any(|of| of.is_built);
-            Run {
-                text: part.text.filter(|_| !is_built),
-                from: read.iter().map(|of| self.place(of)).collect(),
+            let text = part.text.filter(|_| !is_built);
+            let from: Vec<Place> = read.iter().map(|of| self.place(of)).collect();
+            if let ([of], None) = (&part.from[..], &text) {
+                self.holes.insert(from.clone(), of.source);
             }
+            Run { text, from }
         };
         parts.into_iter().map(run).collect()
     }
@@ -597,6 +604,35 @@ fn what_of_value(what: &Asks) -> What {
     What::Other(words)
 }
 
+/// What the path knows of a run without a text.
+fn knows(named: &Named<'_>, run: &Run) -> Knows {
+    let mut of = match named.holes.get(&run.from) {
+        Some(name) => stands::knows(named.way, *name),
+        None => Knows::default(),
+    };
+    let [place] = &run.from[..] else {
+        return of;
+    };
+    let Some(pointer) = &place.path else {
+        return of;
+    };
+    let (store, source) = (named.store, named.names[place.source as usize]);
+    let called = named.way.called().filter(|of| of.source == source);
+    let Some(called) = called else {
+        let parts = pointer.rsplit('/').filter(|part| !part.is_empty());
+        let mut names = parts.skip_while(|part| part.parse::<u32>().is_ok());
+        of.called = names.next().map(str::to_owned);
+        return of;
+    };
+    let (script, number) = store.source_of(called.closure.code);
+    let parameter = stands::parameter(store, &script.tree, number, pointer);
+    of.called = parameter.called;
+    let default = parameter.default;
+    let default = default.map(|(kind, text)| (kind, text, Why::Page(called.words(store))));
+    of.asked = of.asked.or(default);
+    of
+}
+
 impl Explorer<'_> {
     /// Says the request that the path asks for, unless one like it was said: then only the values that are new in it, if the page
     /// asked for them. One is said again of a path that needed less for it. `number` is that of the `Ask`. Whether it goes where none went,
@@ -667,7 +703,7 @@ impl Explorer<'_> {
             body: body.as_ref().map(|body| match body {
                 Body::Text { kind, runs } => (kind.clone(), named.bits(runs)),
                 Body::Bytes { length } => (length.to_string(), Vec::new()),
-                Body::Parts(_) => unreachable!("no body is made of parts yet"),
+                Body::Json { .. } | Body::Form { .. } => unreachable!("it is read below"),
             }),
         };
         let (to, all) = names(&method, &address, &headers, body.as_ref());
@@ -684,7 +720,9 @@ impl Explorer<'_> {
             held: HashSet::new(),
         });
         let is_new = said.held.insert(held.clone());
-        let covers = |of: &(Marks, bool)| of.0.are_of(marks) && of.1 <= lacks;
+        let is_called = way.called().is_some();
+        let covers =
+            |of: &(Marks, bool, bool)| of.0.are_of(marks) && of.1 <= lacks && of.2 <= is_called;
         if said.paths.iter().any(covers) {
             let mut facts = named.names.iter().filter_map(|name| way.source(*name));
             let is_found = way.found.len() > 0;
@@ -697,7 +735,7 @@ impl Explorer<'_> {
             }
             return brings;
         }
-        said.paths.push((marks, lacks));
+        said.paths.push((marks, lacks, is_called));
         said.number = next;
         self.recorder.count += 1;
         let facts = way.sources.iter().flat_map(|of| of.facts.iter());
@@ -716,7 +754,12 @@ impl Explorer<'_> {
             named.takes(&known);
             needs = Some(known.number);
         }
-        self.records.push(Record {
+        let body = body.map(|body| match body {
+            Body::Text { kind, runs } => structure::read(kind, runs),
+            body => body,
+        });
+        let body = body.map(|body| structure::with_open(body, &named.names, way));
+        let mut record = Record {
             number: next,
             asked: number,
             sources: named.sources(),
@@ -724,6 +767,7 @@ impl Explorer<'_> {
             address,
             headers,
             body,
+            holes: Vec::new(),
             at: None,
             needs,
             given: way.given(),
@@ -736,7 +780,10 @@ impl Explorer<'_> {
                 .take(MADE_SAID)
                 .map(|of| of.words())
                 .collect(),
-        });
+        };
+        let better = (self.examples).says(store, &mut record, |run| knows(&named, run));
+        self.better.extend(better);
+        self.records.push(record);
         brings
     }
 }

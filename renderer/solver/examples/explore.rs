@@ -2,15 +2,15 @@
 //! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
 //! millions of units, in turns as long as the product's. What the list does not name fails, and what is only a forced path's does not leave.
 //! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit alone, and refuses whatever else the visit asks for with a 401.
-//! The memory is in megabytes. `json` has each record as a line of JSON: the work until it, and of each run of its method, address and body what it says and the
-//! sources that it is from.
+//! The memory is in megabytes. `json` has each record as a line of JSON: the work until it, of each run of its method, address, headers and body what it says
+//! and the sources that it is from, and what may stand in those that say nothing; and what may stand there better, once that is known.
 
 #[path = "../../layout/tests/common/ahem.rs"]
 mod ahem;
 
 use renderer_js::store::Store;
 use renderer_page::Visit;
-use renderer_solver::record::{Body, Record, Runs};
+use renderer_solver::record::{Body, Hole, Node, Record, Runs, Value, Why};
 use renderer_solver::{Answer, Came, Destination, Explorer, Reply, Waits};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -46,23 +46,75 @@ fn runs_in_json(record: &Record, runs: &Runs) -> String {
     }))
 }
 
-fn in_json(record: &Record, at: u64) -> String {
-    let body = match &record.body {
-        Some(Body::Text { runs, .. }) => runs_in_json(record, runs),
-        Some(Body::Parts(parts)) => {
-            let runs = parts
-                .iter()
-                .flat_map(|part| part.name.iter().chain(&part.value));
-            runs_in_json(record, &runs.cloned().collect())
+fn body_in_json(record: &Record, body: &Body) -> String {
+    let runs = |of: &Runs| runs_in_json(record, of);
+    match body {
+        Body::Text { kind, runs: of } => {
+            format!("{{\"type\":{},\"text\":{}}}", quoted(kind), runs(of))
         }
-        Some(Body::Bytes { .. }) | None => "null".to_owned(),
+        Body::Json { kind, nodes } => {
+            let node = |of: &Node| {
+                let name = of.name.as_ref().map_or("null".to_owned(), runs);
+                let value = match &of.value {
+                    Value::Object { count, is_open } => {
+                        format!("\"is\":\"object\",\"count\":{count},\"open\":{is_open}")
+                    }
+                    Value::List(count) => format!("\"is\":\"list\",\"count\":{count}"),
+                    Value::Leaf { kind, runs: of } => {
+                        let kind = kind.map_or("null".to_owned(), |kind| format!("\"{kind:?}\""));
+                        format!("\"is\":{kind},\"runs\":{}", runs(of))
+                    }
+                };
+                format!("{{\"depth\":{},\"name\":{name},{value}}}", of.depth)
+            };
+            let nodes = listed(nodes.iter().map(node));
+            format!("{{\"type\":{},\"nodes\":{nodes}}}", quoted(kind))
+        }
+        Body::Form { kind, entries } => {
+            let entries = listed(entries.iter().map(|of| {
+                let file = of.file.as_ref().map_or("null".to_owned(), runs);
+                let (name, value) = (runs(&of.name), runs(&of.value));
+                format!("{{\"name\":{name},\"runs\":{value},\"file\":{file}}}")
+            }));
+            format!("{{\"type\":{},\"entries\":{entries}}}", quoted(kind))
+        }
+        Body::Bytes { length } => format!("{{\"length\":{length}}}"),
+    }
+}
+
+/// What may stand in the place of a run without a text: its number, its kind, its name in the page's code, and why.
+fn hole_in_json(of: &Hole) -> String {
+    let (why, said) = match &of.stands.why {
+        Why::Elsewhere(said) => ("elsewhere", quoted(said)),
+        Why::Asked => ("asked", "null".to_owned()),
+        Why::Page(said) => ("page", quoted(said)),
+        Why::Server(list) => ("server", list.as_deref().map_or("null".to_owned(), quoted)),
+        Why::Made => ("made", "null".to_owned()),
     };
+    let called = of.called.as_deref().map_or("null".to_owned(), quoted);
+    let (run, kind, text) = (of.run, of.kind, quoted(&of.stands.text));
+    format!(
+        "{{\"run\":{run},\"kind\":\"{kind:?}\",\"called\":{called},\"optional\":{},\"text\":{text},\"why\":\"{why}\",\"said\":{said}}}",
+        of.is_optional
+    )
+}
+
+fn in_json(record: &Record, at: u64) -> String {
+    let body = record.body.as_ref();
+    let body = body.map_or("null".to_owned(), |body| body_in_json(record, body));
+    let holes = listed(record.holes.iter().map(hole_in_json));
     let uncalled = record.uncalled.as_deref();
     let uncalled = uncalled.map_or("null".to_owned(), quoted);
     let made_up = listed(record.made_up.iter().map(|of| quoted(of)));
     let [method, address] = [&record.method, &record.address].map(|of| runs_in_json(record, of));
+    let headers = record.headers.iter();
+    let headers = listed(headers.map(|(name, value)| {
+        let value = runs_in_json(record, value);
+        format!("[{},{value}]", quoted(name))
+    }));
+    let number = record.number;
     format!(
-        "{{\"at\":{at},\"method\":{method},\"address\":{address},\"body\":{body},\"uncalled\":{uncalled},\"made_up\":{made_up}}}"
+        "{{\"at\":{at},\"number\":{number},\"method\":{method},\"address\":{address},\"headers\":{headers},\"body\":{body},\"holes\":{holes},\"uncalled\":{uncalled},\"made_up\":{made_up}}}"
     )
 }
 
@@ -242,6 +294,10 @@ fn main() {
             let needs = record.needs.map_or(0, |last| last + 1);
             let (method, address) = (whole(&record.method), whole(&record.address));
             println!("record at {done}: {method} {address}, {needs} questions so far");
+        }
+        for better in explorer.better.drain(..).filter(|_| says_json) {
+            let (record, hole) = (better.record, hole_in_json(&better.hole));
+            println!("{{\"better\":{record},\"at\":{done},\"hole\":{hole}}}");
         }
     }
     println!(

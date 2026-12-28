@@ -872,6 +872,7 @@ mod tests {
         Span {
             text: text.map(str::to_owned),
             unknown: Some(tests_unknown(false, source, path)),
+            ..Span::default()
         }
     }
 
@@ -891,6 +892,7 @@ mod tests {
             packed: Vec::new(),
             may_be_text: None,
             value,
+            is_open: false,
             submitter: false,
             filename: None,
             content_type: None,
@@ -1094,6 +1096,7 @@ mod tests {
             Span {
                 text: None,
                 unknown: Some(id),
+                ..Span::default()
             },
         ];
         a.params = vec![Param {
@@ -1104,6 +1107,8 @@ mod tests {
                 text: "20".to_owned(),
                 provenance: Provenance::Observed,
             }],
+            stands: None,
+            is_optional: false,
             domain: Domain::default(),
         }];
         assert_eq!(

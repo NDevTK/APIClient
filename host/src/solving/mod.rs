@@ -3186,11 +3186,21 @@ impl Visited {
             }
             Event::Long(document, long) => match *long {
                 Long::Record { record } => {
+                    worker.told.entry(document).or_default().record(&record);
                     let asked = record.asked.and_then(|number| self.asked.get(&number));
                     let worker = if is_visits { &self.visit } else { &self.solver };
                     let told = &worker.as_ref().expect("just seen").told;
                     let none = Told::default();
                     let told = told.get(&document).unwrap_or(&none);
+                    let row = self.solved(|of| rows::record(of, &record, asked, told));
+                    Said::Record(Box::new(row))
+                }
+                Long::Better { record, hole } => {
+                    let told = worker.told.get_mut(&document);
+                    let record = told.and_then(|told| told.better(record, hole).cloned())?;
+                    let asked = record.asked.and_then(|number| self.asked.get(&number));
+                    let worker = if is_visits { &self.visit } else { &self.solver };
+                    let told = &worker.as_ref().expect("just seen").told[&document];
                     let row = self.solved(|of| rows::record(of, &record, asked, told));
                     Said::Record(Box::new(row))
                 }
