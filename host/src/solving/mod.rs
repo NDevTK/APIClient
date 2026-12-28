@@ -659,7 +659,7 @@ fn is_fragment(document: &str, to: &str) -> bool {
     to.contains('#') && bare(document) == bare(to)
 }
 
-/// Whether two addresses are one but for the parts from the path on.
+/// HTML §7.2.5 "can have its URL rewritten": of a page of HTTP the parts from the path on may be others, and of any other its fragment alone.
 fn is_near(a: &Url, b: &Url) -> bool {
     let near = |url: &Url| {
         (
@@ -670,7 +670,8 @@ fn is_near(a: &Url, b: &Url) -> bool {
             url.port(),
         )
     };
-    near(a) == near(b)
+    let is_free = matches!(a.scheme(), "http" | "https");
+    near(a) == near(b) && (is_free || (a.path(), a.query()) == (b.path(), b.query()))
 }
 
 impl Worker {
@@ -3506,7 +3507,7 @@ impl Visited {
 
     /// Keeps what the visit did until its moment. The zone's record of a document follows its address, which stays in its origin:
     /// HTML §7.2.5 "can have its URL rewritten". Why not, where no page of ours comes to that.
-    fn did(&mut self, document: Document, at: u32, did: Did) -> Result<(), String> {
+    fn did(&mut self, document: Document, at: u32, mut did: Did) -> Result<(), String> {
         let visit = self.visit.as_mut().expect("the visit did it");
         let record = match document {
             DOCUMENT => &mut self.document,
@@ -3515,12 +3516,14 @@ impl Visited {
                 .get_mut(&document)
                 .expect("it is one of a frame"),
         };
-        if let Did::Entry { address, .. } = &did {
+        if let Did::Entry { address, .. } = &mut did {
             let is = Url::parse(address, None).ok_or("an address that is none")?;
             let was = Url::parse(&record.url, None).expect("the zone's record has a URL");
             if !is_near(&is, &was) {
                 return Err(format!("a page of {was} that stands at {is}"));
             }
+            // As the zone spells it, since the renderer's text may seem another.
+            *address = Str::new(is.as_str()).ok_or("an address longer than any")?;
             record.url = is.to_string();
         }
         if let Did::Leaves { to } = &did {

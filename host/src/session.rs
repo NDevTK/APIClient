@@ -181,13 +181,19 @@ impl Tab {
     /// Residual. Not covered: a tab that a page opened for an address, whose first empty document nobody reached into, which Chrome 159 shows that
     /// address of from the start. The next diff builds: a message of the renderer when a script of another document first does. Absence shows as:
     /// a tab that says about:blank while the server of its page is slow.
-    fn address(&self) -> &str {
-        match self.history.current_url() {
+    fn address(&self) -> Option<Url> {
+        let address = match self.history.current_url() {
             _ if self.history.shows_ongoing(self.solved.is_none()) => &self.loads,
             Some(address) => address,
             None if self.solved.is_some() => "about:blank",
-            None => "",
-        }
+            None => return None,
+        };
+        seen_as(address)
+    }
+
+    /// The same as a text, which is empty for none.
+    fn address_text(&self) -> String {
+        self.address().map_or(String::new(), |url| url.to_string())
     }
 
     /// What there is to have again of the one at this place as it closes.
@@ -2588,8 +2594,8 @@ impl Session {
     /// program). Without an act of the person in the page Chrome opens no window and loads no `data:` address on top; the next diff
     /// has the person's acts, and then what they open. Absence shows as `@STAYS` with the address.
     fn page_navigates(&mut self, tab: TabId, to: &Target, document: DocumentRecord) {
-        let address = to.address.to_string();
-        let url = Url::parse(&address, None);
+        let url = Url::parse(&to.address, None);
+        let address = url.as_ref().map_or(to.address.to_string(), Url::to_string);
         let why = match url {
             Some(url) if matches!(url.scheme(), "http" | "https") => None,
             _ => Some("no server's address"),
@@ -4387,9 +4393,9 @@ impl Session {
         let tab = self.tabs.active(at);
         let of = &mut self.tabs[tab];
         of.refused = None;
-        let address = of.history.current_url().unwrap_or_default();
+        let address = of.address_text();
         of.editing
-            .get_or_insert_with(|| Omnibox::of(TextEdit::of(address)))
+            .get_or_insert_with(|| Omnibox::of(TextEdit::of(&address)))
     }
 
     /// What the pointer does in a line of the browser's own.
@@ -4443,6 +4449,7 @@ impl Session {
     /// A key of the person's while they edit the address.
     fn edit(&mut self, tab: TabId, key: &Key) {
         let of = &mut self.tabs[tab];
+        let address = of.address_text();
         let Some(own) = &mut of.editing else {
             unreachable!("asked while the address is edited");
         };
@@ -4451,7 +4458,7 @@ impl Session {
             // browser's.
             "Escape" if own.gives_back() => {}
             "Escape" => {
-                let address = TextEdit::of_all(of.history.current_url().unwrap_or_default());
+                let address = TextEdit::of_all(&address);
                 let was = std::mem::replace(own, Omnibox::of(address));
                 let edit = &own.edit;
                 if was.edit.text == edit.text && was.edit.selected() == edit.selected() {
@@ -4573,7 +4580,7 @@ impl Session {
         }
         let address = of.history.current_url().unwrap_or_default();
         let title = Some(of.title.trim()).filter(|title| !title.is_empty());
-        let title = named(title.unwrap_or(address));
+        let title = named(title.unwrap_or(&of.address_text()));
         if view.title != title {
             (view.link.names)(&title);
             view.title = title;
@@ -4628,12 +4635,17 @@ impl Session {
     }
 }
 
-/// An address as the history has it: without a name and a password.
+/// An address as the history has it, and as the person sees it: without a name and a password, which kFormatUrlOmitUsernamePassword leaves out
+/// since a host may be spelled in them.
 fn kept_as(address: &str) -> Option<String> {
+    seen_as(address).map(|url| url.to_string())
+}
+
+fn seen_as(address: &str) -> Option<Url> {
     let mut url = Url::parse(address, None)?;
     url.set_username("");
     url.set_password("");
-    Some(url.as_str().to_owned())
+    Some(url)
 }
 
 /// What the system calls a window with this page, of whose title a line is enough.
@@ -4652,7 +4664,7 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
     let is_open = tab.is_open && tab.solved.is_some_and(is_live);
     TabShown {
         id,
-        address: tab.address().to_owned(),
+        address: tab.address(),
         title: tab.title.trim().to_owned(),
         line: None,
         is_loading: tab.history.is_loading() || is_open,
