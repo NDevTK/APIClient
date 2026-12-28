@@ -18,14 +18,16 @@ pub(crate) struct Subjects {
     pub keys: HashSet<Key, Seeded>,
 }
 
-/// Those next to where the change was and those further in.
+/// Those at some depth below where the change was and those anywhere in it.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Reach {
-    /// Of the elements one step away alone.
-    pub near: Arc<Subjects>,
-    /// Of those and of all that is in them.
+    /// By how many levels they are below it, from one on: those that nothing but `>` and siblings stand between.
+    pub near: [Arc<Subjects>; NEAR],
     pub deep: Arc<Subjects>,
 }
+
+/// Those that are further below count as being anywhere in it.
+pub(crate) const NEAR: usize = 4;
 
 /// Where the subjects stand that a fact of an element decides about.
 #[derive(Clone, Default, Debug)]
@@ -149,8 +151,14 @@ pub(crate) struct Invalidation {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum To {
     Itself,
-    Below { near: bool },
-    Beside { near: bool },
+    /// So many levels below it, or none where that is not said.
+    Below(Option<usize>),
+    /// The same below its parent, behind it.
+    Beside(Option<usize>),
+}
+
+fn deeper(levels: Option<usize>) -> Option<usize> {
+    levels.map(|levels| levels + 1)
 }
 
 impl Subjects {
@@ -168,8 +176,11 @@ impl Subjects {
 }
 
 impl Reach {
-    fn at(&mut self, near: bool) -> &mut Arc<Subjects> {
-        if near { &mut self.near } else { &mut self.deep }
+    fn at(&mut self, levels: Option<usize>) -> &mut Arc<Subjects> {
+        match levels {
+            Some(levels @ 1..=NEAR) => &mut self.near[levels - 1],
+            _ => &mut self.deep,
+        }
     }
 }
 
@@ -177,8 +188,8 @@ impl Ways {
     fn add(&mut self, to: To, subject: Option<&[Key]>) {
         let reach = match to {
             To::Itself => return,
-            To::Below { near } => self.below.at(near),
-            To::Beside { near } => self.beside.at(near),
+            To::Below(levels) => self.below.at(levels),
+            To::Beside(levels) => self.beside.at(levels),
         };
         Subjects::add(reach, subject);
     }
@@ -207,15 +218,19 @@ impl Invalidation {
                     }
                 }
                 to = match compound[compound.len() - 1] {
-                    Simple::Combinator(Combinator::Descendant) => To::Below { near: false },
-                    Simple::Combinator(Combinator::Child) => To::Below {
-                        near: to == To::Itself,
-                    },
+                    Simple::Combinator(Combinator::Descendant) => To::Below(None),
+                    Simple::Combinator(Combinator::Child) => To::Below(match to {
+                        To::Itself => Some(1),
+                        To::Below(levels) => deeper(levels),
+                        To::Beside(levels) => levels,
+                    }),
                     Simple::Combinator(Combinator::NextSibling | Combinator::SubsequentSibling) => {
                         self.places(ask, to);
-                        To::Beside {
-                            near: to == To::Itself,
-                        }
+                        To::Beside(match to {
+                            To::Itself => Some(1),
+                            To::Below(levels) => deeper(levels),
+                            To::Beside(levels) => levels,
+                        })
                     }
                     _ => to,
                 };
@@ -231,15 +246,19 @@ impl Invalidation {
 
     /// The place of an element among its siblings is asked, where the subject is from there on.
     fn places(&mut self, ask: &Ask<'_>, to: To) {
-        let near = matches!(to, To::Itself | To::Beside { near: true });
-        Subjects::add(self.children.at(near), ask.subject);
+        let levels = match to {
+            To::Itself => Some(1),
+            To::Below(levels) => deeper(levels),
+            To::Beside(levels) => levels,
+        };
+        Subjects::add(self.children.at(levels), ask.subject);
     }
 
     /// What one part asks, or the list in it that is asked of the same element.
     fn part(&mut self, ask: &Ask<'_>, part: Simple, to: To, keys: &[Key]) -> Option<ListId> {
         let inherited = |this: &mut Invalidation, name: Name| {
             let ways = this.facts.entry(Key::Attribute(name)).or_default();
-            ways.add(To::Below { near: false }, ask.subject);
+            ways.add(To::Below(None), ask.subject);
             ways.add(to, ask.subject);
             if !this.inherited.contains(&name) {
                 this.inherited.push(name);
