@@ -565,7 +565,7 @@ impl RecordList {
                         .collect()
                 })
                 .unwrap_or_default(),
-            open: matches!(row, Some(Row::Finding(f)) if poc_steps::opened_address(&f.attack).is_some()),
+            open: matches!(row, Some(Row::Finding(f)) if poc_steps::address_to_open(f).is_some()),
             said: self.said.clone(),
             warning: self.form.as_ref().and_then(SendView::warning),
         })
@@ -605,7 +605,7 @@ impl RecordList {
             .as_ref()
             .filter(|_| std::mem::take(&mut self.open))?;
         match feed.get(key)? {
-            Row::Finding(f) => poc_steps::opened_address(&f.attack).map(str::to_owned),
+            Row::Finding(f) => poc_steps::address_to_open(f).map(str::to_owned),
             _ => None,
         }
     }
@@ -911,6 +911,7 @@ mod tests {
             provenance: Provenance::Observed,
             made_up: vec![],
             uncalled: None,
+            is_cut: false,
             strays: 0,
             asked: Default::default(),
             made: None,
@@ -1071,6 +1072,7 @@ mod tests {
             },
             is_apart: false,
             is_silent: false,
+            is_elsewhere: false,
             attack: Vec::new(),
         }))
     }
