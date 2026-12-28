@@ -68,7 +68,7 @@ pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
         destination: Destination::Image,
         mode: Mode::NoCors,
         credentials: Credentials::Include,
-        referrer: Some(document.url().to_owned()),
+        referrer: Some(document.url.clone()),
         referrer_policy: document.referrer_policy,
         page_headers: Vec::new(),
         body: None,

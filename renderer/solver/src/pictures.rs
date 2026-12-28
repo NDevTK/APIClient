@@ -111,13 +111,6 @@ impl Pictured {
         (self.motion, self.ahead) = (None, None);
     }
 
-    /// What it shows at this moment is what the last picture shows, which may be on its way.
-    fn stands(&mut self, at: f64) {
-        if self.now.is_none() && self.moved.is_none() {
-            self.is_painted(at);
-        }
-    }
-
     /// It is painted as it was at this moment.
     fn is_painted(&mut self, at: f64) {
         let own = self.asked.iter_mut().filter(|(_, asked, _)| *asked <= at);
@@ -245,14 +238,8 @@ impl Explorer<'_> {
         let mut is_new = false;
         for number in numbers.unwrap_or_default() {
             let shows = self.pages.shows(&mut self.world, number);
-            let at = self.since();
             let pictures = self.pictured(number).expect("it is one of them");
-            if shows.is_none() {
-                continue;
-            }
-            if shows == pictures.seen {
-                pictures.stands(at);
-            } else if pictures.looks {
+            if pictures.looks && shows.is_some() && shows != pictures.seen {
                 is_new |= self.pages.asks_frame(&mut self.world, number);
             }
         }
@@ -281,7 +268,9 @@ impl Explorer<'_> {
             return;
         };
         if pictures.seen == Some(shows) {
-            pictures.stands(at);
+            if pictures.now.is_none() && pictures.moved.is_none() {
+                pictures.is_painted(at);
+            }
             return;
         }
         if self.follows(number) {

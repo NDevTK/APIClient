@@ -13,15 +13,6 @@ pub enum SameSite {
     Lax,
 }
 
-/// Which of a domain's cookies go first where it has too many: the attribute `Priority`, which Chrome has and the draft has not.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Priority {
-    Low,
-    #[default]
-    Medium,
-    High,
-}
-
 /// §5.6's cookie-attribute-list, as §5.7 reads it: the last value of each attribute its steps ask for.
 #[derive(Debug, Default)]
 pub(crate) struct Attributes {
@@ -38,7 +29,6 @@ pub(crate) struct Attributes {
     pub partitioned: bool,
     /// §5.6.7's enforcement of the last SameSite attribute.
     pub same_site: Option<SameSite>,
-    pub priority: Priority,
 }
 
 /// A set-cookie-string as §5.6 leaves it, for §5.7 to receive.
@@ -168,13 +158,6 @@ fn attribute(a: &mut Attributes, name: &[u8], value: &[u8], now: i64) {
         } else {
             SameSite::Default
         });
-    } else if is("priority") {
-        let v = |s: &str| value.eq_ignore_ascii_case(s.as_bytes());
-        a.priority = match () {
-            () if v("low") => Priority::Low,
-            () if v("high") => Priority::High,
-            () => Priority::Medium,
-        };
     }
 }
 

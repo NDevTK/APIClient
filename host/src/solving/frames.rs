@@ -20,7 +20,6 @@ use url::Url;
 
 use super::WindowId;
 use super::{PageId, Root};
-use crate::document_place::DocumentPlace;
 use crate::fetch::{DocumentRecord, Outcome, Response, computed_type, get, isomorphic};
 use crate::fetch::{address_of, origin_of_url, serialized_origin, site_of_origin, stated_policy};
 use crate::{data_url, embedder_policy, visit};
@@ -228,7 +227,7 @@ impl Container<'_> {
         if !self.may_embed(&response, &own) {
             return Came::Nothing;
         }
-        if !is_alone && own == *self.record.origin() {
+        if !is_alone && own == self.record.origin {
             return Came::Near(Outcome::Response(response));
         }
         let origin = if is_alone {
@@ -259,7 +258,7 @@ impl Container<'_> {
         };
         !policy.isolates()
             || embedder_policy::stated(&response.headers, self.is_secure(origin)).isolates()
-                && embedder_policy::may_have((self.record.origin(), policy), &own, true)
+                && embedder_policy::may_have((&self.record.origin, policy), &own, true)
     }
 
     /// What comes of an address that no server is asked for: a `data:` one, or `about:srcdoc`, whose text the container's renderer gives.
@@ -297,22 +296,21 @@ impl Container<'_> {
             body,
             stream: None,
             tainting: "basic",
-            referrer: request_referrer(by.url(), policy, &asked.address)
-                .filter(|_| !matches!(by.origin(), Origin::Opaque(_))),
+            referrer: request_referrer(&by.url, policy, &asked.address)
+                .filter(|_| !matches!(by.origin, Origin::Opaque(_))),
             violates: Box::default(),
             is_posted: false,
-            is_for_own_site: false,
             timing: crate::fetch_timing::FetchTiming::now(),
             length,
         };
         let base = if is_srcdoc || is_blank {
-            by.url().to_owned()
+            by.url.clone()
         } else {
             String::new()
         };
         // §7.3.2.1 "determine the origin": that of who sent the frame there.
         let origin = match is_blank && !around.sandbox.is_alone() {
-            true => by.origin().clone(),
+            true => by.origin.clone(),
             false => Origin::Opaque(opaque),
         };
         let policies = asked.guards.iter();
@@ -326,7 +324,7 @@ impl Container<'_> {
     fn permits(&self, frame: &FrameOf, origin: &Origin, header: &str) -> Permissions {
         let own = address_of(origin);
         let to = match &own {
-            _ if *origin == *self.record.origin() => To::Own,
+            _ if *origin == self.record.origin => To::Own,
             Some(own) => To::Of(own),
             None => To::Opaque,
         };
@@ -336,7 +334,7 @@ impl Container<'_> {
 
     /// What 'self' is in the policies of the document with the container.
     fn own(&self) -> String {
-        let url = Url::parse(self.record.url(), None);
+        let url = Url::parse(&self.record.url, None);
         let url = url.filter(|url| matches!(url.scheme(), "http" | "https"));
         match (url, self.around) {
             (Some(url), _) => serialized_origin(&origin_of_url(&url)),
@@ -372,7 +370,6 @@ impl Container<'_> {
         let sandbox = around.sandbox;
         let is_alone = matches!(origin, Origin::Opaque(_));
         let is_cross_site = self.is_cross_site || is_alone || site_of_origin(&origin) != top;
-        let url = response.url_list.last().expect("it has one").clone();
         let document = visit::Document {
             timing: response
                 .timing
@@ -383,7 +380,6 @@ impl Container<'_> {
                 _ => NavigationType::Navigates,
             },
             length: response.length,
-            is_for_own_site: response.is_for_own_site,
             status: if is_brought { response.status } else { 0 },
             referrer: response.referrer.unwrap_or_default(),
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),
@@ -394,7 +390,8 @@ impl Container<'_> {
             is_isolated: false,
             record: DocumentRecord {
                 name: self.record.name.clone(),
-                place: DocumentPlace::new(url, origin),
+                url: response.url_list.last().expect("it has one").clone(),
+                origin,
                 referrer_policy: policy,
                 record: DocRecord {
                     driven: false,

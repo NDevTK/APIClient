@@ -1064,6 +1064,7 @@ impl<'s> Pages<'s> {
 
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
+        let _zs = renderer_base::zz::scope(0);
         self.interpreter.stand(&world.mem, Self::path(world));
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);

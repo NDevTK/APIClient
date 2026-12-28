@@ -539,9 +539,7 @@ impl RecordList {
         {
             title = format!("{title} {}", record_row::operation(o));
         }
-        let selected = self.selected.iter().chain([key]);
         Some(Detail {
-            of: selected.cloned().map(RowRef::Row).collect(),
             title,
             lines,
             lists,

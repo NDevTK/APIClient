@@ -17,7 +17,6 @@ use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
-use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch::{
     DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, address_of, get,
@@ -73,7 +72,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
         destination: Destination::Document,
         mode: Mode::Navigate,
         credentials: Credentials::Include,
-        referrer: to.by.map(|by| by.url().to_owned()),
+        referrer: to.by.map(|by| by.url.clone()),
         referrer_policy: to
             .by
             .map_or(ReferrerPolicy::UnsafeUrl, |by| by.referrer_policy),
@@ -107,29 +106,6 @@ pub fn request(to: To<'_>) -> FetchRequest {
         is_prefetch: false,
         guards: Arc::new([]),
         keepalive: false,
-    }
-}
-
-/// The page of an attacker that a finding is shown from: of a site of its own, as whom the browser opens the address that proves it. It has no
-/// referrer to give, since the path that found it had none.
-pub fn attackers_page() -> DocumentRecord {
-    let url = "https://attacker.test/";
-    let origin = origin_of_url(&Url::parse(url, None).expect("it is an address"));
-    DocumentRecord {
-        name: ROOT.to_owned(),
-        place: DocumentPlace::new(url.to_owned(), origin),
-        referrer_policy: ReferrerPolicy::NoReferrer,
-        record: DocRecord {
-            reach: Reach::Observed,
-            driven: false,
-            pinned: false,
-        },
-        is_worker: false,
-        is_cross_site: false,
-        sandbox: Flags::NONE,
-        embedder: embedder_policy::Policy::UnsafeNone,
-        is_secure: true,
-        permissions: Arc::default(),
     }
 }
 
@@ -185,8 +161,6 @@ pub struct Document {
     pub stream: Option<u64>,
     /// How long they were before their codings, of one that has all.
     pub length: u64,
-    /// See `Response::is_for_own_site`.
-    pub is_for_own_site: bool,
     /// When the navigation began, how it leads here, and what is said of its request.
     pub began: Instant,
     pub how: NavigationType,
@@ -248,10 +222,6 @@ pub fn document(
     let permissions = permissions(&response.headers);
     let own = address_of(&origin).filter(|_| !sandbox.is_alone());
     let permits = Permissions::new(Inherited::default(), own, &permissions);
-    let origin = match sandbox.is_alone() {
-        true => Origin::Opaque(opaque),
-        false => origin,
-    };
     Some(Document {
         timing: response
             .timing
@@ -259,7 +229,6 @@ pub fn document(
         began: response.timing.began(),
         how,
         length: response.length,
-        is_for_own_site: response.is_for_own_site,
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
         status: response.status,
@@ -269,7 +238,11 @@ pub fn document(
         is_isolated: embedder_policy::is_isolated(opener_policy, embedder),
         record: DocumentRecord {
             name: ROOT.to_owned(),
-            place: DocumentPlace::new(url, origin),
+            url,
+            origin: match sandbox.is_alone() {
+                true => Origin::Opaque(opaque),
+                false => origin,
+            },
             referrer_policy: stated_policy(&response.headers).unwrap_or_default(),
             record: DocRecord {
                 reach: Reach::Observed,
@@ -326,18 +299,13 @@ mod tests {
                 referrer: None,
                 violates: Box::default(),
                 is_posted: false,
-                is_for_own_site: false,
                 timing: crate::fetch_timing::FetchTiming::now(),
                 length: 0,
             };
             let record = document(address, response, NavigationType::Navigates, 7)
                 .expect("a page")
                 .record;
-            (
-                record.origin().clone(),
-                record.is_cross_site,
-                record.sandbox,
-            )
+            (record.origin, record.is_cross_site, record.sandbox)
         };
         let own = origin_of_url(&Url::parse("https://a.test/", None).expect("an address"));
         let (policy, report) = (

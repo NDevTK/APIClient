@@ -159,8 +159,6 @@ pub struct RowView {
 /// A record's detail as the panel shows it in place of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detail {
-    /// What was selected, and of an endpoint the request of it that is shown.
-    pub of: Vec<RowRef>,
     pub title: String,
     pub lines: Vec<DetailLine>,
     /// The rows that `Act::List` lines go to.
@@ -229,21 +227,6 @@ impl Solver {
 }
 
 impl PanelState {
-    /// Whether a press on this state is one on `now` too. A detail's controls act on what it is of, and a line's on what stands at its place, so
-    /// neither may reach another record's, whose detail came up in the meantime. A row has a name of its own.
-    pub fn offers(&self, intent: PanelIntent, now: &PanelState) -> bool {
-        let (was, is) = match (&self.detail, &now.detail) {
-            (Some(was), Some(is)) => (was, is),
-            (None, None) => return self.tab == now.tab,
-            _ => return false,
-        };
-        let line = |of: &Detail| match intent {
-            PanelIntent::Line(k) => of.lines.get(k).cloned(),
-            _ => None,
-        };
-        self.tab == now.tab && (&was.of, was.form) == (&is.of, is.form) && line(was) == line(is)
-    }
-
     /// `tab`'s list of `rows`; what the panel shows on every tab is the session's to
     /// state.
     pub fn of(tab: Tab, rows: Vec<RowView>) -> PanelState {

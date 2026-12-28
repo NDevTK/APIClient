@@ -7,7 +7,7 @@
 
 mod parse;
 
-pub use parse::{Priority, SameSite};
+pub use parse::SameSite;
 
 /// A request-uri's canonicalized host: a domain (lower-case A-labels) or an IP address as the URL serializer
 /// writes it. §5.1.3 Domain Matching admits a suffix match only for a host name.
@@ -88,7 +88,6 @@ pub struct Cookie<'s> {
     pub same_site: SameSite,
     /// CHIPS §2.1: whether it is kept by its top-level site too.
     pub partitioned: bool,
-    pub priority: Priority,
 }
 
 /// §5.1.3 Domain Matching: whether `s` domain-matches `d`.
@@ -228,6 +227,5 @@ pub fn receive<'s>(
         http_only,
         same_site,
         partitioned: p.attrs.partitioned,
-        priority: p.attrs.priority,
     })
 }

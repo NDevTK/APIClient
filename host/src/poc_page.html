@@ -34,8 +34,6 @@ function decode(v) {
 // The page under test: the window this page opened last, or the frame.
 let target = null;
 function perform(step) {
-  // Any other address could run as this page.
-  if ("open" in step && !/^https?:$/.test(new URL(step.open).protocol)) throw new TypeError("no page of the web is at " + step.open);
   if ("open" in step && step.in === "frame") {
     const frame = document.getElementById("frame");
     frame.hidden = false;

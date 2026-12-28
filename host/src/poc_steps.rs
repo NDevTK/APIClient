@@ -214,7 +214,8 @@ pub fn opened_address(attack: &[Step]) -> Option<&str> {
     }
 }
 
-/// The same, where the browser may go there at a press of the person's: no renderer has them go to another site.
+/// The same, where the browser may go there at a press of the person's: as if they had typed it, so with the cookies that no other site's link
+/// has. No renderer has them do that at another site.
 pub fn address_to_open(of: &FindingRow) -> Option<&str> {
     opened_address(&of.attack).filter(|_| !of.is_elsewhere)
 }
