@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- lasts 9000 -->
+<title>what moved</title>
+<style>body { margin: 0; font: 20px/20px Ahem; } #h { position: relative; height: 500px; }</style>
+<div id="h"></div>
+<script>/*print*/
+const rect = (r) => [r.x, r.y, r.width, r.height].join(" ");
+let got = [];
+new PerformanceObserver((list) => list.getEntries().forEach((of) => got.push(of.value.toFixed(5) + " " + of.sources.map((s) => `${s.node && (s.node.id || s.node.nodeName)} [${rect(s.previousRect)} > ${rect(s.currentRect)}]`).join(" ")))).observe({ type: "layout-shift" });
+const P='position:relative;width:100px;height:100px;', B='background:#ccc;';
+const T={
+ empty:[`<div id=p style="${P}">`], emptykid:[`<div id=p style="${P}"><div id=k style="height:20px"></div>`], brkid:[`<div id=p style="${P}"><br>`], spankid:[`<div id=p style="${P}"><span></span>`],
+ border:[`<div id=p style="${P}border:1px solid">`], outline:[`<div id=p style="${P}outline:3px solid">`], clearbg:[`<div id=p style="${P}background:#00000000">`],
+ over:[`<div id=p style="${P}${B}"><div id=k style="height:300px"></div>`], overbg:[`<div id=p style="${P}${B}"><div id=k style="height:300px;${B}"></div>`], overtext:[`<div id=p style="${P}${B}">a<br>b<br>c<br>d<br>e<br>f<br>g`],
+ overnobg:[`<div id=p style="${P}"><div id=k style="height:300px;${B}"></div>`], overwide:[`<div id=p style="${P}${B}"><div id=k style="width:300px;height:20px;${B}"></div>`],
+ float:[`<div id=p style="${P}${B}"><div id=k style="float:left;width:50px;height:200px;${B}"></div>`], rel:[`<div id=p style="${P}${B}"><div id=k style="position:relative;top:150px;height:50px;${B}"></div>`],
+ abs:[`<div id=p style="${P}${B}"><div id=k style="position:absolute;top:150px;width:10px;height:50px;${B}"></div>`], hiddenkid:[`<div id=p style="${P}${B}"><div id=k style="visibility:hidden;height:300px;${B}"></div>`],
+ marg:[`<div id=p style="${P}${B}"><div id=k style="margin-top:80px;height:50px;${B}"></div>`], neg:[`<div id=p style="${P}${B}left:50px"><div id=k style="margin-left:-20px;width:30px;height:50px;${B}"></div>`],
+ out:[`<div id=p style="${P}${B}left:-200px">`,'left:20px;top:0'], outv:[`<div id=p style="${P}${B}left:-200px">`,'left:20px;top:50px'], rtl:[`<div id=p dir=rtl style="${P}${B}">`,'left:10px;width:70px'], frac:[`<div id=p style="${P}${B}width:100.5px;height:75.25px">`,'left:15.75px;top:10.5px'],
+ fixed:[`<div id=p style="position:fixed;width:50px;height:50px;top:0;${B}">`], sticky:[`<div id=p style="position:sticky;width:50px;height:50px;top:0;${B}">`,'margin-top:50px'], svg:[`<svg id=p width=100 height=100 style="position:relative"><rect width=50 height=50 /></svg>`], img:[`<img id=p width=50 height=50 style="position:relative">`],
+ table:[`<table id=p style="position:relative;border-spacing:0"><tr id=tr><td id=td>x<td id=te>`], inlb:[`<div style="height:100px"><span id=p style="position:relative;display:inline-block;${B}">text</span></div>`], trans:[`<div id=p style="${P}${B}">`,'transform:translateY(50px)'],
+};
+const nap = (time) => new Promise((done) => setTimeout(done, time));
+onload = async () => {
+  await nap(300);
+  for (const [name, [markup, to]] of Object.entries(T)) {
+    h.innerHTML = markup;
+    await nap(80);
+    got = [];
+    document.getElementById("p").style.cssText += ";" + (to ?? "top:50px");
+    await nap(80);
+    print(name, got.join(" | ") || "-");
+  }
+  h.innerHTML = `<div id=p style="${P}${B}">`;
+  document.body.style.height = "3000px";
+  await nap(80);
+  got = [];
+  scrollTo(0, 60);
+  document.getElementById("p").style.top = "30px";
+  await nap(80);
+  print("scrolled", got.join(" | "));
+};
+</script>
