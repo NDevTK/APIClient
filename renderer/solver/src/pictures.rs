@@ -1,29 +1,17 @@
-//! The pictures of the visit: whenever its page shows something else, the page is painted as it stands where its path rests, and between two
-//! of its tasks while it does not. Each document whose container is in another renderer has its own, by the number of `Pages::feed`.
+//! The pictures of the visit: a page that shows something else has a frame of its own, and is painted as it stands behind that, as HTML §8.1.7.3
+//! has it: it goes on once the picture is whole, which is made of its own styles and boxes. What moves by its animations alone has pictures
+//! without a frame, as Chrome's compositor makes them. Each document whose container is in another renderer has its own, by the number of
+//! `Pages::feed`.
 
 use crate::explorer::Explorer;
 use renderer_base::Work;
 use renderer_faces::Shared;
-use renderer_heap::Root;
-use renderer_page::picture::{Further, Motion, Painting, Parts, Picture, Shows, Styled};
+use renderer_page::picture::{Further, Motion, Painting, Parts, Picture, Shows};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::task::Poll;
-
-/// How much more work than a picture took the page does before it has another while it does not rest: a load is made a fifth longer by its
-/// pictures at most.
-///
-/// A placeholder: Chrome 159 has a frame every 100 ms at least while it parses, and how long a picture takes was measured on no real site.
-const BETWEEN: u64 = 4;
 
 /// A frame of a screen that shows 60 of them in a second.
 const FRAME: f64 = 1000.0 / 60.0;
-
-/// The page as it stood at a moment, in milliseconds since it began, by its own clock.
-struct Moment {
-    at: f64,
-    root: Root,
-}
 
 #[derive(Default)]
 pub(crate) struct Pictures {
@@ -33,19 +21,19 @@ pub(crate) struct Pictures {
 
 /// Those of one document.
 struct Pictured {
-    now: Option<(Moment, Painting)>,
-    /// The last one behind it: those between are not painted.
-    next: Option<Moment>,
+    /// The one that is made, of the page at a moment in milliseconds since it began, by its own clock.
+    now: Option<(f64, Painting)>,
+    /// One that nobody has yet, and when the page was so.
+    done: Option<(f64, Box<Picture>)>,
     /// What the last one shows.
     seen: Option<Shows>,
-    /// Whether it needs a font that comes, and whether one came since it was begun.
+    /// Whether the last one needs a font that comes, and whether one came since it was begun.
     waits: bool,
     heard: bool,
-    /// The work of the visit's path as it was seen last, and that of the pictures since.
-    last: u64,
-    spent: u64,
-    /// Whether the window takes another picture, as Chrome's BeginFrame says it.
+    /// Whether the window takes another picture, as Chrome's BeginFrame says it, and whether the page at rest is to have a frame for one, since
+    /// it showed something else while the window took none or since a font came.
     looks: bool,
+    is_owed: bool,
     /// When the page shows something else by its animations alone, in milliseconds since it began: known once it is painted.
     moves: Option<f64>,
     /// What is painted of the page by parts, for the next picture.
@@ -53,8 +41,6 @@ struct Pictured {
     /// What its next pictures are made of as long as nothing else changes it, and the last of these, which nobody has yet.
     motion: Option<Motion>,
     moved: Option<(f64, Further)>,
-    /// What the page has of the last one: see `Pages::takes`.
-    ahead: Option<Arc<Styled>>,
     /// Who wants to know when it is painted as it was at a moment, by a number, and whether it is.
     asked: Vec<(u32, f64, bool)>,
 }
@@ -76,25 +62,23 @@ impl Default for Pictured {
     fn default() -> Pictured {
         Pictured {
             now: None,
-            next: None,
+            done: None,
             seen: None,
             waits: false,
             heard: false,
-            last: 0,
-            spent: 0,
             looks: true,
+            is_owed: false,
             moves: None,
             parts: Parts::default(),
             motion: None,
             moved: None,
-            ahead: None,
             asked: Vec::new(),
         }
     }
 }
 
 impl Pictures {
-    /// Lets the worlds go that are kept for what is not painted yet.
+    /// Lets go of what is kept for the next ones.
     pub fn let_go(&mut self) {
         self.of.values_mut().for_each(Pictured::let_go);
     }
@@ -117,8 +101,14 @@ impl Pictures {
 
 impl Pictured {
     fn let_go(&mut self) {
-        (self.now, self.next, self.seen) = (None, None, None);
-        (self.motion, self.ahead) = (None, None);
+        (self.now, self.seen, self.motion) = (None, None, None);
+    }
+
+    /// What it shows at this moment is what the last picture shows, which may be on its way.
+    fn stands(&mut self, at: f64) {
+        if !self.waits && !self.is_told() {
+            self.is_painted(at);
+        }
     }
 
     /// It is painted as it was at this moment.
@@ -127,16 +117,22 @@ impl Pictured {
         own.for_each(|(.., is_painted)| *is_painted = true);
     }
 
-    /// When what moves in the picture that the window has last has a frame, as long as the window takes any.
+    /// Whether there is one that nobody has yet.
+    fn is_told(&self) -> bool {
+        self.done.is_some() || self.moved.is_some()
+    }
+
+    /// When what moves in the picture that the window has last has a frame, as long as the window takes any. At once where one is owed.
     fn moves_at(&self) -> Option<f64> {
-        let is_free = self.looks && self.now.is_none();
-        self.moves.filter(|_| is_free)
+        let at = if self.is_owed { Some(0.0) } else { self.moves };
+        at.filter(|_| self.looks && self.now.is_none() && self.done.is_none())
     }
 }
 
 impl Explorer<'_> {
-    /// Has the visit painted, with these fonts.
+    /// Has the visit of a person painted, with these fonts.
     pub fn paints_with(&mut self, faces: Shared) {
+        debug_assert!(self.person.is_some(), "nobody looks at a path of many");
         self.pictures = Some(Pictures {
             faces,
             of: BTreeMap::from([(0, Pictured::default())]),
@@ -177,23 +173,35 @@ impl Explorer<'_> {
         self.pictures.as_mut()?.of.get_mut(&number)
     }
 
-    /// The window takes another picture of a document from now on, or no more until it says so: while it takes none nothing moves.
-    pub fn looks(&mut self, number: u32, is_on: bool) {
-        if let Some(pictures) = self.pictured(number) {
-            pictures.looks = is_on;
+    /// The window takes another picture of a document from now on, or no more until it says so: while it takes none nothing moves. Whether the
+    /// visit goes on for one.
+    pub fn looks(&mut self, number: u32, is_on: bool) -> bool {
+        let Some(pictures) = self.pictured(number) else {
+            return false;
+        };
+        pictures.looks = is_on;
+        let goes_on = is_on && pictures.is_owed;
+        if goes_on {
+            self.wakes();
         }
+        goes_on
     }
 
     /// The visit is at a moment that its animations have a frame at.
     pub(crate) fn moved(&mut self) {
         let numbers = self.pictures.as_ref().map(Pictures::numbers);
         for number in numbers.unwrap_or_default() {
+            // It has a frame of the page.
+            if self.pictured(number).is_some_and(|of| of.is_owed) {
+                continue;
+            }
             self.pages.moves(&mut self.world, number);
             if !self.follows(number)
                 && let Some(pictures) = self.pictured(number)
             {
                 // The next picture says when something moves, be the page the same or not.
                 (pictures.moves, pictures.seen) = (None, None);
+                self.document_shows(number);
             }
         }
     }
@@ -223,141 +231,130 @@ impl Explorer<'_> {
         true
     }
 
-    /// The page went on to this while a picture of it was painted, which is the last one by now.
-    fn goes_on_with(&mut self, number: u32, Moment { at, root }: Moment) {
-        self.enter(root);
-        let is_followed = self.follows(number);
-        let root = self.leave();
-        if !is_followed {
-            let pictures = self.pictured(number).expect("it paints");
-            pictures.now = Some((Moment { at, root }, Painting::default()));
+    /// Whether there is a picture that [`Explorer::picture`] gives.
+    pub fn is_painted(&self) -> bool {
+        let mut all = self.pictures.iter().flat_map(|of| of.of.values());
+        all.any(Pictured::is_told)
+    }
+
+    /// Has the page that runs, which is the visit's, have a frame where it shows something else than its last picture. Whether it had none to
+    /// come.
+    pub(crate) fn asks_frames(&mut self) -> bool {
+        let numbers = self.pictures.as_ref().map(Pictures::numbers);
+        let mut is_new = false;
+        for number in numbers.unwrap_or_default() {
+            let shows = self.pages.shows(&mut self.world, number);
+            let at = self.since();
+            let pictures = self.pictured(number).expect("it is one of them");
+            pictures.is_owed = false;
+            if shows.is_none() {
+                continue;
+            }
+            if shows == pictures.seen {
+                pictures.stands(at);
+            } else if pictures.looks {
+                is_new |= self.pages.asks_frame(&mut self.world, number);
+            } else {
+                pictures.is_owed = true;
+            }
         }
+        is_new
     }
 
-    /// Whether [`Explorer::paint`] has something to do.
-    pub fn is_painting(&self) -> bool {
-        let mut all = self.pictures.iter().flat_map(|of| of.of.values());
-        all.any(|of| of.moved.is_some() || of.now.is_some() && !of.waits)
-    }
-
-    /// Whether the visit, which did so much work, has another picture before it rests.
-    pub(crate) fn shows_more(&self, work: u64) -> bool {
-        let is_due = |of: &Pictured| {
-            let is_painted = of.now.is_none();
-            is_painted && work.saturating_sub(of.last) > of.spent * BETWEEN
-        };
-        let mut all = self.pictures.iter().flat_map(|of| of.of.values());
-        all.any(is_due)
-    }
-
-    /// The path that runs is the visit, which did so much work, and no task of it runs or it rests.
-    pub(crate) fn visit_shows(&mut self, work: u64) {
+    /// The path that runs is the visit, and a frame of it is over.
+    pub(crate) fn visit_shows(&mut self) {
         let numbers = self.pictures.as_ref().map(Pictures::numbers);
         for number in numbers.unwrap_or_default() {
-            self.document_shows(number, work);
+            self.document_shows(number);
         }
     }
 
-    fn document_shows(&mut self, number: u32, work: u64) {
-        let ahead = self.pictured(number).and_then(|of| of.ahead.take());
-        if let Some(ahead) = ahead {
-            self.pages.takes(&mut self.world, number, &ahead);
-        }
+    fn document_shows(&mut self, number: u32) {
         let shows = self.pages.shows(&mut self.world, number);
         let at = self.since();
-        let Some(pictures) = self.pictured(number) else {
-            return;
-        };
-        // It is asked again once more is done, be there a picture or none.
-        (pictures.last, pictures.spent) = (work, 0);
-        let Some(shows) = shows else {
+        let Some((pictures, shows)) = self.pictured(number).zip(shows) else {
             return;
         };
         if pictures.seen == Some(shows) {
-            if pictures.now.is_none() && pictures.moved.is_none() {
-                pictures.is_painted(at);
-            }
+            pictures.stands(at);
             return;
         }
         if self.follows(number) {
             return;
         }
-        let root = self.world.fork_to_show();
         let pictures = self.pictured(number).expect("just seen");
         pictures.seen = Some(shows);
-        (pictures.motion, pictures.moved) = (None, None);
-        let moment = Moment { at, root };
-        match &pictures.now {
-            None => pictures.now = Some((moment, Painting::default())),
-            Some(_) => pictures.next = Some(moment),
-        }
+        (pictures.motion, pictures.heard) = (None, false);
+        pictures.now = Some((at, Painting::default()));
     }
 
-    pub(crate) fn picture_hears(&mut self) {
+    /// A font came. Whether the visit goes on for a picture that waited for one.
+    pub(crate) fn picture_hears(&mut self) -> bool {
         let all = self.pictures.iter_mut().flat_map(|of| of.of.values_mut());
+        let mut has_waited = false;
         for pictures in all {
-            (pictures.waits, pictures.heard) = (false, true);
+            pictures.heard = true;
+            if std::mem::take(&mut pictures.waits) {
+                (pictures.seen, pictures.is_owed) = (None, true);
+                has_waited = true;
+            }
         }
+        if has_waited {
+            self.wakes();
+        }
+        has_waited
     }
 
-    /// Goes on with the next picture of each document by so much work, which is none of the solver's. One that is whole, with the number of
-    /// its document, and when the page was so.
-    pub fn paint(&mut self, quantum: u32) -> Option<(u32, f64, Shown)> {
-        let numbers = self.pictures.as_ref()?.numbers();
-        numbers.into_iter().find_map(|number| {
-            let (at, shown) = self.paint_of(number, quantum)?;
-            Some((number, at, shown))
+    /// Goes on with the pictures of the visit, which runs, by this work, which is none of the page's. Ready once none is to be made, and the
+    /// page goes on.
+    pub(crate) fn paints(&mut self, work: &mut Work) -> Poll<()> {
+        let numbers = self.pictures.as_ref().map(Pictures::numbers);
+        for number in numbers.unwrap_or_default() {
+            let faces = self.pictures.as_ref().expect("just seen").faces.clone();
+            let pictures = self.pictured(number).expect("it is one of them");
+            let Some((at, mut painting)) = pictures.now.take() else {
+                continue;
+            };
+            let parts = std::mem::take(&mut pictures.parts);
+            painting.parts = parts;
+            let world = &mut self.world;
+            let step = self.pages.paint(world, number, &mut painting, &faces, work);
+            let pictures = self.pictured(number).expect("just seen");
+            pictures.parts = std::mem::take(&mut painting.parts);
+            match step {
+                Poll::Pending => {
+                    pictures.now = Some((at, painting));
+                    return Poll::Pending;
+                }
+                Poll::Ready(Some(picture)) => {
+                    let (later, motion) = painting.moves();
+                    pictures.moves = later.map(|later| frame_at(at, later));
+                    pictures.motion = motion;
+                    (pictures.done, pictures.moved) = (Some((at, Box::new(picture))), None);
+                    pictures.waits = false;
+                }
+                // It may have come since the picture saw that it needs it.
+                Poll::Ready(None) if pictures.heard => pictures.seen = None,
+                Poll::Ready(None) => pictures.waits = true,
+            }
+            self.pages.is_painted(&mut self.world, number);
+        }
+        Poll::Ready(())
+    }
+
+    /// The next picture that is whole, with the number of its document, and when the page was so.
+    pub fn picture(&mut self) -> Option<(u32, f64, Shown)> {
+        let mut all = self.pictures.iter_mut().flat_map(|of| &mut of.of);
+        all.find_map(|(number, of)| {
+            let (at, shown) = match of.done.take() {
+                Some((at, picture)) => (at, Shown::Page(picture)),
+                None => {
+                    let (at, moves) = of.moved.take()?;
+                    (at, Shown::Moves(moves))
+                }
+            };
+            of.is_painted(at);
+            Some((*number, at, shown))
         })
-    }
-
-    fn paint_of(&mut self, number: u32, quantum: u32) -> Option<(f64, Shown)> {
-        let faces = self.pictures.as_ref()?.faces.clone();
-        let pictures = self.pictured(number)?;
-        if let Some((at, moves)) = pictures.moved.take() {
-            pictures.is_painted(at);
-            return Some((at, Shown::Moves(moves)));
-        }
-        let pictures = self.pictured(number).filter(|of| !of.waits)?;
-        let (Moment { at, root }, mut painting) = pictures.now.take()?;
-        let parts = std::mem::take(&mut pictures.parts);
-        self.enter(root);
-        let work = &mut Work::new(quantum);
-        painting.parts = parts;
-        let step = self
-            .pages
-            .paint(&mut self.world, number, &mut painting, &faces, work);
-        let root = self.leave();
-        let pictures = self.pictured(number).expect("just seen");
-        pictures.spent += work.charged();
-        pictures.parts = std::mem::take(&mut painting.parts);
-        match step {
-            Poll::Ready(Some(picture)) => {
-                pictures.ahead = painting.ahead();
-                let (later, motion) = painting.moves();
-                pictures.moves = later.map(|later| frame_at(at, later));
-                pictures.motion = motion;
-                pictures.is_painted(at);
-                if let Some(next) = pictures.next.take() {
-                    self.goes_on_with(number, next);
-                }
-                Some((at, Shown::Page(Box::new(picture))))
-            }
-            step => {
-                // It rested since it saw what it needs, which may have come by now.
-                let heard = std::mem::take(&mut pictures.heard);
-                pictures.waits = step.is_ready() && !heard;
-                pictures.heard = heard && !step.is_ready();
-                // Where it waits a later page can as well be the one that is painted.
-                let moment = match pictures.next.take_if(|_| step.is_ready()) {
-                    Some(next) => next,
-                    None => Moment { at, root },
-                };
-                if step.is_ready() {
-                    painting = Painting::default();
-                }
-                pictures.now = Some((moment, painting));
-                None
-            }
-        }
     }
 }

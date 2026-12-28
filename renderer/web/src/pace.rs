@@ -39,7 +39,7 @@ fn of(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Pace> {
     mem.get(rendering::of(interpreter, mem)).pace
 }
 
-fn is_framed(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+pub fn is_framed(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(rendering::of(interpreter, mem)).is_framed != 0
 }
 
@@ -143,17 +143,21 @@ pub fn has_turn(interpreter: &Interpreter<'_>, mem: &mut Mem, is_idle: bool) -> 
 }
 
 /// The next frame begins.
-pub fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+pub fn begins(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     let now = tasks::now(interpreter, mem);
     let r = of(interpreter, mem);
     let of = mem.edit(r);
-    of.began = now;
-    let is_awaited = std::mem::take(&mut of.is_awaited) != 0;
-    thread(interpreter).is_answered |= is_awaited;
+    (of.began, of.is_awaited) = (now, 0);
 }
 
-/// It is over. The next one, which something in it may have asked for, is one behind that.
-pub fn ends(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+/// What the page does in it is over, and its picture is made next.
+pub fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    thread(interpreter).has_frame = true;
+    is_over(interpreter, mem);
+}
+
+/// It is over, or its picture is, which belongs to it. The next one, which something in it may have asked for, is one behind that.
+pub fn is_over(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     tasks::catches_up(interpreter, mem);
     let now = tasks::now(interpreter, mem);
     let r = of(interpreter, mem);
