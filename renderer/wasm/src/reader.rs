@@ -84,6 +84,10 @@ impl<'a> Reader<'a> {
         Ok(self.unsigned(32, what)? as u32)
     }
 
+    pub fn long(&mut self, what: &str) -> Result<u64, Invalid> {
+        self.unsigned(64, what)
+    }
+
     /// The same of a signed number, whose bits beyond its size are all like its sign.
     fn signed(&mut self, bits: u32, what: &str) -> Result<i64, Invalid> {
         let (mut value, mut shift) = (0_i64, 0);

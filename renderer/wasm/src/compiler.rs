@@ -68,8 +68,10 @@ mod most {
     pub const ELEMENTS: u32 = 10_000_000;
     pub const TABLES: u32 = 100_000;
     pub const MEMORIES: u32 = 100_000;
-    pub const TABLE: u32 = 10_000_000;
-    pub const PAGES: u32 = 65_536;
+    pub const TABLE: u64 = 10_000_000;
+    pub const PAGES: u64 = 65_536;
+    /// Of a memory with addresses of 64 bits.
+    pub const WIDE_PAGES: u64 = 262_144;
     pub const BODY: usize = 7_654_321;
     pub const PARAMS: u32 = 1000;
     pub const RESULTS: u32 = 1000;
@@ -367,7 +369,6 @@ impl Compiler {
             5 => {
                 let limits = memory_type(reader)?;
                 self.module.memories.push(limits);
-                self.has_one_memory(at)?;
             }
             6 => {
                 let kind = global_type(reader, self.module.scope())?;
@@ -562,15 +563,6 @@ impl Compiler {
         })
     }
 
-    /// Residual. Not covered: more memories than one. The next diff builds: the index of an access. Absence shows as: a CompileError of these
-    /// words for a module that Chrome compiles.
-    fn has_one_memory(&self, at: usize) -> Result<(), Invalid> {
-        if self.module.memories.len() > 1 {
-            return wrong(at, "multiple memories are not built");
-        }
-        Ok(())
-    }
-
     fn signature(&self, reader: &mut Reader<'_>) -> Result<u32, Invalid> {
         let at = reader.at;
         let index = reader.number("signature index")?;
@@ -600,6 +592,7 @@ impl Compiler {
     }
 
     fn import(&mut self, reader: &mut Reader<'_>) -> Result<(), Invalid> {
+        self.module.import_places.push(reader.at as u32);
         let from = reader.name("module name")?;
         let name = reader.name("field name")?;
         let at = reader.at;
@@ -617,7 +610,6 @@ impl Compiler {
             2 => {
                 let limits = memory_type(reader)?;
                 self.module.memories.push(limits);
-                self.has_one_memory(at)?;
                 External::Memory(limits)
             }
             3 => {
@@ -716,7 +708,8 @@ impl Compiler {
                     return wrong(at, format!("out of bounds table index {table}"));
                 };
                 into = Some(kind.of);
-                Mode::Active(table, self.init(reader, Type::I32)?)
+                let address = kind.limits.address();
+                Mode::Active(table, self.init(reader, address)?)
             }
         };
         let says = is_passive || names;
@@ -737,7 +730,7 @@ impl Compiler {
         if !of.is_reference() || into.is_some_and(|into| !self.module.is(of, into)) {
             return wrong(at, "Element segment of a type that its table does not have");
         }
-        let count = reader.count("number of elements", most::TABLE)?;
+        let count = reader.count("number of elements", most::TABLE as u32)?;
         let items = if has_inits {
             let inits = (0..count).map(|_| self.init(reader, of));
             Items::Inits(inits.collect::<Result<_, _>>()?)
@@ -765,10 +758,14 @@ impl Compiler {
                     let count = self.module.memories.len();
                     return wrong(
                         at,
-                        format!("invalid memory index: {memory} (having {count} memories)"),
+                        format!(
+                            "invalid memory index {memory} for data section (having {count} memor{})",
+                            if count == 1 { "y" } else { "ies" }
+                        ),
                     );
                 }
-                Mode::Active(memory, self.init(reader, Type::I32)?)
+                let address = self.module.memories[memory as usize].address();
+                Mode::Active(memory, self.init(reader, address)?)
             }
             _ => return wrong(at, format!("illegal flag value {form}")),
         };
@@ -875,31 +872,46 @@ fn in_function(why: Invalid, index: usize) -> Invalid {
     }
 }
 
-/// §5.3.9 Limits, with the flag of the threads proposal for a memory. `most`: the greatest that may be stated.
-fn limits(reader: &mut Reader<'_>, what: &str, most: u32) -> Result<Limits, Invalid> {
+/// §5.3.9 Limits, with the flag of the threads proposal for a memory. `most`: the greatest that may be stated, by whether it is wide.
+fn limits(reader: &mut Reader<'_>, what: &str, most: [u64; 2]) -> Result<Limits, Invalid> {
     let at = reader.at;
     let form = reader.byte("limits flags")?;
     let unit = match (what, form) {
-        ("memory", 2) => return wrong(at, "shared memory must have a maximum defined"),
+        ("memory", 2 | 6) => return wrong(at, "shared memory must have a maximum defined"),
         ("memory", _) => "pages",
-        (_, 2 | 3) => return wrong(at, "invalid table limits flags"),
+        (_, 2 | 3 | 6 | 7) => return wrong(at, "invalid table limits flags"),
         _ => "elements",
     };
-    if form > 3 {
+    if form > 7 {
         return wrong(at, format!("invalid {what} limits flags 0x{form:x}"));
     }
+    let is_wide = form & 4 != 0;
+    let most = most[usize::from(is_wide)];
+    let size = |reader: &mut Reader<'_>, what: &str| match is_wide {
+        true => reader.long(what),
+        false => reader.number(what).map(u64::from),
+    };
     let at = reader.at;
-    let least = reader.number("initial size")?;
+    let least = size(reader, "initial size")?;
     if least > most {
         return wrong(
             at,
-            format!("initial {what} size ({least}) is larger than implementation limit ({most})"),
+            format!(
+                "initial {what} size ({least} {unit}) is larger than implementation limit ({most} {unit})"
+            ),
         );
     }
     let at = reader.at;
-    let stated = (form & 1 != 0)
-        .then(|| reader.number("maximum size"))
-        .transpose()?;
+    let stated = (form & 1 != 0).then(|| size(reader, "maximum size"));
+    let stated = stated.transpose()?;
+    if let Some(stated) = stated.filter(|stated| what == "memory" && *stated > most) {
+        return wrong(
+            at,
+            format!(
+                "maximum memory size ({stated} pages) is larger than implementation limit ({most} pages)"
+            ),
+        );
+    }
     if let Some(stated) = stated.filter(|stated| *stated < least) {
         return wrong(
             at,
@@ -909,7 +921,8 @@ fn limits(reader: &mut Reader<'_>, what: &str, most: u32) -> Result<Limits, Inva
     Ok(Limits {
         least,
         most: stated,
-        is_shared: form == 3,
+        is_wide,
+        is_shared: form & 2 != 0,
     })
 }
 
@@ -919,23 +932,12 @@ fn table_type(reader: &mut Reader<'_>, scope: Scope<'_>) -> Result<TableType, In
     if !of.is_reference() {
         return wrong(at, "Only reference types can be used as table types");
     }
-    let limits = limits(reader, "table", most::TABLE)?;
+    let limits = limits(reader, "table", [most::TABLE; 2])?;
     Ok(TableType { of, limits })
 }
 
 fn memory_type(reader: &mut Reader<'_>) -> Result<Limits, Invalid> {
-    let at = reader.at;
-    let limits = limits(reader, "memory", most::PAGES)?;
-    if let Some(stated) = limits.most.filter(|stated| *stated > most::PAGES) {
-        return wrong(
-            at,
-            format!(
-                "maximum memory size ({stated} pages) is larger than implementation limit ({} pages)",
-                most::PAGES
-            ),
-        );
-    }
-    Ok(limits)
+    limits(reader, "memory", [most::PAGES, most::WIDE_PAGES])
 }
 
 /// §5.3.6 "Composite Types", a field of a structure or an array.

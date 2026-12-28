@@ -1,0 +1,13 @@
+# Google Chrome for Testing 159.0.8154.112
+compile  5 five!
+instantiate 5 five!
+without length,five!
+missing TypeError: WebAssembly.instantiate(): Import #0 "wasm:js-string": module is not an object or function
+compileStreaming none
+instantiateStreaming 5 five!
+signature CompileError: WebAssembly.compile(): Imported builtin function "wasm:js-string" "length" has incorrect signature
+throws read
+throws read
+throws read
+validate true,false,true,false
+clone |5 five!

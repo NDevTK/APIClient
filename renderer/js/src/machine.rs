@@ -373,6 +373,8 @@ machines! {
     RunWasm = wasm::runs, 6;
     /// WebAssembly JavaScript Interface §5.6 ToWebAssemblyValue ( v, type ) of the first cell, for the type of the number in the second: into the
     /// `wasm::Global` in the third, or where that is an activation into its register in the fourth.
+    /// WebAssembly JavaScript Interface §5.1 WebAssemblyCompileOptions of a value, as `wasm::options_named` has them.
+    WasmOptions = builtins::wasm::options, 5;
     GiveWasm = wasm::give, 0;
     /// Makes the first cell what the `temporal::Take` in the second says, for the calendar in the third.
     TakeTemporal = builtins::temporal::take, 4;
