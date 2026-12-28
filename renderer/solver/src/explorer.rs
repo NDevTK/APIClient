@@ -1068,7 +1068,8 @@ impl<'s> Explorer<'s> {
             return self.give(&mut aim);
         }
         aim.led += 1;
-        let stand = self.back(&of, source, held);
+        let mut stand = self.back(&of, source, held);
+        stand.way.is_led = true;
         if let Some(from) = aim.fills {
             self.queue.put(Item::World(Box::new(Waiting {
                 stand,
@@ -1396,8 +1397,7 @@ impl<'s> Explorer<'s> {
     /// Puts a path where it waits for its next turn.
     pub(crate) fn goes_on(&mut self, waiting: Box<Waiting>) {
         let Stand { way, replay, .. } = &waiting.stand;
-        let is_visits = Marks::of(way) == Marks::default() && way.later.is_over();
-        if is_visits && replay.is_none() {
+        if is_visits(way) && !way.is_led && replay.is_none() {
             let other = self.visit.replace(waiting);
             debug_assert!(other.is_none(), "two paths go where the visit does");
         } else if waiting.rank.visitors.is_some() {
@@ -1435,6 +1435,9 @@ impl<'s> Explorer<'s> {
         // The first turn of a call of a function is as long as any: it is there for what the function asks for.
         let is_call = here.way.called().is_some() && here.way.acts.is_empty();
         let thrown = loop {
+            if here.way.is_led && is_visits(&here.way) && !here.is_made_again() {
+                return self.loses(here);
+            }
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
             self.pages.has_person = is_visit && self.person.is_some();
@@ -2308,6 +2311,11 @@ impl Put {
     }
 }
 
+/// Whether the path found all that it was to find, and that is what the visit finds.
+fn is_visits(way: &Way) -> bool {
+    Marks::of(way) == Marks::default() && way.later.is_over()
+}
+
 /// The JSON that the value stands in with another one there, or with none, as a text of what it is made of.
 fn within(way: &Way, value: &Held, literal: Option<&Text>) -> Option<Put> {
     let literal: Option<Vec<u16>> = literal.map(|text| text.units().collect());
@@ -2394,7 +2402,7 @@ impl Here {
 
     /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
     pub fn is_visits(&self) -> bool {
-        Marks::of(&self.way) == Marks::default() && !self.is_made_again()
+        Marks::of(&self.way) == Marks::default() && !self.way.is_led && !self.is_made_again()
     }
 
     pub fn says_replay(&self) -> String {
