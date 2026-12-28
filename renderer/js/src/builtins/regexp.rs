@@ -239,9 +239,8 @@ fn has(call: &mut Call<'_, '_>, name: &str, flag: Flags) -> Result<Value, Stop> 
     if is_prototype(call) {
         return Ok(Value::UNDEFINED);
     }
-    let v = call.interpreter.show(call.mem, call.this);
     Err(call.type_error(&format!(
-        "RegExp.prototype.{name} getter called on non-RegExp object {v}"
+        "RegExp.prototype.{name} getter called on non-RegExp object"
     )))
 }
 
@@ -282,7 +281,7 @@ fn escaped(store: &Store, mem: &mut Mem, source: Name) -> Value {
         }
         out.push(unit);
     }
-    if out.len() == text.len() {
+    if text.units().eq(out.iter().copied()) {
         return Value::name(source.0);
     }
     text::of_units(mem, &out)
@@ -1239,7 +1238,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             if s.at(NAMED) == Value::UNDEFINED {
                 return s.to(25);
             }
-            let named = need!(s.to_object(s.frame[NAMED], "RegExp.prototype.@@replace"));
+            let named = need!(s.to_object(s.frame[NAMED]));
             s.give(NAMED, Value::object(named), 22)
         }
         22 => {

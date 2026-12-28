@@ -36,6 +36,14 @@ record! {
 /// The function, its `this`, the instruction that it runs or a hole where it is built in, and whether it constructs.
 const CELLS: u32 = 4;
 
+/// What is asked of an activation: see `Interpreter::activation`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Of {
+    /// The function whose code called it: null for one of strict code, and none of a text that is no function's.
+    Caller,
+    Arguments,
+}
+
 /// A call among those of a trace.
 #[derive(Clone, Copy, Debug)]
 pub struct Call {
@@ -622,6 +630,60 @@ impl Interpreter<'_> {
             }
         }
         None
+    }
+
+    /// What is asked of a function's last activation on the stack that has not ended: null where there is none, and a hole where it keeps no such
+    /// thing.
+    ///
+    /// Residual. Not covered: the arguments of a function whose text does not name `arguments`, and which has them in no place. The next diff builds:
+    /// how many a call was given, and those behind the parameters, in the frame. Absence shows as: a gap by `Function.prototype.arguments`.
+    pub fn activation(&self, mem: &Mem, stack: &Stack, function: Value, asked: Of) -> Value {
+        let own = |frame| stack.cell(mem, frame, cell::FUNCTION as usize);
+        // The frame of a machine has the machine's number there, or a built-in function.
+        let is_code = |frame| {
+            let is_machine = stack.cell(mem, frame, machine::cell::MACHINE as usize);
+            is_machine.as_int().is_none() && own(frame).as_object().is_some()
+        };
+        let mut at = (stack.size() > 0).then(|| stack.running());
+        while let Some(frame) = at.filter(|frame| !is_code(*frame) || own(*frame) != function) {
+            at = stack.caller(mem, frame);
+        }
+        match at {
+            None => Value::NULL,
+            Some(frame) if asked == Of::Arguments => {
+                let code = self.store.code(number_of(mem, function));
+                match code.arguments {
+                    0 => Value::HOLE,
+                    cell => stack.cell(mem, frame, cell.into()),
+                }
+            }
+            Some(frame) => {
+                let mut at = stack.caller(mem, frame);
+                loop {
+                    let Some(frame) = at else {
+                        break Value::NULL;
+                    };
+                    if is_code(frame) {
+                        let caller = own(frame);
+                        let (source, number) = self.store.source_of(number_of(mem, caller));
+                        let of = &source.tree.functions[number as usize];
+                        let is_text = matches!(
+                            of.kind,
+                            FunctionKind::Script | FunctionKind::Module | FunctionKind::Eval
+                        );
+                        if !is_text {
+                            break if of.strict { Value::NULL } else { caller };
+                        }
+                    }
+                    at = stack.caller(mem, frame);
+                    // The page is not told which function called the built-in one that calls it.
+                    let call = self.call_of(mem, stack, frame, at);
+                    if call.is_some_and(|call| call.op.is_none()) {
+                        break Value::NULL;
+                    }
+                }
+            }
+        }
     }
 
     /// The `Row` that asked for it gets the address of the script that called what runs, the line and the column, unless it has another

@@ -151,9 +151,7 @@ pub fn argument(store: &Store, mem: &mut Mem, to: To, v: Value) -> Result<Value,
             };
         }
         To::ThisText if v == Value::UNDEFINED || v == Value::NULL => {
-            return Err(Fault::Type(
-                "String.prototype method called on null or undefined",
-            ));
+            return Err(Fault::This);
         }
         To::Text | To::MaybeText | To::ThisText => Unary::Text,
         To::Number | To::MaybeNumber => Unary::Number,
@@ -167,6 +165,16 @@ pub fn argument(store: &Store, mem: &mut Mem, to: To, v: Value) -> Result<Value,
 }
 
 impl To {
+    /// The same of a value that is there.
+    fn given(self) -> To {
+        match self {
+            To::MaybeText => To::Text,
+            To::MaybeNumber => To::Number,
+            To::MaybeInteger => To::Integer,
+            to => to,
+        }
+    }
+
     /// The hint an object is asked for its primitive value with.
     fn hint(self) -> Hint {
         match self {
@@ -372,13 +380,25 @@ pub fn coerce(s: &mut Step<'_, '_>) -> Next {
             takes(at / 2 - 1)
         };
         let v = s.at(NOW);
+        let row = s.mem.get(row);
+        let given = match at {
+            1 => s.at(B),
+            _ => row.cells.get(s.mem, (at / 2 - 1) as u32).unwrap_or(v),
+        };
+        // An object that says it is undefined was given all the same.
+        let to = if given == v { to } else { to.given() };
         let v = match argument(s.interpreter.store, s.mem, to, v) {
             Ok(v) => v,
+            Err(Fault::This) => {
+                let name = s.interpreter.method_name(s.mem, s.at(A));
+                return s.type_error(&format!("{name} called on null or undefined"));
+            }
             Err(fault) => return s.fault(fault),
         };
         if at == 1 {
             s.set(B, v);
         } else {
+            let row = s.row(C);
             let mut cells = std::mem::take(&mut s.mem.edit(row).cells);
             while cells.len() < (at / 2) as u32 {
                 cells = cells.push(s.mem, Value::UNDEFINED);
@@ -504,9 +524,11 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
             let into = s.at(A);
             if into == Value::UNDEFINED || into == Value::NULL {
                 let (into, key) = (s.show(into), s.show(s.at(B)));
-                return s.type_error(&format!(
-                    "Cannot set properties of {into} (setting '{key}')"
-                ));
+                let text = match s.at(B).as_object() {
+                    Some(_) => format!("Cannot set properties of {into}"),
+                    None => format!("Cannot set properties of {into} (setting '{key}')"),
+                };
+                return s.type_error(&text);
             }
             let key = s.at(B);
             if let (None, Some(r)) = (unknown::known(s.mem, key), into.as_object()) {
@@ -676,7 +698,7 @@ pub fn delete(s: &mut Step<'_, '_>) -> Next {
                 return s.type_error("Cannot convert undefined or null to object");
             }
             if as_unknown(s.at(B)).is_some() {
-                let r = need!(s.to_object(from, "delete"));
+                let r = need!(s.to_object(from));
                 s.set(A, Value::object(r));
             }
             s.name_among(A, B, Machine::OwnNameIn, Assumed::Delete, 3)
@@ -686,7 +708,7 @@ pub fn delete(s: &mut Step<'_, '_>) -> Next {
         3 => s.to(1),
         1 => {
             let key = s.key(B);
-            let r = need!(s.to_object(s.frame[A], "delete"));
+            let r = need!(s.to_object(s.frame[A]));
             if s.mem.get(r).is(Class::Proxy) {
                 return s.run(Machine::ProxyDelete, [Value::object(r), key.kept()], D, 2);
             }
@@ -700,6 +722,12 @@ pub fn delete(s: &mut Step<'_, '_>) -> Next {
         _ => {
             if s.at(D) == Value::FALSE && s.at(C) == Value::TRUE {
                 let (key, of) = (s.show(s.at(B)), s.show(s.at(A)));
+                let r = s.at(A).as_object();
+                if r.is_some_and(|r| s.mem.get(r).is(Class::Proxy)) {
+                    return s.type_error(&format!(
+                        "'deleteProperty' on proxy: trap returned falsish for property '{key}'"
+                    ));
+                }
                 return s.type_error(&format!("Cannot delete property '{key}' of {of}"));
             }
             Next::Return(s.at(D))
@@ -928,10 +956,11 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
             if !throws {
                 return Next::Return(Value::FALSE);
             }
-            let error = s
-                .interpreter
-                .refused(s.mem, Refusal::ByProxy, key, s.frame[A]);
-            Next::Throw(error)
+            let key = key.value(s.mem);
+            let key = s.show(key);
+            s.type_error(&format!(
+                "'defineProperty' on proxy: trap returned falsish for property '{key}'"
+            ))
         }
         2 => {
             // The value is converted a second time, and the two agree: §10.4.2.4, steps 3 to 5.
@@ -1186,21 +1215,31 @@ impl Interpreter<'_> {
     }
 
     pub fn nothing_read_at(&mut self, mem: &mut Mem, from: Value, key: Value) -> Value {
-        let (from, key) = (self.show(mem, from), self.show(mem, key));
-        self.type_error(
-            mem,
-            &format!("Cannot read properties of {from} (reading '{key}')"),
-        )
+        let text = if key.as_symbol() == Some(Name::ITERATOR.0) {
+            let from = self.described(mem, from);
+            format!("{from} is not iterable (cannot read property Symbol(Symbol.iterator))")
+        } else {
+            let (from, key) = (self.show(mem, from), self.show(mem, key));
+            format!("Cannot read properties of {from} (reading '{key}')")
+        };
+        self.type_error(mem, &text)
     }
 
     /// The TypeError of a write or a definition that was refused, as V8 words it.
     pub fn refused(&mut self, mem: &mut Mem, why: Refusal, key: Key, of: Value) -> Value {
         let (is_index, key) = (matches!(key, Key::Index(_)), key.value(mem));
         let made_by = of.as_object().and_then(|r| self.constructor_name(mem, r));
+        let kind = of.as_object().is_none().then(|| operate::type_of(mem, of));
+        let kind = kind.map(|kind| self.show(mem, kind));
         let (key, of) = (self.show(mem, key), self.show(mem, of));
         let text = match why {
             Refusal::ReadOnly => {
-                format!("Cannot assign to read only property '{key}' of object '{of}'")
+                let kind = kind.unwrap_or("object".to_owned());
+                format!("Cannot assign to read only property '{key}' of {kind} '{of}'")
+            }
+            Refusal::NotMade => {
+                let kind = kind.unwrap_or("object".to_owned());
+                format!("Cannot create property '{key}' on {kind} '{of}'")
             }
             Refusal::NoSetter => {
                 format!("Cannot set property {key} of {of} which has only a getter")
@@ -1246,6 +1285,7 @@ impl Interpreter<'_> {
         let (of, text) = match fault {
             Fault::Type(text) => (Intrinsic::TypeErrorPrototype, text),
             Fault::Range(text) => (Intrinsic::RangeErrorPrototype, text),
+            Fault::This => unreachable!("`Interpreter::stop` and `convert` name the method"),
             Fault::NoBigInt(v) => {
                 let text = format!("Cannot convert {} to a BigInt", self.show(mem, v));
                 let of = if text::is_text(v) {

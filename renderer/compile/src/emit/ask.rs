@@ -306,7 +306,11 @@ impl<'a> Emitter<'a> {
             End::Around {
                 declared: Declared::Itself,
                 ..
-            } => {}
+            } => {
+                if self.script.functions[self.function as usize].strict {
+                    self.emit(Op::ConstantAssigned);
+                }
+            }
             End::Around { up, index, .. } => self.emit(Op::SetCell { value, up, index }),
             End::Object { up, index } => {
                 let object = self.take_beside(value);

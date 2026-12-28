@@ -41,7 +41,7 @@ pub fn object_of(s: &mut Step<'_, '_>) -> Next {
     if v == Value::UNDEFINED || v == Value::NULL {
         return s.type_error("Cannot convert undefined or null to object");
     }
-    let object = need!(s.to_object(v, "with"));
+    let object = need!(s.to_object(v));
     Next::Return(Value::object(object))
 }
 

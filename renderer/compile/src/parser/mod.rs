@@ -756,11 +756,17 @@ impl<U: Unit> Parser<U> {
 
             Goal::BindingTarget(declared) => self.binding_target(store, declared),
             Goal::BindingInitializer => self.binding_initializer(),
-            Goal::BindingItem { start, declared } => self.binding_item(work, start, declared),
+            Goal::BindingItem {
+                start,
+                at,
+                declared,
+            } => self.binding_item(work, [start, at], declared),
             Goal::BindingItemNext => self.next(store, mark("]")),
-            Goal::BindingProperty { start, declared } => {
-                self.binding_property(store, work, start, declared)
-            }
+            Goal::BindingProperty {
+                start,
+                at,
+                declared,
+            } => self.binding_property(store, work, [start, at], declared),
             Goal::BindingPropertyNext => self.next(store, mark("}")),
             Goal::BindingAfterKey { name, at, declared } => {
                 self.binding_after_key(store, name, at, declared)

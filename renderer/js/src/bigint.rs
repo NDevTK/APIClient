@@ -282,7 +282,7 @@ impl Big {
 
     fn power(&self, by: &Big) -> Result<Big, Fault> {
         if by.negative {
-            return Err(Fault::Range("Exponent must be non-negative"));
+            return Err(Fault::Range("Exponent must be positive"));
         }
         if by.digits.is_empty() {
             return Ok(Big::of(false, vec![1]));

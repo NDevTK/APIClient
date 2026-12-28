@@ -6,7 +6,7 @@ use crate::machine::{self, A, B, C, D, E, Machine, Next, OWN, Step, operands};
 use crate::modules;
 use crate::object::{Accessor, Class, Elements, Object, ObjectValue, array, flag, function, tag};
 use crate::property::{Key, Place};
-use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId, WRITABLE};
+use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId};
 use crate::wasm::Tag;
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{Cells, Frame, List, Mem, Ref, Stack, Value, record};
@@ -668,7 +668,10 @@ impl Interpreter<'_> {
                 }
             }
         }
-        debug_assert!(WRITABLE != 0 && !mem.get(r).has(flag::FIXED));
+        if native.is == Some(Intrinsic::ThrowTypeError as Home) {
+            // §10.2.4.1 %ThrowTypeError% ( ).
+            self.restrict(mem, r, true);
+        }
     }
 }
 
