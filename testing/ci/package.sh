@@ -5,7 +5,7 @@
 # the file REVISION in it says it. Each holds the host, its network process (the followed Chrome's
 # root store compiled in), its renderer process and a run script
 # (testing/ci/package: run.cmd on Windows, run.sh elsewhere); the Linux one also holds the AppArmor profile its
-# sandbox needs where user namespaces are restricted (host/sandbox/apparmor). With them go the licenses of the works in them.
+# sandbox needs where user namespaces are restricted (host/sandbox/apparmor), and what the desktop's menu asks for. With them go the licenses of the works in them.
 set -eu
 platform="$1" built="$2" outdir="$3"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -18,9 +18,10 @@ git -C "$root" rev-parse HEAD > "$pkg/REVISION"
 case "$platform" in
   linux-*)
     cp "$built/apiclient-host" "$built/apiclient-net-process" "$built/apiclient-renderer-process" "$root/testing/ci/package/run.sh" "$pkg/"
-    mkdir "$pkg/apparmor"
+    mkdir "$pkg/apparmor" "$pkg/menu"
+    cp "$root/testing/ci/package/menu/install.sh" "$root/testing/ci/package/menu/apiclient.desktop" "$root/testing/ci/package/menu/apiclient.svg" "$pkg/menu/"
     cp "$root/host/sandbox/apparmor/apiclient-host" "$root/host/sandbox/apparmor/install.sh" "$pkg/apparmor/"
-    chmod +x "$pkg/apiclient-host" "$pkg/apiclient-net-process" "$pkg/apiclient-renderer-process" "$pkg/run.sh" "$pkg/apparmor/install.sh"
+    chmod +x "$pkg/apiclient-host" "$pkg/apiclient-net-process" "$pkg/apiclient-renderer-process" "$pkg/run.sh" "$pkg/apparmor/install.sh" "$pkg/menu/install.sh"
     # The lines of the source are three quarters of an ELF program, where the other systems have them in files of their own. Names stay.
     strip --strip-debug "$pkg/apiclient-host" "$pkg/apiclient-net-process" "$pkg/apiclient-renderer-process" ;;
   macos-*)
