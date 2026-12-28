@@ -126,6 +126,8 @@ struct Walk {
     sets: Sets,
     /// It looks for parts, which may be those of a tree in this one.
     parts: bool,
+    zn: u32,
+    zwhy: &'static str,
 }
 
 impl Walk {
@@ -140,6 +142,8 @@ impl Walk {
             set,
             sets,
             parts: false,
+            zn: 0,
+            zwhy: "",
         }
     }
 
@@ -639,9 +643,12 @@ impl Resolver {
             add(ways, &mut below, &mut beside);
         } else {
             (below, beside) = (Walk::all(r, None, by), Walk::all(r, None, by));
+            below.zwhy = "unknown";
+            beside.zwhy = "unknown";
         }
         if name.is_html() && says.contains(&name.local()) {
             below = Walk::all(r, None, by);
+            below.zwhy = "says";
         }
         if !is_same {
             memo.forget(r);
@@ -869,6 +876,7 @@ impl Resolver {
         };
         if !self.round.walks.iter().any(is_it) {
             let mut walk = Walk::new(root, None, by);
+            walk.zwhy = "anywhere";
             walk.deep.push(all.clone());
             self.round.walks.push(walk);
         }
@@ -883,6 +891,66 @@ impl Resolver {
         walk.at = walk.next(of.mem, enters);
         renderer_base::zz::add(28, 1.0);
         let Some((r, depth)) = walk.at else {
+            if walk.zn >= 60 {
+                let class = |r: Ref<Node>| {
+                    if !of.mem.stands(r) || !of.mem.get(r).is_a(Kind::Element) {
+                        return "-".to_owned();
+                    }
+                    let own = Attributes::find(
+                        of.mem,
+                        node::attributes(of.mem, r),
+                        QName::plain(Name::CLASS),
+                    );
+                    let own =
+                        own.map(|v| renderer_js::text::whole(of.store, of.mem, v).to_string());
+                    format!(
+                        "{}.{}",
+                        of.store.text(of.mem.get(r).name().local_name(of.store)),
+                        own.unwrap_or_default().chars().take(80).collect::<String>()
+                    )
+                };
+                let keys = |of_it: &Subjects| {
+                    let one = |key: &Key| match key {
+                        Key::Id(n) => format!("#{}", of.store.text(*n)),
+                        Key::Class(n) => format!(".{}", of.store.text(*n)),
+                        Key::Tag(n) => format!("{}", of.store.text(*n)),
+                        Key::Attribute(n) => format!("[{}]", of.store.text(*n)),
+                        Key::State(state) => format!(":{state:?}"),
+                        Key::Any => "*".to_owned(),
+                        _ => "?".to_owned(),
+                    };
+                    format!(
+                        "any {} {}: {}",
+                        of_it.any,
+                        of_it.keys.len(),
+                        of_it
+                            .keys
+                            .iter()
+                            .take(12)
+                            .map(one)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    )
+                };
+                renderer_base::zz::say(&format!(
+                    "w at {:.0} marks {} why {} root {} behind {} near {} deep {}",
+                    renderer_base::zz::now(),
+                    walk.zn,
+                    walk.zwhy,
+                    class(walk.root),
+                    walk.behind.map_or("none".to_owned(), class),
+                    walk.near
+                        .iter()
+                        .map(|(d, s)| format!("{d}>{}", keys(s)))
+                        .collect::<Vec<_>>()
+                        .join(" | "),
+                    walk.deep
+                        .iter()
+                        .map(|s| keys(s))
+                        .collect::<Vec<_>>()
+                        .join(" | "),
+                ));
+            }
             return;
         };
         if self.entries.get(r).is_some() {
@@ -891,6 +959,7 @@ impl Resolver {
             let set = rules.get(walk.set);
             let mut all = near.chain(&walk.deep);
             if all.any(|all| self.has_one(set, walk.set, all, of, r)) {
+                walk.zn += 1;
                 self.mark(r, true);
             }
             if walk.forgets {
