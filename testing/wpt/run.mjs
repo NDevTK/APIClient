@@ -60,14 +60,20 @@ for (const [ours, theirs] of [['report.js', 'testharnessreport.js'], ['driver.js
 }
 /* Every name leads each browser to a loopback address of its own, by which driver.js is heard for the page that it is in. */
 const homes = Array.from({ length: 200 }, (_, i) => `127.0.0.${i + 2}`), pages = new Map();
-/* An act is on its way to the page by then: it goes from the window straight to the renderer, and the answer over the network. */
-const REACHES = 20;
+/* The acts are made one after the other, each once the page is drawn behind the last, as wptrunner waits for Chrome to have had each: two moves of a
+ * pointer with nothing between them are one for a page that has not come to the first. An act is on its way to the page as the window says that it
+ * is made: it goes from there straight to the renderer, and the answer over the network. */
+let asks = 0;
+const made = new Map(), LATE = 4000;
 const acts = async (req, res) => {
   const text = Buffer.concat(await req.toArray()).toString(), page = pages.get(req.socket.localAddress);
   const said = JSON.parse(text).map(([kind, x, y]) => (kind === 'move' ? `move ${x} ${y + TOP}` : kind));
-  for (const line of said) page?.act(line);
+  const word = `made${++asks}`;
+  for (const line of [...said.flatMap((line) => (line.startsWith('wait ') ? [line] : ['drawn', line])), `says ${word}`]) page?.act(line);
   const waits = said.reduce((ms, line) => ms + (line.startsWith('wait ') ? Number(line.slice(5)) : 0), 0);
-  setTimeout(() => res.writeHead(204, { 'Cache-Control': 'no-store' }).end(), waits + REACHES);
+  await new Promise((done) => { made.set(word, done); setTimeout(done, waits + LATE).unref(); });
+  made.delete(word);
+  res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
 };
 const certificate = (kind) => readFileSync(join(wpt, `tools/certs/web-platform.test.${kind}`));
 createServer(acts).listen(8999, '0.0.0.0').unref();
@@ -157,6 +163,7 @@ function browse(url, long, args, heard, ended = () => {}) {
         const record = /^\[(?:host|window)\] @(\S+) (.*)$/.exec(l);
         if (!record) continue;
         if (record[1] === 'PAGEGONE' || record[1] === 'NETWORKGONE') close('CRASH', JSON.parse(record[2]).why);
+        else if (record[1] === 'SAYS') made.get(record[2])?.();
         else heard(record[1], record[2], page);
       }
     });

@@ -1,0 +1,220 @@
+# Google Chrome for Testing 159.0.8154.112
+1 undefined undefined false
+2 NotFoundError 8 Failed to execute 'setPointerCapture' on 'Element': No active pointer with the given id is found. NotFoundError 8 Failed to execute 'releasePointerCapture' on 'Element': No active pointer with the given id is found. false
+99 NotFoundError 8 Failed to execute 'setPointerCapture' on 'Element': No active pointer with the given id is found. NotFoundError 8 Failed to execute 'releasePointerCapture' on 'Element': No active pointer with the given id is found. false
+-1 NotFoundError 8 Failed to execute 'setPointerCapture' on 'Element': No active pointer with the given id is found. NotFoundError 8 Failed to execute 'releasePointerCapture' on 'Element': No active pointer with the given id is found. false
+NaN NotFoundError 8 Failed to execute 'setPointerCapture' on 'Element': No active pointer with the given id is found. NotFoundError 8 Failed to execute 'releasePointerCapture' on 'Element': No active pointer with the given id is found. false
+x NotFoundError 8 Failed to execute 'setPointerCapture' on 'Element': No active pointer with the given id is found. NotFoundError 8 Failed to execute 'releasePointerCapture' on 'Element': No active pointer with the given id is found. false
+InvalidStateError 11 Failed to execute 'setPointerCapture' on 'Element': InvalidStateError NotFoundError 8 Failed to execute 'setPointerCapture' on 'Element': No active pointer with the given id is found. TypeError undefined Failed to execute 'setPointerCapture' on 'Element': 1 argument required, but only 0 present.
+function true true
+pointerover slider 30 20 -1 0 null 
+mouseover slider 30 20 0 0 null 
+pointermove slider 30 20 -1 0 null 
+slider false, over slider, active 
+mousemove slider 30 20 0 0 null 
+pointerdown slider 30 20 0 1 null 
+undefined slider true, over slider, active slider
+mousedown slider 30 20 0 1 null 
+gotpointercapture slider 200 60 -1 1 null true,false,true,1,mouse,true,0
+pointermove slider 200 60 -1 1 null 
+slider true, over slider, active slider
+mousemove slider 200 60 0 1 null 
+pointermove slider 205 62 -1 1 null 
+slider true, over slider, active slider
+mousemove slider 205 62 0 1 null 
+pointerup slider 205 62 0 0 null 
+slider true, over slider, active 
+mouseup slider 205 62 0 0 null 
+lostpointercapture slider 205 62 0 0 null true,false,true,1,mouse,true,0
+slider false, over , active 
+click slider 205 62 0 0 null 
+slider false, over , active 
+pointerout slider 205 62 0 0 BODY 
+pointerover BODY 205 62 0 0 slider 
+mouseout slider 205 62 0 0 BODY 
+mouseover BODY 205 62 0 0 slider 
+pointermove BODY 206 63 -1 0 null 
+mousemove BODY 206 63 0 0 null 
+pointerout BODY 30 60 -1 0 other 
+pointerover other 30 60 -1 0 BODY 
+mouseout BODY 30 60 0 0 other 
+mouseover other 30 60 0 0 BODY 
+pointermove other 30 60 -1 0 null 
+mousemove other 30 60 0 0 null 
+pointerdown other 30 60 0 1 null 
+slider true, other false, over other, active other
+mousedown other 30 60 0 1 null 
+pointerout other 210 20 -1 1 slider 
+pointerover slider 210 20 -1 1 other 
+gotpointercapture slider 210 20 -1 1 null true,false,true,1,mouse,true,0
+mouseout other 210 20 0 1 slider 
+mouseover slider 210 20 0 1 other 
+pointermove slider 210 20 -1 1 null 
+slider true, over slider, active other
+mousemove slider 210 20 0 1 null 
+pointermove slider 30 60 -1 1 null 
+slider true, over slider, active other
+mousemove slider 30 60 0 1 null 
+pointerup slider 30 60 0 0 null 
+slider true, over slider, active 
+mouseup slider 30 60 0 0 null 
+lostpointercapture slider 30 60 0 0 null true,false,true,1,mouse,true,0
+slider false, over other, active 
+click slider 30 60 0 0 null 
+slider false, over other, active 
+pointerout slider 30 60 0 0 other 
+pointerover other 30 60 0 0 slider 
+mouseout slider 30 60 0 0 other 
+mouseover other 30 60 0 0 slider 
+pointerout other 30 100 -1 0 released 
+pointerover released 30 100 -1 0 other 
+mouseout other 30 100 0 0 released 
+mouseover released 30 100 0 0 other 
+pointermove released 30 100 -1 0 null 
+mousemove released 30 100 0 0 null 
+pointerdown released 30 100 0 1 null 
+mousedown released 30 100 0 1 null 
+gotpointercapture released 120 100 -1 1 null true,false,true,1,mouse,true,0
+pointermove released 120 100 -1 1 null 
+mousemove released 120 100 0 1 null 
+pointermove released 125 100 -1 1 null 
+released false, over released, active released
+mousemove released 125 100 0 1 null 
+lostpointercapture released 130 100 -1 1 null true,false,true,1,mouse,true,0
+pointerout released 130 100 -1 1 BODY 
+pointerover BODY 130 100 -1 1 released 
+mouseout released 130 100 0 1 BODY 
+mouseover BODY 130 100 0 1 released 
+pointermove BODY 130 100 -1 1 null 
+mousemove BODY 130 100 0 1 null 
+pointerup BODY 130 100 0 0 null 
+mouseup BODY 130 100 0 0 null 
+click BODY 130 100 0 0 null 
+pointerout BODY 30 140 -1 0 given 
+pointerover given 30 140 -1 0 BODY 
+mouseout BODY 30 140 0 0 given 
+mouseover given 30 140 0 0 BODY 
+pointermove given 30 140 -1 0 null 
+mousemove given 30 140 0 0 null 
+pointerdown given 30 140 0 1 null 
+given false, over given, active given
+mousedown given 30 140 0 1 null 
+pointerout given 200 140 -1 1 BODY 
+pointerover BODY 200 140 -1 1 given 
+mouseout given 200 140 0 1 BODY 
+mouseover BODY 200 140 0 1 given 
+pointermove BODY 200 140 -1 1 null 
+mousemove BODY 200 140 0 1 null 
+pointerup BODY 200 140 0 0 null 
+mouseup BODY 200 140 0 0 null 
+click BODY 200 140 0 0 null 
+pointerout BODY 30 220 -1 0 late 
+pointerover late 30 220 -1 0 BODY 
+mouseout BODY 30 220 0 0 late 
+mouseover late 30 220 0 0 BODY 
+pointermove late 30 220 -1 0 null 
+mousemove late 30 220 0 0 null 
+pointerdown late 30 220 0 1 null 
+late false, aside true, over late, active late
+mousedown late 30 220 0 1 null 
+pointerout late 200 220 -1 1 aside 
+pointerover aside 200 220 -1 1 late 
+gotpointercapture aside 200 220 -1 1 null true,false,true,1,mouse,true,0
+mouseout late 200 220 0 1 aside 
+mouseover aside 200 220 0 1 late 
+pointermove aside 200 220 -1 1 null 
+no button aside true, over aside, active late
+mousemove aside 200 220 0 1 null 
+pointermove aside 210 220 -1 1 null 
+mousemove aside 210 220 0 1 null 
+pointerup aside 210 220 0 0 null 
+mouseup aside 210 220 0 0 null 
+lostpointercapture aside 210 220 0 0 null true,false,true,1,mouse,true,0
+click aside 210 220 0 0 null 
+pointerout aside 210 220 0 0 BODY 
+pointerover BODY 210 220 0 0 aside 
+mouseout aside 210 220 0 0 BODY 
+mouseover BODY 210 220 0 0 aside 
+pointerout BODY 230 20 -1 0 aside 
+pointerover aside 230 20 -1 0 BODY 
+mouseout BODY 230 20 0 0 aside 
+mouseover aside 230 20 0 0 BODY 
+pointermove aside 230 20 -1 0 null 
+mousemove aside 230 20 0 0 null 
+pointerout aside 30 260 -1 0 right 
+pointerover right 30 260 -1 0 aside 
+mouseout aside 30 260 0 0 right 
+mouseover right 30 260 0 0 aside 
+pointermove right 30 260 -1 0 null 
+mousemove right 30 260 0 0 null 
+pointerdown right 30 260 2 2 null 
+mousedown right 30 260 2 2 null 
+contextmenu right 30 260 2 2 null 
+gotpointercapture right 200 260 -1 2 null true,false,true,1,mouse,true,0
+pointermove right 200 260 -1 2 null 
+mousemove right 200 260 0 2 null 
+pointerup right 200 260 2 0 null 
+mouseup right 200 260 2 0 null 
+lostpointercapture right 200 260 2 0 null true,false,true,1,mouse,true,0
+auxclick right 200 260 2 0 null 
+pointerout right 200 260 2 0 BODY 
+pointerover BODY 200 260 2 0 right 
+mouseout right 200 260 0 0 BODY 
+mouseover BODY 200 260 0 0 right 
+pointerout BODY 320 20 -1 0 IFRAME 
+pointerover IFRAME 320 20 -1 0 BODY 
+mouseout BODY 320 20 0 0 IFRAME 
+mouseover IFRAME 320 20 0 0 BODY 
+in the frame pointerover inner 20 20 -1 0 null 
+in the frame mouseover inner 20 20 0 0 null 
+in the frame pointermove inner 20 20 -1 0 null 
+in the frame mousemove inner 20 20 0 0 null 
+in the frame pointerdown inner 20 20 0 1 null 
+in the frame mousedown inner 20 20 0 1 null 
+in the frame gotpointercapture inner -270 20 -1 1 null true,false,true,1,mouse,true,0
+in the frame pointermove inner -270 20 -1 1 null 
+in the frame mousemove inner -270 20 0 1 null 
+in the frame pointermove inner -267 21 -1 1 null 
+in the frame mousemove inner -267 21 0 1 null 
+in the frame pointerup inner -267 21 0 0 null 
+in the frame mouseup inner -267 21 0 0 null 
+in the frame lostpointercapture inner -267 21 0 0 null true,false,true,1,mouse,true,0
+in the frame click inner -267 21 0 0 null 
+in the frame pointerout inner -267 21 0 0 HTML 
+in the frame pointerover HTML -267 21 0 0 inner 
+in the frame mouseout inner -267 21 0 0 HTML 
+in the frame mouseover HTML -267 21 0 0 inner 
+in the frame pointerout HTML -266 22 -1 0 null 
+in the frame mouseout HTML -266 22 0 0 null 
+pointerout IFRAME 34 22 -1 0 slider 
+pointerover slider 34 22 -1 0 IFRAME 
+mouseout IFRAME 34 22 0 0 slider 
+mouseover slider 34 22 0 0 IFRAME 
+pointermove slider 34 22 -1 0 null 
+slider false, over slider, active 
+mousemove slider 34 22 0 0 null 
+pointerout slider 30 300 -1 0 over 
+pointerover over 30 300 -1 0 slider 
+mouseout slider 30 300 0 0 over 
+mouseover over 30 300 0 0 slider 
+pointermove over 30 300 -1 0 null 
+mousemove over 30 300 0 0 null 
+pointerdown over 30 300 0 1 null 
+mousedown over 30 300 0 1 null 
+gotpointercapture over 330 30 -1 1 null true,false,true,1,mouse,true,0
+pointermove over 330 30 -1 1 null 
+mousemove over 330 30 0 1 null 
+pointermove over 335 32 -1 1 null 
+mousemove over 335 32 0 1 null 
+pointerup over 335 32 0 0 null 
+mouseup over 335 32 0 0 null 
+lostpointercapture over 335 32 0 0 null true,false,true,1,mouse,true,0
+click over 335 32 0 0 null 
+pointerout over 335 32 0 0 IFRAME 
+pointerover IFRAME 335 32 0 0 over 
+mouseout over 335 32 0 0 IFRAME 
+mouseover IFRAME 335 32 0 0 over 
+in the frame pointerover inner 36 33 -1 0 null 
+in the frame mouseover inner 36 33 0 0 null 
+in the frame pointermove inner 36 33 -1 0 null 
+in the frame mousemove inner 36 33 0 0 null 

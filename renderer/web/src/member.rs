@@ -198,6 +198,7 @@ pub struct Web {
     pub largest: Machine,
     pub shifts: Machine,
     pub buffer_full: Machine,
+    pub load_ends: Machine,
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
@@ -385,10 +386,14 @@ pub struct Web {
     /// `uncalled::in_place`.
     pub calls_in_place: Machine,
     pub points: Machine,
+    /// `pointer::looks`.
+    pub looks: Machine,
     pub turns: Machine,
     pub slides: Machine,
     pub types: Machine,
     pub hears_key: Machine,
+    /// `keys::had_ping`.
+    pub had_ping: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
@@ -1085,6 +1090,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let buffer_full = machine(&mut tables, "buffer full", 2, crate::performance::full);
+    let load_ends = machine(&mut tables, "load ends", 0, crate::load_timing::load_ends);
     let paints = machine(&mut tables, "paints", 2, crate::paint_timing::marks);
     let largest = machine(&mut tables, "largest", 2, crate::largest_paint::looks);
     let shifts = machine(&mut tables, "shifts", 4, crate::layout_shift::looks);
@@ -1130,10 +1136,12 @@ pub fn tables(is_asked: bool) -> Tables {
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let fills = machine(&mut tables, "fills", 4, crate::filling::fills);
     let points = machine(&mut tables, "points", 7, crate::pointer::points);
+    let looks = machine(&mut tables, "looks", 0, crate::pointer::looks);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let hears_key = machine(&mut tables, "hears_key", 2, crate::keys::hears_key);
+    let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -1545,6 +1553,7 @@ pub fn tables(is_asked: bool) -> Tables {
         largest,
         shifts,
         buffer_full,
+        load_ends,
         tells,
         fire,
         becomes,
@@ -1690,10 +1699,12 @@ pub fn tables(is_asked: bool) -> Tables {
         calls,
         calls_in_place,
         points,
+        looks,
         turns,
         slides,
         types,
         hears_key,
+        had_ping,
         notify,
         observe,
         arrived,

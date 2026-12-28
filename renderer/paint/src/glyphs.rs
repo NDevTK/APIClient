@@ -1,4 +1,8 @@
 //! The glyphs of a text as paths, or as the pictures that a font has of them.
+//!
+//! Residual. Not covered: a text that is turned or scaled, whose glyphs stand on the places where they would upright, as `Set` has them for a map.
+//! The next diff builds: the origin of each glyph in `raster::list`, which knows where the text is on the screen. Absence shows as: a heading on
+//! its side whose letters are up to a quarter of a pixel from where Chrome has them.
 
 use crate::paint::Pictures;
 use crate::style::Color;

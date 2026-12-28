@@ -7,18 +7,22 @@ use crate::images::Files;
 use crate::layers::{Layer, Layers, Moving, area, layers};
 use crate::vectors::Vectors;
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, HOLDS, Layer as LayerOf, Number, Scroller, Step,
-    TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted,
+    Area, Backdrop, Cut, Embed, Frame, Ground, Group, HOLDS, Layer as LayerOf, Number, Scroller,
+    Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted,
 };
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
 use raster::filter::Filter;
 use raster::image::Album;
-use raster::list::{Below, List as Items, Picture, Run, Shape, Transform, all_bounds};
+use raster::list::{
+    Below, Clip, Item, List as Items, Paint, Picture, Place as Within, Run, Shape, Transform,
+    all_bounds,
+};
 use raster::matrix::Matrix;
+use raster::mode::Mode;
 use raster::path::{Area as Part, Path, Rect};
-use raster::scroll_bar::Colors;
+use raster::scroll_bar::{self, Colors};
 use raster::{Pixel, Tile};
 use renderer_dom::Node;
 use renderer_heap::Ref;
@@ -52,7 +56,10 @@ type At = [u32; 3];
 #[derive(Default)]
 struct Drawing {
     waiting: VecDeque<(u32, New)>,
-    /// What is drawn now, and the place of each of its tiles that are, or none where a layer has nothing there.
+    /// The page that is there now.
+    page: Option<Arc<Now>>,
+    /// What is drawn of it, which is itself but where it is wanted by a map, and the place of each of its tiles that are, or none where a layer
+    /// has nothing there.
     now: Option<Arc<Now>>,
     tiles: BTreeMap<At, Option<u32>>,
     /// Where a tile that is not drawn yet is as it was in a picture before, and the part of it that is another since: each is wanted.
@@ -75,6 +82,7 @@ struct Drawing {
 }
 
 /// A page as it was at a moment of its clock.
+#[derive(Clone)]
 struct Now {
     at: u32,
     size: [u32; 2],
@@ -95,13 +103,29 @@ struct Now {
     /// How far each of the layers' boxes is scrolled, and how much of each layer is seen.
     at_of: Vec<[f32; 2]>,
     opacities: Vec<f32>,
+    /// The same of each of the groups that are several layers.
+    of_groups: Vec<f32>,
     /// Of each layer that shows another picture where that is.
     embeds: Vec<Option<Embed>>,
     /// Whether it is the picture of a document in a frame, below which another picture is.
     is_within: bool,
+    /// Of such a one the list as the page has it, of which the layers may have made another.
+    whole: Option<Arc<Items>>,
+    /// Where it is more than moved, the picture is of what is seen by a map.
+    mapped: Option<Mapped>,
     list: Arc<Items>,
     picture: Arc<Picture<Arc<Items>>>,
     below: Option<Kept>,
+}
+
+/// See `Wanted::map`.
+#[derive(Clone)]
+struct Mapped {
+    map: [Number; 6],
+    back: Matrix,
+    window: Rect,
+    /// White where the window of the document is.
+    window_picture: Arc<Picture<Arc<Items>>>,
 }
 
 /// What is below a dialog that blurs the page, by the tiles of the layer that both are in: while nothing of it changes it is drawn once, though
@@ -212,14 +236,9 @@ impl Now {
         } = *page;
         let ground = painted.ground.map_or(0x00FF_FFFF, packed);
         let mut list = art.vectors.laid(&art.files, painted.list);
+        let own = is_within.then(|| Arc::new(list.clone()));
         let transforms = list.transforms.clone();
         let faded: Vec<f32> = list.groups.iter().map(|group| group.opacity).collect();
-        let all = |size: [u32; 2]| Part {
-            left: 0,
-            top: 0,
-            right: whole(size[0]),
-            bottom: whole(size[1]),
-        };
         // What the window's filters cost is known by the picture as the page has it.
         let has_backdrop = list.groups.iter().any(|group| group.backdrop.is_some());
         let whole_one = has_backdrop
@@ -253,8 +272,7 @@ impl Now {
         let at_of = (layers.scrollers.iter())
             .map(|of| scrolled_at(&areas[of.area], &transforms[of.transform as usize].matrix));
         let at_of = at_of.collect();
-        let shown = |of: &Layer| of.fades.map_or(1.0, |group| faded[group as usize]);
-        let opacities = layers.all.iter().map(shown).collect();
+        let [opacities, of_groups] = opacities(&layers, &faded);
         // What is in a box that scrolls may be more than the page.
         let most = layers.scrollers.iter().map(|of| areas[of.area].size);
         let most = most.fold(size, |most, of| {
@@ -269,6 +287,8 @@ impl Now {
             at,
             embeds,
             is_within,
+            whole: own,
+            mapped: None,
             size,
             window,
             scrolled,
@@ -283,9 +303,114 @@ impl Now {
             layers,
             at_of,
             opacities,
+            of_groups,
             picture,
             list,
             below,
+        }
+    }
+
+    /// The part of it that its window shows, as that is seen by a map, with its scroll bars: one that is drawn again as it is scrolled.
+    fn mapped(&self, map: [Number; 6], album: &Arc<Album>) -> Now {
+        let [a, b, c, d, e, f] = map.map(|of| of.0);
+        let matrix = Matrix { a, b, c, d, e, f };
+        let [wide, high] = self.window;
+        let sides = [wide + self.bars[0], high + self.bars[1]];
+        let window = Rect::new(0.0, 0.0, sides[0] as f32, sides[1] as f32);
+        let around = matrix.bounds(window);
+        let size = [around.right, around.bottom].map(|side| side.max(0.0).ceil() as u32);
+        let of = |transform| Within {
+            transform,
+            ..Within::default()
+        };
+        let mut list = Items {
+            transforms: vec![Transform {
+                parent: None,
+                matrix,
+            }],
+            ..Items::default()
+        };
+        let mut inner = Items::clone(
+            self.whole
+                .as_ref()
+                .expect("the document of a frame has one"),
+        );
+        let [x, y] = self.scrolled.map(|by| by as f32);
+        if let Some(still) = self.still {
+            inner.transforms[still as usize].matrix = Matrix::shift(x, y);
+        }
+        list.lay(
+            inner,
+            of(Some(0)),
+            Shape::Rect(window),
+            Matrix::shift(-x, -y),
+        );
+        // Its edge is `window_picture`'s.
+        list.clips[0] = Clip {
+            parent: None,
+            transform: None,
+            shape: Shape::Rect(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32)),
+        };
+        let bars = scroll_bar::of_window(
+            [sides, self.window, self.size, self.scrolled],
+            self.bar_colors,
+        );
+        bars.into_iter()
+            .for_each(|item| list.put(of(Some(0)), item));
+        let faded: Vec<f32> = list.groups.iter().map(|group| group.opacity).collect();
+        let bounds = all_bounds(&list);
+        let moving = Moving {
+            window: size,
+            still: Some(0),
+            areas: &[],
+            moving: &[],
+            stuck: &[],
+        };
+        let layers = layers(&mut list, moving, &bounds, |_, _| u64::MAX);
+        let [opacities, of_groups] = opacities(&layers, &faded);
+        let list = Arc::new(list);
+        let embeds = embeds(&list, &layers, [0; 2]);
+        let embeds = embeds.into_iter().map(|of| {
+            of.map(|of| Embed {
+                is_masked: true,
+                ..of
+            })
+        });
+        let mut window_list = Items {
+            transforms: list.transforms[..1].to_vec(),
+            ..Items::default()
+        };
+        let item = Item {
+            shape: Shape::Rect(window),
+            paint: Paint::Color([0xFF; 4]),
+            mode: Mode::SrcOver,
+        };
+        window_list.put(of(Some(0)), item);
+        Now {
+            mapped: Some(Mapped {
+                map,
+                back: matrix.inverse().unwrap_or(Matrix::scale(0.0, 0.0)),
+                window,
+                window_picture: Arc::new(Picture::new(Arc::new(window_list), all(size))),
+            }),
+            embeds: embeds.collect(),
+            size,
+            window: size,
+            scrolled: [0; 2],
+            bars: [0; 2],
+            still: Some(0),
+            transforms: Vec::new(),
+            areas: Vec::new(),
+            holds: Vec::new(),
+            at_of: Vec::new(),
+            whole: None,
+            layers,
+            opacities,
+            of_groups,
+            picture: Arc::new(Picture::with_images(list.clone(), all(size), album.clone())),
+            list,
+            below: None,
+            ..*self
         }
     }
 
@@ -293,7 +418,7 @@ impl Now {
     fn moved(&self, at: u32, further: &Further) -> Now {
         let mut moves = further.moves.clone();
         let (mut transforms, mut at_of) = (self.transforms.clone(), self.at_of.clone());
-        let mut opacities = self.opacities.clone();
+        let (mut opacities, mut of_groups) = (self.opacities.clone(), self.of_groups.clone());
         // What the window moves and fades is no other in the list.
         moves.matrices.retain(|(transform, matrix)| {
             transforms[*transform as usize].matrix = *matrix;
@@ -311,7 +436,12 @@ impl Now {
             if let Some(at) = own {
                 opacities[at] = *opacity;
             }
-            own.is_none()
+            let mut groups = self.layers.groups.iter();
+            let its = groups.position(|of| of.0 == *group);
+            if let Some(at) = its {
+                of_groups[at] = *opacity;
+            }
+            own.is_none() && its.is_none()
         });
         if let Some(still) = self.still.filter(|_| self.layers.is_flat) {
             let [x, y] = further.scrolled.map(|by| by as f32);
@@ -338,9 +468,12 @@ impl Now {
             layers: self.layers.clone(),
             at_of,
             opacities,
+            of_groups,
             picture,
             list,
             below,
+            whole: (self.whole.as_ref()).map(|whole| Arc::new(further.moves.of(whole))),
+            mapped: None,
             ..*self
         }
     }
@@ -587,6 +720,9 @@ impl Now {
             None => self.picture.draw_runs(runs, &mut tile),
             Some(_) => self.picture.draw_cover(runs, &mut tile),
         }
+        if let Some(mapped) = &self.mapped {
+            mapped.cut(&mut tile);
+        }
         tile
     }
 
@@ -643,7 +779,48 @@ impl Now {
     }
 }
 
-/// Where the pictures of other renderers are that a picture shows, by its layers: none in a transform that does more than move it.
+impl Mapped {
+    /// Leaves nothing outside of the window.
+    fn cut(&self, tile: &mut Tile) {
+        let Part {
+            left,
+            top,
+            right,
+            bottom,
+        } = tile.area;
+        let own = Rect::new(left as f32, top as f32, right as f32, bottom as f32);
+        let own = self.back.bounds(own);
+        let Rect { right, bottom, .. } = self.window;
+        if own.left >= 0.0 && own.top >= 0.0 && own.right <= right && own.bottom <= bottom {
+            return;
+        }
+        let mut window = Tile::new(tile.area);
+        self.window_picture.draw(&mut window);
+        for (pixel, [.., part]) in tile.pixels.iter_mut().zip(&window.pixels) {
+            *pixel = pixel.map(|v| ((u32::from(v) * u32::from(*part) + 127) / 255) as u8);
+        }
+    }
+}
+
+/// All of a picture that is so large.
+fn all(size: [u32; 2]) -> Part {
+    Part {
+        left: 0,
+        top: 0,
+        right: whole(size[0]),
+        bottom: whole(size[1]),
+    }
+}
+
+/// How much of each layer is seen, and of each group of them, by what the groups of the list had.
+fn opacities(layers: &Layers, faded: &[f32]) -> [Vec<f32>; 2] {
+    let of = |group: u32| faded[group as usize];
+    let own = layers.all.iter().map(|layer| layer.fades.map_or(1.0, of));
+    let groups = layers.groups.iter().map(|(group, _)| of(*group));
+    [own.collect(), groups.collect()]
+}
+
+/// Where the pictures of other renderers are that a picture shows, by its layers: none that has no size.
 fn embeds(list: &Items, layers: &Layers, scrolled: [u32; 2]) -> Vec<Option<Embed>> {
     let of = |(at, layer): (u32, &Layer)| {
         let window = Navigable(layer.shows?);
@@ -663,7 +840,6 @@ fn embeds(list: &Items, layers: &Layers, scrolled: [u32; 2]) -> Vec<Option<Embed
             let is_shift = [by.a, by.b, by.c, by.d] == [1.0, 0.0, 0.0, 1.0];
             is_shift.then(|| [by.e - corner[0], by.f - corner[1]])
         };
-        let [x, y] = moved(around.transform)?;
         let whole = |of: Rect, [x, y]: [f32; 2]| {
             let side = |v: f32| v.round();
             Rect::new(
@@ -673,7 +849,28 @@ fn embeds(list: &Items, layers: &Layers, scrolled: [u32; 2]) -> Vec<Option<Embed
                 side(of.bottom + y),
             )
         };
-        let place = whole(*area, [x, y]);
+        let size = |of: Rect| [of.right - of.left, of.bottom - of.top].map(|v| v.max(0.0) as u32);
+        let (map, place, [width, height]) = match moved(around.transform) {
+            Some(by) => {
+                let place = whole(*area, by);
+                (Matrix::shift(place.left, place.top), place, size(place))
+            }
+            None => {
+                let to = list.matrix(around.transform);
+                let to = Matrix::shift(-corner[0], -corner[1]).after(&to);
+                // Nothing is seen of one that has no size.
+                to.inverse()?;
+                let around = to.bounds(*area);
+                let around = Rect::new(
+                    around.left.floor(),
+                    around.top.floor(),
+                    around.right.ceil(),
+                    around.bottom.ceil(),
+                );
+                let map = to.after(&Matrix::shift(area.left, area.top));
+                (map, around, size(whole(*area, [0.0; 2])))
+            }
+        };
         // What cuts it off along whole pixels the window does by itself.
         let group = around.group.map(|of| &list.groups[of as usize]);
         let (mut cut, mut is_masked) = (place, false);
@@ -690,13 +887,12 @@ fn embeds(list: &Items, layers: &Layers, scrolled: [u32; 2]) -> Vec<Option<Embed
                 cut = cut.meet(own);
             }
         }
-        let side = |v: f32| v.max(0.0) as u32;
         Some(Embed {
             layer: at,
             window,
-            at: [place.left, place.top].map(number),
-            width: side(place.right - place.left),
-            height: side(place.bottom - place.top),
+            width,
+            height,
+            map: [map.a, map.b, map.c, map.d, map.e, map.f].map(number),
             cut: crate::layers::area(cut),
             is_masked,
         })
@@ -732,15 +928,24 @@ impl Drawing {
         hands: &Hands,
         art: &mut Art,
     ) -> Option<Frame> {
-        if self.now.is_none() || !self.waiting.is_empty() && !self.is_new {
-            let old = self.now.take();
-            let mut new = match (self.waiting.pop_front(), &old) {
+        let has_next = !self.waiting.is_empty() && (self.page.is_none() || !self.is_new);
+        let map_of = |of: &Arc<Now>| of.mapped.as_ref().map(|of| of.map);
+        let map = match &self.wants {
+            Some(wants) => wants.map,
+            None => self.now.as_ref().and_then(map_of),
+        };
+        if has_next || self.now.as_ref().is_some_and(|now| map_of(now) != map) {
+            let next = has_next.then(|| self.waiting.pop_front()).flatten();
+            let page = match (next, self.page.take()) {
                 (Some((at, New::Page(page))), _) => Now::of((at, page), art),
                 (Some((at, New::Moves(moves))), Some(old)) => old.moved(at, &moves),
-                (None | Some((_, New::Moves(_))), _) => {
-                    self.now = old;
-                    return None;
-                }
+                (None, Some(page)) => Now::clone(&page),
+                (_, None) => return None,
+            };
+            let old = self.now.take();
+            let (mut new, page) = match map.filter(|_| page.is_within) {
+                Some(map) => (page.mapped(map, &art.album), Some(page)),
+                None => (page, None),
             };
             match old.as_ref().filter(|old| new.is_drawn_as(old)) {
                 // With what was made for the tiles that are still to come.
@@ -763,11 +968,13 @@ impl Drawing {
                     }
                 }
             }
-            self.now = Some(Arc::new(new));
+            let new = Arc::new(new);
+            self.page = Some(page.map_or_else(|| new.clone(), Arc::new));
+            self.now = Some(new);
             self.is_new = true;
         }
-        let now = self.now.clone().expect("just seen");
-        let [width, height] = now.size;
+        let (now, page) = (self.now.clone()?, self.page.clone()?);
+        let [width, height] = page.size;
         let window = Area {
             left: 0,
             top: 0,
@@ -852,29 +1059,37 @@ impl Drawing {
         let layers = layers.zip(&now.embeds);
         let layers = layers.map(|((layer, opacity), embed)| LayerOf {
             on: layer.on.clone(),
-            // Nothing is seen where it is turned or made larger.
+            // Nothing is seen of one that has no size.
             opacity: match layer.shows.is_some() && embed.is_none() {
                 true => Number(0.0),
                 false => number(*opacity),
             },
         });
         let embeds = now.embeds.iter().flatten().cloned().collect();
+        let groups = now.layers.groups.iter().zip(&now.of_groups);
+        let groups = groups.map(|((_, of), opacity)| Group {
+            first: of.start as u32,
+            end: of.end as u32,
+            opacity: number(*opacity),
+        });
         Some(Frame {
             number: self.last,
             at: now.at,
             width,
             height,
-            left: now.scrolled[0],
-            top: now.scrolled[1],
-            wheels: now.wheels,
-            across: now.bars[0],
-            down: now.bars[1],
+            left: page.scrolled[0],
+            top: page.scrolled[1],
+            wheels: page.wheels,
+            map: now.mapped.as_ref().map(|of| of.map),
+            across: page.bars[0],
+            down: page.bars[1],
             thumb: packed(now.bar_colors.thumb),
             track: packed(now.bar_colors.track),
-            holds: List::new(now.holds()).expect("no more than that"),
+            holds: List::new(page.holds()).expect("no more than that"),
             ground: now.ground,
             scrollers: List::new(scrollers).expect("no more than that"),
             layers: List::new(layers.collect()).expect("no more than that"),
+            groups: List::new(groups.collect()).expect("no more than there are layers"),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
             backdrops: List::new(backdrops).expect("no more than there are layers"),
             embeds: List::new(embeds).expect("no more than there are layers"),
