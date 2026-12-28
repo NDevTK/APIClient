@@ -5,7 +5,7 @@ use crate::markup::Gives;
 use crate::member::web;
 use crate::state::States;
 use crate::tree::Mode;
-use crate::{document, tasks, tree, view, window};
+use crate::{document, pace, tasks, tree, view, window};
 use renderer_content::store::Name;
 use renderer_dom::attributes;
 use renderer_dom::node::{self, Node};
@@ -44,7 +44,15 @@ pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, edits: &[Edit], seen:
     let cells = List::default().extend(mem, cells);
     let edits = Row::value(Row::of(mem, cells));
     let seen = text::of_str(mem, seen);
+    let site = window::site(interpreter, mem);
+    mem.edit(site).fills += 1;
+    pace::is_awaited(interpreter, mem);
     tasks::queue(interpreter, mem, web(interpreter.store).fill, [edits, seen]);
+}
+
+/// Whether the page is one that was filled.
+pub fn is_one(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(window::site(interpreter, mem)).fills > 0
 }
 
 /// The first of these elements that has the id.
