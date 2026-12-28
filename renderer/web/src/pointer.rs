@@ -10,6 +10,7 @@
 use crate::event;
 use crate::focus;
 use crate::member::web;
+use crate::picker::suggestions;
 use crate::select_type::{self, Fires};
 use crate::state::{States, is_disabled_control};
 use crate::target::{self, OUTSIDE};
@@ -585,6 +586,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let states = States { store, mem: s.mem };
                     if temporal::opens_by(states, node::of_value(at), part) {
                         return s.run(web(store).picker_opens, [at], GOT, TELLS);
+                    }
+                    let field = node::of_value(at);
+                    if suggestions::has(states, field) && kept::is(s.mem, field) {
+                        return s.run(web(store).picker_offers, [at, Value::FALSE], GOT, TELLS);
                     }
                 }
                 "wheel" if !is_canceled => return s.to(SCROLLS),

@@ -3,6 +3,7 @@ body { user-select: none; margin: 0; overflow: hidden; font: 12px Arial; backgro
 button { font: 12px Arial; padding: 0; min-width: 0; }
 .calendar {
   border: 1px solid light-dark(#bfbfbf, #858585); border-radius: 2px; position: absolute; padding: 10px; overflow: hidden;
+  box-sizing: border-box; width: 218px; height: 281px;
   background-color: light-dark(white, #3b3b3b); color: light-dark(black, white);
 }
 .header { margin-bottom: 10px; display: flex; }
@@ -24,6 +25,7 @@ button { font: 12px Arial; padding: 0; min-width: 0; }
 .turn:enabled:hover { background-color: light-dark(rgba(0, 117, 255, 0.3), #545454); border-color: light-dark(black, white); }
 .away { visibility: hidden; }
 .table { width: 196px; height: 225px; outline: none; }
+.week-picker { width: 266px; }
 .week-picker .table { width: 244px; }
 .names { height: 29px; }
 .week-name, .day-name { display: inline-block; text-align: center; padding-top: 1px; line-height: 28px; width: 28px; }

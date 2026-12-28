@@ -24,8 +24,8 @@ input {
   text-align: center; text-transform: uppercase;
 }
 .values > input:not(:first-child) { margin-left: 4%; }
-#format { border-radius: 2px; display: flex; flex-direction: row; height: 24px; margin-left: 10%; margin-top: 2%; width: 200px; }
-#format:hover { background-color: #f7f7f7; }
+#picker .format { border-radius: 2px; display: flex; flex-direction: row; height: 24px; margin-left: 10%; margin-top: 2%; width: 200px; }
+#picker .format:hover { background-color: #f7f7f7; }
 .icon { display: flex; align-items: center; }
 .label { border-radius: 2px; display: flex; flex-direction: row; font-size: 12px; height: 24px; width: 172px; }
 .label > div { align-items: center; display: flex; flex-direction: row; height: 24px; justify-content: center; width: 172px; }
@@ -38,8 +38,8 @@ input {
   float: left; width: 18px; height: 18px; margin: 3px; padding: 0; box-sizing: content-box; border: 1px solid rgba(0, 0, 0, 0.19); border-radius: 2px;
 }
 .swatch:focus { border: 1px solid #000000; outline: solid 2px -webkit-focus-ring-color; outline-offset: -2px; }
-#other {
+#list .other {
   width: 100%; background-color: #ffffff; border-color: transparent; border-radius: 2px; color: #000000; font-size: 12px; line-height: 16px; margin: 0;
   text-align: left;
 }
-#other:hover { background-color: #f3f3f3; }
+#list .other:hover { background-color: #f3f3f3; }

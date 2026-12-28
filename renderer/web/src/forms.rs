@@ -660,8 +660,7 @@ pub const OPTION: &[Built] = &[
     does("value", value),
     does("label", |call| {
         let (states, this) = (states(call), call.this_node());
-        let label = states.text(this, "label").filter(|label| !label.is_empty());
-        let label = label.unwrap_or_else(|| states.option_text(this));
+        let label = states.option_label(this);
         said(call, &label)
     }),
     Built {
@@ -861,7 +860,7 @@ fn show_picker(s: &mut Step<'_, '_>) -> Next {
     window::is_used(s.interpreter, s.mem);
     s.run_last(
         web(s.interpreter.store).picker_opens,
-        [Value::object(field)],
+        [Value::object(field), Value::FALSE],
     )
 }
 

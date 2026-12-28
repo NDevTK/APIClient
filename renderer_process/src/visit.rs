@@ -571,6 +571,7 @@ fn happened(of: Happened) -> Option<Did> {
             size: [width, height],
             bar,
             is_rtl,
+            is_loose,
         } => Did::Picks {
             picker: told::Picks {
                 number,
@@ -583,6 +584,7 @@ fn happened(of: Happened) -> Option<Did> {
                 size: Size { width, height },
                 bar,
                 is_rtl,
+                is_loose,
             },
         },
         Happened::PickerGone(picker) => Did::PickerGone { picker },

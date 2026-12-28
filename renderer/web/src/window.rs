@@ -107,7 +107,8 @@ record! {
 record! {
     /// What the windows of one origin in one agent have together. What lies in it is made when it is first asked for.
     pub struct Site = 125 {
-        gap: u16,
+        /// 1 behind a key that a picker took from the page: what goes up until the next one does is not the page's either.
+        pub mutes: u16,
         /// HTML §6.4.1 "sticky activation": how often the person did something with it.
         pub touched: u32,
         /// When that was last.

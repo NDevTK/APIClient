@@ -8,6 +8,7 @@
 
 use crate::member::web;
 use crate::person;
+use crate::picker::suggestions;
 use crate::select_type::{self, Does, Fires};
 use crate::state::States;
 use crate::target::OUTSIDE;
@@ -216,6 +217,11 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             false => Next::Return(Value::UNDEFINED),
         },
         0 => {
+            match picker::hears(s, &of.key, of.keys, of.is_down) {
+                (_, Some(given)) => return s.run(web(store).picker_suggests, given, GOT, 0),
+                (true, _) => return Next::Return(Value::UNDEFINED),
+                (false, None) => {}
+            }
             // §6.4.2 "activation triggering input event".
             if of.is_down && of.key != "Escape" {
                 window::touches(s.interpreter, s.mem);
@@ -299,6 +305,14 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     WRITES,
                 );
             }
+            let is_plain = of.keys == Keys::default();
+            if is_plain
+                && matches!(&of.key[..], "ArrowDown" | "ArrowUp")
+                && suggestions::has(states, at)
+            {
+                let given = [Value::object(at), Value::TRUE];
+                tasks::queue(s.interpreter, s.mem, web(store).picker_offers, given);
+            }
             if typing::moves(store, s.mem, at, &of.key, of.keys) {
                 return Next::Return(Value::UNDEFINED);
             }
@@ -348,6 +362,10 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             }
             if !write.goes_into(store, s.mem, at) {
                 return Next::Return(Value::UNDEFINED);
+            }
+            if suggestions::has(States { store, mem: s.mem }, at) {
+                let given = [Value::object(at), Value::FALSE];
+                tasks::queue(s.interpreter, s.mem, web(store).picker_offers, given);
             }
             let event = write.event(s, "input", 0);
             s.run(

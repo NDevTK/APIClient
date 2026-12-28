@@ -241,6 +241,8 @@ pub struct Web {
     pub picker_chosen: Machine,
     pub picker_chose: Machine,
     pub picker_draws: Machine,
+    pub picker_offers: Machine,
+    pub picker_suggests: Machine,
     pub picker_reads: Machine,
     pub picker_sets: Machine,
     pub picker_closed: Machine,
@@ -1174,6 +1176,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let picker_chosen = machine(&mut tables, "picker_chosen", 2, picker::brings_chosen);
     let picker_chose = machine(&mut tables, "picker_chose", 1, picker::chose);
     let picker_draws = machine(&mut tables, "picker_draws", 1, picker::draws);
+    let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
+    let picker_suggests = machine(&mut tables, "picker_suggests", 2, picker::suggests);
     let picker_reads = machine(&mut tables, "picker_reads", 0, picker::reads);
     let picker_sets = machine(&mut tables, "picker_sets", 1, picker::sets);
     let picker_closed = machine(&mut tables, "picker_closed", 1, picker::closed);
@@ -1431,6 +1435,8 @@ pub fn tables(is_asked: bool) -> Tables {
         picker_chosen,
         picker_chose,
         picker_draws,
+        picker_offers,
+        picker_suggests,
         picker_reads,
         picker_sets,
         picker_closed,

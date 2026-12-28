@@ -228,6 +228,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<picker::Picker>(),
     Kind::of::<picker::Dates>(),
     Kind::of::<picker::Colours>(),
+    Kind::of::<picker::Suggested>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
