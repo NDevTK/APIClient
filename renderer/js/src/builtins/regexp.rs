@@ -169,15 +169,16 @@ const fn last(name: &'static str, run: super::Now) -> Native {
     now(RegexpConstructor, name, 0, run).getter()
 }
 
-const FLAGS: [(Name, Flags, &str); 8] = [
-    (Name::HAS_INDICES, Flags::HAS_INDICES, "d"),
-    (Name::GLOBAL, Flags::GLOBAL, "g"),
-    (Name::IGNORE_CASE, Flags::IGNORE_CASE, "i"),
-    (Name::MULTILINE, Flags::MULTILINE, "m"),
-    (Name::DOT_ALL, Flags::DOT_ALL, "s"),
-    (Name::UNICODE, Flags::UNICODE, "u"),
-    (Name::UNICODE_SETS, Flags::UNICODE_SETS, "v"),
-    (Name::STICKY, Flags::STICKY, "y"),
+/// The properties that `flags` reads in this order, by their names and what each says of a pattern.
+const FLAGS: [(Name, &str, Flags, &str); 8] = [
+    (Name::HAS_INDICES, "hasIndices", Flags::HAS_INDICES, "d"),
+    (Name::GLOBAL, "global", Flags::GLOBAL, "g"),
+    (Name::IGNORE_CASE, "ignoreCase", Flags::IGNORE_CASE, "i"),
+    (Name::MULTILINE, "multiline", Flags::MULTILINE, "m"),
+    (Name::DOT_ALL, "dotAll", Flags::DOT_ALL, "s"),
+    (Name::UNICODE, "unicode", Flags::UNICODE, "u"),
+    (Name::UNICODE_SETS, "unicodeSets", Flags::UNICODE_SETS, "v"),
+    (Name::STICKY, "sticky", Flags::STICKY, "y"),
 ];
 
 /// §22.2.6.4 get RegExp.prototype.flags.
@@ -189,7 +190,7 @@ fn flags(s: &mut Step<'_, '_>) -> Next {
         }
         s.set(OWN, Value::name(Name::EMPTY.0));
     } else if need!(s.truth(s.at(OWN + 1))) {
-        let letter = text::of_str(s.mem, FLAGS[stage - 1].2);
+        let letter = text::of_str(s.mem, FLAGS[stage - 1].3);
         let all = s.at(OWN);
         let all = need!(s.join(all, letter));
         s.set(OWN, all);
@@ -206,7 +207,7 @@ fn flags_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
     let store = call.interpreter.store;
     let of = program(store, pattern_id(call.mem, r)).flags;
     let mut all = String::new();
-    for (name, flag, letter) in FLAGS {
+    for (name, text, flag, letter) in FLAGS {
         let Got::Getter(getter) = call.interpreter.get(call.mem, r, Key::Name(name)) else {
             return None;
         };
@@ -214,8 +215,8 @@ fn flags_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
         let getter = getter.filter(|getter| getter.is(Class::Native))?;
         let number = getter.own_cell(function::CODE).as_int();
         let number = number.expect("a built-in has its number") as u32;
-        let is_own = store.tables.native(number).home == RegexpPrototype as Home;
-        if !is_own || store.natives()[number as usize] != name {
+        let native = store.tables.native(number);
+        if native.home != RegexpPrototype as Home || native.name != text {
             return None;
         }
         if of.has(flag) {
