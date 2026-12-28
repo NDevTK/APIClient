@@ -118,6 +118,8 @@ pub struct Making {
     before: Mutex<Option<Boxes>>,
     /// It went by examples that the path has not settled: it serves for the faces that it asks for and for nothing else.
     by_examples: AtomicBool,
+    /// The last step was a piece of the work, and the next one goes on from it.
+    is_between: AtomicBool,
     /// All was asked for that they want.
     asked: AtomicBool,
     /// Where they stand, as they were scrolled when a point of the window was asked for last, among those of others, by this.
@@ -174,6 +176,7 @@ impl Making {
             stage: Mutex::default(),
             before: Mutex::new(boxes),
             by_examples: AtomicBool::new(false),
+            is_between: AtomicBool::new(false),
             asked: AtomicBool::new(false),
             places,
             this: Arc::default(),
@@ -189,6 +192,7 @@ impl Making {
             stage: Mutex::default(),
             before: Mutex::new(held(&self.before).clone()),
             by_examples: AtomicBool::new(false),
+            is_between: AtomicBool::new(false),
             asked: AtomicBool::new(self.asked.load(Ordering::Relaxed)),
             places: self.places.clone(),
             this: Arc::default(),
@@ -380,6 +384,7 @@ impl Making {
             };
         };
         *stage = Some(now);
+        self.is_between.store(done.is_pending(), Ordering::Relaxed);
         done
     }
 
@@ -411,6 +416,10 @@ impl Making {
 
     pub fn took_examples(&self) -> bool {
         self.by_examples.load(Ordering::Relaxed)
+    }
+
+    pub fn is_between(&self) -> bool {
+        self.is_between.load(Ordering::Relaxed)
     }
 
     pub fn is_done(&self) -> bool {

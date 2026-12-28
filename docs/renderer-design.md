@@ -93,6 +93,10 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
   copied for a fork nor written to disk.
 - One driver runs all of them, charges work and yields at the quantum. Built-ins, parsers, layout and the interpreter have no
   driver of their own.
+- A park waits for the end of a layout that has begun. Boxes are derived, so a park has none, and one between two pieces of a layout would
+  have the path begin it anew each time and never come to its end. Each piece ends a turn all the same, so other paths and the person's acts
+  come between, and a layout ends. The boxes beside the park would need a second form, written and read, of all that layout has. Who parks
+  asks `Pages::may_park`, and `Pages::beside` asserts it.
 - The journal is one list per path from the start (`docs/spec/time-travel-resume.md`); no log of a kind of input exists.
 - A member of a web interface is its algorithm and nothing else. What it takes and gives, and how an attribute reflects, stands in
   tables written from the Web IDL files (`renderer/idl`), and one machine does Web IDL's part for all: the check of `this`, the
