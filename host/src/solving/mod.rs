@@ -1009,6 +1009,7 @@ impl Solving {
     pub fn opens_tab(
         &mut self,
         opened: Opened,
+        may: bool,
         sizes: Window,
         wants: Wanted,
     ) -> Option<(WindowId, Root)> {
@@ -1020,7 +1021,7 @@ impl Solving {
             document,
             then: _,
         } = opened;
-        let may = self.opens_window((id, of));
+        let may = may && self.opens_window((id, of));
         let tab = may.then(|| self.windows.opened(id, (window, opener, name)));
         let Some(tab) = tab.flatten() else {
             let change = Change::Leaves { window };

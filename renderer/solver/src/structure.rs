@@ -3,6 +3,7 @@
 //! how deep its values nest.
 
 use crate::fact::Asks;
+use crate::protobuf;
 use crate::record::{Body, Entry, Kind, Node, Place, Run, Runs, Value};
 use crate::way::Way;
 use renderer_js::spot::Sort;
@@ -11,13 +12,13 @@ use std::collections::HashSet;
 
 /// A unit of the text, or a part without any, and the number of its run.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Bit {
+pub(crate) enum Bit {
     Is(char, usize),
     Hole(usize),
 }
 
 impl Bit {
-    fn is(self) -> Option<char> {
+    pub(crate) fn is(self) -> Option<char> {
         match self {
             Bit::Is(c, _) => Some(c),
             Bit::Hole(_) => None,
@@ -25,7 +26,7 @@ impl Bit {
     }
 }
 
-fn bits(runs: &Runs) -> Vec<Bit> {
+pub(crate) fn bits(runs: &Runs) -> Vec<Bit> {
     let of = |(i, run): (usize, &Run)| -> Vec<Bit> {
         match &run.text {
             // An empty one says where a source has nothing.
@@ -39,10 +40,10 @@ fn bits(runs: &Runs) -> Vec<Bit> {
 }
 
 /// Puts the bits together to runs again.
-struct Made<'r>(&'r Runs);
+pub(crate) struct Made<'r>(pub(crate) &'r Runs);
 
 impl Made<'_> {
-    fn of(&self, bits: &[Bit]) -> Runs {
+    pub(crate) fn of(&self, bits: &[Bit]) -> Runs {
         let mut all: Runs = Vec::new();
         let mut last = None;
         for bit in bits {
@@ -73,8 +74,20 @@ impl Made<'_> {
     }
 }
 
-/// The structure that the text of this type has, or the text itself where none is read.
-pub(crate) fn read(kind: String, runs: Runs) -> Body {
+/// The structure that the text of this type has, or the text itself where none is read. `bytes`: the units are bytes, and of each run this is
+/// the text that the path has, which is no value that anybody has where the run has none.
+pub(crate) fn read(kind: String, mut runs: Runs, bytes: Option<&[Option<String>]>) -> Body {
+    if let Some(texts) = bytes {
+        if let Some(body) = protobuf::read(&kind, &runs, texts) {
+            return body;
+        }
+        let units = bits(&runs);
+        let Some(text) = protobuf::decoded(&units) else {
+            let length = units.iter().filter(|bit| bit.is().is_some()).count() as u64;
+            return Body::Bytes { length };
+        };
+        runs = Made(&runs).of(&text);
+    }
     let essence = kind.split(';').next().unwrap_or_default();
     let essence = essence.trim().to_ascii_lowercase();
     let bits = bits(&runs);
@@ -473,7 +486,7 @@ mod tests {
     }
 
     fn json_of(all: &[&str]) -> Vec<String> {
-        let Body::Json { nodes, .. } = read("application/json".to_owned(), runs(all)) else {
+        let Body::Json { nodes, .. } = read("application/json".to_owned(), runs(all), None) else {
             return Vec::new();
         };
         let node = |of: &Node| {
@@ -545,7 +558,8 @@ mod tests {
         let text = "--M\r\nContent-Disposition: form-data; name=\"n%22\"\r\n\r\n";
         let file = "\r\n--M\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\n";
         let runs = runs(&[text, "~", file, "~v", "\r\n--M--\r\n"]);
-        let Body::Form { entries, .. } = read("multipart/form-data; boundary=M".to_owned(), runs)
+        let Body::Form { entries, .. } =
+            read("multipart/form-data; boundary=M".to_owned(), runs, None)
         else {
             panic!("it is a form")
         };

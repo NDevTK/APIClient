@@ -79,6 +79,79 @@ pub enum Body {
     Bytes {
         length: u64,
     },
+    Wire {
+        kind: String,
+        form: Form,
+        fields: Vec<Field>,
+    },
+}
+
+/// How the bytes of a body hold messages of Protocol Buffers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Form {
+    /// They are one.
+    Protobuf,
+    /// Each has its length before it, as gRPC sends them.
+    Grpc,
+    /// The same in base64.
+    GrpcText,
+}
+
+/// A field of a message, or what stands around one. The first is the whole, and each container is followed by what it holds.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Field {
+    /// How many containers hold it.
+    pub depth: u32,
+    pub tag: Tag,
+    /// The member that the page read its value from, which the bytes do not say.
+    pub name: Option<String>,
+    pub value: Wired,
+}
+
+impl Field {
+    pub fn new(depth: u32, tag: Tag, value: Wired) -> Field {
+        Field {
+            depth,
+            tag,
+            name: None,
+            value,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Tag {
+    Whole,
+    /// Of a message with its length before it.
+    Frame {
+        flags: u8,
+    },
+    Field {
+        number: u32,
+        wire: Wire,
+    },
+}
+
+/// "Message Structure": the wire types.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Wire {
+    Varint,
+    I64,
+    Len,
+    Group,
+    I32,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Wired {
+    /// With so many fields.
+    Message(u32),
+    /// So many messages with their lengths.
+    Frames(u32),
+    /// A number or a text.
+    Leaf { kind: Kind, runs: Runs },
+    /// Each unit of the runs is a byte.
+    Bytes(Runs),
 }
 
 /// A value of JSON. The first is the whole, and each container is followed by what it holds.
@@ -298,6 +371,13 @@ impl Record {
                 let of = entries.iter().flat_map(|of| {
                     let file = of.file.iter().flatten();
                     of.name.iter().chain(&of.value).chain(file)
+                });
+                of.map(|run| (run, false)).collect()
+            }
+            Some(Body::Wire { fields, .. }) => {
+                let of = fields.iter().flat_map(|field| match &field.value {
+                    Wired::Leaf { runs, .. } | Wired::Bytes(runs) => &runs[..],
+                    Wired::Message(_) | Wired::Frames(_) => &[],
                 });
                 of.map(|run| (run, false)).collect()
             }
