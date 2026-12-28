@@ -5,10 +5,10 @@
 //
 //   node testing/window_files_native.mjs --host <apiclient-host> [--pictures <dir>] [--log <file>]
 "use strict";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP, click, type } from './window_places.mjs';
 
@@ -37,7 +37,7 @@ mkdirSync(join(own, 'inside'), { recursive: true });
 const large = Buffer.from(Uint8Array.from({ length: 300000 }, (_, i) => i * 7 % 251));
 const FILES = { 'a.txt': 'one', 'b.PNG': 'two', 'c.md': 'three', 'large.txt': large, '\u00e9t\u00e9.txt': 'four', [join('inside', 'deep.html')]: 'five' };
 for (const [name, bytes] of Object.entries(FILES)) { writeFileSync(join(own, name), bytes); utimesSync(join(own, name), 1e9, 1e9); }
-const picture = (name) => { pictures.push(join(dir, `${pictures.length}-${name}.ppm`)); lines.push(`picture ${pictures.at(-1)}`); };
+const picture = (name) => { pictures.push(join(dir, `${pictures.length}-${name.replaceAll(' ', '-')}.ppm`)); lines.push(`picture ${pictures.at(-1)}`); };
 const key = (name, number) => [`key ${name} ${name} ${number}`, 'wait 50'];
 const DOWN = key('ArrowDown', 40), ENTER = 'key Enter Enter 13 \\r', SPACE = 'key \\s Space 32 \\s', ESCAPE = 'key Escape Escape 27';
 const opens = (at) => lines.push(...click(40, TOP + at * 50 + 11), 'wait 1200');
@@ -74,7 +74,7 @@ const wanted = ['asked by a script', ...chosen('one', 'c.md', [at('c.md', 'text/
   ['cancel', 'one', 'C:\\fakepath\\c.md', false, at('c.md', 'text/markdown', 'three')].join(), ...chosen('one', 'deep.html', [at('deep.html', 'text/html', 'five')], ['five'])];
 const rows = wanted.map((of, i) => [`what the page heard, ${i + 1}: ${of.slice(0, 60)}`, said[i] === of, `it was ${said[i]}`]);
 rows.push(['and no more', said.length === wanted.length, said.slice(wanted.length).join(' ')]);
-if (args.pictures) for (const of of pictures) copyFileSync(of, join(args.pictures, of.split(/[\\/]/).at(-1).replaceAll(' ', '-')));
 if (args.log) writeFileSync(args.log, last.text);
+if (args.pictures) for (const of of pictures.filter(existsSync)) copyFileSync(of, join(args.pictures, basename(of)));
 rmSync(dir, { recursive: true, force: true });
 report(rows, last);

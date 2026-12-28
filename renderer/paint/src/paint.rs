@@ -2151,7 +2151,10 @@ impl Drawing {
         }
         let at = [unit.at[0] + piece.at[0], unit.at[1] + piece.at[1]];
         let inline = unit.inline(laid);
+        // The arrow of a field with suggestions is one of its items too, and nobody writes there.
+        let is_mark = matches!(inline.items[piece.item as usize], OfText::Mark(..));
         if let Shows::Text(from, to) = piece.shows
+            && !is_mark
             && let Some(caret) = caret.filter(|caret| caret.of == laid.boxes.shown(shown).of)
             && (from..to).contains(&caret.at)
         {
