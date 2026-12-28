@@ -1475,6 +1475,11 @@ impl Session {
                 (view.link.lets_go)(root);
             }
         }
+        for (root, number, frame) in self.solving.is_drawn() {
+            if let Some(view) = &self.view {
+                (view.link.is_drawn)(root, number, frame);
+            }
+        }
         loop {
             match self.solving.next_picture(Instant::now()) {
                 Ok(picture) => match &self.view {
@@ -3107,7 +3112,7 @@ impl Session {
         // What they do to the page is seen in its next picture.
         view.changed |= !matches!(
             act,
-            PersonAct::Page(..) | PersonAct::Sees(_) | PersonAct::Picker(_)
+            PersonAct::Page(..) | PersonAct::Sees(_) | PersonAct::Draws(..) | PersonAct::Picker(_)
         );
         match act {
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
@@ -3125,6 +3130,7 @@ impl Session {
                 }
             }
             PersonAct::Sees(sees) => self.solving.sees(&sees),
+            PersonAct::Draws(root, number) => self.solving.draws(root, number),
             PersonAct::Picker(act) => self.solving.picked(act),
             PersonAct::Page(root, pointer) => {
                 let is_panel = view.panel_page.own.page() == Some(root.0);
