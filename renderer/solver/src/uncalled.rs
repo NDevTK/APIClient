@@ -398,6 +398,7 @@ impl Explorer<'_> {
         here.way.is_new = false;
         // Its first scripts are there, and there is more to do than what they go on with.
         self.has_stood |= here.is_visits();
+        self.tells_attacked();
         let is_wanted = |code: u32| self.is_unknown(code);
         let (found, looked) = closures(&self.world, from, is_wanted);
         // As much work of others lies between two walks as twice what this one was.

@@ -13,8 +13,8 @@ use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Better, Question, Record, Sighting};
 use renderer_solver::{
-    Ask, Came, Clip, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds, Input, Load,
-    Present, Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
+    Ask, Attacked, Came, Clip, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds,
+    Input, Load, Present, Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -618,6 +618,11 @@ impl<'s> Document<'s> {
     /// The attacks that ran their programs, since this was asked last.
     pub fn findings(&mut self) -> Vec<Finding> {
         std::mem::take(&mut self.solver().findings)
+    }
+
+    /// The requests that an attacker has a part in, since this was asked last.
+    pub fn attacked(&mut self) -> Vec<Attacked> {
+        std::mem::take(&mut self.solver().attacked)
     }
 
     /// A font came, or the answer that names one. Whether its next turn is due now and was not before.

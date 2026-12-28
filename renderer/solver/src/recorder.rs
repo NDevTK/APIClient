@@ -832,6 +832,13 @@ impl Explorer<'_> {
         brings
     }
 
+    /// The number of the record that the request has.
+    pub(crate) fn number_of(&self, here: &Here, asked: Asked) -> Option<u32> {
+        let (way, parts, made) = self.reads_request(here, asked);
+        let shape = self.told(&way, parts, &made).shape();
+        self.recorder.said.get(&shape).map(|said| said.number)
+    }
+
     /// What the path was asked, each said unless it was: the number of the last, and how many of the answers were given.
     fn chain(&mut self, named: &mut Named<'_>, way: &Way) -> (Option<u32>, u32) {
         let facts = way.sources.iter().flat_map(|of| of.facts.iter());

@@ -1,0 +1,7 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>address-post</title>
+<div id="out"></div>
+<script>
+fetch('/visits', { method: 'POST', body: JSON.stringify({ url: location.href, from: document.referrer }) });
+</script>

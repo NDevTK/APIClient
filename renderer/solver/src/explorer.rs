@@ -7,6 +7,7 @@
 
 use crate::act::{Next, Stands};
 use crate::attack::{Attack, Finding, Sites};
+use crate::attacked::{Attacked, Attacks};
 use crate::compose::{Composed, Recipe};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
 use crate::kept::{Kept, Visitor};
@@ -521,6 +522,9 @@ pub struct Explorer<'s> {
     /// How many attacks were made, whose programs call `alert` with their numbers.
     pub attacks: i32,
     pub(crate) sites: Sites,
+    /// The requests that an attacker has a part in, each once.
+    pub attacked: Vec<Attacked>,
+    pub(crate) attacks_on: Attacks,
     /// The address of the page on the visit.
     pub(crate) address: String,
     /// The types of the events that the page listens for.
@@ -661,6 +665,8 @@ impl<'s> Explorer<'s> {
             findings: Vec::new(),
             attacks: 0,
             sites: Sites::default(),
+            attacked: Vec::new(),
+            attacks_on: Attacks::default(),
             address,
             listens: HashSet::new(),
             assumed: [0; 2],
@@ -991,7 +997,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// Puts one where it waits.
-    fn puts(&mut self, item: Option<Item>) {
+    pub(crate) fn puts(&mut self, item: Option<Item>) {
         match item {
             Some(Item::Seek(seek)) => self.wait(seek),
             Some(item) => self.queue.put(item),
@@ -1000,7 +1006,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// Seeks what makes the path's sources hold this, for a text that another has in it.
-    fn puts_in(
+    pub(crate) fn puts_in(
         &mut self,
         put: Option<Put>,
         of: Rc<Way>,
@@ -2269,7 +2275,7 @@ impl<'s> Explorer<'s> {
 }
 
 /// What a source, or what others make, is to hold.
-enum Put {
+pub(crate) enum Put {
     Source(Name, Text),
     Made(Fact),
 }
