@@ -32,7 +32,7 @@ pub fn write([width, height]: [u32; 2], pixels: &[[u8; 4]]) -> Vec<u8> {
     all
 }
 
-/// A BMP file of what is on the clipboard, or none where its header does not hold.
+/// A BMP file of what is on the clipboard as CF_DIB, or none where its header does not hold.
 pub fn file(mut all: Vec<u8>) -> Option<Vec<u8>> {
     /// BITMAPFILEHEADER.
     const HEAD: usize = 14;
@@ -46,7 +46,8 @@ pub fn file(mut all: Vec<u8>) -> Option<Vec<u8>> {
     }
     let (depth, compression, used) = (number(12)? >> 16, number(16)?, number(32)? as usize);
     let masks = match (header, compression) {
-        (INFO, BI_BITFIELDS) => 12,
+        // In CF_DIB they are behind a header of any size, as Chromium's ReadBitmapInternal has it.
+        (_, BI_BITFIELDS) => 12,
         (INFO, BI_ALPHABITFIELDS) => 16,
         _ => 0,
     };
@@ -77,9 +78,6 @@ mod tests {
         let all = write([1, 2], &[[1, 2, 3, 4], [5, 6, 7, 8]]);
         assert_eq!(all.len(), V5 + 8);
         assert_eq!(all[V5..], [7, 6, 5, 8, 3, 2, 1, 4]);
-        let file = file(all).expect("it is whole");
-        assert_eq!(file[..6], *b"BM\x92\0\0\0");
-        assert_eq!(file[10..14], (14 + V5 as u32).to_le_bytes());
     }
 
     #[test]
@@ -96,6 +94,7 @@ mod tests {
         assert_eq!(of(40, 24, 0, 0, 4), Some(54));
         assert_eq!(of(40, 32, BI_BITFIELDS, 0, 16), Some(66));
         assert_eq!(of(40, 32, BI_ALPHABITFIELDS, 0, 20), Some(70));
+        assert_eq!(of(124, 32, BI_BITFIELDS, 0, 100), Some(150));
         assert_eq!(of(40, 4, 0, 0, 64), Some(118));
         assert_eq!(of(40, 8, 0, 2, 8), Some(62));
         assert_eq!(of(40, 8, 0, 0, 1023), None, "its colours are cut");

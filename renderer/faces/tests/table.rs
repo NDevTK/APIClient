@@ -166,3 +166,20 @@ fn a_machine_may_have_no_font() {
     );
     assert_eq!(widths, [0.0, 0.0]);
 }
+
+/// The machine's font for the first letter has the others too, and is there already. A line that begins behind that letter is drawn all the same.
+#[test]
+fn a_part_of_a_text_has_what_all_of_it_has() {
+    let mut table = FaceTable::default();
+    let style = style(&["None"]);
+    let by = |question: &Question| matches!(question, Question::Character(..)).then_some(OWN);
+    for text in ["a", "abcd"].map(units) {
+        while !table.has(&style, &text) {
+            answer(&mut table, by);
+        }
+        let last = Units::is_from_left(text.len() - 1..text.len());
+        let mut widths = Vec::new();
+        table.advances(&style, &text, last, &mut widths);
+        assert_eq!(widths.len(), 1);
+    }
+}
