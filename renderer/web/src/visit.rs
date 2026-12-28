@@ -671,7 +671,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => at_root(interpreter, mem, window, |interpreter, mem| {
             refresh::moves(interpreter, mem, address, replaces);
         }),
-        Changed::PostsTaken(bytes) => others::taken(interpreter, mem, bytes),
+        Changed::PostsTaken(weight) => others::taken(interpreter, mem, weight),
         Changed::Posted { from, value, ports } => {
             others::posted(interpreter, mem, from, value, ports);
         }

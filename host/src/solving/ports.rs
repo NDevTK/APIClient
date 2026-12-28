@@ -15,6 +15,9 @@ use super::PageId;
 pub struct End(u64, usize);
 
 impl End {
+    /// That of no channel.
+    const NONE: End = End(0, 0);
+
     fn other(self) -> End {
         End(self.0, 1 - self.1)
     }
@@ -26,17 +29,20 @@ pub type Numbers = List<Port, { ports::MOST }>;
 /// A message to a port.
 #[derive(Clone)]
 struct Letter {
+    /// See `Post::weight`.
+    weight: u32,
     value: Bytes<LONGEST>,
+    /// None of these has an owner.
     ports: Vec<End>,
-    /// The page that waits for the word that it went on.
-    by: Option<PageId>,
+    /// The page that posted it, and whether that waits for the word that it went on.
+    by: PageId,
+    is_owed: bool,
 }
 
-impl Letter {
-    /// What it counts for, which is something for an empty one too.
-    fn size(&self) -> usize {
-        self.value.len() + 64
-    }
+/// One that the owner of the port was sent, and by which numbers it has the ports that came along.
+struct Sent {
+    letter: Letter,
+    given: Numbers,
 }
 
 #[derive(Default)]
@@ -47,38 +53,32 @@ struct Kept {
     waits: VecDeque<Letter>,
     /// Those that the owner was sent and did not say that it heard: another owner has them. How large they are, and how many before them it
     /// heard.
-    sent: VecDeque<Letter>,
+    sent: VecDeque<Sent>,
     size: usize,
     heard: u32,
 }
 
-impl Kept {
-    /// The owner has the first of what it was sent, or is not to be waited for.
-    fn forgets(&mut self) -> bool {
-        let first = self.sent.pop_front();
-        self.size -= first.as_ref().map_or(0, Letter::size);
-        self.heard += u32::from(first.is_some());
-        first.is_some()
-    }
-}
-
 /// What a page is told of a port of its own.
 pub enum Comes {
-    /// A message, with the ports that came along, and who waits for the word that it went on.
+    /// A message, with the ports that came along.
     Letter {
         to: Port,
         value: Bytes<LONGEST>,
         ports: Numbers,
-        by: Option<PageId>,
     },
     Closes(Port),
 }
 
-/// How much waits here for the ports of all pages before the next is not said to have gone on.
+/// How much waits here of what a page posted before the next is not said to have gone on, so that it posts nothing more: see `windows::ROOM`.
 const ROOM: usize = 16 << 20;
 
-/// How much is kept of what an owner was sent and did not say that it heard. One of ours says it long before.
+/// How much waits here of what pages posted that are gone. Beyond that the port is closed that has the most of it.
+const GONE: usize = 64 << 20;
+
+/// How much is kept of what an owner was sent by a port and did not say that it heard, beside the last one, and by all of its ports. One of ours
+/// says it long before.
 const SENT: usize = 1 << 20;
+const ALL_SENT: usize = 64 << 20;
 
 /// How many ports a page may own. No page of ours has a use for so many, and one more is closed.
 const MOST: usize = 1 << 16;
@@ -91,12 +91,15 @@ pub struct Ports {
     counts: BTreeMap<PageId, usize>,
     /// Those whose owner is to be told something.
     ready: BTreeSet<(PageId, Port)>,
-    /// How much waits.
-    waits: usize,
+    /// How much waits of what each page posted, and of what those posted that are gone.
+    waits: BTreeMap<PageId, usize>,
+    gone: usize,
+    /// How much is kept of what each page was sent by its ports.
+    sent: BTreeMap<PageId, usize>,
     /// How many channels began, and how many ports were given numbers.
     last: u64,
     given: u32,
-    /// How many bytes of messages went on, or go nowhere, and who waits for the word of that.
+    /// How much of messages went on, or goes nowhere, and who waits for the word of that.
     pub owed: Vec<(PageId, u32)>,
 }
 
@@ -152,47 +155,106 @@ impl Ports {
         Some(stays.other())
     }
 
-    /// The port has no owner from now on. What the one that it had did not hear waits for the next.
+    /// The port has no owner from now on. What the one that it had did not hear waits for the next, with the ports that came along where that owner
+    /// has them still, so that it takes back none that it passed on.
     fn moves(&mut self, end: End) {
-        let kept = self.end(end).expect("a port that is there");
-        let owner = kept.owner.take();
-        (kept.is_started, kept.heard) = (false, 0);
-        let size = std::mem::take(&mut kept.size);
-        for mut letter in std::mem::take(&mut kept.sent).into_iter().rev() {
-            // Its sender was told that it went on.
-            letter.by = None;
-            kept.waits.push_front(letter);
+        let mut all = vec![end];
+        while let Some(end) = all.pop() {
+            let kept = self.end(end).expect("a port that is there");
+            let owner = kept.owner.take();
+            (kept.is_started, kept.heard) = (false, 0);
+            let sent = std::mem::take(&mut kept.sent);
+            let size = std::mem::take(&mut kept.size);
+            let Some((page, _)) = owner else {
+                debug_assert!(sent.is_empty(), "nobody was sent anything");
+                continue;
+            };
+            self.forgets_sent(page, size);
+            for Sent { mut letter, given } in sent.into_iter().rev() {
+                for (end, number) in letter.ports.iter_mut().zip(given.iter()) {
+                    match self.owned.get(&(page, *number)) == Some(end) {
+                        true => all.push(*end),
+                        false => *end = End::NONE,
+                    }
+                }
+                // Its sender was told that it went on.
+                letter.is_owed = false;
+                *self.waits_of(letter.by) += letter.weight as usize;
+                let kept = self.end(end).expect("just seen");
+                kept.waits.push_front(letter);
+            }
+            self.leaves((page, owner.expect("just seen").1));
         }
-        self.waits += size;
-        if let Some(owner) = owner {
-            self.leaves(owner);
+    }
+
+    /// Where it is counted what waits of a page's.
+    fn waits_of(&mut self, by: PageId) -> &mut usize {
+        self.waits.get_mut(&by).unwrap_or(&mut self.gone)
+    }
+
+    /// It waits no more: it went on, or goes nowhere.
+    fn is_done(&mut self, letter: &Letter) {
+        *self.waits_of(letter.by) -= letter.weight as usize;
+        if letter.is_owed {
+            self.owed.push((letter.by, letter.weight));
         }
+    }
+
+    fn forgets_sent(&mut self, page: PageId, size: usize) {
+        let all = self.sent.get_mut(&page).filter(|_| size > 0);
+        if let Some(all) = all {
+            *all -= size;
+        }
+    }
+
+    /// The owner of a port has the first of what it was sent, or is not to be waited for. Whether there was one.
+    fn forgets(&mut self, end: End) -> bool {
+        let kept = self.end(end).expect("a port that has an owner");
+        let Some(first) = kept.sent.pop_front() else {
+            return false;
+        };
+        let size = first.letter.weight as usize;
+        kept.size -= size;
+        kept.heard += 1;
+        let (page, _) = kept.owner.expect("it was sent something");
+        self.forgets_sent(page, size);
+        true
     }
 
     /// The owner heard so many since it has the port.
     fn hears(&mut self, end: End, count: u32) {
-        let kept = self.end(end).expect("a port that has an owner");
-        while kept.heard < count && kept.forgets() {}
+        while self.end(end).expect("a port that has an owner").heard < count && self.forgets(end) {}
     }
 
-    /// The page posts something by a port of its own.
-    pub fn posts(&mut self, page: PageId, port: Port, value: Bytes<LONGEST>, ports: Vec<End>) {
+    /// The page posts something of this weight by a port of its own.
+    pub fn posts(
+        &mut self,
+        (page, port): (PageId, Port),
+        weight: u32,
+        value: Bytes<LONGEST>,
+        ports: Vec<End>,
+    ) {
         let to = self.owned.get(&(page, port)).map(|end| end.other());
-        let bytes = value.len() as u32;
         let to = to.filter(|to| !ports.contains(to));
         let kept = to.and_then(|to| self.end(to)).filter(|of| !of.is_closed);
         let (Some(to), Some(_)) = (to, kept) else {
-            self.owed.push((page, bytes));
+            self.owed.push((page, weight));
             return self.drops(ports);
         };
-        let by = (self.waits > ROOM).then_some(page);
-        if by.is_none() {
-            self.owed.push((page, bytes));
+        let waits = self.waits.entry(page).or_default();
+        *waits += weight as usize;
+        let is_owed = *waits > ROOM;
+        if !is_owed {
+            self.owed.push((page, weight));
         }
-        let letter = Letter { value, ports, by };
-        self.waits += letter.size();
         let kept = self.end(to).expect("just seen");
-        kept.waits.push_back(letter);
+        kept.waits.push_back(Letter {
+            weight,
+            value,
+            ports,
+            by: page,
+            is_owed,
+        });
         self.looks(to);
     }
 
@@ -240,13 +302,11 @@ impl Ports {
             let gone = std::mem::take(kept);
             kept.is_closed = true;
             if let Some(owner) = gone.owner {
+                self.forgets_sent(owner.0, gone.size);
                 self.leaves(owner);
             }
             for letter in gone.waits {
-                self.waits -= letter.size();
-                let bytes = letter.value.len() as u32;
-                self.owed.extend(letter.by.map(|by| (by, bytes)));
-                // Those of one that comes again may have an owner, who never heard of them.
+                self.is_done(&letter);
                 ends.extend(letter.ports);
             }
             match self.end(end.other()).is_some_and(|of| of.is_closed) {
@@ -262,6 +322,25 @@ impl Ports {
         let ends = self.owned.range(of_page).map(|(_, end)| *end);
         self.drops(ends.collect());
         self.counts.remove(&page);
+        self.sent.remove(&page);
+        self.gone += self.waits.remove(&page).unwrap_or(0);
+        while self.gone > GONE {
+            let of = |kept: &Kept| -> usize {
+                let gone = kept
+                    .waits
+                    .iter()
+                    .filter(|of| !self.waits.contains_key(&of.by));
+                gone.map(|of| of.weight as usize).sum()
+            };
+            let ends = self
+                .all
+                .iter()
+                .flat_map(|(id, ends)| [0, 1].map(|side| (of(&ends[side]), End(*id, side))));
+            let (_, most) = ends
+                .max_by_key(|(weight, _)| *weight)
+                .expect("some have it");
+            self.drops(vec![most]);
+        }
     }
 
     /// The pages that are to be told something, each once for each such port.
@@ -282,8 +361,8 @@ impl Ports {
                 self.drops(vec![end]);
                 continue;
             }
-            self.moves(end);
-            self.end(end).expect("just seen").owner = Some(owner);
+            let was = self.end(end).expect("just seen").owner.replace(owner);
+            assert!(was.is_none(), "{end:?} is on its way and {was:?} has it");
             self.owns(owner, end);
             self.looks(end);
         }
@@ -301,22 +380,24 @@ impl Ports {
             self.drops(vec![end]);
             return Some(Comes::Closes(owner.1));
         };
-        let size = letter.size();
-        kept.sent.push_back(letter.clone());
+        self.is_done(&letter);
+        let given = self.gives(page, letter.ports.clone());
+        let (size, value) = (letter.weight as usize, letter.value.clone());
+        let ports = given.clone();
+        let all = self.sent.entry(page).or_default();
+        *all += size;
+        let is_much = *all > ALL_SENT;
+        let kept = self.end(end).expect("it has its owner still");
         kept.size += size;
-        while kept.size > SENT && kept.sent.len() > 1 {
-            kept.forgets();
-        }
-        self.waits -= size;
+        kept.sent.push_back(Sent { letter, given });
+        let is_long = |of: &mut Ports| {
+            let kept = of.end(end).expect("just seen");
+            is_much || kept.size > SENT && kept.sent.len() > 1
+        };
+        while is_long(self) && self.forgets(end) {}
         self.looks(end);
-        let Letter { value, ports, by } = letter;
-        let ports = self.gives(page, ports);
-        Some(Comes::Letter {
-            to: owner.1,
-            value,
-            ports,
-            by,
-        })
+        let to = owner.1;
+        Some(Comes::Letter { to, value, ports })
     }
 }
 
@@ -327,6 +408,7 @@ mod tests {
     const A: PageId = PageId(1);
     const B: PageId = PageId(2);
     const C: PageId = PageId(3);
+    const D: PageId = PageId(4);
 
     fn value(of: &str) -> Bytes<LONGEST> {
         Bytes::new(of).expect("it is short")
@@ -363,7 +445,7 @@ mod tests {
     }
 
     fn says(ports: &mut Ports, page: PageId, port: Port, text: &str) {
-        ports.posts(page, port, value(text), Vec::new());
+        ports.posts((page, port), text.len() as u32, value(text), Vec::new());
     }
 
     #[test]
@@ -386,7 +468,11 @@ mod tests {
         says(&mut ports, A, a, "last");
         ports.does(A, &Does::Closes { port: a });
         assert_eq!(hears(&mut ports, B), [of("last"), of("closes")]);
-        assert!(ports.all.is_empty() && ports.owned.is_empty() && ports.waits == 0);
+        assert!(
+            ports.all.is_empty()
+                && ports.owned.is_empty()
+                && ports.waits.values().all(|of| *of == 0)
+        );
     }
 
     #[test]
@@ -412,7 +498,7 @@ mod tests {
         assert_eq!(hears(&mut ports, A)[0].1, "back");
         ports.closes(C);
         assert_eq!(hears(&mut ports, A)[0].1, "closes");
-        assert!(ports.all.is_empty() && ports.waits == 0);
+        assert!(ports.all.is_empty() && ports.waits.values().all(|of| *of == 0));
     }
 
     #[test]
@@ -421,7 +507,7 @@ mod tests {
         let [a, b] = channel(&mut ports);
         let own = Port(2);
         let ends = ports.go(A, &[goes(own, true, 0)]);
-        ports.posts(A, a, value("with one"), ends);
+        ports.posts((A, a), 8, value("with one"), ends);
         ports.does(B, &Does::Starts { port: b });
         let came = hears(&mut ports, B);
         assert_eq!(came[0].2.len(), 1);
@@ -438,6 +524,81 @@ mod tests {
         ports.drops(ends);
         let came: Vec<_> = hears(&mut ports, A).into_iter().map(|of| of.1).collect();
         assert_eq!(came.last().map(String::as_str), Some("closes"));
-        assert!(ports.all.is_empty() && ports.owned.is_empty() && ports.waits == 0);
+        assert!(
+            ports.all.is_empty()
+                && ports.owned.is_empty()
+                && ports.waits.values().all(|of| *of == 0)
+        );
+    }
+
+    #[test]
+    fn no_port_is_taken_back_that_was_passed_on() {
+        let mut ports = Ports::default();
+        let [a, b] = channel(&mut ports);
+        ports.does(B, &Does::Starts { port: b });
+        let [one, two] = [Port(2), Port(3)];
+        let ends = ports.go(A, &[goes(one, true, 0), goes(two, true, 0)]);
+        ports.posts((A, a), 8, value("with two"), ends);
+        let came = hears(&mut ports, B).remove(0).2;
+        // B passes the first on, and says of the message that brought it that it did not hear it.
+        let ends = ports.go(B, &[goes(came[0], false, 0)]);
+        let c = ports.gives(C, ends)[0];
+        let ends = ports.go(B, &[goes(b, false, 0)]);
+        assert!(!ports.owned.contains_key(&(B, came[1])));
+        let d = ports.gives(D, ends)[0];
+        ports.does(D, &Does::Starts { port: d });
+        let again = hears(&mut ports, D).remove(0).2;
+        for (port, text) in [(one, "for C"), (two, "for D")] {
+            says(&mut ports, A, port, text);
+        }
+        for (page, port) in [(C, c), (D, again[0]), (D, again[1])] {
+            ports.does(page, &Does::Starts { port });
+        }
+        assert_eq!(hears(&mut ports, C), [(c, "for C".to_owned(), vec![])]);
+        assert_eq!(
+            hears(&mut ports, D),
+            [(again[1], "for D".to_owned(), vec![])]
+        );
+        for page in [A, B, C, D] {
+            ports.closes(page);
+        }
+        assert!(ports.all.is_empty() && ports.gone == 0);
+    }
+
+    #[test]
+    fn what_waits_for_ports_ends_somewhere() {
+        const WEIGHT: u32 = 1 << 20;
+        let mut ports = Ports::default();
+        let large = |ports: &mut Ports, page, port| {
+            ports.posts((page, port), WEIGHT, value("x"), Vec::new());
+            std::mem::take(&mut ports.owed).len()
+        };
+        // One that nobody starts: its page hears of no more than there is room for, and another page's go on.
+        let own = Port(1);
+        let ends = ports.go(A, &[goes(own, true, 0)]);
+        ports.gives(B, ends);
+        let went: usize = (0..20).map(|_| large(&mut ports, A, own)).sum();
+        assert_eq!(went, 16);
+        let ends = ports.go(C, &[goes(own, true, 0)]);
+        let c = ports.gives(B, ends)[0];
+        assert_eq!(large(&mut ports, C, own), 1);
+        // Those of pages that are gone wait too, until they are too much.
+        ports.closes(A);
+        for page in (10..13).map(PageId) {
+            let ends = ports.go(page, &[goes(own, true, 0)]);
+            ports.gives(B, ends);
+            (0..20).for_each(|_| _ = large(&mut ports, page, own));
+            ports.closes(page);
+            assert!(ports.gone <= GONE);
+        }
+        assert_eq!(ports.gone, 60 << 20);
+        // Of a port that is started no more is kept than a little, whatever its page says that it heard.
+        ports.does(B, &Does::Starts { port: c });
+        for _ in 0..20 {
+            large(&mut ports, C, own);
+            assert!(!hears(&mut ports, B).is_empty());
+        }
+        assert_eq!(ports.sent[&B], WEIGHT as usize);
+        assert_eq!(ports.waits[&C], 0);
     }
 }
