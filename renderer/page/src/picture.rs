@@ -471,7 +471,7 @@ impl Pages<'_> {
         number: u32,
         run: impl FnOnce(&mut Interpreter<'_>, &mut Mem) -> R,
     ) -> Option<R> {
-        self.interpreter.stand(&world.mem, Self::path(world));
+        self.interpreter.stand(&world.mem, Self::own_path(world));
         let mut roots = frames::roots(&self.interpreter, &world.mem).into_iter();
         let frame = roots.find(|frame| world.mem.get(*frame).shown == number)?;
         let (interpreter, mem) = (&mut self.interpreter, &mut world.mem);
