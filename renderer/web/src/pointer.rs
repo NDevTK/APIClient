@@ -1,9 +1,8 @@
 //! What the person does with the pointer, as events of the page: Pointer Events 4 §11.3 "Mouse Event Order" and §4.2 "Pointer Event
 //! types" and §11 "Compatibility Mapping with Mouse Events". The orders are Chrome 159's.
 //!
-//! Residual. Not covered: an image in `cursor`; what comes under a pointer that stands still, as the page changes; and a drag of what a page has.
-//! The next diff builds: the look again with the frame that the page draws. Absence shows as: a page's own image as the cursor that is an arrow,
-//! and a menu that stays open under a pointer that nothing is under any more.
+//! Residual. Not covered: an image in `cursor`, and a drag of what a page has. The next diff builds: the picture that the window has the pointer
+//! look like. Absence shows as: a page's own image as the cursor that is an arrow.
 
 use crate::capture;
 use crate::editing::key_bindings;
@@ -31,7 +30,7 @@ use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Early, Machine, Next, OWN, Step};
 use renderer_js::need;
-use renderer_js::object::{ObjectValue, Row};
+use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::Store;
 
@@ -243,8 +242,14 @@ impl Plan<'_> {
 
     /// The pointer comes from one to the other: what each of the two and of those around them hears, and between the events of the pointer and those of
     /// the mouse the one that it is sent to from now on.
-    fn goes(&mut self, mem: &Mem, [old, new]: [Option<Ref<Node>>; 2], gets: Option<Ref<Node>>) {
-        if old == new {
+    fn goes(
+        &mut self,
+        mem: &Mem,
+        [old, new]: [Option<Ref<Node>>; 2],
+        gets: Option<Ref<Node>>,
+        is_lost: bool,
+    ) {
+        if old == new && !is_lost {
             if let Some(r) = gets {
                 self.has("gotpointercapture", r, None);
             }
@@ -255,7 +260,7 @@ impl Plan<'_> {
             pointed::around(self.store, mem, new),
         );
         for of in ["pointer", "mouse"] {
-            if let Some(old) = old {
+            if let Some(old) = old.filter(|_| !is_lost) {
                 self.has(&format!("{of}out"), old, new);
             }
             for r in left.iter().filter(|r| !come.contains(r)) {
@@ -370,8 +375,23 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
-    if s.stage() == 0 {
+    if s.stage() == 0 && (act.act, act.number) == (Act::Over, 0) {
+        pointed::is_looked(s.mem, document);
+        // What a script has the pointer sent to hears of that with what the person does next.
+        if pointed::of(s.mem, document).is_some_and(|of| of.asks != of.holds) {
+            return Next::Return(Value::UNDEFINED);
+        }
+    } else if s.stage() == 0 && act.act != Act::Over {
         event_timing::acts(s.interpreter, s.mem);
+        if frames::is_top(s.interpreter, s.mem) {
+            let is_first = pointed::of(s.mem, document).is_none();
+            pointed::edit(s.mem, document).last = s.at(A);
+            // As the person moves it there it is where it is seen, whatever was laid out before.
+            if is_first {
+                pointed::is_laid(s.mem, document);
+                pointed::is_looked(s.mem, document);
+            }
+        }
     }
     match s.stage() {
         0 if picker::takes(s, &act.act) => picker::points(s, &act),
@@ -390,7 +410,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 Act::Leave => None,
                 _ => need!(view::on_top(s, act.at)),
             };
+            pointed::edit(s.mem, document).is_sought = 0;
             let old = pointed::over(s.mem, document);
+            let is_lost = pointed::takes_lost(s.mem, document);
             let cursor = top.as_ref().map(|top| top.cursor);
             let part = top.as_ref().map_or(0, |top| top.part);
             let bar = top.as_ref().and_then(|top| top.bar);
@@ -456,7 +478,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     pointed::edit(s.mem, document).keeps = Ref::NONE;
                 }
             }
-            s.set(ENTERED, Value::boolean(old != found));
+            s.set(ENTERED, Value::boolean(old != found || is_lost));
             let goes_in =
                 found.filter(|_| passes.has.is_none() && !has_drag(s, (document, found), &act));
             let inner = inside(s, goes_in);
@@ -491,8 +513,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if let Some(cursor) = cursor.filter(|_| !is_inside) {
                 happened(s.interpreter, s.mem, || Happened::Cursor(cursor));
             }
-            if old != found {
-                hover::goes(s, old, found.filter(|_| !is_inside));
+            if old != found || is_lost {
+                hover::goes(s, [old, found.filter(|_| !is_inside)], is_lost);
             }
             s.set(BENEATH, Value::UNDEFINED);
             s.set(IS_HELD, Value::boolean(passes.has.is_some()));
@@ -501,7 +523,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 cells: Vec::new(),
             };
             if !matches!(act.act, Act::Leave | Act::Wheel(..)) {
-                capture::takes(s.mem, document, passes, act.buttons);
+                // Blink's PointerEventManager, of which each document has one: a button is down for the document that hears of it.
+                let own = if is_inside { 0 } else { act.buttons };
+                capture::takes(s.mem, document, passes, own);
                 match passes {
                     _ if act.buttons == 0 => pointed::edit(s.mem, document).has_all = 0,
                     of if of.gets.is_some() => capture::all(s, document, true),
@@ -512,7 +536,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if let Some(r) = passes.loses {
                 plan.has("lostpointercapture", r, None);
             }
-            plan.goes(s.mem, [old, found], passes.gets);
+            plan.goes(s.mem, [old, found], passes.gets, is_lost);
             if old != found {
                 pointed::set_over(store, s.mem, document, found);
             }
@@ -588,10 +612,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     }
                     // The pointer is on what is there again once a scroll bar has it no more.
                     if ends.is_some() {
-                        plan.goes(s.mem, [Some(r), free], None);
+                        plan.goes(s.mem, [Some(r), free], None, false);
                     }
                     if slide.is_some() {
-                        plan.goes(s.mem, [Some(r), beneath], None);
+                        plan.goes(s.mem, [Some(r), beneath], None, false);
                         pointed::set_over(store, s.mem, document, beneath);
                     }
                 }
@@ -670,6 +694,19 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let (at, related) = (at.expect("a target"), related.expect("a target or null"));
             let kind = renderer_js::store::Name(kind.as_name().expect("a type"));
             let name = store.text(kind).to_string();
+            let is_left = !node::is_connected(s.mem, node::of_value(at));
+            // Blink's `PointerEventManager::SendMousePointerEvent`: one that an event before it took away has none of a mouse, and what was around it
+            // has them.
+            let at = match &name[..] {
+                "mousemove" | "mousedown" | "mouseup" if is_left => {
+                    let Some(over) = pointed::over(s.mem, document) else {
+                        return Next::More;
+                    };
+                    cells.set(s.mem, done * 3 + 1, Value::object(over));
+                    Value::object(over)
+                }
+                _ => at,
+            };
             let r = node::of_value(at);
             let is_quiet = pointed::of(s.mem, document).is_some_and(|of| of.is_quiet != 0);
             let is_mute = match &name[..] {
@@ -876,6 +913,78 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
 fn at_date(s: &Step<'_, '_>, r: Ref<Node>) -> bool {
     let store = s.interpreter.store;
     States { store, mem: s.mem }.temporal(r).is_some()
+}
+
+/// Whether the pointer is over the page, or over one of its frames.
+pub fn is_there(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let top = mem.get(frames::top(interpreter, mem)).realm.some();
+    top.is_some_and(|top| pointed::has_pointer(mem, mem.get(window::of_realm(mem, top)).document))
+}
+
+/// What the pointer was on in the document that runs is there no more: it is looked for in a task, as Chrome 159's
+/// `Document::HoveredElementDetached` has it.
+pub fn seeks(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let document = window::document(interpreter, mem);
+    let Some(of) = pointed::of(mem, document) else {
+        return;
+    };
+    if !pointed::is_lost(mem, document) || of.is_sought != 0 || !is_there(interpreter, mem) {
+        return;
+    }
+    pointed::edit(mem, document).is_sought = 1;
+    let top = mem.get(frames::top(interpreter, mem)).realm;
+    frames::within(interpreter, mem, top, |interpreter, mem| {
+        tasks::queue(interpreter, mem, web(interpreter.store).looks, []);
+    });
+}
+
+/// These are down as a key does something, which the events of a pointer that stands still have from there on: Chrome 159's
+/// `KeyboardEventManager::GetCurrentModifierState`.
+pub fn hears_keys(s: &mut Step<'_, '_>, keys: Keys) {
+    let top = s.mem.get(frames::top(s.interpreter, s.mem)).realm;
+    let document = s.mem.get(window::of_realm(s.mem, top)).document;
+    if !pointed::has_pointer(s.mem, document) {
+        return;
+    }
+    let cells = *s.mem.get(last_of(s.mem, document)).cells;
+    for (at, is) in (10..).zip([keys.alt, keys.control, keys.meta, keys.shift]) {
+        cells.set(s.mem, at, Value::boolean(is));
+    }
+}
+
+/// The last act of the pointer that is over this document.
+fn last_of(mem: &Mem, document: Ref<Node>) -> Ref<Row> {
+    let of = pointed::of(mem, document).expect("it is there");
+    let last = of.last.as_handle::<{ tag::STATE }, Row>();
+    last.expect("`points` keeps it")
+}
+
+/// Looks what is under a pointer that stands still, for a machine of any document of the page: Chrome 159's
+/// `MouseEventManager::RecomputeMouseHoverStateIfNeeded`.
+pub fn looks_again(s: &mut Step<'_, '_>, into: usize, then: i32) -> Next {
+    let top = s.mem.get(frames::top(s.interpreter, s.mem)).realm;
+    let looks = Value::int(web(s.interpreter.store).looks.number());
+    s.run(Machine::InRealm, [realm_value(top), looks], into, then)
+}
+
+/// The same in the window of the page: the last act once more, as of a pointer that is there and did nothing.
+pub fn looks(s: &mut Step<'_, '_>) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    if s.stage() != 0 || !pointed::has_pointer(s.mem, document) {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let row = last_of(s.mem, document);
+    let cells: Vec<Value> = s.mem.get(row).cells.iter(s.mem).collect();
+    let none = Value::number(0.0);
+    let cells = cells.into_iter().enumerate().map(|(at, cell)| match at {
+        0 => Value::number(5.0),
+        // What it did and how far it moved, and its number, by which nobody is to know it again.
+        1 | 2 | 7 | 8 | 14 => none,
+        _ => cell,
+    });
+    let cells = List::default().extend(s.mem, cells.collect::<Vec<_>>());
+    let given = Row::value(Row::of(s.mem, cells));
+    s.run(web(s.interpreter.store).points, [given], OWN, 1)
 }
 
 /// What a document has no use for of a turn of the wheel is for the one around it, in a task of that.

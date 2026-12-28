@@ -277,6 +277,8 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     let dispatch = web(store).dispatch;
     if s.stage() == 0 {
         event_timing::acts(s.interpreter, s.mem);
+        let keys = given(s).keys;
+        pointer::hears_keys(s, keys);
     }
     let of = given(s);
     let at = target(s);
