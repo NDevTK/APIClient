@@ -1300,7 +1300,8 @@ impl Builder {
         }
         let is_break = name.is_html() && tag == "br";
         let (level, begun) = (self.depth(), self.counters.begin());
-        let is_later = !is_itself && !is_replaced && styled.own.container[0];
+        // A break has no box, whatever its style says of one.
+        let is_later = !is_itself && !is_replaced && !is_break && styled.own.container[0];
         let before = is_later.then(|| Arc::new(self.counters.apart()));
         self.count(source, r, &styled, level);
         if is_later {
