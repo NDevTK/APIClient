@@ -258,7 +258,7 @@ pub enum Rest {
     /// An agent of the page has had its turn while another does nothing ([`Pages::is_idle`]), which may have what comes until this moment of its
     /// clock: an answer, or something that a person does. The page goes on in any case.
     Turn(f64),
-    /// HTML §8.1.7.3 Processing model, "update the rendering": no task runs, for a driver that asked with [`Pages::frame`].
+    /// HTML §8.1.7.3 Processing model, "update the rendering": a frame is over, for a driver that asked with [`Pages::frame`].
     Frame,
     /// No task runs, for a driver that asked with [`Pages::between`].
     Between,
@@ -313,7 +313,7 @@ pub struct Pages<'s> {
     pub notes: bool,
     /// Whether a person has the page before them: what it asks them in a dialog waits for [`Pages::answers_dialog`].
     pub has_person: bool,
-    /// Whether the page rests once as soon as none of its tasks runs, with [`Rest::Frame`].
+    /// Whether the page rests behind each frame of its documents, with [`Rest::Frame`].
     pub frame: bool,
     /// Has the page rest once as soon as none of its tasks runs and at least so many began, with [`Rest::Between`].
     pub between: Option<u32>,
@@ -1257,8 +1257,7 @@ impl<'s> Pages<'s> {
     /// Takes up what comes next, with nothing on the stack.
     fn next(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         tasks::catches_up(&self.interpreter, &mut world.mem);
-        let is_answered = std::mem::take(&mut thread(&mut self.interpreter).is_answered);
-        if std::mem::take(&mut self.frame) || is_answered && self.has_person {
+        if std::mem::take(&mut thread(&mut self.interpreter).has_frame) && self.frame {
             return Some(Rest::Frame);
         }
         if self.between.is_some_and(|least| self.begun(world) >= least) {

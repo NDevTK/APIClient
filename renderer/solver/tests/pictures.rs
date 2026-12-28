@@ -1,4 +1,4 @@
-//! The visit has its picture while its scripts run, between two of its tasks.
+//! The visit has its pictures behind its frames, while its scripts run too.
 
 use renderer_faces::{Ask, FaceTable, Font, Shared};
 use renderer_solver::{Explorer, Shown, Visit, Waits};
@@ -41,22 +41,37 @@ fn answers(faces: &Shared) {
 }
 
 #[test]
-fn a_page_that_never_rests_is_painted_between_its_tasks() {
+fn a_page_that_never_rests_is_painted_behind_its_frames() {
     let store = renderer_page::asked_store();
     let sources = [("location.href", "https://a.test/"), ("window.name", "")];
-    // Enough of a page that its picture costs as much as several of the tasks.
     let page = PAGE.to_owned() + &"<p>A text in lines.".repeat(1000);
-    let mut page = Explorer::new(&store, &page, &Visit::of(&sources));
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&sources)
+    };
+    let mut page = Explorer::new(&store, &page, &visit);
     let faces = Shared::default();
     page.measures_with(Box::new(faces.clone()));
     page.paints_with(faces.clone());
-    let mut before = 0;
-    while matches!(page.turn(10_000), Waits::New) {
-        before += u32::from(page.paint(10_000).is_some());
+    // Time goes by as the page works, and its picture takes some of it.
+    let (mut at, mut heights) = (0.0, Vec::new());
+    while at < 1000.0 {
+        at += 1.0;
+        page.clock(at);
+        page.turn(2_000);
+        if let Some((_, _, Shown::Page(picture))) = page.paint(10_000) {
+            heights.push(picture.size[1]);
+        }
         answers(&faces);
         page.hears();
     }
-    assert!((3..150).contains(&before), "{before} pictures");
+    // One for each frame at most.
+    let most = (at / 16.0) as usize + 1;
+    assert!(
+        (5..=most).contains(&heights.len()),
+        "{heights:?} in {at} ms"
+    );
+    assert!(heights.is_sorted(), "{heights:?}");
 }
 
 /// A picture rests while it is made, and a font that it saw missing in its first text comes before it has looked at the last one.
