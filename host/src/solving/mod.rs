@@ -8,7 +8,6 @@
 mod again;
 mod composing;
 mod frames;
-mod left;
 mod pickers;
 mod pointing;
 mod ports;
@@ -33,8 +32,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place,
-    Saved, Size, Stores, Target, Window, Zoom,
+    Act as OfPointer, Bounds, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner,
+    Place, Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -243,8 +242,6 @@ pub struct Heard {
     sized: Vec<(Root, (Size, Zoom, Owner))>,
     /// Those that no frame shows any more.
     left: Vec<Root>,
-    /// The dialogs of documents that are gone, which nobody sees.
-    unasked: Vec<u32>,
 }
 
 /// A window that a document opened, and that is a tab's where it may be one: HTML §7.3.2.2 "create a new auxiliary browsing context".
@@ -255,6 +252,8 @@ pub struct Opened {
     window: Navigable,
     opener: Navigable,
     name: Name,
+    /// It is a popup, which is to stand so.
+    pub popup: Option<Bounds>,
     /// What the documents of its renderer said of their windows since then, for each of which `changes` is owed once the tab is there.
     pub then: Vec<(Root, Change)>,
 }
@@ -419,6 +418,8 @@ struct Visited {
     hides: Option<Hides>,
     /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
     frames: VecDeque<(Document, Frame)>,
+    /// What it said to `Input::Draws`: the number of the asking, and that of the frame.
+    drawn: Vec<(Document, u32, u32)>,
     /// What each request that the solver made was asked for, by its number.
     asked: BTreeMap<u32, AskedFor>,
     /// The style sheets and scripts that each of the renderers was given, by whether it is the visit's and by the number of its request.
@@ -438,8 +439,6 @@ struct Visited {
     /// Those of its documents that a tab shows or whose containers are in other renderers, and of those of its frames which of its own they are in.
     roots: BTreeMap<Document, Shown>,
     inner: BTreeMap<Document, Document>,
-    /// Which of them the visit's frames show.
-    stands: left::Stands,
     /// Of the requests for documents of frames that have no answer.
     among: BTreeMap<Request, Among>,
     /// The sends of documents that nobody shows any more.
@@ -576,7 +575,7 @@ const KEYS: usize = 64;
 /// Where a navigation of a page's document leads.
 pub enum Leads {
     /// This tab goes there.
-    Tab(WindowId, Target),
+    Tab(WindowId, Box<Target>),
     /// A frame does, or a document goes to a fragment of itself.
     Done,
     /// The document may not have the window go there.
@@ -1109,6 +1108,7 @@ impl Solving {
             opener,
             name,
             document,
+            popup: _,
             then: _,
         } = opened;
         let may = may && self.opens_window((id, of));
@@ -1341,6 +1341,7 @@ impl Solving {
             is_left_so: false,
             hides: None,
             frames: VecDeque::new(),
+            drawn: Vec::new(),
             asked: BTreeMap::new(),
             namers: BTreeMap::new(),
             fates: BTreeMap::new(),
@@ -1351,7 +1352,6 @@ impl Solving {
             is_own: false,
             roots: BTreeMap::from([(DOCUMENT, shown)]),
             inner: BTreeMap::new(),
-            stands: left::Stands::default(),
             among: BTreeMap::new(),
             dropped: Vec::new(),
             goes: BTreeMap::new(),
@@ -1498,7 +1498,6 @@ impl Solving {
         let page = self.pages.get_mut(&id).expect("it has a document");
         for (document, of) in std::mem::take(&mut page.roots) {
             self.lost.push((id, document));
-            page.stands.leaves(document, Instant::now());
             page.dropped.extend(of.stream);
             let container = of.around.map(|around| around.page);
             self.windows.is_near((id, of.window), container);
@@ -1655,6 +1654,21 @@ impl Solving {
                 wants: sees.wants(),
             });
         }
+    }
+
+    /// The window wants to know which frame has the document as it is now: `is_drawn` says it, under this number.
+    pub fn draws(&mut self, (page, document): Root, number: u32) {
+        self.tells(page, document, Input::Draws { number });
+    }
+
+    /// What was asked by `draws` and is answered since this was asked last.
+    pub fn is_drawn(&mut self) -> Vec<(Root, u32, u32)> {
+        let mut all = Vec::new();
+        for (id, page) in &mut self.pages {
+            let own = page.drawn.drain(..);
+            all.extend(own.map(|(of, number, frame)| ((*id, of), number, frame)));
+        }
+        all
     }
 
     /// The person does this to the document of a tab, now. Whether there is a visit that takes it.
@@ -2009,9 +2023,6 @@ impl Solving {
         for root in std::mem::take(&mut heard.left) {
             self.retires(root);
         }
-        for number in std::mem::take(&mut heard.unasked) {
-            self.answers(who.page, number, None);
-        }
         self.lets_gone();
         for (root, size) in std::mem::take(&mut heard.sized) {
             self.sizes(root, size);
@@ -2021,15 +2032,12 @@ impl Solving {
 
     /// The document of a page says this of a window.
     fn windows_are(&mut self, by: Root, change: Change, heard: &mut Heard) {
-        if let Change::Leaves { window } = &change {
-            let page = self.pages.get_mut(&by.0).expect("it speaks");
-            page.stands.comes(*window, by.1, None, Instant::now());
-        }
         match change {
             Change::Opens {
                 window,
                 opener,
                 name,
+                popup,
             } => {
                 let page = self.pages.get(&by.0).expect("it speaks");
                 let visit = page.visit.as_ref().expect("the visit alone says it");
@@ -2039,6 +2047,7 @@ impl Solving {
                     window,
                     opener: opener.unwrap_or(Navigable::OWN),
                     name,
+                    popup,
                     then: Vec::new(),
                 });
             }
@@ -2396,7 +2405,7 @@ impl Solving {
             return Leads::Done;
         }
         let (shown, window) = match leads {
-            windows::Leads::Tab(tab) => return Leads::Tab(tab, to),
+            windows::Leads::Tab(tab) => return Leads::Tab(tab, Box::new(to)),
             windows::Leads::Frame(shown, window) => (shown, window),
         };
         self.goes += 1;
@@ -3091,18 +3100,11 @@ impl Visited {
             true => self.outer_of(asked.document),
             false => DOCUMENT,
         };
-        let stays = matches!(&answer, Answer::Reply(reply) if matches!(reply.status, 204 | 205));
-        let worker = self.worker(is_visits).as_mut();
-        let document = worker.and_then(|worker| worker.answer(asked, answer, took, (&page, root)));
-        if !is_visits {
-            return;
-        }
-        if let Some(document) = document {
+        if let Some(worker) = self.worker(is_visits)
+            && let Some(document) = worker.answer(asked, answer, took, (&page, root))
+            && is_visits
+        {
             self.inner.insert(document, root);
-        }
-        if let Some(frame) = asked.frame.as_ref().filter(|_| !stays) {
-            let by = asked.document;
-            (self.stands).comes(frame.window, by, document, Instant::now());
         }
     }
 
@@ -3228,20 +3230,6 @@ impl Visited {
         heard: &mut Heard,
     ) -> Option<String> {
         let is_visits = who.is_visits;
-        let speaks = match &event {
-            Event::Asked(asked) => Some(asked.document),
-            Event::Long(document, long) => match &**long {
-                // What became of a window is said by whichever document is there.
-                Long::Did { did, .. } if !matches!(did, Did::Windows { .. }) => Some(*document),
-                _ => None,
-            },
-            _ => None,
-        };
-        let speaks = speaks.filter(|_| is_visits);
-        if speaks.is_some_and(|by| !self.stands.hears(by, Instant::now())) {
-            self.refuses_left(event, heard);
-            return None;
-        }
         // The solver's run of the visit's path is not the visit.
         let on = |on: On| match on {
             On::Visit | On::VisitToo if !is_visits => On::Other,
@@ -3295,6 +3283,14 @@ impl Visited {
             }
             Event::Said(ToHost::Drawn { document, frame }) => {
                 self.frames.push_back((document, frame));
+                return None;
+            }
+            Event::Said(ToHost::IsDrawn {
+                document,
+                number,
+                frame,
+            }) => {
+                self.drawn.push((document, number, frame));
                 return None;
             }
             Event::Said(ToHost::Socket { request, says }) => {
@@ -3447,30 +3443,6 @@ impl Visited {
         };
         heard.said.push(said);
         None
-    }
-
-    /// A script of a document that is gone did this. As in Chrome 159 nothing comes of it: a request fails, and a dialog is not shown.
-    fn refuses_left(&mut self, event: Event, heard: &mut Heard) {
-        let visit = self.visit.as_mut().expect("the visit said it");
-        match event {
-            Event::Asked(asked) => {
-                visit.open += 1;
-                self.among.remove(&asked.request);
-                let place = self.replay.makes((*asked).clone());
-                self.replay.answered(place, Answer::Failed, 0, None);
-                self.answers(true, &asked, Answer::Failed, 0);
-            }
-            Event::Long(_, long) => {
-                if let Long::Did {
-                    did: Did::Asks { number, .. },
-                    ..
-                } = *long
-                {
-                    heard.unasked.push(number);
-                }
-            }
-            _ => unreachable!("no other is a document's"),
-        }
     }
 
     fn breaks(&mut self, is_visits: bool, why: &str) -> Option<String> {

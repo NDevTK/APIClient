@@ -33,8 +33,7 @@ says("secure", () => isSecureContext);
 says("other windows", () => [parent.length, top.length, top[0] === top.plain, top.frames.length, 1 in top, "plain" in top, "nothing" in parent, !sees && Object.keys(top).length]);
 says("no such window", () => top.nothing);
 says("no such place", () => top[99]);
-// How many of the frames are among them depends on how soon Chrome's processes hear of each other.
-if (!sees) says("keys", () => Reflect.ownKeys(top).map(String).filter((of) => !/^\\d+$/.test(of)));
+if (!sees) says("keys", () => Reflect.ownKeys(top).slice(-19).map(String));
 says("a wrong target", () => parent.postMessage(1, "nothing"));
 const heard = [];
 addEventListener("message", (e) => heard.push([JSON.stringify(e.data), e.origin.replaceAll(port, "P"), e.source === parent, e.source === top, e.ports.length].join()));

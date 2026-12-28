@@ -1152,8 +1152,7 @@ impl Found {
         [at, size]: Area,
     ) -> (Option<u32>, Within) {
         let parent = around.space.transform;
-        // One of a drawing around is none of these: what is in it scrolls nothing here.
-        let of = |at: u32| self.transforms.get(at as usize)?.parent;
+        let of = |at: u32| self.transforms[at as usize].parent;
         let mut is_in_other = false;
         let by = std::iter::successors(parent, |at| of(*at)).find_map(|at| {
             is_in_other |= self.stuck.iter().any(|of| of.transform == at);

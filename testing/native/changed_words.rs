@@ -18,7 +18,9 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::ports::{Does, Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
-use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Owner, Place, Size, Target, Zoom};
+use apiclient_messages::visit::{
+    Area, Bounds, Delta, Did, Disposition, How, LONGEST, Owner, Place, Size, Target, Window, Zoom,
+};
 use apiclient_messages::windows::{self, Navigable, Post, To};
 use apiclient_messages::{Bytes, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame};
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
@@ -257,6 +259,12 @@ fn did(chance: &mut Chance) -> Did {
         "\u{10ffff}",
     ]);
     let delta = Delta(chance.one(&[0, 1, -1, 9, i32::MIN, i32::MAX]));
+    let bounds = Bounds {
+        left: chance.one(&[0, -1, i32::MIN, i32::MAX]),
+        top: chance.one(&[0, -1, i32::MIN, i32::MAX]),
+        width: chance.one(&[0, 1, 300, u32::MAX]),
+        height: chance.one(&[0, 1, 300, u32::MAX]),
+    };
     match chance.below(14) {
         0 => Did::Title { title: words },
         1..=3 => Did::Entry {
@@ -277,14 +285,11 @@ fn did(chance: &mut Chance) -> Did {
             let window = Navigable(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
             let is = chance.below(2) == 0;
             match chance.below(9) {
+                8 => Did::Places { bounds },
                 4 => Did::Captures { is_held: is },
                 5 => Did::Closes { window },
                 6 => Did::LeavesKey { act: window.0 },
                 7 => Did::LeavesWheel { act: window.0 },
-                8 => Did::Under {
-                    link: Str::cut(&address),
-                    title: Str::cut("a\u{202e}title\nof two lines"),
-                },
                 0 => Did::Focuses {
                     window,
                     is_left: is,
@@ -314,7 +319,9 @@ fn did(chance: &mut Chance) -> Did {
                 window: Text::new(chance.one(&["", "", "_blank"])).expect("short"),
                 policy: Str::new(chance.one(&["", "a", "no-referrer"])).expect("short"),
                 download: (chance.below(4) == 0).then(|| Str::new("a.txt").expect("it is short")),
-                is_behind: chance.below(2) == 0,
+                stands: [Disposition::Front, Disposition::Behind, Disposition::Window]
+                    [chance.below(3)],
+                popup: (chance.below(2) == 0).then_some(bounds),
                 other: chance
                     .one(&[None, Some(0), Some(1), Some(1 << 31), Some((1 << 31) + 1)])
                     .map(Navigable),
@@ -384,6 +391,7 @@ fn made(last: u32, how: u64) -> ToHost {
                     window,
                     opener: Some(around),
                     name,
+                    popup: chance.one(&[None, Some(Window::COMMON.whole)]),
                 },
                 4 => windows::Change::Opener {
                     window,

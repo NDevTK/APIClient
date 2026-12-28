@@ -469,12 +469,6 @@ impl Preview {
     pub fn body(&self) -> Option<&[u8]> {
         self.act.request.body.as_deref()
     }
-
-    /// Whether the person is asked before it leaves: it spends their session, or its method may change something (RFC
-    /// 9110 §9.2.1 Safe Methods).
-    pub fn confirmed_first(&self) -> bool {
-        !self.cookies.is_empty() || !matches!(self.method(), "GET" | "HEAD" | "OPTIONS")
-    }
 }
 
 /// One exchange of a hop: its act, who answers it (the egress decision's answerer), the decision's refusal or the
@@ -3306,7 +3300,6 @@ pub(crate) mod tests {
             "https://app.test",
         );
         assert_eq!(own.cookies, ["strict", "open", ""]);
-        assert!(own.confirmed_first());
         let has = |p: &Preview, n: &str, v: &str| {
             p.headers()
                 .iter()

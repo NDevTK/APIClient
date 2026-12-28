@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
 
-use apiclient_messages::visit;
+use apiclient_messages::visit::{self, Bounds};
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::Waker;
 use apiclient_window::clipboard::Contents;
@@ -22,14 +22,19 @@ use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::panel::ConfirmLink;
 use crate::picker::{Offer, Open, Picked};
 use crate::pointer::{Area, Pointer, PointerInput, PointerKind};
-use crate::quit_watch::QuitWatch;
-use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
+use crate::quit_watch::{QuitWatch, Rests};
+use crate::screen::{Above, Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
 use crate::solving::{Hearer, Root};
 use crate::tab_strip_model::TabId;
 use crate::text_edit::Points;
+use crate::toolbar;
 
 /// What the person did in the window.
 pub enum PersonAct {
+    /// The window has the keys from now on.
+    Comes,
+    /// They ask to close it.
+    Closes,
     /// An act on a part of the toolbar, by the pointer.
     On(Act),
     /// What the pointer does in a line that the person writes in.
@@ -40,6 +45,8 @@ pub enum PersonAct {
     Page(Root, visit::Pointer),
     /// The person took a tab to another place among the others.
     MovesTab(TabId, usize),
+    /// Lets a tab go beside the strip, there on the screen.
+    TakesTab(TabId, (f64, f64)),
     /// The person gave the panel this width, in logical pixels.
     PanelWidth(u32),
     /// The window is so large now, and on this screen.
@@ -50,6 +57,8 @@ pub enum PersonAct {
     Painted,
     /// The window shows this of the page.
     Sees(Sees),
+    /// The window wants to know, by this number, when the document is drawn as it is now.
+    Draws(Root, u32),
     Picker(Picked),
     /// What the clipboard has came, for a paste of theirs into this of a page, or into the field of the window's own that has the keys.
     Pastes(Option<Hearer>, Contents),
@@ -71,6 +80,12 @@ pub struct Link {
     pub open_menu: Box<dyn Fn(context_menu::Offer) + Send>,
     /// This document, of a tab or of a frame in one, is there no more.
     pub lets_go: Box<dyn Fn(Root) + Send>,
+    /// Another window shows this page from now on.
+    pub hands: Box<dyn Fn(Root, Takes) + Send>,
+    /// Has this one show such a page.
+    pub takes: Takes,
+    /// The document has what `PersonAct::Draws` asked by the first number in its frame of the second.
+    pub is_drawn: Box<dyn Fn(Root, u32, u32) + Send>,
     /// Says why nothing else is shown yet.
     pub say: Box<dyn Fn(&'static str) + Send>,
     /// Has the pointer look so over the page or the panel.
@@ -79,6 +94,10 @@ pub struct Link {
     pub raise: Box<dyn Fn() + Send>,
     /// Gives it the whole screen, or as much as it had before.
     pub full_screen: Box<dyn Fn(bool) + Send>,
+    /// Has it stand there and be so large.
+    pub stands: Box<dyn Fn(Bounds) + Send>,
+    /// Gives it a title for the system's list of windows.
+    pub names: Box<dyn Fn(&str) + Send>,
     /// Closes it, or lets it go where the zone's thread is held.
     pub quit: Arc<QuitWatch>,
     pub acts: Receiver<PersonAct>,
@@ -87,6 +106,9 @@ pub struct Link {
     /// Takes the waker of the zone's thread, once there is one.
     pub waker: Sender<Waker>,
 }
+
+/// Hands a window what another had of a page.
+pub type Takes = Arc<dyn Fn(Root, Box<TabView>) + Send + Sync>;
 
 /// What the zone hands the window's thread.
 enum Told {
@@ -97,6 +119,10 @@ enum Told {
     Picks(Option<Offer>),
     Menu(context_menu::Offer),
     Gone(Root),
+    /// The page of this document is shown by another window from now on, which takes what is here of it.
+    Hands(Root, Takes),
+    Takes(Root, Box<TabView>),
+    Drawn(Root, u32, u32),
     Says(&'static str),
     /// The pointer looks so over the page or the panel.
     Cursor(Area, Cursor),
@@ -125,6 +151,7 @@ pub struct Ui {
     places: [Place; 3],
     said: &'static str,
     parts: Parts,
+    above: Above,
     /// The window's size in its pixels.
     width: u32,
     height: u32,
@@ -151,6 +178,9 @@ pub struct Ui {
     menu: Option<context_menu::Open>,
     /// Something of the window is another than the pictures in it.
     is_other: bool,
+    /// The last number of `PersonAct::Draws`, and what it was asked of while somebody waits for that: each document with the frame that has it.
+    asks: u32,
+    asked: BTreeMap<Root, Option<u32>>,
 }
 
 /// The pointer over what says nothing of it.
@@ -159,15 +189,15 @@ const PLAIN: Cursor = Cursor::Named(CursorIcon::Default);
 /// Both ends of a window whose event loop `window` wakes, with the panel as wide as the person made it last.
 pub fn ends(
     window: apiclient_window::Waker,
-    panel_width: Option<u32>,
-    is_panel_open: bool,
+    rests: Arc<Rests>,
+    (panel_width, is_panel_open, is_popup): (Option<u32>, bool, bool),
 ) -> (Ui, Link, ConfirmLink) {
     let (tell, told) = std::sync::mpsc::channel();
     let (do_act, acts) = std::sync::mpsc::channel();
     let (answer, answers) = std::sync::mpsc::channel();
     let (give, wakers) = std::sync::mpsc::channel();
     let closer = window.clone();
-    let quit = QuitWatch::new(move || {
+    let quit = QuitWatch::new(rests, move || {
         closer.close();
     });
     let later = do_act.clone();
@@ -189,6 +219,10 @@ pub fn ends(
         places: [Place::default(); 3],
         said: "",
         parts: Parts::default(),
+        above: match is_popup {
+            true => Above::Address,
+            false => Above::Tabs,
+        },
         width: 0,
         height: 0,
         scale: 1.0,
@@ -204,6 +238,8 @@ pub fn ends(
         confirming: None,
         menu: None,
         is_other: true,
+        asks: 0,
+        asked: BTreeMap::new(),
     };
     // A window whose loop has ended is told nothing.
     let teller = || {
@@ -217,8 +253,10 @@ pub fn ends(
     let (shows, says, confirms) = (teller(), teller(), teller());
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
     let (goes, picks) = (teller(), teller());
+    let (hands, takes) = (teller(), teller());
     let (raises, fills) = (window.clone(), window.clone());
-    let menus = teller();
+    let (stands, names) = (window.clone(), window.clone());
+    let (menus, drawn) = (teller(), teller());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
@@ -227,10 +265,24 @@ pub fn ends(
         pick: Box::new(move |offer| picks(Told::Picks(offer))),
         open_menu: Box::new(move |offer| menus(Told::Menu(offer))),
         lets_go: Box::new(move |root| goes(Told::Gone(root))),
+        hands: Box::new(move |root, to| hands(Told::Hands(root, to))),
+        takes: Arc::new(move |root, of| takes(Told::Takes(root, of))),
+        is_drawn: Box::new(move |root, number, frame| drawn(Told::Drawn(root, number, frame))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
             raises.raise();
+        }),
+        stands: Box::new(move |to: Bounds| {
+            stands.stands(apiclient_window::Rect {
+                x: to.left.into(),
+                y: to.top.into(),
+                width: to.width.into(),
+                height: to.height.into(),
+            });
+        }),
+        names: Box::new(move |title| {
+            names.names(title);
         }),
         full_screen: Box::new(move |is_full| {
             fills.fills_screen(is_full);
@@ -310,13 +362,14 @@ impl Ui {
     }
 
     fn lay_out(&mut self, width: u32, height: u32) {
-        let is_full = self.shown.as_ref().is_some_and(|(shown, _)| shown.is_full);
-        let parts = Parts::of([width, height], self.scale, self.panel_width, is_full);
+        let shown = self.shown.as_ref();
+        self.above = shown.map_or(self.above, |(shown, _)| shown.above());
+        let parts = Parts::of([width, height], self.scale, self.panel_width, self.above);
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
             if let Some((shown, screen)) = &mut self.shown {
-                *screen = Screen::of(shown, parts, self.pointer);
+                *screen = Screen::of(shown, parts);
             }
         }
         self.place_pages();
@@ -448,6 +501,10 @@ impl Ui {
 impl Ui {
     /// An input. Whether the window is to be painted again for it.
     fn hears(&mut self, input: Input) -> bool {
+        if input == Input::Came {
+            self.act(PersonAct::Comes);
+            return false;
+        }
         if let Input::PointerMoved { x, y, .. } = input {
             self.pointer = (x, y);
             if let Some(held) = self.dragged {
@@ -490,7 +547,11 @@ impl Ui {
                 pressed: false,
                 ..
             } => {
-                self.held = None;
+                if let Some(tab) = self.held.take().filter(|_| self.is_off_strip()) {
+                    let [x, y] = [self.pointer.0, self.pointer.1].map(|at| at / self.scale);
+                    let at = (self.origin.0 + x, self.origin.1 + y);
+                    self.act(PersonAct::TakesTab(tab, at));
+                }
                 if let (Some(_), Some(width)) = (self.dragged.take(), self.panel_width) {
                     self.act(PersonAct::PanelWidth(width.round() as u32));
                 }
@@ -560,8 +621,20 @@ impl Ui {
         self.lay_out(self.width, self.height);
     }
 
-    /// The tab that the pointer holds goes where that is.
+    /// Whether the pointer is so far from the tab strip that a tab it holds comes off (tab_drag_controller.cc, `GetDetachY`).
+    fn is_off_strip(&self) -> bool {
+        const MAGNETISM: f64 = 15.0;
+        let [x, y] = [self.pointer.0, self.pointer.1].map(|at| at / self.scale);
+        let width = f64::from(self.width) / self.scale;
+        let is_on = |at: f64, most: f64| (-MAGNETISM..most + MAGNETISM).contains(&at);
+        !(is_on(x, width) && is_on(y, f64::from(toolbar::STRIP_HEIGHT)))
+    }
+
+    /// The tab that the pointer holds goes where that is, on the strip.
     fn drag_tab(&mut self, held: TabId) {
+        if self.is_off_strip() {
+            return;
+        }
         let tabs = self.tabs();
         let is = tabs.iter().position(|of| of.id == held);
         let to = self.parts.tab_at(self.pointer.0, tabs.len());
@@ -702,7 +775,7 @@ impl Ui {
             Input::PointerButton { pressed, .. } => menu.button(at, *pressed),
             Input::Key(key) if key.pressed => menu.key(&key.key),
             Input::Left => Came::Closes(None),
-            Input::Key(_) | Input::Wheel { .. } => return false,
+            Input::Key(_) | Input::Wheel { .. } | Input::Came => return false,
         };
         let Came::Closes(does) = came else {
             return true;
@@ -757,7 +830,7 @@ impl Ui {
         let mut hand = std::mem::take(&mut self.picker_hand);
         let area = |_| is_over.then_some(Area::Picker);
         let acts = match *input {
-            Input::Key(_) => None,
+            Input::Key(_) | Input::Came => None,
             Input::Left => {
                 self.leaves_picker();
                 self.page_has_pointer();
@@ -887,11 +960,12 @@ impl Shell for Ui {
                 told,
                 Told::Page(_) | Told::Panel(_) | Told::Title(_) | Told::Gone(_)
             );
-            self.is_other |= !is_picture && !matches!(told, Told::Cursor(..));
-            repaint |= !matches!(told, Told::Cursor(..));
+            let is_seen = !matches!(told, Told::Cursor(..) | Told::Drawn(..));
+            self.is_other |= !is_picture && is_seen;
+            repaint |= is_seen;
             match told {
                 Told::Shows(shown) => {
-                    let screen = Screen::of(&shown, self.parts, self.pointer);
+                    let screen = Screen::of(&shown, self.parts);
                     let has_dialog = shown.dialog.is_some();
                     if self.front != shown.front || has_dialog {
                         self.closes_menu(None);
@@ -937,6 +1011,30 @@ impl Shell for Ui {
                     let is_its = |_: &Root, of: &mut TabView| of.page.root() == Some(root);
                     self.pages.extract_if(.., is_its).for_each(drop);
                     self.pages.values_mut().for_each(|of| of.gone(root));
+                }
+                Told::Hands(root, to) => {
+                    if let Some(mut of) = self.pages.remove(&root) {
+                        of.picker = None;
+                        to(root, Box::new(of));
+                    }
+                }
+                Told::Takes(root, mut of) => {
+                    // A picture of it may have come here before.
+                    let newer = self.pages.remove(&root);
+                    newer
+                        .iter()
+                        .flat_map(TabView::pictures)
+                        .for_each(|new| of.show(new));
+                    self.pages.insert(root, *of);
+                    self.is_other = true;
+                    self.place_pages();
+                }
+                Told::Drawn(root, number, frame) => {
+                    if number == self.asks
+                        && let Some(of) = self.asked.get_mut(&root)
+                    {
+                        *of = Some(frame);
+                    }
                 }
                 Told::Says(text) => self.said = text,
                 Told::Cursor(over, cursor) => {
@@ -1052,14 +1150,42 @@ impl Shell for Ui {
         }
     }
 
-    fn is_whole(&self) -> bool {
+    fn is_whole(&mut self) -> bool {
+        let Some((shown, _)) = &self.shown else {
+            return false;
+        };
+        if shown.page != Page::Runs {
+            // Words of the browser's, or nothing.
+            return !shown.front_tab().is_loading;
+        }
         let page = self.front.and_then(|of| self.pages.get(&of));
-        self.shows_page() && page.is_some_and(TabView::is_whole)
+        let page = page.filter(|of| self.shows_page() && of.is_whole());
+        let Some(page) = page else {
+            return false;
+        };
+        let shown = page.frames();
+        if !shown.keys().eq(self.asked.keys()) {
+            self.asks += 1;
+            self.asked = shown.into_keys().map(|root| (root, None)).collect();
+            for root in self.asked.keys().copied().collect::<Vec<_>>() {
+                self.act(PersonAct::Draws(root, self.asks));
+            }
+            return false;
+        }
+        let has = |(root, shown): (&Root, &u32)| self.asked[root].is_some_and(|of| of <= *shown);
+        let is_whole = shown.iter().all(has);
+        if is_whole {
+            self.asked.clear();
+        }
+        is_whole
     }
 
     fn closed(&mut self) {
-        platform::raise_close_request();
         self.quit.watch();
-        self.wake_zone();
+        self.act(PersonAct::Closes);
+        if self.zone.is_none() {
+            // The session has not begun, and is not to.
+            platform::raise_close_request();
+        }
     }
 }

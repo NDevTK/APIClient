@@ -1,8 +1,9 @@
 //! SVG 2 §5.6 The use element: the files that those of a page name, as a sprite sheet of icons. Each is asked for as Blink's SVGUseElement and
 //! SVGResourceDocumentContent ask, and its elements stand in a document of its own, which no window shows and whose scripts do not run.
 //!
-//! Residual. Not covered: what a style names in another file, as `filter: url(a.svg#b)`, and a file that one names in turn. The
-//! next diffs build: the first as `shown` asks for images, and the other with it. Absence shows as: a shape that has no filter.
+//! Residual. Not covered: what a style names in another file, as `filter: url(a.svg#b)`; the texts in one, whose faces nobody asks for; and a file
+//! that one names in turn. The next diffs build: the first as `shown` asks for images, and the others with it. Absence shows as: a shape that has
+//! no filter, and an icon with a word in it that has none.
 
 use crate::address::{self, Resolved};
 use crate::body;
@@ -274,19 +275,4 @@ pub fn document(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<Ref
     let of = property::kept(store, mem, r, key)?;
     let document = file(of).map_or(of, |of| mem.get(of).document);
     document.as_object().map(|_| node::of_value(document))
-}
-
-/// The element that a `use` shows a copy of. `named`: the one with an identifier in the tree of another node.
-pub fn target(
-    store: &Store,
-    mem: &Mem,
-    (r, key): (Ref<Node>, Name),
-    named: impl Fn(Ref<Node>, &str) -> Option<Ref<Node>>,
-) -> Option<Ref<Node>> {
-    let address = text::whole(store, mem, script::source_of(store, mem, r)?).to_string();
-    match address.split_once('#') {
-        Some(("", id)) => named(r, id),
-        Some((_, id)) if !id.is_empty() => named(document(store, mem, r, key)?, id),
-        _ => crate::node::document_element(mem, document(store, mem, r, key)?).some(),
-    }
 }

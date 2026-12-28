@@ -99,7 +99,7 @@ impl<'a> Declared<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Winner {
     /// The number of its `Declared`.
-    pub of: u32,
+    pub of: u16,
     pub value: Value,
     /// How many were stronger than it, for two longhands that are one in the end.
     pub strength: u32,
@@ -184,7 +184,7 @@ impl Cascade {
         reverted: Reverted,
     ) -> Option<Winner> {
         let mut reverted = reverted;
-        for at in (0..winner.of as usize).rev() {
+        for at in (0..usize::from(winner.of)).rev() {
             let of = &all[at];
             if is_passed(reverted, of) {
                 continue;
@@ -205,7 +205,7 @@ impl Cascade {
                 Some(again) => reverted = again,
                 None => {
                     return Some(Winner {
-                        of: at as u32,
+                        of: at as u16,
                         value,
                         strength: winner.strength,
                     });
@@ -249,7 +249,7 @@ impl Cascade {
             *strength += 1;
             let value = declaration.value;
             let winner = Winner {
-                of: at as u32,
+                of: at as u16,
                 value,
                 strength: *strength,
             };

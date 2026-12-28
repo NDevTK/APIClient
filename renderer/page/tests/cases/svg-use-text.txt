@@ -1,5 +1,0 @@
-# Google Chrome for Testing 159.0.8154.112
-word 0,12,40,10
-both 10,12,90,52
-mine 0,6,90,30
-mine

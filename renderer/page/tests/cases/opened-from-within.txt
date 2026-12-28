@@ -1,4 +1,0 @@
-# Google Chrome for Testing 159.0.8154.112
-true about:blank null about:blank /scroll.txt /a.html
-true about:blank null about:blank /scroll.txt /a.html
-true about:blank null about:blank /scroll.txt /a.html

@@ -29,7 +29,7 @@ use renderer_css::pseudo::State;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind as Node_, QName, Tree, flag, raised};
+use renderer_dom::{QName, Tree, flag, raised};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
@@ -41,7 +41,6 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
-use renderer_layout::drawing;
 use renderer_layout::fields::{self, Drawn, Held, Look, Part, Touch};
 use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
 use renderer_layout::fragment::{Extent, Point};
@@ -434,9 +433,8 @@ struct Sized<'a> {
     styled: &'a Styled,
     answers: &'a Answers<'a>,
     document: Ref<Node>,
-    /// `Thread::image` and `Thread::drawing`.
+    /// `Thread::image`.
     image: Name,
-    drawing: Name,
     /// The size of the document's window, and whether that is the page's own.
     view: [u32; 2],
     scale: f64,
@@ -530,32 +528,6 @@ impl Source for Sized<'_> {
                 ..Natural::of(size.map(|side| Some(LayoutUnit::of(side))))
             },
         }
-    }
-
-    fn copied(&mut self, r: Ref<Node>, style: &Arc<Style>) -> Vec<(Ref<Node>, Arc<Style>)> {
-        let (store, mem, styled) = (self.store(), self.mem(), self.styled);
-        let named = |near, id: &str| styled.named(self.answers, near, id);
-        let target = |r| svg_files::target(store, mem, (r, self.drawing), named);
-        let mut all = Vec::new();
-        // Each with the style around it and what the elements around it that copy show: one that has itself in it has none.
-        let mut open = Vec::from_iter(target(r).map(|of| (of, style.clone(), vec![r, of])));
-        while let Some((r, around, copies)) = open.pop() {
-            if !mem.get(r).is_a(Node_::Element) {
-                if drawing::is_text(store, mem, r) {
-                    all.push((r, around));
-                }
-                continue;
-            }
-            let own = styled.style_in(self.answers, r, around.computed()).laid();
-            if svg_files::is_one(store, mem, r) {
-                let of = target(r).filter(|of| !copies.contains(of));
-                open.extend(of.map(|of| (of, own, [&copies[..], &[of]].concat())));
-                continue;
-            }
-            let inside = node::children(mem, r).map(|of| (of, own.clone(), copies.clone()));
-            open.extend(inside);
-        }
-        all
     }
 
     fn missing(&mut self, element: Ref<Node>) -> Option<tree::Missing> {
@@ -763,7 +735,7 @@ fn go_on(
     let is_top = frames::is_top(interpreter, mem);
     let has_bars = frames::has_bars(interpreter, mem);
     let of = thread(interpreter);
-    let (image, drawing) = (of.image, of.drawing);
+    let image = of.image;
     let mut faces = of.faces.take();
     let answers = Answers::new(interpreter.store, mem);
     let mut source = Sized {
@@ -771,7 +743,6 @@ fn go_on(
         answers: &answers,
         document,
         image,
-        drawing,
         view: sizes.view,
         scale: sizes.scale,
         is_top,

@@ -199,7 +199,7 @@ pub enum Kind {
 enum Given {
     Declared(Winner),
     /// Behind it the number of the `Declared` whose text it was.
-    Parsed(Arc<(Values, Vec<Set>)>, Value, u32),
+    Parsed(Arc<(Values, Vec<Set>)>, Value, u16),
 }
 
 /// The styles that there are, and what is kept to make others.
@@ -474,7 +474,7 @@ impl Styles {
                 Given::Declared(winner) => winner.of,
                 Given::Parsed(_, _, of) => *of,
             };
-            all[of as usize].origin == Origin::Author && ids.look[usize::from(*longhand)]
+            all[usize::from(of)].origin == Origin::Author && ids.look[usize::from(*longhand)]
         };
         style.is_styled = given.iter().any(sets);
         for (longhand, one) in &given {
@@ -482,7 +482,7 @@ impl Styles {
         }
         let is_past = |at: u16| {
             let winner = cascade.winner(at);
-            winner.is_some_and(|won| all[won.of as usize].origin == Origin::Transition)
+            winner.is_some_and(|won| all[usize::from(won.of)].origin == Origin::Transition)
         };
         let past = given.iter().map(|(longhand, _)| *longhand);
         let past = past.filter(|at| on.is_past && is_past(*at));
@@ -521,7 +521,7 @@ impl Styles {
             let mut winner = cascade.winner(*longhand);
             let one = loop {
                 let Some(won) = winner else { break None };
-                let of = &all[won.of as usize];
+                let of = &all[usize::from(won.of)];
                 let (property, text) = match *of.values.get(won.value) {
                     [Item::Tokens(text)] => (*longhand, text),
                     [Item::Shorthand(shorthand, text)] => (shorthand, text),
@@ -551,7 +551,7 @@ impl Styles {
         let Some(winner) = winner else {
             return Vec::new();
         };
-        let values = all[winner.of as usize].values;
+        let values = all[usize::from(winner.of)].values;
         let [Item::Tokens(text) | Item::Shorthand(_, text)] = *values.get(winner.value) else {
             return Vec::new();
         };
@@ -622,7 +622,7 @@ impl Styles {
         &mut self,
         store: &Store,
         on: &On<'_>,
-        (property, longhand, of): (u16, u16, u32),
+        (property, longhand, of): (u16, u16, u16),
         text: &Text,
         (variables, alone): (&Variables, &Variables),
     ) -> Given {
@@ -967,7 +967,7 @@ impl Making<'_> {
     fn items<'b>(&'b self, given: &'b Given) -> (&'b Values, &'b [Item]) {
         match given {
             Given::Declared(winner) => {
-                let values = self.all[winner.of as usize].values;
+                let values = self.all[usize::from(winner.of)].values;
                 (values, values.get(winner.value))
             }
             Given::Parsed(parsed, value, _) => (&parsed.0, parsed.0.get(*value)),
@@ -1015,7 +1015,7 @@ impl Making<'_> {
                     Given::Declared(winner) => winner.of,
                     Given::Parsed(_, _, of) => *of,
                 };
-                self.compute(longhand, from, items, self.all[of as usize].base)
+                self.compute(longhand, from, items, self.all[usize::from(of)].base)
             }
         };
         self.put(longhand, value);

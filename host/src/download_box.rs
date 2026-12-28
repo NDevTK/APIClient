@@ -1,4 +1,4 @@
-//! What the window says of the downloads: a box over the corner of the page's area and the edge of the toolbar, where no page can draw, with a line
+//! What the window says of the downloads and of what the solver panel copied: a box over the corner of the page's area and the edge of the toolbar, where no page can draw, with a line
 //! for each and a sign that ends it or puts the line away. The page below it goes on, and hears of nothing that is done in the box.
 
 use raster::path::{Area, Path, Point, Rect};
@@ -11,8 +11,8 @@ use crate::screen::{FAINT, INK, MUTED, PAPER};
 pub struct Layout {
     sheet: Sheet,
     frame: Rect,
-    /// The number of the download that each ends.
-    signs: Vec<(Rect, u32)>,
+    /// `Line::number` of the one that each ends.
+    signs: Vec<(Rect, Option<u32>)>,
 }
 
 const WIDTH: f32 = 360.0;
@@ -105,8 +105,8 @@ impl Layout {
         holds(&self.frame, at)
     }
 
-    /// The download whose sign is at this place.
-    pub fn at(&self, at: (f64, f64)) -> Option<u32> {
+    /// `Line::number` of the one whose sign is at this place.
+    pub fn at(&self, at: (f64, f64)) -> Option<Option<u32>> {
         let on = self.signs.iter().find(|(area, _)| holds(area, at));
         on.map(|(_, number)| *number)
     }
@@ -150,14 +150,14 @@ mod tests {
         };
         assert!(Layout::of(&[], page, 1.0).is_none());
         for (count, seen) in [(1, 1), (4, 4), (9, 4)] {
-            let all: Vec<Line> = (1..=count).map(line).collect();
+            let all: Vec<Line> = (1..=count).map(Some).map(line).collect();
             let of = Layout::of(&all, page, 1.0).expect("there are some");
             let on = |k: usize| {
                 let (area, _) = &of.signs[k];
                 of.at((f64::from(area.left + 9.0), f64::from(area.top + 9.0)))
             };
             let numbers: Vec<_> = (0..of.signs.len()).filter_map(on).collect();
-            assert_eq!(numbers, (1..=seen).collect::<Vec<u32>>());
+            assert_eq!(numbers, (1..=seen).map(Some).collect::<Vec<Option<u32>>>());
             assert!(of.holds((700.0, 90.0)) && !of.holds((100.0, 90.0)));
             let mut target = vec![0; 900 * 600];
             of.paint(&mut target, 900);

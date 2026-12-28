@@ -231,13 +231,23 @@ pub struct Window {
     pub zoom: f64,
     /// The first of these alone: how many pixels of the screen one of its own is wide.
     pub scale: f64,
-    pub outer: [u32; 2],
+    /// Those of the browser's window.
+    pub bounds: Bounds,
     pub screen: [u32; 2],
     /// mediaqueries-5 §11.5: the person asks for the dark scheme.
     pub prefers_dark: bool,
     pub owner: Framing,
     /// See `visibility`.
     pub is_hidden: bool,
+    /// HTML §7.2.2.5 "Script access to browser interface elements": it has no bars.
+    pub is_popup: bool,
+}
+
+/// A window's place on the screen and its size, in CSS pixels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Bounds {
+    pub at: [i32; 2],
+    pub size: [u32; 2],
 }
 
 /// What a document in a frame has of its container: Blink's FrameOwnerProperties.
@@ -272,11 +282,15 @@ impl Default for Window {
             view: [1280, 720],
             zoom: 1.0,
             scale: 1.0,
-            outer: [1280, 807],
+            bounds: Bounds {
+                at: [0, 0],
+                size: [1280, 807],
+            },
             screen: [1920, 1080],
             prefers_dark: false,
             owner: Framing::NONE,
             is_hidden: false,
+            is_popup: false,
         }
     }
 }
@@ -388,11 +402,8 @@ pub enum Happened {
     Loaded,
     /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`. Said at each act of it.
     Cursor(&'static str),
-    /// What is under the pointer from now on leads there and has these words, each empty for none.
-    Under {
-        link: String,
-        title: String,
-    },
+    /// A script has the window of its popup stand so: see `window_features`.
+    Places(Bounds),
     /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
     Copies(String),

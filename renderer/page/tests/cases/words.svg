@@ -1,1 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg"><text id="word" y="20" style="font: 10px/1 Ahem">Text</text><g id="both"><use href="#word" x="50"/><text y="60">two</text></g></svg>

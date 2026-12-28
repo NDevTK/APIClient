@@ -64,7 +64,6 @@ pub mod handler;
 pub mod headers;
 pub mod history;
 mod hits;
-mod hover;
 pub mod html_element;
 pub mod hyperlink;
 pub mod image;
@@ -180,6 +179,7 @@ pub mod vitals;
 pub mod wasm;
 pub mod web_socket;
 pub mod window;
+mod window_features;
 pub mod worker;
 pub mod xml_markup;
 pub mod xpath;
@@ -738,6 +738,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         stopping::WINDOW,
         navigation::WINDOW,
                 ambient::VIEWS,
+        window_features::WINDOW,
         focus::WINDOW,
         view::WINDOW,
     ]),

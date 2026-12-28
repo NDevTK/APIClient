@@ -215,7 +215,7 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §6.6.6 `window.focus()` of the window in `A`: what has the focus in the document that loses it hears that first, then what has it in
-/// this one, and then the windows.
+/// this one, and then the windows. `B`: the window whose script asked.
 pub fn views(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     let web = web(s.interpreter.store);
@@ -244,7 +244,14 @@ pub fn views(s: &mut Step<'_, '_>) -> Next {
             }
             None => s.to(2),
         },
-        2 => s.run(web.attends, [frames::value(new), Value::FALSE], GOT, 3),
+        // The one that asked says it, since the tab of another comes to the front by that.
+        2 => {
+            let by = frames::realm_here(s.mem, frames::at(s.at(B)));
+            let by = realm_value(by.expect("a script of it asked"));
+            let attends = Value::int(web.attends.number());
+            let given = [by, attends, s.at(A), Value::FALSE];
+            s.run(Machine::InRealm, given, GOT, 3)
+        }
         _ => Next::Return(Value::UNDEFINED),
     }
 }
