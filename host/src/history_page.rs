@@ -32,11 +32,19 @@ pub struct HistoryPage {
     first: usize,
     /// It asks whether all of it is to go.
     is_asking: bool,
-    /// The addresses of its rows as it was given them last, and by how many lists before.
-    given: Vec<String>,
+    /// What it was given last, and by how many lists before. The links name its rows, whose addresses are kept with it.
+    given: Given,
     count: u64,
-    late: Option<(Vec<String>, String)>,
-    last: String,
+    late: Option<Given>,
+}
+
+/// A list with what is asked beside it.
+#[derive(Default, PartialEq, Eq)]
+struct Given {
+    rows: Vec<String>,
+    body: String,
+    /// Whether it asks if all of it is to go, which it does by an answer to that alone.
+    is_question: bool,
 }
 
 /// What the person asks of it.
@@ -60,10 +68,9 @@ impl Default for HistoryPage {
             }),
             first: 0,
             is_asking: false,
-            given: Vec::new(),
+            given: Given::default(),
             count: 0,
             late: None,
-            last: String::new(),
         }
     }
 }
@@ -72,14 +79,14 @@ impl HistoryPage {
     /// Its process ended.
     pub fn ended(&mut self) {
         self.own.ended();
-        self.last.clear();
+        self.given = Given::default();
     }
 
     /// No tab before the person has it.
     pub fn leaves(&mut self, solving: &mut Solving) {
         if self.own.leaves(solving) {
             (self.first, self.is_asking, self.late) = (0, false, None);
-            self.last.clear();
+            self.given = Given::default();
         }
     }
 
@@ -92,9 +99,9 @@ impl HistoryPage {
         now: u64,
     ) {
         if self.own.stands((pump, solving), size) {
-            let (rows, body) = body(history, (self.first, self.is_asking), now);
-            if body != self.last {
-                self.late = Some((rows, body));
+            let new = body(history, (self.first, self.is_asking), now);
+            if new != self.given {
+                self.late = Some(new);
             }
             self.goes_on(solving);
         }
@@ -103,31 +110,29 @@ impl HistoryPage {
     /// Gives it the list that waits, once it is through with the one before.
     pub fn goes_on(&mut self, solving: &mut Solving) {
         if self.late.is_some() && self.own.is_ready(solving) {
-            let (rows, body) = self.late.take().expect("just seen");
+            self.given = self.late.take().expect("just seen");
             self.count += 1;
-            let markup = body.replace(MARK, &self.count.to_string());
-            (self.given, self.last) = (rows, body);
+            let markup = self.given.body.replace(MARK, &self.count.to_string());
             self.own.fill(solving, vec![("", vec![markup])], "");
         }
     }
 
-    /// What an address asks that the page went to. None for one that is no link of the list that is there.
-    pub fn asked(&mut self, address: &str) -> Option<Asked> {
-        let words = address.strip_prefix(ADDRESS)?.strip_prefix('#')?;
+    /// What the words of a link ask. None for those of no link of the list that is there.
+    pub fn asked(&mut self, words: &str) -> Option<Asked> {
         let (count, word) = words.split_once('-')?;
         if count.parse() != Ok(self.count) {
             return None;
         }
-        let row = |at: &str| self.given.get(at.parse::<usize>().ok()?).cloned();
+        let row = |at: &str| self.given.rows.get(at.parse::<usize>().ok()?).cloned();
         match word {
             "all" => self.is_asking = true,
             "keep" => self.is_asking = false,
-            "clear" if self.is_asking => {
+            "clear" if self.given.is_question => {
                 (self.first, self.is_asking) = (0, false);
                 return Some(Asked::Clears);
             }
             "newer" => self.first = self.first.saturating_sub(SIDE),
-            "older" if self.given.len() == SIDE => self.first += SIDE,
+            "older" if self.given.rows.len() == SIDE => self.first += SIDE,
             _ => {
                 return match word.split_at_checked(2)? {
                     ("go", at) => row(at).map(Asked::Goes),
@@ -143,12 +148,8 @@ impl HistoryPage {
 /// What stands for the number of the list in its links until it is given.
 const MARK: &str = "\u{1}";
 
-/// The addresses of one side of the list, and what the page has for it.
-fn body(
-    history: &HistoryStore,
-    (first, is_asking): (usize, bool),
-    now: u64,
-) -> (Vec<String>, String) {
+/// One side of the list.
+fn body(history: &HistoryStore, (first, is_asking): (usize, bool), now: u64) -> Given {
     let mut all: Vec<_> = history.pages().collect();
     all.sort_by_key(|(_, page)| std::cmp::Reverse(page.last()));
     let count = all.len();
@@ -200,7 +201,11 @@ fn body(
         body.push_str(&format!("<div class=pages>{turns}</div>"));
     }
     let addresses = side.into_iter().map(|(address, _)| address.to_owned());
-    (addresses.collect(), body)
+    Given {
+        rows: addresses.collect(),
+        body,
+        is_question: is_asking,
+    }
 }
 
 /// How long ago so many seconds are.
@@ -231,16 +236,16 @@ mod tests {
         std::fs::remove_file(&path).expect("it was written");
         let mut page = HistoryPage::default();
         let given = |page: &mut HistoryPage, now| {
-            let (rows, body) = body(&history, (page.first, page.is_asking), now);
-            (page.given, page.count) = (rows, page.count + 1);
-            body
+            page.given = body(&history, (page.first, page.is_asking), now);
+            page.count += 1;
+            page.given.body.clone()
         };
         let first = given(&mut page, 150 + 7200);
         assert!(first.contains("<h2>The last 24 hours</h2>"));
         assert!(first.contains("<i>2 hours ago</i>"));
         assert!(first.contains("<b>&lt;b&gt;one&lt;/b&gt;</b><span>https://a.test/150</span>"));
         assert!(first.contains("-older'") && !first.contains("-newer'"));
-        let asked = |page: &mut HistoryPage, word: &str| page.asked(&format!("{ADDRESS}#{word}"));
+        let asked = |page: &mut HistoryPage, word: &str| page.asked(word);
         let there = "https://a.test/149".to_owned();
         assert_eq!(asked(&mut page, "1-go1"), Some(Asked::Goes(there.clone())));
         assert_eq!(asked(&mut page, "1-no1"), Some(Asked::Forgets(there)));
@@ -254,6 +259,7 @@ mod tests {
         // All of it goes by a second press alone.
         assert_eq!(asked(&mut page, "2-clear"), None);
         assert_eq!(asked(&mut page, "2-all"), Some(Asked::Turns));
+        assert_eq!(asked(&mut page, "2-clear"), None, "nobody was asked yet");
         let third = given(&mut page, 150);
         assert!(third.contains("Cookies, the cache") && third.contains("-keep'"));
         assert_eq!(asked(&mut page, "3-clear"), Some(Asked::Clears));

@@ -426,6 +426,8 @@ struct Visited {
     acts_size: usize,
     /// When the person last pressed something in it.
     pressed: Option<Instant>,
+    /// Whether the last of these asked for the menu, until one opened by that, and if so whether it was a key.
+    menu: Option<bool>,
     /// The press that it opened a window by.
     opened: Option<Instant>,
     /// The press behind which it had the person keep a file last, where it had: none is one before the first.
@@ -670,6 +672,29 @@ fn size(did: &Did) -> usize {
 /// How many milliseconds have gone by since then.
 fn took(since: Instant) -> u32 {
     u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX)
+}
+
+/// Whether this asks for a page's menu, and whether as a key: UI Events §3.5.8 "contextmenu". For the button in Chrome for Mac, the first one
+/// with Ctrl is as the second.
+fn asks_menu(input: &Input) -> Option<bool> {
+    match input {
+        Input::Pointer { pointer } => match pointer.act {
+            OfPointer::Press { button, .. } => {
+                let is_as_second = cfg!(target_os = "macos") && button == 0 && pointer.keys.control;
+                (button == 2 || is_as_second).then_some(false)
+            }
+            _ => None,
+        },
+        Input::Key { key } => {
+            let is_one = match &key.key[..] {
+                "ContextMenu" => !key.keys.shift,
+                "F10" => key.keys.shift,
+                _ => false,
+            };
+            (key.is_down && is_one).then_some(true)
+        }
+        _ => None,
+    }
 }
 
 /// Whether the address is that of this document with a fragment.
@@ -1364,6 +1389,7 @@ impl Solving {
             acts: VecDeque::new(),
             acts_size: 0,
             pressed: None,
+            menu: None,
             opened: None,
             kept_by: None,
             goes_itself: false,
@@ -1732,6 +1758,15 @@ impl Solving {
         focused.unwrap_or((id, own))
     }
 
+    /// Whether the person asked for the menu by the last thing that they did in this page, and just now: with the key for it or by the pointer. One
+    /// menu comes of that. How long ago it was.
+    pub fn takes_menu(&mut self, page: PageId, is_by_key: bool) -> Option<Duration> {
+        let page = self.pages.get_mut(&page)?;
+        let is_asked = page.menu.take() == Some(is_by_key);
+        let since = page.pressed.filter(|_| is_asked)?.elapsed();
+        (since < ACTIVE).then_some(since)
+    }
+
     /// They chose this in the menu for a document, which is an act of theirs in it as a key is.
     pub fn chooses(&mut self, (page, document): Root, choice: Choice) {
         if let Some(page) = self.pages.get_mut(&page) {
@@ -1900,6 +1935,10 @@ impl Solving {
         for of in way.collect::<BTreeSet<_>>() {
             if let Some(page) = self.pages.get_mut(&of) {
                 page.pressed = Some(Instant::now());
+                // A key that is let go asks for nothing, and takes nothing back.
+                if !matches!(&input, Input::Key { key } if !key.is_down) {
+                    page.menu = asks_menu(&input).filter(|_| of == id);
+                }
             }
             if of != id {
                 self.has(of, Input::Touches);
