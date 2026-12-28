@@ -64,7 +64,9 @@ const STEPS = {
   disowned: `const w = open("/d?n=disowned"); await after("disowned"); says("here", () => about(w)); w.close(); await until(() => document.visibilityState === "visible"); says("closed", () => w.closed);`,
   apart: `const w = open("/d?n=apart&coop=same-origin", "seven"); says("at once", () => w.closed); await after("apart"); await later(300); says("there", () => [w.closed, w.opener, seen(w)]); await until(() => document.visibilityState === "visible");`,
   keeps: `const w = open("/d?n=kept", "nine"), got = []; w.mine = 1; w.onload = () => got.push("onload"); for (const name of ["DOMContentLoaded", "load"]) w.addEventListener(name, () => got.push(name));
-    await after("kept"); await later(300); says("its window", () => [w.mine, w.mark, got]); w.location = "/d?n=kept again"; await after("kept again"); await later(300); says("the next one's", () => [w.mine, w.mark, got]);
+    await after("kept"); await later(300); says("its window", () => [w.mine, w.mark, got]);
+    const went = []; w.addEventListener("pagehide", () => went.push("pagehide")); w.document.addEventListener("visibilitychange", () => went.push("hidden")); w.location = "/d?n=kept again"; await after("kept again"); says("the one before went", () => went);
+    await later(300); says("the next one's", () => [w.mine, w.mark, got]);
     w.close(); await until(() => document.visibilityState === "visible");`,
   changes: `const f = document.createElement("iframe"), all = []; document.body.append(f); const left = f.contentWindow; left.addEventListener("pagehide", () => { for (const w of [left, self]) all.push(w.open("", "")); });
     await new Promise((r) => { f.onload = r; f.srcdoc = "x"; }); says("while a frame hears that it goes", () => all.map(String)); f.remove();
