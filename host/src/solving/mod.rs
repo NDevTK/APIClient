@@ -54,7 +54,7 @@ use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
-use apiclient_view::surface::{ApiRow, Construct, FindingRow};
+use apiclient_view::surface::{ApiRow, Construct, FindingRow, Reached};
 use apiclient_window::Cursor;
 use apiclient_window::clipboard::{self, Selection, Stamp};
 use csp::permissions::{Inherited, Policy as Permissions, To};
@@ -178,6 +178,7 @@ pub struct Page {
     pub is_anew: bool,
     /// See `fetch::Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    pub reached: Reached,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -459,6 +460,7 @@ struct Visited {
     is_anew: bool,
     /// See `Page::is_for_own_site`.
     is_for_own_site: bool,
+    reached: Reached,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// Whether the solver ended for want of memory.
@@ -1418,6 +1420,7 @@ impl Solving {
             is_told: false,
             is_anew: page.is_anew,
             is_for_own_site: page.is_for_own_site,
+            reached: page.reached,
             written: 0,
             is_full: false,
             is_own: false,
@@ -2414,6 +2417,7 @@ impl Solving {
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
+            reached: document.reached,
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -3623,6 +3627,15 @@ impl Visited {
                     let row = self.solved(|of| rows::record(of, &record, asked, told));
                     Said::Record(self.said_by(who, document, &record, row))
                 }
+                Long::Attacked { record, run } => {
+                    let told = worker.told.get_mut(&document);
+                    let record = told.and_then(|told| told.attacked(record, run).cloned())?;
+                    let asked = record.asked.and_then(|number| self.asked.get(&number));
+                    let worker = if is_visits { &self.visit } else { &self.solver };
+                    let told = &worker.as_ref().expect("just seen").told[&document];
+                    let row = self.solved(|of| rows::record(of, &record, asked, told));
+                    Said::Record(self.said_by(who, document, &record, row))
+                }
                 Long::Composed { number, end } => match self.composed(document, number, &end) {
                     Some(composed) => Said::Composed(number, composed),
                     None => return self.breaks(is_visits, "a request that nobody has made again"),
@@ -3783,6 +3796,7 @@ impl Visited {
             address: self.document.url(),
             partition: &serialized_origin(self.document.origin()),
             is_for_own_site: self.is_for_own_site,
+            reached: self.reached,
         })
     }
 

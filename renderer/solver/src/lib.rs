@@ -5,6 +5,7 @@
 
 mod act;
 mod attack;
+mod attacked;
 mod breakout;
 mod compose;
 mod explorer;
@@ -34,6 +35,7 @@ mod units;
 mod way;
 
 pub use attack::{Finding, Sink};
+pub use attacked::Attacked;
 pub use breakout::breakouts;
 pub use compose::{Composed, Input as ComposeInput, Present, Renewed};
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};

@@ -1655,6 +1655,7 @@ impl Session {
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
                 is_for_own_site: document.is_for_own_site,
+                reached: document.reached,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -3689,6 +3690,7 @@ impl Session {
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance),
+                                       "attacked": row.attacked.as_ref().map(|run| stated(&run.steps)),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
@@ -4054,7 +4056,7 @@ impl Session {
             self.waiting.insert(fetch, Then::PersonSend(at, n));
         }
         // An opened proof is a load, since its payload runs as its page's own code does.
-        if let Some(address) = view.panel.take_opened(self.store.feed()) {
+        if let Some(address) = view.panel.take_opened() {
             self.goes_to(tab, &address, Named::Attack);
         }
         self.settle();

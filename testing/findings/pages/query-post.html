@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>query-post</title>
+<div id="out"></div>
+<script>
+const invite = new URLSearchParams(location.search).get('invite');
+if (invite) fetch('/invites/' + invite, { method: 'POST' });
+</script>
