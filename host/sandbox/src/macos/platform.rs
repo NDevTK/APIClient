@@ -58,6 +58,26 @@ pub(crate) fn machine_memory() -> u64 {
     sysctl(c"hw.memsize")
 }
 
+/// statvfs(3) of a directory: all blocks, and those that are free for who is not root.
+pub(crate) fn disk(dir: &std::path::Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    // SAFETY: a zeroed statvfs is one, the path ends with a zero, and the call writes the struct alone.
+    let (rc, of) = unsafe {
+        let mut of: libc::statvfs = std::mem::zeroed();
+        (libc::statvfs(dir.as_ptr(), &mut of), of)
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let block = of.f_frsize;
+    Ok((
+        u64::from(of.f_blocks) * block,
+        u64::from(of.f_bavail) * block,
+    ))
+}
+
 /// The bytes the system could still commit to this host's processes: the kernel's own available-memory figure,
 /// kern.memorystatus_level, which XNU's vm_pressure_response (osfmk/vm/vm_pageout.c) sets to the memorystatus
 /// available pages as a whole percentage of all pages, times hw.memsize. It is the macOS counterpart of Linux's

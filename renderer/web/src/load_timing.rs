@@ -505,7 +505,8 @@ fn initiator(store: &Store, mem: &Mem, r: Ref<Request>) -> Option<String> {
     let word = match of.purpose() {
         Use::Import | Use::Backdrop => "css",
         _ if is_links || element.as_deref() == Some("link") => "link",
-        Use::Navigation | Use::FrameLoads | Use::Shown | Use::Says | Use::Socket => return None,
+        Use::Navigation | Use::FrameLoads | Use::Shown => return None,
+        Use::Says | Use::Socket | Use::Kept => return None,
         Use::Blocks | Use::Deferred | Use::Async | Use::Ordered => "script",
         Use::Module | Use::JsonModule | Use::TextModule | Use::StyleModule => "script",
         Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Prefetch => "link",

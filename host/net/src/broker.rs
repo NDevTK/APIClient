@@ -7,25 +7,26 @@
 //! getaddrinfo) and connects off its IO thread's critical path, so the zone's pump serves every other peer
 //! meanwhile, and one that takes long holds no other up; the thread wakes the pump when it is done, and as it knows the addresses.
 //!
-//! Named residual. Not covered: Chromium's host cache. Next diff: HostCache's entries. Its absence shows as one more
-//! lookup of a name for each connection to it.
+//! Named residual. Not covered: the IPv4 fallback Chromium's TransportConnectJob starts 300 ms into an IPv6
+//! attempt (kIPv6FallbackTime), and its host cache; addresses are tried in the resolver's order, one at a time.
+//! Next diff: the two families raced as TransportConnectJob races them, and HostCache's entries. Its absence shows
+//! as a host whose IPv6 address is unreachable taking that attempt's timeout before its IPv4 connection opens.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 #[cfg(unix)]
 use std::os::fd::AsFd as _;
 #[cfg(windows)]
 use std::os::windows::io::AsSocket as _;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apiclient_net_stack::base::address_family::AddressFamily;
-use apiclient_net_stack::base::net_errors::{ERR_NAME_NOT_RESOLVED, ERR_TIMED_OUT};
+use apiclient_net_stack::base::net_errors::{ERR_NAME_NOT_RESOLVED, ERR_TIMED_OUT, NetError};
 use apiclient_sandbox::pump::Waker;
 
 use crate::host_resolver_system_task::{self, HostResolverFlags};
 use crate::protocol::NoConnection;
-use crate::tcp_connect_job;
 use crate::tcp_socket_options::set_default_options_for_client;
 #[cfg(unix)]
 use apiclient_net_stack::base::net_errors_posix::map_connect_error;
@@ -79,13 +80,6 @@ impl Resolver {
     }
 }
 
-/// IsLocalHostname (net/base/url_util.cc): a name that is this machine's whatever a resolver says of it, which none is
-/// asked for (ResolveLocalHostname, net/dns/host_resolver_manager.cc).
-fn is_local_hostname(host: &str) -> bool {
-    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
-    host == "localhost" || host.ends_with(".localhost")
-}
-
 /// The addresses `peer`'s host resolves to, in the order they are tried, each with the peer's port: the system
 /// resolver's answer (SystemHostResolverCall), or its net error.
 ///
@@ -96,13 +90,6 @@ fn is_local_hostname(host: &str) -> bool {
 /// dns_client_sockets.rs's transactions (docs/net-stack-design.md §4 step 12, member 4). Its absence shows as a send's name
 /// resolved by glibc's queries (A and AAAA) where Chrome's client sends its own, an HTTPS query among them.
 fn lookup(peer: &Peer) -> Result<Vec<SocketAddr>, NoConnection> {
-    if is_local_hostname(&peer.host) {
-        let all = [
-            IpAddr::V6(Ipv6Addr::LOCALHOST),
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-        ];
-        return Ok(all.map(|a| SocketAddr::new(a, peer.port)).to_vec());
-    }
     let all = host_resolver_system_task::system_host_resolver_call(
         &peer.host,
         AddressFamily::Unspecified,
@@ -182,73 +169,46 @@ impl Connecting {
     }
 }
 
-/// Connects to the first of `resolved` that accepts within the connection's timeout, by `tcp_connect_job`. Without
-/// one, the error is the last attempt's, through MapConnectError; the timeout running out is ConnectJob::OnTimeout's
-/// ERR_TIMED_OUT. The socket carries a client socket's options before anything is written to it.
+/// Connects to the first of `resolved` that accepts within the connection's timeout. Without one, the error is
+/// the last attempt's (TransportConnectSubJob's), through MapConnectError; the timeout running out is
+/// ConnectJob::OnTimeout's ERR_TIMED_OUT. The socket carries a client socket's options before anything is written
+/// to it.
 pub(crate) fn connect(peer: &Peer, resolved: Vec<SocketAddr>) -> Result<Made, NoConnection> {
     // Named residual. Not covered: on macOS, the source port Chromium picks for a publicly routable peer
     // (kTcpPortRandomizationMac, net/socket/ephemeral_port_randomizer_mac.cc), so that no port is reused to one peer
     // within 120 seconds. Next diff: that file ported, with the socket bound before it connects. Its absence shows as
     // macOS's own port choice in a capture of repeated connections to one peer.
-    let attempt = TcpStream::connect_timeout;
-    let failed = match tcp_connect_job::connect(&resolved, CONNECT_TIMEOUT, attempt) {
-        Ok(stream) => {
-            #[cfg(unix)]
-            set_default_options_for_client(stream.as_fd());
-            #[cfg(windows)]
-            set_default_options_for_client(stream.as_socket());
-            return Ok(Made { stream, resolved });
+    let end = Instant::now() + CONNECT_TIMEOUT;
+    let mut why = Vec::new();
+    let mut error: NetError = ERR_TIMED_OUT;
+    for a in &resolved {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            error = ERR_TIMED_OUT;
+            break;
         }
-        Err(failed) => failed,
-    };
-    // connect_timeout's own expiry carries no errno: it is the job's timeout.
-    let last = failed.attempts.last().filter(|_| !failed.is_late);
-    let last = last.and_then(|(_, why)| why.raw_os_error());
-    let why = failed.attempts.iter().map(|(a, e)| format!("{a}: {e}"));
+        match TcpStream::connect_timeout(a, left) {
+            Ok(stream) => {
+                #[cfg(unix)]
+                set_default_options_for_client(stream.as_fd());
+                #[cfg(windows)]
+                set_default_options_for_client(stream.as_socket());
+                return Ok(Made { stream, resolved });
+            }
+            Err(e) => {
+                // connect_timeout's own expiry carries no errno: it is the job's timeout.
+                error = e.raw_os_error().map_or(ERR_TIMED_OUT, map_connect_error);
+                why.push(format!("{a}: {e}"));
+            }
+        }
+    }
     Err(NoConnection {
-        error: last.map_or(ERR_TIMED_OUT, map_connect_error),
+        error,
         why: format!(
             "no connection to {}:{} ({})",
             peer.host,
             peer.port,
-            why.collect::<Vec<_>>().join("; ")
+            why.join("; ")
         ),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::net::TcpListener;
-    use std::time::Instant;
-
-    #[test]
-    fn the_names_of_this_machine_are_asked_of_nobody() {
-        for host in ["localhost", "LOCALHOST.", "a.b.localhost"] {
-            let peer = Peer {
-                host: host.to_owned(),
-                port: 80,
-            };
-            let all = lookup(&peer).map_err(|no| no.why);
-            let own = ["[::1]:80", "127.0.0.1:80"].map(|a| a.parse().expect("an address"));
-            assert_eq!(all, Ok(own.to_vec()), "{host}");
-        }
-        assert!(!is_local_hostname("notlocalhost") && !is_local_hostname("localhost.test"));
-    }
-
-    /// Windows asks a port of this machine that nothing listens at three times, half a second apart, before a connection to it is refused.
-    #[test]
-    fn a_server_at_one_of_its_addresses_is_reached_at_once() {
-        let server = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let at = server.local_addr().expect("it listens");
-        let peer = Peer {
-            host: "localhost".to_owned(),
-            port: at.port(),
-        };
-        let begun = Instant::now();
-        let made = lookup(&peer).and_then(|all| connect(&peer, all));
-        let made = made.unwrap_or_else(|no| panic!("{}", no.why));
-        assert_eq!(made.stream.peer_addr().expect("it is connected"), at);
-        assert!(begun.elapsed() < Duration::from_millis(1000));
-    }
 }

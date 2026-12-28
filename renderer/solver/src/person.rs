@@ -6,6 +6,7 @@ use crate::explorer::{Explorer, Here, Waiting, Waits};
 use crate::network::Given;
 use crate::stand::Stand;
 use renderer_heap::Value;
+use renderer_page::caches::Change;
 use renderer_page::others::From;
 use renderer_page::{
     Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Key, Keys, Pages, Permits,
@@ -170,6 +171,11 @@ pub enum Input {
         key: Option<String>,
         value: Option<String>,
         by: String,
+    },
+    /// Another renderer, or the person, changed the caches of the document in this window.
+    Caches {
+        window: u32,
+        change: Change,
     },
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
@@ -342,6 +348,10 @@ impl Input {
                 window: *window,
                 all,
                 written: *written,
+            },
+            Input::Caches { window, change } => Changed::Caches {
+                window: *window,
+                change,
             },
             Input::Stored {
                 window,

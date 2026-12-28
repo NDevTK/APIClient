@@ -22,7 +22,6 @@ pub mod proxy_auth;
 pub mod server_auth;
 mod server_properties;
 pub mod stream;
-mod tcp_connect_job;
 mod tcp_socket_options;
 pub mod tls_sessions;
 pub mod web_socket;
