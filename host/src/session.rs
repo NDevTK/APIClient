@@ -1896,6 +1896,7 @@ impl Session {
                 return;
             }
             Did::HadKey { act } => return self.solving.had_key(page, act),
+            Did::HadPing { number } => return self.solving.had_ping(page, number),
             Did::LeavesKey { act } => {
                 // It had the keys all the time since, so it stands in the window that the person used last.
                 let at = self.tabs.front();
@@ -2069,6 +2070,7 @@ impl Session {
             | Did::Places { .. }
             | Did::LeavesKey { .. }
             | Did::HadKey { .. }
+            | Did::HadPing { .. }
             | Did::LeavesWheel { .. }
             | Did::Stops
             | Did::Turns { .. } => unreachable!("they were taken before"),
@@ -2279,7 +2281,44 @@ impl Session {
                 self.may_go(tab, of.expect("the box asks for it").why);
             }
             By::Leave => self.stays(tab),
+            By::Silent(page) if is_ok => self.solving.waits_for(page, Instant::now()),
+            By::Silent(page) => self.solving.gives_up(page),
         }
+    }
+
+    /// Asks the person about a page before them that does not answer, until it does. When the next one may have to be asked about.
+    fn asks_about_silent(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        let ids = self.tabs.ids().into_iter();
+        let seen = ids.map(|at| self.tabs[self.tabs.active(at)].window);
+        let (silent, next) = self.solving.silent(&seen.collect(), now);
+        for tab in self.tabs.tabs() {
+            let is_over = |of: &PageDialog| match of.by {
+                By::Silent(page) => !silent.iter().any(|of| of.page == page),
+                _ => false,
+            };
+            if self.tabs[tab].dialog.as_ref().is_some_and(is_over) {
+                self.tabs[tab].dialog = None;
+                self.is_changed(tab);
+            }
+        }
+        for of in silent {
+            let page = of.page;
+            let tab = self.tab_with(of.tab).expect("it is before the person");
+            let own = &self.tabs[tab];
+            match &own.dialog {
+                Some(dialog) if dialog.by == By::Silent(page) => {}
+                None if own.leaving.is_none() => {
+                    let own = &self.tabs[tab];
+                    let whose = of.frame.as_deref().map(|host| (host, &own.title[..]));
+                    let shown = page_dialog::waits(whose);
+                    self.shows_dialog(tab, PageDialog::of(shown, By::Silent(page)));
+                }
+                // The page stands behind another question, or is left.
+                _ => self.solving.waits_for(page, now),
+            }
+        }
+        next
     }
 
     /// The tab that a fetch is for, whose person may be asked about it: one of the document that they go to, or of the visit that they have.
@@ -2387,10 +2426,11 @@ impl Session {
                 _ => self.chooses(tab, |of| of.key(key)),
             };
         }
+        let is_waited_for = matches!(dialog.by, By::Silent(_));
         let shown = &mut dialog.shown;
         let count = shown.fields.len();
         match (&key.key[..], shown.fields.get_mut(shown.at)) {
-            ("Escape", _) => self.answers_dialog(tab, false),
+            ("Escape", _) => self.answers_dialog(tab, is_waited_for),
             ("Enter", _) | (" ", None) if is_meant => {
                 self.answers_dialog(tab, true);
             }
@@ -3099,8 +3139,8 @@ impl Session {
         {
             // An alert stays for when the person comes back, and its page goes on. So does whether the page is left. The others are over.
             match of.by {
-                By::Leave | By::Resend | By::SignIn(_) | By::Files(_) => {}
-                By::Page(_) if of.shown.may_cancel => self.closes_dialog(was),
+                By::Leave | By::Resend | By::SignIn(_) | By::Files(_) | By::Silent(_) => {}
+                By::Page(_) if of.shown.cancel.is_some() => self.closes_dialog(was),
                 By::Page(_) if std::mem::replace(&mut of.is_answered, true) => {}
                 By::Page(by) => self.solving.answers(by.root.0, by.number, None),
             }
@@ -3556,6 +3596,7 @@ impl Session {
             self.downloads_go_on();
             self.files_go_on();
             self.asks_credentials();
+            let next_silent = self.asks_about_silent();
             let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
             self.solving.ends_hidden(Instant::now());
@@ -3598,6 +3639,7 @@ impl Session {
                 next_leave,
                 next_kept,
                 next_key,
+                next_silent,
                 self.ends_by,
                 self.views.values().filter_map(View::news_at).min(),
                 self.views.values().filter_map(|view| view.tells_at).min(),

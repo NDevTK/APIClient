@@ -23,6 +23,7 @@ mod replay;
 mod requests;
 mod rows;
 mod shapes;
+mod silent;
 mod sockets;
 mod streams;
 mod windows;
@@ -85,6 +86,7 @@ use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
 use rows::{AskedFor, Solved};
+use silent::Pinged;
 use sockets::{Socket, Sockets};
 use streams::Streams;
 pub use windows::Id as WindowId;
@@ -428,6 +430,7 @@ struct Visited {
     pressed: Option<Instant>,
     /// Whether the last of these asked for the menu, until one opened by that, and if so whether it was a key.
     menu: Option<bool>,
+    pinged: Option<Pinged>,
     /// The press that it opened a window by.
     opened: Option<Instant>,
     /// The press behind which it had the person keep a file last, where it had: none is one before the first.
@@ -1385,6 +1388,7 @@ impl Solving {
             acts_size: 0,
             pressed: None,
             menu: None,
+            pinged: None,
             opened: None,
             kept_by: None,
             goes_itself: false,
@@ -1952,7 +1956,11 @@ impl Solving {
                 to: BTreeSet::new(),
             });
         }
-        self.tells(id, of, input)
+        let is_taken = self.tells(id, of, input);
+        if is_taken {
+            self.pings(id, of);
+        }
+        is_taken
     }
 
     /// The page, which is one of the browser's own, holds this from now on. Whether it is there.

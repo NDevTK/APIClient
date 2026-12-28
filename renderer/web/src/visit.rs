@@ -459,6 +459,8 @@ pub enum Happened {
     LeavesKey(u32),
     /// The page did all that it does by the keydown of this `Key::act`.
     HadKey(u32),
+    /// The page came to the `Changed::Pings` of this number.
+    HadPing(u32),
     /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
     LeavesWheel(u32),
     /// The document of the page's own window, or of one whose container is in another renderer, is loaded no further.
@@ -557,6 +559,11 @@ pub enum Changed<'a> {
     EndsFind {
         window: u32,
         selects: bool,
+    },
+    /// Who runs the page wants to know when it comes to this, which is a task as each act of the person's.
+    Pings {
+        window: u32,
+        number: u32,
     },
     /// They chose this in the menu that `Happened::Menu` had last.
     Menu(context_menu::Choice),
@@ -721,6 +728,12 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             at_root(interpreter, mem, window, |interpreter, mem| {
                 text_finder::ends_search(interpreter, mem, selects);
             });
+        }
+        Changed::Pings { window, number } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                let given = [Value::number(number.into())];
+                tasks::queue_of_person(interpreter, mem, web(interpreter.store).had_ping, given);
+            })
         }
         Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
