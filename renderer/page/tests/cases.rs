@@ -1943,6 +1943,11 @@ fn documents_without_a_window_are_as_in_chrome() {
 }
 
 #[test]
+fn a_form_has_its_controls_by_name_as_in_chrome() {
+    check("form-names");
+}
+
+#[test]
 fn live_collections_follow_the_changes_as_in_chrome() {
     check("collection-changes");
 }
