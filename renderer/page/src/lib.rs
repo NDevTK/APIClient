@@ -504,8 +504,18 @@ impl<'s> Pages<'s> {
         result
     }
 
+    /// Whether this world can be parked as it rests. While a layout is at work it goes on until that ends: a park has no boxes in it, and one
+    /// at each rest would have them begun for ever.
+    pub fn may_park(world: &World) -> bool {
+        !sheets::is_between(&world.mem)
+    }
+
     /// What a park of this world is to have beside it: the styles that it was in, which its records do not say.
     pub fn beside(&mut self, world: &mut World) -> Beside {
+        debug_assert!(
+            Self::may_park(world),
+            "a park waits for the end of the layout that has begun"
+        );
         self.interpreter.stand(&world.mem, Self::path(world));
         sheets::beside(&mut self.interpreter, &mut world.mem)
     }

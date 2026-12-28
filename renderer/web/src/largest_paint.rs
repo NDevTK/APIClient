@@ -136,7 +136,9 @@ fn has_ink(style: &Style) -> bool {
         _ => false,
     };
     let has_shadow = word(style, "text-shadow") != "none";
-    !is_clear("color") || has_shadow || !is_clear("-webkit-text-stroke-color")
+    let stroke = style.named("-webkit-text-stroke-width").number();
+    let has_stroke = stroke.is_some_and(|(wide, _)| wide > 0.0);
+    !is_clear("color") || has_shadow || has_stroke && !is_clear("-webkit-text-stroke-color")
 }
 
 /// The machine of a frame that looks for them. Paint Timing §4.1 "mark paint timing" has the texts of a box as one.

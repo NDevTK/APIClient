@@ -636,6 +636,7 @@ fn a_request_is_made_again() {
             text: text("?q=two"),
         }])
         .expect("one"),
+        replies: List::new(Vec::new()).expect("none"),
         time: 4_102_444_800_000,
         seed: 1,
         cookies: List::new(Vec::new()).expect("none"),

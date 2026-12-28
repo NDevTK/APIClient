@@ -29,6 +29,10 @@ pub enum Command {
     ReloadAnew,
     Stop,
     Location,
+    /// The address bar, for words that are looked for: IDC_FOCUS_SEARCH.
+    Search,
+    /// The list of the pages that were visited.
+    History,
     /// The text of the clipboard into what has the keys: the browser's part of an editing command, since no page reads that.
     Paste,
     /// The bar that finds words in the page, and its next place, or the one before.
@@ -70,6 +74,8 @@ impl Command {
                 ("w", _) | (_, "F4") => Command::CloseTab,
                 ("r", _) => Command::Reload,
                 ("l", _) => Command::Location,
+                ("e" | "k", _) => Command::Search,
+                ("h", _) => Command::History,
                 ("v", _) => Command::Paste,
                 ("f", _) => Command::Find,
                 ("g", _) => Command::FindNext(true),

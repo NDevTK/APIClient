@@ -34,7 +34,7 @@ mod way;
 
 pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
-pub use compose::{Composed, Input as ComposeInput, Present};
+pub use compose::{Composed, Input as ComposeInput, Present, Renewed};
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
 pub use person::{Finds, Input, Sender, Typed};

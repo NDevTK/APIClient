@@ -340,6 +340,9 @@ pub struct Web {
     /// `editing::edits`: has the tree have the changes of a command, and does one.
     pub edits: Machine,
     pub does_edit: Machine,
+    /// `editing::field_commands`, and `editing::exec`: does a command of a script.
+    pub does_in_field: Machine,
+    pub executes: Machine,
     pub turns_back: Machine,
     /// `editing::clipboard`.
     pub copies: Machine,
@@ -1360,13 +1363,20 @@ pub fn tables(is_asked: bool) -> Tables {
     );
     let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
     let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
+    let does_in_field = machine(
+        &mut tables,
+        "does_in_field",
+        2,
+        crate::editing::field_commands::does,
+    );
+    let executes = machine(&mut tables, "executes", 2, crate::editing::exec::executes);
     let turns_back = machine(
         &mut tables,
         "turns_back",
         2,
         crate::editing::edits::turns_back,
     );
-    let copies = machine(&mut tables, "copies", 1, crate::editing::clipboard::copies);
+    let copies = machine(&mut tables, "copies", 2, crate::editing::clipboard::copies);
     let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
     let selection_scrolls = machine(
         &mut tables,
@@ -1602,6 +1612,8 @@ pub fn tables(is_asked: bool) -> Tables {
         selects,
         edits,
         does_edit,
+        does_in_field,
+        executes,
         turns_back,
         copies,
         pastes,

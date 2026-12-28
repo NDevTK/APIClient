@@ -3,7 +3,7 @@
 //! unknown: a part that has none says so.
 
 use crate::field::{choice, record};
-use crate::{Credentials, Field, List, Piece, Str, Wrong, visit};
+use crate::{Bytes, Credentials, Field, List, Piece, Str, Wrong, visit};
 
 /// The most bytes of a record. One that has more is not said but as a gap.
 pub const LONGEST: usize = 2 * 1024 * 1024;
@@ -38,6 +38,7 @@ record! {
         pub number: u32,
         pub record: u32,
         pub inputs: List<ComposeInput, 4096>,
+        pub replies: List<Renewed, 256>,
         /// The time now, in milliseconds since 1970, and what the page draws its random numbers of.
         pub time: u64,
         pub seed: u64,
@@ -58,15 +59,26 @@ record! {
     }
 }
 
+record! {
+    /// What a server answers now to the request of another record, as far as a script of the document may read it.
+    pub struct Renewed {
+        pub record: u32,
+        pub address: Text,
+        pub status: u32,
+        pub headers: List<visit::Header, 1024>,
+        pub body: Bytes<LONGEST>,
+    }
+}
+
 choice! {
     pub enum Composed {
         /// The request, and which of its runs are others than those of the record, by their numbers.
         Same { record: Record, changed: List<u32, { LONGEST / 5 }>, } = 1,
         /// The page asked for something else there.
         Other { record: Record, } = 2,
-        /// The path never came there, and this is the question that it answered otherwise than that of the record did.
+        /// The path ended, or was stopped, before it came there, and this is the question that it answered otherwise than that of the record did.
         Left { question: Option<u32>, } = 3,
-        /// It never came there though it answered alike. The record whose reply it waited for, if it did.
+        /// The same, though it answered alike. The record whose reply it waited for, if it did.
         Ended { needs: Option<u32>, } = 4,
         /// What the record was made of is not here, or the request is longer than a message lets it be.
         Gone = 5,
@@ -181,6 +193,8 @@ record! {
         /// None for a reply that was made up where the record names only values in it: the rest is nobody's.
         pub texts: Option<TextsOf>,
         pub bound: Bound,
+        /// Of a reply, the record of the request that it is to, if that was said.
+        pub reply_to: Option<u32>,
     }
 }
 
@@ -786,6 +800,7 @@ mod tests {
                     },
                 }),
                 bound: Bound::Something,
+                reply_to: Some(1),
             }])
             .unwrap(),
             method: runs(vec![run(Some("PUT"), Vec::new())]),

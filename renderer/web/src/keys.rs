@@ -384,7 +384,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             }
             let is_far = of.keys.control || of.keys.meta;
             if let Some(is_cut) = of.copies() {
-                return s.run_last(web(store).copies, [Value::boolean(is_cut)]);
+                return s.run_last(web(store).copies, [Value::boolean(is_cut), Value::FALSE]);
             }
             if is_far && !of.keys.alt && of.key.eq_ignore_ascii_case("a") {
                 return s.run_last(web(store).selects_all, [Value::object(at)]);
