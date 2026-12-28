@@ -492,6 +492,8 @@ record! {
         pub bar: u32,
         /// It begins at the field's right side.
         pub is_rtl: bool,
+        /// The keys and what the pointer does elsewhere are the page's while it is open: the suggestions of a field that is written in.
+        pub is_loose: bool,
     }
 }
 
