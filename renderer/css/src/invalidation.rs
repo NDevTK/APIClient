@@ -110,15 +110,15 @@ pub(crate) struct Ask<'a> {
 impl Invalidation {
     /// Takes in what a selector asks from its part `parts.start` on.
     pub fn put(&mut self, ask: &Ask<'_>, parts: Range<u32>) {
-        let mut open = vec![(parts, To::Itself, Key::Any)];
-        while let Some((parts, mut to, mut key)) = open.pop() {
+        let mut open = vec![(parts, To::Itself, vec![Key::Any])];
+        while let Some((parts, mut to, mut keys)) = open.pop() {
             let parts = &ask.all.parts[parts.start as usize..parts.end as usize];
             for compound in parts.split_inclusive(|part| matches!(part, Simple::Combinator(_))) {
-                key = own_key(ask.all, compound).unwrap_or(key);
+                keys = own_keys(ask.all, compound).unwrap_or(keys);
                 for part in compound {
-                    if let Some(list) = self.part(ask, *part, to, key) {
+                    if let Some(list) = self.part(ask, *part, to, &keys) {
                         let each = ask.all.of(list).iter();
-                        open.extend(each.map(|one| (one.start..one.end, to, key)));
+                        open.extend(each.map(|one| (one.start..one.end, to, keys.clone())));
                     }
                 }
                 to = match compound[compound.len() - 1] {
@@ -138,7 +138,7 @@ impl Invalidation {
                     compound.last(),
                     Some(Simple::Combinator(Combinator::Pseudo))
                 ) {
-                    key = Key::Any;
+                    keys = vec![Key::Any];
                 }
             }
         }
@@ -151,7 +151,7 @@ impl Invalidation {
     }
 
     /// What one part asks, or the list in it that is asked of the same element.
-    fn part(&mut self, ask: &Ask<'_>, part: Simple, to: To, key: Key) -> Option<ListId> {
+    fn part(&mut self, ask: &Ask<'_>, part: Simple, to: To, keys: &[Key]) -> Option<ListId> {
         let inherited = |this: &mut Invalidation, name: Name| {
             let ways = this.facts.entry(Key::Attribute(name)).or_default();
             ways.add(To::Below { near: false }, ask.subject);
@@ -169,7 +169,7 @@ impl Invalidation {
             Simple::Not(list) | Simple::Nesting(list) => return Some(list),
             Simple::Has(list) => {
                 if looks_within(ask.all, list) {
-                    self.above(ask, to, key);
+                    self.above(ask, to, keys);
                 } else {
                     Subjects::add(&mut self.anywhere, ask.subject);
                 }
@@ -194,14 +194,14 @@ impl Invalidation {
                     Subjects::add(&mut self.forms, ask.subject);
                 }
                 // It goes up from the element that has the focus, which the change is noted of.
-                State::FocusWithin => self.above(ask, to, key),
+                State::FocusWithin => self.above(ask, to, keys),
                 State::ReadOnly | State::ReadWrite => {
                     inherited(self, Name::CONTENTEDITABLE);
-                    self.state(ask, to, key);
+                    self.state(ask, to, keys);
                 }
-                _ => self.state(ask, to, key),
+                _ => self.state(ask, to, keys),
             },
-            Simple::Custom(_) => self.state(ask, to, key),
+            Simple::Custom(_) => self.state(ask, to, keys),
             _ => {}
         }
         None
@@ -214,18 +214,20 @@ impl Invalidation {
         }
     }
 
-    fn above(&mut self, ask: &Ask<'_>, to: To, key: Key) {
-        let above = self.above.entry(key).or_default();
-        if to == To::Itself {
-            Subjects::add(&mut above.itself, ask.subject);
-        } else {
-            above.ways.add(to, ask.subject);
+    fn above(&mut self, ask: &Ask<'_>, to: To, keys: &[Key]) {
+        for key in keys {
+            let above = self.above.entry(*key).or_default();
+            if to == To::Itself {
+                Subjects::add(&mut above.itself, ask.subject);
+            } else {
+                above.ways.add(to, ask.subject);
+            }
         }
     }
 
-    fn state(&mut self, ask: &Ask<'_>, to: To, key: Key) {
-        if to != To::Itself {
-            self.states.entry(key).or_default().add(to, ask.subject);
+    fn state(&mut self, ask: &Ask<'_>, to: To, keys: &[Key]) {
+        for key in keys.iter().filter(|_| to != To::Itself) {
+            self.states.entry(*key).or_default().add(to, ask.subject);
         }
     }
 }
@@ -251,21 +253,23 @@ fn looks_within(all: &Selectors, list: ListId) -> bool {
     })
 }
 
-/// What an element that the compound matches has, and few others.
-fn own_key(all: &Selectors, compound: &[Simple]) -> Option<Key> {
+/// Of these an element that the compound matches has one, and few others do.
+fn own_keys(all: &Selectors, compound: &[Simple]) -> Option<Vec<Key>> {
+    let is_said = |key: &Key| !matches!(key, Key::State(_) | Key::Host);
     let of = |part: &Simple| match *part {
         Simple::Is(list) | Simple::Where(list) | Simple::Nesting(list) => {
-            let [one] = all.of(list) else { return None };
-            let mut parts = all.parts(*one).iter();
-            // The names that its own subject has, and no list in it.
-            let own = parts.by_ref();
-            let own = own.take_while(|part| !matches!(part, Simple::Combinator(_)));
-            own.filter_map(|part| Key::of(all, *part))
-                .min_by_key(|key| key.rank())
+            let each = all.of(list).iter().map(|one| {
+                // The names that its own subject has, and no list in it.
+                let own = all.parts(*one).iter();
+                let own = own.take_while(|part| !matches!(part, Simple::Combinator(_)));
+                let own = own.filter_map(|part| Key::of(all, *part)).filter(is_said);
+                own.min_by_key(|key| key.rank())
+            });
+            each.collect::<Option<Vec<Key>>>()
+                .filter(|all| !all.is_empty())
         }
-        part => Key::of(all, part),
+        part => Key::of(all, part).filter(is_said).map(|key| vec![key]),
     };
-    let keys = compound.iter().filter_map(of);
-    let keys = keys.filter(|key| !matches!(key, Key::State(_) | Key::Host));
-    keys.min_by_key(|key| key.rank())
+    let rank = |keys: &Vec<Key>| keys.iter().map(|key| key.rank()).max();
+    compound.iter().filter_map(of).min_by_key(rank)
 }

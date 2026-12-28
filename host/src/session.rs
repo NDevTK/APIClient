@@ -2,15 +2,16 @@
 //! the person, and the records of both. Everything of it happens on one thread, in the order that the pump reports it, and
 //! nothing of it waits in place: a page, a server and the person are each taken when they have something.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Dialog, Did, Hints, How, Input, Key as OfKey,
-    Keys, LONGEST, Menu, Opens, Owner, Picks, Policy, Size, Stores, Target, Window, Within, Zoom,
+    Keys, LONGEST, Menu, Opens, Owner, Picks, Pointer, Policy, Size, Stores, Target, Window,
+    Within, Zoom,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -180,6 +181,16 @@ struct Closed {
 /// How many of them there are at the most: TabRestoreServiceHelper's kMaxEntries.
 const CLOSED: usize = 25;
 
+/// How long what is new of the solver waits while more of it comes: each time the window and the panel are drawn. What the person does is
+/// shown at once.
+const NEWS: Duration = Duration::from_millis(250);
+
+/// So many times as long as the panel took for the last of it, at least: it has its time for the person first.
+const BESIDE: u32 = 4;
+
+/// How long a reading of the machine's free memory holds.
+const READING: Duration = Duration::from_millis(100);
+
 /// What the window shows, and what the person does in it.
 struct View {
     link: Link,
@@ -195,8 +206,25 @@ struct View {
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
     areas: [[u32; 2]; 3],
     display: Option<Display>,
-    /// Whether another state than the one shown last is to be shown.
+    /// Whether another state than the one shown last is to be shown, and the same of the panel's, which waits until that has drawn its last.
     changed: bool,
+    is_panel_due: bool,
+    /// Something is new of the solver alone, and when that was shown last: see `NEWS`.
+    has_news: bool,
+    told: Instant,
+    /// How long the panel's page took for the last state that it was given, and when it was given one that it is not through with.
+    took: Duration,
+    given: Option<Instant>,
+    /// How much was done to the panel's page as the person pressed in it last, while that is not through with it; and what they did in the panel
+    /// since, which is for what the press leads to.
+    pressed: Option<u32>,
+    later: VecDeque<InPanel>,
+}
+
+/// What the person did in the panel.
+enum InPanel {
+    Key(Key),
+    Pointer(Root, Pointer),
 }
 
 /// What a document wrote to its storage, as `Did::Stored` has it.
@@ -259,6 +287,8 @@ pub struct Session {
     sign_ins: Vec<(TabId, FetchId, SignIn, AuthChallengeInfo)>,
     /// The documents of tabs that wait for those before them.
     next: Vec<Follows>,
+    /// What memory there was for more, and when.
+    room: Option<(Instant, u64)>,
     /// The person closed the window, and no page has them stay.
     is_over: bool,
     /// When the session ends then, whatever a page has left to do.
@@ -268,6 +298,20 @@ pub struct Session {
 }
 
 impl View {
+    /// When what is new is to be shown.
+    fn news_at(&self) -> Option<Instant> {
+        self.has_news
+            .then(|| self.told + NEWS.max(BESIDE * self.took))
+    }
+
+    /// Notes how long the panel's page took for what it was given last, once it is through with it.
+    fn is_through(&mut self, solving: &Solving) {
+        let is_ready = self.panel_page.own.is_ready(solving);
+        if let Some(given) = self.given.take_if(|_| is_ready) {
+            self.took = given.elapsed();
+        }
+    }
+
     fn toggle_panel(&mut self) {
         self.is_panel_open ^= true;
         self.panel_width.shuts(!self.is_panel_open);
@@ -431,6 +475,7 @@ impl Session {
             view: None,
             sign_ins: Vec::new(),
             next: Vec::new(),
+            room: None,
             is_over: false,
             ends_by: None,
             singleton: None,
@@ -468,6 +513,13 @@ impl Session {
             areas: [[0; 2]; 3],
             display: None,
             changed: true,
+            is_panel_due: false,
+            has_news: false,
+            told: Instant::now(),
+            took: Duration::ZERO,
+            given: None,
+            pressed: None,
+            later: VecDeque::new(),
         });
     }
 
@@ -2466,12 +2518,17 @@ impl Session {
         let shown = self.tabs[self.tabs.active()].solved;
         let shown = shown.map(|(page, _)| self.solving.solves(page));
         self.solving.end_done(shown);
-        let room = platform::commit_room();
+        let now = Instant::now();
+        let read = self.room.filter(|(at, _)| now < *at + READING);
+        let (_, room) = *self
+            .room
+            .insert(read.unwrap_or_else(|| (now, platform::commit_room())));
         self.solving
             .begin_late(&self.pump, room.saturating_sub(RESERVE));
         let is_short = room < RESERVE || self.solving.is_short(room - RESERVE);
         if is_short && self.solving.end_one(shown) {
             // The room comes back as the process ends.
+            self.room = None;
             return;
         }
         let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
@@ -2580,8 +2637,8 @@ impl Session {
             self.fold();
             self.take_person();
             self.aborts();
+            self.show_panel();
             if let Some(view) = &mut self.view {
-                view.panel_page.goes_on(&mut self.solving);
                 view.title_page.goes_on(&mut self.solving);
             }
             self.give_work();
@@ -2595,6 +2652,7 @@ impl Session {
                 next_run,
                 next_leave,
                 self.ends_by,
+                self.view.as_ref().and_then(View::news_at),
             ];
             let due = due.into_iter().flatten().min();
             let waits = !self.waiting.is_empty()
@@ -2726,6 +2784,7 @@ impl Session {
 
     /// Takes what the person did since the last turn, one act after what follows from the one before it.
     fn take_person(&mut self) {
+        self.panel_acts();
         while let Some(act) = self.view.as_ref().and_then(|v| v.link.acts.try_recv().ok()) {
             self.act(act);
             self.follow();
@@ -2740,13 +2799,14 @@ impl Session {
             return;
         };
         let page = self.tabs[self.tabs.active()].history.current_url();
-        view.changed |= view.panel.turn(
+        view.has_news |= view.panel.turn(
             &mut self.store,
             &mut self.zone,
             &self.speakers,
             page,
             solver,
         );
+        view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
         for (n, leaving) in view.panel.take_sends() {
             let fetch = match leaving {
                 Leaving::First(mut request, site) => {
@@ -2810,19 +2870,27 @@ impl Session {
             PersonAct::Sees(sees) => self.solving.sees(&sees),
             PersonAct::Picker(act) => self.solving.picked(act),
             PersonAct::Page(root, pointer) => {
+                let is_panel = view.panel_page.own.page() == Some(root.0);
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     let tab = self.tabs.active();
                     self.tabs[tab].editing = None;
                     if let Some(find) = &mut self.tabs[tab].find {
                         find.has_keys = false;
                     }
-                    view.is_in_page = view.panel_page.own.page() != Some(root.0);
+                    view.is_in_page = !is_panel;
                     if view.is_in_page {
                         view.panel.leave_field();
                     }
                     view.changed = true;
                 }
-                self.solving.person(root, Input::Pointer { pointer });
+                let is_first = view.later.is_empty()
+                    && (view.pressed.is_none() || !matches!(pointer.act, OfPointer::Press { .. }));
+                if is_panel && !is_first {
+                    view.later.push_back(InPanel::Pointer(root, pointer));
+                    self.panel_acts();
+                } else {
+                    self.has_pointer(root, pointer);
+                }
             }
             PersonAct::Menu(number, does) => {
                 let menu = self.menu.take_if(|(own, ..)| *own == number);
@@ -3125,11 +3193,54 @@ impl Session {
             }
         } else {
             let view = self.view.as_mut().expect("just seen");
-            // One that the panel has no use for scrolls its document.
-            if !(key.pressed && view.panel.key(key))
-                && let (Some(page), Some(key)) = (view.panel_page.own.page(), keyed(key))
-            {
-                self.solving.key((page, solving::DOCUMENT), key, None);
+            view.later.push_back(InPanel::Key(key.clone()));
+            self.panel_acts();
+        }
+    }
+
+    /// The page has this of the pointer.
+    fn has_pointer(&mut self, root: Root, pointer: Pointer) {
+        let is_button = matches!(
+            pointer.act,
+            OfPointer::Press { .. } | OfPointer::Release { .. }
+        );
+        self.solving.person(root, Input::Pointer { pointer });
+        let view = self.view.as_mut().expect("the person acts in a window");
+        if is_button && view.panel_page.own.page() == Some(root.0) {
+            view.pressed = Some(self.solving.inputs(root.0));
+        }
+    }
+
+    /// The panel has what waits, in its order: each once its page has said what the last press before it is for, and one of the pointer once what
+    /// that led to is before the person.
+    fn panel_acts(&mut self) {
+        if let Some(view) = &mut self.view {
+            view.is_through(&self.solving);
+        }
+        while let Some(view) = &mut self.view
+            && let Some(first) = view.later.front()
+        {
+            let page = view.panel_page.own.page();
+            if let (Some(inputs), Some(page), true) = (view.pressed, page, view.is_panel_open) {
+                let is_drawn = !view.changed && !view.is_panel_due && view.given.is_none();
+                if !self.solving.is_through(page, inputs)
+                    || matches!(first, InPanel::Pointer(..)) && !is_drawn
+                {
+                    return;
+                }
+            }
+            view.pressed = None;
+            match view.later.pop_front().expect("just seen") {
+                InPanel::Key(key) => {
+                    view.changed = true;
+                    // One that the panel has no use for scrolls its document.
+                    if !(key.pressed && view.panel.key(&key))
+                        && let (Some(page), Some(key)) = (page, keyed(&key))
+                    {
+                        self.solving.key((page, solving::DOCUMENT), key, None);
+                    }
+                }
+                InPanel::Pointer(root, pointer) => self.has_pointer(root, pointer),
             }
         }
     }
@@ -3313,12 +3424,31 @@ impl Session {
         }
     }
 
+    /// Hands the panel its state, once it is through with the one before: what changes meanwhile is drawn at once.
+    fn show_panel(&mut self) {
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        view.is_through(&self.solving);
+        let own = (&self.pump, &mut self.solving);
+        let is_due = view.is_panel_due && view.is_panel_open;
+        if is_due && view.panel_page.is_ready(own, (view.areas[1], view.scale())) {
+            let state = view
+                .panel
+                .state(&self.store, &mut self.zone, &self.speakers);
+            view.panel_page.show(&mut self.solving, state);
+            view.is_panel_due = false;
+            view.given = Some(Instant::now());
+        }
+    }
+
     /// Hands the window what it is to show, where that is not what it shows.
     fn show_state(&mut self) {
         let Some(view) = self.view.as_mut().filter(|view| view.changed) else {
             return;
         };
-        view.changed = false;
+        (view.changed, view.is_panel_due) = (false, true);
+        (view.has_news, view.told) = (false, Instant::now());
         let active = self.tabs.active();
         let dialog = self.tabs[active].dialog.as_mut().map(|of| {
             of.is_shown(Instant::now());
@@ -3330,15 +3460,9 @@ impl Session {
             (Page::None, Some(_)) => Page::Crashed,
             (page, _) => page.clone(),
         };
-        let panel = view.panel.state(&self.store, &self.zone, &self.speakers);
-        let [findings, requests, ..] = panel.counts.map(|(held, _)| held);
-        let is_early = panel.solver.is_early();
+        let [findings, requests, ..] = view.panel.counts().map(|(held, _)| held);
+        let is_early = view.panel.solver().is_early();
         let is_panel_gone = view.panel_page.own.is_gone();
-        if view.is_panel_open {
-            let own = (&self.pump, &mut self.solving);
-            view.panel_page
-                .show(own, panel, (view.areas[1], view.scale()));
-        }
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.all();
         let mut tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();

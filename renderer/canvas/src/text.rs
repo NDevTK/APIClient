@@ -78,12 +78,12 @@ impl Set {
                 let place = |[x, y]: [f32; 2]| origin + self.rest.map(Point::new(x, y));
                 let more = self.more(face);
                 if more <= 0.0 {
-                    return Some(Glyph::Outline(path(pieces, place)));
+                    return Some(Glyph::Outline(path(&pieces, place)));
                 }
                 // As wide as that of the size that it has, in the one that it is drawn in.
                 let size = if self.is_masked { self.own } else { LARGE };
                 let more = face.made().thicker(size) * self.size / size;
-                let path = path(pieces, |[x, y]| Point::new(x, y));
+                let path = path(&pieces, |[x, y]| Point::new(x, y));
                 let onto = Matrix {
                     e: origin.x,
                     f: origin.y,
@@ -127,7 +127,7 @@ impl Set {
         let Drawing::Outline(pieces) = face.drawing(glyph, self.own) else {
             return None;
         };
-        let path = path(pieces, |[x, y]| Point::new(x, y));
+        let path = path(&pieces, |[x, y]| Point::new(x, y));
         let onto = Matrix {
             e: origin.x,
             f: origin.y,
@@ -164,10 +164,10 @@ pub fn thick(path: &Path, width: f32) -> Path {
 }
 
 /// An outline with each of its points where `place` has it.
-fn path(pieces: Vec<Piece>, place: impl Fn([f32; 2]) -> Point) -> Path {
+fn path(pieces: &[Piece], place: impl Fn([f32; 2]) -> Point) -> Path {
     let mut path = Path::new();
     for piece in pieces {
-        match piece {
+        match *piece {
             Piece::Move(to) => path.move_to(place(to)),
             Piece::Line(to) => path.line_to(place(to)),
             Piece::Quad(points) => path.go(Step::Quadratic(points.map(&place))),

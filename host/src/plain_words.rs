@@ -2,12 +2,14 @@
 //! every tab. The renderer's own name of a source stands wherever this table does not know it.
 
 use apiclient_view::surface::{InputClass, Provenance, RequestPart};
-use apiclient_view::unknown::{How, Unknown};
+use apiclient_view::unknown::{How, Span, Stands, Unknown, Why};
 
 /// How the solver came to know a record.
 pub fn provenance(p: Provenance) -> &'static str {
     match p {
-        Provenance::Observed => "the page did it itself on this visit",
+        Provenance::Observed => {
+            "the page's code comes to it with nothing forced, which is no word that it was sent"
+        }
         Provenance::Derived => "computed by running the page's code",
         Provenance::Forced => "computed on a path this visit's checks turned away from",
     }
@@ -67,6 +69,10 @@ const STATUS: &str = "status of ";
 /// What the name of the arguments of a function that nothing was seen to call has before the function and its place.
 const ARGUMENTS: &str = "arguments of ";
 
+/// What the name of a field has before it, of what a person writes there or chooses.
+const TYPED: &str = "typed in ";
+const CHOSEN: &str = "chosen in ";
+
 /// The function without its place.
 fn called(function: &str) -> &str {
     function.split(" at ").next().unwrap_or(function)
@@ -100,6 +106,12 @@ pub fn source(name: &str, origin: &str) -> String {
     }
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("what `{}` is called with", called(function));
+    }
+    if let Some(field) = name.strip_prefix(TYPED) {
+        return format!("what a person types in {field}");
+    }
+    if let Some(field) = name.strip_prefix(CHOSEN) {
+        return format!("what a person chooses in {field}");
     }
     let saved = ["localStorage.", "sessionStorage."];
     if let Some(key) = saved.iter().find_map(|area| name.strip_prefix(area)) {
@@ -140,6 +152,10 @@ pub fn short_source(name: &str, origin: &str) -> String {
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("argument of `{}`", called(function));
     }
+    let filled = [TYPED, CHOSEN];
+    if let Some(field) = filled.iter().find_map(|how| name.strip_prefix(how)) {
+        return format!("field {field}");
+    }
     let saved = ["localStorage.", "sessionStorage."];
     if let Some(key) = saved.iter().find_map(|area| name.strip_prefix(area)) {
         return format!("saved `{key}`");
@@ -171,9 +187,10 @@ pub fn sources(names: &[String], origin: &str) -> String {
 /// What was read from the source of this name, at this way into it where it is JSON.
 pub fn read(name: &str, path: &[String], how: How, origin: &str) -> String {
     let from = source(name, origin);
-    let from = match path.is_empty() {
-        true => from,
-        false => format!("{from}, field {}", path.join(".")),
+    let from = match (name, path) {
+        (_, []) => from,
+        ("document.cookie", [cookie]) => format!("the page's cookie `{cookie}`"),
+        _ => format!("{from}, field {}", path.join(".")),
     };
     match how {
         How::Same | How::Decoded => from,
@@ -194,6 +211,47 @@ pub fn unknown(of: &Unknown, origin: &str) -> String {
     match all.is_empty() {
         true => "computed by the page's code".to_owned(),
         false => all.join(", and "),
+    }
+}
+
+/// Why a value stands for one that is not known.
+fn stands(why: &Why) -> String {
+    match why {
+        Why::Elsewhere(said) => format!("as in {said}"),
+        Why::Asked => "the page compares it with this".to_owned(),
+        Why::Page(place) => format!("the page's code has it at {place}"),
+        Why::Server(None) => "it stands for an identifier that the server gives".to_owned(),
+        Why::Server(Some(lists)) => {
+            format!("it stands for an identifier that the server gives: {lists} lists them")
+        }
+        Why::Made => "made up, to be replaced".to_owned(),
+    }
+}
+
+/// What is known of an object that the page's code is given whole.
+pub const OPEN: &str = "an object that the caller makes; its fields are not known";
+/// The same of one of which some fields are known.
+pub const MORE: &str = "and more that the caller makes";
+
+/// A name or a value of a query as a person reads it (URL §5.1 application/x-www-form-urlencoded parsing), or as it is written where that is no
+/// text.
+pub fn decoded(written: &str) -> String {
+    let bytes = url::percent::decode(written.as_bytes(), true);
+    String::from_utf8(bytes).unwrap_or_else(|_| written.to_owned())
+}
+
+/// What becomes of a parameter that the page sends only where it has one.
+pub const LEFT_OUT: &str = "left out, as by the page where it has none";
+
+/// Where a value comes from, and why that stands for it where it is not known.
+pub fn from_and_why(from: String, spans: &[Span]) -> String {
+    with_why(from, spans.iter().find_map(|of| of.stands.as_ref()))
+}
+
+pub fn with_why(from: String, of: Option<&Stands>) -> String {
+    match of {
+        Some(of) => format!("{from}; {}", stands(&of.why)),
+        None => from,
     }
 }
 
@@ -228,6 +286,8 @@ mod tests {
                 "localStorage.token",
                 "what the page saved in the browser as `token`",
             ),
+            ("typed in mail", "what a person types in mail"),
+            ("chosen in role", "what a person chooses in role"),
             ("something.new", "`something.new`"),
         ] {
             assert_eq!(source(name, "http://a.test"), words, "{name}");
@@ -255,6 +315,8 @@ mod tests {
         );
         let query = read("location.search", &[], How::Made);
         assert_eq!(of(vec![user.clone()]), "the reply of /me, field user.role");
+        let cookie = read("document.cookie", &["xsrf"], How::Same);
+        assert_eq!(of(vec![cookie]), "the page's cookie `xsrf`");
         assert_eq!(
             of(vec![user, query]),
             "the reply of /me, field user.role, and computed from the query of the page's address"
