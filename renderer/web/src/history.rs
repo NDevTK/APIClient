@@ -403,7 +403,12 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
         _ => &target,
     };
     let is_alone = is_hidden || opens_alone || features.has("noopener");
-    let opened = (!is_alone).then(|| auxiliary::opens(s.interpreter, s.mem, name, popup));
+    let whole = text::whole(store, s.mem, to).to_string();
+    let goes = whole.split(['?', '#']).next() != Some("about:blank");
+    let opened = (!is_alone).then(|| {
+        let of = (name, goes);
+        auxiliary::opens(s.interpreter, s.mem, of, popup)
+    });
     let aim = Aim {
         window: if name.is_empty() { "_blank" } else { name }.to_owned(),
         is_alone,
@@ -417,8 +422,7 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
         request::ask(s.interpreter, s.mem, r);
         return Next::Return(Value::NULL);
     };
-    let is_blank = text::whole(store, s.mem, to).to_string();
-    if is_blank.split(['?', '#']).next() != Some("about:blank") {
+    if goes {
         frames::navigate(s.interpreter, s.mem, frame, r);
     }
     Next::Return(frames::global(s.interpreter, s.mem, frame))
@@ -866,7 +870,7 @@ pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
             true => "",
             false => &aim.window,
         };
-        let opens = || auxiliary::opens(s.interpreter, s.mem, name, None);
+        let opens = || auxiliary::opens(s.interpreter, s.mem, (name, true), None);
         (!is_apart).then(opens).flatten()
     }) else {
         let flags = frames::flags(s.interpreter, s.mem);
