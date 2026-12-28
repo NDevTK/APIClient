@@ -56,7 +56,8 @@ use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
     Act, Bounds, Browser, Changed, Clip, Entry, File, Framing, Happened, Hints, How, Key, Keys,
-    Load, Navigated, NavigationType, Noted, Pointer, Sizes, TextPiece, Timing, Visit, Window,
+    Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Sizes, TextPiece, Timing,
+    Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -1068,7 +1069,6 @@ impl<'s> Pages<'s> {
 
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
-        let _zs = renderer_base::zz::scope(0);
         self.interpreter.stand(&world.mem, Self::path(world));
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);

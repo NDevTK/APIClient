@@ -19,6 +19,7 @@ use renderer_js::property::Key;
 use renderer_js::spot::{self, Sort, Spot};
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{self, Question, as_unknown};
+use renderer_page::source::replied;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -683,9 +684,14 @@ impl Explorer<'_> {
     }
 
     /// The answer for an argument of such a call, or a member of one, of which nothing is known: that it is there. Whoever calls the function gives it
-    /// what it takes, and a request has all its parts then.
-    pub(crate) fn is_given(&self, way: &Way, question: Question) -> Option<bool> {
-        let (store, mem) = (self.store, &self.world.mem);
+    /// what it takes, and a request has all its parts then. A reply that is made up for the visitor who was here before is as full: they have
+    /// something, and a list of theirs one element.
+    pub(crate) fn is_given(&self, here: &Here, question: Question) -> Option<bool> {
+        let (store, mem, way) = (self.store, &self.world.mem, &here.way);
+        let is_full = |source: Name| {
+            let name = store.text(source).to_string();
+            is_arguments(&name) || way.is_kept && replied(&name).is_some()
+        };
         let is_open = |v: Value| {
             let spot = spot::of(mem, v);
             // A list has one element, an object no member more than the page asks for and no function, and none is inside of another of its name.
@@ -708,13 +714,20 @@ impl Explorer<'_> {
                 return false;
             };
             let source = as_unknown(whole).and_then(|of| mem.get(of).source());
-            let source = source.filter(|of| is_arguments(&store.text(*of).to_string()));
+            let source = source.filter(|of| is_full(*of));
             // One that was put there, as the path of the other answer has it, is asked for itself.
             let is_there = |of: &Source| {
                 let held: Vec<u16> = of.held.units().collect();
                 json::at(&held, &pointer).is_some()
             };
-            source.is_some_and(|source| !way.source(source).is_some_and(is_there))
+            let is_open = |of: &Source| of.is_made && !is_there(of);
+            let lacks = |source: Name| {
+                let member = store.name(&format!("{} {pointer}", store.text(source)));
+                way.lacks.get(member.0).is_some()
+            };
+            source.is_some_and(|source| {
+                way.source(source).is_none_or(is_open) && !(way.is_kept && lacks(source))
+            })
         };
         let is_none = |v| matches!(v, Value::UNDEFINED | Value::NULL);
         let (question, negated) = unknown::behind(store, mem, question);

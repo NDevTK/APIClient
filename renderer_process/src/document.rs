@@ -451,8 +451,14 @@ impl<'s> Document<'s> {
         }
     }
 
-    /// The next bytes of what the person pastes.
-    pub fn pasted(&mut self, at: u32, bytes: &[u8], last: bool) {
+    /// The next bytes of what the person pastes, or of what a document reads from the clipboard under a number.
+    pub fn pasted(
+        &mut self,
+        (document, at): (Number, u32),
+        read: Option<u32>,
+        bytes: &[u8],
+        last: bool,
+    ) {
         self.pasted.extend_from_slice(bytes);
         if last {
             let bytes = std::mem::take(&mut self.pasted);
@@ -462,7 +468,18 @@ impl<'s> Document<'s> {
                 html: clip.html.map(|html| html.to_string()),
                 part: clip.part,
             };
-            self.does(at, Input::Pastes(clip));
+            let window = self.beside.get(&document).map_or(0, |of| of.window);
+            self.does(
+                at,
+                match read {
+                    None => Input::Pastes(clip),
+                    Some(number) => Input::HasClipboard {
+                        window,
+                        number,
+                        clip: Some(clip),
+                    },
+                },
+            );
         }
     }
 
@@ -646,10 +663,7 @@ impl<'s> Document<'s> {
         if let Some((at, since)) = told {
             explorer.clock(f64::from(at) + since.elapsed().as_secs_f64() * 1000.0);
         }
-        let zz = renderer_base::zz::scope(16);
         let waits = explorer.turn(quantum);
-        drop(zz);
-        let _z = renderer_base::zz::scope(18);
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let ended = explorer.ended.drain(..);
         let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));

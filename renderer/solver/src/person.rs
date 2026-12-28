@@ -8,8 +8,8 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Pointer, TextPiece,
-    Visit, Window,
+    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Permits, Pointer,
+    TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -70,6 +70,17 @@ pub enum Input {
     PickerRefused(u32),
     /// See `Changed::Pastes`.
     Pastes(Clip),
+    /// See `Changed::Reads`.
+    HasClipboard {
+        window: u32,
+        number: u32,
+        clip: Option<Clip>,
+    },
+    /// See `Changed::Permits`.
+    Permits {
+        window: u32,
+        now: Permits,
+    },
     /// See `Changed::Finds`, and the two behind it.
     Finds {
         window: u32,
@@ -196,6 +207,19 @@ impl Input {
                 size: *size,
             },
             Input::Pastes(clip) => Changed::Pastes(clip),
+            Input::HasClipboard {
+                window,
+                number,
+                clip,
+            } => Changed::Reads {
+                window: *window,
+                number: *number,
+                clip: clip.as_ref(),
+            },
+            Input::Permits { window, now } => Changed::Permits {
+                window: *window,
+                now: *now,
+            },
             Input::Finds {
                 window,
                 number,
@@ -345,15 +369,22 @@ impl Explorer<'_> {
     /// So much time has gone by outside of the page, in milliseconds since it began: what a person has the visit before them for, and how
     /// long a request may have had no answer.
     pub fn clock(&mut self, at: f64) {
-        self.gone = self.gone.max(at);
+        self.gone = self.gone.max(self.told_as(at));
         match self.person {
             Some(_) => self.wakes(),
             None => self.wakes_late(),
         }
     }
 
+    /// The moment nearest to this one that the page's clock can show: that counts from 1970, and by its numbers what is due now is so by both.
+    fn told_as(&self, at: f64) -> f64 {
+        let start = self.pages.interpreter.start;
+        (start + at) - start
+    }
+
     /// The person does this now, so many milliseconds after the page began.
     pub fn does(&mut self, at: f64, input: Input) {
+        let at = self.told_as(at);
         let person = self.person.as_mut();
         let person = person.expect("a person has the visit before them alone");
         person.told = person.told.max(at);
@@ -390,7 +421,8 @@ impl Explorer<'_> {
         let own = own.map(|(at, next)| (at.max(now), next));
         let due = own.map(|(at, _)| at);
         person.due = due;
-        let moves = self.moves_at().map(|at| (at, Next::Moves));
+        let moves = self.moves_at();
+        let moves = moves.map(|at| (self.told_as(at), Next::Moves));
         let first = moves.or(own);
         let Some((at, next)) = first.filter(|(at, _)| *at <= self.gone) else {
             self.visit_at = due.map_or(self.gone, |due| due.min(self.gone));

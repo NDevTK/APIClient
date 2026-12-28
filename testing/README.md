@@ -13,7 +13,7 @@ out/apiclient-host --user-data-dir <profile directory> [--additional-trust-ancho
 
 `--scripted-window <file>` in place of `--window` runs the session in a window with no screen, whose person is the file:
 an act a line, listed in `host/window/src/scripted.rs`. `-` reads the acts from the standard input as they arrive, so a test
-makes each one after it saw what the last led to. The acts enter where a platform's window hands its own, so they are judged as
+makes each one after it saw what the last led to. Once that ends, the windows close. The acts enter where a platform's window hands its own, so they are judged as
 a person's. `testing/window_native.mjs` types an address, goes back, reloads, sends a request that the solver found and closes the
 window, over two sessions that share a profile, and keeps pictures of the window with `--pictures <dir>`:
 
@@ -46,7 +46,8 @@ off its strip and into that of another window, and looks that its page goes on a
 
 `testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
-that in each of these ways, and closes the window over it.
+that in each of these ways, and closes the window over it. `testing/window_permission_native.mjs` answers the question whether a site may read the
+clipboard in each way that there is, starts the browser again, and takes the answer back by the button at the address.
 
 `testing/window_downloads_native.mjs` follows links to files, of a server, of `data:` and of `blob:`, and compares what is in the directory for
 downloads, and the names of it, with what Chrome 159 has there.
@@ -87,8 +88,10 @@ those of one origin reach each other, `wire_ports_native` what comes to the Mess
 where the focus and the keys go among them, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
-them, and `window_zoom_native` what a page has of the zoom that the person gives it. `testing/ci/wire_beside_chrome.sh` runs these seventeen, as each night does in
-`.github/workflows/wpt.yml`.
+them, and `window_zoom_native` what a page has of the zoom that the person gives it.
+`wire_partitioned_native` compares which cookies a page has under which others.
+`testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by
+`node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 
 ## The host against who it cannot trust
 

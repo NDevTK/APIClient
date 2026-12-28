@@ -12,6 +12,7 @@ use fetch_metadata::{Destination, Mode};
 
 use crate::fetch::{DocumentRecord, FetchRequest, ZoneFetch, serialized_origin};
 use crate::send_form::Filled;
+use crate::site::Site;
 use request_headers::forbidden_request_header;
 
 /// A document a send can speak as: the zone's record of it, and its top-level traversable's site, which keys the cookies'
@@ -19,7 +20,7 @@ use request_headers::forbidden_request_header;
 #[derive(Clone, Debug)]
 pub struct Speaker {
     pub record: DocumentRecord,
-    pub top_level_site: String,
+    pub top_level_site: Site,
     /// Which navigable's it is, in the reader's words.
     pub place: String,
 }
@@ -188,7 +189,7 @@ mod tests {
                 is_secure: true,
                 permissions: Arc::default(),
             },
-            top_level_site: site.to_owned(),
+            top_level_site: Site::of_url(&url::Url::parse(site, None).expect("a URL")),
             place: "the page".to_owned(),
         }
     }

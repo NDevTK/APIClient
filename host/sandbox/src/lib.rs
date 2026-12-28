@@ -31,6 +31,7 @@ mod unix_region;
 mod unix_socket;
 #[cfg(unix)]
 mod unix_time_zone;
+mod words;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -164,7 +165,7 @@ pub enum Exit {
     /// ran out or at once), or another party did where an init stands between them (Linux); on macOS another
     /// party's kill is the signal it sent.
     Killed,
-    /// A sandbox step failed before the program ran; the backend reported which on the spawner's stderr.
+    /// A sandbox step failed before the program ran; the backend reported which on its stderr.
     NotStarted,
 }
 

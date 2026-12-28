@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostArguments } from './host_session.mjs';
+import { hostArguments, killsLate } from './host_session.mjs';
 import { type } from './window_places.mjs';
 
 const args = hostArguments('window_sends_native.mjs', ['host'], ' [--picture <file.ppm>]');
@@ -134,7 +134,7 @@ holds('its body is JSON', parsed(sent?.body)?.team === 7, sent?.body);
 const before = text.length;
 holds('the reply stands at the top of the form', await until(() => text.slice(before - 2000).includes('@CHANGED')));
 put('close');
-const stop = setTimeout(() => host.kill('SIGKILL'), 10000);
+const stop = killsLate(host, 10000);
 await ended;
 clearTimeout(stop);
 server.close(); server.closeAllConnections();

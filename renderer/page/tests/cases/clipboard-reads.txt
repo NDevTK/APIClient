@@ -1,0 +1,13 @@
+# Google Chrome for Testing 159.0.8154.112
+change to denied, change false true clipboard_read [object PermissionStatus]
+heard twice
+a denied: one: NotAllowedError Failed to execute 'readText' on 'Clipboard': Read permission denied.; two: NotAllowedError Failed to execute 'readText' on 'Clipboard': Read permission denied.; state has "denied"
+change to granted, change false true clipboard_read [object PermissionStatus]
+heard twice
+b granted: one has "of copy 1 “漢”"; two has 13; state has "granted"
+b granted: one has "of copy 2 “漢”"; two has 13; state has "granted"
+change to denied, change false true clipboard_read [object PermissionStatus]
+heard twice
+b denied: one: NotAllowedError Failed to execute 'readText' on 'Clipboard': Read permission denied.; two: NotAllowedError Failed to execute 'readText' on 'Clipboard': Read permission denied.; state has "denied"
+in paste of of copy 2 “漢”: one has "of copy 2 “漢”"; two has 13; state has "denied"
+behind paste: one: NotAllowedError Failed to execute 'readText' on 'Clipboard': Read permission denied.; two: NotAllowedError Failed to execute 'readText' on 'Clipboard': Read permission denied.; state has "denied"

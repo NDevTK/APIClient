@@ -174,10 +174,16 @@ fn modified(mut input: Input, down: &mut Modifiers) -> Input {
 /// How large the first window is where nothing says another size, before any `resize`.
 const OPENED: [u32; 2] = [1400, 900];
 
+/// How long the last acts of a script may still take whose writer is gone, and after what time a window that stands is asked to close once more.
+const LEFT: Duration = Duration::from_secs(30);
+const AGAIN: Duration = Duration::from_secs(1);
+
 /// What the loop is handed: the acts of the script's next line, a line that is no act, or a wake of another thread.
 enum Hears<S> {
     Acts(Vec<Act>),
     NoAct(String),
+    /// The script has ended, and nobody who wrote it is there.
+    Ends,
     Wake(Wake<S>),
 }
 
@@ -407,6 +413,13 @@ impl<S: Shell> Screen<S> {
         }
     }
 
+    /// The close button of each.
+    fn closes(&mut self) {
+        self.windows
+            .values_mut()
+            .for_each(|open| open.shell.closed());
+    }
+
     fn has_keys(&mut self, number: Number, input: Input) {
         if let Some(open) = self.windows.get_mut(&number)
             && open.shell.input(input)
@@ -416,13 +429,22 @@ impl<S: Shell> Screen<S> {
     }
 }
 
-/// `run` with `script` in a platform's place, the clipboard one of its own. The windows stand after the last line until the host closes them, on a
-/// screen as large as the first, which has all of it. What is for one that has closed is passed over.
+/// What becomes of the windows behind the last line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Behind {
+    /// They stand until the host closes them.
+    Stand,
+    /// Nobody is there any more who writes: each is asked to close, and then again.
+    Close,
+}
+
+/// `run` with `script` in a platform's place, the clipboard one of its own. The windows are on a screen as large as the first, which has all of it.
+/// What is for one that has closed is passed over.
 ///
 /// Each line's acts are made as the line arrives, so a writer that watches what
 /// its last act led to makes the next one then.
 pub fn run_scripted<S: Shell + Send + 'static>(
-    script: impl BufRead + Send + 'static,
+    (script, behind): (impl BufRead + Send + 'static, Behind),
     begin: impl FnOnce(Windows<S>),
 ) {
     clipboard::is_apart(true);
@@ -440,6 +462,9 @@ pub fn run_scripted<S: Shell + Send + 'static>(
                 Err(line) => Hears::NoAct(line),
             });
         }
+        if behind == Behind::Close {
+            let _ = tx.send(Hears::Ends);
+        }
     });
     let mut screen = Screen {
         windows: BTreeMap::new(),
@@ -450,7 +475,18 @@ pub fn run_scripted<S: Shell + Send + 'static>(
     };
     let mut acts = VecDeque::new();
     let mut until: Option<Instant> = None;
+    let mut closes: Option<Instant> = None;
     loop {
+        if acts.is_empty() && until.is_none() {
+            closes = closes.map(|_| Instant::now());
+        }
+        if closes.is_some_and(|t| Instant::now() >= t) {
+            acts.clear();
+            screen.closes();
+            closes = Some(Instant::now() + AGAIN);
+            // What that led to is heard first.
+            until = closes;
+        }
         if until.is_some_and(|t| Instant::now() >= t) {
             until = None;
         }
@@ -475,12 +511,13 @@ pub fn run_scripted<S: Shell + Send + 'static>(
             }
             continue;
         }
-        let next = match until {
+        let next = match until.into_iter().chain(closes).min() {
             None => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(t) => told.recv_timeout(t.saturating_duration_since(Instant::now())),
         };
         match next {
             Ok(Hears::Acts(more)) => acts.extend(more),
+            Ok(Hears::Ends) => closes = Some(Instant::now() + LEFT),
             Ok(Hears::NoAct(line)) => {
                 panic!("the window's script holds a line that is no act: {line:?}")
             }
@@ -586,9 +623,27 @@ mod tests {
     fn a_scripts_acts_reach_the_shell_in_order() {
         let script = "# the panel\nkey F12 F12 123\ndrawn\n\nresize 800 600\nmove 5 6\npress\nrelease\npress secondary\nwheel 0 -120\ndown Shift ShiftLeft 16\nkey \\s Space 32 \\s\nup Shift ShiftLeft 16\nwait 1\nclose\n";
         // It returns, so the shell's close reached it: the script's last act was seen.
-        run_scripted(script.as_bytes(), |windows| {
+        run_scripted((script.as_bytes(), Behind::Stand), |windows| {
             windows.open(spec(None, None), |w| Seen(Vec::new(), Some(w)));
         });
+    }
+
+    /// One whose writer is gone ends all the same, be it that an act waits for a window which nobody opens.
+    #[test]
+    fn a_script_without_a_writer_closes_its_windows() {
+        for script in ["move 7 0\n", ""] {
+            let (to, said) = channel();
+            run_scripted((script.as_bytes(), Behind::Close), |windows| {
+                let all = windows.clone();
+                windows.open(spec(None, None), |own| Says {
+                    name: "a",
+                    to,
+                    own,
+                    windows: all,
+                });
+            });
+            assert!(said.iter().count() > 0);
+        }
     }
 
     fn spec(at: Option<(f64, f64)>, size: Option<[u32; 2]>) -> Spec {
@@ -658,7 +713,7 @@ mod tests {
     fn a_script_has_several_windows() {
         let script = "move 7 0\nwindow 2\nkey a KeyA 65\nresize 40 9\nwindow 1\nclose\nwait 50\nkey b KeyB 66\nwindow 2\nkey c KeyC 67\nclose\n";
         let (to, said) = channel();
-        run_scripted(script.as_bytes(), |windows| {
+        run_scripted((script.as_bytes(), Behind::Stand), |windows| {
             let all = windows.clone();
             windows.open(spec(None, None), |own| Says {
                 name: "a",

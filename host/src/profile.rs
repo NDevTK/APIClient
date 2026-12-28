@@ -63,6 +63,10 @@ impl Profile {
     }
 
     /// The zoom that the person gave each site (zoom_levels.rs).
+    pub fn permissions(&self) -> PathBuf {
+        self.dir.join("Permissions")
+    }
+
     pub fn zoom_levels(&self) -> PathBuf {
         self.dir.join("Zoom Levels")
     }

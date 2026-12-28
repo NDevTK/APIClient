@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromeWindow } from './chrome_window.mjs';
-import { hostArguments, report } from './host_session.mjs';
+import { hostArguments, killsLate, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
 const args = hostArguments('window_keys_native.mjs', ['chrome'], ' [--host <apiclient-host>] [--only <step,…>] [--log <file>]');
@@ -138,7 +138,7 @@ const found = await goes((act) => {
   does(...codes.map(of('down')), ...(act.click ? at(act.click) : []), 'wait 60', ...codes.toReversed().map(of('up')));
 });
 host.kill('SIGTERM');
-const kill = setTimeout(() => host.kill('SIGKILL'), 20000);
+const kill = killsLate(host, 20000);
 const code = await ended;
 clearTimeout(kill);
 server.closeAllConnections();

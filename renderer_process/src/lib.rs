@@ -359,12 +359,13 @@ fn solves(
             Some(ToRenderer::Pasted {
                 document,
                 at,
+                read,
                 bytes,
                 last,
             }) => {
                 let of = documents.get_mut(&document).expect("it was committed");
                 let was = of.runs;
-                of.pasted(at, &bytes, last);
+                of.pasted((document, at), read, &bytes, last);
                 if of.runs && !was {
                     running.push_back(document);
                 }
@@ -402,7 +403,6 @@ fn solves(
                 if let Some((document, number, news)) = requests.hear(message, &say) {
                     let of = documents.get_mut(&document).expect("it was committed");
                     let was = of.runs;
-                    let _z = renderer_base::zz::scope(19);
                     match news {
                         News::Came(came) => of.came(number, came),
                         News::Heard(comes, took) => of.heard(number, comes, took),

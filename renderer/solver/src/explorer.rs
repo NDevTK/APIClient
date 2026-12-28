@@ -9,7 +9,7 @@ use crate::act::{Next, Stands};
 use crate::attack::{Attack, Finding, Sites};
 use crate::compose::{Composed, Recipe};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
-use crate::kept::Kept;
+use crate::kept::{Kept, Visitor};
 use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
@@ -234,15 +234,12 @@ impl Item {
         is_visits && way.made.len() == 0 && way.has_acts()
     }
 
-    /// Whether its path found an item in the storage that the visit has not, and whether it is the one that has all: see [`Rank::is_kept`].
-    pub fn has_items(&self) -> (bool, bool) {
+    /// Whether its path found an item in the storage that the visit has not.
+    pub fn has_items(&self) -> bool {
         match self {
-            Item::World(path) => {
-                let way = &path.stand.way;
-                (way.count_items() > 0, path.rank.is_kept(way))
-            }
-            Item::Seek(seek) => (seek.of.count_items() > 0, false),
-            Item::Attack(_) => (false, false),
+            Item::World(path) => path.stand.way.has_items(),
+            Item::Seek(seek) => seek.of.has_items(),
+            Item::Attack(_) => false,
         }
     }
 
@@ -486,6 +483,9 @@ pub struct Explorer<'s> {
     pub(crate) uncalled: Uncalled,
     /// How many requests scripts of the page made in this turn that no path had made.
     pub(crate) asked_new: u64,
+    /// The functions, by the numbers of their codes, that a path with no call of ours was in as a turn of it ended.
+    /// That no path had its code before says less: calls that nobody makes come to most functions, with arguments that say nothing.
+    entered: HashSet<u32>,
     /// Whether it calls such ones, which who drives it may do without.
     pub calls_uncalled: bool,
     /// When a world is looked through for more, by `worked`.
@@ -628,6 +628,7 @@ impl<'s> Explorer<'s> {
             known: HashSet::new(),
             uncalled: Uncalled::default(),
             asked_new: 0,
+            entered: HashSet::new(),
             calls_uncalled: true,
             walks_at: 0,
             findings: Vec::new(),
@@ -776,12 +777,9 @@ impl<'s> Explorer<'s> {
             Some(had) => had <= self.queue.now(),
         };
         let composing = self.next_composing();
+        self.queue.has_visitor(self.kept.waits());
         self.had_visit =
             composing.is_none() && self.visit.is_some() && (is_due || self.queue.is_empty());
-        let has_other = composing.is_some() || self.had_visit;
-        let kept = (!has_other).then(|| self.kept.take(self.brought, self.queue.is_empty()));
-        let kept = kept.flatten();
-        let had_other = has_other || kept.is_some();
         (self.visits, self.others) = match self.had_visit {
             true => (self.visits + 1, 0),
             false => (0, self.others + 1),
@@ -789,15 +787,18 @@ impl<'s> Explorer<'s> {
         let next = match composing {
             Some(path) => Some(Turn::Of(Item::World(path))),
             None if self.had_visit => self.visit.take().map(Item::World).map(Turn::Of),
-            None if kept.is_some() => kept.map(Item::World).map(Turn::Of),
             None => self.queue.take(),
         };
         let next = next.or_else(|| {
             let again = self.again.pop_front();
             again.map(Item::Seek).map(Turn::Of)
         });
+        let next = match next {
+            Some(Turn::Visitor) => self.kept.take().map(Item::World).map(Turn::Of),
+            next => next,
+        };
         match next {
-            None => {}
+            None | Some(Turn::Visitor) => {}
             Some(Turn::Of(Item::World(waiting)))
                 if waiting.stand.way.is_replaced(self.marked)
                     || self.is_done(waiting.aim.as_ref()) => {}
@@ -815,11 +816,9 @@ impl<'s> Explorer<'s> {
         self.spent = work.charged();
         let asked = std::mem::take(&mut self.asked_new);
         self.checks_walks();
-        if !had_other {
+        if !self.had_visit {
             self.queue.charge(self.price(), asked);
-        } else if self.had_visit
-            && let Some(had) = &mut self.idles
-        {
+        } else if let Some(had) = &mut self.idles {
             *had += self.spent + BESIDE;
         }
         self.listens.extend(self.pages.listens());
@@ -827,9 +826,7 @@ impl<'s> Explorer<'s> {
             return waits;
         }
         match (self.queue.acts(), self.again.front()) {
-            _ if self.visit.is_some() || self.kept.waits() || !self.composing.is_empty() => {
-                Waits::New
-            }
+            _ if self.visit.is_some() || !self.composing.is_empty() => Waits::New,
             // The first act of a path is as much a part of the page as its scripts are.
             (Some(..2), _) => Waits::New,
             (Some(acts), _) => Waits::Acts(acts - 1),
@@ -1297,6 +1294,9 @@ impl<'s> Explorer<'s> {
             rank.asked = way.questions();
         }
         let done = work.charged();
+        if let Some(visitor) = &mut rank.visitors {
+            visitor.goes_on(done + BESIDE, brings);
+        }
         let replay = replay.filter(|replay| !replay.is_there(&way));
         let owed = match replay {
             Some(_) => owed + done,
@@ -1323,10 +1323,8 @@ impl<'s> Explorer<'s> {
         if is_visits && replay.is_none() {
             let other = self.visit.replace(waiting);
             debug_assert!(other.is_none(), "two paths go where the visit does");
-        } else if waiting.rank.is_kept(way) {
-            if let Some(idle) = self.kept.put(waiting) {
-                self.queue.put(Item::World(idle));
-            }
+        } else if waiting.rank.visitors.is_some() {
+            self.kept.put(waiting);
         } else {
             self.queue.put(Item::World(waiting));
         }
@@ -1397,12 +1395,9 @@ impl<'s> Explorer<'s> {
             if is_visit && here.brings {
                 self.brought = here.way.work;
                 self.idles = None;
-            } else if here.brings && here.rank.is_kept(&here.way) {
-                self.kept.brings(here.way.work);
             }
             match rest {
                 Rest::Full | Rest::Script(Script::Full) => {
-                    let _zs = renderer_base::zz::scope(7);
                     self.world.collect();
                     if !self.has_room(&here) {
                         gap = Some(NO_ROOM);
@@ -1410,6 +1405,13 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Quantum | Rest::Script(Script::Quantum) => {
+                    if here.way.called().is_none() {
+                        // Who is in a function that is not new was in those around it before.
+                        let calls = interpret::calls(&self.world.mem, &self.world.stack);
+                        let new = calls.take_while(|(code, _)| self.entered.insert(*code));
+                        let is_new = new.count() > 0;
+                        here.brings |= is_new && here.rank.visitors.is_some();
+                    }
                     self.looks_past(&here, false);
                     here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
                     self.assumes(&mut here);
@@ -1438,7 +1440,6 @@ impl<'s> Explorer<'s> {
                     self.called.insert(code);
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
-                    let _zc = renderer_base::zz::scope(11);
                     if let Err(what) = renderer_js::make(self.store, code, u32::MAX >> 1) {
                         gap = Some(what);
                         break Pages::thrown(&self.world);
@@ -1451,7 +1452,6 @@ impl<'s> Explorer<'s> {
                     here.way.is_new = true;
                     self.compiles(&here, &entry, &text, given);
                     let quantum = u32::MAX >> 1;
-                    let _zc = renderer_base::zz::scope(11);
                     let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
                     if let Err(what) = read {
                         gap = Some(what);
@@ -1541,8 +1541,6 @@ impl<'s> Explorer<'s> {
                             let time = time.expect("it waits for its clock");
                             if is_visit {
                                 self.idles.get_or_insert(self.queue.now());
-                            } else if here.rank.is_kept(&here.way) {
-                                self.kept.idles();
                             }
                             self.invites(&mut here, Stands::Passes(time));
                         }
@@ -1969,7 +1967,11 @@ impl<'s> Explorer<'s> {
             }
             here.replay = None;
         }
-        let answer = self.is_given(&here.way, question).or(likely);
+        let given = self.is_given(here, question);
+        let beside = (here.rank.visitors.map(Visitor::beside))
+            .filter(|_| here.way.called().is_none() && given.is_some() && given != likely)
+            .filter(|_| self.asks_first(question));
+        let answer = given.or(likely);
         let answer = answer.unwrap_or_else(|| here.way.goes_round(question, yes));
         let (mine, other) = (fact(answer), fact(!answer));
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
@@ -2022,7 +2024,19 @@ impl<'s> Explorer<'s> {
                 return Forked::Repeats;
             }
         }
-        if number >= here.from {
+        let member = other.iter().flat_map(Learned::held).last();
+        let member = member.map(|of| of.name);
+        if number >= here.from
+            && let Some(visitor) = beside.filter(|_| self.kept.parts(place, member, !answer))
+        {
+            let rank = Rank::of_visitor(visitor, &arm);
+            let mut way = (*arm).clone();
+            if let Some(member) = member {
+                way.lacks.set(member.0, ());
+            }
+            let aim = self.arm(&from, way, !answer, rank);
+            self.kept.put(aim.arm.expect("just made"));
+        } else if number >= here.from {
             let rank = here.rank.behind(arm_of(!answer), &arm);
             let mut aim = self.arm(&from, (*arm).clone(), !answer, rank);
             let first = other.clone();

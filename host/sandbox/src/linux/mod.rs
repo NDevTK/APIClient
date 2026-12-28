@@ -74,8 +74,7 @@ pub fn no_new_privs() {
     );
 }
 
-/// The descriptors `role`'s program holds: its channel, the spawner's stderr for the network process, whose records the
-/// zone does not relay.
+/// The descriptors `role`'s program holds: its channel, and for the network process an end of `words`.
 fn kept(role: Role) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
@@ -109,8 +108,10 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     // `spec.read` is granted by the program's own lockdown, which names the same files to Landlock.
     let chan = spec.channel.0;
     let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
-    if kept(spec.role).contains(&STDERR_FD) {
-        fds.push((STDERR_FD, STDERR_FD));
+    let words = kept(spec.role).contains(&STDERR_FD);
+    let words = words.then(crate::words::passes_on);
+    if let Some(words) = &words {
+        fds.push((words.as_raw_fd(), STDERR_FD));
     }
     if let Some(region) = spec.region {
         fds.push((region.memory.fd(), REGION_FD));

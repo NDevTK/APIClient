@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostArguments } from './host_session.mjs';
+import { hostArguments, killsLate } from './host_session.mjs';
 import { TOP, command, type } from './window_places.mjs';
 
 const args = hostArguments('window_clipboard_native.mjs', ['host']);
@@ -105,7 +105,7 @@ put(...letter('v'), ...type('yz'));
 await until(() => told.some((of) => /z(<\/b>)?$/.test(of)));
 row('what is typed behind a paste comes behind it', /漢(yz<\/b>|<\/b>yz)$/.test(told.at(-1)), JSON.stringify(told));
 put('close');
-const stop = setTimeout(() => host.kill('SIGKILL'), 10000);
+const stop = killsLate(host, 10000);
 await ended;
 clearTimeout(stop);
 server.close(); server.closeAllConnections();
