@@ -1,7 +1,7 @@
 //! Counts for one measurement, never to land.
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 #[used]
-pub static ZZCOUNTS: [AtomicU64; 8192] = [const { AtomicU64::new(0) }; 8192];
+pub static ZZCOUNTS: [AtomicU64; 32768] = [const { AtomicU64::new(0) }; 32768];
 #[inline(always)]
 pub fn n(at: usize) {
     ZZCOUNTS[at].fetch_add(1, Relaxed);

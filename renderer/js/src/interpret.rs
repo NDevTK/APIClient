@@ -2035,7 +2035,7 @@ impl<'s> Interpreter<'s> {
                         let number = object.own_cell(function::CODE).as_int().expect("one") as usize;
                         let made = self.run_native(mem, r, given[0], undefined, &given[1..]);
                         zz::n(match &made { Ok(Some(_)) => 160, Ok(None) => 161, Err(_) => 162 });
-                        zz::n(if matches!(made, Ok(Some(_))) { 1000 + number } else { 3500 + number });
+                        zz::n(if matches!(made, Ok(Some(_))) { 1000 + number } else { 8600 + number });
                         if !self.wants_place.get().is_none() {
                             at!(cell::PC) = Value::int(pc as i32);
                             self.place_of_step(mem, stack);
