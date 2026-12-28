@@ -1983,3 +1983,9 @@ fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
 fn blocks_go_where_a_line_of_text_would_as_in_chrome() {
     check("block-alignment");
 }
+
+/// A text node with nothing but kept line feeds has places too.
+#[test]
+fn a_text_of_line_feeds_has_its_places() {
+    check("kept-feeds");
+}
