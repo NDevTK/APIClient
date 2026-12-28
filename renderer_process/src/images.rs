@@ -162,7 +162,10 @@ impl Files {
     fn named(&self, file: File) -> Option<ImageFile> {
         let image = match &file.drawn {
             Some(fragment) => self.drawings().image(&file.bytes, fragment)?,
-            None => ImageFile::of(size(&file.bytes)?, 0),
+            None => ImageFile {
+                bytes: file.bytes.len() as u64,
+                ..ImageFile::of(size(&file.bytes)?, 0)
+            },
         };
         let is_kept = self.is_drawn || file.drawn.is_some();
         let name = if is_kept { self.kept().name(file) } else { 0 };

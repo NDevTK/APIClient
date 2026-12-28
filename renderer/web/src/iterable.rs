@@ -1,11 +1,12 @@
 //! Web IDL §3.7.10 Iterable declarations and §3.7.10.2 Default iterator objects, of the interfaces whose declaration has pairs.
 
 use crate::member::web;
-use crate::{fonts, form_data, headers, layout_map, platform, search_params};
+use crate::{event_timing, fonts, form_data, headers, layout_map, platform, search_params};
 use renderer_dom::node::prototype_home;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{self, Call, Constant, Made, Native, Role, Run, Stop, Tables};
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::native::{A, B, COUNT, OWN, THIS};
 use renderer_js::machine::{Machine, Next, Step};
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
@@ -28,8 +29,16 @@ fn ready(store: &Store, mem: &Mem, home: Home, r: Ref<Object>) -> Option<(Machin
 }
 
 /// "The value pairs to iterate over": the one with this number.
-fn pair_at(store: &Store, mem: &mut Mem, home: Home, r: Ref<Object>, i: u32) -> Option<[Value; 2]> {
+fn pair_at(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    home: Home,
+    r: Ref<Object>,
+    i: u32,
+) -> Option<[Value; 2]> {
+    let store = interpreter.store;
     match home {
+        Home::EventCounts => event_timing::pair_at(interpreter, mem, i),
         Home::Headers => headers::pair_at(store, mem, r, i),
         Home::URLSearchParams => search_params::pair_at(mem, r, i),
         Home::FormData => form_data::pair_at(mem, r, i),
@@ -78,7 +87,8 @@ pub fn members(tables: &mut Tables, home: Home) -> builtins::Home {
 }
 
 /// The names of the iterators' own prototypes.
-const TAGS: [(Home, &str); 5] = [
+const TAGS: [(Home, &str); 6] = [
+    (Home::EventCounts, "EventCounts Iterator"),
     (Home::FontFaceSet, "FontFaceSet Iterator"),
     (Home::FormData, "FormData Iterator"),
     (Home::Headers, "Headers Iterator"),
@@ -135,7 +145,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
         return s.run(machine, [v], OWN, 1);
     }
     let (kind, at) = (cell(1).as_int(), cell(2).as_int().expect("a number"));
-    let pair = pair_at(store, s.mem, home, of, at as u32);
+    let pair = pair_at(s.interpreter, s.mem, home, of, at as u32);
     let result = match pair {
         None => (Value::UNDEFINED, true),
         Some([key, value]) => {
@@ -187,7 +197,7 @@ fn for_each(s: &mut Step<'_, '_>) -> Next {
         return s.run(machine, [v], OWN, 1);
     }
     let at = s.number(AT);
-    let Some([key, value]) = pair_at(store, s.mem, home, of, at as u32) else {
+    let Some([key, value]) = pair_at(s.interpreter, s.mem, home, of, at as u32) else {
         return Next::Return(Value::UNDEFINED);
     };
     s.set_number(AT, at + 1.0);

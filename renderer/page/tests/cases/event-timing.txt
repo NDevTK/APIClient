@@ -1,0 +1,31 @@
+# Google Chrome for Testing 159.0.8154.112
+first-input pointerdown 0 true n true 0
+event pointerdown 0 true n true 0
+event mousedown 0 true n true 0
+event pointerup 0 true n true 0
+event mouseup 0 true n true 0
+event click 0 true n true 0
+event keydown 1 true n true 0
+event keypress 1 true n true 0
+event keyup 1 true n true 0
+event pointerdown 2 true k true 0
+event mousedown 0 true k true 0
+event pointerup 2 true k true 0
+event mouseup 0 true k true 0
+event click 2 true k true 0
+event keydown 3 true k true 0
+event keypress 3 true k true 0
+event click 3 true k true 0
+event keyup 3 true k true 0
+event pointerdown 4 true l true 0
+event mousedown 0 true l true 0
+event pointerup 4 true l true 0
+event mouseup 0 true l true 0
+event click 4 true l true 0
+event click 0 true c true 0
+event pointerdown 5 true l true 0
+event mousedown 0 true l true 0
+event pointerup 5 true l true 0
+event mouseup 0 true l true 0
+event auxclick 0 true l true 0
+pointerdown,4 input,1 keydown,2 beforeinput,1 mousedown,4 mouseup,4 keyup,2 keypress,2 pointerup,4 auxclick,1 click,5 contextmenu,1 6

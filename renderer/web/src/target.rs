@@ -4,6 +4,7 @@
 use crate::abort;
 use crate::activation;
 use crate::event::{self, ITEM, Occurrence, flag as event_flag};
+use crate::event_timing;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::handler;
@@ -419,8 +420,22 @@ fn shade_of(mem: &Mem, r: Ref<Object>) -> Option<(Ref<Node>, bool)> {
 pub const OVERRIDES: i32 = 1;
 pub const OUTSIDE: i32 = 2;
 
-/// DOM §2.9 "dispatch" the event in `A` to the target in `B`; `C` has the bits above. Returns whether it was not canceled.
+/// `dispatches`, which Event Timing §3.1 has timed for an event of the person's.
 pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
+    let object = s.object(A);
+    let is_trusted = s.mem.get(event::of(s.mem, object)).flags & event_flag::TRUSTED != 0;
+    if is_trusted && s.stage() == 0 {
+        event_timing::begins(s.interpreter, s.mem, object);
+    }
+    let next = dispatches(s);
+    if is_trusted && matches!(next, Next::Return(_)) {
+        event_timing::ends(s.interpreter, s.mem, object);
+    }
+    next
+}
+
+/// DOM §2.9 "dispatch" the event in `A` to the target in `B`; `C` has the bits above. Returns whether it was not canceled.
+fn dispatches(s: &mut Step<'_, '_>) -> Next {
     const AT: usize = OWN;
     /// How many items of the path had their turn, the way down and the way up in a row.
     const TURN: usize = OWN + 1;
