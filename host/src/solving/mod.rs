@@ -167,7 +167,7 @@ pub struct Page {
     pub document: DocumentRecord,
     pub top_level_site: Site,
     pub opens: Opens,
-    /// The page that this one came of by an act of its own, or that the person loaded again.
+    /// The page that this one came of by an act of its own, or that the person loaded again, or the one whose frame shows it.
     pub from: Option<PageId>,
     /// The bytes that are there, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
@@ -417,6 +417,8 @@ struct Visited {
     document: DocumentRecord,
     /// That of its first document: see `Shown::site`.
     top_level_site: Site,
+    /// Whether a frame showed that.
+    is_of_frame: bool,
     /// The moment that the page's own clock counts from.
     began: Instant,
     /// None once the person left the page, or where the renderer ended by itself.
@@ -1099,8 +1101,9 @@ impl Solving {
     ///
     /// `room`: how many bytes the machine has left for the solvers.
     ///
-    /// Residual. Not covered: the solver of a document that goes to such a renderer. The next diff builds: a solver of any document, whichever
-    /// renderer its visit is in. Absence shows as: a window that a page opened of its own site, of which the panel has nothing.
+    /// Residual. Not covered: the solver of a document that goes to such a renderer, or that a frame shows there, and the messages that the visit
+    /// had. The next diff builds: what the zone says of either to the visit is said to the solver, whose unforced path has it at its moment.
+    /// Absence shows as: a window that a page opened of its own site, of which the panel has nothing.
     pub fn open(
         &mut self,
         pump: &Pump,
@@ -1143,14 +1146,26 @@ impl Solving {
         wants: Wanted,
         room: u64,
     ) -> Result<PageId, Refused> {
-        let again = self.same(&page);
-        let place = (tab, None);
+        self.begins(pump, page, wants, (tab, None), room)
+    }
+
+    /// Begins a page with its visit and its solver, or with none for one that has a solver, or for which there is no room.
+    fn begins(
+        &mut self,
+        pump: &Pump,
+        page: Page,
+        wants: Wanted,
+        place: (WindowId, Option<Around>),
+        room: u64,
+    ) -> Result<PageId, Refused> {
+        let is_framed = place.1.is_some();
+        let again = self.same(&page, is_framed);
         if self.is_disabled || again.is_some() {
             let id = self.begin(pump, page, wants, None, place)?;
             self.pages.get_mut(&id).expect("it began").solved_with = again;
             return Ok(id);
         }
-        let Some(memory) = self.makes_room(room) else {
+        let Some(memory) = self.makes_room(room, is_framed) else {
             let id = self.begin(pump, page, wants, None, place)?;
             self.has_no_room(id);
             return Ok(id);
@@ -1233,18 +1248,21 @@ impl Solving {
         Some((tab, (id, number)))
     }
 
-    /// A page is not solved, for the room that this would take.
+    /// A page is not solved, for the room that this would take. The panel says so of the page of a tab.
     fn has_no_room(&mut self, id: PageId) {
-        self.paused = Some(id);
-        says_paused(self.pages[&id].document.url(), true);
+        let page = &self.pages[&id];
+        if !page.is_of_frame {
+            self.paused = Some(id);
+        }
+        says_paused(page.document.url(), !page.is_of_frame);
     }
 
     /// The page whose solver goes on for this one, which its own acts led back to the same document (`again`). Pages that load themselves again,
     /// or go in circles, would have a solver each time, of which none comes far. Where another document stands there now, the solver of the
     /// one before ends, and what it found is in the records. A document that is not all there may be the same: see `Again`.
-    fn same(&mut self, to: &Page) -> Option<Again> {
+    fn same(&mut self, to: &Page, is_framed: bool) -> Option<Again> {
         let line = self.pages.get(&to.from?)?.line;
-        let of = self.solved_at(line, to.document.url())?;
+        let of = self.solved_at(line, to.document.url(), is_framed)?;
         let page = &self.pages[&of];
         if page.address == to.document.url() && page.stream.is_none() {
             if to.stream.is_some() {
@@ -1259,12 +1277,17 @@ impl Solving {
         None
     }
 
-    /// The page of a line that has the solver at the place of this address, which its query and its fragment are no part of.
-    fn solved_at(&self, line: PageId, address: &str) -> Option<PageId> {
-        let place = |address: &str| address.split(['?', '#']).next().map(str::to_owned);
+    /// The page of a line that has the solver at the place of this address, which its query and its fragment are no part of. For the document
+    /// of a frame they are, since many stand beside each other that differ in no more.
+    fn solved_at(&self, line: PageId, address: &str, is_framed: bool) -> Option<PageId> {
+        let place = |address: &str| match is_framed {
+            true => Some(address.to_owned()),
+            false => address.split(['?', '#']).next().map(str::to_owned),
+        };
         let has_it = |(id, page): (&PageId, &Visited)| {
             let mut solver = page.solver.iter();
-            let is_there = page.line == line && solver.any(|of| of.state != State::Ends);
+            let is_its = page.line == line && page.is_of_frame == is_framed;
+            let is_there = is_its && solver.any(|of| of.state != State::Ends);
             (is_there && place(&page.address) == place(address)).then_some(*id)
         };
         self.pages.iter().find_map(has_it)
@@ -1288,7 +1311,7 @@ impl Solving {
             let again = page.solved_with.as_mut().expect("just seen");
             let opens = again.unless.take().expect("just seen");
             let page = &self.pages[&id];
-            if let Some(of) = self.solved_at(page.line, &page.address) {
+            if let Some(of) = self.solved_at(page.line, &page.address, page.is_of_frame) {
                 let before = &self.pages[&of];
                 let is_one = before.address == page.address && before.stream.is_none();
                 if is_one && again::is_same(&before.body, &page.body) {
@@ -1298,7 +1321,7 @@ impl Solving {
                 }
                 self.end_solver(of);
             }
-            let memory = self.makes_room(room);
+            let memory = self.makes_room(room, self.pages[&id].is_of_frame);
             let page = self.pages.get_mut(&id).expect("just seen");
             page.solved_with = None;
             let Some(memory) = memory else {
@@ -1323,9 +1346,12 @@ impl Solving {
     }
 
     /// How many bytes one more solver has where the machine has `room` left for them, for which the oldest end where they are too many. None
-    /// where there is no room for one at all.
-    fn makes_room(&mut self, room: u64) -> Option<u64> {
+    /// where there is no room for one at all, or for the document of a frame beside the others: it is no reason to end the page around it.
+    fn makes_room(&mut self, room: u64, is_framed: bool) -> Option<u64> {
         let (live, all) = self.all(room);
+        if is_framed && most(all) <= live {
+            return None;
+        }
         let count = most(all).min(live + 1);
         for _ in count..live + 1 {
             self.end_oldest(None);
@@ -1387,6 +1413,7 @@ impl Solving {
             wants,
         });
         self.last += 1;
+        let is_of_frame = around.is_some();
         let shown = Shown {
             around,
             site: page.top_level_site.clone(),
@@ -1407,6 +1434,7 @@ impl Solving {
             solved_with: None,
             document: page.document,
             top_level_site: page.top_level_site,
+            is_of_frame,
             began: Instant::now(),
             visit: Some(visit),
             solver,
@@ -2122,6 +2150,11 @@ impl Solving {
         &self.pages[&who.page].document
     }
 
+    /// The site of the tab that its document came in.
+    pub fn top_level_site(&self, who: Who) -> &Site {
+        &self.pages[&who.page].top_level_site
+    }
+
     /// Takes what came of one of a page's renderers, which is gone once it ended, and the page with the last.
     pub fn hear(&mut self, who: Who, event: PeerEvent, zone: &mut Zone<'_>) -> Heard {
         let page = self.pages.get_mut(&who.page).expect("a page that is open");
@@ -2176,7 +2209,7 @@ impl Solving {
                 let why = page.takes(who, event, zone, &mut heard);
                 heard.gone = heard.gone.or(why.map(|why| Gone {
                     is_visits: who.is_visits,
-                    is_framed: page.is_framed(),
+                    is_framed: who.is_visits && page.is_framed(),
                     why,
                 }));
                 for (of, change) in std::mem::take(&mut heard.windows) {
@@ -2443,7 +2476,7 @@ impl Solving {
             document: document.record,
             top_level_site: framed.top_level_site,
             opens,
-            from: None,
+            from: Some(of),
             body: document.body,
             stream: document.stream,
             length: document.length,
@@ -2453,7 +2486,7 @@ impl Solving {
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
-        let begun = has_room.then(|| self.begin(pump, page, nothing, None, place));
+        let begun = has_room.then(|| self.begins(pump, page, nothing, place, room));
         let begun = begun.and_then(|begun| begun.map_err(|why| crate::refused(&why)).ok());
         let shown = match begun {
             Some(begun) => {
@@ -3062,7 +3095,7 @@ impl Solving {
         let why = page.worker(who.is_visits).as_mut()?.give_font(answer)?;
         Some(Gone {
             is_visits: who.is_visits,
-            is_framed: page.is_framed(),
+            is_framed: who.is_visits && page.is_framed(),
             why,
         })
     }
