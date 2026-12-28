@@ -15,6 +15,10 @@ softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "=0.13.2", default-features = false, features = ["xfixes"] }
 
+# The same on the connection of a Wayland session (src/wayland_selection.rs), of the versions that winit locks.
+wayland-client = { version = "=0.31.15", features = ["system", "dlopen"] }
+wayland-protocols = { version = "=0.32.13", features = ["client", "unstable"] }
+
 # Declarations of the systems' own clipboards, of the versions that winit already locks.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
@@ -31,10 +35,16 @@ objc2-foundation = { version = "=0.2.2", default-features = false, features = ["
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { version = "=0.13.2", default-features = false, features = ["xtest"] }
+wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 
 # The system's own loop, which macOS has on the first thread alone.
 [[test]]
 name = "system"
+harness = false
+
+# A process of its own within a compositor of its own.
+[[test]]
+name = "wayland"
 harness = false
 
 [lints]
