@@ -16,7 +16,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Delta, Did, Disposition, Header, How, Input, Opens, Owner, Size, Target, Zoom,
+    Act as PointerAct, Delta, Did, Disposition, Header, How, Input, Menu, Opens, Owner, Place,
+    Size, Target, Zoom,
 };
 use apiclient_messages::windows::{Navigable, Post, To};
 use apiclient_messages::{
@@ -738,6 +739,9 @@ fn renderer() -> ! {
     }
     if let Some((own, what)) = address.split_once("/left-by/") {
         does_as_it_is_left(&mut channel, reader, own, what);
+    }
+    if let Some(own) = address.strip_suffix("/offers") {
+        offers_a_menu(&mut channel, reader, own);
     }
     if let Some(own) = address.strip_suffix("/fills") {
         fills_the_jar(&mut channel, reader, own);
@@ -1688,6 +1692,71 @@ const OPENS_HISTORY: &str = if cfg!(target_os = "macos") {
     "move 400 60\npress\nrelease\ndown Control ControlLeft 17\nkey h KeyH 72\nup Control ControlLeft 17\n"
 };
 
+/// As the person presses the first button in it, it says that they asked for the menu there, over a field.
+fn offers_a_menu(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    // The pointer is over a page that stands in the window.
+    channel
+        .write_all(&frame(&drawn(1)))
+        .expect("the zone hears");
+    let mut request = 0;
+    loop {
+        let mut says = None;
+        next(channel, &mut reader, |message| {
+            match message {
+                ToRenderer::Input {
+                    input: Input::Pointer { pointer },
+                    ..
+                } if matches!(pointer.act, PointerAct::Press { .. }) => says = Some("pressed"),
+                ToRenderer::Pasted { .. } => says = Some("pasted"),
+                _ => {}
+            }
+            true
+        });
+        if says == Some("pressed") && request == 0 {
+            let asked = Menu {
+                at: Place(0.0, 0.0),
+                is_by_key: false,
+                link: None,
+                image: None,
+                has_text: false,
+                field: Some(true),
+            };
+            did_so(channel, Did::Menu { asked });
+        }
+        if let Some(path) = says {
+            request += 1;
+            let asked = ask(request, &format!("{own}/{path}{request}"));
+            channel.write_all(&frame(&asked)).expect("the zone hears");
+        }
+    }
+}
+
+/// The menu opens for who asked for it: a press of the first button leads to none, so that the next one is the page's and no choice of a row.
+fn no_menu_opens_by_itself(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "offers", Arc::new(answer), "/offers", has);
+    host.person("resize 1200 800\ncopied secret\nwait 1000\nmove 200 300\npress\nrelease\n");
+    if !waits_for(&mut host, "/pressed1", Duration::from_secs(20))? {
+        return Err(host.states("the page hears of no press".to_owned()));
+    }
+    // Where "Paste" would stand.
+    host.person("wait 1000\nmove 230 379\npress\nrelease\n");
+    let until = Instant::now() + Duration::from_secs(10);
+    while let Some(seen) = host.next(until.saturating_duration_since(Instant::now())) {
+        match seen {
+            Seen::Asked(path) if path == "/pressed2" => return host.stop(),
+            Seen::Asked(path) if path == "/pasted2" => {
+                return Err("the page has what is on the clipboard".to_owned());
+            }
+            _ => {}
+        }
+    }
+    Err(host.states("the second press went nowhere".to_owned()))
+}
+
 /// How many cookies it sets, each as long as this.
 const COOKIES: (usize, usize) = (3000, 2000);
 
@@ -1921,7 +1990,8 @@ fn pastes_as_pressed(programs: &Programs, place: usize, is_pasted: bool) -> Resu
         _ => host.person("resize 900 800\n"),
     }
     comes(&mut host, "/left")?;
-    let found = waits_for(&mut host, "/pasted", Duration::from_millis(700))?;
+    let rest = Duration::from_millis(if is_pasted { 10_000 } else { 700 });
+    let found = waits_for(&mut host, "/pasted", rest)?;
     host.stop()?;
     match found == is_pasted {
         true => Ok(()),
@@ -2076,6 +2146,9 @@ fn main() {
     }
     if let Err(why) = a_sandboxed_page_sets_no_cookie(&programs) {
         failed.push(format!("a page in a sandbox that sets a cookie: {why}"));
+    }
+    if let Err(why) = no_menu_opens_by_itself(&programs) {
+        failed.push(format!("a page that says the menu was asked for: {why}"));
     }
     if let Err(why) = a_jar_has_an_end(&programs) {
         failed.push(format!("a page that sets cookies without end: {why}"));

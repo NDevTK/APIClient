@@ -923,8 +923,10 @@ impl Session {
             whose,
         };
         if kept.is_some() && is_again {
-            if self.views.is_empty() {
-                // Nobody says so.
+            // The page puts no box in the place of one that the person has before them, and none in the way of what they do.
+            let of = &self.tabs[tab];
+            let is_kept = whose != Whose::Person && (of.dialog.is_some() || of.leaving.is_some());
+            if self.views.is_empty() || is_kept {
                 return self.tabs[tab].history.stop();
             }
             self.closes_dialog(tab);
@@ -4054,18 +4056,17 @@ impl Session {
         }
     }
 
-    /// A document says that the person asked for the menu there. It opens where they have that document before them and did something in it just
-    /// now, by the zone's own record.
+    /// A document says that the person asked for the menu there. It opens where they have that document before them and asked for it just now,
+    /// by the zone's own record of what they did.
     fn opens_menu(&mut self, root: solving::Root, asked: Menu) {
         let shown = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
-        let Some(tab) = shown else {
+        let Some(tab) = shown.filter(|tab| self.tabs[*tab].dialog.is_none()) else {
             return;
         };
+        let since = self.solving.takes_menu(root.0, asked.is_by_key);
+        let own = self.solving.outer(root).zip(since);
         let of = &self.tabs[tab];
-        let is_shown = of.dialog.is_none();
-        let is_persons = is_shown && self.solving.is_active(root.0);
-        let own = self.solving.outer(root).filter(|_| is_persons);
-        let Some((top, outer)) = of.solved.zip(own) else {
+        let Some((top, (outer, since))) = of.solved.zip(own) else {
             return;
         };
         let (before, behind) = of.history.around();
@@ -4077,6 +4078,7 @@ impl Session {
             number: self.menus,
             top,
             at,
+            is_late: since > context_menu::LATE,
             rows,
         };
         if let Some(view) = self.view(tab) {
