@@ -3545,7 +3545,13 @@ impl Visited {
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }
                 Long::Finding { finding } => {
-                    let row = self.solved(|of| rows::finding(of, &finding));
+                    let Some(row) = self.solved(|of| rows::finding(of, &finding)) else {
+                        eprintln!(
+                            "[host] @FINDINGREFUSED {}",
+                            json_object!("url": &self.document.url, "why": "its attack opens no page of the web")
+                        );
+                        return None;
+                    };
                     Said::Found(Box::new(row))
                 }
             },

@@ -2514,7 +2514,12 @@ impl Session {
                 };
                 view.copied = None;
                 let done = match view.panel_page.is_persons() {
-                    true => view.panel.act(intent, &seen),
+                    true => {
+                        let now = view
+                            .panel
+                            .state(&self.store, &mut self.zone, &self.speakers);
+                        view.panel.act(intent, &seen, &now)
+                    }
                     false => Err("the person did nothing in the panel".to_owned()),
                 };
                 if let Err(why) = done {
