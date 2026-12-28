@@ -20,7 +20,9 @@ case "$platform" in
     cp "$built/apiclient-host" "$built/apiclient-net-process" "$built/apiclient-renderer-process" "$root/testing/ci/package/run.sh" "$pkg/"
     mkdir "$pkg/apparmor"
     cp "$root/host/sandbox/apparmor/apiclient-host" "$root/host/sandbox/apparmor/install.sh" "$pkg/apparmor/"
-    chmod +x "$pkg/apiclient-host" "$pkg/apiclient-net-process" "$pkg/apiclient-renderer-process" "$pkg/run.sh" "$pkg/apparmor/install.sh" ;;
+    chmod +x "$pkg/apiclient-host" "$pkg/apiclient-net-process" "$pkg/apiclient-renderer-process" "$pkg/run.sh" "$pkg/apparmor/install.sh"
+    # The lines of the source are three quarters of an ELF program, where the other systems have them in files of their own. Names stay.
+    strip --strip-debug "$pkg/apiclient-host" "$pkg/apiclient-net-process" "$pkg/apiclient-renderer-process" ;;
   macos-*)
     cp "$built/apiclient-host" "$built/apiclient-net-process" "$built/apiclient-renderer-process" "$root/testing/ci/package/run.sh" "$pkg/"
     chmod +x "$pkg/apiclient-host" "$pkg/apiclient-net-process" "$pkg/apiclient-renderer-process" "$pkg/run.sh" ;;
