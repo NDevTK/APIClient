@@ -21,6 +21,7 @@ use crate::member::{Act, Built, attribute, does, steps, thread, web};
 use crate::navigation::{self, Api, By, Going, Kind};
 use crate::platform;
 use crate::request::{self, Aim, Request, Use};
+use crate::root;
 use crate::saving;
 use crate::security_policy;
 use crate::tasks;
@@ -397,11 +398,13 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
         })
     };
     let is_hidden = word("noreferrer");
+    let opens_alone = root::opens_alone(s.interpreter, s.mem);
     let name = match &lowered[..] {
         "" | "_blank" => "",
+        _ if opens_alone => "",
         _ => &target,
     };
-    let is_alone = is_hidden || word("noopener");
+    let is_alone = is_hidden || opens_alone || word("noopener");
     let opened = (!is_alone).then(|| auxiliary::opens(s.interpreter, s.mem, name));
     let aim = Aim {
         window: if name.is_empty() { "_blank" } else { name }.to_owned(),
@@ -847,12 +850,17 @@ pub fn request(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Value, aim: &Ai
 
 /// The request of a navigation goes to the frame that it is for, or to who runs the page where that is a new window or a file.
 pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
-    let aim = Aim::of(s.interpreter.store, s.mem, r);
+    let mut aim = Aim::of(s.interpreter.store, s.mem, r);
     let to = s.mem.get(r).address;
     let frame = match aim.download {
         None => frames::chosen(s.interpreter, s.mem, &aim.window),
         Some(_) => None,
     };
+    let is_new = frame.is_none() && aim.download.is_none() && !aim.window.is_empty();
+    if is_new && root::opens_alone(s.interpreter, s.mem) {
+        (aim.window, aim.is_alone) = ("_blank".to_owned(), true);
+        aim.give(s.interpreter.store, s.mem, r);
+    }
     let is_apart = aim.download.is_some() || aim.is_alone || aim.is_behind;
     let Some(frame) = frame.or_else(|| {
         let name = match aim.window.eq_ignore_ascii_case("_blank") {

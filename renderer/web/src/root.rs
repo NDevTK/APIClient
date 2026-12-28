@@ -32,14 +32,16 @@ pub struct Around<'a> {
     pub own: &'a str,
     /// Whether it, or a document around it, is of another site than the outermost.
     pub is_cross_site: bool,
+    /// See `opens_alone`.
+    pub opens_alone: bool,
     /// The site of the outermost, as a scheme and a host.
     pub site: &'a str,
 }
 
 record! {
     pub struct Root = 157 {
-        /// 1 where its origin is no one else's by a sandbox.
-        is_alone: u16,
+        /// 1 where its origin is no one else's by a sandbox, and 2 where `opens_alone`.
+        flags: u16,
         /// 1 where it, or a document around it, is of another site than the outermost.
         is_cross_site: u32,
         /// Its navigable.
@@ -120,7 +122,8 @@ pub fn begin(
         of => Value::name(store.name(of).0),
     };
     let (r, new) = mem.make::<Root>(0);
-    (new.is_alone, new.is_cross_site) = (flags.is_alone().into(), around.is_cross_site.into());
+    new.flags = u16::from(flags.is_alone()) | u16::from(around.opens_alone) << 1;
+    new.is_cross_site = around.is_cross_site.into();
     (new.frame, new.partition) = (frame, partition);
     (new.origins, new.null) = (origins, name("null"));
     (new.base, new.site) = (name(around.base), name(around.site));
@@ -142,6 +145,12 @@ fn of<'m>(interpreter: &Interpreter<'_>, mem: &'m Mem) -> &'m Root {
     mem.get(mem.get(window::window(interpreter, mem)).root)
 }
 
+/// HTML §7.3.1.7 "The rules for choosing a navigable": whether the document whose realm runs opens windows as if by `noopener` and without a name,
+/// for the opener policy of the page around it.
+pub fn opens_alone(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    of(interpreter, mem).flags & 2 != 0
+}
+
 /// What the document whose realm runs keeps with others.
 pub fn partition(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Partition> {
     of(interpreter, mem).partition
@@ -150,7 +159,7 @@ pub fn partition(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Partition> {
 /// The origin of the documents of this tree, where a sandbox says it.
 pub fn origin(mem: &Mem, root: Ref<Root>) -> Option<Value> {
     let of = mem.get(root);
-    (of.is_alone != 0).then_some(of.null)
+    (of.flags & 1 != 0).then_some(of.null)
 }
 
 pub fn base(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Value> {
@@ -186,7 +195,7 @@ pub fn origins(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Value> {
 
 /// The message of the SecurityError for what a document without an origin of its own does not have. `what`: that in Chrome's words.
 pub fn refuses(interpreter: &Interpreter<'_>, mem: &Mem, what: &str) -> Option<String> {
-    if of(interpreter, mem).is_alone != 0 {
+    if of(interpreter, mem).flags & 1 != 0 {
         return Some(
             "The document is sandboxed and lacks the 'allow-same-origin' flag.".to_owned(),
         );
