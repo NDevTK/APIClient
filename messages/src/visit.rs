@@ -602,9 +602,11 @@ choice! {
         Copies = 1,
         Cuts = 2,
         SelectsAll = 3,
-        /// Each in a tab behind the one before the person, as a link by the button in the middle.
+        /// Each of these two in a tab behind the one before the person, as a link by the button in the middle.
         OpensLink = 4,
         OpensImage = 5,
+        /// In a window of its own.
+        OpensLinkApart = 6,
     }
 }
 
@@ -689,6 +691,19 @@ impl Stores {
     }
 }
 
+choice! {
+    /// Where a navigable stands that a navigation makes: Blink's NavigationPolicy, by the keys and the button that the person followed a link with.
+    #[derive(Copy)]
+    pub enum Disposition {
+        /// In a tab in front of the page's, and a popup in its window.
+        Front = 1,
+        /// In a tab behind the page's.
+        Behind = 2,
+        /// In a window of its own, with tabs.
+        Window = 3,
+    }
+}
+
 record! {
     /// HTML §7.4.2.2 "navigate", as far as the page decides it.
     pub struct Target {
@@ -700,8 +715,8 @@ record! {
         pub replaces: bool,
         /// The name of the navigable that gets the document, `_blank` for a new one, or empty for the page's own.
         pub window: Text,
-        /// A new one stands behind the page: the person followed a link with Ctrl, or by the button in the middle.
-        pub is_behind: bool,
+        /// Where a new one stands.
+        pub stands: Disposition,
         /// It is a popup, which is to stand so.
         pub popup: Option<Bounds>,
         /// The referrer policy that the element states, or empty.

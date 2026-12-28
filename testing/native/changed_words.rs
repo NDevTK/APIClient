@@ -19,7 +19,7 @@ use apiclient_messages::ports::{Does, Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::visit::{
-    Area, Bounds, Delta, Did, How, LONGEST, Owner, Place, Size, Target, Window, Zoom,
+    Area, Bounds, Delta, Did, Disposition, How, LONGEST, Owner, Place, Size, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{self, Navigable, Post, To};
 use apiclient_messages::{Bytes, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame};
@@ -319,7 +319,8 @@ fn did(chance: &mut Chance) -> Did {
                 window: Text::new(chance.one(&["", "", "_blank"])).expect("short"),
                 policy: Str::new(chance.one(&["", "a", "no-referrer"])).expect("short"),
                 download: (chance.below(4) == 0).then(|| Str::new("a.txt").expect("it is short")),
-                is_behind: chance.below(2) == 0,
+                stands: [Disposition::Front, Disposition::Behind, Disposition::Window]
+                    [chance.below(3)],
                 popup: (chance.below(2) == 0).then_some(bounds),
                 other: chance
                     .one(&[None, Some(0), Some(1), Some(1 << 31), Some((1 << 31) + 1)])

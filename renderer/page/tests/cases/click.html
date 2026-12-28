@@ -10,6 +10,7 @@ var a = get("a"), kept, steps = [
   function () { get("inner").dispatchEvent(new MouseEvent("click")); print("does not bubble"); }, function () { get("b").dispatchEvent(new MouseEvent("click", { bubbles: true })); }, function () { get("b").click(); },
   function () { get("b").append(kept = document.createElement("a")); kept.click(); print("a link without an address"); }, function () { kept.setAttribute("href", "javascript:print('the inner one')"); kept.click(); kept.remove(); },
   function () { [1, 2, 3].forEach(function (button) { a.dispatchEvent(new MouseEvent("click", { button: button })); }); a.dispatchEvent(new MouseEvent("click", { altKey: true })); },
+  function () { [{ altKey: true, ctrlKey: true }].forEach(function (init) { a.dispatchEvent(new MouseEvent("click", init)); print("with", Object.keys(init)); }); },
   function () { a.onclick = function () { return false; }; a.click(); a.onclick = null; a.addEventListener("click", function (event) { event.preventDefault(); }, { once: true }); print(a.dispatchEvent(new MouseEvent("click", { cancelable: true }))); },
   function () { a.addEventListener("click", function () { a.setAttribute("href", "javascript:print('as a listener changed it')"); }, { once: true }); a.click(); },
   function () { a.addEventListener("click", function () { a.remove(); }, { once: true }); a.click(); print(a.isConnected); document.body.append(a); },

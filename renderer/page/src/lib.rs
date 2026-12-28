@@ -41,8 +41,8 @@ pub use renderer_web::picker;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Client, Destination, Filter, ImageFile, Parts, Parts as RequestParts, Reply, Says, Sent,
-    Sides, SourceGuard, Use, Wants, fragment_of,
+    Aim, Client, Destination, Disposition, Filter, ImageFile, Parts, Parts as RequestParts, Reply,
+    Says, Sent, Sides, SourceGuard, Use, Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags, Inherited};
