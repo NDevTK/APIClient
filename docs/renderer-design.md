@@ -334,7 +334,8 @@ is in its world (section 3).
 - The frame's document is the response's, so the zone decides where it runs once the last redirect is answered: `Answered` and `FrameIs`
   where its cluster is the asker's, and else `Joins` in the renderer of its cluster, or `Commit` in a new one where there is none, and
   `Opens` behind either. Its container hears that it is elsewhere. A frame that navigates to another origin changes its renderer in the same
-  way, and the document that it had gets `Retires`: it hears `pagehide`, and its renderer ends with the last of its documents.
+  way, and the document that it had gets `Retires`: it hears `pagehide`, and its renderer ends once the last of its documents
+  has heard it, or half a second later. Of what that one does then only its requests, its cookies and its stored items count.
 - The documents of one origin have one storage area only where each has the same place in the page: in one bit of the storage key Chrome 159
   tells one that a document of another site is around from one that none is (measured), and the areas, the databases, the caches, the locks and
   the channels of the two are apart in the same world.

@@ -57,6 +57,7 @@ use crate::fetch::{
     stated_policy,
 };
 use crate::font_service;
+use crate::page_leave;
 use crate::page_view::{self, Picture, Sees};
 use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
@@ -307,6 +308,15 @@ struct Among {
     root: Document,
 }
 
+/// HTML §7.5.9 Unloading documents: the last document of a page hears `pagehide`, and what it does by that has an effect where that is not on the page.
+pub struct Hides {
+    /// The visit ends then, whether the document has heard it or not: Chrome's kUnloadTimeout (render_frame_host_impl.cc, 159.0.8154.112).
+    until: Instant,
+    /// The tab that it was in, and the site of the outermost document there.
+    pub tab: Option<WindowId>,
+    pub site: String,
+}
+
 /// The page of the document that another page loaded again, whose solver goes on for both.
 struct Again {
     of: PageId,
@@ -351,6 +361,8 @@ struct Visited {
     /// Whether its scripts asked for another page last without an act of the person, and whether that led away from it.
     goes_itself: bool,
     is_left_so: bool,
+    /// Where nobody has any document of it before them any more, while the last hears that it goes.
+    hides: Option<Hides>,
     /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
     frames: VecDeque<(Document, Frame)>,
     /// What each request that the solver made was asked for, by its number.
@@ -396,6 +408,11 @@ impl Owed {
     /// Whether it is this one of that renderer.
     pub fn is_of(&self, who: Who, request: Request) -> bool {
         self.who == who && self.asked.request == request
+    }
+
+    /// Whether it goes on when its document is left.
+    pub fn is_keepalive(&self) -> bool {
+        self.asked.keepalive
     }
 
     /// The document of a visit that asked it, where one did.
@@ -823,6 +840,11 @@ impl Worker {
         }
     }
 
+    /// Whether it rested behind all that was done to it.
+    fn has_taken(&self) -> bool {
+        self.taken == self.inputs
+    }
+
     /// It said what no renderer of ours says, and is ended. Why, where it was to go on.
     fn breaks(&mut self, why: &str) -> Option<String> {
         let was = std::mem::replace(&mut self.state, State::Ends);
@@ -1198,6 +1220,7 @@ impl Solving {
             kept_by: None,
             goes_itself: false,
             is_left_so: false,
+            hides: None,
             frames: VecDeque::new(),
             asked: BTreeMap::new(),
             namers: BTreeMap::new(),
@@ -1294,10 +1317,57 @@ impl Solving {
     fn ends(&mut self, id: PageId) {
         let page = self.pages.get_mut(&id).expect("it has a document");
         page.visit.iter_mut().for_each(Worker::end);
+        self.ends_acts(id);
+        self.shows_none(id);
+    }
+
+    /// The last document of the page is left. What of it had not come to be does not any more.
+    fn hides(&mut self, root: Root) {
+        let tab = self.tab_of(root);
+        let site = self.site(root);
+        self.ends_acts(root.0);
+        if !self.tells(root.0, root.1, Input::Retires) {
+            return self.ends(root.0);
+        }
+        self.shows_none(root.0);
+        let page = self.pages.get_mut(&root.0).expect("it was just told");
+        page.hides = Some(Hides {
+            until: Instant::now() + page_leave::HELD,
+            tab,
+            site,
+        });
+    }
+
+    fn ends_acts(&mut self, id: PageId) {
+        let page = self.pages.get_mut(&id).expect("it has a document");
         page.acts.clear();
         page.acts_size = 0;
         page.frames.clear();
-        self.shows_none(id);
+    }
+
+    /// Where the page was whose last document hears that it goes, or has.
+    pub fn hidden(&self, id: PageId) -> Option<&Hides> {
+        self.pages.get(&id)?.hides.as_ref()
+    }
+
+    /// Whether a document hears yet that it goes: any, or that of this page.
+    pub fn is_hiding(&self, id: Option<PageId>) -> bool {
+        let mut pages = self
+            .pages
+            .iter()
+            .filter(|(of, _)| id.is_none_or(|id| **of == id));
+        pages.any(|(_, page)| page.hides.is_some() && page.is_heard())
+    }
+
+    /// Ends the visits that were left and have heard it, or had their time.
+    pub fn ends_hidden(&mut self, now: Instant) {
+        for page in self.pages.values_mut() {
+            let is_over =
+                |of: &Hides| of.until <= now || page.visit.as_ref().is_none_or(Worker::has_taken);
+            if page.hides.as_ref().is_some_and(is_over) {
+                page.visit.iter_mut().for_each(Worker::end);
+            }
+        }
     }
 
     /// No renderer shows the documents of the page any more.
@@ -1318,7 +1388,7 @@ impl Solving {
             return;
         };
         if page.roots.keys().eq([&document]) {
-            return self.ends(id);
+            return self.hides((id, document));
         }
         let Some(of) = page.roots.remove(&document) else {
             return;
@@ -1627,7 +1697,7 @@ impl Solving {
     pub fn has_taken(&self, id: PageId) -> bool {
         let page = self.pages.get(&id);
         let visit = page.and_then(|page| page.visit.as_ref());
-        visit.is_some_and(|visit| visit.taken == visit.inputs)
+        visit.is_some_and(Worker::has_taken)
     }
 
     /// Whose renderer is this peer of the pump.
@@ -1655,7 +1725,11 @@ impl Solving {
         let events = worker.renderer.hear(event);
         // What a visit says that the person has left did not come to be.
         let is_left = who.is_visits && worker.state == State::Ends;
+        let is_hidden = who.is_visits && page.hides.is_some();
         for event in events {
+            if is_hidden && !is_heard_of_hidden(&event) {
+                continue;
+            }
             // Behind what broke it, nothing that it says is done.
             let is_heard = !is_left && heard.gone.is_none();
             if let Event::Asked(asked) = &event
@@ -2497,7 +2571,9 @@ impl Solving {
             let solver = page.solver.as_ref().and_then(Worker::moment);
             [page.due(), solver].map(|at| Some(page.moment(at?)))
         });
-        all.flatten().min()
+        let hides = self.pages.values().filter(|page| page.is_heard());
+        let hides = hides.filter_map(|page| Some(page.hides.as_ref()?.until));
+        all.flatten().chain(hides).min()
     }
 
     /// The pages whose solvers would go on with more work now, each with the work that it did.
@@ -2630,7 +2706,33 @@ impl Solving {
     }
 }
 
+/// Whether what a visit says counts whose last document is left: what it asks for, and what it writes where others read. That it wants no answer any
+/// more is no reason to give up what is on its way: Chrome 159 has sent by then what a page asks for as it goes, `keepalive` or not.
+fn is_heard_of_hidden(event: &Event) -> bool {
+    match event {
+        Event::Said(said) => matches!(
+            said,
+            ToHost::Resting { .. }
+                | ToHost::Gap { .. }
+                | ToHost::Threw { .. }
+                | ToHost::Crashed { .. }
+        ),
+        Event::Asked(asked) => asked.frame.is_none(),
+        Event::Long(_, long) => {
+            let did = |did: &Did| matches!(did, Did::Cookie { .. } | Did::Stored { .. });
+            matches!(&**long, Long::Did { did: of, .. } if did(of))
+        }
+        Event::Broke(_) | Event::Ended(_) => true,
+    }
+}
+
 impl Visited {
+    /// Whether its visit goes on.
+    fn is_heard(&self) -> bool {
+        let visit = self.visit.as_ref();
+        visit.is_some_and(|visit| visit.state != State::Ends)
+    }
+
     /// The outermost of its documents that this one is in, or itself.
     fn outer_of(&self, document: Document) -> Document {
         self.inner.get(&document).copied().unwrap_or(document)
