@@ -1,0 +1,141 @@
+# Google Chrome for Testing 159.0.8154.112
+pointerover box 194 100 0
+mouseover box 194 100 0
+pointermove box 194 100 0
+mousemove box 194 100 0
+pointerdown box 194 100 1
+mousedown box 194 100 1
+pointerup box 194 100 0
+mouseup box 194 100 0
+scrollend box 0 161 0 0 0 0 0
+pointerdown box 194 100 1
+mousedown box 194 100 1
+pointerup box 194 100 0
+mouseup box 194 100 0
+scrollend box 0 322 0 0 0 0 0
+pointermove box 194 176 0
+mousemove box 194 176 0
+pointerdown box 194 176 1
+mousedown box 194 176 1
+pointerup box 194 176 0
+mouseup box 194 176 0
+scrollend box 0 362 0 0 0 0 0
+pointermove box 194 6 0
+mousemove box 194 6 0
+pointerdown box 194 6 1
+mousedown box 194 6 1
+pointerup box 194 6 0
+mouseup box 194 6 0
+scrollend box 0 322 0 0 0 0 0
+pointermove box 194 70 0
+mousemove box 194 70 0
+pointerdown box 194 70 1
+mousedown box 194 70 1
+pointerup box 194 100 0
+mouseup box 194 100 0
+scrollend box 0 524 0 0 0 0 0
+pointermove box 100 194 0
+mousemove box 100 194 0
+pointerdown box 100 194 1
+mousedown box 100 194 1
+pointerup box 100 194 0
+mouseup box 100 194 0
+scrollend box 161 524 0 0 0 0 0
+pointermove box 176 194 0
+mousemove box 176 194 0
+pointerdown box 176 194 1
+mousedown box 176 194 1
+pointerup box 176 194 0
+mouseup box 176 194 0
+scrollend box 201 524 0 0 0 0 0
+pointerout box 210 260 0
+pointerover rtl 210 260 0
+mouseout box 210 260 0
+mouseover rtl 210 260 0
+pointermove rtl 210 260 0
+mousemove rtl 210 260 0
+pointerdown rtl 210 260 1
+mousedown rtl 210 260 1
+pointerup rtl 210 260 0
+mouseup rtl 210 260 0
+scrollend rtl 201 524 0 0 0 91 0
+pointermove rtl 210 240 0
+mousemove rtl 210 240 0
+pointerdown rtl 210 240 1
+mousedown rtl 210 240 1
+pointerup rtl 210 220 0
+mouseup rtl 210 220 0
+scrollend rtl 201 524 0 0 0 0 0
+pointermove rtl 230 314 0
+mousemove rtl 230 314 0
+pointerdown rtl 230 314 1
+mousedown rtl 230 314 1
+pointerup rtl 230 314 0
+mouseup rtl 230 314 0
+scrollend rtl 201 524 0 0 -40 0 0
+pointerout rtl 414 60 0
+pointerover iframe 414 60 0
+mouseout rtl 414 60 0
+mouseover iframe 414 60 0
+pointerover html 114 60 0
+mouseover html 114 60 0
+pointermove html 114 60 0
+mousemove html 114 60 0
+pointerdown html 114 60 1
+mousedown html 114 60 1
+pointerup html 114 60 0
+mouseup html 114 60 0
+scrollend inner document 201 524 0 0 -40 0 105
+pointermove html 114 40 0
+mousemove html 114 40 0
+pointerdown html 114 40 1
+mousedown html 114 40 1
+pointerup html 0 80 0
+mouseup html 0 80 0
+pointerout html 0 80 0
+pointerover inner 0 80 0
+mouseout html 0 80 0
+mouseover inner 0 80 0
+scrollend inner document 201 524 0 0 -40 0 571
+pointerout inner 192 300 0
+mouseout inner 192 300 0
+pointerout iframe 492 300 0
+pointerover html 492 300 0
+mouseout iframe 492 300 0
+mouseover html 492 300 0
+pointermove html 492 300 0
+mousemove html 492 300 0
+pointerdown html 492 300 1
+mousedown html 492 300 1
+pointerup html 492 300 0
+mouseup html 492 300 0
+scrollend document 201 524 0 336 -40 0 571
+pointermove html 492 90 0
+mousemove html 492 90 0
+pointerdown html 492 90 1
+mousedown html 492 90 1
+pointerup html 700 60 0
+mouseup html 700 60 0
+pointerout html 700 60 0
+mouseout html 700 60 0
+scrollend document 201 524 0 164 -40 0 571
+pointerover html 300 392 0
+mouseover html 300 392 0
+pointermove html 300 392 0
+mousemove html 300 392 0
+pointerdown html 300 392 1
+mousedown html 300 392 1
+pointerup html 300 392 0
+mouseup html 300 392 0
+scrollend document 201 524 424 164 -40 0 571
+pointerdown html 300 392 2
+mousedown html 300 392 2
+contextmenu html 300 392 2
+pointerup html 300 392 0
+mouseup html 300 392 0
+pointerout html 60 300 0
+pointerover body 60 300 0
+mouseout html 60 300 0
+mouseover body 60 300 0
+pointermove body 60 300 0
+mousemove body 60 300 0

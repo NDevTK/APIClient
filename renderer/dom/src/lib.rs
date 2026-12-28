@@ -37,6 +37,7 @@ pub const KINDS: &[renderer_heap::Kind] = &[
     renderer_heap::Kind::of::<custom::Custom>(),
     renderer_heap::Kind::of::<focus::Focus>(),
     renderer_heap::Kind::of::<pointed::Pointed>(),
+    renderer_heap::Kind::of::<pointed::Slides>(),
     renderer_heap::Kind::of::<raised::Raised>(),
     renderer_heap::Kind::of::<raised::Layers>(),
     renderer_heap::Kind::of::<raised::Watcher>(),

@@ -86,8 +86,29 @@ function ofMlflow(root) {
   return [...all.values()];
 }
 
+/* The endpoints of TensorBoard: the routes of its core, and those of each plugin under the plugin's name. A route states no method, and takes any. */
+function ofTensorBoard(root) {
+  const all = [];
+  for (const name of readdirSync(join(root, 'plugins')).filter((of) => !of.includes('.')).sort()) {
+    const file = readdirSync(join(root, 'plugins', name)).find((of) => /_plugin\.py$/.test(of));
+    if (!file) continue;
+    const text = readFileSync(join(root, 'plugins', name, file), 'utf8');
+    const other = (of) => { const at = join(root, 'plugins', name, of); return existsSync(at) ? readFileSync(at, 'utf8') : ''; };
+    const called = /^PLUGIN_NAME = "([^"]+)"/m.exec(other('metadata.py') + other('debug_data_provider.py'))?.[1];
+    const routes = /def get_plugin_apps\(self\)[^]*?\n {8}\}/.exec(text)?.[0] ?? '';
+    for (const [, spelled, constant, handler] of routes.matchAll(/^ {12}(?:"([^"]+)"|([A-Z_]+)): (\S+)/gm)) {
+      const route = spelled ?? new RegExp(`^${constant} = "([^"]+)"`, 'm').exec(text)[1];
+      if (name === 'core' ? /^\/data\//.test(route) : handler.startsWith('self.')) all.push(['*', name === 'core' ? route : `/data/plugin/${called}${route}`, false]);
+    }
+  }
+  all.push(['*', '/data/plugins_listing', false], ['*', '/data/plugin_entry.html', false]);
+  if (all.length < 40) die(`${root} states ${all.length} endpoints`);
+  return all;
+}
+
 /* Each app: its archives, by their addresses and SHA-256, with the parts of each that are wanted; the site as its server gives it, made in
- * `site` of what they hold; where its page is, if not at the root; its endpoints; and which paths are of its API. */
+ * `site` of what they hold; where its page is, if not at the root; its endpoints; which paths are of its API; and, where its scripts put an
+ * address together of other parts than a base and a path, how they spell one: the texts, of which the first that is there says where. */
 export const APPS = {
   'open-webui': {
     archives: [[
@@ -159,6 +180,23 @@ export const APPS = {
     endpoints: (of) => ofMlflow(join(of, 'mlflow')),
     /* Its users and roles are a plugin's, and its assistant is a server of its own. */
     api: /^\/(ajax-api\/\d\.0\/(?!mlflow\/(users|roles|assistant|skills)\b)|graphql|get-artifact|model-versions|version|health)\b/,
+  },
+  /* Angular beside Polymer, in one script. */
+  tensorboard: {
+    archives: [[
+      'https://files.pythonhosted.org/packages/f5/f7/65a91a8844ff818e5020cc6399264c8892c776d8f5a66aa5801bda960c6c/tensorboard-2.22.0-py3-none-any.whl',
+      'ae3fd7746625789a96376b9b64118d2746f5fefe608d09b87f1f0df9a0886f34',
+      ['tensorboard/webfiles.zip', 'tensorboard/plugins/*'],
+    ]],
+    site: (of, site) => {
+      if (spawnSync('unzip', ['-q', join(of, 'tensorboard/webfiles.zip'), '-d', site], { stdio: 'inherit' }).status !== 0) die('its files were not unpacked');
+    },
+    endpoints: (of) => ofTensorBoard(join(of, 'tensorboard')),
+    api: /^\/data\//,
+    spells: (path) => {
+      const [, plugin, route] = /^\/data\/plugin\/([^/]+)(\/.*)$/.exec(path) ?? [];
+      return plugin ? [`"${plugin}","${route}"`, path.slice(1), `"${route}"`] : [path.slice(1)];
+    },
   },
 };
 

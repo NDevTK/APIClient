@@ -313,7 +313,7 @@ impl Container<'_> {
             referrer: response.referrer.unwrap_or_default(),
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),
             policies,
-            is_apart: false,
+            opener_policy: crate::opener_policy::Policy::UnsafeNone,
             record: DocumentRecord {
                 name: self.record.name.clone(),
                 url: response.url_list.last().expect("it has one").clone(),
@@ -353,7 +353,6 @@ impl TryFrom<&Framed> for Within {
             around: List::new(around.ok_or(())?).ok_or(())?,
             // Whoever begins the document has them.
             windows: List::new(Vec::new()).ok_or(())?,
-            others: List::new(Vec::new()).ok_or(())?,
             sandbox: of.around.sandbox.into(),
             is_cross_site: of.document.record.is_cross_site,
             site: Str::new(&of.top_level_site[..]).ok_or(())?,

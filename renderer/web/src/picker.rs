@@ -575,7 +575,7 @@ pub fn points(s: &mut Step<'_, '_>, act: &Pointer) -> Next {
         Act::Move | Act::Release(0, _) => need!(view::on_top(s, act.at)),
         _ => None,
     };
-    if let Some(over) = over.map(|top| top.element) {
+    if let Some(over) = over.filter(|top| top.bar.is_none()).map(|top| top.element) {
         match act.act {
             Act::Move => hovers(s.interpreter, s.mem, over),
             _ => releases(s.interpreter, s.mem, over),
@@ -686,7 +686,7 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
     } = *mem.get(picker);
     let site = window::site(interpreter, mem);
     mem.edit(site).picker = Ref::NONE;
-    frames::is_gone(interpreter, mem, frame);
+    frames::goes_for_good(interpreter, mem, frame);
 
     let held = node::control_mut(mem, of);
     held.set(flag::OPEN, false);

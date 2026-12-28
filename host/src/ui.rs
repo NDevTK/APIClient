@@ -21,7 +21,7 @@ use crate::picker::{Offer, Open, Picked};
 use crate::pointer::{Area, Pointer, PointerInput};
 use crate::quit_watch::QuitWatch;
 use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
-use crate::solving::{PageId, Root};
+use crate::solving::Root;
 use crate::tab_strip_model::TabId;
 
 /// What the person did in the window.
@@ -31,7 +31,7 @@ pub enum PersonAct {
     /// A key pressed or let go.
     Key(Key),
     /// The pointer or the wheel over this page, which the panel's is too.
-    Page(PageId, visit::Pointer),
+    Page(Root, visit::Pointer),
     /// The person took a tab to another place among the others.
     MovesTab(TabId, usize),
     /// The person gave the panel this width, in logical pixels.
@@ -92,9 +92,9 @@ pub struct Ui {
     zone: Option<Waker>,
     quit: Arc<QuitWatch>,
     shown: Option<(Arc<Shown>, Screen)>,
-    /// The pages of all tabs, by the first of each, and which of them stands before the person.
-    pages: BTreeMap<PageId, TabView>,
-    front: Option<PageId>,
+    /// The pages of all tabs, by the document of each, and which of them stands before the person.
+    pages: BTreeMap<Root, TabView>,
+    front: Option<Root>,
     panel: PageView,
     /// The titles that the toolbar does not draw: their picture, and what of it stands on each tab.
     title: PageView,
@@ -532,18 +532,20 @@ impl Ui {
     /// Tells the page of an area what the pointer did in it.
     fn tell(&mut self, area: Area, act: &PointerInput) {
         let (scale, origin) = (self.scale, self.origin);
-        let Some(view) = self.view(area) else {
-            return;
-        };
-        let (corner, page) = (view.corner(), view.page());
-        let Some(page) = page else {
+        let view = self.view(area);
+        let found = view.and_then(|view| Some((view.corner(), view.root()?)));
+        // A page that no picture came of yet stands there all the same.
+        let place = &self.places[0];
+        let corner = (f64::from(place.left), f64::from(place.top));
+        let front = self.front.filter(|_| area == Area::Page);
+        let Some((corner, root)) = found.or_else(|| Some((corner, front?))) else {
             return;
         };
         let act = act.person(corner, scale, origin);
         let number = self.picker().map(|picker| picker.offer.number);
         self.act(match number.filter(|_| area == Area::Picker) {
-            Some(number) => PersonAct::Picker(Picked::Pointer(page, number, act)),
-            None => PersonAct::Page(page, act),
+            Some(number) => PersonAct::Picker(Picked::Pointer(root.0, number, act)),
+            None => PersonAct::Page(root, act),
         });
     }
 }
@@ -735,8 +737,8 @@ impl Shell for Ui {
                 }
                 Told::Picks(offer) => self.is_picked(offer),
                 Told::Gone(root) => {
-                    self.is_other |= self.front.is_some_and(|front| front == root.0);
-                    let is_its = |_: &PageId, of: &mut TabView| of.page.root() == Some(root);
+                    self.is_other |= self.front.is_some_and(|front| front == root);
+                    let is_its = |_: &Root, of: &mut TabView| of.page.root() == Some(root);
                     self.pages.extract_if(.., is_its).for_each(drop);
                     self.pages.values_mut().for_each(|of| of.gone(root));
                 }

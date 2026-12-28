@@ -82,6 +82,10 @@ impl PageLeave {
         }
     }
 
+    pub fn waits_for(&self, root: Root) -> bool {
+        self.waits.contains(&root)
+    }
+
     /// This document said whether it wants the person to be asked. One that nobody waits for says nothing.
     pub fn said(&mut self, root: Root, asks: bool) -> Then {
         if !self.waits.remove(&root) || self.is_asked {

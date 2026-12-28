@@ -276,7 +276,9 @@ fn did(chance: &mut Chance) -> Did {
         11 | 12 => {
             let window = Navigable(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
             let is = chance.below(2) == 0;
-            match chance.below(4) {
+            match chance.below(6) {
+                4 => Did::Captures { is_held: is },
+                5 => Did::Closes { window },
                 0 => Did::Focuses {
                     window,
                     is_left: is,
@@ -371,7 +373,16 @@ fn made(last: u32, how: u64) -> ToHost {
             let around = Navigable(chance.one(&[0, 1, 2, Navigable::OTHERS]));
             let name = Str::new("a").expect("short");
             let place = chance.one(&[0, 1, u32::MAX]);
-            let change = match chance.below(3) {
+            let change = match chance.below(5) {
+                3 => windows::Change::Opens {
+                    window,
+                    opener: Some(around),
+                    name,
+                },
+                4 => windows::Change::Opener {
+                    window,
+                    opener: (place == 0).then_some(around),
+                },
                 0 => windows::Change::Enters {
                     window,
                     around,

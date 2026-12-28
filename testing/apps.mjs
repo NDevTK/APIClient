@@ -27,7 +27,11 @@ const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* Where the scripts spell an endpoint: the own parts of its path, an expression or a name in braces for each parameter, behind the base
  * that they put before it, with its method beside that: that of the function of a client which takes it, or a member, and GET where they say none. */
-function spelledAt([method, path], scripts) {
+function spelledAt([method, path], scripts, spells) {
+  if (spells) {
+    const found = spells(path).map((of) => scripts.flatMap(({ file, text }) => [...text.matchAll(escaped(of))].map(({ index }) => ({ file, at: index }))));
+    return found.find((all) => all.length) ?? [];
+  }
   const segments = path.split('/').slice(1);
   const own = segments.findIndex((of) => !/^(api|v\d+)$/.test(of));
   const spelled = segments.slice(Math.max(own, 0))
@@ -135,7 +139,7 @@ function read(records, endpoints, app, most) {
     if (!segments || !app.api.test(path)) continue;
     let [best, most] = [null, -1];
     for (const of of endpoints) {
-      const same = of[0] === method ? fits(of[1], segments) : -1;
+      const same = of[0] === method || of[0] === '*' ? fits(of[1], segments) : -1;
       if (same > most) [best, most] = [`${of[0]} ${of[1]}`, same];
     }
     if (!best) {
@@ -180,7 +184,7 @@ for (const name of names) {
   const endpoints = [...stated.values()].filter((of) => app.api.test(of[1] + '/'));
   const files = filesOf(site).filter((of) => of.endsWith('.js'));
   const scripts = files.map((of) => ({ file: `${ORIGIN}/${relative(site, of)}`, text: readFileSync(of, 'utf8') }));
-  const all = endpoints.map((of) => [`${of[0]} ${of[1]}`, spelledAt(of, scripts)]);
+  const all = endpoints.map((of) => [`${of[0]} ${of[1]}`, spelledAt(of, scripts, app.spells)]);
   const spelled = new Map(all.filter(([, places]) => places.length));
   const said = join(own, 'said.txt');
   const page = app.page ?? '/';

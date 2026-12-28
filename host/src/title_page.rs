@@ -5,7 +5,7 @@ use apiclient_sandbox::pump::Pump;
 use unicode::bidi::strong;
 
 use crate::own_page::{OwnPage, Plain, Written};
-use crate::solving::{PageId, Solving};
+use crate::solving::{Root, Solving};
 
 const DOCUMENT: &str = include_str!("title_page/title.html");
 
@@ -14,8 +14,8 @@ pub struct TitlePage {
     /// The lines as they were given last, and those that wait until that was drawn.
     given: String,
     late: Option<String>,
-    /// The pages that had such a title last.
-    of: Vec<PageId>,
+    /// The documents that had such a title last.
+    of: Vec<Root>,
 }
 
 /// One of them.
@@ -23,7 +23,7 @@ pub struct Line {
     pub title: String,
     /// It is that of the tab before the person, whose ground is another.
     pub is_front: bool,
-    pub of: Option<PageId>,
+    pub of: Option<Root>,
 }
 
 impl Default for TitlePage {
@@ -48,9 +48,9 @@ impl TitlePage {
         self.given.clear();
     }
 
-    /// No title of these pages, which are those of all tabs, needs it. Its process stays while one that had such a title is there, and else it
+    /// No title of these, which are those of all tabs, needs it. Its process stays while one that had such a title is there, and else it
     /// ends. Whether it did.
-    pub fn is_idle(&mut self, solving: &mut Solving, pages: &[PageId]) -> bool {
+    pub fn is_idle(&mut self, solving: &mut Solving, pages: &[Root]) -> bool {
         if self.of.iter().any(|of| pages.contains(of)) {
             return false;
         }

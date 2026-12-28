@@ -8,6 +8,7 @@
 mod again;
 mod frames;
 mod pickers;
+mod pointing;
 mod ports;
 mod posted;
 mod questions;
@@ -29,10 +30,10 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Content, Did, Input, Opens, Owner, Place, Pointer as OfPerson, Saved, Size,
+    Act as OfPointer, Content, Did, Input, LONGEST, Opens, Owner, Place, Saved, Size, Stores,
     Target, Window,
 };
-use apiclient_messages::windows::{Change, Navigable, Post};
+use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
     Cache, Destination, Document, Field, List, On, Paths, Request, Str, ToHost, ToRenderer, Waits,
 };
@@ -59,12 +60,15 @@ use crate::visit;
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;
+pub use pointing::Passed;
+use pointing::{Held, Passing};
 use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
 use rows::{AskedFor, Solved};
 use sockets::{Socket, Sockets};
 use streams::Streams;
+pub use windows::Id as WindowId;
 use windows::{Goes, Windows};
 
 /// The page's own document in each of its renderers.
@@ -209,8 +213,10 @@ pub struct Heard {
     pub done: Option<u64>,
     /// Documents for frames of it that are to begin, for each of which `frame` is owed or `frame_loads`.
     pub framed: Vec<Framed>,
-    /// What it says of its windows.
-    windows: Vec<Change>,
+    /// What it says of its windows, with the document that did.
+    windows: Vec<(Document, Change)>,
+    /// The tabs that its documents opened, for each of which `opens_tab` is owed.
+    pub opened: Vec<Opened>,
     /// The pieces of files that its documents had the person keep.
     saved: Vec<(Document, Saved)>,
     /// Those that show one and have another size now.
@@ -219,9 +225,23 @@ pub struct Heard {
     left: Vec<Root>,
 }
 
+/// A window that a document opened, and that is a tab's where it may be one: HTML §7.3.2.2 "create a new auxiliary browsing context".
+pub struct Opened {
+    /// The document, by the zone's record of it.
+    pub by: Root,
+    pub document: DocumentRecord,
+    window: Navigable,
+    opener: Navigable,
+    name: Name,
+    /// What the documents of its renderer said of their windows since then, for each of which `changes` is owed once the tab is there.
+    pub then: Vec<(Root, Change)>,
+}
+
 /// A renderer that ended before its time.
 pub struct Gone {
     pub is_visits: bool,
+    /// Whether frames alone showed its documents.
+    pub is_framed: bool,
     pub why: String,
 }
 
@@ -253,12 +273,15 @@ struct Worker {
     told: HashMap<Document, Told>,
 }
 
-/// A document whose container is in another renderer, by its page and its number there.
+/// A document that a tab shows, or whose container is in another renderer, by its page and its number there.
 pub type Root = (PageId, Document);
 
 /// What the zone has of such a document.
 struct Shown {
-    around: Around,
+    /// None of one that a tab shows.
+    around: Option<Around>,
+    /// The site of the outermost document of its tab.
+    site: String,
     /// The number of its window in its own renderer, and how large it was told that this is.
     window: Navigable,
     sizes: Window,
@@ -266,6 +289,8 @@ struct Shown {
     stream: Option<u64>,
     /// Whether its container's page was told that it may have a use for the wheel: see `Input::Holds`.
     is_held: bool,
+    /// The cookies that it was told of last.
+    cookies: List<Str<LONGEST>, 4096>,
 }
 
 /// What a request for the document of a frame was asked among.
@@ -286,8 +311,6 @@ struct Again {
 /// A page, from its visit's beginning until nothing of it runs: HTML §8.1.2 "agent clusters" has the documents of one origin in a tab in one,
 /// whose first is the one that it began with.
 struct Visited {
-    /// The page of its tab.
-    top: PageId,
     /// What it was asked for by, and what came.
     address: String,
     body: Vec<u8>,
@@ -296,6 +319,7 @@ struct Visited {
     /// The page whose solver this one has in place of one of its own: that which it loaded again.
     solved_with: Option<Again>,
     document: DocumentRecord,
+    /// That of its first document: see `Shown::site`.
     top_level_site: String,
     /// The moment that the page's own clock counts from. It lies behind the one that the page began at by as much as a request of the
     /// visit came later than that clock had it, since what follows on that request is as much later too.
@@ -331,11 +355,13 @@ struct Visited {
     fates: BTreeMap<(bool, u32), (String, &'static str)>,
     /// Whether it was told that the solver has nothing left.
     is_told: bool,
+    /// How many cookies it set, by its visit's word, whose moment has come.
+    written: u32,
     /// Whether the solver ended for want of memory.
     is_full: bool,
     /// Whether it is a page of the browser's own, which asks for nothing.
     is_own: bool,
-    /// Those of its documents whose containers are in other renderers, and of those of its frames which of its own they are in.
+    /// Those of its documents that a tab shows or whose containers are in other renderers, and of those of its frames which of its own they are in.
     roots: BTreeMap<Document, Shown>,
     inner: BTreeMap<Document, Document>,
     /// Of the requests for documents of frames that have no answer.
@@ -364,12 +390,13 @@ impl Owed {
         self.who == who && self.asked.request == request
     }
 
-    /// Whether the visit of this page made it.
-    /// The page whose visit asked it, where that did.
-    pub fn visits(&self) -> Option<PageId> {
-        self.who.is_visits.then_some(self.who.page)
+    /// The document of a visit that asked it, where one did.
+    pub fn visits(&self) -> Option<Root> {
+        let root = (self.who.page, self.asked.document);
+        self.who.is_visits.then_some(root)
     }
 
+    /// Whether the visit of this page made it.
     pub fn is_visits(&self, page: PageId) -> bool {
         self.who.page == page && self.place.is_some()
     }
@@ -420,6 +447,8 @@ pub struct Solving {
     paused: Option<PageId>,
     /// `--disable-solver`: a page has its visit alone.
     pub is_disabled: bool,
+    /// Whether a page may open a tab.
+    pub has_tabs: bool,
     windows: Windows,
     /// How many navigations of frames it told renderers of.
     goes: u32,
@@ -431,35 +460,14 @@ pub struct Solving {
     /// The number of the last act of the pointer, and the last ones that pages were given, which they may say are for their frames.
     acts_at: u32,
     hand: VecDeque<Passing>,
+    held: Option<Held>,
     picker: Option<Picker>,
-}
-
-/// An act of the pointer that a page was given.
-struct Passing {
-    root: Root,
-    pointer: OfPerson,
-    /// The windows of its frames that it went into.
-    to: BTreeSet<Navigable>,
-}
-
-impl Passing {
-    /// More than a page is behind with where it answers at all.
-    const MOST: usize = 256;
-}
-
-/// Where a page says that an act is for a frame: see `Did::Passes`.
-pub struct Passed {
-    pub act: u32,
-    pub window: Navigable,
-    pub at: Place,
-    pub enters: bool,
-    pub leaves: bool,
 }
 
 /// Where a navigation of a page's document leads.
 pub enum Leads {
-    /// This page of a tab goes there.
-    Page(PageId, Target),
+    /// This tab goes there.
+    Tab(WindowId, Target),
     /// A frame does, or a document goes to a fragment of itself.
     Done,
     /// The document may not have the window go there.
@@ -804,31 +812,182 @@ impl Worker {
 }
 
 impl Solving {
-    /// Gives the page that the person has before them from now on to two new renderers. `wants` is what of it the window shows first.
+    /// The window of a new tab that no page opened.
+    pub fn tab(&mut self) -> WindowId {
+        self.windows.tab()
+    }
+
+    /// The window of a new tab that a page opened without a hold on it, which has this name.
+    pub fn named_tab(&mut self, name: &str) -> WindowId {
+        let tab = self.windows.tab();
+        self.windows.names(tab, name);
+        tab
+    }
+
+    /// The next document of the tab is to be in no group with others: see `Windows::parts`.
+    pub fn parts(&mut self, tab: WindowId) -> WindowId {
+        self.windows.parts(tab)
+    }
+
+    /// The name that the window of the tab has for its next document: see `Windows::name`.
+    pub fn name(&mut self, tab: WindowId, is_kept: bool) -> Name {
+        self.windows.name(tab, is_kept)
+    }
+
+    /// Whether a page opened the window of this tab, and it is not to forget that.
+    pub fn is_opened(&self, tab: WindowId) -> bool {
+        self.windows.is_opened(tab)
+    }
+
+    /// The tab is gone, with all that is in it.
+    pub fn closes(&mut self, tab: WindowId) {
+        self.windows.closes(tab);
+        self.lets_gone();
+    }
+
+    /// This tab stands before the person from now on.
+    pub fn comes_to_front(&mut self, tab: WindowId) {
+        self.windows.comes_to_front(tab);
+    }
+
+    /// The tab that this window of a page is in.
+    pub fn tab_at(&self, page: PageId, window: Navigable) -> Option<WindowId> {
+        self.windows.tab_of(page, window)
+    }
+
+    /// The tab that a document is in.
+    pub fn tab_of(&self, (page, document): Root) -> Option<WindowId> {
+        let window = self.shown_with(page, document)?.window;
+        self.windows.tab_of(page, window)
+    }
+
+    /// The tab's own document, which this one is in or is.
+    fn top_of(&self, root: Root) -> Option<Root> {
+        let (page, window) = self.windows.shown(self.tab_of(root)?)?;
+        Some((page, self.root_at(page, window)?))
+    }
+
+    /// Gives the page that the person has in a tab from now on to two new renderers, or its document to the renderer that has those of its origin
+    /// in a tab that this one is in a group with. `wants` is what of it the window shows first.
     ///
     /// `room`: how many bytes the machine has left for the solvers.
+    ///
+    /// Residual. Not covered: the solver of a document that goes to such a renderer. The next diff builds: a solver of any document, whichever
+    /// renderer its visit is in. Absence shows as: a window that a page opened of its own site, of which the panel has nothing.
     pub fn open(
         &mut self,
         pump: &Pump,
+        tab: WindowId,
+        page: Page,
+        wants: Wanted,
+        room: u64,
+    ) -> Result<Root, Refused> {
+        if let Some(id) = self.cluster(tab, &page.document.origin) {
+            let shown = Shown {
+                around: None,
+                site: page.top_level_site,
+                window: Navigable::OWN,
+                sizes: page.opens.window.clone(),
+                stream: page.stream,
+                is_held: true,
+                cookies: page.opens.cookies.clone(),
+            };
+            let document = self.joins((id, tab), shown, (page.document, &page.body), &page.opens);
+            self.shows_first((id, document), wants);
+            return Ok((id, document));
+        }
+        let id = self.begins_tab(pump, tab, page, wants, room)?;
+        Ok((id, DOCUMENT))
+    }
+
+    fn begins_tab(
+        &mut self,
+        pump: &Pump,
+        tab: WindowId,
         page: Page,
         wants: Wanted,
         room: u64,
     ) -> Result<PageId, Refused> {
         let again = self.same(&page);
+        let place = (tab, None);
         if self.is_disabled || again.is_some() {
-            let id = self.begin(pump, page, wants, None, None)?;
+            let id = self.begin(pump, page, wants, None, place)?;
             self.pages.get_mut(&id).expect("it began").solved_with = again;
             return Ok(id);
         }
         let Some(memory) = self.makes_room(room) else {
-            let id = self.begin(pump, page, wants, None, None)?;
+            let id = self.begin(pump, page, wants, None, place)?;
             self.has_no_room(id);
             return Ok(id);
         };
         let body = (&page.body[..], page.stream.is_none());
         let solver = Worker::start(pump, Paths::All, memory, &page.opens, body);
         let solver = solver.map_err(|why| crate::refused(&why)).ok();
-        self.begin(pump, page, wants, solver, None)
+        self.begin(pump, page, wants, solver, place)
+    }
+
+    /// The window shows this of a document that began in a renderer with others.
+    fn shows_first(&mut self, (page, document): Root, wants: Wanted) {
+        let page = self.pages.get_mut(&page).expect("it has the document");
+        let visit = page.visit.as_mut().expect("it is there");
+        visit.renderer.say(&ToRenderer::Shown {
+            document,
+            frame: 0,
+            wants,
+        });
+    }
+
+    /// Whether the document may have a tab, which is so for one behind an act of the person. Its first document, an `about:blank` that its opener's
+    /// renderer has, with its window, which is of these sizes. Where it may not, the page hears that the window is closed.
+    pub fn opens_tab(
+        &mut self,
+        opened: Opened,
+        sizes: Window,
+        wants: Wanted,
+    ) -> Option<(WindowId, Root)> {
+        let Opened {
+            by: (id, of),
+            window,
+            opener,
+            name,
+            document,
+            then: _,
+        } = opened;
+        let may = self.opens_window((id, of));
+        let tab = may.then(|| self.windows.opened(id, (window, opener, name)));
+        let Some(tab) = tab.flatten() else {
+            let change = Change::Leaves { window };
+            self.has(id, Input::Windows { change });
+            return None;
+        };
+        let shown = Shown {
+            around: None,
+            site: crate::fetch::site_of_origin(&document.origin),
+            window,
+            sizes: sizes.clone(),
+            stream: None,
+            is_held: true,
+            cookies: List::new(Vec::new()).expect("none"),
+        };
+        let record = DocumentRecord {
+            url: "about:blank".to_owned(),
+            is_cross_site: false,
+            // Its opener is in no sandbox, or in one that windows escape.
+            sandbox: Flags::NONE,
+            ..document
+        };
+        let page = self.pages.get_mut(&id).expect("it opened a window");
+        let at = page.at(Instant::now());
+        let visit = page.visit.as_mut().expect("it opened a window");
+        visit.inputs += 1;
+        let number = visit.renderer.stands(DOCUMENT, at, window, sizes);
+        if let State::Rests(_) = visit.state {
+            visit.state = State::Rests(Waits::Paths);
+        }
+        visit.frames.insert(number, record);
+        page.roots.insert(number, shown);
+        self.shows_first((id, number), wants);
+        Some((tab, (id, number)))
     }
 
     /// A page is not solved, for the room that this would take.
@@ -943,36 +1102,53 @@ impl Solving {
 
     /// Gives a page of the browser's own, which holds what `fill` says, to a renderer that has nothing else.
     pub fn open_own(&mut self, pump: &Pump, page: Page, wants: Wanted) -> Result<PageId, Refused> {
-        let id = self.begin(pump, page, wants, None, None)?;
+        let tab = self.windows.tab();
+        let id = self.begin(pump, page, wants, None, (tab, None))?;
         self.pages.get_mut(&id).expect("it began").is_own = true;
         Ok(id)
     }
 
-    /// `top`: the page of the tab that it is in, where a frame shows it.
+    /// The window that shows its first document, and what is around that where it is in a frame: its windows began then.
     fn begin(
         &mut self,
         pump: &Pump,
         page: Page,
         wants: Wanted,
         solver: Option<Worker>,
-        top: Option<PageId>,
+        (window, around): (WindowId, Option<Around>),
     ) -> Result<PageId, Refused> {
+        let mut page = page;
+        let id = PageId(self.last + 1);
+        if around.is_none() {
+            let origin = Str::cut(&frames::shown(&page.document.origin));
+            self.windows.opens(id, window, origin);
+            let others = List::new(self.windows.news(id));
+            page.opens.others = others.expect("no tabs have so many windows");
+        }
         let body = (&page.body[..], page.stream.is_none());
-        let mut visit = Worker::start(pump, Paths::Visit, u64::MAX, &page.opens, body)?;
+        let visit = Worker::start(pump, Paths::Visit, u64::MAX, &page.opens, body);
+        let mut visit = visit.inspect_err(|_| {
+            let container = around.as_ref().map(|around| around.page);
+            self.windows.is_near((id, Navigable::OWN), container);
+            self.windows.forgets(id);
+        })?;
         visit.renderer.say(&ToRenderer::Shown {
             document: DOCUMENT,
             frame: 0,
             wants,
         });
         self.last += 1;
-        let id = PageId(self.last);
-        if top.is_none() {
-            let origin = Str::cut(&frames::shown(&page.document.origin));
-            self.windows.opens(id, &page.opens.name, origin);
-        }
+        let shown = Shown {
+            around,
+            site: page.top_level_site.clone(),
+            window: Navigable::OWN,
+            sizes: page.opens.window.clone(),
+            stream: None,
+            is_held: true,
+            cookies: page.opens.cookies.clone(),
+        };
         let from = page.from.and_then(|from| self.pages.get(&from));
         let new = Visited {
-            top: top.unwrap_or(id),
             address: page.document.url.clone(),
             body: page.body,
             line: from.map_or(id, |from| from.line),
@@ -998,9 +1174,10 @@ impl Solving {
             namers: BTreeMap::new(),
             fates: BTreeMap::new(),
             is_told: false,
+            written: 0,
             is_full: false,
             is_own: false,
-            roots: BTreeMap::new(),
+            roots: BTreeMap::from([(DOCUMENT, shown)]),
             inner: BTreeMap::new(),
             among: BTreeMap::new(),
             dropped: Vec::new(),
@@ -1013,8 +1190,12 @@ impl Solving {
 
     /// The page opens a window: whether an act of the person is behind that, which is so for one (Chrome's PopupBlocker and
     /// UserActivationState::ConsumeIfActive).
-    pub fn opens_window(&mut self, page: PageId) -> bool {
-        let Some(page) = self.pages.get_mut(&page) else {
+    pub fn opens_window(&mut self, (page, document): Root) -> bool {
+        let may = self
+            .flags((page, document))
+            .is_some_and(Flags::may_open_free);
+        let page = self.pages.get_mut(&page);
+        let Some(page) = page.filter(|_| self.has_tabs && may) else {
             return false;
         };
         let pressed = page.pressed;
@@ -1053,12 +1234,23 @@ impl Solving {
         }
     }
 
-    /// The person left the page: what its visit did later never came to be. It is solved on. `is_its`: whether the page asked for that.
-    pub fn leave(&mut self, id: PageId, is_its: bool) {
+    /// The person left the document of a tab: what it did later never came to be. Its page is solved on. `is_its`: whether the page asked for that.
+    /// Whether nobody has any document of the page any more.
+    pub fn leave(&mut self, (id, document): Root, is_its: bool) -> bool {
         if let Some(page) = self.pages.get_mut(&id) {
             page.is_left_so = is_its && page.goes_itself;
-            self.ends(id);
+            self.retires((id, document));
             self.lets_gone();
+        }
+        self.pages.get(&id).is_none_or(|page| page.roots.is_empty())
+    }
+
+    /// The window has no use for a page of the browser's own.
+    pub fn leaves_own(&mut self, page: PageId) {
+        let tab = self.tab_of((page, DOCUMENT));
+        self.leave((page, DOCUMENT), false);
+        if let Some(tab) = tab {
+            self.closes(tab);
         }
     }
 
@@ -1078,20 +1270,18 @@ impl Solving {
         for (document, of) in std::mem::take(&mut page.roots) {
             self.lost.push((id, document));
             page.dropped.extend(of.stream);
-            self.windows.is_near((id, of.window), of.around.page);
-        }
-        if page.top == id {
-            self.windows.closes(id);
+            let container = of.around.map(|around| around.page);
+            self.windows.is_near((id, of.window), container);
         }
         self.windows.forgets(id);
     }
 
-    /// The frame shows this document no more. Its page ends with the last.
+    /// The frame or the tab shows this document no more. Its page ends with the last.
     fn retires(&mut self, (id, document): Root) {
         let Some(page) = self.pages.get_mut(&id) else {
             return;
         };
-        if page.top != id && page.roots.keys().eq([&document]) {
+        if page.roots.keys().eq([&document]) {
             return self.ends(id);
         }
         let Some(of) = page.roots.remove(&document) else {
@@ -1102,8 +1292,14 @@ impl Solving {
             page.dropped.extend(of.stream);
             page.visit.iter_mut().for_each(|visit| visit.open -= 1);
         }
+        let inner = std::mem::take(&mut page.acts).into_iter();
+        let (gone, stay) = inner.partition(|(_, by, ..)| page.outer_of(*by) == document);
+        let gone: VecDeque<_> = gone;
+        page.acts = stay;
+        page.acts_size -= gone.iter().map(|(_, _, did, _)| size(did)).sum::<usize>();
         self.tells(id, document, Input::Retires);
-        self.windows.is_near((id, of.window), of.around.page);
+        let container = of.around.map(|around| around.page);
+        self.windows.is_near((id, of.window), container);
     }
 
     /// The documents whose windows are gone go too, with those in their frames.
@@ -1175,30 +1371,42 @@ impl Solving {
 
     fn picture_of(&mut self, id: PageId, now: Instant) -> Option<Picture> {
         let picker = self.picker.as_ref().filter(|own| own.is_of(id));
-        let picker = picker.and_then(Picker::document);
-        let page = self.pages.get_mut(&id)?;
-        while page.moment(page.frames.front()?.1.at) <= now {
+        let picker = picker.and_then(|own| Some((own.document()?, own.root())));
+        while let page = self.pages.get_mut(&id)?
+            && page.moment(page.frames.front()?.1.at) <= now
+        {
             let (document, frame) = page.frames.pop_front().expect("just seen");
             let mut others = page.frames.iter();
             // Those before the last of a document are not seen any more, nor are those of one that is gone.
             if others.any(|(of, new)| *of == document && page.moment(new.at) <= now) {
                 continue;
             }
-            let within = page.roots.get(&document).and_then(|shown| {
-                let container = shown.around.page;
-                let window = self.windows.number(container, (id, shown.window))?;
-                Some((container, window))
-            });
+            let memory = page.visit.as_ref().map(|of| of.renderer.memory().clone());
+            let field = picker.filter(|(picker, _)| *picker == document);
+            let field = field.map(|(_, field)| field);
+            let within = match page.roots.get(&document) {
+                None if field.is_none() => continue,
+                None => None,
+                Some(shown) => match &shown.around {
+                    None => None,
+                    Some(around) => {
+                        let window = self.windows.number(around.page, (id, shown.window));
+                        // Its container may be gone by now.
+                        let Some(window) = window else {
+                            continue;
+                        };
+                        Some((around.page, window))
+                    }
+                },
+            };
             let of = (id, document);
-            let is_picker = picker == Some(document);
-            let is_there = of == (page.top, DOCUMENT) || within.is_some() || is_picker;
-            if let Some(visit) = page.visit.as_ref().filter(|_| is_there) {
+            if let Some((memory, top)) = memory.zip(self.top_of(field.unwrap_or(of))) {
                 return Some(Picture {
                     of,
-                    top: page.top,
+                    top,
                     within,
-                    is_picker,
-                    memory: visit.renderer.memory().clone(),
+                    is_picker: field.is_some(),
+                    memory,
                     frame: frame.into(),
                 });
             }
@@ -1219,32 +1427,54 @@ impl Solving {
         }
     }
 
-    /// The person does this to a page, now. Whether there is a visit that takes it.
-    pub fn person(&mut self, id: PageId, mut input: Input) -> bool {
+    /// The person does this to the document of a tab, now. Whether there is a visit that takes it.
+    pub fn person(&mut self, (id, document): Root, mut input: Input) -> bool {
         if let Input::Pointer { pointer } = &mut input {
             self.acts_at += 1;
             pointer.number = self.acts_at;
         }
-        if let (Input::Key { .. }, Some((id, picker))) = (&input, self.picker_with_keys(id)) {
+        if let (Input::Key { .. }, Some((id, picker))) =
+            (&input, self.picker_with_keys((id, document)))
+        {
             return self.tells(id, picker, input);
         }
+        let own = self.shown_with(id, document).map(|of| of.window);
+        let own = own.unwrap_or(Navigable::OWN);
         // The keys go to the document that has the focus.
-        let (id, window) = match &input {
-            Input::Key { .. } => self.windows.focused(id),
-            _ => None,
+        if let Input::Key { .. } = &input {
+            let focused = self.windows.tab_of(id, own);
+            let focused = focused.and_then(|tab| self.windows.focused(tab));
+            let (id, window) = focused.unwrap_or((id, own));
+            return self.person_at(id, (window, DOCUMENT), input);
         }
-        .unwrap_or((id, Navigable::OWN));
-        self.person_at(id, (window, DOCUMENT), input)
+        if let Input::Pointer { pointer } = &input
+            && let Some(is_taken) = self.holds((id, document), pointer)
+        {
+            return is_taken;
+        }
+        self.person_at(id, (own, document), input)
     }
 
-    /// The page has such a window from now on, and what is in its frames is seen where that is.
-    pub fn window(&mut self, id: PageId, window: Window) {
+    /// The document of a tab has such a window from now on, and what is in its frames is seen where that is.
+    pub fn window(&mut self, root: Root, window: Window) {
         let is_hidden = window.is_hidden;
-        self.has(id, Input::Window { window });
+        let tab = self.tab_of(root);
+        self.tells(
+            root.0,
+            root.1,
+            Input::Window {
+                window: window.clone(),
+            },
+        );
+        if let Some(shown) = self.shown(root) {
+            shown.sizes = window;
+        }
         let mut others = Vec::new();
-        for (of, page) in self.pages.iter_mut().filter(|(_, page)| page.top == id) {
+        for (of, page) in &mut self.pages {
             for (document, shown) in &mut page.roots {
-                if std::mem::replace(&mut shown.sizes.is_hidden, is_hidden) != is_hidden {
+                if self.windows.tab_of(*of, shown.window) == tab
+                    && std::mem::replace(&mut shown.sizes.is_hidden, is_hidden) != is_hidden
+                {
                     others.push((*of, *document, shown.sizes.clone()));
                 }
             }
@@ -1282,34 +1512,6 @@ impl Solving {
             });
         }
         self.tells(id, of, input)
-    }
-
-    /// The page says that an act of the pointer is for the document in this window, which another renderer has. The act is the one that the
-    /// person did; the place is the container's word, which places the frame as well. Each goes into a window once.
-    pub fn passes(&mut self, (page, of): Root, passed: Passed) {
-        let Some(root) = self.pages.get(&page).map(|page| page.outer_of(of)) else {
-            return;
-        };
-        let mut all = self.hand.iter_mut();
-        let act = all.find(|own| own.root == (page, root) && own.pointer.number == passed.act);
-        let to = self.windows.shows_document(page, passed.window);
-        let (Some(act), Some((shown, window))) = (act, to) else {
-            return;
-        };
-        if shown == page || !act.to.insert(passed.window) {
-            return;
-        }
-        let mut pointer = act.pointer.clone();
-        pointer.at = passed.at;
-        if passed.leaves {
-            pointer.act = OfPointer::Leave;
-        }
-        if passed.enters {
-            pointer.moved = Place(0.0, 0.0);
-        }
-        if let Some(document) = self.root_at(shown, window) {
-            self.person_at(shown, (window, document), Input::Pointer { pointer });
-        }
     }
 
     /// The page, which is one of the browser's own, holds this from now on. Whether it is there.
@@ -1390,10 +1592,11 @@ impl Solving {
                 let why = page.takes(who, event, zone, &mut heard);
                 heard.gone = heard.gone.or(why.map(|why| Gone {
                     is_visits: who.is_visits,
+                    is_framed: page.is_framed(),
                     why,
                 }));
-                for change in std::mem::take(&mut heard.windows) {
-                    self.windows.changes(who.page, change);
+                for (of, change) in std::mem::take(&mut heard.windows) {
+                    self.windows_are((who.page, of), change, &mut heard);
                 }
                 let page = self.pages.get(&who.page).expect("just seen");
                 let may = |document| {
@@ -1418,7 +1621,7 @@ impl Solving {
         let is_gone = page.visit.is_none() && page.solver.is_none();
         if is_over {
             // One that ended before it was loaded is loaded for who waits for that.
-            let around = page.roots.values().map(|of| &of.around);
+            let around = page.roots.values().filter_map(|of| of.around.as_ref());
             let loads = Vec::from_iter(around.map(|around| (around.page, around.request)));
             self.shows_none(who.page);
             for (page, request) in loads {
@@ -1436,6 +1639,45 @@ impl Solving {
             self.sizes(root, size);
         }
         heard
+    }
+
+    /// The document of a page says this of a window.
+    fn windows_are(&mut self, by: Root, change: Change, heard: &mut Heard) {
+        match change {
+            Change::Opens {
+                window,
+                opener,
+                name,
+            } => {
+                let page = self.pages.get(&by.0).expect("it speaks");
+                let visit = page.visit.as_ref().expect("the visit alone says it");
+                heard.opened.push(Opened {
+                    by,
+                    document: visit.record(by.1, &page.document).clone(),
+                    window,
+                    opener: opener.unwrap_or(Navigable::OWN),
+                    name,
+                    then: Vec::new(),
+                });
+            }
+            change => match heard.opened.last_mut() {
+                Some(opened) => opened.then.push((by, change)),
+                None => self.windows.changes(by.0, change),
+            },
+        }
+    }
+
+    /// Takes what the document said of its windows behind an `Opened`.
+    pub fn changes(&mut self, by: Root, change: Change) {
+        self.windows.changes(by.0, change);
+    }
+
+    /// The tab that the document closes by its window, if it may: HTML §7.2.2.1 `close()`.
+    pub fn closes_tab(&self, by: Root, window: Navigable) -> Option<WindowId> {
+        match self.may_lead(by, (window, false))? {
+            windows::Leads::Tab(tab) => Some(tab),
+            windows::Leads::Frame(..) => None,
+        }
     }
 
     /// What is around this window of a frame of the page.
@@ -1479,8 +1721,9 @@ impl Solving {
         page.far.insert(asked.request, Far::Moves(far));
         page.replay.answered(place, Answer::Elsewhere, 0, None);
         page.answers(true, asked, Answer::Elsewhere, 0);
-        if let Some(shown) = self.shown(far) {
-            shown.around.request = asked.request;
+        let around = self.shown(far).and_then(|of| of.around.as_mut());
+        if let Some(around) = around {
+            around.request = asked.request;
         }
         let of = asked.frame.as_ref().expect("it is for a frame");
         self.goes_to_fragment(far, &asked.address, of.replaces);
@@ -1498,8 +1741,12 @@ impl Solving {
         self.tells(page, document, Input::Moves { address, replaces });
     }
 
-    /// The document that this request of a page's visit led to in another renderer is loaded, or there is none. It is said once.
+    /// The document that this request of a page's visit led to in another renderer is loaded, or there is none. It is said once, behind
+    /// what the document did to its windows before.
     pub fn frame_loads(&mut self, page: PageId, request: Request) {
+        for change in self.windows.news(page) {
+            self.has(page, Input::Windows { change });
+        }
         let Some(page) = self.pages.get_mut(&page) else {
             return;
         };
@@ -1521,13 +1768,13 @@ impl Solving {
         self.tells(root.0, root.1, Input::Window { window });
     }
 
-    /// The page of this tab whose documents are of the origin, if there is one.
-    fn cluster(&self, top: PageId, origin: &Origin) -> Option<PageId> {
-        let is_one = |(id, page): &(&PageId, &Visited)| {
-            page.top == top && &page.document.origin == origin && self.is_live(**id)
+    /// The page in the group of this tab whose documents are of the origin, if there is one: HTML §8.1.2 "agent clusters".
+    fn cluster(&self, tab: WindowId, origin: &Origin) -> Option<PageId> {
+        let is_one = |id: &PageId| {
+            let page = self.pages.get(id);
+            page.is_some_and(|page| &page.document.origin == origin) && self.is_live(*id)
         };
-        let mut pages = self.pages.iter();
-        let found = pages.find(is_one).map(|(id, _)| *id);
+        let found = self.windows.pages(tab).into_iter().find(is_one);
         found.filter(|_| !matches!(origin, Origin::Opaque(_)))
     }
 
@@ -1552,16 +1799,22 @@ impl Solving {
         }
         self.windows.empties_at(of, window);
         self.lets_gone();
-        let top = self.top_of(of);
-        if let Some(page) = self.cluster(top, &document.record.origin) {
+        let place = self.windows.at(of, window).expect("just seen");
+        if let Some(page) = self.cluster(place, &document.record.origin) {
             let shown = Shown {
-                around,
+                around: Some(around),
+                site: framed.top_level_site,
                 window: Navigable::OWN,
                 sizes,
                 stream: document.stream,
                 is_held: true,
+                cookies: opens.cookies.clone(),
             };
-            self.joins(page, shown, (document, &opens));
+            let found = (document.record, &document.body[..]);
+            let number = self.joins((page, place), shown, found, &opens);
+            let is = Far::Is((page, number), Some(Instant::now()));
+            let container = self.pages.get_mut(&of).expect("it asked for it");
+            container.far.insert(request, is);
             return true;
         }
         let has_room = self.has_room(of, room);
@@ -1572,7 +1825,7 @@ impl Solving {
             let windows = List::new(self.windows.begins(id, (of, window), origin));
             within.windows = windows.expect("the origins of as many were said");
             let others = List::new(self.windows.news(id));
-            within.others = others.expect("a page has no more windows");
+            opens.others = others.expect("no tabs have so many windows");
         }
         let page = Page {
             document: document.record,
@@ -1583,27 +1836,15 @@ impl Solving {
             stream: document.stream,
         };
         let nothing = page_view::first([0; 2]);
-        let begun = has_room.then(|| self.begin(pump, page, nothing, None, Some(top)));
+        let place = (place, Some(around));
+        let begun = has_room.then(|| self.begin(pump, page, nothing, None, place));
         let begun = begun.and_then(|begun| begun.map_err(|why| crate::refused(&why)).ok());
         let shown = match begun {
             Some(begun) => {
                 debug_assert_eq!(begun, id, "its windows are those of another");
-                let page = self.pages.get_mut(&id).expect("it began");
-                let shown = Shown {
-                    around,
-                    window: Navigable::OWN,
-                    sizes,
-                    stream: None,
-                    is_held: true,
-                };
-                page.roots.insert(DOCUMENT, shown);
                 Far::Is((id, DOCUMENT), Some(Instant::now()))
             }
-            None => {
-                self.windows.is_near((id, Navigable::OWN), of);
-                self.windows.forgets(id);
-                Far::Nothing
-            }
+            None => Far::Nothing,
         };
         let container = self.pages.get_mut(&of).expect("just seen");
         container.far.insert(request, shown);
@@ -1613,33 +1854,91 @@ impl Solving {
         begun.is_some()
     }
 
-    /// The document of a frame stands beside those of this page, which has their origin.
+    /// The document of this window stands beside those of a page, which has their origin. Its number there.
     fn joins(
         &mut self,
-        id: PageId,
+        (id, window): (PageId, WindowId),
         mut shown: Shown,
-        (document, opens): (crate::visit::Document, &Opens),
-    ) {
-        let (of, request) = (shown.around.page, shown.around.request);
-        let place = (of, shown.around.window);
-        self.windows.joins(id, place);
+        (record, body): (DocumentRecord, &[u8]),
+        opens: &Opens,
+    ) -> Document {
+        self.windows.joins(id, window);
         for change in self.windows.news(id) {
             self.has(id, Input::Windows { change });
         }
-        let window = self.windows.number(id, place);
+        let window = self.windows.number_of(id, window);
         shown.window = window.expect("it was told of all windows");
-        let is_whole = document.stream.is_none();
+        let is_whole = shown.stream.is_none();
         let page = self.pages.get_mut(&id).expect("a page that is live");
         let at = page.at(Instant::now());
         let visit = page.visit.as_mut().expect("a page that is live");
         let number = visit.renderer.joins(DOCUMENT, shown.window, opens);
-        visit.frames.insert(number, document.record);
+        visit.frames.insert(number, record);
         visit.open += 1;
-        visit.reads(number, at, &document.body, is_whole);
+        visit.reads(number, at, body, is_whole);
         page.roots.insert(number, shown);
-        let container = self.pages.get_mut(&of).expect("it asked for it");
-        let is = Far::Is((id, number), Some(Instant::now()));
-        container.far.insert(request, is);
+        number
+    }
+
+    /// The page set a cookie, which the zone's store has now, or refused.
+    pub fn writes(&mut self, page: PageId) {
+        if let Some(page) = self.pages.get_mut(&page) {
+            page.written = page.written.wrapping_add(1);
+        }
+    }
+
+    /// Tells each document of the visits that sees other cookies than it was told of last. `of`: what the zone's store has for one.
+    pub fn tells_cookies(&mut self, mut of: impl FnMut(&DocumentRecord) -> Vec<String>) {
+        let mut all = Vec::new();
+        for (id, page) in &mut self.pages {
+            let Some(visit) = page.visit.as_ref().filter(|of| of.state != State::Ends) else {
+                continue;
+            };
+            for (document, shown) in &mut page.roots {
+                let found = of(visit.record(*document, &page.document)).into_iter();
+                let found = found
+                    .map(Str::new)
+                    .collect::<Option<_>>()
+                    .and_then(List::new);
+                if let Some(found) = found.filter(|found| *found != shown.cookies) {
+                    shown.cookies = found.clone();
+                    let written = page.written;
+                    let all_of = Stores::Cookies {
+                        all: found,
+                        written,
+                    };
+                    all.push(((*id, *document), all_of));
+                }
+            }
+        }
+        self.tells_stores(all);
+    }
+
+    fn tells_stores(&mut self, all: Vec<(Root, Stores)>) {
+        for ((page, document), stores) in all {
+            self.does(page, |renderer, at| renderer.stores(document, at, &stores));
+        }
+    }
+
+    /// A document of this page did this to the local storage of its origin, by the key that `of` gives a document and the site of its tab.
+    pub fn stored(
+        &mut self,
+        by: PageId,
+        stores: &Stores,
+        mut is_its: impl FnMut(&DocumentRecord, &str) -> bool,
+    ) {
+        let mut all = Vec::new();
+        for (id, page) in self.pages.iter().filter(|(id, _)| **id != by) {
+            let Some(visit) = page.visit.as_ref() else {
+                continue;
+            };
+            let mut roots = page.roots.iter();
+            let root = roots.find(|(document, shown)| {
+                is_its(visit.record(**document, &page.document), &shown.site)
+            });
+            all.extend(root.map(|(document, _)| ((*id, *document), stores.clone())));
+        }
+        self.tells_stores(all);
     }
 
     /// It posts a message to a window of another renderer.
@@ -1650,6 +1949,30 @@ impl Solving {
     /// It does something with a port that the zone knows.
     pub fn port_does(&mut self, page: PageId, does: &PortDoes) {
         self.windows.ports.does(page, does);
+    }
+
+    /// What its sandboxes forbid a document, by the zone's record of it.
+    fn flags(&self, (page, of): Root) -> Option<Flags> {
+        let page = self.pages.get(&page)?;
+        Some(page.visit.as_ref()?.record(of, &page.document).sandbox)
+    }
+
+    /// Whether a document may have the window go somewhere: see `Windows::leads`. `is_tops`: whether to the site of the page around all.
+    fn may_lead(
+        &self,
+        (page, of): Root,
+        (window, is_tops): (Navigable, bool),
+    ) -> Option<windows::Leads> {
+        let own = self.shown_with(page, of).map(|of| of.window);
+        let own = own.unwrap_or(Navigable::OWN);
+        let pressed = self.pages.get(&page).and_then(|page| page.pressed);
+        let aim = windows::By {
+            sandbox: self.flags((page, of))?,
+            is_touched: pressed.is_some(),
+            is_active: pressed.is_some_and(|pressed| pressed.elapsed() < ACTIVE),
+            is_tops,
+        };
+        self.windows.leads((page, own), window, &aim)
     }
 
     /// A document of this page goes somewhere, or has another window go there. What is left to be done for that.
@@ -1668,15 +1991,9 @@ impl Solving {
         };
         let url = Url::parse(&to.address, None);
         let url = url.filter(|url| matches!(url.scheme(), "http" | "https"));
-        let site = self.site(self.top_of(page));
-        let pressed = self.pages.get(&page).and_then(|page| page.pressed);
-        let aim = windows::By {
-            sandbox: by.sandbox,
-            is_touched: pressed.is_some(),
-            is_active: pressed.is_some_and(|pressed| pressed.elapsed() < ACTIVE),
-            is_tops: url.is_some_and(|url| crate::fetch::site_of_url(&url) == site),
-        };
-        let Some((shown, container)) = self.windows.leads((page, own), window, &aim) else {
+        let site = self.site((page, of));
+        let is_tops = url.is_some_and(|url| crate::fetch::site_of_url(&url) == site);
+        let Some(leads) = self.may_lead((page, of), (window, is_tops)) else {
             return Leads::Nowhere;
         };
         // §7.4.2.2, step 14: a fragment of the document that is there is no navigation to another.
@@ -1694,8 +2011,9 @@ impl Solving {
             self.goes_to_fragment(far, &to.address, to.replaces);
             return Leads::Done;
         }
-        let Some(window) = container else {
-            return Leads::Page(shown, to);
+        let (shown, window) = match leads {
+            windows::Leads::Tab(tab) => return Leads::Tab(tab, to),
+            windows::Leads::Frame(shown, window) => (shown, window),
         };
         self.goes += 1;
         let number = self.goes;
@@ -1759,14 +2077,15 @@ impl Solving {
         })
     }
 
-    /// Another document is to take the place of the page, or none: its documents and those in its frames are asked whether they want the person to be
+    /// Another document is to take the place of the one in the tab, or none: it and those in its frames are asked whether they want the person to be
     /// asked before. Those that will say it.
-    pub fn asks_to_leave(&mut self, id: PageId) -> BTreeSet<Root> {
-        let of = self.pages.iter().filter(|(_, page)| page.top == id);
-        let inner = of.flat_map(|(of, page)| page.roots.keys().map(|root| (*of, *root)));
-        let all: Vec<Root> = [(id, DOCUMENT)].into_iter().chain(inner).collect();
+    pub fn asks_to_leave(&mut self, tab: WindowId) -> BTreeSet<Root> {
+        let of = self.pages.iter();
+        let all = of.flat_map(|(of, page)| page.roots.keys().map(|root| (*of, *root)));
+        let its = all.filter(|root| self.tab_of(*root) == Some(tab));
+        let its: Vec<Root> = its.collect();
         let tells = |root: &Root| self.tells(root.0, root.1, Input::AsksToLeave);
-        all.into_iter().filter(tells).collect()
+        its.into_iter().filter(tells).collect()
     }
 
     /// The person said OK to the dialog of this number, with what they wrote, or did not.
@@ -1781,14 +2100,19 @@ impl Solving {
         self.has(page, input);
     }
 
-    /// The origin of the page's own document, by the zone's record.
-    pub fn origin(&self, page: PageId) -> Option<Origin> {
-        self.pages.get(&page).map(|of| of.document.origin.clone())
-    }
-
-    /// A document of the page has this window have the focus.
-    pub fn focuses(&mut self, page: PageId, window: Navigable, is_left: bool) {
-        self.windows.focuses(page, window, is_left);
+    /// A document has this window have the focus. The tab that comes to the front by that: another than its own, which it may have so where its page
+    /// opened that or where the person just did something in it (dom_window.cc of Chrome 159, `DOMWindow::focus`).
+    pub fn focuses(&mut self, root: Root, window: Navigable, is_left: bool) -> Option<WindowId> {
+        let (own, to) = (self.tab_of(root), self.windows.tab_of(root.0, window));
+        if own != to {
+            let pressed = self.pages.get(&root.0).and_then(|page| page.pressed);
+            let is_active = pressed.is_some_and(|pressed| pressed.elapsed() < ACTIVE);
+            if !is_active && !self.windows.is_opened_by(to?, root.0) {
+                return None;
+            }
+        }
+        self.windows.focuses(root.0, window, is_left);
+        to.filter(|_| own != to)
     }
 
     /// Tab goes on from this page into a window that another shows, or into what is around one of its own.
@@ -1831,8 +2155,9 @@ impl Solving {
     /// Whether the visits of the documents in the frames of this page may be one more: they have together the same share of the machine as
     /// the solvers have.
     fn has_room(&self, page: PageId, room: u64) -> bool {
-        let top = self.top_of(page);
-        let its = self.pages.values().filter(|of| of.top == top);
+        let tab = self.tab_of((page, DOCUMENT));
+        let its = tab.map(|tab| self.windows.pages(tab)).unwrap_or_default();
+        let its = its.iter().filter_map(|page| self.pages.get(page));
         let held = its.filter_map(|page| page.visit.as_ref());
         let held = held.map(|visit| visit.holds.max(FRAME));
         let held = held.fold(0, u64::saturating_add);
@@ -1840,19 +2165,15 @@ impl Solving {
         held.saturating_add(FRAME) <= share(platform::machine_memory(), free)
     }
 
-    /// The page of the tab that it is in, which is itself where no frame shows it.
-    pub fn top_of(&self, page: PageId) -> PageId {
-        self.pages.get(&page).map_or(page, |of| of.top)
-    }
-
-    pub fn site(&self, page: PageId) -> String {
+    /// The site of the outermost document of the tab that this one is in.
+    pub fn site(&self, (page, document): Root) -> String {
         let page = self.pages.get(&page);
-        page.map_or(String::new(), |page| page.top_level_site.clone())
+        page.map_or(String::new(), |page| page.site(document).to_owned())
     }
 
     /// What is around the outermost of the page's documents that this one is in, where a frame shows that.
     pub fn around(&self, page: PageId, document: Document) -> Option<&Around> {
-        self.shown_with(page, document).map(|of| &of.around)
+        self.shown_with(page, document)?.around.as_ref()
     }
 
     fn shown_with(&self, page: PageId, document: Document) -> Option<&Shown> {
@@ -2027,8 +2348,11 @@ impl Solving {
     pub fn give_font(&mut self, who: Who, answer: font_service::Answer) -> Option<Gone> {
         let page = self.pages.get_mut(&who.page)?;
         let why = page.worker(who.is_visits).as_mut()?.give_font(answer)?;
-        let is_visits = who.is_visits;
-        Some(Gone { is_visits, why })
+        Some(Gone {
+            is_visits: who.is_visits,
+            is_framed: page.is_framed(),
+            why,
+        })
     }
 
     /// Gives each visit that has something to do now its next slice of work.
@@ -2188,6 +2512,16 @@ impl Visited {
         self.inner.get(&document).copied().unwrap_or(document)
     }
 
+    fn is_framed(&self) -> bool {
+        !self.roots.is_empty() && self.roots.values().all(|of| of.around.is_some())
+    }
+
+    /// See `Shown::site`.
+    fn site(&self, document: Document) -> &str {
+        let of = self.roots.get(&self.outer_of(document));
+        of.map_or(&self.top_level_site, |of| &of.site)
+    }
+
     /// Who asks for the document of a frame, if its renderer is there still.
     fn container(&self, who: Who, asked: &Asked, among: Option<&Among>) -> Option<Container<'_>> {
         let (visit, among) = (self.visit.as_ref()?, among?);
@@ -2195,10 +2529,13 @@ impl Visited {
             page: who.page,
             record: visit.record(asked.document, &self.document),
             sandbox: visit.record(among.root, &self.document).sandbox,
-            around: self.roots.get(&among.root).map(|of| &of.around),
+            around: self
+                .roots
+                .get(&among.root)
+                .and_then(|of| of.around.as_ref()),
             origins: among.origins.clone(),
             is_cross_site: visit.record(among.root, &self.document).is_cross_site,
-            top_level_site: &self.top_level_site,
+            top_level_site: self.site(among.root),
             by: None,
         })
     }
@@ -2558,7 +2895,7 @@ impl Visited {
                     did: Did::Windows { change },
                     ..
                 } => {
-                    heard.windows.push(change);
+                    heard.windows.push((document, change));
                     return None;
                 }
                 // Nor do the pieces of a file, which goes on when the page is left.
@@ -2639,7 +2976,8 @@ impl Visited {
         // Residual. Not covered: an entry of a frame's document is none of the session history, and neither is one that a frame went to.
         // The next diff builds: the entries of each navigable under those of the page. Absence shows as: a person who goes back and
         // leaves the page, where Chrome has the frame go back.
-        if document != DOCUMENT && matches!(did, Did::Entry { .. }) {
+        let is_root = self.roots.contains_key(&document);
+        if !is_root && matches!(did, Did::Entry { .. }) {
             return Ok(());
         }
         if let Did::Cursor { name } = &did
@@ -2788,7 +3126,7 @@ impl Visited {
             request.not_before = since + delay;
             self.sockets.asked.insert(asked.request, false);
         }
-        let site = Some(self.top_level_site.clone());
+        let site = Some(self.site(asked.document).to_owned());
         let fetch = zone.fetch.begin(zone.net, request, site);
         let owed = Owed {
             who,

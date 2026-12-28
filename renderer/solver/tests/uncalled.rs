@@ -302,3 +302,26 @@ fn a_path_of_many_requests_is_not_walked_at_each() {
         }
     }
 }
+
+/// A framework calls the parts of a page from one place, and each needs what it sets up before. One that the page did not call is called in the
+/// place of another, on that ground, and what it makes is called from there, with what it was given.
+#[test]
+fn a_part_of_the_page_is_called_as_its_framework_calls_the_others() {
+    let script = "let current = null;
+        const use = () => { if (!current) throw new SyntaxError('26'); return current; };
+        const setsUp = (part, given) => { current = { team: 'a' }; const { setup } = part; const shows = setup(given); current = null; return shows; };
+        const home = { name: 'home', setup(p) { use(); return () => 'home'; } };
+        const about = { name: 'about', setup(p) { use(); return () => 'about'; } };
+        const users = { name: 'users', setup(p) { const { team } = use(); const load = () => fetch(`teams/${team}/users/${p.id}`); return () => load; } };
+        window.parts = [home, about, users];
+        setsUp(home, {})(); setsUp(about, {})();";
+    assert_eq!(records(script), ["load: GET teams/a/users/{}"]);
+}
+
+/// What a function needs may be there only later.
+#[test]
+fn a_function_that_asked_for_nothing_is_called_again_later() {
+    let script = "let base; const get = id => fetch(base.join('/') + '/api/' + id);
+        setTimeout(() => { base = ['v2', 'late']; const made = () => 1; made(); }, 3000);";
+    assert_eq!(records(script), ["get: GET v2/late/api/{}"]);
+}

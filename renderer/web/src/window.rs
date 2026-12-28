@@ -18,7 +18,7 @@ use crate::picker::Picker;
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
-use crate::root::{self, Partition, Root};
+use crate::root::{self, Root};
 use crate::scheme;
 use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
@@ -112,8 +112,8 @@ record! {
         pub touched: u32,
         /// When that was last.
         pub touched_at: f64,
-        /// By `Root::is_cross_site`, once there is such a tree.
-        pub partitions: [Ref<Partition>; 2],
+        /// A `Partition` for each key that a tree of documents had: see `root::begin`.
+        pub partitions: List<Value>,
         /// See `custom_elements`.
         pub agent: Ref<Agent>,
         /// File API §8 "blob URL store": see `blob`.
@@ -155,6 +155,9 @@ record! {
         gap2: u32,
         /// The picker that is open.
         pub picker: Ref<Picker>,
+        /// How many cookies its scripts set: see `cookie::sets`.
+        pub baked: u32,
+        gap3: u32,
     }
 }
 
@@ -226,6 +229,12 @@ pub fn is_active(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     site.touched != 0 && tasks::now(interpreter, mem) - site.touched_at < 5000.0
 }
 
+/// §6.4.2 "consume user activation".
+pub fn spends(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    mem.edit(site).touched_at = f64::NEG_INFINITY;
+}
+
 /// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address. The
 /// scheme and the host of its address are those of the visit on every path, and `location.href` is made of its parts.
 const SOURCES: [(&str, &str); 11] = [
@@ -252,7 +261,7 @@ pub const MEMBERS: &[Built] = &[
     does("frames", global),
     does("top", |call| {
         let own = call.mem.get(window(call.interpreter, call.mem)).frame;
-        if !frames::is_alive(call.mem, own) {
+        if frames::is_gone(call.mem, own) {
             return Ok(Value::NULL);
         }
         let top = frames::outermost(call.interpreter, call.mem);
@@ -260,7 +269,7 @@ pub const MEMBERS: &[Built] = &[
     }),
     does("parent", |call| {
         let own = call.mem.get(window(call.interpreter, call.mem)).frame;
-        if !frames::is_alive(call.mem, own) {
+        if frames::is_gone(call.mem, own) {
             return Ok(Value::NULL);
         }
         let above = frames::parent(call.mem, own);
