@@ -4,8 +4,8 @@
 //! A character that both faces lack is a hollow box, and none is joined with the next or put in an order. What a page wrote is asked about
 //! first (`draws`), and is a document of its own where it needs more (title_page.rs).
 //!
-//! Residual. Not covered: such a text while the person types it as an address. The next diff builds: the address as such a document too,
-//! with its caret and selection. Absence shows as: a search in Chinese that is a row of boxes in the toolbar.
+//! Residual. Not covered: such a text while the person types it in the toolbar, the find bar or a dialog. The next diff builds: the line as
+//! such a document too, with its caret and selection. Absence shows as: a search in Chinese that is a row of boxes in the toolbar.
 
 use std::sync::{Arc, OnceLock};
 

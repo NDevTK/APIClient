@@ -3,15 +3,13 @@
 //! Every difference of a member from what winit gives is Chrome 159.0.8154.112's under X11, measured with the keys sent by
 //! XTEST to a US and a German layout.
 //!
-//! Named residual. Not covered: a dead key and an input method, which Chrome turns into a composition (a keydown of keyCode
-//! 229 and compositionstart, compositionupdate and compositionend around the text). Next diff: an act that states a
-//! composition, from winit's Ime events. Absence shows as `^` then `e` entering its composed letter with a keypress and no composition,
-//! and a text only an input method writes entering nothing.
 //! Named residual. Not covered: the control character a press with Control held carries (Chromium's KeyEvent::GetText),
 //! whose keypress Chrome fires where no editing command took the keydown. Next diff: that character here, once a field of the page
 //! enters no text of it. Absence shows as Ctrl+Enter firing no keypress of charCode 10.
 
 use winit::event::{ElementState, KeyEvent};
+#[cfg(target_os = "linux")]
+use winit::keyboard::NativeKey;
 use winit::keyboard::{
     Key as LogicalKey, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey,
 };
@@ -19,8 +17,9 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 #[cfg(target_os = "linux")]
 use winit::platform::scancode::PhysicalKeyExtScancode;
 
+use crate::input_method::Makes;
 #[cfg(target_os = "linux")]
-use crate::x11_key_code::{Keymap, Levels};
+use crate::x11_key_code::{Keymap, Levels, sign};
 use crate::{Key, Modifiers};
 
 /// A lock's state, which its press turns on and the release of its next press off (X11's XKB locks).
@@ -105,6 +104,15 @@ impl Keys {
             "Dead".clone_into(&mut key);
         }
         let mut modifiers = self.modifiers();
+        // One that ended what the dead key before it began is a dead key still, which winit's own table does not say of its release.
+        #[cfg(target_os = "linux")]
+        if !pressed
+            && key == "Unidentified"
+            && let Some(of) = self.raw(event.physical_key, pressed)
+            && of.key == "Dead"
+        {
+            key = of.key;
+        }
         // The press of Shift, Control or Alt has its own modifier and its release has not; any other key's event has what was
         // held and on before it.
         match key.as_str() {
@@ -143,7 +151,51 @@ impl Keys {
             repeat: event.repeat,
             modifiers,
             text,
+            composes: None,
         }
+    }
+
+    /// What the key makes for the one behind it. Windows has the letter of both come with that one, and macOS's method has them.
+    pub fn makes(event: &KeyEvent) -> Makes {
+        match &event.logical_key {
+            LogicalKey::Dead(Some(sign)) if cfg!(target_os = "linux") => Makes::Dead(*sign),
+            #[cfg(target_os = "linux")]
+            LogicalKey::Unidentified(NativeKey::Xkb(keysym)) => {
+                sign(*keysym).map_or(Makes::Text, Makes::Sign)
+            }
+            _ => Makes::Text,
+        }
+    }
+
+    /// The same of a key that X11 says before an input method has seen it.
+    #[cfg(target_os = "linux")]
+    pub fn raw(&mut self, physical: PhysicalKey, pressed: bool) -> Option<Key> {
+        let modifiers = self.modifiers();
+        let levels = Levels {
+            shift: modifiers.shift,
+            alt_graph: modifiers.alt_graph,
+            num_lock: modifiers.num_lock,
+        };
+        let PhysicalKey::Code(code) = physical else {
+            return None;
+        };
+        let (scancode, code) = (physical.to_scancode()?, code_value(code));
+        let keymap = self.keymap.as_mut()?;
+        Some(Key {
+            pressed,
+            key: keymap.name(scancode, levels)?,
+            key_code: keymap.key_code(scancode, levels)?,
+            location: location(&code, KeyLocation::Standard),
+            code,
+            modifiers,
+            ..Key::default()
+        })
+    }
+
+    /// Whether X11 has an input method. The library that winit asks makes one of its own otherwise, which composes no dead keys here.
+    #[cfg(target_os = "linux")]
+    pub fn has_method(&self) -> bool {
+        self.keymap.as_ref().is_some_and(Keymap::has_method)
     }
 
     fn key_code(&mut self, event: &KeyEvent, code: &str, modifiers: &Modifiers) -> u32 {
@@ -259,6 +311,8 @@ fn legacy_key_code(unmodified: &LogicalKey, code: &str) -> u32 {
             NamedKey::ArrowRight => 39,
             NamedKey::ArrowDown => 40,
             NamedKey::Delete => 46,
+            // The one that a method of Windows took.
+            NamedKey::Process => 229,
             _ => 0,
         };
         if fixed != 0 {

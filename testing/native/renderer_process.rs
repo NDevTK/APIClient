@@ -1064,6 +1064,7 @@ fn stand_in(mode: &str) -> ! {
             ground: 0,
             thumb: 0,
             track: 0,
+            writes: None,
             scrollers: List::new(Vec::new()).expect("none"),
             layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).expect("short"),

@@ -1,14 +1,12 @@
 //! What the person's keys and `execCommand` do to what is edited: Input Events Level 2 §5 the events around it, the changes that a command
 //! worked out as the tree has them, and the way back, Blink's UndoStack. The state of all of it lies in the page's own records, so a path has
 //! its own.
-//!
-//! Residual. Not covered: a text that is composed. The next diff builds: the composition events with the host's input method. Absence shows as:
-//! a Japanese text that cannot be written.
 
 use crate::character_data;
 use crate::control;
 use crate::data_transfer;
 use crate::editing::commands::{Command, Separator};
+use crate::editing::composition;
 use crate::editing::draft::{Change, Draft, Id, New, Spot};
 use crate::editing::frame_selection;
 use crate::editing::replace::How;
@@ -53,6 +51,8 @@ pub enum Kind {
     DeleteWordBack,
     DeleteWordOn,
     DeleteLineBack,
+    /// The text that an input method has under way takes the place of what is selected.
+    Compose,
     Cut,
     Paste,
     Undo,
@@ -75,7 +75,7 @@ pub enum Kind {
     Unlink,
 }
 
-const KINDS: [(Kind, &str); 28] = [
+const KINDS: [(Kind, &str); 29] = [
     (Kind::InsertText, "insertText"),
     (Kind::InsertParagraph, "insertParagraph"),
     (Kind::InsertLineBreak, "insertLineBreak"),
@@ -84,6 +84,7 @@ const KINDS: [(Kind, &str); 28] = [
     (Kind::DeleteWordBack, "deleteWordBackward"),
     (Kind::DeleteWordOn, "deleteWordForward"),
     (Kind::DeleteLineBack, "deleteSoftLineBackward"),
+    (Kind::Compose, "insertCompositionText"),
     (Kind::Cut, "deleteByCut"),
     (Kind::Paste, "insertFromPaste"),
     (Kind::Undo, "historyUndo"),
@@ -132,9 +133,11 @@ impl Kind {
         let is_back = |kind: Kind| matches!(kind.deletes(), Some((_, false)));
         match self {
             Kind::DeleteBack => is_back(last),
-            Kind::InsertText | Kind::InsertParagraph | Kind::InsertLineBreak | Kind::DeleteOn => {
-                last.is_typed()
-            }
+            Kind::InsertText
+            | Kind::InsertParagraph
+            | Kind::InsertLineBreak
+            | Kind::DeleteOn
+            | Kind::Compose => last.is_typed(),
             _ => false,
         }
     }
@@ -423,7 +426,7 @@ impl Command<'_> {
             return false;
         }
         match kind {
-            Kind::InsertText => self.insert_text(given),
+            Kind::InsertText | Kind::Compose => self.insert_text(given),
             Kind::InsertParagraph => self.insert_paragraph(),
             Kind::InsertLineBreak => self.insert_line_break(),
             Kind::Bold => self.toggles(Prop::Weight, ["bold", "normal"]),
@@ -717,6 +720,7 @@ pub fn applies(s: &mut Step<'_, '_>) -> Next {
             let end = units.len().min(at + old.len());
             units.splice(at.min(end)..end, new);
             let value = text::of_units(s.mem, &units);
+            composition::put(s.interpreter, s.mem, None, [0; 2]);
             control::set_value(s.mem, r, value);
             Next::More
         }
@@ -787,10 +791,12 @@ fn event(
     of: Option<[Point; 2]>,
 ) -> Value {
     let store: &Store = s.interpreter.store;
+    let is_composing = kind == Kind::Compose.input_type();
     let mut given = vec![
         ("inputType", Value::name(store.name(kind).0)),
         ("data", data),
         ("dataTransfer", transfer),
+        ("isComposing", Value::boolean(is_composing)),
     ];
     if let Some([start, end]) = of {
         let state = Row::value(ranges::fixed(s.mem, start, end));
@@ -810,8 +816,8 @@ fn event(
     ))
 }
 
-/// Does the command whose number is in `A`, with the text in `B` if it has one. `C`: a script asks for it, whom no `beforeinput` tells.
-/// Whether there was a place for it.
+/// Does the command whose number is in `A`, with the text in `B` if it has one. `C`: a script asks for it, whom no `beforeinput` tells; or of a
+/// text under way what `composition::units` reads, or a hole where it is written with that. Whether there was a place for it.
 pub fn does(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const HOST: usize = OWN + 1;
@@ -828,6 +834,11 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
     let store: &Store = s.interpreter.store;
     let kind = Kind::of(s.at(A).as_int().expect("a command"));
     let by_script = s.at(C) == Value::TRUE;
+    let is_composed = kind == Kind::Compose;
+    // The units of what is under way behind this.
+    let under_way = Some(s.at(C)).filter(|units| is_composed && *units != Value::HOLE);
+    let under_way = under_way.map(|units| composition::units(s.mem, units));
+    let is_last = under_way.is_none();
     let data = match s.at(B) {
         Value::HOLE => Value::NULL,
         data => data,
@@ -871,13 +882,13 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
     let dispatch = web(store).dispatch;
     match s.stage() {
         0 if by_script => s.to(STARTS),
-        BEGINS | HEARS if s.at(GOT) == Value::FALSE => Next::Return(Value::FALSE),
-        // What is written has an event of its own.
-        BEGINS => {
+        BEGINS if s.at(GOT) == Value::FALSE => Next::Return(Value::FALSE),
+        // What is written has an event of its own, and that for a text of nothing comes once what was there is gone.
+        BEGINS if is_last && !(is_composed && given.is_empty()) => {
             let host = host(s.interpreter, s.mem);
             let is_plain = host.is_some_and(|r| is_plain(States { store, mem: s.mem }, r));
             let said = match kind {
-                Kind::InsertText => data,
+                Kind::InsertText | Kind::Compose => data,
                 Kind::InsertParagraph | Kind::InsertLineBreak => text::of_str(s.mem, "\n"),
                 Kind::Paste if is_plain && data != Value::NULL => data,
                 // What a site has a type of its own for is nothing for a host.
@@ -893,6 +904,16 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             let at = keys::target(s);
             let given = [event, Value::object(at), Value::int(OUTSIDE)];
             s.run(dispatch, given, GOT, HEARS)
+        }
+        BEGINS => s.to(STARTS),
+        HEARS if s.at(GOT) == Value::FALSE => {
+            // MoveCaret of what is composed, as if it had been written.
+            let end = chosen(s).filter(|_| is_composed).map(|of| of[1]);
+            if let Some(end) = end {
+                let state = frame_selection::of_page(s.interpreter, s.mem);
+                frame_selection::put(s.interpreter, s.mem, state, [Place::Tree(end); 2]);
+            }
+            Next::Return(Value::FALSE)
         }
         HEARS | STARTS => {
             s.set(PART, Value::int(0));
@@ -955,7 +976,10 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                 if is_caret {
                     takes[0] = takes[1];
                 }
-                let cancelable = event::flag::CANCELABLE;
+                let cancelable = match is_composed {
+                    true => 0,
+                    false => event::flag::CANCELABLE,
+                };
                 let carried = carried(s, data, pasted, is_plain);
                 let event = event(
                     s,
@@ -979,7 +1003,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             // A look that is given to a text is told of though the text had it, and a paste that brought a picture to a host of texts.
             let is_told = matches!(kind, Kind::InsertHtml | Kind::Paste)
                 || kind.gives_look() && chosen[0] != chosen[1];
-            let is_quiet = plan.changes.is_empty() && !is_told;
+            let is_quiet = plan.changes.is_empty() && !is_told && !is_composed;
             if !plan.did || is_quiet {
                 if plan.did {
                     set_typing(s.interpreter, s.mem, chosen[0], &plan.typing);
@@ -1001,7 +1025,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             let (start, end) = if is_back { (end, start) } else { (start, end) };
             let behind = [Place::Tree(start), Place::Tree(end)];
             set_typing(s.interpreter, s.mem, start, &plan.typing);
-            let open = undo::open(s.interpreter, s.mem, host, before);
+            let open = undo::open(s.interpreter, s.mem, (host, kind), before);
             let kinds = open.map(|open| undo::kinds(s.mem, open));
             let first = kinds
                 .filter(|kinds| kind.goes_on(*kinds))
@@ -1040,9 +1064,24 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                 node::is_connected(s.mem, *r) && *at <= ranges::length(store, s.mem, *r)
             }) {
                 let state = frame_selection::of_page(s.interpreter, s.mem);
-                frame_selection::put(s.interpreter, s.mem, state, ends.map(Place::Tree));
+                let mut places = ends.map(Place::Tree);
+                if let Some([chosen, now]) = under_way {
+                    // The text is in one node, before the caret.
+                    let (r, end) = ends[1];
+                    let start = end.saturating_sub(given.len() as u32);
+                    let ends = [(r, start), (r, end)].map(Place::Tree);
+                    composition::put(s.interpreter, s.mem, Some(ends), now);
+                    places = chosen.map(|of| Place::Tree((r, (start + of).min(end))));
+                }
+                frame_selection::put(s.interpreter, s.mem, state, places);
                 // The changes moved it already, and a script hears of that.
                 frame_selection::schedule(s.interpreter, s.mem, state);
+            }
+            if is_composed && is_last && given.is_empty() {
+                let event = typing::text_event(s, data);
+                let at = keys::target(s);
+                let given = [event, Value::object(at), Value::int(OUTSIDE)];
+                return s.run(dispatch, given, GOT, TELLS);
             }
             match focus::follows(s.interpreter, s.mem) {
                 Some(given) => s.run(web(store).refocus, given, GOT, TELLS),
@@ -1064,7 +1103,8 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             };
             let is_plain = is_plain(States { store, mem: s.mem }, host);
             let carried = match kind {
-                Kind::InsertText | Kind::Paste | Kind::CreateLink => {
+                Kind::Compose if given.is_empty() => [Value::NULL; 2],
+                Kind::InsertText | Kind::Compose | Kind::Paste | Kind::CreateLink => {
                     carried(s, data, pasted, is_plain)
                 }
                 _ => [Value::NULL; 2],

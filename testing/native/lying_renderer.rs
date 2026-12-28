@@ -253,6 +253,7 @@ fn drawn(number: u32) -> ToHost {
             thumb: 0,
             track: 0,
             holds: none(),
+            writes: None,
             ground: 0,
             scrollers: none(),
             layers: none(),
