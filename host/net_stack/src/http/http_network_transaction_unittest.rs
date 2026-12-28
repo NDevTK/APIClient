@@ -219,6 +219,10 @@ impl Session {
 }
 
 impl HttpStreamFactory for Session {
+    fn now_ticks(&self) -> TimeTicks {
+        TimeTicks::from_microseconds(1)
+    }
+
     fn request_stream(
         &self,
         request_info: &Rc<HttpRequestInfo>,

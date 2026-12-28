@@ -8,6 +8,7 @@
 //! the zone draws. Absence shows as: a page that asks where the person is and hears that it may not.
 
 use crate::given::{Given, GivenText};
+use crate::load_timing;
 use crate::member::{Built, attribute, does, next_type_error, steps, web};
 use crate::{ambient, auxiliary, exception, frames, media, platform, root, tasks, window};
 use csp::sandbox::Flags;
@@ -363,10 +364,15 @@ pub const MEMORY: &[Built] = &[
 ];
 
 pub const NAVIGATION: &[Built] = &[
-    does("type", |_| Ok(Value::int(0))),
-    does("redirectCount", |_| Ok(Value::int(0))),
+    does("type", |call| {
+        Ok(load_timing::navigation(call.interpreter, call.mem)[0])
+    }),
+    does("redirectCount", |call| {
+        Ok(load_timing::navigation(call.interpreter, call.mem)[1])
+    }),
     does("toJSON", |call| {
-        let all = [("type", Value::int(0)), ("redirectCount", Value::int(0))];
+        let [kind, count] = load_timing::navigation(call.interpreter, call.mem);
+        let all = [("type", kind), ("redirectCount", count)];
         Ok(object(call.interpreter, call.mem, all))
     }),
 ];

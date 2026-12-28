@@ -15,6 +15,7 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
+use apiclient_net::load_timing::LoadTiming;
 use apiclient_net::protocol::{ConnectCause, FromProcess, MessageReader, ToProcess, UploadBodies};
 use apiclient_net::{
     Header, MAX_URL_CHARS, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
@@ -219,6 +220,8 @@ fn stand_in(mode: &str) -> ! {
                     }],
                     status_text: vec![],
                     body,
+                    timing: LoadTiming::default(),
+                    encoded_length: 0,
                 };
                 chunks = 0;
                 (&chan)

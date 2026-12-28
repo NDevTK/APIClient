@@ -149,7 +149,8 @@ impl Conversation {
         let (document, from, to) = match message {
             ToRenderer::Answered { request, .. }
             | ToRenderer::AnswerHeader { request, .. }
-            | ToRenderer::AnswerBytes { request, .. } => {
+            | ToRenderer::AnswerBytes { request, .. }
+            | ToRenderer::Loaded { request, .. } => {
                 let open = self.open.get(request).expect("it has its answer");
                 let is_one = open.brings != Brings::Nothing;
                 assert_eq!(is_one, open.comes.is_some(), "{message:?}");
@@ -718,6 +719,7 @@ mod tests {
             at: 0,
             bytes: Bytes::new(*b"<p>").unwrap(),
             last: false,
+            length: 0,
         });
         conversation
     }
@@ -742,6 +744,7 @@ mod tests {
             at: 0,
             bytes: Bytes::new(*b"<p>").unwrap(),
             last: true,
+            length: 0,
         });
         conversation.say(&ToRenderer::Input {
             document: Document(3),
@@ -1060,7 +1063,10 @@ mod tests {
         stream.say(&ToRenderer::Stream {
             request,
             took: 0,
-            comes: Comes::Ends { how: Ends::Failed },
+            comes: Comes::Ends {
+                how: Ends::Failed,
+                length: 0,
+            },
         });
         assert_eq!(
             stream.hear(&[cancel, taken(6)].concat()),
@@ -1420,6 +1426,7 @@ mod tests {
                 body: vec![b'b'; body],
                 violates: vec![2],
                 referrer: String::new(),
+                load: Box::new(apiclient_messages::timing::Load::none()),
             })
         };
         let end = |messages: &[ToRenderer]| match messages.last() {
@@ -1427,7 +1434,7 @@ mod tests {
             last => panic!("{last:?}"),
         };
         let whole = messages(Request(1), reply(1, 2 * ToRenderer::BODY + 1), 3);
-        assert_eq!((whole.len(), end(&whole)), (7, End::Whole));
+        assert_eq!((whole.len(), end(&whole)), (8, End::Whole));
         let long = messages(Request(1), reply(ToRenderer::HEADER_VALUE + 1, 1), 3);
         assert_eq!((long.len(), end(&long)), (1, End::Failed));
         assert_eq!(end(&messages(Request(1), Answer::Failed, 3)), End::Failed);

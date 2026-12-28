@@ -1,0 +1,17 @@
+# Google Chrome for Testing 159.0.8154.112
+early 0 true navigation,visibility-state
+0 0 0 true true 0
+[object PerformanceNavigationTiming] true true
+activationStart,confidence,connectEnd,connectStart,contentEncoding,contentType,criticalCHRestart,decodedBodySize,deliveryType,domComplete,domContentLoadedEventEnd,domContentLoadedEventStart,domInteractive,domainLookupEnd,domainLookupStart,duration,encodedBodySize,entryType,fetchStart,finalResponseHeadersStart,firstInterimResponseStart,initiatorType,loadEventEnd,loadEventStart,name,navigationId,nextHopProtocol,notRestoredReasons,redirectCount,redirectEnd,redirectStart,renderBlockingStatus,requestStart,responseEnd,responseStart,responseStatus,secureConnectionStart,serverTiming,startTime,transferSize,type,unloadEventEnd,unloadEventStart,workerCacheLookupStart,workerFinalRouterSource,workerFinalSourceType,workerMatchedRouterSource,workerMatchedSourceType,workerRouterEvaluationStart,workerStart
+true,true,true,true
+load 0 0 true true 0
+navigation true load-timing.html false false; navigation true load-timing.html true false; paint false first-contentful-paint false true; paint false first-paint false true; visibility-state true visible false false
+true true navigate 0 navigation non-blocking 0
+0 0 {"type":0,"redirectCount":0}
+first-paint 0 true true true; first-contentful-paint 0 true true true
+duration,entryType,name,navigationId,paintTime,presentationTime,startTime [object PerformancePaintTiming]
+visible 0 0 [object VisibilityStateEntry] duration,entryType,name,navigationId,startTime
+[object PerformanceTimingConfidence] number null false true
+navigation,visibility-state,paint,paint true 1
+true true 0 0 0
+1 about:blank cache true null 0 0

@@ -152,7 +152,7 @@ impl Heard {
         };
         self.renderer
             .open(Document(number), (WORK, u64::MAX), &opens);
-        self.renderer.reads(Document(number), 0, bytes, true);
+        self.renderer.reads(Document(number), 0, bytes, Some(0));
     }
 
     /// Closes the channel. A renderer ends by itself then.
@@ -206,6 +206,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         body,
         violates: Vec::new(),
         referrer: String::new(),
+        load: Box::new(apiclient_messages::timing::Load::none()),
     }
 }
 
@@ -706,7 +707,9 @@ fn a_visit_finds_what_another_left() {
         ..opens("https://a.test/p")
     };
     heard.renderer.open(Document(1), (WORK, u64::MAX), &before);
-    heard.renderer.reads(Document(1), 0, FIRST.as_bytes(), true);
+    heard
+        .renderer
+        .reads(Document(1), 0, FIRST.as_bytes(), Some(0));
     let first = solve(&mut heard, 1);
     assert_eq!(first.gaps, Vec::<String>::new());
     let states = first.did.iter().filter_map(|(_, did)| match did {
@@ -796,7 +799,7 @@ fn a_visit_finds_what_another_left() {
     heard.renderer.open(Document(2), (WORK, u64::MAX), &found);
     heard
         .renderer
-        .reads(Document(2), 0, SECOND.as_bytes(), true);
+        .reads(Document(2), 0, SECOND.as_bytes(), Some(0));
     let second = solve(&mut heard, 2);
     let title = title("https://b.test/,c=1,l,s,8,3,700,600,1600,true");
     let did: Vec<_> = second.did.into_iter().map(|(_, did)| did).collect();
@@ -1393,6 +1396,7 @@ fn a_crash_is_stated() {
         at: 0,
         bytes: Bytes::new(*b"a").expect("short"),
         last: true,
+        length: 0,
     }));
     let mut reader = Reader::<ToHost>::default();
     let mut crashed = None;

@@ -232,9 +232,14 @@ const INTERFACES = `
   PerformanceMark
   PerformanceMeasure
   PerformanceNavigation
+  PerformanceNavigationTiming
   PerformanceObserver
   PerformanceObserverEntryList
+  PerformancePaintTiming
+  PerformanceResourceTiming
+  PerformanceServerTiming
   PerformanceTiming
+  PerformanceTimingConfidence
   PeriodicWave
   Permissions
   PermissionsPolicy
@@ -312,6 +317,7 @@ const INTERFACES = `
   URLSearchParams
   UserActivation
   ValidityState
+  VisibilityStateEntry
   VisualViewport
   WaveShaperNode
   WebSocket
