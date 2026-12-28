@@ -79,10 +79,10 @@ built, and whether its renderer lived. `testing/orb_native.mjs` has a script, an
 origin, of many types and contents, and compares which of them load with Chrome. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
 and compares each answer with Chrome's. `testing/style_requests_native.mjs` compares what a page's style sheets have it ask for, the
 sheets that they import, faces and images, with what Chrome does. `testing/solving_sends_native.mjs` compares what a server is asked with what the page does
-on a visit, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
+on a visit, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
 Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
-Eighteen more read what a server is asked by a session without a window, each run as
+Nineteen more read what a server is asked by a session without a window, each run as
 `node testing/<name>.mjs --host <apiclient-host>`, all but the first two with `--chrome <binary>` too.
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
@@ -96,7 +96,8 @@ those of one origin reach each other, `wire_ports_native` what comes to the Mess
 where the focus and the keys go among them, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
-them, `window_typing_native` what they type and paste into fields, and `window_zoom_native` what a page has of the zoom that the person gives it.
+them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
+way, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
 `testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.

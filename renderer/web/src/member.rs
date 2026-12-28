@@ -344,7 +344,8 @@ pub struct Web {
     /// `editing::edits`: has the tree have the changes of a command, and does one.
     pub edits: Machine,
     pub does_edit: Machine,
-
+    /// See `editing::composition`.
+    pub composes: Machine,
     pub writes_text: Machine,
     /// `editing::field_commands`, and `editing::exec`: does a command of a script.
     pub does_in_field: Machine,
@@ -1406,6 +1407,12 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::editing::selection_controller::selects,
     );
     let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
+    let composes = machine(
+        &mut tables,
+        "composes",
+        2,
+        crate::editing::composition::does,
+    );
     let writes_text = machine(&mut tables, "writes_text", 1, crate::typing::writes_text);
     let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
     let does_in_field = machine(
@@ -1673,6 +1680,7 @@ pub fn tables(is_asked: bool) -> Tables {
         selects,
         edits,
         does_edit,
+        composes,
         writes_text,
         does_in_field,
         executes,

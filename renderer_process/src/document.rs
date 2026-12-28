@@ -11,7 +11,7 @@ use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
-use renderer_solver::record::{Better, Question, Record, Sighting};
+use renderer_solver::record::{Better, Question, Record};
 use renderer_solver::{
     Ask, Attacked, Came, Clip, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds,
     Input, Load, Present, Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
@@ -309,7 +309,10 @@ impl<'s> Document<'s> {
             explorer.paints_with(faces.clone());
         }
         for (at, input) in self.done_early.drain(..) {
-            explorer.does(at, input);
+            match is_visit {
+                true => explorer.does(at, input),
+                false => explorer.is_told(at, input),
+            }
         }
         self.explorer = Some(Box::new(explorer));
         self.runs = true;
@@ -570,7 +573,10 @@ impl<'s> Document<'s> {
         let Some(explorer) = &mut self.explorer else {
             return self.done_early.push((at.into(), input));
         };
-        explorer.does(at.into(), input);
+        match self.paths {
+            Paths::Visit => explorer.does(at.into(), input),
+            Paths::All => explorer.is_told(at.into(), input),
+        }
         self.runs = self.work > 0;
     }
 
@@ -599,15 +605,6 @@ impl<'s> Document<'s> {
         match self.paths {
             Paths::Visit => (Vec::new(), Vec::new(), Vec::new()),
             Paths::All => (questions, records, better),
-        }
-    }
-
-    /// Records again with other texts, since this was asked last.
-    pub fn sightings(&mut self) -> Vec<Sighting> {
-        let sightings = std::mem::take(&mut self.solver().sightings);
-        match self.paths {
-            Paths::Visit => Vec::new(),
-            Paths::All => sightings,
         }
     }
 

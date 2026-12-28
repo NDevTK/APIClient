@@ -99,7 +99,8 @@ if (args.chrome) {
     browser.kill();
     await new Promise((r) => browser.on('exit', r));
   });
-  rmSync(dir, { recursive: true, force: true });
+  // Chrome's other processes write to it a moment longer than the one that was ended.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   compare('Chrome', chrome);
 }
 if (args.log) writeFileSync(args.log, last.text);

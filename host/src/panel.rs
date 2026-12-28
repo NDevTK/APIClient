@@ -178,7 +178,7 @@ impl PanelView {
         zone: &mut ZoneFetch,
         speakers: &[Speaker],
         page: Option<&str>,
-        solver: Solver,
+        (solver, done): (Solver, Option<(u64, bool)>),
     ) -> bool {
         let answers: Vec<Answer> = self.link.answers.try_iter().collect();
         let mut turned = std::mem::replace(&mut self.solver, solver) != solver;
@@ -186,6 +186,9 @@ impl PanelView {
             turned |= self.answered_send(zone, answer)
                 || self.answered_open(answer)
                 || self.answered(zone, answer);
+        }
+        if let Some((page, is_done)) = done {
+            self.api.is_done(page, is_done);
         }
         turned |= self.api.goes();
         self.api.open_form(store);
@@ -548,6 +551,11 @@ impl PanelView {
         self.api.leave_field();
     }
 
+    /// Whether a field has the keys.
+    pub fn is_written(&self) -> bool {
+        self.filter.editing.is_some() || self.tab == Tab::Api && self.api.typing()
+    }
+
     /// The person's key: a field's that they edit, or the view's. Whether it did anything.
     pub fn key(&mut self, k: &Key) -> bool {
         if self.filter.editing.is_some() {
@@ -653,7 +661,7 @@ mod tests {
                     &mut zone,
                     &[],
                     Some("https://a.test/"),
-                    Solver::Done,
+                    (Solver::Done, None),
                 );
                 panel.state(&store, &mut zone, &speakers)
             };

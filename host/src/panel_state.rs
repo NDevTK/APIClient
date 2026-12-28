@@ -108,6 +108,9 @@ pub struct Field {
     pub part: &'static str,
     pub name: String,
     pub example: Option<String>,
+    /// Where it is known to have several values, the first of them, and how many more there are.
+    pub values: Vec<String>,
+    pub more: usize,
     pub is_attackers: bool,
     /// Nobody has that value: see `unknown::Why::Made`.
     pub is_made: bool,
@@ -240,7 +243,7 @@ impl PanelState {
             _ => return false,
         };
         let line = |of: &Detail| match intent {
-            PanelIntent::Line(k) => of.lines.get(k).cloned(),
+            PanelIntent::Line(k) | PanelIntent::Choice(k, _) => of.lines.get(k).cloned(),
             _ => None,
         };
         self.tab == now.tab && (&was.of, was.form) == (&is.of, is.form) && line(was) == line(is)
@@ -291,4 +294,6 @@ pub enum PanelIntent {
     Compose,
     /// The act of a detail's line, by its place.
     Line(usize),
+    /// That of one of the values that a line offers, by the places of both.
+    Choice(usize, usize),
 }

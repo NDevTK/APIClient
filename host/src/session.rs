@@ -27,7 +27,7 @@ use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
-use apiclient_window::{Display, Key, Modifiers, Rect, Spec, Windows};
+use apiclient_window::{Composes, Display, Key, Modifiers, Rect, Spec, Windows};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
@@ -3578,10 +3578,11 @@ impl Session {
             fetch: &mut self.zone,
         };
         let document = self.solving.document(who).clone();
+        let site = self.solving.top_level_site(who).clone();
         let mut heard = self.solving.hear(who, event, &mut zone);
         loop {
             let rest = std::mem::take(&mut heard.rest);
-            self.has_heard(who, &document, heard);
+            self.has_heard(who, (&document, &site), heard);
             if rest.is_empty() {
                 break;
             }
@@ -3593,8 +3594,13 @@ impl Session {
         }
     }
 
-    /// Does what the renderer's words come to.
-    fn has_heard(&mut self, who: solving::Who, document: &DocumentRecord, heard: solving::Heard) {
+    /// Does what the renderer's words come to, of a page whose document came in a tab of this site.
+    fn has_heard(
+        &mut self,
+        who: solving::Who,
+        (document, site): (&DocumentRecord, &Site),
+        heard: solving::Heard,
+    ) {
         for (fetch, owed) in heard.owed {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
@@ -3632,7 +3638,7 @@ impl Session {
             return;
         }
         for said in heard.said {
-            self.keep(document.clone(), said);
+            self.keep((document.clone(), site.clone()), said);
         }
         if let Some(units) = heard.done {
             eprintln!(
@@ -3673,7 +3679,8 @@ impl Session {
         }
     }
 
-    fn keep(&mut self, document: DocumentRecord, said: solving::Said) {
+    /// Takes what the solver says of a document, which came in a tab of this site.
+    fn keep(&mut self, (document, site): (DocumentRecord, Site), said: solving::Said) {
         match said {
             solving::Said::Found(row) => {
                 eprintln!(
@@ -3694,7 +3701,7 @@ impl Session {
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
-                    top_level_site: Site::of_origin(document.origin()),
+                    top_level_site: site,
                     record: document,
                     place: "the page".to_owned(),
                 };
@@ -3849,6 +3856,7 @@ impl Session {
             }
             self.fold();
             self.take_person();
+            self.solving.gives_pointer();
             let next_key = self.gives_keys();
             let next_read = self.clipboard_goes_on();
             self.aborts();
@@ -4028,6 +4036,8 @@ impl Session {
             return;
         }
         let solver = self.solver(at);
+        let solved = self.tabs[self.tabs.active(at)].solved;
+        let done = solved.map(|(page, _)| (self.solving.number(page), solver == Solver::Done));
         let view = self.views.get_mut(&at).expect("just seen");
         let tab = self.tabs.active(at);
         let page = self.tabs[tab].history.current_url();
@@ -4036,7 +4046,7 @@ impl Session {
             &mut self.zone,
             &self.speakers,
             page,
-            solver,
+            (solver, done),
         );
         if let Some(copied) = view.panel.take_copied() {
             (view.copied, view.changed) = (Some(copied), true);
@@ -4622,6 +4632,10 @@ impl Session {
             if key.pressed {
                 self.find_key(tab, key);
             }
+        } else if let (true, Some(what)) = (is_in_page, &key.composes) {
+            if let Some(root) = self.front(at) {
+                self.solving.has_method_do(root, composed(what));
+            }
         } else if is_in_page {
             let or = command.filter(is_done);
             let front = self.front(at);
@@ -5141,6 +5155,7 @@ impl Session {
             is_full: view.is_full,
             is_popup: view.is_popup,
             is_panel_gone,
+            is_panel_written: view.panel.is_written() && !view.is_in_page,
             has_site,
             zoom,
             dialog,
@@ -5220,6 +5235,24 @@ fn is_enter(key: &Key) -> bool {
 }
 
 /// The key as the page is told it, or none for one whose names are longer than there are any.
+/// What an input method does, of whose text a page gets as much as a message has.
+fn composed(what: &Composes) -> Input {
+    let text = Str::cut;
+    match what {
+        Composes::Text {
+            text: said,
+            selected,
+            now,
+        } => Input::Composes {
+            text: text(said),
+            selected: *selected,
+            now: *now,
+        },
+        Composes::Writes(said) => Input::Writes { text: text(said) },
+        Composes::Ends => Input::EndsComposing,
+    }
+}
+
 fn keyed(key: &Key) -> Option<OfKey> {
     let Modifiers {
         alt,

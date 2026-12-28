@@ -278,6 +278,28 @@ impl TabView {
         Some(of.shifted(x as i32, y as i32))
     }
 
+    /// Where the next text goes that the person writes in the page or in a frame, and what is another number once that is another place or was
+    /// left there, and whether it is a password.
+    pub fn writes_at(&self) -> Option<(Area, (Root, u32), bool)> {
+        let frames = self.embeds.all.values().filter(|of| of.is_placed);
+        let mut all = std::iter::once(&self.page).chain(frames.map(|of| &of.view));
+        all.find_map(|view| {
+            let (root, (at, (left, is_secret))) = (view.root()?, view.writes_at()?);
+            // A document has it nowhere but at itself, whatever it says.
+            let seen = view.seen();
+            let at = self.area_of(root, at)?;
+            let [x, right] = [at.left, at.right].map(|x| x.clamp(seen.left, seen.right));
+            let [y, bottom] = [at.top, at.bottom].map(|y| y.clamp(seen.top, seen.bottom));
+            let at = Area {
+                left: x,
+                top: y,
+                right,
+                bottom,
+            };
+            (!seen.is_empty()).then_some((at, (root, left), is_secret))
+        })
+    }
+
     /// Shows the picker that a page asks for in place of the one before, or none. How large it is, where it has a place.
     pub fn pick(&mut self, offer: Option<Offer>) -> Option<Size> {
         self.picker = offer.and_then(|offer| Open::new(offer, self));

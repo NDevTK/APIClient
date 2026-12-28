@@ -2,6 +2,7 @@
 //! or whose it is: who reads a record finds that from what it states.
 
 use renderer_base::{Text, json};
+use renderer_page::Offers;
 use renderer_page::source::Class;
 
 /// Where some units of a text come from: a stretch of what a source held.
@@ -50,6 +51,8 @@ pub struct Source {
     pub bound: Bound,
     /// Of a reply, the record of the request that it is to, if that was said.
     pub reply_to: Option<u32>,
+    /// Of what a person gives a control, what that offers.
+    pub offers: Option<Offers>,
 }
 
 /// What the path was asked of a source.
@@ -307,6 +310,8 @@ pub enum At {
 pub struct Record {
     /// Its number in the document.
     pub number: u32,
+    /// The record that this is another example of: the same request where a comparison of the page asked for another text of a source.
+    pub example_of: Option<u32>,
     /// The request that was asked for, where the solver asked for one.
     pub asked: Option<u32>,
     pub sources: Vec<Source>,
@@ -331,14 +336,6 @@ pub struct Record {
     pub made_up: Vec<String>,
     /// The function of the page whose call the path began with, where nothing in the page was seen to call it: its name and its place.
     pub uncalled: Option<String>,
-}
-
-/// The same record with other texts, one of which a comparison of the page asked for.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Sighting {
-    pub record: u32,
-    /// Which source of the record, and what it held.
-    pub held: Vec<(u32, Text)>,
 }
 
 impl Record {

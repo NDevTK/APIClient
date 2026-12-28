@@ -289,7 +289,11 @@ impl EgressList {
                 }
                 self.engine_record = !self.engine_record;
             }
-            PanelIntent::Copy(_) | PanelIntent::Open | PanelIntent::Send | PanelIntent::Compose => {
+            PanelIntent::Copy(_)
+            | PanelIntent::Open
+            | PanelIntent::Send
+            | PanelIntent::Compose
+            | PanelIntent::Choice(..) => {
                 return Err("a refusal's detail offers no copy, no send and no proof".to_owned());
             }
             PanelIntent::Sort | PanelIntent::Attacker => {

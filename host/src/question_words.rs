@@ -62,6 +62,8 @@ fn answered(what: &What, yes: bool) -> String {
         }
         What::Has(text, At::Start) => format!("{} with {}", does("begins", "begin"), quoted(text)),
         What::Has(text, At::End) => format!("{} with {}", does("ends", "end"), quoted(text)),
+        What::Length(1, u32::MAX) if yes => "is not empty".to_owned(),
+        What::Length(1, u32::MAX) => "is empty".to_owned(),
         What::Length(least, u32::MAX) => format!("{is} of {} or more", units(*least)),
         What::Length(0, most) => format!("{is} of {} or less", units(*most)),
         What::Length(least, most) if least == most => format!("{is} of {}", units(*least)),
@@ -123,20 +125,32 @@ fn named(of: &Question) -> impl Iterator<Item = &Words> {
     of.example.iter().chain(what)
 }
 
-/// What the page checks of these sources on the way: each part that was asked about, by the way to it, with what it has to be.
-pub fn checks(asked: &Trail, is_of: impl Fn(&str) -> bool) -> Vec<(Vec<String>, String)> {
-    let mut all: Vec<(Vec<String>, String)> = Vec::new();
+/// What the page checks of a part on the way: the source, the way to it there, and what it has to be.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Check {
+    pub path: Vec<String>,
+    pub source: String,
+    pub said: String,
+}
+
+/// The checks of these sources, by the way to the part.
+pub fn checks(asked: &Trail, is_of: impl Fn(&str) -> bool) -> Vec<Check> {
+    let mut all: Vec<Check> = Vec::new();
     for of in asked.questions() {
         let [from] = &of.of[..] else { continue };
         if !is_of(&from.source) || of.is_given {
             continue;
         }
-        let check = (from.path.clone(), answered(&of.what, of.yes));
+        let check = Check {
+            path: from.path.clone(),
+            source: from.source.clone(),
+            said: answered(&of.what, of.yes),
+        };
         if !all.contains(&check) {
             all.push(check);
         }
     }
-    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all.sort_by(|a, b| a.path.cmp(&b.path));
     all
 }
 

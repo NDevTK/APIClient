@@ -6,6 +6,7 @@ use apiclient_view::surface::{ApiRow, AttackerRoots, PartKind, RecordClass};
 
 use apiclient_view::unknown::Span;
 
+use crate::field_values::FieldValues;
 use crate::panel_state::{Attack, Field};
 use crate::plain_words;
 use crate::send_form::{self, parts_of, parts_sent};
@@ -34,6 +35,29 @@ fn joined(all: impl Iterator<Item = Field>) -> Vec<Field> {
     one
 }
 
+/// The same with the values that each has over all requests.
+pub fn with_values(mut fields: Vec<Field>, values: &[FieldValues]) -> Vec<Field> {
+    /// How many a row says: it is read at a glance.
+    const SAID: usize = 3;
+    for field in &mut fields {
+        let is_its = |of: &&FieldValues| (of.way.part, &of.name) == (field.part, &field.name);
+        let Some(of) = values.iter().find(is_its) else {
+            continue;
+        };
+        let is_empty = field.example.as_ref().is_none_or(String::is_empty);
+        if let Some(first) = of.values.first().filter(|_| is_empty || field.is_made) {
+            field.example = Some(first.text.clone());
+            (field.is_made, field.is_left_out) = (false, false);
+        }
+        if of.values.len() > 1 {
+            let texts = of.values.iter().map(|of| of.text.clone());
+            field.values = texts.take(SAID).collect();
+            field.more = of.values.len() - field.values.len();
+        }
+    }
+    fields
+}
+
 /// What a form has for the parts, and the names of what no text can say.
 fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator<Item = Field> {
     let filled = fields
@@ -47,6 +71,8 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
         is_made: field.is_made,
         is_open: field.is_open,
         is_left_out: field.is_left_out,
+        values: Vec::new(),
+        more: 0,
     });
     filled.chain(fixed.into_iter().map(|name| Field {
         part: "body",
@@ -56,6 +82,8 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
         is_made: false,
         is_open: false,
         is_left_out: false,
+        values: Vec::new(),
+        more: 0,
     }))
 }
 
@@ -84,6 +112,8 @@ fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
             is_made: false,
             is_open: false,
             is_left_out: false,
+            values: Vec::new(),
+            more: 0,
         };
         fields.insert(0, whole);
     }
@@ -99,6 +129,8 @@ fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
             is_made: false,
             is_open: false,
             is_left_out: false,
+            values: Vec::new(),
+            more: 0,
         };
         fields.insert(
             at.unwrap_or(if part == "body" { fields.len() } else { 0 }),
@@ -150,6 +182,8 @@ pub fn endpoint(
             example,
             is_open: false,
             is_left_out: false,
+            values: Vec::new(),
+            more: 0,
         }
     });
     let path: Vec<Field> = path.collect();

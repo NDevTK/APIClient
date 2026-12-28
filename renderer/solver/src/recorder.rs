@@ -5,7 +5,7 @@ use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
 use crate::protobuf;
 use crate::record::{
-    self, At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What, Why,
+    self, At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Source, What, Why,
 };
 use crate::stands::{self, Knows};
 use crate::structure;
@@ -20,12 +20,16 @@ use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_page::source::replied_to;
-use renderer_page::{Asked, RequestParts as Parts};
+use renderer_page::{Asked, RequestParts as Parts, name_in};
 use renderer_string_domain::{Place as Stands, Test};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
+
+/// What the page asks of a parameter by its name, whose value has questions of its own.
+const IS_THERE: &str = "is there";
+const HAS_VALUE: &str = "has a value";
 
 /// What two requests have in common that are one record: their texts, but for what stands in the place of a source.
 #[derive(PartialEq, Eq, Hash)]
@@ -47,8 +51,8 @@ struct Said {
     /// The number of the record that was said last of it, and what the paths rest on of which one was said.
     number: u32,
     paths: Vec<RestsOn>,
-    /// What the sources of its texts held.
-    held: HashSet<Vec<Text>>,
+    /// What each source of its texts held on some path, by its place among them.
+    held: HashSet<(usize, Text)>,
 }
 
 impl Said {
@@ -474,13 +478,35 @@ impl<'w> Named<'w> {
         parts.into_iter().map(run).collect()
     }
 
+    /// Says of each place in the page's query which parameter it is in the value of: `named` where the question itself asks for one.
+    fn at_parameters(&self, mut runs: Vec<Run<Text>>, named: Option<String>) -> Vec<Run<Text>> {
+        for place in runs.iter_mut().flat_map(|run| &mut run.from) {
+            let source = self.names[place.source as usize];
+            let is_query = || self.store.text(source).to_string() == "location.search";
+            let own = named.clone().or_else(|| {
+                let held = &self.way.source(source).filter(|_| is_query())?.held;
+                let before: Vec<u16> = held.units().take(place.from as usize).collect();
+                let is_end = |unit: &u16| b"?&".map(u16::from).contains(unit);
+                let begin = before.iter().rposition(is_end)? + 1;
+                let pair = String::from_utf16_lossy(&before[begin..]);
+                Some(pair.split_once('=')?.0.to_owned())
+            });
+            let pointer = |name: String| format!("/{}", name.replace('~', "~0").replace('/', "~1"));
+            place.path = place.path.take().or(own.map(pointer));
+        }
+        runs
+    }
+
     /// What the question is about, and what it asks.
     fn asked(&mut self, of: &Kind) -> (Vec<Run<Text>>, What) {
         let of = match of {
             Kind::Text(fact) => {
                 let held = |name| self.way.source(name).map(|of| of.held.clone());
                 let parts = units::of_steps(&fact.steps, &held);
-                return (self.runs(parts), what(self.store, fact));
+                let runs = self.runs(parts);
+                let of = fact.pattern.map(|of| self.store.pattern(of).source);
+                let named = of.and_then(|of| name_in(&self.store.text(of).to_string()));
+                return (self.at_parameters(runs, named), what(self.store, fact));
             }
             Kind::Value(of) => of,
         };
@@ -526,6 +552,7 @@ impl<'w> Named<'w> {
                 texts,
                 bound: *self.bounds.get(name).unwrap_or(&Bound::Nothing),
                 reply_to: None,
+                offers: None,
             }
         });
         sources.collect()
@@ -633,6 +660,10 @@ fn what(store: &Store, fact: &Fact) -> What {
             return What::Other("it has a decoding, as decodeURIComponent reads it".to_owned());
         }
         let of = store.pattern(pattern);
+        if name_in(&store.text(of.source).to_string()).is_some() {
+            let said = if of.group == 0 { IS_THERE } else { HAS_VALUE };
+            return What::Other(said.to_owned());
+        }
         let [source, flags] = [of.source, of.flags].map(|name| store.text(name));
         return match of.group {
             0 => What::Matches {
@@ -753,9 +784,9 @@ fn knows(named: &Named<'_>, run: &Run) -> Knows {
 }
 
 impl Explorer<'_> {
-    /// Says the request that the path asks for, unless one like it was said: then only the values that are new in it, if the page
-    /// asked for them. One is said again of a path that needed less for it. `number` is that of the `Ask`. Whether it goes where none went,
-    /// or has a name that none had there.
+    /// Says the request that the path asks for, unless one like it was said: then only where a source has a text in it that it had in none
+    /// before, and the page asked for it. That is another example of the one that was said. One is said again of a path that needed less for it.
+    /// `number` is that of the `Ask`. Whether it goes where none went, or has a name that none had there.
     ///
     /// Residual: a script's place in the code is not said. It comes with the interpreter's own knowledge of where a call stands;
     /// until then `Record::at` is none.
@@ -781,7 +812,10 @@ impl Explorer<'_> {
             .said
             .entry(shape.clone())
             .or_insert(Said::of(next));
-        let is_new = said.held.insert(held.clone());
+        let mut is_new = false;
+        for held in held.into_iter().enumerate() {
+            is_new |= said.held.insert(held);
+        }
         if let Some(number) = number {
             self.recorder.asked.insert(number, said.number);
         }
@@ -790,10 +824,15 @@ impl Explorer<'_> {
             let is_found = way.found.len() > 0;
             let is_sought = facts.any(|of| of.is_sought);
             if is_new && (is_sought || is_found) {
-                self.sightings.push(Sighting {
-                    record: said.number,
-                    held: (0..).zip(held).collect(),
-                });
+                let example_of = Some(said.number);
+                self.recorder.count += 1;
+                let told = told.structured(way);
+                let record = Record {
+                    example_of,
+                    ..self.states(way, told, (next, number), true)
+                };
+                self.keeps_recipe(here, asked, &record);
+                self.records.push(record);
             }
             return false;
         }
@@ -970,6 +1009,7 @@ impl Explorer<'_> {
         let (needs, given) = self.chain(&mut named, way);
         let mut record = Record {
             number: next,
+            example_of: None,
             asked: number,
             sources: named.sources(),
             method,
@@ -990,6 +1030,9 @@ impl Explorer<'_> {
                 .map(|of| of.words())
                 .collect(),
         };
+        for (source, name) in record.sources.iter_mut().zip(&named.names) {
+            source.offers = self.offers.get(name).cloned();
+        }
         let mut replies = record.sources.iter_mut().filter_map(|of| {
             let (id, _) = replied_to(&of.name)?;
             Some((id, &mut of.reply_to))
