@@ -455,7 +455,7 @@ fn a_hole_has_what_may_stand_there() {
 }
 
 /// What stands behind a reply that never came is there on the path that has one made up, and is clicked, whether the request was held back or failed.
-/// What its listener asks for has the page's own values.
+/// What its listener asks for has what a person typed before, and the page's own values.
 #[test]
 fn a_click_behind_no_reply_sends_what_the_page_has() {
     let script = "const box = document.createElement('input'); box.id = 'mail'; document.body.append(box);
@@ -482,6 +482,6 @@ fn a_click_behind_no_reply_sends_what_the_page_has() {
         let sent = explorer.records.iter();
         let mut sent = sent.filter(|of| of.uncalled.is_none() && of.body.is_some());
         let sent = parts(sent.next().expect("the click leads there"));
-        assert_eq!(sent[2], r#"{"email":"","role":"viewer"}"#);
+        assert_eq!(sent[2], r#"{"email":"{}","role":"viewer"}"#);
     }
 }
