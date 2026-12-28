@@ -51,7 +51,7 @@ pub fn link(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
     let is = |space, local: &str| name.space() == space && name.local() == store.name(local);
     let own = || attributes::get(mem, r, QName::plain(href));
     if is(Space::Svg, "a") {
-        let old = || attributes::get(mem, r, QName::new(Space::XLink, href));
+        let old = || Some(attributes::linked(store, mem, r)?.1);
         return attributes::animated(store, mem, r, href)
             .or_else(own)
             .or_else(old);

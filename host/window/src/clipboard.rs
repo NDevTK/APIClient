@@ -33,13 +33,27 @@ impl Contents {
 /// The most bytes of UTF-8 that a form written or read here has.
 pub const MOST: usize = 1 << 20;
 
-/// What a window with no screen has in the system's place, whose clipboard is a person's.
-static OWN: Mutex<Option<HashMap<Selection, Contents>>> = Mutex::new(None);
+/// Which contents a holder has: another number each time that somebody puts something there. None where the system does not say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stamp(Option<u64>);
+
+impl Stamp {
+    /// Whether what is there now may still be what this one was of.
+    pub(crate) fn stands(self, now: Stamp) -> bool {
+        self.0.is_none() || self == now
+    }
+}
+
+/// What a window with no screen has in the system's place, whose clipboard is a person's, and how often something was put there.
+#[derive(Default)]
+struct Own(HashMap<Selection, Contents>, u64);
+
+static OWN: Mutex<Option<Own>> = Mutex::new(None);
 
 /// From now on this process has a clipboard of its own, or the system's again.
 pub(crate) fn is_apart(is_apart: bool) {
     let mut own = OWN.lock().unwrap_or_else(PoisonError::into_inner);
-    *own = is_apart.then(HashMap::new);
+    *own = is_apart.then(Own::default);
 }
 
 /// Has `on` hold this and nothing else, or says why it could not; what was there stays then.
@@ -49,23 +63,34 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     }
     let mut own = OWN.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(own) = &mut *own {
-        own.insert(on, contents);
+        own.0.insert(on, contents);
+        own.1 += 1;
         return Ok(());
     }
     drop(own);
     system::write(on, contents)
 }
 
-/// Hands `done` what is on `on`, with the forms that can be read, on a thread of the clipboard's own: the program that holds it answers in
-/// its own time.
-pub fn read(on: Selection, done: impl FnOnce(Contents) + Send + 'static) {
+/// Which contents `on` has now, for a `read` that may come later.
+pub fn stamp(on: Selection) -> Stamp {
     let own = OWN.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(own) = &*own {
-        let found = own.get(&on).cloned();
-        return done(found.unwrap_or_default());
+        return Stamp(Some(own.1));
     }
     drop(own);
-    system::read(on, Box::new(done));
+    Stamp(system::stamp(on))
+}
+
+/// Hands `done` what is on `on`, with the forms that can be read, on a thread of the clipboard's own: the program that holds it answers in
+/// its own time. Nothing where somebody put something else there since `of`.
+pub fn read(on: Selection, of: Stamp, done: impl FnOnce(Contents) + Send + 'static) {
+    let own = OWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(own) = &*own {
+        let found = own.0.get(&on).filter(|_| of.stands(Stamp(Some(own.1))));
+        return done(found.cloned().unwrap_or_default());
+    }
+    drop(own);
+    system::read(on, of, Box::new(done));
 }
 
 /// Who takes what is read.

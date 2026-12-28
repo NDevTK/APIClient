@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::Event;
+use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ConnectionExt, CreateWindowAux, EventMask, PropMode, Property,
     PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent,
@@ -23,7 +24,7 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Contents, Done, MOST, Selection};
+use super::{Contents, Done, MOST, Selection, Stamp};
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -45,7 +46,7 @@ const SILENCE: Duration = Duration::from_secs(5);
 
 enum Command {
     Write(Selection, Contents, Sender<Result<(), String>>),
-    Read(Selection, Done),
+    Read(Selection, Stamp, Done),
     /// Read `0` has heard nothing for SILENCE.
     Silent(u64),
 }
@@ -56,6 +57,24 @@ struct Link {
     window: Window,
     atoms: Atoms,
     commands: Arc<Mutex<Sender<Command>>>,
+    /// Whether the server tells of each change of owner, by the XFixes extension.
+    counts: bool,
+}
+
+/// How often each selection changed its owner, or a connection was made that did not see those before it.
+static CHANGES: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+
+/// XFixes §6 "Selection Tracking", from version 1 on.
+fn counts(c: &RustConnection, window: Window, atoms: Atoms) -> Result<(), Failed> {
+    c.xfixes_query_version(1, 0)?.reply()?;
+    for selection in [atoms.CLIPBOARD, AtomEnum::PRIMARY.into()] {
+        let all = SelectionEventMask::SET_SELECTION_OWNER
+            | SelectionEventMask::SELECTION_WINDOW_DESTROY
+            | SelectionEventMask::SELECTION_CLIENT_CLOSE;
+        c.xfixes_select_selection_input(window, selection, all)?
+            .check()?;
+    }
+    Ok(())
 }
 
 static LINK: Mutex<Option<Link>> = Mutex::new(None);
@@ -114,6 +133,10 @@ fn open() -> Result<Link, Failed> {
         0,
         &aux,
     )?;
+    let counts = counts(&connection, window, atoms).is_ok();
+    for changes in &CHANGES {
+        changes.fetch_add(1, Ordering::Relaxed);
+    }
     let connection = Arc::new(connection);
     let (commands, taken) = channel();
     let commands = Arc::new(Mutex::new(commands));
@@ -126,6 +149,7 @@ fn open() -> Result<Link, Failed> {
         held: [None, None],
         reads: VecDeque::new(),
         asked: 0,
+        counts,
     };
     std::thread::Builder::new()
         .name("clipboard".to_owned())
@@ -141,6 +165,7 @@ fn open() -> Result<Link, Failed> {
         window,
         atoms,
         commands,
+        counts,
     })
 }
 
@@ -165,9 +190,23 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
         .unwrap_or_else(|_| Err("the X server is gone".to_owned()))
 }
 
-pub fn read(on: Selection, done: Done) {
+/// The count of the owner's changes that this process heard of, which begins where a first connection is made.
+pub fn stamp(on: Selection) -> Option<u64> {
+    let mut link = LINK.lock().unwrap_or_else(PoisonError::into_inner);
+    if link.is_none() {
+        *link = Some(open().ok()?);
+    }
+    let counts = link.as_ref().is_some_and(|link| link.counts);
+    counts.then(|| CHANGES[on as usize].load(Ordering::Relaxed))
+}
+
+pub fn read(on: Selection, of: Stamp, done: Done) {
     // One that cannot be sent is dropped with its asker, which the drop answers.
-    let _ = send(Command::Read(on, Box::new(Once(Some(done)).into_done())));
+    let _ = send(Command::Read(
+        on,
+        of,
+        Box::new(Once(Some(done)).into_done()),
+    ));
 }
 
 /// A `Done` answered with nothing where it is dropped unanswered, as when the X server goes.
@@ -220,6 +259,8 @@ struct Selections {
     /// The first is asked; the others wait for it, since each is answered in the one property.
     reads: VecDeque<Read>,
     asked: u64,
+    /// `Link::counts`.
+    counts: bool,
 }
 
 impl Selections {
@@ -234,6 +275,13 @@ impl Selections {
         [Selection::Clipboard, Selection::Primary]
             .into_iter()
             .find(|s| self.atom(*s) == atom)
+    }
+
+    fn stamp(&self, on: Selection) -> Stamp {
+        Stamp(
+            self.counts
+                .then(|| CHANGES[on as usize].load(Ordering::Relaxed)),
+        )
     }
 
     /// The conversions a text is asked for in, the best first.
@@ -252,6 +300,12 @@ impl Selections {
             Event::SelectionClear(e) => {
                 if let Some(s) = self.of(e.selection) {
                     self.held[s as usize] = None;
+                }
+                Ok(())
+            }
+            Event::XfixesSelectionNotify(e) => {
+                if let Some(s) = self.of(e.selection) {
+                    CHANGES[s as usize].fetch_add(1, Ordering::Relaxed);
                 }
                 Ok(())
             }
@@ -275,7 +329,9 @@ impl Selections {
                     // An asker that has gone takes nothing.
                     let _ = to.send(owned);
                 }
-                Command::Read(on, done) => self.read(on, done, e.time)?,
+                // What the server told of before this command was counted by now.
+                Command::Read(on, of, _) if !of.stands(self.stamp(on)) => {}
+                Command::Read(on, _, done) => self.read(on, done, e.time)?,
                 Command::Silent(n) => {
                     if self.reads.front().is_some_and(|r| r.n == n) {
                         self.end(None, e.time)?;
@@ -546,7 +602,8 @@ mod tests {
     fn read(l: &Link, on: Selection) -> Option<String> {
         let (to, answer) = channel();
         let done = move |c: Contents| to.send(c.text).expect("the reader waits");
-        l.send(Command::Read(on, Box::new(done))).expect("sent");
+        l.send(Command::Read(on, Stamp::default(), Box::new(done)))
+            .expect("sent");
         answer.recv().expect("answered")
     }
 
@@ -569,6 +626,31 @@ mod tests {
             Some("taken over")
         );
         assert_eq!(read(&b, Selection::Primary).as_deref(), Some("selected"));
+    }
+
+    #[test]
+    #[ignore = "needs an X server"]
+    fn a_read_is_of_the_text_that_was_there() {
+        let _held = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+        let another = open().expect("a client");
+        write(&another, Selection::Clipboard, "first");
+        let gets = |of| {
+            let (to, answer) = channel();
+            super::read(
+                Selection::Clipboard,
+                of,
+                Box::new(move |c: Contents| to.send(c.text).expect("the reader waits")),
+            );
+            answer.recv().expect("answered")
+        };
+        stamp(Selection::Clipboard).expect("the server has XFixes");
+        // What was heard of by now is counted.
+        gets(Stamp::default());
+        let first = Stamp(stamp(Selection::Clipboard));
+        assert_eq!(gets(first).as_deref(), Some("first"));
+        write(&another, Selection::Clipboard, "second");
+        assert_eq!(gets(first), None, "another text is there");
+        assert_eq!(gets(Stamp::default()).as_deref(), Some("second"));
     }
 
     /// An owner that speaks only Latin-1, or sends its text in parts (ICCCM §2.7.2 INCR Properties), or answers nothing.

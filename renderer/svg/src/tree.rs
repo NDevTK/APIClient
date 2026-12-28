@@ -2,7 +2,7 @@
 
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{QName, Space, Tree as _, attributes};
+use renderer_dom::{QName, Tree as _, attributes};
 use renderer_heap::Ref;
 use renderer_js::text;
 use renderer_layout::drawing;
@@ -19,12 +19,13 @@ impl Tree<'_> {
     pub fn attribute(&self, element: Ref<Node>, name: &str) -> Option<String> {
         let local = self.laid.store.name(name);
         let get = |name| attributes::get(self.laid.mem, element, name);
-        // SVG 2 §16.1.5 Deprecated XLink URL reference attributes.
-        let old = |name| (name == "href").then(|| get(QName::new(Space::XLink, local)));
         let (store, mem) = (self.laid.store, self.laid.mem);
         let value = attributes::animated(store, mem, element, local)
             .or_else(|| get(QName::plain(local)))
-            .or_else(|| old(name).flatten())?;
+            .or_else(|| {
+                let old = (name == "href").then(|| attributes::linked(store, mem, element));
+                Some(old.flatten()?.1)
+            })?;
         Some(text::whole(store, mem, value).to_string())
     }
 
@@ -70,6 +71,19 @@ impl Tree<'_> {
 
     /// The element that a reference in the document of another one names: SVG 2 §16.1.
     pub fn named(&self, from: Ref<Node>, address: &str) -> Option<Ref<Node>> {
-        (self.laid.named)(from, address.strip_prefix('#')?)
+        (self.laid.named)(from, self.fragment(from, address)?)
+    }
+
+    /// SVG 2 §16.1.7 "Processing of URL references": the fragment of a reference to the document that it stands in, which says only that, or its
+    /// document's whole address before it.
+    pub fn fragment<'a>(&self, from: Ref<Node>, address: &'a str) -> Option<&'a str> {
+        let (before, fragment) = address.split_once('#')?;
+        if before.is_empty() {
+            return Some(fragment);
+        }
+        let Laid { store, mem, .. } = self.laid;
+        let own = node::address(mem, mem.get(from).owner());
+        let own = text::is_text(own).then(|| text::whole(store, mem, own).to_string())?;
+        (own.split('#').next() == Some(before)).then_some(fragment)
     }
 }

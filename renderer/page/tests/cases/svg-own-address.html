@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>svg { width: 20px; height: 20px; position: absolute; top: 0 } </style>
+<svg style="left:300px"><symbol id=s viewBox="0 0 10 10"><path d="M0 0h5v10h-5z"/></symbol><clipPath id=c><path d="M0 0h5v10h-5z"/></clipPath></svg>
+<svg id=a style="left:0"><use/></svg><svg id=b style="left:50px"><rect width=20 height=20 /></svg>
+<script>
+const use = document.querySelector('#a use'), rect = document.querySelector('rect');
+const at = (x) => { const of = document.elementFromPoint(x, 3); return of && of.localName };
+for (const to of ['#s', location.href + '#s', 'svg-own-address.html#s', location.href, 'sprite.svg#s']) {
+  use.onload = () => print("load"); use.setAttributeNS('http://www.w3.org/1999/xlink', 'href', to);
+  const { width, height } = use.getBoundingClientRect();
+  print('use', to.replace(location.href, 'own'), width, height, at(3), at(15));
+}
+for (const to of ['#c', location.href + '#c', 'svg-own-address.html#c']) {
+  rect.setAttribute('clip-path', `url(${to})`);
+  print('clip', to.replace(location.href, 'own'), at(53), at(65));
+}
+const of = 'http://www.w3.org/1999/xlink', link = document.createElementNS('http://www.w3.org/2000/svg', 'a');
+for (const name of ['href', 'xlink:href', 'x:href']) {
+  link.setAttributeNS(of, name, 'x'); print(name, link.matches(':any-link'), link.href.baseVal, link.outerHTML);
+  link.href.baseVal = 'y'; print(link.href.baseVal); link.removeAttributeNS(of, 'href');
+}
+</script>

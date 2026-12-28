@@ -101,9 +101,9 @@ impl QName {
 
     /// The name of any namespace, prefix and local name: `None` for no namespace and for no prefix.
     ///
-    /// Residual. Not covered: an attribute of XLink's or XML's namespace with another prefix, whose number is not that of its namespace and
-    /// local name. The next diff builds: the prefix of an attribute beside its name, as an element has it. Absence shows as: a `use` with
-    /// `xl:href` that draws nothing.
+    /// Residual. Not covered: an attribute of XML's namespace with another prefix, whose number is not that of its namespace and local name.
+    /// The next diff builds: the prefix of an attribute beside its name, as an element has it. Absence shows as: a text whose `x:lang` chooses
+    /// no language.
     pub fn written(
         store: &Store,
         uri: Option<&Text>,
@@ -162,6 +162,19 @@ impl QName {
                 let units = store.text(uri).units();
                 units.eq(URIS[space as usize].bytes().map(u16::from))
             }
+        }
+    }
+
+    /// Whether it is XLink's `href`, whatever its prefix: scripts that set it by its namespace often give none.
+    pub fn is_link(self, store: &Store) -> bool {
+        match self.space() {
+            Space::XLink => self.local() == store.name("href"),
+            Space::Other => {
+                let [local, _, uri] = self.parts(store);
+                let is = |part: &[u16], of: &str| part.iter().copied().eq(of.encode_utf16());
+                is(&local, "href") && is(&uri, URIS[Space::XLink as usize])
+            }
+            _ => false,
         }
     }
 
