@@ -64,14 +64,14 @@ const CHOICES: [Choice; 6] = [
 ];
 
 /// The link that an element is in.
-fn link(s: &Step<'_, '_>, at: Ref<Node>) -> Option<Value> {
+pub fn link(s: &Step<'_, '_>, at: Ref<Node>) -> Option<Value> {
     let store = s.interpreter.store;
     let mut around = std::iter::successors(Some(at), |r| shadow::flat_parent(store, s.mem, *r));
     around.find_map(|r| activation::link(store, s.mem, r))
 }
 
 /// The address of a link against the base of its document, if it is one.
-fn resolved(s: &mut Step<'_, '_>, href: Value) -> Option<Value> {
+pub fn resolved(s: &mut Step<'_, '_>, href: Value) -> Option<Value> {
     let document = window::document(s.interpreter, s.mem);
     match address::resolve(s.interpreter, s.mem, document, href) {
         Resolved::Is(to) => Some(to),
