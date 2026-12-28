@@ -6,9 +6,9 @@
 use crate::document::gap;
 use crate::requests::credentials_mode;
 use apiclient_messages::records::{
-    About, At, Behind, Bound, Class, CodePlace, Content, Entry, Finding, HeaderOf, Held, Hole,
-    Kept, Key, Kind, LONGEST, Left, Long, Named, Node, Place, Question, Record, Run, Runs,
-    Sighting, SourceOf, Step, Text, TextsOf, Value, What, Why, Words,
+    About, At, Behind, Bound, Class, CodePlace, Content, Entry, Finding, Form, HeaderOf, Held,
+    Holds, Hole, Kept, Key, Kind, LONGEST, Left, Long, Named, Node, Place, Question, Record, Run,
+    Runs, Sighting, SourceOf, Step, Tag, Text, TextsOf, Value, What, Why, Wire, Wired, Words,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -212,6 +212,47 @@ fn body(of: &solver::Body) -> Option<Content> {
         },
         solver::Body::Bytes { length } => Content::Bytes {
             length: u32::try_from(*length).ok()?,
+        },
+        solver::Body::Wire { kind, form, fields } => Content::Wire {
+            kind: text(kind)?,
+            form: match form {
+                solver::Form::Protobuf => Form::Protobuf,
+                solver::Form::Grpc => Form::Grpc,
+                solver::Form::GrpcText => Form::GrpcText,
+            },
+            fields: list(fields.iter().map(field))?,
+        },
+    })
+}
+
+fn field(of: &solver::Field) -> Option<Wired> {
+    Some(Wired {
+        depth: of.depth,
+        tag: match of.tag {
+            solver::Tag::Whole => Tag::Whole,
+            solver::Tag::Frame { flags } => Tag::Frame {
+                flags: flags.into(),
+            },
+            solver::Tag::Field { number, wire } => Tag::Field {
+                number,
+                wire: match wire {
+                    solver::Wire::Varint => Wire::Varint,
+                    solver::Wire::I64 => Wire::I64,
+                    solver::Wire::Len => Wire::Len,
+                    solver::Wire::Group => Wire::Group,
+                    solver::Wire::I32 => Wire::I32,
+                },
+            },
+        },
+        name: maybe(of.name.as_ref(), |of| text(of))?,
+        value: match &of.value {
+            solver::Wired::Message(count) => Holds::Message { count: *count },
+            solver::Wired::Frames(count) => Holds::Frames { count: *count },
+            solver::Wired::Leaf { kind, runs: of } => Holds::Leaf {
+                kind: kind_of(*kind),
+                runs: runs(of)?,
+            },
+            solver::Wired::Bytes(of) => Holds::Bytes { runs: runs(of)? },
         },
     })
 }
