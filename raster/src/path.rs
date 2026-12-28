@@ -84,6 +84,14 @@ pub struct Rect {
 }
 
 impl Rect {
+    /// What is the other one together with any.
+    pub(crate) const NOTHING: Rect = Rect::new(
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+
     pub const fn new(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
         Rect {
             left,
