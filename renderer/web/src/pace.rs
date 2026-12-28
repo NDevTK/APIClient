@@ -150,9 +150,14 @@ pub fn begins(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     (of.began, of.is_awaited) = (now, 0);
 }
 
-/// It is over. The next one, which something in it may have asked for, is one behind that.
+/// What the page does in it is over, and its picture is made next.
 pub fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     thread(interpreter).has_frame = true;
+    is_over(interpreter, mem);
+}
+
+/// It is over, or its picture is, which belongs to it. The next one, which something in it may have asked for, is one behind that.
+pub fn is_over(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     tasks::catches_up(interpreter, mem);
     let now = tasks::now(interpreter, mem);
     let r = of(interpreter, mem);

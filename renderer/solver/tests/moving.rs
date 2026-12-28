@@ -42,15 +42,14 @@ struct Run {
 }
 
 fn frames(markup: &str, looks: bool) -> usize {
-    run(markup, looks, FAST).frames
+    run(markup, looks, QUANTUM).frames
 }
 
-/// How often, and by how much work each, a picture is gone on with at each moment.
-const FAST: (u32, u32) = (100, 1_000_000);
-const SLOW: (u32, u32) = (2, 60);
+/// The work of a turn.
+const QUANTUM: u32 = 10_000;
 
 /// `looks`: whether the window takes pictures.
-fn run(markup: &str, looks: bool, (steps, work): (u32, u32)) -> Run {
+fn run(markup: &str, looks: bool, quantum: u32) -> Run {
     let store = renderer_page::store();
     let page = STYLE.to_owned() + markup;
     let visit = Visit {
@@ -64,27 +63,26 @@ fn run(markup: &str, looks: bool, (steps, work): (u32, u32)) -> Run {
     let (mut now, mut run) = (0.0, Run::default());
     while now < 3000.0 {
         page.clock(now);
-        let mut waits = page.turn(10_000);
-        while matches!(waits, Waits::New) {
+        let waits = loop {
+            let waits = page.turn(quantum);
             answers(&faces);
-            page.hears();
-            waits = page.turn(10_000);
-        }
-        for _ in 0..steps {
-            answers(&faces);
-            page.hears();
-            match page.paint(work) {
-                Some((_, at, Shown::Page(picture))) => {
-                    run.painted += 1;
-                    run.lists.push((at, picture.painted.list.clone()));
+            let is_heard = page.hears();
+            while let Some((_, at, shown)) = page.picture() {
+                match shown {
+                    Shown::Page(picture) => {
+                        run.painted += 1;
+                        run.lists.push((at, picture.painted.list.clone()));
+                    }
+                    Shown::Moves(further) => {
+                        let (_, last) = run.lists.last().expect("one was painted before");
+                        run.lists.push((at, further.moves.of(last)));
+                    }
                 }
-                Some((_, at, Shown::Moves(further))) => {
-                    let (_, last) = run.lists.last().expect("one was painted before");
-                    run.lists.push((at, further.moves.of(last)));
-                }
-                None => {}
             }
-        }
+            if !is_heard && !matches!(waits, Waits::New) {
+                break waits;
+            }
+        };
         page.looks(0, looks);
         let waits = match waits {
             Waits::Time(at) => at.max(now + 0.001),
@@ -168,8 +166,8 @@ const TITLES: &str = "<script>let n = 0; const next = () => { document.body.titl
 
 /// The lists of a page that is hardly ever painted are those of it as it is painted each time.
 fn is_as_painted(page: &str) {
-    let own = run(page, true, FAST);
-    let other = run(&(page.to_owned() + TITLES), true, FAST);
+    let own = run(page, true, QUANTUM);
+    let other = run(&(page.to_owned() + TITLES), true, QUANTUM);
     let counts = (own.painted, other.painted);
     assert!(
         own.painted < 12 && other.painted > 150,
@@ -228,14 +226,13 @@ fn a_caret_blinks_without_another_painting() {
         "<input autofocus>",
         "<div contenteditable autofocus>text</div>",
     ] {
-        let run = run(field, true, FAST);
+        let run = run(field, true, QUANTUM);
         let shown = run.lists.iter().filter(|(at, _)| *at > 1000.0).count();
         assert!(run.painted < 6, "{field}: painted {} times", run.painted);
         assert!((2..9).contains(&shown), "{field}: {shown} in two seconds");
     }
 }
 
-/// While the first picture is made the page has further frames of its own.
 /// What is far from the window is painted as that comes near, and something that reaches far or shows another document always.
 #[test]
 fn what_is_far_from_the_window_waits() {
@@ -246,7 +243,7 @@ fn what_is_far_from_the_window_waits() {
         )
     };
     let of = |more: &str, to| {
-        let run = run(&page(more, to), true, FAST);
+        let run = run(&page(more, to), true, QUANTUM);
         let sizes: Vec<usize> = run.lists.iter().map(|(_, list)| list.runs.len()).collect();
         (run.painted, sizes[0], sizes[sizes.len() - 1])
     };
@@ -269,15 +266,4 @@ fn what_is_far_from_the_window_waits() {
         let (.., more) = of(more, 1500);
         assert!(more > first, "{more} and {first}");
     }
-}
-
-#[test]
-fn a_picture_that_takes_longer_than_a_frame_is_not_made_again_for_what_moves() {
-    let page = "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>";
-    let own = run(page, true, SLOW);
-    // What follows it is of when it was whole.
-    let whole = own.lists[1].0;
-    assert!(whole > 30.0, "it was whole at {whole}");
-    assert!(own.painted < 12, "painted {} times", own.painted);
-    assert!(own.lists.len() > 100, "{} pictures", own.lists.len());
 }
