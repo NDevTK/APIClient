@@ -9,7 +9,7 @@
 //! button of a group.
 
 use crate::computed;
-use crate::editing::{edits, frame_selection, steps};
+use crate::editing::{composition, edits, frame_selection, steps};
 use crate::event;
 use crate::frames;
 use crate::given::Given;
@@ -623,6 +623,10 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             let Some(old) = now else {
                 return s.to(TAKES);
             };
+            if let Some(event) = composition::over(s) {
+                let given = [event, Value::object(old), Value::int(0)];
+                return s.run(web(s.interpreter.store).dispatch, given, GOT, BEGINS);
+            }
             s.set(OLD, Value::object(old));
             kept::set(s.mem, page, Ref::NONE, false);
             // §6.6.4 "focus update steps", step 2: what the person typed is committed.
