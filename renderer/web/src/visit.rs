@@ -743,9 +743,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             tasks::queue(interpreter, mem, web(interpreter.store).ask_to_leave, [own]);
         }),
         Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
-            let own = frames::current(interpreter, mem);
-            let given = [frames::value(own), Value::int(mem.get(own).shown as i32)];
-            tasks::queue(interpreter, mem, web(interpreter.store).retires, given);
+            frames::is_to_retire(interpreter, mem);
         }),
         Changed::Content { edits, seen } => own_page::queue(interpreter, mem, edits, seen),
     }
