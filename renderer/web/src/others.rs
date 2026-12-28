@@ -18,6 +18,15 @@ use renderer_js::text;
 /// The numbers from here on are given by who runs the page, those before by `enters`, and 0 is the window of the first document.
 const OTHERS: u32 = 1 << 31;
 
+/// How a frame came to be there: whether a script made it, or the parser, and then whether a request for its document follows. Said of those whose
+/// containers are here alone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Entered {
+    Script,
+    Asks,
+    Rests,
+}
+
 /// What became of a window, by the numbers of windows.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Became {
@@ -27,6 +36,7 @@ pub enum Became {
         around: u32,
         place: u32,
         name: String,
+        entered: Entered,
     },
     Named {
         window: u32,
@@ -75,6 +85,8 @@ pub struct Post {
     pub to: To,
     pub ports: Vec<PortGoes>,
     pub value: Vec<u8>,
+    /// The number of the last message from outside that had come by then, or 0.
+    pub came: u32,
 }
 
 /// A port that goes along with it.
@@ -107,7 +119,8 @@ record! {
         /// What waits to be said, each a `Row`, and how many bytes of messages were said that were not taken yet.
         waits: List<Value>,
         said: u32,
-        gap2: u32,
+        /// The number of the last message from outside.
+        came: u32,
     }
 }
 
@@ -168,6 +181,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
             around,
             place,
             name,
+            entered: _,
         } => {
             // What it is in may be gone by now.
             let Some(around) = find(interpreter, mem, *around) else {
@@ -261,7 +275,12 @@ pub fn opens(
 }
 
 /// A frame came into the document whose realm runs.
-pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+pub fn enters(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    frame: Ref<Frame>,
+    entered: Entered,
+) {
     let window = next(interpreter, mem);
     mem.edit(frame).number = window;
     if !thread(interpreter).notes {
@@ -286,8 +305,31 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame
         around,
         place,
         name,
+        entered,
     };
     visit::happened(interpreter, mem, || Happened::Windows(became));
+}
+
+/// The frame shows a document at an `about:` address from now on, with this markup, of which who runs the page was not asked.
+pub fn stands(
+    interpreter: &mut Interpreter<'_>,
+    mem: &Mem,
+    frame: Ref<Frame>,
+    (address, markup): (Value, Value),
+) {
+    let store = interpreter.store;
+    let address = text::whole(store, mem, address).to_string();
+    let replaces = frames::replaces(mem, frame).filter(|_| address.starts_with("about:"));
+    let Some(replaces) = replaces.filter(|_| thread(interpreter).notes) else {
+        return;
+    };
+    let stands = Happened::FrameStands {
+        window: mem.get(frame).number,
+        markup: text::whole(store, mem, markup).to_string().into_bytes(),
+        address,
+        replaces,
+    };
+    visit::happened(interpreter, mem, || stands);
 }
 
 pub fn leaves(interpreter: &mut Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) {
@@ -355,10 +397,11 @@ pub fn posts(
         Some(_) => [to, Value::HOLE, Value::HOLE],
         None => channel::window_of(mem, Row::at(to)),
     };
+    let came = Value::number(mem.get(posting(interpreter, mem)).came.into());
     waits(
         interpreter,
         mem,
-        to.into_iter().chain([Row::value(kept), said]),
+        to.into_iter().chain([Row::value(kept), said, came]),
     );
     let numbers = |mem: &Mem, of: Value| {
         let of = *mem.get(Row::at(of)).cells;
@@ -440,7 +483,7 @@ fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             visit::happened(interpreter, mem, || Happened::Port(does));
             continue;
         }
-        let [to, from, target, kept, ports] = cells(mem, Row::at(post));
+        let [to, from, target, kept, ports, came] = cells(mem, Row::at(post));
         let to = match from {
             Value::HOLE => To::Port(number(to)),
             from => To::Window {
@@ -460,6 +503,7 @@ fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             to,
             ports: ports.collect(),
             value: kept::bytes(interpreter, mem, Row::at(kept)),
+            came: number(came),
         };
         mem.edit(posting).said += weight(&post);
         visit::happened(interpreter, mem, || Happened::Posts(post));
@@ -480,14 +524,15 @@ pub enum From<'a> {
     Port(u32),
 }
 
-/// A message comes, with ports that have these numbers: §9.3.3 step 8, the task, or §9.4.4 step 7.
+/// The message of this number comes, with ports that have these: §9.3.3 step 8, the task, or §9.4.4 step 7.
 pub fn posted(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    from: From<'_>,
-    value: &[u8],
-    ports: &[u32],
+    (from, number): (From<'_>, u32),
+    (value, ports): (&[u8], &[u32]),
 ) {
+    let of = posting(interpreter, mem);
+    mem.edit(of).came = number;
     let ([from, to], origin) = match from {
         From::Port(number) => return channel::hears(interpreter, mem, number, (value, ports)),
         From::Window(windows, origin) => (windows, origin),

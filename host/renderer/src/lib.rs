@@ -14,7 +14,7 @@ pub use requests::{Answer, Asked, Comes, Reply};
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::{Compose, Long};
-use apiclient_messages::visit::{Clip, Content, Input, Opens, Size, Stores, Window};
+use apiclient_messages::visit::{Clip, Content, Goes, Input, Opens, Size, Stores, Window};
 use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
@@ -273,6 +273,25 @@ impl Renderer {
             at,
             bytes,
             last,
+        });
+    }
+
+    /// Has the page go on in its history, as the zone has it.
+    pub fn goes(&mut self, document: Document, at: u32, goes: &Goes) {
+        self.pieces(&goes.bytes(), |bytes, last| ToRenderer::Goes {
+            document,
+            at,
+            bytes,
+            last,
+        });
+    }
+
+    /// Something is done to a document, so many milliseconds after its page began.
+    pub fn input(&mut self, document: Document, at: u32, input: Input) {
+        self.say(&ToRenderer::Input {
+            document,
+            at,
+            input,
         });
     }
 

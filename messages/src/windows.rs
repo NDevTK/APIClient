@@ -37,11 +37,23 @@ impl Field for Navigable {
 pub type Name = Str<4096>;
 
 choice! {
+    /// How a window of a frame came to be there, as its renderer says it. The zone says `Script` of all.
+    #[derive(Copy)]
+    pub enum Entered {
+        /// A script ran: the frame is no other's that was there before, also where its document is loaded again.
+        Script = 1,
+        /// The parser came to it, and a request for its document follows, or none does.
+        Asks = 2,
+        Rests = 3,
+    }
+}
+
+choice! {
     /// What became of a window. A renderer says it of those whose containers it has, or that its documents opened, and of the names of those
     /// whose documents it has; and hears it of the others, with the origin of what each shows.
     pub enum Change {
         /// It is there, in the document that `around` shows, with so many windows before it.
-        Enters { window: Navigable, around: Navigable, place: u32, name: Name, } = 1,
+        Enters { window: Navigable, around: Navigable, place: u32, name: Name, entered: Entered, } = 1,
         Named { window: Navigable, name: Name, } = 2,
         /// It is gone, with all that is in it. Of a tab's own a renderer asks for that: HTML §7.2.2.1 "close".
         Leaves { window: Navigable, } = 3,
@@ -76,14 +88,15 @@ record! {
         pub ports: List<Goes, { ports::MOST }>,
         /// What a renderer reads and writes: the zone does not look at it.
         pub value: Bytes<LONGEST>,
+        /// The last message that had come to the renderer by then, by `Posted::number`, or 0.
+        pub came: u32,
     }
 }
 
 choice! {
     /// The same where the message comes.
     pub enum From {
-        /// `origin`: the sender's, by the zone's record.
-        Window { from: Navigable, to: Navigable, origin: Str<1024>, } = 1,
+        Window { from: Navigable, to: Navigable, } = 1,
         /// To this port, from its other end.
         Port { port: Port, } = 2,
     }
@@ -96,6 +109,15 @@ record! {
         /// The ports that came with it, whose numbers are new.
         pub ports: List<Port, { ports::MOST }>,
         pub value: Bytes<LONGEST>,
+        /// The origin of who sent it, by the zone's record. A page hears it of a message to a window alone.
+        pub origin: Str<1024>,
+        /// 1 for the first that this renderer is brought, and one more for each behind that.
+        pub number: u32,
+        /// How many messages this renderer had posted, wherever those went, up to the last that had come to the sender by then: this may answer
+        /// them, and is owed to no path that did not post these.
+        pub read: u32,
+        /// Whether the person had done something in the sender's page: it may say what they typed.
+        pub is_acted: bool,
     }
 }
 

@@ -8,16 +8,32 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Permits, Pointer,
-    TextPiece, Visit, Window,
+    Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Goes, Key, Keys, Pages,
+    Permits, Pointer, Steps, TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
-/// Where a message comes from: `others::From` with its text.
-#[derive(Clone, PartialEq, Eq, Debug)]
+/// Where a message comes from: from the first of these windows to the second, or to the port of this number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sender {
-    Window([u32; 2], String),
+    Window([u32; 2]),
     Port(u32),
+}
+
+/// A message of another renderer, which that posted on the visit.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Posted {
+    pub from: Sender,
+    /// That of who sent it, by the zone's record.
+    pub origin: String,
+    /// The first that came has 1, and each behind it one more.
+    pub number: u32,
+    /// How many messages the page had posted, wherever those went, up to the last that had come to the sender by then.
+    pub read: u32,
+    /// Whether the person had done something in the sender's page.
+    pub is_acted: bool,
+    pub value: Vec<u8>,
+    pub ports: Vec<u32>,
 }
 
 /// What another document of the page finds, which who runs it has.
@@ -46,8 +62,13 @@ pub enum Input {
     },
     Pointer(u32, Pointer),
     Key(Typed),
-    /// So many entries on in the session history.
-    Goes(i32),
+    Goes(Goes),
+    History {
+        window: u32,
+        steps: Steps,
+        is_joint: bool,
+        heard: u32,
+    },
     /// What `Changed` has of the same names, with their texts and bytes.
     Windows(Became),
     PostsTaken(u32),
@@ -70,6 +91,10 @@ pub enum Input {
     PickerRefused(u32),
     /// See `Changed::Pastes`.
     Pastes(Clip),
+    /// See `Composes`, which has the text, what is selected of it and what the input method is at.
+    Composes(String, [[u32; 2]; 2]),
+    Writes(String),
+    EndsComposing,
     /// See `Changed::Reads`.
     HasClipboard {
         window: u32,
@@ -114,11 +139,7 @@ pub enum Input {
         window: u32,
         number: u32,
     },
-    Posted {
-        from: Sender,
-        value: Vec<u8>,
-        ports: Vec<u32>,
-    },
+    Posted(Posted),
     PortCloses(u32),
     Focuses {
         window: u32,
@@ -178,6 +199,10 @@ pub struct Typed {
 
 impl Input {
     /// Takes a move of the pointer into the one before it, which the page has not come to: Pointer Events §10 "coalesced events".
+    ///
+    /// Residual. Not covered: what the one was made of, so that getCoalescedEvents() of a move that a person made has nothing in it, where Chrome's
+    /// has each and at least one. The next diff builds: the moves kept beside the act, and an event for each as the page asks. Absence shows as: a
+    /// page to draw on that goes by that list, on which no line comes.
     fn goes_on_with(&mut self, next: &Input) -> bool {
         let (Input::Pointer(window, own), Input::Pointer(of, next)) = (self, next) else {
             return false;
@@ -212,6 +237,11 @@ impl Input {
                 size: *size,
             },
             Input::Pastes(clip) => Changed::Pastes(clip),
+            Input::Composes(text, [selected, now]) => {
+                Changed::Composes(Composes::Text(text, *selected, *now))
+            }
+            Input::Writes(text) => Changed::Composes(Composes::Writes(text)),
+            Input::EndsComposing => Changed::Composes(Composes::Ends),
             Input::HasClipboard {
                 window,
                 number,
@@ -268,6 +298,18 @@ impl Input {
             }),
             Input::Content { edits, seen } => Changed::Content { edits, seen },
             Input::Windows(what) => Changed::Windows(what),
+            Input::Goes(goes) => Changed::Goes(goes),
+            Input::History {
+                window,
+                steps,
+                is_joint,
+                heard,
+            } => Changed::History {
+                window: *window,
+                steps: *steps,
+                is_joint: *is_joint,
+                heard: *heard,
+            },
             Input::FrameGoes { window, number } => Changed::FrameGoes {
                 window: *window,
                 number: *number,
@@ -282,13 +324,14 @@ impl Input {
                 replaces: *replaces,
             },
             Input::PostsTaken(bytes) => Changed::PostsTaken(*bytes),
-            Input::Posted { from, value, ports } => Changed::Posted {
-                from: match from {
-                    Sender::Window(windows, origin) => From::Window(*windows, origin),
-                    Sender::Port(number) => From::Port(*number),
+            Input::Posted(of) => Changed::Posted {
+                from: match of.from {
+                    Sender::Window(windows) => From::Window(windows, &of.origin),
+                    Sender::Port(number) => From::Port(number),
                 },
-                value,
-                ports,
+                number: of.number,
+                value: &of.value,
+                ports: &of.ports,
             },
             Input::PortCloses(number) => Changed::PortCloses(*number),
             Input::Focuses { window, is_left } => Changed::Focuses {
@@ -339,8 +382,7 @@ impl Input {
                 number: *number,
                 sizes: *sizes,
             },
-            Input::Goes(_)
-            | Input::Joins { .. }
+            Input::Joins { .. }
             | Input::Reads { .. }
             | Input::Draws { .. }
             | Input::Answers { .. } => {
@@ -471,7 +513,6 @@ impl Explorer<'_> {
                 self.pages.pass(&mut self.world, at - now);
                 let world = &mut self.world;
                 match input {
-                    Input::Goes(delta) => self.pages.go(world, delta),
                     Input::Answers {
                         number,
                         is_ok,

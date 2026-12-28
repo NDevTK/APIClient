@@ -253,6 +253,7 @@ fn drawn(number: u32) -> ToHost {
             thumb: 0,
             track: 0,
             holds: none(),
+            writes: None,
             ground: 0,
             scrollers: none(),
             layers: none(),
@@ -289,6 +290,16 @@ fn guarded(message: ToHost, count: u32, says: &[&str]) -> Vec<Act> {
         })
     });
     std::iter::once(asks(message)).chain(guards).collect()
+}
+
+/// It has made this document for a frame.
+fn stands(window: Navigable, address: &str) -> Act {
+    asks(did_of(Did::FrameStands {
+        window,
+        address: Str::new(address).expect("it is short"),
+        text: Bytes::new(Vec::new()).expect("it is short"),
+        replaces: false,
+    }))
 }
 
 fn cancel(request: u32) -> Act {
@@ -380,6 +391,21 @@ fn lies(own: &str) -> Vec<Lie> {
             "gives up twice",
             true,
             vec![asks(ask(1, &own("a"))), cancel(1), cancel(1)],
+        ),
+        (
+            "makes a document for a window that is not there",
+            true,
+            vec![stands(Navigable(5), "about:blank")],
+        ),
+        (
+            "makes one for its own window as if a frame had it",
+            true,
+            vec![stands(Navigable::OWN, "about:blank")],
+        ),
+        (
+            "makes one that a server has",
+            false,
+            vec![enters(), stands(Navigable(1), far)],
         ),
         ("gives up what it never asked", false, vec![cancel(7)]),
         (
@@ -1050,6 +1076,7 @@ fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, o
             to: to.clone(),
             ports: none(),
             value: value.clone(),
+            came: 0,
         };
         let mut part = did_of(Did::Posts { post });
         if let ToHost::Part { document, .. } = &mut part {
@@ -1173,6 +1200,7 @@ fn posts_to(window: u32, bytes: usize) -> Did {
         },
         ports: none(),
         value: Bytes::new(vec![0; bytes]).expect("as long as one may be"),
+        came: 0,
     };
     Did::Posts { post }
 }
@@ -1234,6 +1262,7 @@ fn posts_much(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str, 
                 to,
                 ports,
                 value: empty(),
+                came: 0,
             },
         },
     );
@@ -1241,6 +1270,7 @@ fn posts_much(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str, 
         to: To::Port { port },
         ports: none(),
         value: empty(),
+        came: 0,
     };
     let post = frame(&did_of(Did::Posts { post }));
     // Where it said too much, the zone may be gone by now.

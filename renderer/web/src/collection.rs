@@ -543,7 +543,6 @@ fn fresh(mem: &mut Mem, r: Ref<Object>) -> (Ref<Collection>, Filter) {
         if count != of.seen {
             let of = mem.edit(state);
             (of.seen, of.is_counted, of.at) = (count, 0, Ref::NONE);
-            renderer_base::zz::n(32000 + filter as usize);
         }
     }
     (state, filter)
@@ -559,9 +558,7 @@ pub fn length(store: &Store, mem: &mut Mem, r: Ref<Object>) -> u32 {
         return of.count;
     }
     let (mut at, mut count) = (Ref::NONE, 0);
-    renderer_base::zz::n(32050 + filter as usize);
     while let Some(next) = step(mem, of, filter, at).some() {
-        renderer_base::zz::n(32100 + filter as usize);
         count += u32::from(matches(store, mem, of, filter, next));
         at = next;
     }
@@ -580,17 +577,13 @@ pub fn item(store: &Store, mem: &mut Mem, r: Ref<Object>, index: u32) -> Ref<Nod
         return Ref::NONE;
     }
     // Behind the one found last, or before it anew from the start.
-    renderer_base::zz::n(32150 + filter as usize);
-    renderer_base::zz::n(if of.at.is_none() { 32200 } else if of.at_index > index { 32250 } else { 32300 } + filter as usize);
     let (mut at, mut left) = match of.at.some() {
         Some(at) if of.at_index == index => return at,
         Some(at) if of.at_index < index => (at, index - of.at_index - 1),
         _ => (Ref::NONE, index),
     };
     loop {
-        renderer_base::zz::n(32350 + filter as usize);
         let Some(next) = step(mem, of, filter, at).some() else {
-            renderer_base::zz::n(32400 + filter as usize);
             return Ref::NONE;
         };
         at = next;

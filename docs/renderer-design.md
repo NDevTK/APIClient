@@ -398,8 +398,12 @@ A change of the tree goes to every renderer of the page, so the zone keeps for e
 change: a later one takes the place of the one that waits. What waits is never more than the tree, however often a page changes it.
 
 **Navigation and history.** A frame that navigates makes an entry of the page's one session history (HTML 7.4.1.4), which the zone keeps:
-an entry names for each navigable the document it had. Going back asks for the document of each navigable that differs, in the renderer of its
-cluster.
+an entry has a place for each frame that went anywhere or that the parser made, and entries between which a frame did not move share its place, as
+Chromium's `FrameNavigationEntry` is shared. A place is what a document stands at: its address, what asked for it, the state that its scripts gave
+it. Going there has the frames whose places differ go, outermost first. Where only entries of the same document are between the two, its renderer
+goes there by itself with the address and state that it is given; else the document is asked for, from the store of replies whatever its age, in the
+renderer of its cluster. A page that comes back finds its parsed frames at their places. A document hears how many entries there are and at which the page is,
+as they change. The Back button passes over the entries that a page made before the person did anything in it, by the zone's own count of acts.
 
 **Messages between them.** `Post` names the document that speaks, the navigable that is to hear, the target origin that the script gave, and
 the value as bytes, in the form in which the state of a history entry is kept. The zone puts the sender's origin on it from its record,
@@ -492,10 +496,9 @@ person chose reaches the page in the field's renderer alone, and is an input of 
 
 1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that stands in one group with something else by a
    blending, a filter or a mask, or by two opacities, has an empty place.
-2. Popups, whose windows are roots of the same tree with an opener, and the one session history of the page.
-3. The solver of such documents, forced worlds' messages and relays: the solver's unforced path has the visit's messages. Until then the
-   results name the document as not solved.
-4. What the first left out.
+2. Of the solver of such documents, which each renderer's first one has: the visit's messages for its unforced path, the documents that come
+   beside the first, forced worlds' messages and relays.
+3. What the first left out.
 
 ### Two loops
 

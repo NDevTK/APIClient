@@ -2,9 +2,9 @@
 
 use crate::images::{self, Asked, Files};
 use crate::records::{Texts, renewed, set};
-use crate::visit::{Found, Told, all_of, done, filled, posted, stored};
+use crate::visit::{Found, Told, all_of, done, filled, goes_on, posted, stored};
 use apiclient_messages::records::Compose;
-use apiclient_messages::visit::{self, Content, Input as Given, Opens, Size, Stores};
+use apiclient_messages::visit::{self, Content, Goes, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits, custom_data};
 use encoding::{Decoder, Encoding};
@@ -309,7 +309,10 @@ impl<'s> Document<'s> {
             explorer.paints_with(faces.clone());
         }
         for (at, input) in self.done_early.drain(..) {
-            explorer.does(at, input);
+            match is_visit {
+                true => explorer.does(at, input),
+                false => explorer.is_told(at, input),
+            }
         }
         self.explorer = Some(Box::new(explorer));
         self.runs = true;
@@ -437,6 +440,16 @@ impl<'s> Document<'s> {
             let bytes = std::mem::take(&mut self.content);
             let message = Posted::of(&bytes).expect("the zone says what it brings");
             self.does(at, posted(message));
+        }
+    }
+
+    /// The next bytes of what it does for a traversal of its page's history.
+    pub fn goes(&mut self, at: u32, bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let goes = Goes::of(&bytes).expect("the zone says where it goes");
+            self.does(at, goes_on(goes));
         }
     }
 
@@ -570,7 +583,10 @@ impl<'s> Document<'s> {
         let Some(explorer) = &mut self.explorer else {
             return self.done_early.push((at.into(), input));
         };
-        explorer.does(at.into(), input);
+        match self.paths {
+            Paths::Visit => explorer.does(at.into(), input),
+            Paths::All => explorer.is_told(at.into(), input),
+        }
         self.runs = self.work > 0;
     }
 

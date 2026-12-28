@@ -172,6 +172,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         thumb: _,
         track: _,
         holds: _,
+        writes: _,
         map: _,
         ground: _,
     } = frame;
@@ -316,6 +317,11 @@ impl Conversation {
                 last: true,
                 ..
             }
+            | ToRenderer::Goes {
+                document,
+                last: true,
+                ..
+            }
             | ToRenderer::Stores {
                 document,
                 last: true,
@@ -330,7 +336,18 @@ impl Conversation {
                 let state = self.documents.get(&page);
                 let stands = matches!(state, Some(State::Solving | State::Resting));
                 let is_visit = self.paths.get(&page) == Some(&Paths::Visit);
-                assert!(stands && is_visit, "{document:?} has no person before it");
+                // What the visit heard of other renderers, the solver's path that nobody forced hears too.
+                let is_others = match message {
+                    ToRenderer::Posted { .. } | ToRenderer::Stores { .. } => true,
+                    ToRenderer::Input { input, .. } => {
+                        matches!(input, Input::Windows { .. } | Input::PortCloses { .. })
+                    }
+                    _ => false,
+                };
+                assert!(
+                    stands && (is_visit || is_others),
+                    "{document:?} has no person before it"
+                );
                 *self.inputs.entry(page).or_default() += 1;
                 if let ToRenderer::Input {
                     input: Input::Stands { document, .. },
@@ -348,7 +365,8 @@ impl Conversation {
                     self.documents.contains_key(document) || self.pages.contains_key(document);
                 assert!(!is_known, "{document:?} is known");
                 let is_visit = self.paths.get(page) == Some(&Paths::Visit);
-                assert!(is_visit, "{page:?} has no person before it");
+                let is_seen = matches!(message, ToRenderer::Picker { .. });
+                assert!(is_visit || !is_seen, "{page:?} has no person before it");
                 self.pages.insert(*document, *page);
                 match message {
                     ToRenderer::Picker { .. } => {
@@ -368,6 +386,7 @@ impl Conversation {
             }
             ToRenderer::Content { .. }
             | ToRenderer::Posted { .. }
+            | ToRenderer::Goes { .. }
             | ToRenderer::Stores { .. }
             | ToRenderer::Pasted { .. }
             | ToRenderer::Compose { .. }
@@ -1073,6 +1092,7 @@ mod tests {
             embeds: List::new(Vec::new()).unwrap(),
             groups: List::new(Vec::new()).unwrap(),
             map: None,
+            writes: None,
         };
         ToHost::Drawn {
             document: Document(document),
