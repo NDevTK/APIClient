@@ -649,6 +649,12 @@ fn renderer() -> ! {
     if let Some(own) = address.strip_suffix("/left") {
         speaks_as_a_left_one(&mut channel, reader, own);
     }
+    if let Some(own) = address.strip_suffix("/hears") {
+        hears_large(&mut channel, reader, own);
+    }
+    if address.ends_with("/large") {
+        posts_large(&mut channel, reader);
+    }
     if let Some((own, count)) = address.split_once("/posts") {
         shows_a_poster(&mut channel, reader, own, count);
     }
@@ -913,7 +919,45 @@ fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, o
         });
         said.extend(frame(&asked));
     }
+    // What it posts then is for nobody, and is no part of what the page may post.
+    let value = Bytes::new(vec![0; 30_000]).expect("short");
+    let to = To::Window {
+        from: Navigable::OWN,
+        to: Navigable(9),
+        target: Str::new("*").expect("short"),
+    };
+    let mut left = 30 * Post::weight(30_000, 0);
+    for _ in 0..30 {
+        let post = Post {
+            to: to.clone(),
+            ports: none(),
+            value: value.clone(),
+        };
+        let mut part = did_of(Did::Posts { post });
+        if let ToHost::Part { document, .. } = &mut part {
+            *document = first;
+        }
+        said.extend(frame(&part));
+    }
     channel.write_all(&said).expect("the zone hears");
+    while left > 0 {
+        next(channel, &mut reader, |message| {
+            if let ToRenderer::Input {
+                input: Input::PostsTaken { weight },
+                ..
+            } = message
+            {
+                left -= weight;
+            }
+            left == 0
+        });
+    }
+    let owed = with(ask(7, &format!("{own}/owed")), |message| {
+        if let ToHost::Ask { at, .. } = message {
+            *at = 400;
+        }
+    });
+    channel.write_all(&frame(&owed)).expect("the zone hears");
     loop {
         next(channel, &mut reader, |_| false);
     }
@@ -921,15 +965,30 @@ fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, o
 
 /// Its frame has a document of another site.
 fn shows_far(channel: &mut Channel, reader: &mut Reader<ToRenderer>, address: &str) {
-    let entered = hosts::enters(PAGE, Navigable(1));
+    shows_at(channel, reader, 1, address);
+}
+
+/// The same of its frame of this number, of which it has those before it.
+fn shows_at(channel: &mut Channel, reader: &mut Reader<ToRenderer>, number: u32, address: &str) {
+    let entered = hosts::enters(PAGE, Navigable(number));
     channel.write_all(&frame(&entered)).expect("the zone hears");
-    let asked = for_frame(ask(1, address));
+    let asked = with(for_frame(ask(number, address)), |message| {
+        if let ToHost::Ask {
+            frame: Some(of), ..
+        } = message
+        {
+            of.window = Navigable(number);
+        }
+    });
     channel.write_all(&frame(&asked)).expect("the zone hears");
-    let is_there = |message: &ToRenderer| matches!(message, ToRenderer::Ended { request, .. } if request.0 == 1);
-    while !next(channel, reader, is_there) {}
+    while !next(
+        channel,
+        reader,
+        |message| matches!(message, ToRenderer::Ended { request, .. } if request.0 == number),
+    ) {}
     let sized = ToHost::FrameSized {
         document: PAGE,
-        request: Request(1),
+        request: Request(number),
         size: Size {
             width: 100,
             height: 100,
@@ -938,6 +997,70 @@ fn shows_far(channel: &mut Channel, reader: &mut Reader<ToRenderer>, address: &s
         owner: Owner::NONE,
     };
     channel.write_all(&frame(&sized)).expect("the zone hears");
+}
+
+/// How many frames post a message as long as one may be to the page around them.
+const LARGE: u32 = 20;
+
+/// It reads nothing for a while, as a page that computes, and has all of the messages then.
+fn hears_large(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    for number in 1..=LARGE {
+        let far = own.replace("localhost", &format!("a{number}.test"));
+        shows_at(channel, &mut reader, number, &format!("{far}/large"));
+    }
+    for number in 1..=LARGE {
+        did_so(channel, posts_to(number, 1));
+    }
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_secs(8) {
+        std::hint::spin_loop();
+    }
+    let mut heard = 0;
+    while heard < LARGE {
+        next(channel, &mut reader, |message| {
+            heard += u32::from(matches!(message, ToRenderer::Posted { last: true, .. }));
+            heard == LARGE
+        });
+    }
+    let after = ask(LARGE + 1, &format!("{own}/after"));
+    channel.write_all(&frame(&after)).expect("the zone hears");
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// A message of so many bytes for the window of this number.
+fn posts_to(window: u32, bytes: usize) -> Did {
+    let post = Post {
+        to: To::Window {
+            from: Navigable::OWN,
+            to: Navigable(window),
+            target: Str::new("*").expect("short"),
+        },
+        ports: none(),
+        value: Bytes::new(vec![0; bytes]).expect("as long as one may be"),
+    };
+    Did::Posts { post }
+}
+
+/// It posts once the page around it has said something.
+fn posts_large(channel: &mut Channel, mut reader: Reader<ToRenderer>) -> ! {
+    let is_said = |message: &ToRenderer| matches!(message, ToRenderer::Posted { .. });
+    while !next(channel, &mut reader, is_said) {}
+    let did = posts_to(Navigable::OTHERS, 16_000_000);
+    let bytes = Long::Did { at: 0, did }.bytes().expect("it has room");
+    let mut pieces = bytes.chunks(ToRenderer::BODY).peekable();
+    while let Some(piece) = pieces.next() {
+        let part = ToHost::Part {
+            document: PAGE,
+            bytes: Bytes::new(piece).expect("a piece"),
+            last: pieces.peek().is_none(),
+        };
+        channel.write_all(&frame(&part)).expect("the zone hears");
+    }
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
 }
 
 /// It has a port of its frame's, which it never starts.
@@ -992,6 +1115,22 @@ fn posts_much(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str, 
     loop {
         next(channel, &mut reader, |_| false);
     }
+}
+
+/// A page that others post much to is not ended for that.
+fn a_receiver_has_what_others_say(programs: &Programs) -> Result<(), String> {
+    let mut host = Host::start(
+        programs,
+        "hears",
+        Arc::new(answer),
+        "/hears",
+        Has::default(),
+    );
+    let found = waits_for(&mut host, "/after", Duration::from_secs(60))?;
+    host.stop()?;
+    found
+        .then_some(())
+        .ok_or_else(|| host.states("it is gone, or lacks some".to_owned()))
 }
 
 /// The zone keeps so much of what one renderer posts for others and no more.
@@ -1575,6 +1714,10 @@ fn a_left_document_is_not_heard(programs: &Programs) -> Result<(), String> {
     if !waits_for(&mut host, "/after", Duration::from_secs(20))? {
         return Err(host.states("the page does not go on".to_owned()));
     }
+    if !waits_for(&mut host, "/owed", Duration::from_secs(20))? {
+        let why = "what the left document posted is held against the page";
+        return Err(host.states(why.to_owned()));
+    }
     host.stop()?;
     let seen = cookies.lock().expect("no other died");
     let has = |path: &str| seen.iter().find(|(of, _)| of == path).map(|of| &of.1[..]);
@@ -1773,6 +1916,9 @@ fn main() {
         let result = a_picture_ends_no_window(&programs, *place, *goes_on);
         result.map_err(|why| format!("a picture with {what}: {why}"))
     }));
+    if let Err(why) = a_receiver_has_what_others_say(&programs) {
+        failed.push(format!("a page that {LARGE} frames post 16 MB to: {why}"));
+    }
     // Less than there is room for before the zone says that some went on, and far more.
     failed.extend(all(2, &[(30, true), (700, false)], |(count, goes_on)| {
         let result = posts_end_somewhere(&programs, *count, *goes_on);
