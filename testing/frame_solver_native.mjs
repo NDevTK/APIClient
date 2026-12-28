@@ -14,7 +14,9 @@ const INNER = `<!doctype html><title>inner</title><body><p id=at></p><script>onm
   if (new URLSearchParams(location.search).get('admin') === 'yes') fetch('/forced/of/' + me.id, { method: 'POST', body: 'a=1' });
   at.innerHTML = decodeURIComponent(location.hash.slice(1));
 })();</script>`;
-const PAGE = (port) => `<!doctype html><title>page</title><p>text</p><iframe src="http://b.test:${port}/inner?x=1"></iframe><script>
+/* It stands beside the first in the renderers of its origin. */
+const SECOND = `<!doctype html><title>second</title><script>setTimeout(() => { localStorage.setItem("of", "second"); document.cookie = "of=second"; }, 200);</script>`;
+const PAGE = (port) => `<!doctype html><title>page</title><p>text</p><iframe src="http://b.test:${port}/inner?x=1"></iframe><iframe src="http://b.test:${port}/second"></iframe><script>
   let n = 0;
   setInterval(() => frames[0].postMessage({ n: ++n }, "*"), 100);
 </script>`;
@@ -22,7 +24,7 @@ const PAGE = (port) => `<!doctype html><title>page</title><p>text</p><iframe src
 const asked = [];
 const server = createServer((req, res) => {
   asked.push(`${req.method} ${req.headers.host.split(':')[0]}${req.url}`);
-  const [type, text] = { '/': ['text/html', PAGE(server.address().port)], '/inner?x=1': ['text/html', INNER], '/api/me': ['application/json', '{"id":7}'] }[req.url] ?? ['text/plain', ''];
+  const [type, text] = { '/': ['text/html', PAGE(server.address().port)], '/inner?x=1': ['text/html', INNER], '/second': ['text/html', SECOND], '/api/me': ['application/json', '{"id":7}'] }[req.url] ?? ['text/plain', ''];
   res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
   res.end(text);
 });
@@ -39,7 +41,7 @@ const session = await hostSession(args, `http://a.test:${port}/`, {
 });
 server.close();
 
-const visit = ['GET a.test/', 'GET b.test/inner?x=1', 'GET b.test/api/me'], all = asked.filter((of) => !of.endsWith('/favicon.ico'));
+const visit = ['GET a.test/', 'GET b.test/api/me', 'GET b.test/inner?x=1', 'GET b.test/second'], all = asked.filter((of) => !of.endsWith('/favicon.ico')).sort();
 report([
   ['the request behind a question of the frame has a record', [...records].some((of) => /^POST .*\/forced\/of\//.test(of)), [...records].join('; ') || 'nothing'],
   ['the sink in the frame has a finding of its own document', found.some((of) => of.url.startsWith(inner)), found.map((of) => `${of.url} ${of.poc}`).join('; ') || 'nothing'],
