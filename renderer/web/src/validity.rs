@@ -1,8 +1,8 @@
 //! HTML §4.10.21 Constraints: which controls take part, what each suffers from, the texts that say so, and the events of
 //! validation. The texts are those of Chrome 159 in English.
 //!
-//! Residual. Not covered: `tooLong`, `tooShort`, and `badInput` of a number. The next diff builds: whether the value is one that the person
-//! typed, and the text in a field of a number that is none. Absence shows as: a form that is sent with a name shorter than its `minlength`.
+//! Residual. Not covered: `tooLong` and `tooShort`. The next diff builds: whether the value is one that the person typed. Absence shows as: a
+//! form that is sent with a name shorter than its `minlength`.
 
 use crate::control::{number, of_number, stepped_near, to_number};
 use crate::event;
@@ -76,7 +76,8 @@ impl States<'_> {
             return all;
         }
         let (kind, value) = (self.input_type(r), self.input_value(r));
-        put(flag::BAD_INPUT, self.is_half_written(r));
+        let is_bad = self.is_half_written(r) || self.is_no_number(r);
+        put(flag::BAD_INPUT, is_bad);
         if value.is_empty() {
             return all;
         }
@@ -260,6 +261,9 @@ impl States<'_> {
         }
         let (kind, value) = (self.input_type(r), self.input_value(r));
         let is_input = self.is_one(r, &["input"]);
+        if has(flag::BAD_INPUT) && self.is_no_number(r) {
+            return "Please enter a number.".to_owned();
+        }
         if has(flag::BAD_INPUT) {
             const TEXT: &str =
                 "Please enter a valid value. The field is incomplete or has an invalid date.";

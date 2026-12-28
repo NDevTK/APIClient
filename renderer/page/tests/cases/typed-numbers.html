@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 600x500; permit clipboard-read granted; down Tab; up Tab; down -; up -; down 5; up 5; down .; up .; down 2; up 2; down 5; up 5; down e; up e; down 3; up 3; down a; up a; down Backspace; up Backspace; down Backspace; up Backspace; down Backspace; up Backspace; down Tab; up Tab; down 1; up 1; down e; up e; down Tab; up Tab; down a; up a; down Space; up Space; down Tab; up Tab; down Space; up Space; down b; up b; down @; up @; down c; up c; down Tab; up Tab; down Space; up Space; down x; up x; down Tab; up Tab; down F2; up F2; down 1; up 1; down .; up .; down F9; up F9; down F2; up F2; down -; up -; down F9; up F9; down F2; up F2; down 1; up 1; down e; up e; down F9; up F9; down F2; up F2; down 1; up 1; down ,; up ,; down 5; up 5; down F9; up F9; down F2; up F2; down +; up +; down 5; up 5; down F9; up F9; down F2; up F2; down -; up -; down -; up -; down 5; up 5; down F9; up F9; down F2; up F2; down 1; up 1; down .; up .; down 2; up 2; down .; up .; down 3; up 3; down F9; up F9; down F2; up F2; down 1; up 1; down e; up e; down 5; up 5; down e; up e; down F9; up F9; down F2; up F2; down 1; up 1; down e; up e; down -; up -; down 5; up 5; down F9; up F9; down F2; up F2; down 5; up 5; down -; up -; down 2; up 2; down F9; up F9; down F2; up F2; down -; up -; down .; up .; down 5; up 5; down F9; up F9; down F2; up F2; down .; up .; down F9; up F9; down F2; up F2; down e; up e; down 5; up 5; down F9; up F9; down F2; up F2; down 1; up 1; down Space; up Space; down 5; up 5; down F9; up F9; down F2; up F2; down 1; up 1; down e; up e; down +; up +; down 5; up 5; down F9; up F9; down F2; up F2; down 1; up 1; down e; up e; down .; up .; down 5; up 5; down F9; up F9; down F2; up F2; down -; up -; down 1; up 1; down -; up -; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F2; up F2; down Control; down v; up v; up Control; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down -; up -; down F9; up F9; down F4; up F4; down Control; down v; up v; up Control; down F9; up F9; down F4; up F4; down Control; down v; up v; up Control; down F9; up F9; down F4; up F4; down Control; down v; up v; up Control; down F9; up F9; down F4; up F4; down Control; down v; up v; up Control; down F9; up F9 -->
+<body>
+<input id=a type=number>
+<input id=b type=number>
+<input id=c type=email>
+<input id=d type=email>
+<input id=e type=url>
+<input id=f type=number value=abc>
+<script>
+/*print*/
+  const says = (e, of = e.target) => print(e.type, of.id, JSON.stringify(of.value), of.valueAsNumber, of.validity.badInput, of.validity.valid, of.validationMessage, of.matches(':placeholder-shown'), of.matches(':invalid'));
+  let is_first = true;
+  for (const type of ['input', 'change', 'blur']) addEventListener(type, (e) => is_first && says(e), true);
+  f.type = 'text'; f.value = 'xyz'; f.type = 'number';
+  says({ type: 'at first' }, f);
+  a.addEventListener('blur', () => { a.value = a.value; says({ type: 'the same' }, a); a.value = '7'; says({ type: 'new' }, a); });
+  b.addEventListener('blur', () => { print(b.value === ''); b.value = ''; says({ type: 'nothing' }, b); });
+  // What a key writes in a field that is new or has something in it already, and what of a text that is pasted.
+  let field, events;
+  const pastes = ["abc12", "1,234.5", "12abc", "１２ー３", " 12 ", "-5", "1e3", ".", "x", "1.2.3", "1e5e6", "+-3", "e"];
+  const begins = () => {
+    is_first = false;
+    document.body.replaceChildren(field = Object.assign(document.createElement('input'), { type: 'number', step: 'any' }));
+    events = [];
+    for (const type of ['beforeinput', 'input']) field.addEventListener(type, (e) => events.push(type === 'input' ? `${JSON.stringify(field.value)}${field.validity.badInput ? ' bad' : ''}` : e.data));
+    field.focus();
+  };
+  const HAS = [['12.5', 0], ['12.5', 2], ['12.5', 4], ['-5', 0], ['-5', 1], ['-5', 2], ['1e3', 0], ['1e3', 1], ['1e3', 2], ['1e3', 3], ['1e-3', 2], ['12', -1], ['12.5', 1], ['-5', 0], ['1e3', 2], ['12', -1]];
+  addEventListener('keydown', (e) => {
+    if (e.key === 'F2') { e.preventDefault(); begins(); document.execCommand('copy'); }
+    if (e.key === 'F4') {
+      e.preventDefault();
+      begins();
+      const [has, at] = HAS.shift();
+      // No script chooses in a field of numbers.
+      Object.assign(field, { type: 'text', value: has }).setSelectionRange(Math.max(at, 0), at < 0 ? 9 : at);
+      field.type = 'number';
+      events.push(`${has} at ${at}`);
+    }
+    if (e.key === 'F9') { e.preventDefault(); field.select(); print(events.join(', '), 'shows', JSON.stringify(getSelection().toString())); }
+  });
+  let count = 0;
+  document.addEventListener('copy', (e) => { e.preventDefault(); e.clipboardData.setData('text/plain', ++count > 17 ? pastes.shift() : 'typed'); });
+</script>

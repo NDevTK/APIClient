@@ -198,6 +198,7 @@ pub struct Web {
     pub largest: Machine,
     pub shifts: Machine,
     pub buffer_full: Machine,
+    pub load_ends: Machine,
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
@@ -343,6 +344,8 @@ pub struct Web {
     /// `editing::edits`: has the tree have the changes of a command, and does one.
     pub edits: Machine,
     pub does_edit: Machine,
+
+    pub writes_text: Machine,
     /// `editing::field_commands`, and `editing::exec`: does a command of a script.
     pub does_in_field: Machine,
     pub executes: Machine,
@@ -1089,6 +1092,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let buffer_full = machine(&mut tables, "buffer full", 2, crate::performance::full);
+    let load_ends = machine(&mut tables, "load ends", 0, crate::load_timing::load_ends);
     let paints = machine(&mut tables, "paints", 2, crate::paint_timing::marks);
     let largest = machine(&mut tables, "largest", 2, crate::largest_paint::looks);
     let shifts = machine(&mut tables, "shifts", 4, crate::layout_shift::looks);
@@ -1398,6 +1402,7 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::editing::selection_controller::selects,
     );
     let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
+    let writes_text = machine(&mut tables, "writes_text", 1, crate::typing::writes_text);
     let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
     let does_in_field = machine(
         &mut tables,
@@ -1550,6 +1555,7 @@ pub fn tables(is_asked: bool) -> Tables {
         largest,
         shifts,
         buffer_full,
+        load_ends,
         tells,
         fire,
         becomes,
@@ -1663,6 +1669,7 @@ pub fn tables(is_asked: bool) -> Tables {
         selects,
         edits,
         does_edit,
+        writes_text,
         does_in_field,
         executes,
         turns_back,

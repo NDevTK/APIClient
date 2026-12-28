@@ -398,8 +398,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let mut scrolls = of.scrolls.iter(s.mem);
             let rests = !of.rested.is_none()
                 || scrolls.any(|now| cell(s.mem, now, PROMISE) != Value::UNDEFINED);
-            let is_other = rests || pointed::is_other(s.mem, document);
             drop(scrolls);
+            let rests = rests && !pointed::takes_turned(s.mem, document);
+            let is_other = rests || pointed::is_other(s.mem, document);
             if is_other && pointed::of(s.mem, document).is_some() {
                 pointed::is_looked(s.mem, document);
             }

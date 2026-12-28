@@ -25,7 +25,7 @@ use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
 use renderer_layout::lines::Faces;
 use renderer_layout::shape;
-use renderer_layout::style::Overflow;
+use renderer_layout::style::{Overflow, word};
 use std::collections::HashMap;
 
 /// The cells of an observer's `Row`: its callback, `root`, the margins of the root and of what scrolls, each a `Row` of its numbers and
@@ -345,6 +345,11 @@ fn port(view: &View<'_>, r: Ref<Node>, margin: Option<&Margin>) -> Option<Rect> 
 
 /// css-masking-1 §6.2: what the `clip` of an element leaves of it and of what is in it.
 fn cut(view: &View<'_>, r: Ref<Node>) -> Option<Sides> {
+    let known = view.laid().style_inside(r);
+    let is_in_flow = known.is_some_and(|style| !style.is_out_of_flow());
+    if is_in_flow || word(&view.style(r), "clip") == "auto" {
+        return None;
+    }
     let own = view.own(r)?;
     if !own.style.is_out_of_flow() {
         return None;

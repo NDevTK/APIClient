@@ -434,10 +434,13 @@ impl Explorer<'_> {
     pub(crate) fn goes_on_alone(&mut self, here: &mut Here, passes: Option<f64>) -> bool {
         let now = self.since();
         let answer = self.next_answer(here);
-        let person = self.person.as_mut().expect("the visit is alone");
+        let person = self.person.as_ref().expect("the visit is alone");
+        let input = person.inputs.front();
+        let input = input.filter(|(_, input)| passes.is_none() || !self.is_early(input));
+        let input = input.map(|(at, _)| (*at, Next::Input));
+        let person = self.person.as_mut().expect("just seen");
         let start = self.pages.interpreter.start;
         let answer = answer.map(|given| (given.came - start, Next::Answer(given)));
-        let input = person.inputs.front().map(|(at, _)| (*at, Next::Input));
         let page = passes.map(|passes| (now + passes, Next::Page));
         // In the order in which they came, though the path is behind all of them; and what the stores have now is there before the reply that brought it.
         let all = [input, answer, page].into_iter().flatten();
@@ -516,10 +519,18 @@ impl Explorer<'_> {
         true
     }
 
+    /// Whether the page has something to do first: a document hears that it goes before the next one is there in its place.
+    fn is_early(&self, input: &Input) -> bool {
+        match input {
+            Input::Joins { window, .. } => self.pages.is_retiring(&self.world, *window),
+            _ => false,
+        }
+    }
+
     /// Whether something that the person did, or an answer, waits for the page.
     pub(crate) fn hears_outside(&mut self, here: &mut Here) -> bool {
         let person = self.person.as_ref().expect("the visit is alone");
-        let is_there = |(at, _): &(f64, Input)| *at <= self.gone;
+        let is_there = |(at, input): &(f64, Input)| *at <= self.gone && !self.is_early(input);
         if person.inputs.front().is_some_and(is_there) {
             return true;
         }

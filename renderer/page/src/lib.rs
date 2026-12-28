@@ -384,6 +384,12 @@ impl<'s> Pages<'s> {
         self.stands(world, path, top);
     }
 
+    /// Whether the document in this window has yet to hear that it goes, before the next one comes with [`Pages::joins`].
+    pub fn is_retiring(&self, world: &World, window: u32) -> bool {
+        let frame = others::find(&self.interpreter, &world.mem, window);
+        frame.is_some_and(|frame| frames::is_retiring(&world.mem, frame))
+    }
+
     /// Another document of the page's origin comes into the window of the number `window`, whose container is in another renderer. `number`: see
     /// [`Sent::document`]. Its text comes as that of the first, with [`Pages::feed`], and a picture is there at once. Nothing where that window is
     /// gone.
@@ -924,12 +930,13 @@ impl<'s> Pages<'s> {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
-        let row = load.and_then(|load| {
-            let row = load_timing::answers(&mut self.interpreter, mem, id, load)?;
-            let sizes = load.sizes;
+        let row = load.and_then(|load| load_timing::answers(&mut self.interpreter, mem, id, load));
+        let sizes = load.map(|load| load.sizes).unwrap_or_default();
+        let is_reply = matches!(answer, Answer::Reply(_));
+        let goes_on = is_reply && request::goes_on_by_head(&self.interpreter, mem, id);
+        if let Some(row) = row.filter(|_| !goes_on) {
             load_timing::is_over(&mut self.interpreter, mem, (id, row), sizes);
-            Some(row)
-        });
+        }
         if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
             request::violated(&mut self.interpreter, mem, id, violates);
         }
@@ -953,6 +960,9 @@ impl<'s> Pages<'s> {
         };
         request::numbered(&self.interpreter, mem, id, number, referrer.as_deref());
         request::answer(&mut self.interpreter, mem, id, answer);
+        if let Some(row) = row.filter(|_| goes_on) {
+            load_timing::is_over_later(&mut self.interpreter, mem, (id, row), sizes);
+        }
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
     }
