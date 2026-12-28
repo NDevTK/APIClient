@@ -90,15 +90,20 @@ impl Asks {
                     Some(keys) => asks.keys.extend(keys),
                     None => asks.any = true,
                 }
-                for part in compound {
-                    asks.part(ask.all, *part);
+                let mut open = compound.to_vec();
+                while let Some(part) = open.pop() {
+                    asks.part(part);
+                    let inner = part.list(ask.all).map(|list| ask.all.of(list));
+                    let inner = inner.into_iter().flatten();
+                    open.extend(inner.flat_map(|one| ask.all.parts(*one)));
                 }
             }
         }
         asks
     }
 
-    fn part(&mut self, all: &Selectors, part: Simple) {
+    /// What a part asks by itself, without what is in its list.
+    fn part(&mut self, part: Simple) {
         match part {
             Simple::Combinator(Combinator::NextSibling) | Simple::Nth(_) => self.places = true,
             // What is around the element says these.
@@ -116,11 +121,6 @@ impl Asks {
                 _ => {}
             },
             _ => {}
-        }
-        if let Some(list) = part.list(all) {
-            for one in all.of(list) {
-                all.parts(*one).iter().for_each(|own| self.part(all, *own));
-            }
         }
     }
 }

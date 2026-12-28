@@ -30,7 +30,7 @@ use renderer_js::text;
 record! {
     pub struct Collection = 21 {
         filter: u16,
-        /// The document's number of changes when it was counted.
+        /// The document's number of changes that count when it was counted: see `changes`.
         seen: u32,
         root: Ref<Node>,
         /// What the filter compares with.
@@ -511,13 +511,32 @@ fn same(a: &[u16], b: &[u16], folds: bool) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| of(*a) == of(*b))
 }
 
+/// A number that is another once a change was that may give the collection other nodes. A page that writes to each element of one that it
+/// goes through finds the next behind the last.
+fn changes(mem: &Mem, of: &Collection, filter: Filter) -> u32 {
+    let document = mem.get(of.root).owner();
+    let by_names = match filter {
+        Filter::Static | Filter::Children | Filter::ChildElements | Filter::All => false,
+        Filter::Qualified | Filter::Named | Filter::HtmlChildren | Filter::Rows => false,
+        Filter::Document => false,
+        Filter::Html => of.list.len() != 0,
+        Filter::Classes | Filter::ByName | Filter::Global | Filter::DocumentNamed => true,
+        // Which form a control is of, and which options are selected, are states as well.
+        Filter::Options | Filter::Selected | Filter::Controls => {
+            return Changes::count(mem, document);
+        }
+        Filter::Radios | Filter::Fields | Filter::Labels => return Changes::count(mem, document),
+    };
+    Changes::of_rows(mem, document, by_names)
+}
+
 /// The state of a collection with nothing in it that an older tree says.
 fn fresh(mem: &mut Mem, r: Ref<Object>) -> (Ref<Collection>, Filter) {
     let state = state_of(mem, r);
     let of = mem.get(state);
     let filter = FILTERS[usize::from(of.filter)];
     if filter != Filter::Static {
-        let count = Changes::count(mem, mem.get(of.root).owner());
+        let count = changes(mem, of, filter);
         if count != of.seen {
             let of = mem.edit(state);
             (of.seen, of.is_counted, of.at) = (count, 0, Ref::NONE);
