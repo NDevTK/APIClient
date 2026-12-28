@@ -1093,6 +1093,7 @@ pub fn tests_row() -> ApiRow {
         strays: 0,
         asked: Default::default(),
         made: None,
+        replies: Vec::new(),
         door: "fetch".to_owned(),
         attacker: None,
         credentials: vec![],

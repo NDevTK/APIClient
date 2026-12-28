@@ -4,8 +4,8 @@
 //! asks nobody anything, and no other path parts from it.
 //!
 //! Residual. Not covered: a value of JSON that the page computed of what a source holds, as of a decoded text, which is not set by itself; a
-//! reply that has to be another one than the path had; storage as it is now; and a request of a socket. The next diff builds: the replies that
-//! the person's visit or a send had since. Absence shows as: a request composed with a token out of a reply that the server takes once.
+//! new reply where the page reads it as it comes, in pieces; storage as it is now; and a request of a socket. The next diff builds: the pieces.
+//! Absence shows as: a request composed with a value of the reply that the record had, though the person had a new one.
 
 use crate::act::Act;
 use crate::explorer::{Explorer, Here, Waiting};
@@ -19,7 +19,8 @@ use crate::trail::Trail;
 use crate::way::{Later, Way};
 use renderer_base::{Text, json};
 use renderer_js::store::Name;
-use renderer_page::Asked;
+use renderer_page::source::{STATUS, replied_to};
+use renderer_page::{Asked, Reply};
 use std::rc::Rc;
 
 const COOKIES: &str = "document.cookie";
@@ -33,6 +34,13 @@ pub struct Input {
     /// the name of one. Without a place the text is all that the source holds.
     pub path: Option<(String, Kind)>,
     pub text: String,
+}
+
+/// What a server answers now to the request of another record, whose reply the path had.
+#[derive(Clone, Debug)]
+pub struct Renewed {
+    pub record: u32,
+    pub reply: Reply,
 }
 
 /// What the zone has now.
@@ -75,6 +83,8 @@ pub(crate) struct Recipe {
     /// The page's numbers of the requests that had no answer yet when it came there.
     open: Vec<u32>,
     acts: Vec<Act>,
+    /// Those of the record's sources that are the text of a reply or its status, with the page's number of the request.
+    replies: Vec<(u32, String)>,
     /// The request's number in its page, where the page's code asked for it, and what of its method and address are the page's own.
     id: u32,
     calls: Vec<(u32, u32)>,
@@ -90,6 +100,8 @@ pub(crate) struct Composes {
     recipe: Rc<Recipe>,
     /// What the person set: the source, and the place in it.
     inputs: Vec<(Name, Option<String>)>,
+    /// By the page's number of the request.
+    replies: Vec<(u32, Reply)>,
     /// How much later it is now than it was on the path, in milliseconds.
     pub skew: f64,
     answers: Vec<bool>,
@@ -124,6 +136,12 @@ impl Composing {
             };
             *of == source && at.as_ref().is_none_or(is_in)
         })
+    }
+
+    /// What a server answers now to the page's request of this number.
+    pub fn renewed(&self, id: u32) -> Option<&Reply> {
+        let mut all = self.of.iter().flat_map(|of| &of.replies);
+        all.find(|of| of.0 == id).map(|of| &of.1)
     }
 
     pub fn has_left(&self) -> bool {
@@ -203,6 +221,9 @@ impl Explorer<'_> {
             begins: way.requests.start(),
             open: way.requests.open_ones().map(|(id, _)| id).collect(),
             acts: way.acts.clone(),
+            replies: (record.sources.iter())
+                .filter_map(|of| Some((replied_to(&of.name)?.0, of.name.clone())))
+                .collect(),
             id: asked.id,
             calls: self.calls(),
             own: own(record),
@@ -217,7 +238,7 @@ impl Explorer<'_> {
         &mut self,
         number: u32,
         record: u32,
-        inputs: &[Input],
+        (inputs, renewed): (&[Input], &[Renewed]),
         present: &Present<'_>,
     ) -> bool {
         let Some(recipe) = self.recipes.get(&record).cloned() else {
@@ -233,6 +254,28 @@ impl Explorer<'_> {
         let cookies = self.store.name(COOKIES);
         if recipe.has_cookies && texts.get(cookies.0).is_some() {
             texts.set(cookies.0, Text::from(&now[..]));
+        }
+        let mut replies = Vec::new();
+        for of in renewed {
+            let given = recipe.given.iter();
+            let is_its = |given: &&Given| self.recorder.record_of(given.entry()) == Some(of.record);
+            for given in given.filter(is_its) {
+                replies.push((given.id(), of.reply.clone()));
+            }
+        }
+        for (id, name) in &recipe.replies {
+            let Some((_, reply)) = replies.iter().find(|of| of.0 == *id) else {
+                continue;
+            };
+            let text = match name.starts_with(STATUS) {
+                true => reply.status.to_string(),
+                // Encoding §6 "UTF-8 decode", as a script reads a body.
+                false => {
+                    let body = reply.body.strip_prefix(b"\xEF\xBB\xBF");
+                    String::from_utf8_lossy(body.unwrap_or(&reply.body)).into_owned()
+                }
+            };
+            texts.set(self.store.name(name).0, Text::from(&text[..]));
         }
         for input in inputs {
             let source = self.store.name(&input.source);
@@ -268,6 +311,7 @@ impl Explorer<'_> {
             answers: turned(&mut recipe.answers.iter().copied()),
             told,
             came,
+            replies,
             recipe: recipe.clone(),
             inputs: inputs
                 .iter()
