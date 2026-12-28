@@ -24,7 +24,7 @@ Below stand back, forward, reload or stop, and the address, which you can type i
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
-WebP and SVG, the first picture of an animation alone; AVIF is not built.
+WebP, AVIF and SVG, the first picture of an animation alone.
 
 | Tab | What it lists |
 |---|---|
@@ -42,7 +42,7 @@ the victim has to do, such as a click, is written out for you to do by hand, and
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
 Not built yet: a value for each field of a request that the page never sent (many say "no value known"), writing in a page's
-editors, dragging, full screen, zoom, sound, AVIF images, printing, the clipboard and a choice of files on Windows and macOS, the
+editors, dragging, full screen, zoom, sound, printing, the clipboard and a choice of files on Windows and macOS, the
 places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
