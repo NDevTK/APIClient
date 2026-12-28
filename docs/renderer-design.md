@@ -312,9 +312,11 @@ side makes room for; a download is a request whose answer the zone keeps for the
   matched in their order by what was asked, each as long behind as the visit's was, so it goes the same way and nothing is asked twice;
   what it asks for there and the visit did not is the tool's request. Either may end without the other, and memory is won back from the
   solvers.
-- **A visit's clock goes with the person's.** Each message to it says how many milliseconds are gone since the page began, and it does
-  what is due by then and rests until the next. So an input comes to the page as it is at that moment, and a request that has no answer
-  yet holds no timer up. The solver's clock goes by itself: it passes what nothing is due in.
+- **A visit's clock is the person's.** Each message to it says how many milliseconds are gone since the page began. It does what is due
+  by then and rests until the next, and one that computed for longer than that is as late as it is: an animation is where it would be by now,
+  and nothing makes up for the frames between. So an input comes to the page as it is at that moment, and a request that has no answer
+  yet holds no timer up. What the person did goes before all tasks, the frame that shows it next, and `Resting` says whether that is still
+  to come (`renderer/web/src/pace.rs`). The solver's clock goes by itself: it passes what nothing is due in.
 - **A document comes in pieces**, as its server sends it. Each path has the next piece at the moment that it came, as an answer has one, and
   runs its scripts, timers and requests in between, so the page's own parser waits as any task does. The renderer begins once the bytes tell the
   encoding, and the zone gives it the page once they tell the type. That of a frame comes whole, as an answer.

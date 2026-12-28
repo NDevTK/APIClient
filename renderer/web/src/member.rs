@@ -379,6 +379,7 @@ pub struct Web {
     pub turns: Machine,
     pub slides: Machine,
     pub types: Machine,
+    pub hears_key: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
@@ -457,6 +458,8 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
+    /// The frame that shows what the person did last was made, and nobody has a picture of it yet.
+    pub is_answered: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1123,6 +1126,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
+    let hears_key = machine(&mut tables, "hears_key", 2, crate::keys::hears_key);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -1645,6 +1649,7 @@ pub fn tables(is_asked: bool) -> Tables {
         turns,
         slides,
         types,
+        hears_key,
         notify,
         observe,
         arrived,
@@ -1704,6 +1709,7 @@ pub fn tables(is_asked: bool) -> Tables {
             curves: HashMap::default(),
             notes: false,
             has_person: false,
+            is_answered: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),

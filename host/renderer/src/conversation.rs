@@ -780,6 +780,7 @@ mod tests {
             waits: Waits::Nothing,
             at: 0,
             inputs,
+            is_awaited: false,
             memory: 0,
             done: 0,
         };
@@ -951,6 +952,7 @@ mod tests {
             waits: Waits::Nothing,
             at: 0,
             inputs: 0,
+            is_awaited: false,
             memory: 0,
             done: 0,
         }
@@ -1221,6 +1223,7 @@ mod tests {
                     waits: Waits::Nothing,
                     at: 0,
                     inputs: 1,
+                    is_awaited: false,
                     memory: 0,
                     done: 0,
                 }],
