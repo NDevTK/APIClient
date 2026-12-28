@@ -228,6 +228,18 @@ impl Draft<'_> {
         block::read(self.states.store, &Text::from(&said[..]), false)
     }
 
+    /// What its own `style` says of how its spaces are kept.
+    pub(super) fn says_spaces(&self, id: Id) -> Option<String> {
+        let said = self.attribute(id, "style")?;
+        if !said.to_ascii_lowercase().contains("white-space") {
+            return None;
+        }
+        let name: Vec<u16> = "white-space-collapse".encode_utf16().collect();
+        let of = Of::named(self.states.store, &name)?;
+        let text = self.block_of(id).text(self.states.store, of);
+        (!text.is_empty()).then(|| String::from_utf16_lossy(&text))
+    }
+
     /// What its own `style` says of these properties.
     fn declares(&self, id: Id) -> Styles {
         if self
@@ -269,6 +281,11 @@ impl Draft<'_> {
                 .filter(|name| all.iter().all(|of| of.0 != *name));
             let others: Vec<_> = others.filter_map(text).collect();
             all.extend(others);
+            // What was not in the page yet has no style that says how its spaces are kept.
+            let spaces = Of::named(store, &"white-space".encode_utf16().collect::<Vec<_>>());
+            let spaces = spaces.map(|of| String::from_utf16_lossy(&block.text(store, of)));
+            let spaces = spaces.filter(|text| !text.is_empty() && self.origin(id).is_none());
+            all.extend(spaces.map(|text| ("white-space", text)));
         }
         all
     }
@@ -278,16 +295,105 @@ impl Draft<'_> {
         if let Some((prop, _)) = PROPS.iter().find(|of| of.1 == name) {
             return !prop.is_same(value, &self.effective(to, *prop));
         }
-        let text = |id: Id| {
-            let style = self.computed(Id::Own(self.origin(id)?))?;
-            let value = style.named(name);
-            Some(value_text::write(
-                self.states.store,
-                value.values(),
-                value.items(),
-            ))
-        };
-        text(from) != text(to)
+        if name == "white-space" {
+            let to = [
+                self.computed_as(to, "white-space-collapse"),
+                self.computed_as(to, "text-wrap-mode"),
+            ];
+            let is_plain = to.iter().flatten().eq(["collapse", "wrap"]);
+            return !(is_plain && value == "normal");
+        }
+        self.computed_as(from, name) != self.computed_as(to, name)
+    }
+
+    /// Whether an element that came in has a value of a property without saying so, from what is around it.
+    fn is_had(&self, id: Id, name: &str, value: &str) -> bool {
+        // What the text of a copy says for Chrome's own `text-decoration`.
+        if name.starts_with("text-decoration-") && value == "initial" {
+            return true;
+        }
+        let is_of_text =
+            TEXT_PROPS.contains(&name) || matches!(name, "text-wrap-mode" | "white-space-collapse");
+        if !is_of_text || name == Prop::Script.name() || self.is_said_by_name(id, name) {
+            return false;
+        }
+        let parent = self.parent(id).expect("it is below the host");
+        if let Some((prop, _)) = PROPS.iter().find(|of| of.1 == name) {
+            return prop.is_same(value, &self.effective(parent, *prop));
+        }
+        let mut at = Some(parent);
+        while let Some(around) = at {
+            if self.origin(around).is_some() {
+                return self
+                    .computed_as(around, name)
+                    .is_some_and(|own| own == value);
+            }
+            let of = Of::named(self.states.store, &name.encode_utf16().collect::<Vec<_>>());
+            let own = self
+                .block_of(around)
+                .text(self.states.store, of.expect("it was read"));
+            if !own.is_empty() {
+                return String::from_utf16_lossy(&own) == value;
+            }
+            at = self.parent(around);
+        }
+        false
+    }
+
+    /// Whether the browser's own sheet says something of a property for an element of this name.
+    fn is_said_by_name(&self, id: Id, name: &str) -> bool {
+        const FONT: &[&str] = &[
+            "font-family",
+            "font-size",
+            "white-space-collapse",
+            "text-wrap-mode",
+        ];
+        const NAMES: [(&[&str], &[&str]); 12] = [
+            (&["b", "strong"], &["font-weight"]),
+            (&["th"], &["font-weight", "text-align"]),
+            (
+                &["h1", "h2", "h3", "h4", "h5", "h6"],
+                &["font-weight", "font-size"],
+            ),
+            (
+                &["i", "em", "cite", "dfn", "var", "address"],
+                &["font-style"],
+            ),
+            (
+                &["code", "kbd", "samp", "tt", "pre", "listing", "xmp"],
+                FONT,
+            ),
+            (&["small", "big", "sub", "sup"], &["font-size"]),
+            (&["mark"], &["color", "background-color"]),
+            (&["center", "caption"], &["text-align"]),
+            (&["a"], &["color", "text-decoration-line"]),
+            (
+                &["u", "ins", "s", "strike", "del"],
+                &["text-decoration-line"],
+            ),
+            (
+                &["table"],
+                &[
+                    "font-weight",
+                    "font-size",
+                    "font-style",
+                    "font-variant-ligatures",
+                    "font-variant-caps",
+                    "color",
+                    "text-align",
+                ],
+            ),
+            (&["button", "input", "select", "textarea"], &TEXT_PROPS),
+        ];
+        let mut all = NAMES.iter().filter(|of| self.is(id, of.0));
+        all.any(|of| of.1.contains(&name))
+    }
+
+    fn computed_as(&self, id: Id, name: &str) -> Option<String> {
+        let style = self.computed(Id::Own(self.origin(id)?))?;
+        let value = style.named(name);
+        let text = value_text::write(self.states.store, value.values(), value.items());
+        Some(String::from_utf16_lossy(&text))
     }
 
     /// The property goes from the `style` of an element.
@@ -316,6 +422,24 @@ impl Draft<'_> {
             let text = String::from_utf16_lossy(&self.block_of(id).css_text(self.states.store));
             self.says(id, "style", Some(text));
         }
+    }
+
+    /// The declarations of an element behind those that a text in it had from around it, of which its own win, and it has a ground of its own.
+    pub fn over(&self, style: &str, own: &str) -> String {
+        let store = self.states.store;
+        let read = |text: &str| block::read(store, &Text::from(text), false);
+        let (mut around, own) = (read(style), read(own));
+        if let Some(ground) = Of::named(
+            store,
+            &"background-color".encode_utf16().collect::<Vec<_>>(),
+        ) {
+            around.remove(ground);
+        }
+        for of in &own.declarations {
+            around.remove(of.of);
+        }
+        let texts = [around, own].map(|block| String::from_utf16_lossy(&block.css_text(store)));
+        texts.join(" ").trim().to_owned()
     }
 
     fn adds(&mut self, id: Id, styles: &Styles) {
@@ -515,17 +639,7 @@ impl Command<'_> {
                 match self.draft.is_unstyled(id) {
                     true => self.draft.unwrap(id, places),
                     false => {
-                        let span = self.draft.element("span");
-                        for name in self.draft.attribute_names(id) {
-                            let value = self.draft.attribute(id, &name);
-                            self.draft.says(span, &name, value);
-                        }
-                        self.draft.insert(span, self.draft.before(id));
-                        for kid in self.draft.kids(id) {
-                            self.draft.remove(kid, &mut []);
-                            self.draft.insert(kid, Spot::Gap(span, None));
-                        }
-                        self.draft.remove(id, places);
+                        self.as_span(id, places);
                     }
                 }
                 return taken;
@@ -1287,35 +1401,89 @@ impl Command<'_> {
         (is_on, state.is_none(), is_on.to_string())
     }
 
-    /// Editor::ComputeAndSetTypingStyle, or ApplyStyle for what is selected.
-    /// What an element that came in says and what is around it has already goes, and a `span` that says nothing then. Whether it was that.
-    pub(super) fn sheds(&mut self, id: Id, places: &mut [&mut Spot]) -> bool {
-        let parent = self.draft.parent(id).expect("it is below the host");
-        let implied = self.draft.implied(id);
-        let same = |(prop, value): &&(Prop, String)| {
-            value_of(&implied, *prop).is_none()
-                && prop.is_same(value, &self.draft.effective(parent, *prop))
-        };
+    /// RemoveStyleFromRulesAndContext: what an element that came in says and what is around it has already goes, and a `span` that says nothing then.
+    /// None where it was that. An element that says other than what it stands for is a `span`, which is what is there then.
+    pub(super) fn sheds(&mut self, id: Id, places: &mut [&mut Spot]) -> Option<Id> {
         let said = self.draft.declares(id);
-        let gone: Vec<Prop> = said.iter().filter(same).map(|of| of.0).collect();
-        if !gone.is_empty() {
-            self.draft.undeclares(id, &gone);
+        let is_against = |(prop, value): &(Prop, String)| {
+            value_of(&said, *prop).is_some_and(|own| !has(*prop, own, value))
+        };
+        let is_font = self.draft.is(id, &["font"]);
+        let mut id = id;
+        if !is_font && self.draft.implied(id).iter().any(is_against) {
+            id = self.as_span(id, places);
         }
-        let is_bare = self
-            .draft
-            .attribute(id, "style")
-            .is_none_or(|said| said.trim().is_empty());
-        if !is_bare {
-            return false;
+        let block = self.draft.block_of(id);
+        let mut kept = block.clone();
+        let is_wrap = self.draft.is(id, &["span"]) && self.draft.attribute_names(id).len() == 1;
+        let names = block.declarations.iter().map(|of| of.of);
+        let text_of = |of: Of| {
+            let text = block.text(self.draft.states.store, of);
+            String::from_utf16_lossy(&text)
+        };
+        // RemoveEquivalentPropertiesPreservingShorthands: a shorthand goes whole.
+        const SPACES: [&str; 2] = ["white-space-collapse", "text-wrap-mode"];
+        let spaces = names.clone().filter_map(|of| match of {
+            Of::Property(property) if SPACES.contains(&property.name()) => {
+                Some((property.name(), of))
+            }
+            _ => None,
+        });
+        let is_other = |(name, of): (&str, Of)| !self.draft.is_had(id, name, &text_of(of));
+        let keeps_spaces = spaces.clone().count() == 2 && spaces.into_iter().any(is_other);
+        for of in names {
+            let Of::Property(property) = of else { continue };
+            if keeps_spaces && SPACES.contains(&property.name()) {
+                continue;
+            }
+            let text = text_of(of);
+            let is_of_wrap = matches!(
+                (property.name(), &text[..]),
+                ("display", "inline") | ("float", "none")
+            );
+            if self.draft.is_had(id, property.name(), &text) || is_wrap && is_of_wrap {
+                kept.remove(of);
+            }
+        }
+        if kept.declarations.len() != block.declarations.len() {
+            let text = String::from_utf16_lossy(&kept.css_text(self.draft.states.store));
+            self.draft.says(id, "style", Some(text));
+        }
+        if !kept.declarations.is_empty() {
+            return Some(id);
         }
         self.draft.says(id, "style", None);
         let is_wrap = self.draft.is(id, &["span", "font"]) && self.draft.is_plain(id);
         if is_wrap {
             self.draft.unwrap(id, places);
         }
-        is_wrap
+        (!is_wrap).then_some(id)
     }
 
+    /// ReplaceElementWithSpanPreservingChildrenAndAttributes.
+    fn as_span(&mut self, id: Id, places: &mut [&mut Spot]) -> Id {
+        let span = self.draft.element("span");
+        for name in self.draft.attribute_names(id) {
+            let value = self.draft.attribute(id, &name);
+            self.draft.says(span, &name, value);
+        }
+        self.draft.insert(span, self.draft.before(id));
+        for place in places.iter_mut() {
+            if let Spot::Gap(parent, next) = **place
+                && parent == id
+            {
+                **place = Spot::Gap(span, next);
+            }
+        }
+        for kid in self.draft.kids(id) {
+            self.draft.remove(kid, &mut []);
+            self.draft.insert(kid, Spot::Gap(span, None));
+        }
+        self.draft.remove(id, places);
+        span
+    }
+
+    /// Editor::ComputeAndSetTypingStyle, or ApplyStyle for what is selected.
     pub fn applies(&mut self, styles: Styles) {
         if self.is_caret() {
             let all = merged(std::mem::take(&mut self.typing), styles);

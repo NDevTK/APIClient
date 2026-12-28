@@ -2,21 +2,27 @@
 //! declarations that winit already links.
 
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypeString};
 use objc2_foundation::NSString;
 
-use super::{Contents, Done, MOST, Selection, Stamp};
+use super::{Contents, Done, MOST, MOST_MARKUP, Markup, Selection, Stamp};
+
+/// What Chrome writes before the markup, for those who read it as Latin-1.
+const CHARSET: &str = "<meta charset='utf-8'>";
 
 pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
-    let (Selection::Clipboard, Some(text)) = (on, contents.text) else {
+    if on != Selection::Clipboard {
         return Err("there is no such clipboard".to_owned());
-    };
+    }
     autoreleasepool(|_| {
         // SAFETY: any thread may use the general pasteboard, and its type is a constant of AppKit's.
         let is_there = unsafe {
             let board = NSPasteboard::generalPasteboard();
             board.clearContents();
-            board.setString_forType(&NSString::from_str(&text), NSPasteboardTypeString)
+            let puts = |text: &str, form| board.setString_forType(&NSString::from_str(text), form);
+            let html = contents.html.map(|html| format!("{CHARSET}{}", html.text));
+            html.is_none_or(|html| puts(&html, NSPasteboardTypeHTML))
+                && (contents.text).is_none_or(|text| puts(&text, NSPasteboardTypeString))
         };
         match is_there {
             true => Ok(()),
@@ -37,13 +43,21 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
     let found = move || {
         let mut contents = Contents::default();
         if on == Selection::Clipboard && of.stands(Stamp(stamp(on))) {
-            contents.text = autoreleasepool(|_| {
+            autoreleasepool(|_| {
                 // SAFETY: as in `write`.
-                let text = unsafe {
-                    NSPasteboard::generalPasteboard().stringForType(NSPasteboardTypeString)
+                let forms = unsafe {
+                    let board = NSPasteboard::generalPasteboard();
+                    [NSPasteboardTypeString, NSPasteboardTypeHTML]
+                        .map(|form| board.stringForType(form))
                 };
+                let [text, html] = forms;
                 let text = text.filter(|text| text.len() <= MOST);
-                text.map(|text| text.to_string())
+                contents.text = text.map(|text| text.to_string());
+                let html = html.filter(|html| html.len() <= MOST_MARKUP);
+                contents.html = html.map(|html| Markup {
+                    text: html.to_string(),
+                    part: None,
+                });
             });
         }
         done(contents);

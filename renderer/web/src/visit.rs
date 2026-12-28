@@ -404,9 +404,9 @@ pub enum Happened {
     Cursor(&'static str),
     /// A script has the window of its popup stand so: see `window_features`.
     Places(Bounds),
-    /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
+    /// This goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
-    Copies(String),
+    Copies(Clip),
     /// To the search of this number: how many places there are, and which the person is at, from 1 on, or 0.
     Found {
         number: u32,
@@ -521,11 +521,21 @@ pub struct File {
     pub bytes: Vec<u8>,
 }
 
+/// What is copied or pasted, in each of the forms that it has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clip {
+    /// `text/plain` and `text/html`.
+    pub text: Option<String>,
+    pub html: Option<String>,
+    /// Which units of the markup are meant, where that has more around them, by which they look as they do. All of them without.
+    pub part: Option<[u32; 2]>,
+}
+
 /// What changed outside of the page.
 #[derive(Clone, Copy, Debug)]
 pub enum Changed<'a> {
-    /// The person pastes this text.
-    Pastes(&'a str),
+    /// The person pastes this.
+    Pastes(&'a Clip),
     /// They look for this text in the documents of this window that are here: see `text_finder`. The answer has the number.
     Finds {
         window: u32,
@@ -687,7 +697,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             pointer::queue(interpreter, mem, &what);
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
-        Changed::Pastes(text) => clipboard::queue_paste(interpreter, mem, text),
+        Changed::Pastes(clip) => clipboard::queue_paste(interpreter, mem, clip),
         Changed::Finds {
             window,
             number,
