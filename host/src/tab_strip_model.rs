@@ -192,6 +192,11 @@ impl<T> TabStripModel<T> {
         Some(own.tab)
     }
 
+    /// The one before the person, of a window that goes.
+    pub fn into_last(mut self) -> T {
+        self.tabs.swap_remove(self.active).tab
+    }
+
     /// DetermineNewSelectedIndex: who comes to the front as this one goes.
     fn next_of(&self, at: usize) -> TabId {
         let (left, right) = (&self.tabs[..at], &self.tabs[at + 1..]);

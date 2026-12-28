@@ -16,7 +16,8 @@ use apiclient_messages::records::{
 };
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Area, Bounds, Delta, Did, How, Input, Item, Opens, Owner, Size, Target, Window, Zoom,
+    Area, Bounds, Delta, Did, Disposition, How, Input, Item, Opens, Owner, Size, Target, Window,
+    Zoom,
 };
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, Filter, List, Mode, On, Paths,
@@ -800,7 +801,7 @@ fn a_visit_finds_what_another_left() {
         window: text(""),
         policy: Str::new("").expect("short"),
         download: None,
-        is_behind: false,
+        stands: Disposition::Front,
         popup: None,
         other: None,
     };

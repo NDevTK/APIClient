@@ -4,17 +4,17 @@ use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
-    self as told, Area, Bounds, Choice, DIALOG, Delta, Dialog, Did, Header, How, Input as Given,
-    Item, Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
+    self as told, Area, Bounds, Choice, DIALOG, Delta, Dialog, Did, Disposition, Header, How,
+    Input as Given, Item, Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done, Edit,
-    Entry, Flags, Framing, Happened, Hints, How as Entered, Inherited, Input, Keys, Left,
-    Navigated, NavigationType, Noted, Pointer, Says, Sender, Sent, Sizes as Lengths, Timing, Typed,
-    Visit, Window, others,
+    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done,
+    Disposition as Stands, Edit, Entry, Flags, Framing, Happened, Hints, How as Entered, Inherited,
+    Input, Keys, Left, Navigated, NavigationType, Noted, Pointer, Says, Sender, Sent,
+    Sizes as Lengths, Timing, Typed, Visit, Window, others,
 };
 
 /// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
@@ -238,6 +238,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             Choice::SelectsAll => Chosen::SelectsAll,
             Choice::OpensLink => Chosen::OpensLink,
             Choice::OpensImage => Chosen::OpensImage,
+            Choice::OpensLinkApart => Chosen::OpensLinkApart,
         }),
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
@@ -782,7 +783,11 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         },
         replaces: aim.replaces,
         window: Str::new(aim.window)?,
-        is_behind: aim.is_behind,
+        stands: match aim.stands {
+            Stands::Front => Disposition::Front,
+            Stands::Behind => Disposition::Behind,
+            Stands::Window => Disposition::Window,
+        },
         popup: aim.popup.as_ref().map(bounds),
         policy: Str::new(aim.policy)?,
         download: match aim.download {

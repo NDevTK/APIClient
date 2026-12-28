@@ -3,7 +3,7 @@
 //!   window <number>                      what follows is for this one, by the order that they were opened in, once it is there: the first is 1
 //!   wait <milliseconds> | drawn          drawn: until the page is in the window as it is now, with its images and frames
 //!   resize <width> <height>              the window's inner area, in pixels
-//!   move <x> <y>                         the pointer, in window pixels
+//!   move <x> <y>                         the pointer, in window pixels, be it outside with a button held
 //!   press | release [secondary | auxiliary]   a button of the pointer, the primary one where none is named
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter and `\s` for a space
@@ -71,6 +71,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
         }
         let f: Vec<&str> = line.split_whitespace().collect();
         let n = |k: usize| f[k].parse::<u32>().map_err(|_| line.to_owned());
+        let d = |k: usize| f[k].parse::<i32>().map_err(|_| line.to_owned());
         let button = |pressed| {
             let button = match f.get(1).copied() {
                 None => Button::Primary,
@@ -91,15 +92,14 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 acts.push(Act::Resize(n(1)?.into(), n(2)?.into()));
             }
             ("move", 3) => acts.push(Act::Input(Input::PointerMoved {
-                x: n(1)?.into(),
-                y: n(2)?.into(),
+                x: d(1)?.into(),
+                y: d(2)?.into(),
                 modifiers: Modifiers::default(),
             })),
             ("drawn", 1) => acts.push(Act::Drawn),
             ("press", 1 | 2) => acts.push(button(true)?),
             ("leave", 1) => acts.push(Act::Input(Input::Left)),
             ("wheel", 3) => {
-                let d = |k: usize| f[k].parse::<i32>().map_err(|_| line.to_owned());
                 acts.push(Act::Input(Input::Wheel {
                     delta: (d(1)?.into(), d(2)?.into()),
                     modifiers: Modifiers::default(),

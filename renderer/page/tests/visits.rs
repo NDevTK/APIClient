@@ -8,8 +8,8 @@ use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::others::{Does, To};
 use renderer_page::{
-    Aim, Area, Around, Became, Changed, Entry, Flags, Happened, How, Inherited, Leaves, Navigated,
-    NavigationType, Pages, Rest, Sizes, TextPiece, Timing, Visit,
+    Aim, Area, Around, Became, Changed, Disposition, Entry, Flags, Happened, How, Inherited,
+    Leaves, Navigated, NavigationType, Pages, Rest, Sizes, TextPiece, Timing, Visit,
 };
 
 const ADDRESS: &str = "https://a.test/one/page?q=1#f";
@@ -408,7 +408,7 @@ fn what_leaves_the_page_is_told() {
             "one/y",
             Aim {
                 is_alone: true,
-                is_behind: true,
+                stands: Disposition::Behind,
                 ..window("_blank")
             },
         ),
