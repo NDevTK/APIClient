@@ -1,8 +1,8 @@
 //! HTML §6.11.3 The DataTransfer interface, with its DataTransferItemList and DataTransferItem.
 //!
-//! Residual. Not covered: a drag that the person does, and what they paste. The next diff builds: the "drag data store" of such an act, its
-//! modes, and `dropEffect` and `effectAllowed`, which are "none" and stay so where no drag is, as in Chrome 159. Absence shows as: a page
-//! gets no `drop` and no `paste` but those that it makes.
+//! Residual. Not covered: a drag that the person does. The next diff builds: the "drag data store" of such an act, its modes, by which a store
+//! is read alone or closed once its event is over, and `dropEffect` and `effectAllowed`, which stay as they are where no drag is, as in
+//! Chrome 159. Absence shows as: a page gets no `drop` but one that it makes.
 
 use crate::blob;
 use crate::exception;
@@ -22,8 +22,9 @@ use url::Url;
 record! {
     /// §6.11.2 "drag data store".
     pub struct Transfer = 136 {
-        gap: u16,
-        gap2: u32,
+        /// It is that of an act, which may say its effects, and not one that a script made.
+        is_of_act: u16,
+        gap: u32,
         /// The "drag data store item list": of each a `Row` of its type and its data, a text or a File.
         entries: List<Value>,
         /// Its FileList.
@@ -101,6 +102,32 @@ fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
     platform::make(interpreter, mem, Home::DataTransfer, state)
 }
 
+/// The one of an act of the person's, with a text of a type if there is one.
+pub fn with(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    text: Option<(&str, &str)>,
+) -> Ref<Object> {
+    let object = make(interpreter, mem);
+    let r = of(mem, object);
+    mem.edit(r).is_of_act = 1;
+    if let Some((kind, data)) = text {
+        let kind = Value::name(interpreter.store.name(kind).0);
+        let row = [kind, text::of_str(mem, data)];
+        let row = List::default().extend(mem, row);
+        let entry = Row::value(Row::of(mem, row));
+        becomes(mem, r, &[entry]);
+    }
+    object
+}
+
+/// The text of a type that it has.
+pub fn text_of(store: &Store, mem: &Mem, object: Ref<Object>, kind: &str) -> Option<String> {
+    let mut all = entries(mem, of(mem, object)).into_iter();
+    let entry = all.find(|entry| is_text_of(store, mem, *entry, kind))?;
+    Some(text::whole(store, mem, parts(mem, entry)[1]).to_string())
+}
+
 /// The type that a format stands for, and whether it asks for the first address of a list of them.
 fn format(call: &Call<'_, '_>) -> (String, bool) {
     let said = call.text_of(0).expect("it was converted").to_string();
@@ -140,7 +167,14 @@ pub const TRANSFER: &[Built] = &[
         platform::made(call, r)
     }),
     attribute("dropEffect", no_effect, stays),
-    attribute("effectAllowed", no_effect, stays),
+    attribute(
+        "effectAllowed",
+        |call| match call.mem.get(this(call)).is_of_act {
+            0 => no_effect(call),
+            _ => Ok(Value::name(call.store().name("uninitialized").0)),
+        },
+        stays,
+    ),
     // Each time another object, as in Chrome 159, where the standard has it be the same.
     does("items", |call| {
         let state = platform::state(call.mem, call.this_node());

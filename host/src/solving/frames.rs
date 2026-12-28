@@ -13,7 +13,7 @@ use apiclient_renderer::Asked;
 use apiclient_zone::egress_policy::DocRecord;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
 use csp::sandbox::Flags;
-use fetch_metadata::Origin;
+use fetch_metadata::{Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
@@ -224,6 +224,11 @@ impl Container<'_> {
         self.framed((around, policies), origin, response, String::new())
     }
 
+    /// Whether a document of this origin in the container is a secure context.
+    fn is_secure(&self, origin: &Origin) -> bool {
+        self.record.is_secure && potentially_trustworthy(origin)
+    }
+
     /// HTML §7.1.4.2 "check a navigation response's adherence to its embedder policy", and what who serves the document says of such pages.
     fn may_embed(&self, response: &Response, origin: &Origin) -> bool {
         let policy = self.record.embedder;
@@ -233,7 +238,7 @@ impl Container<'_> {
             is_credentialed: true,
         };
         !policy.isolates()
-            || embedder_policy::stated(&response.headers, origin).isolates()
+            || embedder_policy::stated(&response.headers, self.is_secure(origin)).isolates()
                 && embedder_policy::may_have((&self.record.origin, policy), &own, true)
     }
 
@@ -321,8 +326,9 @@ impl Container<'_> {
         };
         // Nor has one that no response brought another than who sent the frame there.
         let is_brought = super::requests::is_served(&response.url_list[0]);
+        let is_secure = self.is_secure(&origin);
         let embedder = match is_brought {
-            true => embedder_policy::stated(&response.headers, &origin),
+            true => embedder_policy::stated(&response.headers, is_secure),
             false => self.by.unwrap_or(self.record).embedder,
         };
         let sandbox = around.sandbox;
@@ -349,6 +355,7 @@ impl Container<'_> {
                 is_cross_site,
                 sandbox,
                 embedder,
+                is_secure,
             },
             computed_type: response.computed_type,
             body: response.body,

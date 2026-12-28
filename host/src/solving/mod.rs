@@ -30,8 +30,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place, Saved, Size,
-    Stores, Target, Window,
+    Act as OfPointer, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place,
+    Saved, Size, Stores, Target, Window,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -47,7 +47,7 @@ use apiclient_sandbox::{Exit, Refused, platform};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 use apiclient_window::Cursor;
 use csp::sandbox::Flags;
-use fetch_metadata::Origin;
+use fetch_metadata::{Origin, potentially_trustworthy};
 use url::Url;
 
 use crate::accelerators::Command;
@@ -663,17 +663,28 @@ impl Worker {
             return None;
         }
         // HTML §7.1.6 Policy containers: one of its own, from its response.
-        let (address, policy, stated, embedder) = match &answer {
+        let is_secure = self.record(root, page).is_secure;
+        let (address, policy, stated, embedder, is_secure) = match &answer {
             Answer::Reply(reply) => {
                 let headers = requests::headers_of(reply);
                 let policy = stated_policy(&headers).unwrap_or_default();
                 let stated = visit::sandbox(&visit::policies(&headers));
                 let url = Url::parse(&reply.address, None);
                 let origin = url.map(|url| origin_of_url(&url));
-                let embedder = origin.map(|origin| embedder_policy::stated(&headers, &origin));
-                (reply.address.clone(), policy, stated, embedder)
+                // One that no server sent is as its container is.
+                let is_its = !requests::is_served(&reply.address);
+                let is_trusted = |origin| is_its || potentially_trustworthy(origin);
+                let is_secure = is_secure && origin.as_ref().is_none_or(is_trusted);
+                let embedder = origin.map(|_| embedder_policy::stated(&headers, is_secure));
+                (reply.address.clone(), policy, stated, embedder, is_secure)
             }
-            _ => Default::default(),
+            _ => (
+                String::new(),
+                Default::default(),
+                Flags::NONE,
+                None,
+                is_secure,
+            ),
         };
         let document = self.renderer.answer(asked, answer, took);
         if let Some(document) = document {
@@ -692,6 +703,7 @@ impl Worker {
                 is_worker: asked.destination == Destination::Worker,
                 sandbox: sandbox.with(stated),
                 embedder: embedder.unwrap_or(by.embedder),
+                is_secure,
                 ..by.clone()
             };
             self.frames.insert(document, record);
@@ -1267,6 +1279,12 @@ impl Solving {
         std::mem::take(&mut self.saved)
     }
 
+    /// HTML §6.4.1 "transient activation" by what the person did here, whatever the page says of it.
+    pub fn is_active(&self, page: PageId) -> bool {
+        let pressed = self.pages.get(&page).and_then(|page| page.pressed);
+        pressed.is_some_and(|at| at.elapsed() < ACTIVE)
+    }
+
     /// The page asked for another in its place.
     pub fn asks_to_go(&mut self, page: PageId) {
         if let Some(page) = self.pages.get_mut(&page) {
@@ -1521,14 +1539,42 @@ impl Solving {
             self.acts_at += 1;
             pointer.number = self.acts_at;
         }
-        let own = self.shown_with(id, document).map(|of| of.window);
-        let own = own.unwrap_or(Navigable::OWN);
         if let Input::Pointer { pointer } = &input
             && let Some(is_taken) = self.holds((id, document), pointer)
         {
             return is_taken;
         }
-        self.person_at(id, (own, document), input)
+        let own = self.shown_with(id, document).map(|of| of.window);
+        self.person_at(id, (own.unwrap_or(Navigable::OWN), document), input)
+    }
+
+    /// Which page has the document that has the focus in the tab of this one, and in which window.
+    fn focused(&self, (id, document): Root) -> (PageId, Navigable) {
+        let own = self.shown_with(id, document).map(|of| of.window);
+        let own = own.unwrap_or(Navigable::OWN);
+        let tab = self.windows.tab_of(id, own);
+        let focused = tab.and_then(|tab| self.windows.focused(tab));
+        focused.unwrap_or((id, own))
+    }
+
+    /// They chose this in the menu for a document, which is an act of theirs in it as a key is.
+    pub fn chooses(&mut self, (page, document): Root, choice: Choice) {
+        if let Some(page) = self.pages.get_mut(&page) {
+            page.pressed = Some(Instant::now());
+        }
+        self.tells(page, document, Input::Menu { choice });
+    }
+
+    /// The document that this one is seen in a window with: its own, or that around it.
+    pub fn outer(&self, (page, document): Root) -> Option<Root> {
+        let of = self.pages.get(&page)?;
+        Some((page, of.outer_of(document)))
+    }
+
+    /// The person pastes a text into the document of a tab: into that which has the focus there.
+    pub fn pastes(&mut self, root: Root, text: &str) {
+        let (id, _) = self.focused(root);
+        self.does(id, |renderer, at| renderer.pastes(DOCUMENT, at, text));
     }
 
     /// A key of the person's in the tab of this document goes to the one that has the focus. `or`: what the browser does by it where no page has a use
@@ -1541,11 +1587,7 @@ impl Solving {
         let (page, is_taken) = match self.picker_with_keys(root) {
             Some((page, picker)) => (page, self.tells(page, picker, input)),
             None => {
-                let own = self.shown_with(root.0, root.1).map(|of| of.window);
-                let own = own.unwrap_or(Navigable::OWN);
-                let focused = self.windows.tab_of(root.0, own);
-                let focused = focused.and_then(|tab| self.windows.focused(tab));
-                let (page, window) = focused.unwrap_or((root.0, own));
+                let (page, window) = self.focused(root);
                 (page, self.person_at(page, (window, DOCUMENT), input))
             }
         };

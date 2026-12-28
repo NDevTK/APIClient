@@ -46,6 +46,18 @@ fn way<'a>(
     })
 }
 
+/// In the realm of the document that has the focus, for what goes to that. Who runs the page knows which of its renderers has it.
+pub fn in_focused(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    does: impl FnOnce(&mut Interpreter<'_>, &mut Mem),
+) {
+    let focused = focused(interpreter, mem);
+    let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
+    let realm = realm.unwrap_or(interpreter.realm);
+    frames::within(interpreter, mem, realm, does);
+}
+
 /// §6.6.6 "has focus steps" of the document whose realm runs.
 pub fn has(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     let own = frames::current(interpreter, mem);
@@ -256,7 +268,10 @@ pub fn tabs(s: &mut Step<'_, '_>) -> Next {
             temporal::enters(s.interpreter.store, s.mem, next, is_on);
             return s.run_last(
                 web.refocus,
-                [Value::object(next), Value::int(focus::SCROLLS)],
+                [
+                    Value::object(next),
+                    Value::int(focus::SCROLLS | focus::TABBED),
+                ],
             );
         };
         s.set(INSIDE, Value::object(next));

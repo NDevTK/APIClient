@@ -1,0 +1,7 @@
+# Google Chrome for Testing 159.0.8154.112
+mousedown 0 0 ""
+mouseup 0 200 "st line\n\nbehind the edge\n\nlast line"
+click 0 200 "st line\n\nbehind the edge\n\nlast line"
+mousedown 0 200 "st line\n\nbehind the edge\n\nlast line"
+mouseup 0 200 "st line\n\nbehind the edge\n\nlast line"
+click 0 200 "st line\n\nbehind the edge\n\nlast line"

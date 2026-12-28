@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- person size 600x400;
+  move 5 5; press left 2; release left 2; down Control; down c; down x; up Control; move 5 35; press; release; down Control; down v; up Control;
+  move 82 105; press left 2; release left 2; down Control; down c; down x; down v; up Control; move 5 5; press; release; down Control; down v; up Control;
+  move 5 125; press left 3; release left 3; down Control; down c; up Control; move 5 145; press; release; down Control; down v; up Control;
+  move 5 165; press left 3; release left 3; down Control; down c; down x; up Control; move 5 145; press; release; down Control; down v; up Control;
+  move 5 185; press left 3; release left 3; down Control; down c; down x; down v; up Control; move 300 300; press; release; down Control; down c; down v; up Control;
+  move 5 205; press left 3; release left 3; down Control; down c; up Control; move 5 5; press; release; down Control; down v; up Control;
+  move 5 225; press; release; down Control; down v; up Control; move 5 245; press; release; down Control; down v; up Control -->
+<style>
+body { margin: 0; font: 10px/1 Ahem }
+input, textarea, p { position: absolute; left: 0; margin: 0; border: 0; padding: 0; outline: 0; font: inherit; width: 200px; white-space: pre-wrap }
+input { height: 10px }
+</style>
+<input id="line" style="top: 0" value="one two">
+<textarea id="area" style="top: 30px; height: 60px">x
+y</textarea>
+<p id="text" style="top: 100px">some <b>text</b>&nbsp;&nbsp;here</p>
+<p id="own" style="top: 120px">of its own</p>
+<input id="stops" style="top: 140px" value="ab">
+<input id="secret" type="password" style="top: 160px" value="secret">
+<input id="read" style="top: 180px" value="read" readonly>
+<p id="lines" style="top: 200px">two
+lines</p>
+<input id="short" style="top: 220px" value="ab" maxlength="4">
+<input id="number" type="number" style="top: 240px" value="1">
+<script>/*print*/
+const name = of => of.id || of.nodeName;
+for (const kind of ["copy", "cut", "paste"]) addEventListener(kind, event => {
+  const data = event.clipboardData;
+  print(kind, name(event.target), event.bubbles, event.cancelable, event.composed, event.constructor.name, [...data.types].filter(type => type !== "text/html").join(), JSON.stringify(data.getData("text/plain")), data.items.length > 0, data.dropEffect, data.effectAllowed);
+  if (name(event.target) === "own") { data.setData("text/plain", "set by the page"); event.preventDefault(); }
+  if (kind === "paste" && name(event.target) === "stops") { print("  stops", stops.selectionStart); event.preventDefault(); }
+});
+for (const kind of ["beforeinput", "input"]) addEventListener(kind, event => print(" ", kind, name(event.target), event.inputType, JSON.stringify(event.data), event.dataTransfer, event.cancelable, JSON.stringify(event.target.value)));
+addEventListener("keydown", event => { if (event.key.length === 1) print(event.key); });
+</script>

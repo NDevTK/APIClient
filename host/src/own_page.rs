@@ -138,6 +138,7 @@ impl OwnPage {
                 is_cross_site: false,
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
+                is_secure: true,
             },
             opens,
             from: None,

@@ -140,6 +140,7 @@ mod tests {
                 is_cross_site: false,
                 sandbox: Flags::NONE,
                 embedder: crate::embedder_policy::Policy::UnsafeNone,
+                is_secure: true,
             },
             top_level_site: site.to_owned(),
             place: "the page".to_owned(),

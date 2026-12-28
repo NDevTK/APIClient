@@ -10,7 +10,7 @@ use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
-use fetch_metadata::{Destination, Mode, Origin};
+use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
@@ -195,7 +195,8 @@ pub fn document(address: &str, response: Response, opaque: u64) -> Option<Docume
     let refresh = get(&response.headers, "Refresh").unwrap_or_default();
     let policies = policies(&response.headers);
     let sandbox = sandbox(&policies);
-    let embedder = embedder_policy::stated(&response.headers, &origin);
+    let is_secure = potentially_trustworthy(&origin);
+    let embedder = embedder_policy::stated(&response.headers, is_secure);
     let opener_policy = opener_policy::stated(&response.headers, &origin);
     Some(Document {
         referrer: response.referrer.unwrap_or_default(),
@@ -221,6 +222,7 @@ pub fn document(address: &str, response: Response, opaque: u64) -> Option<Docume
             is_cross_site: sandbox.is_alone(),
             sandbox,
             embedder,
+            is_secure,
         },
         computed_type: response.computed_type,
         body: response.body,

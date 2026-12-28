@@ -51,7 +51,7 @@ use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
 use csp::sandbox::Flags;
-use fetch_metadata::{Destination, Mode, Origin};
+use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
@@ -71,6 +71,8 @@ pub struct DocumentRecord {
     pub sandbox: Flags,
     /// Its policy container's.
     pub embedder: embedder_policy::Policy,
+    /// HTML §8.1.3.6 "secure context": its origin and those of all documents around it are potentially trustworthy.
+    pub is_secure: bool,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -2773,7 +2775,7 @@ impl ZoneFetch {
         // HTML §7.1.4.2 "check a global object's embedder policy".
         if f.r.destination == Destination::Worker
             && embedder.isolates()
-            && !embedder_policy::stated(&headers, &from).isolates()
+            && !embedder_policy::stated(&headers, potentially_trustworthy(&from)).isolates()
         {
             return Next::Done(Outcome::NetworkError {
                 why: format!("{current} is a worker without the embedder policy of its owner"),
@@ -2999,6 +3001,7 @@ pub(crate) mod tests {
             is_cross_site: false,
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
+            is_secure: true,
         });
         p.f = Fetch::new(
             r,
@@ -3033,6 +3036,7 @@ pub(crate) mod tests {
                 is_cross_site: false,
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
+                is_secure: true,
             });
             f.request_origin = origin_of_url(&seen);
             z.hop_facts(&mut f).map(|_| ())
@@ -3065,6 +3069,7 @@ pub(crate) mod tests {
             is_cross_site: false,
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
+            is_secure: true,
         });
         f.request_origin = origin_of_url(&seen);
         f.method = "POST".to_owned();
@@ -3232,6 +3237,7 @@ pub(crate) mod tests {
                 is_cross_site: false,
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
+                is_secure: true,
             });
             z.preview(r, site.to_owned()).expect("it would leave")
         };

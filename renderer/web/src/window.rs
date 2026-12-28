@@ -156,6 +156,8 @@ record! {
         is_isolated: u32,
         /// The picker that is open.
         pub picker: Ref<Picker>,
+        /// What the menu of the browser was asked for last: see `context_menu`.
+        pub menu: Ref<Node>,
         /// How many cookies its scripts set: see `cookie::sets`.
         pub baked: u32,
         gap3: u32,

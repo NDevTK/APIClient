@@ -5,7 +5,7 @@
 //! what would have been refused. Absence shows as: no request to an endpoint of `report-to` where Chrome sends one.
 
 use apiclient_net::Header;
-use fetch_metadata::{Origin, potentially_trustworthy};
+use fetch_metadata::Origin;
 
 use crate::fetch::get;
 use crate::opener_policy;
@@ -26,13 +26,13 @@ impl Policy {
     }
 }
 
-/// §7.1.4.1 "obtain an embedder policy" of a response of this origin: the token of a header that is there once.
-pub fn stated(headers: &[Header], origin: &Origin) -> Policy {
+/// §7.1.4.1 "obtain an embedder policy" of the response of what is or is no secure context: the token of a header that is there once.
+pub fn stated(headers: &[Header], is_secure: bool) -> Policy {
     let policy = get(headers, "Cross-Origin-Embedder-Policy").unwrap_or_default();
     // RFC 9651 §3.3 Items: parameters may be behind it.
     let token = policy.split(|byte| *byte == b';').next();
     match token.unwrap_or_default().trim_ascii() {
-        _ if !potentially_trustworthy(origin) => Policy::UnsafeNone,
+        _ if !is_secure => Policy::UnsafeNone,
         b"require-corp" => Policy::RequireCorp,
         b"credentialless" => Policy::Credentialless,
         _ => Policy::UnsafeNone,
@@ -118,20 +118,17 @@ mod tests {
 
     #[test]
     fn a_policy_is_one_token_of_a_secure_page() {
-        let of = |scheme: &str, values: &[&str]| {
-            stated(
-                &headers("cross-origin-embedder-policy", values),
-                &origin(scheme),
-            )
+        let of = |is_secure, values: &[&str]| {
+            stated(&headers("cross-origin-embedder-policy", values), is_secure)
         };
-        let page = "https://a.test";
+        let page = true;
         assert_eq!(of(page, &["require-corp"]), Policy::RequireCorp);
         let with = "credentialless; report-to=\"x\"";
         assert_eq!(of(page, &[with]), Policy::Credentialless);
         for none in [&["require-corp", "require-corp"][..], &["x"], &[]] {
             assert_eq!(of(page, none), Policy::UnsafeNone);
         }
-        assert_eq!(of("http://a.test", &["require-corp"]), Policy::UnsafeNone);
+        assert_eq!(of(false, &["require-corp"]), Policy::UnsafeNone);
     }
 
     #[test]
