@@ -2294,6 +2294,45 @@ impl Solving {
         }
     }
 
+    /// The person stops what stands in the tab.
+    pub fn stops(&mut self, tab: WindowId) {
+        let is_its = |(page, of): (&PageId, &Visited)| {
+            let its = of
+                .roots
+                .iter()
+                .filter(|(_, shown)| self.windows.tab_of(*page, shown.window) == Some(tab));
+            its.map(|(document, _)| (*page, *document))
+                .collect::<Vec<_>>()
+        };
+        let all: Vec<Root> = self.pages.iter().flat_map(is_its).collect();
+        for (page, document) in all {
+            self.tells(page, document, Input::Stops);
+        }
+    }
+
+    /// The document was stopped: what is still to come of its text is not wanted, and ends for the page as one that is cut off does.
+    pub fn is_stopped(&mut self, (id, document): Root, zone: &mut Zone<'_>) {
+        let Some(page) = self.pages.get_mut(&id) else {
+            return;
+        };
+        let end = FromStream::Ended(Ok(()));
+        let send = match document {
+            DOCUMENT => page.stream,
+            document => page.roots.get(&document).and_then(|of| of.stream),
+        };
+        if let Some(send) = send {
+            match document {
+                DOCUMENT => page.reads_on(send, &end, zone),
+                _ => page.root_reads(send, &end, zone),
+            }
+            zone.fetch.drop_stream(zone.net, send);
+        }
+        let around = page.roots.get(&document).and_then(|of| of.around.as_ref());
+        if let Some((container, request)) = around.map(|of| (of.page, of.request)) {
+            self.frame_loads(container, request);
+        }
+    }
+
     /// The handshake of a socket left, which the network process has by this id from now on.
     pub fn opens(&mut self, owed: Owed, id: u64, zone: &mut Zone<'_>) {
         let page = self.pages.get_mut(&owed.who.page);
