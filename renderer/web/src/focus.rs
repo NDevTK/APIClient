@@ -135,10 +135,10 @@ impl States<'_> {
 
     /// Whether the element is an `a` or an `area` that leads somewhere.
     pub fn is_link(self, r: Ref<Node>) -> bool {
-        let xlink = QName::new(Space::XLink, self.store.name("href"));
+        let is_linked = || attributes::linked(self.store, self.mem, r).is_some();
         let is_named = || self.has(r, "href");
         self.is_one(r, &["a", "area"]) && is_named()
-            || self.is_svg_link(r) && (is_named() || attributes::get(self.mem, r, xlink).is_some())
+            || self.is_svg_link(r) && (is_named() || is_linked())
     }
 
     /// Whether `tabIndex` is 0 without the attribute. Chrome 159 has it so of audio and video too, and of any `a`.

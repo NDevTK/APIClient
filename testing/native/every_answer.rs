@@ -599,6 +599,7 @@ fn main() {
         solver,
         grants,
         window: false,
+        by_hand: false,
     });
     let of_row = |row| kinds.map(|has| (Run::Row(row), has));
     let mut runs: Vec<_> = (0..rows).flat_map(of_row).collect();

@@ -1,0 +1,16 @@
+# Google Chrome for Testing 159.0.8154.112
+use #s 10 20 use svg
+use own#s 10 20 use svg
+use svg-own-address.html#s 10 20 use svg
+use own 0 0 svg svg
+use sprite.svg#s 0 0 svg svg
+clip #c rect svg
+clip own#c rect svg
+clip svg-own-address.html#c rect svg
+href true x <a xlink:href="x"></a>
+y
+xlink:href true x <a xlink:href="x"></a>
+y
+x:href true x <a xlink:href="x"></a>
+y
+load

@@ -13,7 +13,7 @@ use crate::tree::is_connected;
 use crate::{headers::Headers, platform, script, tasks, window};
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Space, Tree};
+use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_html::encoding::Kind as Coded;
 use renderer_js::interpret::Interpreter;
@@ -74,8 +74,8 @@ pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Node>> {
 
 /// An attribute of the element changed.
 pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, name: QName) {
-    let href = interpreter.store.name("href");
-    let is_named = [QName::plain(href), QName::new(Space::XLink, href)].contains(&name);
+    let store = interpreter.store;
+    let is_named = name == QName::plain(store.name("href")) || name.is_link(store);
     if is_named && is_one(interpreter.store, mem, r) {
         update(interpreter, mem, r);
     }
@@ -95,22 +95,28 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let own = node::address(mem, document);
     let own = body::without_fragment(store, mem, own);
     let whole = |mem: &Mem, v| text::whole(store, mem, v).to_string();
-    let to = to.map(|to| whole(mem, to));
-    let to = to.filter(|to| !to.is_empty() && *to != whole(mem, own));
-    let was = property::kept(store, mem, r, key).and_then(file);
-    let new = to.and_then(|to| named_file(interpreter, mem, r, &to));
+    let to = to.map(|to| whole(mem, to)).filter(|to| !to.is_empty());
+    let was = property::kept(store, mem, r, key);
+    let new = match to {
+        Some(to) if to == whole(mem, own) => Some(Value::object(document)),
+        to => to.and_then(|to| named_file(interpreter, mem, r, &to).map(value)),
+    };
     if was == new {
         return;
     }
-    if let Some(was) = was {
+    if let Some(was) = was.and_then(file) {
         let others = mem.get(was).waits.iter(mem);
         let others: Vec<Value> = others.filter(|of| *of != Value::object(r)).collect();
         let others = List::default().extend(mem, others);
         mem.edit(was).waits = others;
-        interpreter.delete(mem, r, Key::Name(key));
     }
-    if let Some(new) = new {
-        platform::keep(interpreter, mem, r, key, value(new));
+    match new {
+        Some(new) => platform::keep(interpreter, mem, r, key, new),
+        None => {
+            interpreter.delete(mem, r, Key::Name(key));
+        }
+    }
+    if let Some(new) = new.and_then(file) {
         let waits = std::mem::take(&mut mem.edit(new).waits).push(mem, Value::object(r));
         mem.edit(new).waits = waits;
         if mem.get(new).document != Value::HOLE {
@@ -263,9 +269,10 @@ fn tell(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<File>) {
     }
 }
 
-/// The document of the file that an element names, once it is there. `key`: `Thread::drawing`.
+/// The document of the file that an element names by an address, once it is there: its own where the address is that of the page. `key`:
+/// `Thread::drawing`.
 pub fn document(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<Ref<Node>> {
-    let of = file(property::kept(store, mem, r, key)?)?;
-    let document = mem.get(of).document;
+    let of = property::kept(store, mem, r, key)?;
+    let document = file(of).map_or(of, |of| mem.get(of).document);
     document.as_object().map(|_| node::of_value(document))
 }

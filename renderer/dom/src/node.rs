@@ -126,6 +126,9 @@ record! {
         merged: u32,
         /// How long the log is when it is gone through next.
         full: u32,
+        /// How many of the changes were of children, and how many of an attribute that a live collection goes by: see `Changes::of_rows`.
+        rows: u32,
+        named: u32,
         more: u32,
         /// Two words for each entry, by their numbers: the node, which it does not keep, and four times the number of its change with its
         /// `Change`. A node has its last change of each sort, and may have earlier ones until the log is gone through: it is as long as so
@@ -1001,7 +1004,8 @@ pub fn set_prefix(mem: &mut Mem, r: Ref<Node>, prefix: Name) {
     }
 }
 
-pub fn set_attributes(mem: &mut Mem, r: Ref<Node>, attributes: Ref<Attributes>) {
+/// These are the element's attributes from now on, of which this one is another than before.
+pub fn set_attributes(mem: &mut Mem, r: Ref<Node>, attributes: Ref<Attributes>, name: QName) {
     if extra(mem, r).is_some() {
         extra_mut(mem, r).attributes = attributes;
     } else {
@@ -1012,6 +1016,10 @@ pub fn set_attributes(mem: &mut Mem, r: Ref<Node>, attributes: Ref<Attributes>) 
         mem.edit(r).set_own_cell(cell::ATTRIBUTES, held);
     }
     Changes::note_tree(mem, r);
+    if name.space() == Space::None && Changes::NAMES.contains(&name.local()) {
+        let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
+        changes.named = changes.named.wrapping_add(1);
+    }
 }
 
 /// HTML §4.12.3 "template contents", none for another element.
@@ -1191,6 +1199,9 @@ pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>
         note_base(mem, document);
     }
     let old = mem.get(r).owner();
+    if old != document {
+        Changes::moves(mem, old, document);
+    }
     if has_slots(mem, old) || has_shadows(mem, old) {
         note_shadows(mem, document, has_slots(mem, old), has_shadows(mem, old));
     }
@@ -1266,7 +1277,7 @@ pub fn set_data(mem: &mut Mem, r: Ref<Node>, data: Value) {
 pub fn insert(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>, before: Ref<Node>) {
     link(mem, parent, node, before);
     observe::added(mem, parent, node);
-    Changes::note_tree(mem, parent);
+    Changes::note_children(mem, parent);
 }
 
 /// `insert` for who notes the change and tells it: a step that inserts many nodes into one parent does it once.
@@ -1378,7 +1389,7 @@ pub fn unlink_told(mem: &mut Mem, r: Ref<Node>) {
         Some(next) => mem.edit(next).set_own_cell(cell::PREVIOUS, value(previous)),
         None => mem.edit(parent).set_own_cell(cell::LAST, value(previous)),
     }
-    Changes::note_tree(mem, parent);
+    Changes::note_children(mem, parent);
 }
 
 /// The node behind `at` in the order of a walk over `root` and what is in it, children before siblings, and how many levels it
@@ -1565,8 +1576,37 @@ impl Changes {
         List::default().extend(mem, words)
     }
 
-    /// Notes that the children, the attributes or the text of `r` changed.
-    pub fn note_tree(mem: &mut Mem, r: Ref<Node>) {
+    /// Notes that the children of `r` changed.
+    pub fn note_children(mem: &mut Mem, r: Ref<Node>) {
+        Changes::note_tree(mem, r);
+        let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
+        changes.rows = changes.rows.wrapping_add(1);
+    }
+
+    /// The attributes by which a live collection has an element, but for those of forms, which go by states too.
+    const NAMES: [Name; 4] = [Name::CLASS, Name::HREF, Name::ID, Name::NAME];
+
+    /// A number that is another once the children of a node of the document are, and with `by_names` one of `NAMES` of an element: what a live
+    /// collection counted holds while it is the same.
+    pub fn of_rows(mem: &Mem, document: Ref<Node>, by_names: bool) -> u32 {
+        let of = mem.get(Changes::of(mem, document));
+        match by_names {
+            true => of.rows.wrapping_add(of.named),
+            false => of.rows,
+        }
+    }
+
+    /// Nodes of one document go to another: none of its numbers is one that they had there.
+    fn moves(mem: &mut Mem, from: Ref<Node>, to: Ref<Node>) {
+        let was = mem.get(Changes::of(mem, from));
+        let was = [was.rows, was.named];
+        let to = mem.edit(Changes::of(mem, to));
+        to.rows = to.rows.max(was[0]).wrapping_add(1);
+        to.named = to.named.max(was[1]).wrapping_add(1);
+    }
+
+    /// Notes that the attributes or the text of `r` changed, or its children.
+    fn note_tree(mem: &mut Mem, r: Ref<Node>) {
         Changes::note_as(mem, r, Change::Tree);
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
         changes.tree = changes.tree.wrapping_add(1);

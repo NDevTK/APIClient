@@ -272,7 +272,8 @@ pub fn source_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
         return of(QName::plain(Name::SRC));
     }
     let href = store.name("href");
-    of(QName::plain(href)).or_else(|| of(QName::new(renderer_dom::Space::XLink, href)))
+    let old = || Some(attributes::linked(store, mem, r)?.1);
+    of(QName::plain(href)).or_else(old)
 }
 
 /// What a script element's attributes say it is: HTML §4.12.1.1 "prepare the script element", steps 8 to 12.
