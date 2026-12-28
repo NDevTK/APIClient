@@ -547,6 +547,11 @@ impl<'s> Document<'s> {
         self.solver().visit_at() as u32
     }
 
+    /// Whether the frame that shows what the person did last is still to come.
+    pub fn is_awaited(&mut self) -> bool {
+        self.solver().is_awaited()
+    }
+
     /// The requests that its paths made since this was asked last.
     pub fn asks(&mut self) -> Vec<Ask> {
         self.solver().asks()

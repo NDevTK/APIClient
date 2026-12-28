@@ -30,7 +30,7 @@ fn click(at: [f64; 2]) -> [Input; 2] {
 fn runs(page: &mut Explorer<'_>, at: &mut f64) -> Option<Picture> {
     let mut last = None;
     // Frames follow on what changes, a few of them.
-    for _ in 0..5 {
+    for _ in 0..8 {
         *at += 100.0;
         page.clock(*at);
         while matches!(page.turn(100_000), Waits::New) {}

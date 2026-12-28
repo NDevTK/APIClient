@@ -1806,6 +1806,7 @@ impl Session {
                 }
                 return;
             }
+            Did::HadKey { act } => return self.solving.had_key(page, act),
             Did::LeavesKey { act } => {
                 // It had the keys all the time since, so it stands in the window that the person used last.
                 let at = self.tabs.front();
@@ -1975,6 +1976,7 @@ impl Session {
             | Did::Saves { .. }
             | Did::Places { .. }
             | Did::LeavesKey { .. }
+            | Did::HadKey { .. }
             | Did::LeavesWheel { .. }
             | Did::Stops
             | Did::Turns { .. } => unreachable!("they were taken before"),

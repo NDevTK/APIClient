@@ -284,12 +284,13 @@ fn did(chance: &mut Chance) -> Did {
         11 | 12 => {
             let window = Navigable(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
             let is = chance.below(2) == 0;
-            match chance.below(9) {
-                8 => Did::Places { bounds },
+            match chance.below(10) {
+                9 => Did::Places { bounds },
                 4 => Did::Captures { is_held: is },
                 5 => Did::Closes { window },
                 6 => Did::LeavesKey { act: window.0 },
                 7 => Did::LeavesWheel { act: window.0 },
+                8 => Did::HadKey { act: window.0 },
                 0 => Did::Focuses {
                     window,
                     is_left: is,
@@ -485,6 +486,7 @@ fn made(last: u32, how: u64) -> ToHost {
             waits: chance.one(&waits),
             at: chance.one(&[0, 1, u32::MAX]),
             inputs: chance.below(2) as u32,
+            is_awaited: false,
             memory: chance.one(&[0, u64::MAX]),
             done: chance.one(&[0, u64::MAX]),
         },
