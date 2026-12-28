@@ -1,8 +1,8 @@
 //! Clipboard API and events §7.2 ClipboardItem interface: what a script has for the clipboard, or what it read there, in each of its forms. As
 //! Chrome 159 has it: what a form is given for is waited for, and is a Blob then.
 //!
-//! Residual. Not covered: pictures, and the formats of a site's own (`web a/b`). The next diffs build: `image/png` on the system's clipboard, and
-//! Chrome's map of such formats. Absence shows as: `ClipboardItem.supports("image/png")` that is false.
+//! Residual. Not covered: `image/svg+xml`, and the formats of a site's own (`web a/b`). The next diffs build: that form on the system's clipboard,
+//! and Chrome's map of such formats. Absence shows as: `ClipboardItem.supports("image/svg+xml")` that is false.
 
 use crate::editing::clipboard_promise::leave;
 use crate::given::{Given, GivenText};
@@ -26,9 +26,10 @@ const READ_AT: u32 = 2;
 /// The forms that the system's clipboard has here.
 pub const PLAIN: &str = "text/plain";
 pub const HTML: &str = "text/html";
+pub const PNG: &str = "image/png";
 
 pub fn is_supported(form: &str) -> bool {
-    matches!(form, PLAIN | HTML)
+    matches!(form, PLAIN | HTML | PNG)
 }
 
 pub fn row(mem: &mut Mem, cells: impl IntoIterator<Item = Value>) -> Value {

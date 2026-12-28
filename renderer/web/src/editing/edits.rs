@@ -759,18 +759,14 @@ pub fn applies(s: &mut Step<'_, '_>) -> Next {
 fn carried(
     s: &mut Step<'_, '_>,
     data: Value,
-    pasted: Option<[Value; 3]>,
+    pasted: Option<[Value; 4]>,
     is_plain: bool,
 ) -> [Value; 2] {
     let (Some(pasted), false) = (pasted, is_plain) else {
         return [data, Value::NULL];
     };
-    let forms = [("text/plain", pasted[0]), ("text/html", pasted[1])];
-    let forms = forms.into_iter().filter(|of| of.1 != Value::NULL);
-    let whole = |of: Value| text::whole(s.interpreter.store, s.mem, of).to_string();
-    let forms: Vec<_> = forms.map(|(kind, of)| (kind, whole(of))).collect();
-    let forms: Vec<_> = forms.iter().map(|(kind, of)| (*kind, &of[..])).collect();
-    let made = data_transfer::with(s.interpreter, s.mem, &forms);
+    let [plain, html, _, picture] = pasted;
+    let made = data_transfer::with(s.interpreter, s.mem, [plain, html, picture]);
     [Value::NULL, Value::object(made)]
 }
 
@@ -830,10 +826,10 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
         data => data,
     };
     let mut nodes = Vec::new();
-    // What a paste brings: the text, the markup as it came, and what is left of that, or null for what there is none of.
+    // What a paste brings: the text, the markup as it came, what goes in of that, and the bytes of a picture, or null for what there is none of.
     let pasted = (kind == Kind::Paste).then(|| {
         let cells = *s.mem.get(Row::at(data)).cells;
-        [0, 1, 2].map(|at| cells.get(s.mem, at).expect("three forms"))
+        [0, 1, 2, 3].map(|at| cells.get(s.mem, at).expect("each form"))
     });
     let data = pasted.map_or(data, |forms| forms[0]);
     let mut given = match (data, kind) {
@@ -966,9 +962,9 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                 let at = Value::object(at.unwrap_or(host));
                 return s.run(dispatch, [event, at, Value::int(OUTSIDE)], GOT, BEGINS);
             }
-            // A look that is given to a text is told of though the text had it.
-            let is_told =
-                matches!(kind, Kind::InsertHtml) || kind.gives_look() && chosen[0] != chosen[1];
+            // A look that is given to a text is told of though the text had it, and a paste that brought a picture to a host of texts.
+            let is_told = matches!(kind, Kind::InsertHtml | Kind::Paste)
+                || kind.gives_look() && chosen[0] != chosen[1];
             let is_quiet = plan.changes.is_empty() && !is_told;
             if !plan.did || is_quiet {
                 if plan.did {

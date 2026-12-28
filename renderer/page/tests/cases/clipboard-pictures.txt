@@ -1,0 +1,86 @@
+# Google Chrome for Testing 159.0.8154.112
+a text for a picture: DataError Failed to execute 'write' on 'Clipboard': Failed to read or decode ClipboardItemData for type image/png.
+bytes that are no picture: DataError Failed to execute 'write' on 'Clipboard': Failed to read or decode ClipboardItemData for type image/png.
+nothing for a picture: DataError Failed to execute 'write' on 'Clipboard': Failed to read or decode ClipboardItemData for type image/png.
+a picture of another type: NotAllowedError Failed to execute 'write' on 'Clipboard': Type image/png does not match the blob's type image/jpeg
+a picture that ends too soon: DataError Failed to execute 'write' on 'Clipboard': Failed to read or decode ClipboardItemData for type image/png.
+a gif that says it is a png: undefined
+a jpeg: NotAllowedError Failed to execute 'write' on 'Clipboard': Type image/jpeg not supported on write.
+writes a picture: undefined
+read item of image/png
+its image/png: image/png:PNG 3x2 8 6
+writes an opaque one: undefined
+read item of image/png
+its image/png: image/png:PNG 4x5 8 2
+another object each time: true
+as it is: NotAllowedError Failed to execute 'read' on 'Clipboard': The unsanitized type image/png is not supported.
+the text: ""
+a picture alone: undefined
+paste at host: Files; file image/png; 1 image.png image/png true true true
+the same false true false true true true
+entry undefined null
+of the last null null
+its file image/png:PNG 3x2 8 6 true
+later null Files 0  0 ["","",""]
+a picture with a text: undefined
+paste at host: text/plain,Files; string text/plain,file image/png; 1 image.png image/png true true true
+the same false true false true true true
+entry undefined null
+of the last null ["",""]
+its file image/png:PNG 5x2 8 6 true
+later null text/plain,Files 0  0 ["","",""]
+a picture alone again: undefined
+paste at host: Files; file image/png; 1 image.png image/png true true true
+the same false true false true true true
+entry undefined null
+of the last null ["",""]
+its file image/png:PNG 6x2 8 6 true
+later null Files 0  0 ["","",""]
+paste at rich: Files; file image/png; 1 image.png image/png true true true
+the same false true false true true true
+entry undefined null
+of the last null ["",""]
+beforeinput insertFromPaste null Files; file image/png; 1 
+textInput  "" undefined undefined
+input insertFromPaste null Files; file image/png; 1 
+ab<img src="data:image/png;BYTES" alt="">
+its file image/png:PNG 6x2 8 6 true
+later null Files 0  0 ["","",""]
+paste at plain: Files; file image/png; 1 image.png image/png true true true
+the same false true false true true true
+entry undefined null
+of the last null ["",""]
+beforeinput insertFromPaste null null null
+textInput  "" undefined undefined
+input insertFromPaste null null null
+cd
+its file image/png:PNG 6x2 8 6 true
+later null Files 0  0 ["","",""]
+paste at field: Files; file image/png; 1 image.png image/png true true true
+the same false true false true true true
+entry undefined null
+of the last null ["",""]
+beforeinput insertFromPaste null null null
+textInput  "" undefined undefined
+input insertFromPaste null null null
+its file image/png:PNG 6x2 8 6 true
+later null Files 0  0 ["","",""]
+a picture with markup: undefined
+paste at rich: text/plain,text/html,Files; string text/plain,string text/html,file image/png; 1 image.png image/png true true true
+the same false true false true true true
+entry undefined null
+of the last null ["",""]
+beforeinput insertFromPaste null text/plain,text/html,Files; string text/plain,string text/html,file image/png; 1 <html><head></head><body><b>m</b></body></html>
+textInput  "" undefined undefined
+input insertFromPaste null text/plain,text/html,Files; string text/plain,string text/html,file image/png; 1 <html><head></head><body><b>m</b></body></html>
+ab<img src="data:image/png;BYTES" alt=""><b>m</b>
+its file image/png:PNG 7x2 8 6 true
+later null text/plain,text/html,Files 0  0 ["","",""]
+beforeinput historyUndo null null null
+input historyUndo null null null
+ab<img src="data:image/png;BYTES" alt="">
+all three item of text/plain,text/html,image/png
+its text/plain: text/plain:n
+its text/html: text/html:<b>m</b>
+its image/png: image/png:PNG 7x2 8 6
+done

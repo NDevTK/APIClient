@@ -1475,9 +1475,10 @@ impl Solving {
     }
 
     /// HTML §6.4.1 "transient activation" by what the person did here, whatever the page says of it.
-    pub fn is_active(&self, page: PageId) -> bool {
+    /// When the person did in the page what it is active by.
+    pub fn active_since(&self, page: PageId) -> Option<Instant> {
         let pressed = self.pages.get(&page).and_then(|page| page.pressed);
-        pressed.is_some_and(|at| at.elapsed() < ACTIVE)
+        pressed.filter(|at| at.elapsed() < ACTIVE)
     }
 
     /// The page asked for another in its place.

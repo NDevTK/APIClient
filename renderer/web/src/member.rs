@@ -529,6 +529,10 @@ pub trait Images {
     fn glyph(&self, of: &fonts::Picture) -> Option<(u32, [u32; 2])>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
+    /// The first picture of a file all of whose bytes are there, which has no number here.
+    fn whole(&self, _file: Vec<u8>) -> Option<Pixels> {
+        None
+    }
     /// What a file of sound or video says of itself.
     fn played(&self, _file: &[u8]) -> Option<Played> {
         None
@@ -1259,7 +1263,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let clipboard_writes = machine(
         &mut tables,
         "clipboard_writes",
-        3,
+        4,
         crate::editing::clipboard_promise::has_form,
     );
     let clipboard_type = machine(
@@ -1428,7 +1432,7 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::editing::sanitized::CELLS,
         crate::editing::sanitized::sanitizes,
     );
-    let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
+    let pastes = machine(&mut tables, "pastes", 3, crate::editing::clipboard::pastes);
     let selection_scrolls = machine(
         &mut tables,
         "selection_scrolls",

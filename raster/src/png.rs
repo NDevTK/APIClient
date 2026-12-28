@@ -4,7 +4,7 @@
 //! picture; and JPEG and WebP. The next diff builds: that choice and those codes, measured. Absence shows as: a file that shows the same
 //! and is longer, and `image/png` where a page asked for another kind.
 
-use raster::Pixel;
+use crate::tile::{Pixel, straight};
 
 /// The bits of a block, the lowest of each byte first.
 #[derive(Default)]
@@ -72,11 +72,10 @@ const LONGEST: usize = 258;
 const WINDOW: usize = 32768;
 const PLACES: usize = 1 << 15;
 
-/// RFC 1951, in one block of the fixed codes: at each place the last one with the same three bytes is tried.
-fn deflated(data: &[u8]) -> Vec<u8> {
-    let mut bits = Bits::default();
-    bits.put(0b011, 3);
-    let mut last = vec![usize::MAX; PLACES];
+/// A block of the fixed codes: at each place the last one with the same three bytes is tried, which is in the same block.
+fn block(bits: &mut Bits, last: &mut [usize], data: &[u8], is_last: bool) {
+    bits.put(u32::from(is_last) | 0b010, 3);
+    last.fill(usize::MAX);
     let place = |at: usize| {
         let word = u32::from_le_bytes([data[at], data[at + 1], data[at + 2], 0]);
         (word.wrapping_mul(0x9E37_79B1) >> 17) as usize
@@ -102,13 +101,10 @@ fn deflated(data: &[u8]) -> Vec<u8> {
         at += length;
     }
     bits.symbol(256);
-    bits.put(0, 7);
-    bits.bytes
 }
 
 /// RFC 1950 §8.
-fn adler(data: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
+fn adler([mut a, mut b]: [u32; 2], data: &[u8]) -> [u32; 2] {
     // So many are added before one has to be taken from.
     for part in data.chunks(5552) {
         for byte in part {
@@ -117,52 +113,113 @@ fn adler(data: &[u8]) -> u32 {
         }
         (a, b) = (a % 65521, b % 65521);
     }
-    b << 16 | a
+    [a, b]
 }
 
-/// PNG §D: the check of a chunk.
-fn check(parts: [&[u8]; 2]) -> u32 {
-    let step = |crc: u32, byte: &u8| {
-        let mut crc = crc ^ u32::from(*byte);
-        for _ in 0..8 {
+/// PNG §D: what each byte makes of the check of a chunk.
+const CHECKS: [u32; 256] = {
+    let mut all = [0; 256];
+    let mut at = 0;
+    while at < 256 {
+        let mut crc = at as u32;
+        let mut bit = 0;
+        while bit < 8 {
             crc = crc >> 1 ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+            bit += 1;
         }
-        crc
-    };
-    !parts.concat().iter().fold(!0, step)
-}
+        all[at] = crc;
+        at += 1;
+    }
+    all
+};
 
 fn chunk(file: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    let step = |crc: u32, byte: &u8| crc >> 8 ^ CHECKS[(crc as u8 ^ byte) as usize];
     file.extend((data.len() as u32).to_be_bytes());
     file.extend(kind);
     file.extend(data);
-    file.extend(check([kind, data]).to_be_bytes());
+    let check = !kind.iter().chain(data).fold(!0, step);
+    file.extend(check.to_be_bytes());
+}
+
+/// A file that is made of some rows after the others.
+pub struct Encoder {
+    file: Vec<u8>,
+    size: [usize; 2],
+    /// Its pixels say no alpha, for a picture that lets nothing through.
+    is_opaque: bool,
+    rows: usize,
+    above: Vec<u8>,
+    bits: Bits,
+    last: Vec<usize>,
+    sum: [u32; 2],
+}
+
+impl Encoder {
+    pub fn new(size: [u32; 2], is_opaque: bool) -> Encoder {
+        let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = size.map(u32::to_be_bytes).concat();
+        header.extend([8, if is_opaque { 2 } else { 6 }, 0, 0, 0]);
+        chunk(&mut file, b"IHDR", &header);
+        let size = size.map(|side| side as usize);
+        let mut bits = Bits::default();
+        bits.bytes.extend([0x78, 0x01]);
+        Encoder {
+            file,
+            size,
+            is_opaque,
+            rows: 0,
+            above: vec![0; size[0] * if is_opaque { 3 } else { 4 }],
+            bits,
+            last: vec![usize::MAX; PLACES],
+            sum: [1, 0],
+        }
+    }
+
+    /// The rows after those that it has, of pixels that are multiplied by their alpha.
+    pub fn rows(&mut self, pixels: &[Pixel]) {
+        let [width, height] = self.size;
+        let (rows, rest) = (pixels.len() / width, pixels.len() % width);
+        assert!(rest == 0 && rows <= height - self.rows, "rows of the size");
+        self.rows += rows;
+        // Each byte is written as what it is more than that above it: filter type 2.
+        let mut data = Vec::with_capacity(rows * (self.above.len() + 1));
+        let parts = if self.is_opaque { 3 } else { 4 };
+        for row in pixels.chunks_exact(width) {
+            data.push(2);
+            for (pixel, above) in row.iter().zip(self.above.chunks_exact_mut(parts)) {
+                let pixel = straight(*pixel);
+                data.extend(pixel.iter().zip(&*above).map(|(v, of)| v.wrapping_sub(*of)));
+                above.copy_from_slice(&pixel[..parts]);
+            }
+        }
+        self.sum = adler(self.sum, &data);
+        let is_last = self.rows == height;
+        block(&mut self.bits, &mut self.last, &data, is_last);
+        if is_last {
+            self.bits.put(0, 7);
+            let [a, b] = self.sum;
+            self.bits.bytes.extend((b << 16 | a).to_be_bytes());
+        }
+        chunk(
+            &mut self.file,
+            b"IDAT",
+            &std::mem::take(&mut self.bits.bytes),
+        );
+    }
+
+    /// The file, once it has every row.
+    pub fn file(mut self) -> Option<Vec<u8>> {
+        (self.rows == self.size[1]).then(|| {
+            chunk(&mut self.file, b"IEND", &[]);
+            self.file
+        })
+    }
 }
 
 /// The file of pixels that are multiplied by their alpha.
-pub fn encoded([width, height]: [i32; 2], pixels: &[Pixel]) -> Vec<u8> {
-    let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
-    let mut header = [width as u32, height as u32].map(u32::to_be_bytes).concat();
-    header.extend([8, 6, 0, 0, 0]);
-    chunk(&mut file, b"IHDR", &header);
-    // Each byte is written as what it is more than that above it: filter type 2.
-    let mut data = Vec::with_capacity(pixels.len() * 4 + height as usize);
-    let mut above = vec![0; width as usize * 4];
-    for row in pixels.chunks(width as usize) {
-        let row = row.iter().map(|pixel| crate::straight(*pixel));
-        let row: Vec<u8> = row.flatten().collect();
-        data.push(2);
-        data.extend(
-            row.iter()
-                .zip(&above)
-                .map(|(v, above)| v.wrapping_sub(*above)),
-        );
-        above = row;
-    }
-    let mut body = vec![0x78, 0x01];
-    body.extend(deflated(&data));
-    body.extend(adler(&data).to_be_bytes());
-    chunk(&mut file, b"IDAT", &body);
-    chunk(&mut file, b"IEND", &[]);
-    file
+pub fn encoded(size: [i32; 2], pixels: &[Pixel], is_opaque: bool) -> Vec<u8> {
+    let mut of = Encoder::new(size.map(|side| side as u32), is_opaque);
+    of.rows(pixels);
+    of.file().expect("it was given every row")
 }
