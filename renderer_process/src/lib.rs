@@ -144,6 +144,21 @@ fn say_moves(document: Number, of: &mut Document<'_>) {
     }
 }
 
+/// Has the drawing thread say when it is done with what somebody waits for: `Input::Draws`.
+fn asks_drawn(
+    requests: &Requests,
+    page: Number,
+    of: &mut Document<'_>,
+    draw: Option<&Sender<Draws>>,
+) {
+    for (document, number, at) in of.is_drawn() {
+        let told = Draws::Asks(requests.document(page, document), number, at);
+        let draw = draw.expect("a visit is given memory to draw in");
+        draw.send(told)
+            .expect("the drawing thread never ends first");
+    }
+}
+
 /// Runs the documents within `most` bytes of memory.
 fn solves(
     from: &Receiver<Hears>,
@@ -398,6 +413,7 @@ fn solves(
                             .expect("the drawing thread never ends first");
                         say_moves(*number, of);
                     }
+                    asks_drawn(&requests, *number, of, draw);
                 }
                 let Some(document) = running.pop_front() else {
                     faces::asks(&mut faces.table()).iter().for_each(say);
@@ -406,6 +422,7 @@ fn solves(
                 let of = documents.get_mut(&document).expect("it was committed");
                 let quantum = if of.is_visits() { VISITS } else { QUANTUM };
                 let waits = of.turn(quantum, &mut |said| say(&said.of(document)));
+                asks_drawn(&requests, document, of, draw);
                 // Each request behind what the page did before it: a cookie that it set, or an address that it took.
                 let asks = of.asks();
                 let mut did = of.did().into_iter();

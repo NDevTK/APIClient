@@ -413,6 +413,8 @@ struct Visited {
     hides: Option<Hides>,
     /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
     frames: VecDeque<(Document, Frame)>,
+    /// What it said to `Input::Draws`: the number of the asking, and that of the frame.
+    drawn: Vec<(Document, u32, u32)>,
     /// What each request that the solver made was asked for, by its number.
     asked: BTreeMap<u32, AskedFor>,
     /// The style sheets and scripts that each of the renderers was given, by whether it is the visit's and by the number of its request.
@@ -1294,6 +1296,7 @@ impl Solving {
             is_left_so: false,
             hides: None,
             frames: VecDeque::new(),
+            drawn: Vec::new(),
             asked: BTreeMap::new(),
             namers: BTreeMap::new(),
             fates: BTreeMap::new(),
@@ -1606,6 +1609,21 @@ impl Solving {
                 wants: sees.wants(),
             });
         }
+    }
+
+    /// The window wants to know which frame has the document as it is now: `is_drawn` says it, under this number.
+    pub fn draws(&mut self, (page, document): Root, number: u32) {
+        self.tells(page, document, Input::Draws { number });
+    }
+
+    /// What was asked by `draws` and is answered since this was asked last.
+    pub fn is_drawn(&mut self) -> Vec<(Root, u32, u32)> {
+        let mut all = Vec::new();
+        for (id, page) in &mut self.pages {
+            let own = page.drawn.drain(..);
+            all.extend(own.map(|(of, number, frame)| ((*id, of), number, frame)));
+        }
+        all
     }
 
     /// The person does this to the document of a tab, now. Whether there is a visit that takes it.
@@ -3181,6 +3199,14 @@ impl Visited {
             }
             Event::Said(ToHost::Drawn { document, frame }) => {
                 self.frames.push_back((document, frame));
+                return None;
+            }
+            Event::Said(ToHost::IsDrawn {
+                document,
+                number,
+                frame,
+            }) => {
+                self.drawn.push((document, number, frame));
                 return None;
             }
             Event::Said(ToHost::Socket { request, says }) => {

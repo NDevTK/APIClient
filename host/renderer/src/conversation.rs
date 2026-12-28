@@ -374,6 +374,7 @@ impl Conversation {
             | ToHost::Cancel { .. }
             | ToHost::Taken { .. }
             | ToHost::Moves { .. }
+            | ToHost::IsDrawn { .. }
             | ToHost::FrameGone { .. }
             | ToHost::FrameSized { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
@@ -504,7 +505,7 @@ impl Conversation {
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
-                ToHost::Moves { document, .. } => {
+                ToHost::Moves { document, .. } | ToHost::IsDrawn { document, .. } => {
                     self.judge(document, &message)?;
                     self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
@@ -682,7 +683,8 @@ impl Conversation {
                 ToHost::Gap { .. }
                 | ToHost::FrameGone { .. }
                 | ToHost::FrameSized { .. }
-                | ToHost::Moves { .. },
+                | ToHost::Moves { .. }
+                | ToHost::IsDrawn { .. },
             ) => Ok(()),
             (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))

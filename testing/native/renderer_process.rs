@@ -16,7 +16,7 @@ use apiclient_messages::records::{
 };
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Area, Delta, Did, How, Item, Opens, Owner, Size, Target, Window, Zoom,
+    Area, Delta, Did, How, Input, Item, Opens, Owner, Size, Target, Window, Zoom,
 };
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, Filter, List, Mode, On, Paths,
@@ -1234,6 +1234,26 @@ fn a_page_is_drawn_where_it_is_wanted() {
         (frame.number, pixels),
         (5, vec![BLUE, BLUE, BLUE, BLUE, GREEN])
     );
+    // Who asks hears which frame has the page as it is by then, also where that is there already.
+    heard.renderer.say(&ToRenderer::Input {
+        document: Document(1),
+        at: 6000,
+        input: Input::Draws { number: 7 },
+    });
+    heard.renderer.say(&ToRenderer::Solve {
+        document: Document(1),
+        work: WORK,
+        memory: u64::MAX,
+        at: 6000,
+    });
+    let said = loop {
+        match heard.next() {
+            Event::Said(ToHost::IsDrawn { number, frame, .. }) => break [number, frame],
+            Event::Said(ToHost::Resting { .. } | ToHost::Moves { .. }) => {}
+            event => panic!("{event:?}"),
+        }
+    };
+    assert_eq!(said, [7, 5]);
     heard.end();
 }
 
