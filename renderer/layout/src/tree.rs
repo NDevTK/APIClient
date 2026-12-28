@@ -527,6 +527,17 @@ impl Boxes {
         way.last()?.of.is_none().then_some(way)
     }
 
+    /// The elements and the texts whose place is in the box of an element, in no order of theirs.
+    pub fn placed(&self, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> + '_ {
+        let all = self
+            .rows
+            .get(r)
+            .into_iter()
+            .flat_map(|row| row.placed.iter());
+        let is_in = move |of: &&Ref<Node>| self.places.get(**of).is_some_and(|at| at.of == r);
+        all.copied().filter(move |of| is_in(&of))
+    }
+
     /// The items of the lines around a node that are its own.
     pub fn items(&self, r: Ref<Node>) -> Option<Range<u32>> {
         let (first, last) = self.places.get(r)?.items?;

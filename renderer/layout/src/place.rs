@@ -80,6 +80,8 @@ pub struct Own<'a> {
     pub by: Point,
     /// Of one that sticks, what its insets are shares of.
     pub port: Point,
+    /// How far it was moved to stick.
+    pub stuck: Point,
 }
 
 /// What moves a box that sticks: css-position-3 §3.4 Scroll Position of Sticky Positioned Boxes. All of it is on the page.
@@ -609,6 +611,11 @@ impl<'a> Laid<'a> {
                 if from > end || to < start || start == end {
                     continue;
                 }
+                // All of it is where the line has it, however wide its letters are.
+                if from <= start && to >= end && from < to {
+                    full.push(rect([at, size]));
+                    continue;
+                }
                 let (from, to) = (from.max(start), to.min(end));
                 let widths = advances(style, &texts.of.units, piece.units());
                 let widths = widened(texts.lines, start, widths);
@@ -778,6 +785,7 @@ impl<'a> Laid<'a> {
             around: inner(own.style, own.fragment),
             by,
             port: own.port,
+            stuck: Point::default(),
         };
         Some((content, by))
     }
@@ -804,6 +812,7 @@ impl<'a> Laid<'a> {
             around: away.around,
             by: away.at,
             port: self.run.room(),
+            stuck: Point::default(),
         })
     }
 
@@ -879,6 +888,7 @@ impl<'a> Laid<'a> {
             at: corner,
             around: self.run.port(),
             by: corner,
+            stuck: Point::default(),
             within: self.outside(self.mem.get(r).owner()),
             depth: 0,
         };
@@ -970,6 +980,7 @@ impl<'a> Laid<'a> {
             around: stand.around,
             by: stand.by,
             port: stand.within.port[1],
+            stuck: stand.stuck,
         }
     }
 
@@ -1017,6 +1028,7 @@ impl<'a> Laid<'a> {
             at: moved(origin, away.at),
             around: away.around,
             by: away.at,
+            stuck: Point::default(),
             within,
             depth,
         })
@@ -1037,19 +1049,26 @@ impl<'a> Laid<'a> {
         }
     }
 
+    /// What the styles of an element turn its box by, from its corner. An anonymous one has none, and one in a drawing has another.
+    pub fn turned(self, of: Ref<Node>, style: &BoxStyle, fragment: &Fragment) -> Option<Flat> {
+        if style.is_anonymous || style.is_drawn || style.holds != Holds::All {
+            return None;
+        }
+        let matrix = transform::of(&(self.style)(of), fragment.size.map(LayoutUnit::pixels))?;
+        Some(matrix.flat())
+    }
+
     /// The transform of an element's own box, which stands `by` so far from what is around it. An anonymous one has none.
     fn stage(self, own: &Own<'_>, of: Ref<Node>) -> Option<Stage> {
         let Own {
             style, fragment, ..
         } = own;
-        if style.is_anonymous || style.holds != Holds::All || self.is_resting {
+        if self.is_resting {
             return None;
         }
-        let map = match style.is_drawn {
+        let map = match style.is_drawn && !style.is_anonymous && style.holds == Holds::All {
             true => (self.drawn)(self, of, own.around[1])?,
-            false => {
-                transform::of(&(self.style)(of), fragment.size.map(LayoutUnit::pixels))?.flat()
-            }
+            false => self.turned(of, style, fragment)?,
         };
         let (at, by) = (own.area[0], own.by.map(LayoutUnit::pixels));
         Some(Stage {
@@ -1126,13 +1145,15 @@ impl<'a> Laid<'a> {
     ) -> Stand<'a> {
         let (origin, within) = self.inside(&from, of);
         let style = &self.contents.get(id).style;
-        let at = within.stuck(style, fragment.size, moved(origin, by));
+        let flows = moved(origin, by);
+        let at = within.stuck(style, fragment.size, flows);
         Stand {
             id,
             fragment,
             at,
             around: inner(&self.contents.get(from.id).style, from.fragment),
             by: [at[0] - origin[0], at[1] - origin[1]],
+            stuck: [at[0] - flows[0], at[1] - flows[1]],
             within,
             depth,
         }
@@ -1155,6 +1176,7 @@ struct Stand<'a> {
     /// As in `Own`.
     around: Area,
     by: Point,
+    stuck: Point,
     /// What it is in.
     within: Within,
     /// How many transforms are around it.
