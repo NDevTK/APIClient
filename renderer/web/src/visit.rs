@@ -701,7 +701,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => picker::is_shown(interpreter, mem, number, (window, document), size),
         Changed::PickerRefused(number) => picker::is_refused(interpreter, mem, number),
         Changed::Stops(window) => at_root(interpreter, mem, window, |interpreter, mem| {
-            tasks::queue(interpreter, mem, web(interpreter.store).stop, []);
+            tasks::queue_of_person(interpreter, mem, web(interpreter.store).stop, []);
         }),
         Changed::Chosen(number, files) => file_chooser::chosen(interpreter, mem, number, files),
         Changed::Retires(window @ picker::WINDOWS..) => picker::retires(interpreter, mem, window),

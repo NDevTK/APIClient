@@ -1,6 +1,9 @@
 //! What the person does to the visit comes to the page at its moment, however far the page is and whatever it waits for.
 
-use renderer_solver::{Answer, Came, Explorer, Input, Reply, Visit, Waits, Window};
+use renderer_faces::Shared;
+use renderer_solver::{
+    Act, Answer, Came, Explorer, Input, Keys, Pointer, Reply, Visit, Waits, Window,
+};
 
 const PAGE: &str = "<!doctype html><script>
 addEventListener('resize', () => print(innerWidth, Math.floor(performance.now())));
@@ -54,6 +57,13 @@ fn an_input_has_its_moment_among_timers_and_answers() {
     let mut page = opened(&store);
     assert_eq!(runs(&mut page), Waits::Time(20.0));
     page.does(10.0, wide(500));
+    page.clock(12.0);
+    let Waits::Time(frame) = runs(&mut page) else {
+        panic!("a frame is due");
+    };
+    assert_eq!(frame.floor(), 16.0);
+    page.clock(17.0);
+    assert_eq!(runs(&mut page), Waits::Time(20.0));
     page.does(25.0, wide(600));
     page.clock(29.0);
     // A server that has not answered holds no timer up.
@@ -68,14 +78,23 @@ fn an_input_has_its_moment_among_timers_and_answers() {
     assert_eq!(runs(&mut page), Waits::Nothing);
     // The page has nothing left to do, and stands yet.
     page.does(1000.0, wide(700));
-    page.clock(2000.0);
+    page.clock(1010.0);
+    let Waits::Time(frame) = runs(&mut page) else {
+        panic!("a frame is due");
+    };
+    page.clock(frame);
     assert_eq!(runs(&mut page), Waits::Nothing);
-    // What is said late comes late.
-    page.does(1010.0, wide(800));
+    // What is said late comes late, and the clock that the page sees is the person's.
+    page.clock(2000.0);
+    page.does(1030.0, wide(800));
+    let Waits::Time(frame) = runs(&mut page) else {
+        panic!("a frame is due");
+    };
+    page.clock(frame + 100.0);
     assert_eq!(runs(&mut page), Waits::Nothing);
     let printed = &page.ended.last().expect("it rested").printed;
     let expected = [
-        "500 16", "timer", "answer", "600 33", "last", "700 1016", "800 1033",
+        "500 17", "timer", "600 59", "answer", "last", "700 1016", "800 2116",
     ];
     assert_eq!(printed[..], expected);
 }
@@ -95,7 +114,88 @@ fn an_answer_comes_behind_what_was_told_before() {
     page.does(30.6, wide(500));
     page.came(0, answer());
     page.clock(500.0);
+    runs(&mut page);
+    page.clock(600.0);
     assert_eq!(runs(&mut page), Waits::Nothing);
     let printed = &page.ended.last().expect("it rested").printed;
     assert_eq!(printed[..], ["500"]);
+}
+
+/// A page that has all of its frames do much, and that goes on with its own work by messages, a little by each.
+const BUSY: &str =
+    "<!doctype html><button style='position: fixed; inset: 0; width: 100px'></button><script>
+const burn = (n) => { for (let i = 0; i < n; i++); };
+let frames = 0, slices = 0, at = 0;
+const { port1, port2 } = new MessageChannel();
+port1.onmessage = () => { burn(1000); slices++; port2.postMessage(0); };
+port2.postMessage(0);
+requestAnimationFrame(function frame() { burn(20000); frames++; requestAnimationFrame(frame); });
+
+addEventListener('pointerdown', () => {
+  fetch('pressed');
+  [frames, slices] = [0, 0];
+  requestAnimationFrame(() => fetch('shown?' + slices));
+});
+addEventListener('pointerup', () => fetch('released?' + [frames, slices]));
+</script>";
+
+/// Time goes by as the page works: so much of it a millisecond.
+const RATE: u32 = 1000;
+
+/// What a person presses comes before all else that the page has to do, with the frame that shows it; and behind a frame that took long the
+/// page's own work has as long.
+#[test]
+fn a_busy_page_answers_and_comes_to_its_own_work() {
+    let store = renderer_page::asked_store();
+    let sources = [("location.href", "https://a.test/"), ("window.name", "")];
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&sources)
+    };
+    let mut page = Explorer::new(&store, BUSY, &visit);
+    page.measures_with(Box::new(Shared::default()));
+    let mut asked = Vec::new();
+    for at in (0..6000).map(f64::from) {
+        page.clock(at);
+        let w = page.turn(RATE);
+        if at % 250.0 == 0.0 {
+            eprintln!("ZQ {at} {w:?} since {} {:?}", page.visit_at(), page.threw);
+        }
+        for ask in page.asks() {
+            page.came(ask.number, answer());
+            let name = ask.sent.address.trim_start_matches("https://a.test/");
+            asked.push((name.to_owned(), ask.at));
+        }
+        let (act, buttons) = match at {
+            2000.0 => (Act::Press(0, 1), 1),
+            5000.0 => (Act::Release(0, 1), 0),
+            _ => continue,
+        };
+        let pointer = Pointer {
+            number: 0,
+            act,
+            at: [50.0; 2],
+            screen: [50.0; 2],
+            moved: [0.0; 2],
+            buttons,
+            keys: Keys::default(),
+        };
+        page.does(at, Input::Pointer(0, pointer));
+    }
+    let numbers = |of: &str| -> Vec<f64> {
+        let (_, numbers) = of.split_once('?').expect("it says some");
+        let numbers = numbers.split("%2C").flat_map(|of| of.split(','));
+        numbers.map(|of| of.parse().expect("a number")).collect()
+    };
+    let [(first, pressed), (second, shown), (third, _)] = &asked[..] else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(first, "pressed");
+    assert!(second.starts_with("shown") && third.starts_with("released"));
+    panic!(
+        "{asked:?} {} {} {:?}",
+        pressed - 2000.0,
+        shown - pressed,
+        numbers(third)
+    );
 }
