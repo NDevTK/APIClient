@@ -132,7 +132,7 @@ setInterval(watch, 200).unref();
 
 /* The size of the pictures, which begin below the host's toolbar. */
 const [WIDTH, HEIGHT] = [800, 600];
-const WINDOW = ['--scripted-window', '-'];
+const WINDOW = ['--scripted-window', '-', `--window-size=${WIDTH},${TOP + HEIGHT}`];
 const SECONDS = { short: 10, long: 60 };
 /* The browser at `url` in a profile of its own, until it ends: `heard` is given each record of the host's log and what it may do then, and
  * `ended` the profile before it is deleted. */
@@ -147,9 +147,8 @@ function browse(url, long, args, heard, ended = () => {}) {
     const limit = setTimeout(() => close('TIMEOUT'), SECONDS[long ? 'long' : 'short'] * 1000);
     const settled = [];
     const page = { close, later: (ms, act) => settled.push(setTimeout(act, ms)), profile, act: (line) => { if (!end) host.stdin.write(line + '\n'); } };
-    // The panel beside the page closes, so that the page has the window's whole width.
     pages.set(home, page);
-    if (args.length) for (const act of ['key F12 F12 123', `resize ${WIDTH} ${TOP + HEIGHT}`, `look 0 ${TOP} ${WIDTH} ${HEIGHT}`]) page.act(act);
+    if (args.length) page.act(`look 0 ${TOP} ${WIDTH} ${HEIGHT}`);
     host.stdin.on('error', () => { /* it ended, which `close` reads */ });
     host.stderr.on('data', (d) => {
       const lines = (last + d).split('\n');
