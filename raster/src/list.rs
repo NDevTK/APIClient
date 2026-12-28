@@ -334,10 +334,12 @@ impl<L: Deref<Target = List>> Picture<L> {
     /// One whose patterns were drawn before.
     pub(crate) fn of_swatch(list: L, area: Area, album: Arc<Album>, drawn: Drawn) -> Picture<L> {
         let bounds = moves::all_bounds(&list);
+        let filters = Self::filters_of(&list, area);
+        let backdrops = Self::behind_all(&list, area);
         Picture {
-            filters: Self::filters_of(&list, area),
-            backdrops: Self::behind_all(&list, area),
-            extents: list.extents(&bounds),
+            extents: list.extents(&bounds, &filters, &backdrops),
+            filters,
+            backdrops,
             bounds,
             list,
             area,
@@ -774,37 +776,38 @@ impl List {
 
     /// The rectangle around what each group shows, by those around its runs. None where it is not known, or changes what is beside it. A
     /// group in it that is a mask only takes from it.
-    fn extents(&self, bounds: &[Option<Rect>]) -> Vec<Option<Rect>> {
-        let is_known = |of: &Group| {
-            !of.mode.reaches_outside() && of.filters.is_none() && of.backdrop.is_none()
-        };
-        let mut all: Vec<Option<Rect>> = Vec::with_capacity(self.groups.len());
-        let mut has: Vec<bool> = vec![false; self.groups.len()];
-        for of in &self.groups {
-            all.push(is_known(of).then(Rect::default));
-        }
+    fn extents(
+        &self,
+        bounds: &[Option<Rect>],
+        filters: &[Option<filter::Made>],
+        backdrops: &[Option<Behind>],
+    ) -> Vec<Option<Rect>> {
+        let with = |one: Option<Rect>, other: Option<Rect>| Some(one?.with(other?));
+        let mut all = vec![Some(Rect::NOTHING); self.groups.len()];
         for (run, bounds) in self.runs.iter().zip(bounds) {
-            for at in self.chain(run.place.group) {
-                let at = at as usize;
-                if self.groups[at].mode.reaches_outside() {
-                    break;
-                }
-                all[at] = match (all[at], bounds) {
-                    (Some(_), Some(bounds)) if !has[at] => Some(*bounds),
-                    (Some(own), Some(bounds)) => Some(own.with(*bounds)),
-                    _ => None,
-                };
-                has[at] = true;
+            if let Some(group) = run.place.group {
+                all[group as usize] = with(all[group as usize], *bounds);
             }
         }
-        // What has one that is not known is not known.
-        for at in (0..self.groups.len()).rev() {
-            let own = &self.groups[at];
-            if !own.mode.reaches_outside()
-                && all[at].is_none()
-                && let Some(parent) = own.parent
-            {
-                all[parent as usize] = None;
+        // Each is behind the one around it.
+        for (at, group) in self.groups.iter().enumerate().rev() {
+            if group.mode.reaches_outside() {
+                all[at] = None;
+                continue;
+            }
+            if let Some(Some(behind)) = backdrops.get(at) {
+                all[at] = with(all[at], Some(behind.bounds.into()));
+            }
+            if let Some(Some(filter)) = filters.get(at) {
+                all[at] = all[at].and_then(|own| filter.shows(own));
+            }
+            if let Some(parent) = group.parent {
+                all[parent as usize] = with(all[parent as usize], all[at]);
+            }
+        }
+        for own in all.iter_mut().flatten() {
+            if own.left > own.right || own.top > own.bottom {
+                *own = Rect::default();
             }
         }
         all
@@ -923,11 +926,9 @@ impl Layers<'_, '_> {
         for of in &chain[same..] {
             let below = self.open.last().map_or(&*self.tile, |(_, tile)| tile);
             let filter = self.filters.get(*of as usize).and_then(Option::as_ref);
-            // Nothing of it is beside what it shows.
-            let own = self.extents[*of as usize].map(|own| near_to(own).meet(below.area));
-            let own = own.unwrap_or(below.area);
+            let own = self.shown(*of, below.area);
             let mut layer = match (filter, self.groups[*of as usize].begins_below) {
-                (Some(filter), _) => Tile::new(filter.needs(below.area)),
+                (Some(filter), _) => Tile::new(filter.needs(own)),
                 (None, true) if own == below.area => below.clone(),
                 (None, true) => below.piece(own),
                 (None, false) => Tile::new(own),
@@ -945,10 +946,18 @@ impl Layers<'_, '_> {
         }
     }
 
+    /// The part of an area that has all of what a group shows there.
+    fn shown(&self, group: u32, area: Area) -> Area {
+        let own = self.extents[group as usize].map(|own| near_to(own).meet(area));
+        own.unwrap_or(area)
+    }
+
     /// Lays the groups on what is below them until this many are left.
     fn close(&mut self, left: usize) {
         while self.open.len() > left {
             let (of, mut layer) = self.open.pop().expect("there are more than those");
+            let around = self.open.last().map_or(&*self.tile, |(_, tile)| tile).area;
+            let own = self.shown(of, around);
             let below = match self.open.last_mut() {
                 Some((_, tile)) => tile,
                 None => &mut *self.tile,
@@ -959,10 +968,10 @@ impl Layers<'_, '_> {
             if let Some(Some(filter)) = self.filters.get(of as usize) {
                 if group.mode == Mode::SrcOver && group.opacity >= 1.0 && region.mask.is_none() {
                     let [x, y] = self.origin;
-                    filter.lay(layer, below, region.area.shifted(x, y));
+                    filter.lay(layer, own, below, region.area.shifted(x, y));
                     continue;
                 }
-                layer = filter.part(layer, below.area);
+                layer = filter.part(layer, own);
             }
             if group.is_light {
                 layer
