@@ -1,11 +1,10 @@
 //! What the person does with the pointer, as events of the page: Pointer Events 4 §11.3 "Mouse Event Order" and §4.2 "Pointer Event
 //! types" and §11 "Compatibility Mapping with Mouse Events". The orders are Chrome 159's.
 //!
-//! Residual. Not covered: an image in `cursor`; a frame that is transformed, whose document has the pointer at another place; what comes under a
-//! pointer that stands still, as the page changes; setPointerCapture(); a drag, and the text that a press selects. The next diffs
-//! build: the place in the box of the container that the search for what is on top found; the look again with the frame that the page draws; a
-//! target of the pointer that a script sets; and the selection as something that is drawn. Absence shows as: a button in a frame that is
-//! turned that does nothing, a page's own image as the cursor that is an arrow, a menu that stays open under a pointer that nothing is under any more, and a slider that stops at its edge.
+//! Residual. Not covered: an image in `cursor`; what comes under a pointer that stands still, as the page changes; setPointerCapture(); and a
+//! drag of what a page has. The next diffs build: a target of the pointer that a script sets, and the look again with the frame that the page
+//! draws. Absence shows as: a page's own image as the cursor that is an arrow, a slider that stops at its edge, and a menu that stays open under
+//! a pointer that nothing is under any more.
 
 use crate::editing::key_bindings;
 use crate::editing::selection_controller::{self, Kind as Goes};
@@ -53,7 +52,8 @@ fn held(mem: &mut Mem, what: &Pointer, zoom: f64) -> Value {
         Act::Leave => (1, [0.0; 2]),
         Act::Press(button, clicks) => (2, [button, clicks].map(f64::from)),
         Act::Release(button, clicks) => (3, [button, clicks].map(f64::from)),
-        Act::Wheel(delta) => (4, delta.map(|side| side * zoom)),
+        Act::Wheel(delta, _) => (4, delta.map(|side| side * zoom)),
+        Act::Over => (5, [0.0; 2]),
     };
     let Keys {
         alt,
@@ -67,7 +67,12 @@ fn held(mem: &mut Mem, what: &Pointer, zoom: f64) -> Value {
     let numbers = numbers.chain([f64::from(what.buttons)]).map(Value::number);
     let keys = [alt, control, meta, shift].map(Value::boolean);
     let own = Value::number(what.number.into());
-    let cells: Vec<Value> = numbers.chain(keys).chain([own]).collect();
+    let scrolls = match what.act {
+        Act::Wheel(_, scrolls) => scrolls.map(|side| side * zoom),
+        _ => [0.0; 2],
+    };
+    let own = [own].into_iter().chain(scrolls.map(Value::number));
+    let cells: Vec<Value> = numbers.chain(keys).chain(own).collect();
     let cells = List::default().extend(mem, cells);
     Row::value(Row::of(mem, cells))
 }
@@ -85,6 +90,10 @@ fn elsewhere(s: &Step<'_, '_>, r: Option<Ref<Node>>) -> Option<u32> {
 
 /// Where a point of the window is in the document that the container shows.
 fn at_in(s: &mut Step<'_, '_>, container: Ref<Node>, at: [f64; 2]) -> Early<[f64; 2]> {
+    if let Some(own) = view::in_content(s, container, at)? {
+        return Ok(own);
+    }
+    // In a `foreignObject` its place is known, and not what turns it.
     let corner = view::content_corner(s, container)?.unwrap_or_default();
     Ok([0, 1].map(|axis| at[axis] - corner[axis]))
 }
@@ -115,7 +124,8 @@ fn act(s: &Step<'_, '_>) -> Pointer {
             1 => Act::Leave,
             2 => Act::Press(of[0], of[1]),
             3 => Act::Release(of[0], of[1]),
-            _ => Act::Wheel(own(pair(1))),
+            5 => Act::Over,
+            _ => Act::Wheel(own(pair(1)), own(pair(15))),
         },
         at: own(pair(3)),
         screen: pair(5),
@@ -169,7 +179,7 @@ pub fn event_of(s: &mut Step<'_, '_>, kind: &str, act: &Pointer, related: Value)
         ("relatedTarget", related),
     ];
     let home = match (kind, act.act) {
-        ("wheel", Act::Wheel(delta)) => {
+        ("wheel", Act::Wheel(delta, _)) => {
             given.extend([("deltaX", number(delta[0])), ("deltaY", number(delta[1]))]);
             Home::WheelEvent
         }
@@ -258,7 +268,7 @@ fn was_held(act: &Pointer) -> bool {
     match act.act {
         Act::Press(..) => act.buttons.count_ones() > 1,
         Act::Release(..) => true,
-        Act::Move | Act::Leave | Act::Wheel(_) => act.buttons != 0,
+        Act::Move | Act::Leave | Act::Wheel(..) | Act::Over => act.buttons != 0,
     }
 }
 
@@ -352,7 +362,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let beneath = top.map(|top| top.element);
             // What is pressed goes on beyond the edge of the window, where the pointer is on the root.
             let is_pressed = match act.act {
-                Act::Move => act.buttons != 0,
+                Act::Move | Act::Over => act.buttons != 0,
                 Act::Release(..) => true,
                 _ => false,
             };
@@ -367,7 +377,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             } else {
                 found
             };
-            let turned = found.filter(|_| matches!(act.act, Act::Wheel(_)));
+            let turned = found.filter(|_| matches!(act.act, Act::Wheel(..)));
             s.set(TURNED, turned.map_or(Value::HOLE, Value::object));
             // Nothing hears of the pointer coming or leaving by a wheel, though the page moved below it.
             let old = if turned.is_some() { found } else { old };
@@ -446,7 +456,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             pointed::set_over_part(s.mem, document, part);
             let is_off = |s: &Step<'_, '_>, r| is_off(States { store, mem: s.mem }, r);
             match (act.act, found) {
-                (Act::Leave, _) | (_, None) => {}
+                (Act::Leave | Act::Over, _) | (_, None) => {}
                 (_, Some(r)) if comes => {
                     plan.has("pointermove", r, None);
                     plan.has("mousemove", r, None);
@@ -462,7 +472,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     plan.has("pointermove", r, None);
                     plan.has("mousemove", r, None);
                 }
-                (Act::Wheel(_), Some(r)) => plan.has("wheel", r, None),
+                (Act::Wheel(..), Some(r)) => plan.has("wheel", r, None),
                 (Act::Press(button, _), Some(r)) => {
                     // Nothing is clicked on a scroll bar.
                     let pressed = if button == 0 && is_off(s, r) || bar.is_some() {
@@ -546,7 +556,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     }
                     None => None,
                 };
-                if let Act::Wheel(delta) = act.act {
+                if let Act::Wheel(_, delta) = act.act {
                     let is_its = |r: &Ref<Node>| frames::is_free(s.interpreter, s.mem, *r);
                     let is_turn = far.is_some() && !key_bindings::resizes(act.keys);
                     if let Some(r) = over.filter(|_| is_turn).filter(is_its)
@@ -761,7 +771,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             }
         }
         _ => {
-            let Act::Wheel(delta) = act.act else {
+            let Act::Wheel(_, delta) = act.act else {
                 unreachable!("only a wheel scrolls");
             };
             let at = s

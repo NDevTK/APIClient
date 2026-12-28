@@ -938,7 +938,7 @@ fn ends_by(s: &mut Step<'_, '_>, key: &str, is_alt: bool) -> bool {
 /// Whether an act of the pointer is the picker's whose realm runs, as all are but a turn of the wheel over a list, which scrolls that.
 pub fn takes(s: &Step<'_, '_>, act: &Act) -> bool {
     // A list scrolls, and so do the swatches.
-    let is_scroll = matches!(act, Act::Wheel(_)) && !matches!(panel(s), Some(Panel::Dates(_)));
+    let is_scroll = matches!(act, Act::Wheel(..)) && !matches!(panel(s), Some(Panel::Dates(_)));
     is_own(s.interpreter, s.mem) && !is_scroll && !passes(s)
 }
 
@@ -997,7 +997,7 @@ fn points_at(s: &mut Step<'_, '_>, panel: Panel, act: &Pointer) -> Next {
             Some(name) => s.mem.edit(r).clicks(name),
             None => Then::Nothing,
         },
-        (Panel::Dates(r), Act::Wheel(by)) => s.mem.edit(r).wheel(&name, by[1]),
+        (Panel::Dates(r), Act::Wheel(by, _)) => s.mem.edit(r).wheel(&name, by[1]),
         (Panel::Colours(r), Act::Press(0, _)) => s.mem.edit(r).goes_down(&name, at),
         (Panel::Colours(r), Act::Move) => s.mem.edit(r).moves(&name, at),
         (Panel::Colours(r), Act::Release(0, _)) => {

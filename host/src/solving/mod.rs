@@ -82,7 +82,7 @@ pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;
 pub use pointing::Passed;
-use pointing::{Held, Passing, Turned};
+use pointing::{Axes, Held, Passing, Turned};
 use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
@@ -362,6 +362,8 @@ struct Shown {
     /// The number of its window in its own renderer, and how large it was told that this is.
     window: Navigable,
     sizes: Window,
+    /// How its container turns it in the window of the tab.
+    axes: Axes,
     /// The send that its bytes still come of, where it is not the first of its page.
     stream: Option<u64>,
     /// Whether its container's page was told that it may have a use for the wheel: see `Input::Holds`.
@@ -1100,6 +1102,7 @@ impl Solving {
                 site: page.top_level_site,
                 window: Navigable::OWN,
                 sizes: page.opens.window.clone(),
+                axes: Axes::default(),
                 stream: page.stream,
                 is_held: true,
                 turned: Turned::default(),
@@ -1184,6 +1187,7 @@ impl Solving {
             site: Site::of_origin(document.origin()),
             window,
             sizes: sizes.clone(),
+            axes: Axes::default(),
             stream: None,
             is_held: true,
             turned: Turned::default(),
@@ -1374,6 +1378,7 @@ impl Solving {
             site: page.top_level_site.clone(),
             window: Navigable::OWN,
             sizes: page.opens.window.clone(),
+            axes: Axes::default(),
             stream: None,
             is_held: true,
             turned: Turned::default(),
@@ -1719,12 +1724,18 @@ impl Solving {
     /// The window shows this of a page, whose renderer may be gone by now.
     pub fn sees(&mut self, sees: &Sees) {
         let (page, document) = sees.of;
-        let page = self.pages.get_mut(&page);
-        if let Some(visit) = page.and_then(|page| page.visit.as_mut()) {
+        let Some(page) = self.pages.get_mut(&page) else {
+            return;
+        };
+        let wants = sees.wants();
+        if let Some(shown) = page.roots.get_mut(&document) {
+            shown.axes = Axes::of(wants.map.as_ref());
+        }
+        if let Some(visit) = &mut page.visit {
             visit.renderer.say(&ToRenderer::Shown {
                 document,
                 frame: sees.frame,
-                wants: sees.wants(),
+                wants,
             });
         }
     }
@@ -1989,7 +2000,7 @@ impl Solving {
             if self.hand.len() == Passing::MOST {
                 self.hand.pop_front();
             }
-            if let OfPointer::Wheel { by } = pointer.act {
+            if let OfPointer::Wheel { by, .. } = pointer.act {
                 self.is_turned((id, of), by);
             }
             self.hand.push_back(Passing {
@@ -2368,6 +2379,7 @@ impl Solving {
                 site: framed.top_level_site,
                 window: Navigable::OWN,
                 sizes,
+                axes: Axes::default(),
                 stream: document.stream,
                 is_held: true,
                 turned: Turned::default(),
@@ -2726,12 +2738,20 @@ impl Solving {
     }
 
     /// This document of the page has no use for a turn of the wheel, which the one around it may have. It says so of no more than the person turned.
+    ///
+    /// Residual. Not covered: a container that is made larger itself. The next diff builds: the root that a container is in, whose scale it is.
+    /// Absence shows as: a page in a scaled frame that goes too far by a wheel over a frame in it.
     pub fn turns(&mut self, page: PageId, of: Document, by: Place) {
         let shown = self.pages.get_mut(&page).and_then(|page| {
             let root = page.outer_of(of);
             page.roots.get_mut(&root)
         });
-        let Some((own, by)) = shown.and_then(|of| Some((of.window, of.turned.takes(by)?))) else {
+        let turned = shown.and_then(|of| {
+            let scale = of.axes.scale();
+            let by = Place(by.0 * scale, by.1 * scale);
+            Some((of.window, of.turned.takes(by)?))
+        });
+        let Some((own, by)) = turned else {
             return;
         };
         if let Some((page, window)) = self.windows.container(page, own) {

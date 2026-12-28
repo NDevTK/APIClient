@@ -1049,6 +1049,8 @@ fn stand_in(mode: &str) -> ! {
             tiles: List::new(vec![tile]).expect("short"),
             backdrops: List::new(Vec::new()).expect("none"),
             embeds: List::new(Vec::new()).expect("none"),
+            groups: List::new(Vec::new()).expect("none"),
+            map: None,
         };
         frame(&ToHost::Drawn {
             document,
@@ -1206,6 +1208,7 @@ fn a_page_is_drawn_where_it_is_wanted() {
             seen: part(top, bottom),
             all: part(top, bottom),
             scrollers: List::new(Vec::new()).expect("none"),
+            map: None,
         },
     };
     heard.commit(1, "http://a.test/", "", PAGE);
@@ -1231,6 +1234,7 @@ fn a_page_is_drawn_where_it_is_wanted() {
             seen: part(1024, 1280),
             all: part(0, 3200),
             scrollers: List::new(Vec::new()).expect("none"),
+            map: None,
         },
     });
     let places = [[10, 767], [10, 768], [10, 1535], [10, 1536], [10, 3100]];
@@ -1293,6 +1297,7 @@ fn what_stands_still_is_drawn_once() {
             seen: part(),
             all: part(),
             scrollers: List::new(Vec::new()).expect("none"),
+            map: None,
         },
     });
     let places = [[50, 50], [300, 50], [1050, 50], [1050, 600]];
