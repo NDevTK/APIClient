@@ -2,7 +2,7 @@
 //! What is drawn here is written to the file that the environment names `PICTURE`, to be looked at beside Chrome's.
 
 use raster::Tile;
-use raster::list::{List, Picture};
+use raster::list::{Item, List, Paint, Picture};
 use raster::path::Area;
 use renderer_base::Work;
 use renderer_faces::{Ask, Font, Question, Shared};
@@ -11,7 +11,7 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::picture::{Painting, Parts};
-use renderer_page::{Changed, Happened, Pages, Rest, Visit, Window};
+use renderer_page::{Answer, Changed, Happened, ImageFile, Pages, Rest, Visit, Window};
 use std::task::Poll;
 
 /// As large as `pictures.mjs` has them, in a window of its size.
@@ -54,6 +54,8 @@ struct Opened<'s> {
     world: World,
     faces: Shared,
     parts: Parts,
+    /// The requests that wait for an answer.
+    asks: Vec<u32>,
 }
 
 impl<'s> Opened<'s> {
@@ -84,6 +86,7 @@ impl<'s> Opened<'s> {
             world,
             faces,
             parts: Parts::default(),
+            asks: Vec::new(),
         }
     }
 
@@ -93,6 +96,7 @@ impl<'s> Opened<'s> {
             pages,
             world,
             faces,
+            asks,
             ..
         } = self;
         loop {
@@ -110,7 +114,8 @@ impl<'s> Opened<'s> {
                 }
                 Rest::Script(interpret::Rest::Outside) => answer(faces),
                 // What comes later is no part of the picture.
-                Rest::Done | Rest::Waits { requests: 0, .. } => break,
+                Rest::Done | Rest::Waits { .. } => break,
+                Rest::Ask(of) => asks.push(of.id),
                 rest => panic!("{rest:?}"),
             }
         }
@@ -123,6 +128,7 @@ impl<'s> Opened<'s> {
             world,
             faces,
             parts,
+            ..
         } = self;
         let next = world.fork();
         let old = world.switch(next);
@@ -452,6 +458,33 @@ fn a_dark_scheme_has_a_dark_ground() {
 fn the_top_layer_is_painted_over_all_else() {
     let markup = include_str!("pictures/layers.html");
     check(markup, include_str!("pictures/layers.txt"), 0);
+}
+
+/// An element out of the document asked for the file first, so that the style has no request of its own.
+#[test]
+fn a_background_is_seen_when_the_image_of_an_element_comes() {
+    let markup = "<!doctype html><style>div { background: url(https://a.test/i); height: 9px }</style><div></div>
+        <script>new Image().src = 'https://a.test/i'</script>";
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.run(&store);
+    // The frame in which the style asks.
+    opened.pages.pass(&mut opened.world, 17.0);
+    opened.run(&store);
+    let images = |opened: &mut Opened<'_>| {
+        let list = opened.painted(1 << 20);
+        let is_image =
+            |of: &(_, &Item)| matches!(of.1.paint, Paint::Image(..) | Paint::Repeated(..));
+        list.items().filter(is_image).count()
+    };
+    assert_eq!(images(&mut opened), 0);
+    let [id] = opened.asks[..] else {
+        panic!("asked for {:?}", opened.asks);
+    };
+    let file = Answer::Image(ImageFile::of([200, 9], 1));
+    opened.pages.answer(&mut opened.world, id, id, file);
+    opened.run(&store);
+    assert_eq!(images(&mut opened), 1);
 }
 
 /// Of a box that a sibling's background is over: what a replaced element shows is in front of that, and its own background is not.
