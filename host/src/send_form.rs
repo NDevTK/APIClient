@@ -3,17 +3,22 @@
 //! as the value the record holds, or empty where the run saw none, and the request is composed of what the fields hold by
 //! the one composer the detail and its copies use (request_text.rs).
 //!
-//! Named residual. Not covered: a field the page computes from another (a token's header, a signature) keeps the example it
-//! was recorded with when that other is changed, and no field names the request its value was learned from as one to repeat
-//! first. Next diff: the record's recipe re-executed with the person's inputs in its sources, the page's own code
-//! composing the request. Its absence shows as a server refusing a signed request whose body the person changed.
+//! What the page computes of a field is made again by its own code (`again`).
+//!
+//! Residual. Not covered: what the page reads for a request that its visit sent, of which no span says where it is from. The next diff builds: the
+//! record of the solver that is the same request. Absence shows as: a form of a sent request without "Compose".
+
+mod again;
 
 use apiclient_net_stack::base::json::json_reader;
 use apiclient_net_stack::base::values::Value;
 use apiclient_view::body::{ByteSpan, Encoding, Leaf, LeafKind, Node, NodeValue};
 use apiclient_view::endpoint::ObservedRequest;
-use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Example, Location, Param};
-use apiclient_view::unknown::{Span, Stands, Unknown, Why};
+use apiclient_view::identity::Identity;
+use apiclient_view::surface::{
+    ApiRow, Body, BodyContent, Domain, Example, Location, MadeBy, Param,
+};
+use apiclient_view::unknown::{Read, Span, Stands, Unknown, Why};
 
 use apiclient_window::Key;
 use url::percent;
@@ -29,6 +34,9 @@ use crate::site::Site;
 use crate::text_edit::TextEdit;
 use crate::wire_body;
 
+use again::Again;
+pub use again::Asks;
+
 /// Where a field's value stands in the record.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Place {
@@ -40,6 +48,8 @@ enum Place {
     Header(usize),
     /// A leaf of the body, by its node.
     Body(usize),
+    /// No part of the request, but of what the page's code makes one: see `again`.
+    Read,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -65,6 +75,10 @@ pub struct Field {
     pub kind: &'static str,
     /// Every other value the runs saw here.
     pub others: Vec<String>,
+    /// What the page read it from, whether it is that, whole, and whether the person set it.
+    reads: Vec<Read>,
+    is_read: bool,
+    is_set: bool,
 }
 
 impl Default for Field {
@@ -83,6 +97,9 @@ impl Default for Field {
             depth: 0,
             kind: "",
             others: Vec::new(),
+            reads: Vec::new(),
+            is_read: false,
+            is_set: false,
         }
     }
 }
@@ -155,6 +172,7 @@ pub struct Filled {
 const FIXED: &str = "written in the page's code";
 const SENT: &str = "the page sent it";
 const TYPED: &str = "what you typed";
+const COMPOSES: &str = "has the page's own code make the request again, with what you change here, the present time and the present cookies";
 
 /// `from`, where a value comes from, and that the page itself sent the one shown to this address.
 fn seen_here(from: String, sent: bool) -> String {
@@ -189,6 +207,12 @@ fn form_newlines(v: &str) -> String {
 /// The text of a value, or none where nothing stands for a part of it that is not known.
 fn known(spans: &[Span]) -> Option<String> {
     spans.iter().map(Span::value).collect()
+}
+
+/// What it was read from: see `Field::reads`.
+fn read_from(spans: &[Span]) -> (Vec<Read>, bool) {
+    let unknowns = spans.iter().filter_map(|of| of.unknown.as_ref());
+    again::reads(unknowns, spans.len())
 }
 
 /// Whether a part of it is nobody's.
@@ -275,7 +299,10 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
                 NodeValue::Bytes(spans) if text_of(n, spans).is_some() => {
                     let unknowns = || spans.iter().filter_map(|of| of.unknown.as_ref());
                     let from = unknowns().next().map(|_| Unknown::of(unknowns()));
+                    let (reads, is_read) = again::reads(unknowns(), spans.len());
                     all.fields.push(Field {
+                        reads,
+                        is_read,
                         place: Place::Body(k),
                         part: "body",
                         name,
@@ -315,7 +342,10 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
                 }
             };
             let (from, attacker) = origin_of(&leaf.spans, origin, fixed);
+            let (reads, is_read) = read_from(&leaf.spans);
             all.fields.push(Field {
+                reads,
+                is_read,
                 place: Place::Body(k),
                 part: "body",
                 name,
@@ -363,7 +393,10 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
             continue;
         };
         let (name, _, mark) = called.next().expect("the text names each unknown");
+        let (reads, is_read) = read_from(std::slice::from_ref(of));
         fields.push(Field {
+            reads,
+            is_read,
             place: Place::Path(k),
             part: "path",
             name,
@@ -386,7 +419,10 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
         });
         let mut examples = p.examples.iter().map(|e| plain_words::decoded(&e.text));
         let first = examples.next();
+        let (reads, is_read) = again::reads(p.unknown.iter(), 1);
         fields.push(Field {
+            reads,
+            is_read,
             place: Place::Param(k),
             part: "query",
             name: plain_words::decoded(&p.name),
@@ -434,7 +470,7 @@ impl Field {
         if is_other {
             self.value = Some(text);
             TYPED.clone_into(&mut self.from);
-            (self.is_made, self.is_open) = (false, false);
+            (self.is_made, self.is_open, self.is_set) = (false, false, true);
         }
         is_other
     }
@@ -448,7 +484,10 @@ impl SendForm {
         let mut fields = Vec::new();
         if let Some(unknown) = &row.method.unknown {
             let sent = row.sent_here.method.clone();
+            let (reads, is_read) = read_from(std::slice::from_ref(&row.method));
             fields.push(Field {
+                reads,
+                is_read,
                 place: Place::Method,
                 part: "method",
                 name: "method".to_owned(),
@@ -474,7 +513,10 @@ impl SendForm {
             {
                 from = format!("begins with `{}`, then {from}", t.trim_end());
             }
+            let (reads, is_read) = read_from(&h.value);
             fields.push(Field {
+                reads,
+                is_read,
                 place: Place::Header(k),
                 part: "header",
                 name: h.name.clone(),
@@ -486,6 +528,7 @@ impl SendForm {
         }
         let body = leaves(row.body.as_ref(), origin, FIXED);
         fields.extend(body.is_whole.then_some(body.fields)?);
+        fields.extend(SendForm::others(row, &fields));
         Some(SendForm {
             request: Request::Recorded(Box::new(row.clone())),
             fields,
@@ -523,7 +566,7 @@ impl SendForm {
     pub fn missing(&self) -> Vec<&str> {
         self.fields
             .iter()
-            .filter(|f| f.value.is_none() && !f.is_left_out)
+            .filter(|f| f.value.is_none() && !f.is_left_out && f.place != Place::Read)
             .map(|f| f.name.as_str())
             .collect()
     }
@@ -531,7 +574,7 @@ impl SendForm {
     /// The request with every field's value in its place.
     fn edited(&self) -> Option<Request> {
         let mut request = self.request.clone();
-        for f in &self.fields {
+        for f in self.fields.iter().filter(|f| f.place != Place::Read) {
             if f.is_left_out {
                 leave_out(&mut request, f.place);
                 continue;
@@ -556,6 +599,7 @@ impl SendForm {
                     a.method = Span::own(value.trim().to_uppercase());
                 }
                 Place::Header(k) => request.set_header(k, value),
+                Place::Read => unreachable!("it is no part of the request"),
                 Place::Body(k) => {
                     let Some(BodyContent::Composed(c)) = request.body_mut().map(|b| &mut b.content)
                     else {
@@ -702,6 +746,22 @@ pub enum LineAct {
     Cookies,
     /// The redirect the send stopped at followed.
     Follow,
+    /// The form of the request that the page asked for in the place of this one.
+    TakesOther,
+    /// The form of the request whose reply the page waits for.
+    OpensNeeded,
+    /// The form of the request at `0` of those whose replies this one has values of.
+    OpensReply(usize),
+    /// Back to the request that waited for this reply, which the page makes again with it.
+    Returns,
+}
+
+/// Where the person goes from a form.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Goes {
+    /// To the form of this request.
+    To(Identity),
+    Back,
 }
 
 /// A send's reply, as the zone read it.
@@ -746,6 +806,18 @@ pub struct SendView {
     pub sent: Sent,
     /// Whether the person asked to follow the redirect it stopped at.
     pub follow: bool,
+    /// The site that the record is of.
+    partition: String,
+    again: Again,
+    /// Whether the person set something that the page reads since its code made the request.
+    is_set_anew: bool,
+    /// What the page's code is to stop with.
+    stops: Option<(MadeBy, u32)>,
+    pub goes: Option<Goes>,
+    /// The request that waits for the reply to this one.
+    waiting: Option<String>,
+    /// Those whose replies this one has values of that the person sent since.
+    renewed: Vec<Identity>,
 }
 
 impl SendView {
@@ -758,6 +830,21 @@ impl SendView {
             editing: None,
             sent: Sent::No(String::new()),
             follow: false,
+            partition: String::new(),
+            again: Again::Idle,
+            is_set_anew: false,
+            stops: None,
+            goes: None,
+            waiting: None,
+            renewed: Vec::new(),
+        }
+    }
+
+    /// The form of a record of this site.
+    pub fn of(self, partition: &str) -> SendView {
+        SendView {
+            partition: partition.to_owned(),
+            ..self
         }
     }
 
@@ -784,8 +871,15 @@ impl SendView {
             return;
         };
         if self.form.fields[k].types(e.text) {
-            self.changed();
+            self.sets(k);
         }
+    }
+
+    /// The field has another value by the person.
+    fn sets(&mut self, k: usize) {
+        self.form.sets_all(k);
+        self.is_set_anew |= self.form.fields[k].is_read;
+        self.changed();
     }
 
     /// The request is another one now: why the last was not sent no longer holds, and a reply stands until the next send
@@ -849,13 +943,16 @@ impl SendView {
                     f.others.insert(other, held);
                 }
                 "another value that was seen here".clone_into(&mut f.from);
-                f.is_made = false;
+                (f.is_made, f.is_set) = (false, true);
+                return self.sets(k);
             }
             LineAct::Empty(k) => {
                 self.commit();
                 let f = &mut self.form.fields[k];
                 f.value.get_or_insert_default();
                 TYPED.clone_into(&mut f.from);
+                f.is_set = true;
+                return self.sets(k);
             }
             LineAct::LeaveOut(k) => {
                 self.commit();
@@ -867,6 +964,19 @@ impl SendView {
                 return;
             }
             LineAct::Cookies => self.cookies = !self.cookies,
+            LineAct::TakesOther => return self.takes_other(),
+            LineAct::OpensNeeded => {
+                self.goes = self.needs().map(Goes::To);
+                return;
+            }
+            LineAct::OpensReply(k) => {
+                self.goes = self.rests_on().get(k).map(|(_, of)| Goes::To(of.row));
+                return;
+            }
+            LineAct::Returns => {
+                self.goes = Some(Goes::Back);
+                return;
+            }
         }
         self.changed();
     }
@@ -874,6 +984,7 @@ impl SendView {
     /// The form's lines, its documents by their indices in `speakers`.
     pub fn lines(&self, l: &mut Lines, speakers: &[Speaker]) {
         self.outcome(l);
+        self.again_lines(l);
         l.heading("Send this request");
         if self.speakers.is_empty() {
             l.field("speaks as", "no document of this record is known");
@@ -902,6 +1013,10 @@ impl SendView {
             "not sent"
         };
         l.acting("cookies", cookies, Tone::Link, Some(LineAct::Cookies));
+        if self.composes().is_some() {
+            l.field("Compose", COMPOSES);
+            self.replies(l);
+        }
         let mut part = "";
         for (k, f) in self.form.fields.iter().enumerate() {
             if f.part != part {
@@ -911,6 +1026,7 @@ impl SendView {
                     "path" => "In the path",
                     "query" => "In the query",
                     "header" => "Headers",
+                    "read" => "What else the page makes it of",
                     _ => "Body",
                 });
             }
@@ -930,10 +1046,11 @@ impl SendView {
                 ),
                 (_, Some(value)) if f.is_made => (value.clone(), Tone::Made),
                 (_, Some(value)) => (value.clone(), Tone::Input),
+                (_, None) if f.place == Place::Read => ("as it was".to_owned(), Tone::Input),
                 (_, None) => ("fill in".to_owned(), Tone::Unknown),
             };
             l.part((&f.name, &value), tone, Some(LineAct::Edit(k)), part);
-            if f.value.is_none() && !f.is_left_out {
+            if f.value.is_none() && !f.is_left_out && f.place != Place::Read {
                 l.acting(
                     "  or use",
                     "an empty text",
@@ -978,7 +1095,12 @@ impl SendView {
     }
 
     /// What is wrong with the request as it is, which the person may send all the same.
-    pub fn warning(&self) -> Option<&'static str> {
+    pub fn warning(&self) -> Option<String> {
+        let is_no_json = || self.is_no_json().map(str::to_owned);
+        self.is_uneven().or_else(is_no_json)
+    }
+
+    fn is_no_json(&self) -> Option<&'static str> {
         let filled = self.as_typed().filled()?;
         let is_json = |(name, value): &(String, String)| {
             let kind = mime_sniff::MimeType::parse(value).map(|kind| kind.essence());
@@ -1026,6 +1148,15 @@ impl SendView {
             }
             Sent::Replied(r) => {
                 reply_head(l, r);
+                if let Some(waiting) = &self.waiting {
+                    l.field("waits for it", waiting);
+                    l.acting(
+                        "",
+                        "make that one with it",
+                        Tone::Link,
+                        Some(LineAct::Returns),
+                    );
+                }
                 l.heading(&format!("Reply body, {} bytes", r.body.len()));
                 body_lines(l, &r.body);
             }
@@ -1106,8 +1237,10 @@ mod tests {
     use crate::record_detail::tests_unknown;
     use apiclient_view::body::{Composed, Name, Wire, WireKind};
     use apiclient_view::endpoint::{Outcome, RequestKind};
-    use apiclient_view::surface::{Header, Provenance};
+    use apiclient_view::identity::Kind as RowKind;
+    use apiclient_view::surface::{Header, Provenance, RequestOf};
     use apiclient_view::unknown::Stands;
+    use std::collections::HashMap;
 
     /// `POST https://a.test/api/users/{id}?tab=a` with the body `{"role": <unknown>, "page": 1}`.
     fn record() -> ApiRow {
@@ -1204,22 +1337,151 @@ mod tests {
         assert_eq!(r.address, "https://a.test/api/users/42?tab=a");
         assert_eq!(
             r.body.as_deref(),
-            Some(&b"{\n  \"role\": \"ad\\\"min\",\n  \"page\": 1\n}"[..])
+            Some(&br#"{"role":"ad\"min","page":1}"#[..])
         );
         typed(&mut v, 2, "\"3\"");
         let r = v.form.filled().expect("every field holds a value");
-        assert!(r.body.expect("a body").starts_with(b"{\n  \"role\": \"3\""));
+        assert!(r.body.expect("a body").starts_with(br#"{"role":"3""#));
         typed(&mut v, 2, "3");
         typed(&mut v, 0, "7");
         v.act(LineAct::Use(1, 0));
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.address, "https://a.test/api/users/7?tab=b");
-        assert!(r.body.expect("a body").starts_with(b"{\n  \"role\": 3"));
+        assert!(r.body.expect("a body").starts_with(br#"{"role":3"#));
         assert_eq!(v.form.fields[1].others, ["a"]);
     }
 
     /// What stands for a value that is not known is sent as it is, of its kind, until the person writes another; the form says of each value
     /// whose it is, and the person's own is no longer the page's.
+    /// The parameter is computed of what the role is, and of a key that nothing of the request shows.
+    #[test]
+    fn what_the_page_reads_is_set_and_what_it_computes_is_made_again() {
+        use apiclient_messages::records::Kind;
+        use apiclient_view::unknown::How;
+        let computed = |text: &str| {
+            let mut a = record();
+            a.made = Some(MadeBy {
+                page: 1,
+                document: 2,
+                record: 3,
+            });
+            let role = tests_unknown(false, "reply 1 to GET https://a.test/cfg", &["role"]);
+            let key = tests_unknown(false, "reply 1 to GET https://a.test/cfg", &["key"]);
+            let mut of = Unknown::of([&role, &key]);
+            of.reads.iter_mut().for_each(|read| read.how = How::Made);
+            a.params[0].unknown = Some(of);
+            a.params[0].examples.truncate(1);
+            a.params[0].examples[0].text = text.to_owned();
+            a
+        };
+        let mut v = SendView::new(SendForm::new(&computed("a")).expect("a form"), vec![]);
+        let names: Vec<&str> = v.form.fields.iter().map(|f| &f.name[..]).collect();
+        assert_eq!(names, ["id", "tab", "role", "page", "key"]);
+        assert_eq!(v.composes(), Some(("Compose", false)));
+        typed(&mut v, 2, "admin");
+        assert_eq!(v.composes(), Some(("Compose", true)));
+        let said = v.warning().expect("the parameter is the old one");
+        assert!(
+            said.starts_with("The page computes tab from role: "),
+            "{said}"
+        );
+        v.presses_compose();
+        let Some(Asks::Composes(of, set, _)) = v.take_asks(&HashMap::new()) else {
+            panic!("it asks for it");
+        };
+        assert_eq!((of.record, set.len()), (3, 1));
+        assert_eq!(
+            (&set[0].path[..], &set[0].text[..]),
+            (&["role".to_owned()][..], "admin")
+        );
+        assert_eq!(set[0].kind, Kind::Text);
+        v.runs(Some(7));
+        assert_eq!(v.composes(), Some(("Stop", true)));
+        let same = |a: ApiRow| crate::solving::Composed::Same(Box::new(a), Vec::new());
+        assert!(!v.came(6, same(computed("b"))), "it is another one's");
+        let mut new = computed("b");
+        let Some(BodyContent::Composed(c)) = new.body.as_mut().map(|b| &mut b.content) else {
+            unreachable!("record() has a composed body");
+        };
+        let NodeValue::Leaf(leaf) = &mut c.nodes[1].value else {
+            unreachable!("it is a leaf");
+        };
+        leaf.spans[0].text = Some("admin".to_owned());
+        assert!(v.came(7, same(new)));
+        assert_eq!(
+            (v.composes(), v.warning()),
+            (Some(("Compose", false)), None)
+        );
+        let filled = v.form.filled().expect("each has a value");
+        assert_eq!(filled.address, "https://a.test/api/users/42?tab=b");
+        assert_eq!(v.form.fields[2].from, TYPED);
+        let mut l = Lines::default();
+        v.lines(&mut l, &[]);
+        assert_eq!(
+            (&l.0[1].label[..], &l.0[1].value[..]),
+            ("new with it", "tab")
+        );
+    }
+
+    #[test]
+    fn what_a_server_answered_since_goes_into_the_request_that_has_values_of_it() {
+        let made = |record| MadeBy {
+            page: 1,
+            document: 2,
+            record,
+        };
+        let token = ApiRow {
+            made: Some(made(4)),
+            identity: Identity {
+                kind: RowKind::Endpoint,
+                digest: 7,
+            },
+            ..record()
+        };
+        let of = RequestOf {
+            record: 4,
+            row: token.identity,
+        };
+        let pays = ApiRow {
+            made: Some(made(5)),
+            replies: vec![("reply 1 to GET https://a.test/token".to_owned(), of)],
+            ..record()
+        };
+        let form = |of: &ApiRow| SendView::new(SendForm::new(of).expect("a form"), vec![]);
+        let act = |v: &SendView, value: &str| {
+            let mut l = Lines::default();
+            v.lines(&mut l, &[]);
+            let line = l.0.iter().find(|of| of.value.contains(value));
+            let act = line.expect("the line is there").act;
+            let Some(crate::record_detail::Act::Form(act)) = act else {
+                panic!("it does something");
+            };
+            act
+        };
+        let mut v = form(&pays);
+        let opens = act(&v, "a.test/token");
+        v.act(opens);
+        assert_eq!(v.goes, Some(Goes::To(token.identity)));
+        let mut first = form(&token).waited_for(&v);
+        let reply = Reply {
+            status: 200,
+            url: "https://a.test/token".to_owned(),
+            headers: Vec::new(),
+            body: b"{}".to_vec(),
+        };
+        first.sent = Sent::Replied(reply.clone());
+        let returns = act(&first, "make that one with it");
+        first.act(returns);
+        assert_eq!(first.goes, Some(Goes::Back));
+        let answers = HashMap::from([(token.identity, reply.clone())]);
+        let mut v = v.answered(&answers);
+        v.goes_on();
+        let Some(Asks::Composes(_, _, renewed)) = v.take_asks(&answers) else {
+            panic!("it is made again at once");
+        };
+        assert_eq!((renewed[0].record, &renewed[0].reply), (4, &reply));
+    }
+
     #[test]
     fn what_stands_for_a_value_is_told_from_what_is_typed() {
         let mut a = record();
@@ -1247,7 +1509,7 @@ mod tests {
             let body = v.form.filled().expect("each has a value").body;
             String::from_utf8(body.expect("a body")).expect("text")
         };
-        assert_eq!(body(&v), "{\n  \"role\": \"7\",\n  \"page\": [1]\n}");
+        assert_eq!(body(&v), r#"{"role":"7","page":[1]}"#);
         assert!(v.form.fields[2].is_made && !v.form.fields[3].is_made);
         assert!(v.form.fields[2].from.ends_with("; made up, to be replaced"));
         v.act(LineAct::Edit(2));
@@ -1263,7 +1525,7 @@ mod tests {
                 text: text.to_owned(),
             });
         }
-        assert_eq!(body(&v), "{\n  \"role\": \"7\",\n  \"page\": [1]\n}");
+        assert_eq!(body(&v), r#"{"role":"7","page":[1]}"#);
         let says = |v: &SendView| {
             let mut l = Lines::default();
             v.lines(&mut l, &[]);
@@ -1404,12 +1666,12 @@ mod tests {
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.address, "https://a.test/s?q=b%20c");
         assert_eq!(r.headers, o.headers);
-        assert_eq!(r.body.as_deref(), Some(&b"{\n  \"page\": 1\n}"[..]));
+        assert_eq!(r.body.as_deref(), Some(&br#"{"page":1}"#[..]));
         v.act(LineAct::Use(0, 0));
         typed(&mut v, 2, "2");
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.address, "https://a.test/s?q=a");
-        assert_eq!(r.body.as_deref(), Some(&b"{\n  \"page\": 2\n}"[..]));
+        assert_eq!(r.body.as_deref(), Some(&br#"{"page":2}"#[..]));
         assert_eq!(v.form.fields[0].others, ["b c"], "it is read decoded");
         typed(&mut v, 0, "a&b=50%");
         let r = v.form.filled().expect("every field holds a value");
