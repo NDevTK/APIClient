@@ -504,11 +504,13 @@ mod tests {
         assert_eq!(does("c", "a"), "|one two three");
         assert_eq!(does("c", "f"), "o|ne two three");
         assert_eq!(does("c", "z"), "o|ne two three");
-        assert_eq!(does("o", "Delete"), "o| two three");
-        assert_eq!(does("m", "Backspace"), "| two three");
-        assert_eq!(does("m", "z"), "o| two three");
-        assert_eq!(does("ms", "z"), "| two three");
-        assert_eq!(does("m", "a"), "[ two three|");
+        assert_eq!(does("m", "ArrowRight"), "one two three|");
+        assert_eq!(does("o", "Backspace"), "one two |");
+        assert_eq!(does("m", "Backspace"), "|");
+        assert_eq!(does("m", "z"), "one two |");
+        assert_eq!(does("ms", "z"), "|");
+        assert_eq!(does("m", "z"), "one two |");
+        assert_eq!(does("m", "a"), "[one two |");
     }
 
     #[test]
