@@ -8,7 +8,7 @@
 "use strict";
 import { hostArguments } from './host_session.mjs';
 import { scripted } from './scripted_windows.mjs';
-import { TOP, click } from './window_places.mjs';
+import { TOP, click, command } from './window_places.mjs';
 
 const args = hostArguments('window_popups_native.mjs', ['host']);
 
@@ -55,7 +55,7 @@ await step('until that is answered', ['key Escape Escape 27'], ['answered']);
 await step('one that knows nobody is kept on the screen', page, ['[window 3] @OPENED 0 0 1400 134', 'pop 1400,100,1400,134,0,0,false false']);
 await step('a frame that comes into an empty one at once has its document', page, ['[window 4] @OPENED 0 0 1400 900', 'inner 1', '[window 4] @CLOSED']);
 await step('a tab that a popup opens stands beside the others', ['window 2', ...click(100, 100)], ['[window] @RAISED', 'tab true true']);
-await step('F12 and Ctrl+T are for a popup too', ['down Control ControlLeft 17', 'key t KeyT 84', 'up Control ControlLeft 17'], ['[window] @RAISED']);
+await step('F12 and Ctrl+T are for a popup too', command('key t KeyT 84'), ['[window] @RAISED']);
 await step('its button closes a popup alone', ['close'], ['gone', '[window 2] @CLOSED']);
 await step('the first window closes and the session goes on', ['window 1', 'close', 'window 3', 'key b KeyB 66 b'], ['key b']);
 await step('the last window ends it', ['close'], ['[window 3] @CLOSED']);

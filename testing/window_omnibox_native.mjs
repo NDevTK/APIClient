@@ -121,12 +121,12 @@ await session(profile, `http://${own}/`, [
   ['Back goes to where that tab was', [...before, 'wait 1000', ...BACK], /GET \/first\n.*q=foo\.test"/],
   ['the history is there', [...ADDRESS, ...type('another'), DOWN, ENTER], /GET \/second/],
   ['and its list leads to a page by the keys', [...HISTORY, 'wait 200', 'drawn', 'wait 800', key('Tab', 'Tab', 9), key('Tab', 'Tab', 9), ENTER], /^GET \/second$/],
-  ['a second window', control(letter('n')), /@OPENED/],
+  ['a second window', command(letter('n')), /@OPENED/],
   ['with a page of its own', ['window 2', ...enter(`${own}/third`)], /GET \/third/],
 ], true);
 await session(profile, `http://${own}/`, [
   ['the session after that', ['drawn'], /GET \/$/],
-  ['Ctrl+Shift+T has both windows, each with one page that loads', control(...shift(letter('t'))), /^(?=[^]*GET \/second)(?=[^]*GET \/third)(?=[^]*window 2] @OPENED)/, /google|GET \/first/],
+  ['Ctrl+Shift+T has both windows, each with one page that loads', command(...shift(letter('t'))), /^(?=[^]*GET \/second)(?=[^]*GET \/third)(?=[^]*window 2] @OPENED)/, /google|GET \/first/],
   ['one of them closes', ['window 2', 'close', 'window 1'], /window 2] @CLOSED/],
 ]);
 const lines = (kind) => readFileSync(join(profile, 'Default', 'History'), 'utf8').split('\n').filter((l) => l.startsWith(kind) && l.includes('/many')).length;

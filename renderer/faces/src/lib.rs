@@ -358,10 +358,6 @@ impl FaceTable {
     /// css-fonts-4 §5.3 Cluster Matching: the first face that has all of a cluster, or else the first that has its first character, and
     /// else what the machine has for that. Which of them come first the sort says: UTS #51 §4.3 Emoji and Text Presentation Selectors.
     /// `beside`: what the machine had for others in the run, each of which Blink's FontFallbackIterator tries before it asks again.
-    ///
-    /// Residual. Not covered: those of the run before the units that are asked about, by which a line that begins within a run may be drawn in
-    /// another face than it was measured in. The next diff builds: the range of the text's item with its units. Absence shows as: a sign in the
-    /// second line of a paragraph in another face than Chrome's.
     fn matching(
         &mut self,
         (fonts, wish): (&[Source], Wish),
@@ -395,16 +391,15 @@ impl FaceTable {
         if nearest.is_some() {
             return Ok(nearest);
         }
-        // Asked for where one beside it has it too, since a line that begins behind that one is drawn without it.
-        let own = match self.ask(Question::Character(c, false))? {
-            Some(font) => self.face_as(font, wish)?.filter(has),
-            None => None,
-        };
         if let Some(face) = beside.iter().find(|face| has(face)) {
             return Ok(Some(face.clone()));
         }
-        beside.extend(own.clone());
-        Ok(own)
+        let Some(font) = self.ask(Question::Character(c, false))? else {
+            return Ok(None);
+        };
+        let face = self.face_as(font, wish)?.filter(has);
+        beside.extend(face.clone());
+        Ok(face)
     }
 
     /// A range of a text cut where another face or another script begins. A character that has a glyph nowhere stands in the first face,

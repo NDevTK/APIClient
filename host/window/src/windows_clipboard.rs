@@ -22,7 +22,6 @@ use super::{
 
 /// winuser.h's.
 const CF_UNICODETEXT: u32 = 13;
-const CF_DIB: u32 = 8;
 const CF_DIBV5: u32 = 17;
 
 /// ScopedClipboard::Acquire's kMaxAttemptsToOpenClipboard, with its pause between two: another program may hold it for a moment.
@@ -205,14 +204,14 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     Ok(())
 }
 
-/// The file of a program that puts one there, or the bitmap of any other, which the system has as CF_DIB whichever way it was put.
+/// The file of a program that puts one there, or the bitmap of any other, which the system has in this form too whichever way it was put.
 fn picture(open: &Open) -> Option<Picture> {
     let read = |format| {
         let bytes = all::<u8>(open, format, MOST_PICTURE + 1)?;
         (bytes.len() <= MOST_PICTURE && !bytes.is_empty()).then_some(bytes)
     };
     let file = png_format().and_then(read);
-    let file = file.or_else(|| dib::file(read(CF_DIB)?))?;
+    let file = file.or_else(|| dib::file(read(CF_DIBV5)?))?;
     Some(Picture { file, bitmap: None })
 }
 
