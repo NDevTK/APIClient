@@ -59,7 +59,7 @@ fn a_page_that_never_rests_is_painted_behind_its_frames() {
         at += 1.0;
         page.clock(at);
         page.turn(2_000);
-        if let Some((_, _, Shown::Page(picture))) = page.paint(10_000) {
+        if let Some((_, _, Shown::Page(picture))) = page.picture() {
             heights.push(picture.size[1]);
         }
         answers(&faces);
@@ -82,18 +82,24 @@ fn a_font_that_comes_while_a_picture_is_made_is_not_missed() {
         + &"<p>A text in lines.".repeat(1000)
         + "<script>const p = document.createElement('p');
 p.style.cssText = 'font-family: Other; height: 77777px'; p.append('new'); document.body.prepend(p);</script>";
-    let mut page = Explorer::new(&store, &page, &Visit::of(&[]));
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&[])
+    };
+    let mut page = Explorer::new(&store, &page, &visit);
     let faces = Shared::default();
     page.measures_with(Box::new(faces.clone()));
     page.paints_with(faces.clone());
-    let mut height = 0;
+    let (mut at, mut height) = (0.0, 0);
     loop {
-        let waits = page.turn(10_000);
-        if let Some((_, _, Shown::Page(picture))) = page.paint(100) {
+        at += 1.0;
+        page.clock(at);
+        let waits = page.turn(500);
+        if let Some((_, _, Shown::Page(picture))) = page.picture() {
             height = picture.size[1];
         }
         let asks = faces.table().asks();
-        if asks.is_empty() && !matches!(waits, Waits::New) && !page.is_painting() {
+        if asks.is_empty() && matches!(waits, Waits::Nothing) && page.moves_at().is_none() {
             break;
         }
         for ask in asks {
@@ -112,16 +118,51 @@ p.style.cssText = 'font-family: Other; height: 77777px'; p.append('new'); docume
 fn controls_without_a_text_wait_for_what_they_are_measured_by() {
     let store = renderer_page::asked_store();
     let page = "<!doctype html><select size=3></select><textarea></textarea><button></button><select></select><input type=file>";
-    let mut page = Explorer::new(&store, page, &Visit::of(&[]));
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&[])
+    };
+    let mut page = Explorer::new(&store, page, &visit);
     let faces = Shared::default();
     page.measures_with(Box::new(faces.clone()));
     page.paints_with(faces.clone());
     let mut pictures = 0;
-    for _ in 0..200 {
+    for at in 0..200 {
+        page.clock(at.into());
         page.turn(10_000);
-        pictures += u32::from(page.paint(100_000).is_some());
+        pictures += u32::from(page.picture().is_some());
         answers(&faces);
         page.hears();
     }
     assert!(pictures > 0, "no picture came");
+}
+
+/// The window is busy with the picture before while the page shows something else and comes to rest.
+#[test]
+fn what_changes_while_the_window_takes_no_picture_is_shown_once_it_does() {
+    let store = renderer_page::asked_store();
+    let page = "<!doctype html><div id=box></div><script>setTimeout(() => box.style.height = '7777px', 100)</script>";
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&[])
+    };
+    let mut page = Explorer::new(&store, page, &visit);
+    page.paints_with(Shared::default());
+    let mut heights = Vec::new();
+    for at in 0..600 {
+        if at == 50 || at == 300 {
+            page.looks(0, at == 300);
+        }
+        page.clock(at.into());
+        while matches!(page.turn(10_000), Waits::New) {}
+        while let Some((_, seen, shown)) = page.picture() {
+            if let Shown::Page(picture) = shown {
+                heights.push((seen >= 300.0, picture.size[1] > 7_777));
+            }
+        }
+        if at > 400 {
+            assert_eq!(page.moves_at(), None, "nothing is owed any more");
+        }
+    }
+    assert_eq!(heights, [(false, false), (true, true)]);
 }

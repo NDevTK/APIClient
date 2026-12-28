@@ -40,6 +40,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::Poll;
 
 /// A path that waits.
 pub(crate) struct Waiting {
@@ -669,10 +670,9 @@ impl<'s> Explorer<'s> {
     /// Something came that every path shares, such as a font of the machine's: those that rest for it look once more. Whether there
     /// are any.
     pub fn hears(&mut self) -> bool {
-        self.picture_hears();
         self.heard = self.heard.wrapping_add(1);
         let waiting = std::mem::take(&mut self.outside);
-        let is_heard = !waiting.is_empty();
+        let is_heard = self.picture_hears() || !waiting.is_empty();
         for path in waiting {
             self.queues(path.into());
         }
@@ -1375,7 +1375,17 @@ impl<'s> Explorer<'s> {
             self.pages.interpreter.skew = here.way.composing.of.as_ref().map_or(0.0, |of| of.skew);
             self.pages.now = self.person.is_some().then_some(start + self.gone);
             self.pages.heeds = self.person.is_some() && self.hears_outside(&mut here);
-            let rest = self.pages.run(&mut self.world, work);
+            // The page goes on behind its picture, whose work is none of its own.
+            let before = work.charged();
+            let painted = match is_visit {
+                true => self.paints(work),
+                false => Poll::Ready(()),
+            };
+            counted += work.charged() - before;
+            let rest = match painted {
+                Poll::Pending => Rest::Quantum,
+                Poll::Ready(()) => self.pages.run(&mut self.world, work),
+            };
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
