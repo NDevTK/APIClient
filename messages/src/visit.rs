@@ -174,12 +174,25 @@ record! {
         pub zoom: Zoom,
         /// What of that is the screen's own.
         pub scale: Zoom,
-        /// `outerWidth` and `outerHeight`, which with the screen's are in CSS pixels at no zoom.
-        pub whole: Size,
+        /// `screenX`, `screenY`, `outerWidth` and `outerHeight`, which with the screen's are in CSS pixels at no zoom.
+        pub whole: Bounds,
         pub screen: Size,
         pub owner: Owner,
         /// HTML §6.2 "Page visibility": it is in a tab behind the one that the person has before them.
         pub is_hidden: bool,
+        /// HTML §7.2.2.5 "Script access to browser interface elements": it is a popup, which has none of the bars.
+        pub is_popup: bool,
+    }
+}
+
+record! {
+    /// A window's place on the screen and its size, in CSS pixels.
+    #[derive(Copy)]
+    pub struct Bounds {
+        pub left: i32,
+        pub top: i32,
+        pub width: u32,
+        pub height: u32,
     }
 }
 
@@ -272,7 +285,9 @@ impl Window {
         },
         zoom: Zoom::ONE,
         scale: Zoom::ONE,
-        whole: Size {
+        whole: Bounds {
+            left: 0,
+            top: 0,
             width: 1280,
             height: 807,
         },
@@ -282,6 +297,7 @@ impl Window {
         },
         owner: Owner::NONE,
         is_hidden: false,
+        is_popup: false,
     };
 }
 
@@ -367,6 +383,8 @@ choice! {
         AsksToLeave = 18,
         /// They stop the document, HTML §7.2.2.1 `window.stop()`.
         Stops = 41,
+        /// Blink's InsertVisualStateCallback: who runs the page wants to know when it is drawn as it is now, with the pictures in it that are there.
+        Draws { number: u32, } = 48,
         /// They chose the files that came by `ToRenderer::File` before this, or left without any, where `Did::Chooses` asked under this number.
         Chosen { number: u32, is_left: bool, } = 19,
     }
@@ -523,6 +541,8 @@ choice! {
         Closes { window: Navigable, } = 41,
         /// To an `Input::Finds`, and then to each `Input::FindsNext`: how many places there are, and at which the person is, from 1 on, or 0.
         Found { number: u32, count: u32, active: u32, } = 46,
+        /// A script moves or resizes the window that its page is in, which it may where that is a popup.
+        Places { bounds: Bounds, } = 49,
         /// The person asked for the menu of the browser, and the page kept nothing back.
         Menu { asked: Menu, } = 44,
         /// A text is to go to the system's clipboard, which it does for something that the person did in the page just now.
@@ -584,9 +604,11 @@ choice! {
         Copies = 1,
         Cuts = 2,
         SelectsAll = 3,
-        /// Each in a tab behind the one before the person, as a link by the button in the middle.
+        /// Each of these two in a tab behind the one before the person, as a link by the button in the middle.
         OpensLink = 4,
         OpensImage = 5,
+        /// In a window of its own.
+        OpensLinkApart = 6,
     }
 }
 
@@ -671,6 +693,19 @@ impl Stores {
     }
 }
 
+choice! {
+    /// Where a navigable stands that a navigation makes: Blink's NavigationPolicy, by the keys and the button that the person followed a link with.
+    #[derive(Copy)]
+    pub enum Disposition {
+        /// In a tab in front of the page's, and a popup in its window.
+        Front = 1,
+        /// In a tab behind the page's.
+        Behind = 2,
+        /// In a window of its own, with tabs.
+        Window = 3,
+    }
+}
+
 record! {
     /// HTML §7.4.2.2 "navigate", as far as the page decides it.
     pub struct Target {
@@ -682,8 +717,10 @@ record! {
         pub replaces: bool,
         /// The name of the navigable that gets the document, `_blank` for a new one, or empty for the page's own.
         pub window: Text,
-        /// A new one stands behind the page: the person followed a link with Ctrl, or by the button in the middle.
-        pub is_behind: bool,
+        /// Where a new one stands.
+        pub stands: Disposition,
+        /// It is a popup, which is to stand so.
+        pub popup: Option<Bounds>,
         /// The referrer policy that the element states, or empty.
         pub policy: Str<64>,
         /// HTML §4.6.6 Downloading resources: the document is to be kept as a file, with the name that the element has for it, or empty.

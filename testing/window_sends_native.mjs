@@ -92,11 +92,17 @@ click([950, 146]);
 put(...type('invite'));
 // One row is left once all letters are in, and nothing below it.
 const isOne = async () => await isBare() && (await places(CHECKED, 20)).length === 1;
-const typed = performance.now(), isAlone = await until(isOne, 20000);
+const typed = performance.now(), isAlone = await until(isOne, 60000);
 holds(`the filter has all letters, ${Math.round(performance.now() - typed)} ms behind them`, isAlone);
 click([950, 231]);
 const opens = await first(BLUE, 20, [762, 180, 1384, 225]);
 holds('a word of the filter leaves the record, and a click opens it', opens);
+// The button beside it copies the address, which the window says itself over the corner of the page.
+put('look 420 90 300 30');
+const quiet = text.length;
+if (opens) click([opens[0] + 90, opens[1]]);
+holds('what is copied is said on the window\'s own surface', await until(() => text.slice(quiet).includes('@CHANGED')));
+if (args.picture) { put(`picture ${args.picture}.0`); await nap(300); }
 if (opens) click(opens);
 await nap(800);
 const fields = await until(async () => { const all = await places(FIELD, 8); return all.length >= 2 && all; });

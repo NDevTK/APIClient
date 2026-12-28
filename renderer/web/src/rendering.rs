@@ -347,7 +347,6 @@ fn resize(s: &mut Step<'_, '_>, target: Ref<Object>, got: usize, then: i32) -> N
 
 /// The task of a frame.
 pub fn frame(s: &mut Step<'_, '_>) -> Next {
-    let _zs = renderer_base::zz::scope(10);
     /// The scrolls that the frame tells of, and how many had their turn.
     const SCROLLS: usize = OWN;
     const DONE: usize = OWN + 1;
@@ -379,20 +378,6 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const SHIFTS: i32 = 23;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
-    {
-        use renderer_base::zz;
-        let c = zz::cpu();
-        // Which stage ran since the last look, and what it was looked at with.
-        let last = zz::take(41);
-        let was = zz::take(40);
-        if s.stage() == 0 {
-            zz::say(&format!("W at {:.0} cpu {c:.2}", zz::now()));
-        } else {
-            zz::add(42 + was as usize, c - last);
-        }
-        zz::add(41, c);
-        zz::add(40, f64::from(s.stage()));
-    }
     match s.stage() {
         // "Flush autofocus candidates".
         0 => {
@@ -624,24 +609,6 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {
                 pace::ends(s.interpreter, s.mem);
-                {
-                    use renderer_base::zz;
-                    zz::totals();
-                    zz::take(40);
-                    zz::take(41);
-                    let t: Vec<String> = (42..70)
-                        .map(|at| (at - 42, zz::take(at)))
-                        .filter(|(_, ms)| *ms > 0.05)
-                        .map(|(at, ms)| format!("{at}:{ms:.1}"))
-                        .collect();
-                    let changes = Changes::count(s.mem, window::document(s.interpreter, s.mem));
-                    zz::say(&format!(
-                        "V at {:.0} cpu {:.2} changes {changes} parts {}",
-                        zz::now(),
-                        zz::cpu(),
-                        t.join(" ")
-                    ));
-                }
                 return Next::Return(Value::UNDEFINED);
             };
             s.set_number(DONE, f64::from(done + 1));

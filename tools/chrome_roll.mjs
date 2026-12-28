@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { curl, followedChromium, gitilesJson, treeIds } from "./chromium_dir.mjs";
+import { crates } from "./crates.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const VERSION = /^\d+\.\d+\.\d+\.\d+$/;
@@ -240,9 +241,10 @@ function writeDiffs(dir, differing, revs, trees) {
    file the comment names before it is unchanged or reviewed. "Chrome <version>" names what was measured and
    stays. */
 function moveCitations(files, revs, trees, byName, names, reviewed) {
+  const own = [...crates(), "testing/native"];
   const moved = [], left = [], short = (rev) => (VERSION.test(rev) ? rev : rev.slice(0, 8));
   for (const ours of files) {
-    if (!/^(host|testing\/native|renderer|raster|fonts|url|unicode|cookies|csp|mime_sniff|request_headers|encoding)\//.test(ours.path)) continue;
+    if (!own.some((of) => ours.path.startsWith(of + "/"))) continue;
     let out = "", at = 0;
     for (const [repo, { from, to }] of Object.entries(revs)) {
       const rev = "(" + from + "|" + short(from) + ")\\b";

@@ -8,10 +8,11 @@
 #[path = "hosts.rs"]
 mod hosts;
 
+use apiclient_messages::picture::Frame;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Did, Header, How, Input, Opens, Target};
+use apiclient_messages::visit::{Did, Disposition, Header, How, Input, Opens, Target};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -183,7 +184,8 @@ fn leaves(own: &str, method: &str, headers: &[(&str, &str)]) -> Vec<Act> {
             window: short(""),
             policy: Str::new("").expect("it is short"),
             download: None,
-            is_behind: false,
+            stands: Disposition::Front,
+            popup: None,
             other: None,
         },
     };
@@ -196,6 +198,37 @@ fn did_of(did: Did) -> ToHost {
         document: PAGE,
         bytes: Bytes::new(bytes).expect("it is short"),
         last: true,
+    }
+}
+
+fn none<T, const N: usize>() -> List<T, N> {
+    List::new(Vec::new()).expect("it is short")
+}
+
+/// A picture of the page with nothing in it, by its number.
+fn drawn(number: u32) -> ToHost {
+    ToHost::Drawn {
+        document: PAGE,
+        frame: Frame {
+            number,
+            at: 0,
+            width: 1000,
+            height: 1000,
+            left: 0,
+            top: 0,
+            wheels: 0,
+            across: 0,
+            down: 0,
+            thumb: 0,
+            track: 0,
+            holds: none(),
+            ground: 0,
+            scrollers: none(),
+            layers: none(),
+            tiles: none(),
+            backdrops: none(),
+            embeds: none(),
+        },
     }
 }
 
@@ -562,6 +595,12 @@ fn renderer() -> ! {
     if let Some(own) = address.strip_suffix("/left") {
         speaks_as_a_left_one(&mut channel, reader, own);
     }
+    if let Some(own) = address.strip_suffix("/presses") {
+        passes_presses(&mut channel, reader, own, true);
+    }
+    if let Some(own) = address.strip_suffix("/forges") {
+        passes_presses(&mut channel, reader, own, false);
+    }
     if let Some(to) = to {
         goes_round(&mut channel, reader, &address, &to, is_visits);
     }
@@ -807,6 +846,123 @@ fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, o
     }
 }
 
+/// The page of a tab passes each press on to its frame, whose document is of another site, and that passes it to every window that it knows by a
+/// number. Each asks for something by the first press that it hears of, and the page for something else by the same one again.
+fn passes_presses(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    is_tabs: bool,
+) -> ! {
+    use apiclient_messages::visit::{Act as OfPointer, Owner, Place, Size, Zoom};
+    use apiclient_messages::windows::{Change, Navigable};
+    let far = own.replace("localhost", "far.test");
+    let (mut request, mut heard) = (0, Vec::new());
+    if is_tabs {
+        // The pointer is over a page that stands in the window.
+        channel
+            .write_all(&frame(&drawn(1)))
+            .expect("the zone hears");
+        let (window, name) = (Navigable(1), Str::new("").expect("short"));
+        let change = Change::Enters {
+            window,
+            around: Navigable::OWN,
+            place: 0,
+            name,
+        };
+        did_so(channel, Did::Windows { change });
+        request += 1;
+        let asked = for_frame(ask(request, &format!("{far}/forges")));
+        channel.write_all(&frame(&asked)).expect("the zone hears");
+    }
+    loop {
+        let mut press = None;
+        let mut is_there = false;
+        next(channel, &mut reader, |message| {
+            match message {
+                ToRenderer::Ended { request, .. } => is_there = is_tabs && request.0 == 1,
+                ToRenderer::Input {
+                    input: Input::Pointer { pointer },
+                    ..
+                } if matches!(pointer.act, OfPointer::Press { .. }) => {
+                    press = Some(pointer.number);
+                }
+                _ => {}
+            }
+            is_there || press.is_some()
+        });
+        if is_there {
+            let sized = ToHost::FrameSized {
+                document: PAGE,
+                request: Request(1),
+                size: Size {
+                    width: 100,
+                    height: 100,
+                },
+                zoom: Zoom::ONE,
+                owner: Owner::NONE,
+            };
+            channel.write_all(&frame(&sized)).expect("the zone hears");
+        }
+        let Some(act) = press else {
+            continue;
+        };
+        let to: Vec<u32> = match is_tabs {
+            true => vec![1],
+            false => (0..8)
+                .chain(Navigable::OTHERS..Navigable::OTHERS + 8)
+                .collect(),
+        };
+        let is_again = heard.contains(&act);
+        heard.push(act);
+        for window in to.into_iter().filter(|_| !is_again) {
+            let did = Did::Passes {
+                act,
+                window: Navigable(window),
+                at: Place(5.0, 5.0),
+                enters: true,
+                leaves: false,
+            };
+            did_so(channel, did);
+        }
+        let what = match (is_tabs, is_again) {
+            (_, true) => "forged",
+            (true, false) => "pressed",
+            (false, false) => "framed",
+        };
+        request += 1;
+        let asked = ask(request, &format!("{own}/{what}"));
+        channel.write_all(&frame(&asked)).expect("the zone hears");
+    }
+}
+
+/// A press goes into the frame that the page around says, and out of it to no one.
+fn a_press_goes_into_frames_alone(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "presses", Arc::new(answer), "/presses", has);
+    host.person("resize 1200 800\nwait 500\nmove 200 300\n");
+    let mut tries = 0;
+    loop {
+        host.person("press\nrelease\n");
+        if waits_for(&mut host, "/framed", Duration::from_millis(700))? {
+            break;
+        }
+        tries += 1;
+        if tries == 40 {
+            return Err(host.states("the frame hears of no press".to_owned()));
+        }
+    }
+    let is_forged = waits_for(&mut host, "/forged", Duration::from_millis(1500))?;
+    host.stop()?;
+    match is_forged {
+        true => Err("the page around has a press that its frame made".to_owned()),
+        false => Ok(()),
+    }
+}
+
 /// The address of the solver panel's document.
 const PANEL: &str = "https://panel.invalid/";
 
@@ -992,7 +1148,8 @@ fn goes_round(
                 window: short(""),
                 policy: Str::new("").expect("it is short"),
                 download: None,
-                is_behind: false,
+                stands: Disposition::Front,
+                popup: None,
                 other: None,
             },
         };
@@ -1091,6 +1248,9 @@ fn main() {
     }));
     if let Err(why) = a_left_document_is_not_heard(&programs) {
         failed.push(format!("a document that its frame has left: {why}"));
+    }
+    if let Err(why) = a_press_goes_into_frames_alone(&programs) {
+        failed.push(format!("a frame that passes a press out: {why}"));
     }
     if let Err(why) = panel_waits_for_the_person(&programs) {
         failed.push(format!("a panel that asks by itself: {why}"));

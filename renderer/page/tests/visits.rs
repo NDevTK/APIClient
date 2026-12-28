@@ -8,8 +8,8 @@ use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::others::{Does, To};
 use renderer_page::{
-    Aim, Area, Around, Became, Changed, Entry, Flags, Happened, How, Inherited, Leaves, Navigated,
-    NavigationType, Pages, Rest, Sizes, TextPiece, Timing, Visit,
+    Aim, Area, Around, Became, Changed, Disposition, Entry, Flags, Happened, How, Inherited,
+    Leaves, Navigated, NavigationType, Pages, Rest, Sizes, TextPiece, Timing, Visit,
 };
 
 const ADDRESS: &str = "https://a.test/one/page?q=1#f";
@@ -408,7 +408,7 @@ fn what_leaves_the_page_is_told() {
             "one/y",
             Aim {
                 is_alone: true,
-                is_behind: true,
+                stands: Disposition::Behind,
                 ..window("_blank")
             },
         ),
@@ -576,6 +576,52 @@ fn a_page_is_asked_before_it_goes() {
             "{script}"
         );
     }
+}
+
+/// CSSOM View §4 `moveTo()` and the others, as Chrome 159: a script reads what it asked for at once, and then what became of it. A tab stays.
+#[test]
+fn a_popup_goes_where_a_script_has_it_and_a_tab_stays() {
+    let sources = [("location.href", ADDRESS)];
+    let visit = Visit {
+        opens_freely: true,
+        ..plain(&sources)
+    };
+    let script = "<script>
+        const has = (of) => [of.innerWidth, of.innerHeight, of.outerWidth, of.outerHeight, of.screenX, of.screenTop, of.toolbar.visible].join();
+        const small = open('', '', 'width=300,height=200,left=40,top=30');
+        print(has(small)); small.onresize = () => print('resized', has(small));
+        const later = () => new Promise((then) => setTimeout(then, 40));
+        (async () => {
+            for (const [name, ...given] of [['moveTo', 100, 120], ['moveBy', 10, -20], ['moveTo', 5000, 5000], ['resizeTo', 400, 300.9], ['resizeTo', 10, 10], ['resizeBy', 50, 20]]) {
+                small[name](...given); print(name, has(small)); await later(); print(has(small));
+            }
+            resizeTo(500, 400); moveTo(5, 6); print(has(window)); await later(); print(has(window));
+        })();
+    </script>";
+    let printed = run(&visit, script, &[]).printed;
+    assert_eq!(
+        printed,
+        [
+            "300,200,300,234,40,30,false",
+            "moveTo 300,200,300,234,100,120,false",
+            "300,200,300,234,100,120,false",
+            "moveBy 300,200,300,234,110,100,false",
+            "300,200,300,234,110,100,false",
+            "moveTo 300,200,300,234,1620,846,false",
+            "300,200,300,234,1620,846,false",
+            "resizeTo 300,200,400,300,1520,780,false",
+            "resized 400,266,400,300,1520,780,false",
+            "400,266,400,300,1520,780,false",
+            "resizeTo 400,266,100,100,1520,780,false",
+            "resized 180,66,180,100,1520,780,false",
+            "180,66,180,100,1520,780,false",
+            "resizeBy 180,66,230,120,1520,780,false",
+            "resized 230,86,230,120,1520,780,false",
+            "230,86,230,120,1520,780,false",
+            "1280,720,500,400,5,6,true",
+            "1280,720,1280,807,0,0,true",
+        ]
+    );
 }
 
 /// HTML §4.2.5.3 the refresh state, and `window.open()`.

@@ -55,6 +55,11 @@ pub enum Input {
     AsksToLeave(u32),
     Retires(u32),
     Stops(u32),
+    /// Who runs the page wants to know when the document of this number is painted as it is then: see `Explorer::is_drawn`.
+    Draws {
+        document: u32,
+        number: u32,
+    },
     /// See `Changed::Picker`.
     Picker {
         number: u32,
@@ -301,7 +306,11 @@ impl Input {
                 number: *number,
                 sizes: *sizes,
             },
-            Input::Goes(_) | Input::Joins { .. } | Input::Reads { .. } | Input::Answers { .. } => {
+            Input::Goes(_)
+            | Input::Joins { .. }
+            | Input::Reads { .. }
+            | Input::Draws { .. }
+            | Input::Answers { .. } => {
                 unreachable!("the page does something with it")
             }
         }
@@ -419,6 +428,10 @@ impl Explorer<'_> {
                         });
                         self.drops_gone();
                         self.pictures.iter_mut().for_each(|of| of.begins(number));
+                    }
+                    Input::Draws { document, number } => {
+                        self.pages.waits_again(world);
+                        self.draws(document, number);
                     }
                     Input::Reads { number, text } => {
                         let text = text.map(|text| Value::name(self.store.name(&text).0));

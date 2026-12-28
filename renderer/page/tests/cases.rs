@@ -1310,6 +1310,11 @@ fn shadow_trees_and_frames_animate_as_in_chrome() {
 }
 
 #[test]
+fn what_is_in_a_drawing_animates_as_in_chrome() {
+    check("animations-in-drawings");
+}
+
+#[test]
 fn keys_are_those_of_chrome() {
     check("idb-keys");
 }
@@ -2362,6 +2367,11 @@ fn a_person_edits_around_controls_as_in_chrome() {
     )];
     check_apart("editing-focus", &MODES, APART);
     check("editing-order");
+}
+
+#[test]
+fn each_kind_of_edit_is_as_in_chrome() {
+    check("editing-kinds");
 }
 
 #[test]

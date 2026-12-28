@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
 
-use apiclient_messages::visit::{Content, Edit, Input, Opens, Owner, Size, Window, Zoom};
+use apiclient_messages::visit::{Bounds, Content, Edit, Input, Opens, Owner, Size, Window, Zoom};
 use apiclient_messages::{List, Str};
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::egress_policy::{DocRecord, Reach};
@@ -290,10 +290,16 @@ fn window(([width, height], scale): ([u32; 2], f64)) -> Window {
         page: size.clone(),
         zoom: Zoom::near(scale),
         scale: Zoom::near(scale),
-        whole: whole.clone(),
+        whole: Bounds {
+            left: 0,
+            top: 0,
+            width: whole.width,
+            height: whole.height,
+        },
         screen: whole,
         owner: Owner::NONE,
         is_hidden: false,
+        is_popup: false,
     }
 }
 

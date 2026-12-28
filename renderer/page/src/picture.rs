@@ -64,6 +64,38 @@ pub struct Picture {
     pub is_within: bool,
 }
 
+impl Picture {
+    /// Of a document that has no box, as where its element has `display: none`: its window shows what is below all of a page.
+    fn blank(window: [u32; 2], is_within: bool, wheels: u32) -> Picture {
+        let side = |side: u32| LayoutUnit::of(side as f32);
+        let whole = window.map(side);
+        let nothing = Point::default();
+        Picture {
+            painted: Painted::default(),
+            size: window,
+            window,
+            scrolled: [0; 2],
+            bars: [0; 2],
+            bar_colors: Colors::LIGHT,
+            seen: Seen {
+                port: [nothing, whole],
+                whole,
+                at: nothing,
+                bars: nothing,
+                is_left: false,
+                colors: Colors::LIGHT,
+            },
+            wheels,
+            holds: Vec::new(),
+            areas: Vec::new(),
+            moving: Vec::new(),
+            stuck: Vec::new(),
+            schemes: Vec::new(),
+            is_within,
+        }
+    }
+}
+
 /// What is another in a picture that is as the one before but for some of its transforms and opacities.
 #[derive(Default, Debug)]
 pub struct Further {
@@ -208,15 +240,10 @@ impl One {
         mem: &mut Mem,
         (faces, parts, work): (&Shared, &mut Parts, &mut Work),
     ) -> Poll<There> {
-        let _zs = renderer_base::zz::scope(4);
         if !std::mem::replace(&mut self.is_begun, true) {
             boxes::part_for_picture(interpreter, mem);
         }
-        let zc = renderer_base::zz::cpu();
-        let zstep = boxes::for_picture(interpreter, mem, work);
-        renderer_base::zz::add(10, renderer_base::zz::cpu() - zc);
-        let zc = renderer_base::zz::cpu();
-        match zstep {
+        match boxes::for_picture(interpreter, mem, work) {
             Poll::Ready(There::Yes) => {}
             step => return step,
         }
@@ -243,8 +270,12 @@ impl One {
         let now = tasks::now(interpreter, mem);
         let mut waits = None;
         let answers = Answers::new(store, mem);
+        let window = window::sizes(interpreter, mem).view;
         let step = boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
+                if self.within.is_none() {
+                    self.shows = Some(Picture::blank(window, self.is_within, frames.wheels));
+                }
                 return Poll::Ready(There::Yes);
             };
             let window = view.window();
@@ -350,8 +381,6 @@ impl One {
                 })
         });
         member::thread(interpreter).images = reads;
-        renderer_base::zz::add(11, renderer_base::zz::cpu() - zc);
-        let zc = renderer_base::zz::cpu();
         if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
             let next = moving::next(interpreter, mem, &styled, &mut faces.clone());
             let (next, seen) = next.unzip();
@@ -376,19 +405,6 @@ impl One {
                 count: 0,
                 scrolled: 0,
             });
-        }
-        renderer_base::zz::add(12, renderer_base::zz::cpu() - zc);
-        if step.is_ready() {
-            use renderer_base::zz;
-            zz::totals();
-            zz::say(&format!(
-                "P at {:.0} doc {:?} boxes {:.2} paint {:.2} moving {:.2}",
-                zz::now(),
-                self.document,
-                zz::take(10),
-                zz::take(11),
-                zz::take(12)
-            ));
         }
         step
     }

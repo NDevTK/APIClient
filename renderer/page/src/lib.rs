@@ -41,8 +41,8 @@ pub use renderer_web::picker;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Client, Destination, Filter, ImageFile, Parts, Parts as RequestParts, Reply, Says, Sent,
-    Sides, SourceGuard, Use, Wants, fragment_of,
+    Aim, Client, Destination, Disposition, Filter, ImageFile, Parts, Parts as RequestParts, Reply,
+    Says, Sent, Sides, SourceGuard, Use, Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags, Inherited};
@@ -55,8 +55,8 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Browser, Changed, Entry, File, Framing, Happened, Hints, How, Key, Keys, Load, Navigated,
-    NavigationType, Noted, Pointer, Sizes, TextPiece, Timing, Visit, Window,
+    Act, Bounds, Browser, Changed, Entry, File, Framing, Happened, Hints, How, Key, Keys, Load,
+    Navigated, NavigationType, Noted, Pointer, Sizes, TextPiece, Timing, Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -1064,7 +1064,6 @@ impl<'s> Pages<'s> {
 
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
-        let _zs = renderer_base::zz::scope(0);
         self.interpreter.stand(&world.mem, Self::path(world));
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
