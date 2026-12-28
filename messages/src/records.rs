@@ -256,6 +256,8 @@ record! {
         pub kind: Kind,
         /// The name that the page's code has for it.
         pub called: Option<Text>,
+        /// The page asked whether there is one, and leaves the parameter of the query out where there is none.
+        pub optional: bool,
         pub text: Text,
         pub why: Why,
     }
@@ -272,6 +274,9 @@ choice! {
         Page { said: Text, } = 3,
         /// Nobody's: a filler, by what the page does with the value, or by its key.
         Made = 4,
+        /// It stands for an identifier that the server gives, which nobody has who asked it for none: it is named by its thing. The request that
+        /// lists those, where the run knows one.
+        Server { list: Option<Text>, } = 5,
     }
 }
 
@@ -640,6 +645,7 @@ mod tests {
                 run: 2,
                 kind: Kind::Text,
                 called: Some(text("id")),
+                optional: false,
                 text: text("7"),
                 why: Why::Elsewhere {
                     said: text("POST /user"),

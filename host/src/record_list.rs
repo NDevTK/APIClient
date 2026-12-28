@@ -899,6 +899,7 @@ mod tests {
                     unknown: None,
                     examples: vec![value("b%20c"), value("a")],
                     stands: None,
+                    is_optional: false,
                     domain: Domain::default(),
                 }],
                 headers: vec![("x-key".to_owned(), "k1".to_owned())],

@@ -139,6 +139,9 @@ pub enum Why {
     Asked,
     /// The page's code has it there by default, or in an object that has all members of this one: where.
     Page(String),
+    /// It stands for an identifier that the server gives, which nobody has who asked it for none: it is named by its thing. The request that lists
+    /// those, where the run knows one.
+    Server(Option<String>),
     /// Nobody's: a filler, by what the page does with the value, or by its key.
     Made,
 }
@@ -158,6 +161,8 @@ pub struct Hole {
     pub kind: Kind,
     /// The name that the page's code has for it.
     pub called: Option<String>,
+    /// The page asked whether there is one, and leaves the parameter of the query out where there is none: so may who sends it.
+    pub is_optional: bool,
     pub stands: Stands,
 }
 
