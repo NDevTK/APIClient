@@ -19,7 +19,7 @@ use crate::panel_state::{
 };
 use crate::person_send::Speaker;
 use crate::poc_steps;
-use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines};
+use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, Opened};
 use crate::record_row::{self, Record};
 use crate::send_form::{SendForm, SendView};
 use crate::text_filter::Words;
@@ -95,8 +95,8 @@ pub struct RecordList {
     form: Option<SendView>,
     send: bool,
     opening: bool,
-    /// Whether the person has the engine's own record of a detail opened.
-    engine_record: bool,
+    /// What of a detail the person has opened.
+    opened: Opened,
     /// The guessed part of an endpoint's address the person asked to split, or to put together again: the endpoint, the
     /// part's place in its path, and which.
     split: Option<(GroupKey, usize, bool)>,
@@ -172,7 +172,7 @@ impl RecordList {
             form: None,
             send: false,
             opening: false,
-            engine_record: false,
+            opened: Opened::default(),
             split: None,
             open: false,
         }
@@ -486,7 +486,7 @@ impl RecordList {
                 let (from, rows) = self.lists(list_of);
                 l.splice(0..0, from);
                 lists = rows;
-                let own = row.map(|r| record_detail::lines(r, self.engine_record));
+                let own = row.map(|r| record_detail::lines(r, self.opened));
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
                 l.splice(0..0, of.map(record_detail::guesses).unwrap_or_default());
@@ -532,6 +532,7 @@ impl RecordList {
                 .unwrap_or_default(),
             open: matches!(row, Some(Row::Finding(f)) if poc_steps::opened_address(&f.attack).is_some()),
             said: self.said.clone(),
+            warning: self.form.as_ref().and_then(SendView::warning),
         })
     }
 
@@ -722,7 +723,8 @@ impl RecordList {
                 let act = line.and_then(|l| l.act);
                 match (act, &mut self.form) {
                     (Some(Act::Form(a)), Some(form)) => form.act(a),
-                    (Some(Act::EngineRecord), None) => self.engine_record = !self.engine_record,
+                    (Some(Act::EngineRecord), None) => self.opened.engine_record ^= true,
+                    (Some(Act::Questions), None) => self.opened.questions ^= true,
                     (Some(Act::Split(part, split)), None) => {
                         let Some(RowKey::Group(g) | RowKey::Observed(g)) = &self.selected else {
                             unreachable!("a part of an address is split in an endpoint's detail")
@@ -1032,7 +1034,7 @@ mod tests {
             victim_act: None,
         };
         (a.safe_method, a.class) = (false, RecordClass::SecurityApi);
-        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false)
+        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), Opened::default())
             .iter()
             .map(|l| format!("{} {}", l.label, l.value))
             .collect();
@@ -1177,7 +1179,9 @@ mod tests {
             assert_eq!(line.map(|l| l.value.as_str()), Some(value), "{label}");
         };
         has("GET", "https://a.test/orders?q=b%20c");
-        has("q", "a");
+        let q = d.lines.iter().filter(|line| line.label == "q");
+        let q: Vec<&str> = q.map(|line| &line.value[..]).collect();
+        assert_eq!(q, ["b%20c", "a"], "the last value and an earlier one");
         has("status", "200");
         has("cookies", "session");
         let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl);

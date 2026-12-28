@@ -109,6 +109,8 @@ pub struct Field {
     pub name: String,
     pub example: Option<String>,
     pub is_attackers: bool,
+    /// Nobody has that value: see `unknown::Why::Made`.
+    pub is_made: bool,
 }
 
 /// What an attacker can do with a request, and through what. Nothing of it was proven by a run of an attack.
@@ -171,6 +173,8 @@ pub struct Detail {
     pub open: bool,
     /// What the last copy did, or empty.
     pub said: String,
+    /// What is wrong with a request that the person may send all the same.
+    pub warning: Option<&'static str>,
 }
 
 /// How many rows a tab holds, and how many of them the filter passes.

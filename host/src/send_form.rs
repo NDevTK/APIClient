@@ -13,15 +13,15 @@ use apiclient_net_stack::base::values::Value;
 use apiclient_view::body::{Encoding, Leaf, LeafKind, NodeValue};
 use apiclient_view::endpoint::ObservedRequest;
 use apiclient_view::surface::{ApiRow, Body, BodyContent, Example, Location, Param};
-use apiclient_view::unknown::{Span, Unknown};
+use apiclient_view::unknown::{Span, Unknown, Why};
 
 use apiclient_window::Key;
 
 use crate::fetch::{FetchRequest, site_of_origin};
 use crate::person_send::{self, Speaker, stripped};
 use crate::plain_words;
-use crate::record_detail::{Lines, Tone};
-use crate::request_text::{Payload, RequestText, fits};
+use crate::record_detail::{Lines, Piece, Tone};
+use crate::request_text::{Payload, RequestText, fits, kind_word};
 use crate::text_edit::TextEdit;
 use crate::wire_body;
 
@@ -49,8 +49,30 @@ pub struct Field {
     /// Where the value it started as comes from.
     pub from: String,
     pub attacker: bool,
+    /// Nobody has this value: it is one of its kind, for a value that is not known.
+    pub is_made: bool,
+    /// Of a member of the body: how many containers of that hold it, and its kind.
+    pub depth: usize,
+    pub kind: &'static str,
     /// Every other value the runs saw here.
     pub others: Vec<String>,
+}
+
+impl Default for Field {
+    fn default() -> Field {
+        Field {
+            place: Place::Method,
+            part: "",
+            name: String::new(),
+            value: None,
+            from: String::new(),
+            attacker: false,
+            is_made: false,
+            depth: 0,
+            kind: "",
+            others: Vec::new(),
+        }
+    }
 }
 
 /// The request a form was opened over: one the solver recorded, or one the person's page sent.
@@ -118,6 +140,7 @@ pub struct Filled {
 
 const FIXED: &str = "written in the page's code";
 const SENT: &str = "the page sent it";
+const TYPED: &str = "what you typed";
 
 /// `from`, where a value comes from, and that the page itself sent the one shown to this address.
 fn seen_here(from: String, sent: bool) -> String {
@@ -149,9 +172,15 @@ fn form_newlines(v: &str) -> String {
         .replace('\n', "\r\n")
 }
 
-/// A leaf's text, None where a part of it is an unknown with no example.
+/// The text of a value, or none where nothing stands for a part of it that is not known.
 fn known(spans: &[Span]) -> Option<String> {
-    spans.iter().map(|s| s.text.as_deref()).collect()
+    spans.iter().map(Span::value).collect()
+}
+
+/// Whether a part of it is nobody's.
+fn is_made(spans: &[Span]) -> bool {
+    let mut why = spans.iter().filter_map(|of| of.stands.as_ref());
+    why.any(|of| of.why == Why::Made)
 }
 
 fn json(text: &str) -> Option<Value> {
@@ -162,15 +191,15 @@ fn json(text: &str) -> Option<Value> {
     )
 }
 
-/// What `value` typed for a leaf that is not known to be a string is: JSON's own number, `true`, `false`, `null` or quoted
-/// string, else a string of what was typed.
+/// What `value` typed for a leaf that is not known to be a string is: what it is as JSON, else a string of what was typed.
 fn typed_kind(value: String) -> (LeafKind, String) {
     match json(&value) {
         Some(Value::Int(_) | Value::Double(_)) => (LeafKind::Number, value),
         Some(Value::Bool(_)) => (LeafKind::Boolean, value),
         Some(Value::None) => (LeafKind::Null, value),
         Some(Value::String(s)) => (LeafKind::String, s),
-        Some(Value::Dict(_) | Value::List(_)) | None => (LeafKind::String, value),
+        Some(Value::Dict(_) | Value::List(_)) => (LeafKind::Json, value),
+        None => (LeafKind::String, value),
     }
 }
 
@@ -233,8 +262,11 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
                 part: "body",
                 name,
                 value: known(&leaf.spans),
-                from,
+                from: plain_words::from_and_why(from, &leaf.spans),
                 attacker,
+                is_made: is_made(&leaf.spans),
+                depth: n.depth.saturating_sub(1),
+                kind: kind_word(leaf),
                 others: leaf.others.clone(),
             });
         }
@@ -272,10 +304,14 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
             place: Place::Path(k),
             part: "path",
             name,
-            value: of.text.clone(),
-            from: plain_words::unknown(unknown, origin),
+            value: of.value().map(str::to_owned),
+            from: plain_words::from_and_why(
+                plain_words::unknown(unknown, origin),
+                std::slice::from_ref(of),
+            ),
             attacker: unknown.is_attackers(),
-            others: Vec::new(),
+            is_made: is_made(std::slice::from_ref(of)),
+            ..Field::default()
         });
     }
     for (k, p) in row.params.iter().enumerate() {
@@ -289,6 +325,7 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
             from: from.unwrap_or_else(|| FIXED.to_owned()),
             attacker: p.unknown.as_ref().is_some_and(Unknown::is_attackers),
             others: examples.collect(),
+            ..Field::default()
         });
     }
     fields
@@ -307,11 +344,24 @@ fn sent_params(o: &ObservedRequest) -> Vec<Field> {
             name: p.name.clone(),
             value: Some(sent.next().expect("a sent param has its value")),
             from: SENT.to_owned(),
-            attacker: false,
             others: sent.collect(),
+            ..Field::default()
         }
     };
     o.params.iter().enumerate().map(of).collect()
+}
+
+impl Field {
+    /// The person wrote this there. Whether that is another value; a field that held none and was left empty still holds none.
+    fn types(&mut self, text: String) -> bool {
+        let is_other = self.value.as_deref().unwrap_or_default() != text;
+        if is_other {
+            self.value = Some(text);
+            TYPED.clone_into(&mut self.from);
+            self.is_made = false;
+        }
+        is_other
+    }
 }
 
 impl SendForm {
@@ -329,16 +379,20 @@ impl SendForm {
                 from: seen_here(plain_words::unknown(unknown, origin), sent.is_some()),
                 value: sent.or_else(|| row.method.text.clone()),
                 attacker: unknown.is_attackers(),
-                others: Vec::new(),
+                ..Field::default()
             });
         }
         fields.extend(address_fields(row));
         for (k, h) in row.headers.iter().enumerate() {
             let own = |(n, _): &&(String, String)| n.eq_ignore_ascii_case(&h.name);
             let sent = row.sent_here.headers.iter().find(own).map(|(_, v)| v);
-            let value = known(&h.value);
+            let value = known(&h.value).filter(|_| !is_made(&h.value));
             let sent = sent.filter(|v| value.is_none() && fits(&h.value, v));
-            let (mut from, _) = origin_of(&h.value, origin, FIXED);
+            let (from, _) = origin_of(&h.value, origin, FIXED);
+            let mut from = match sent {
+                Some(_) => from,
+                None => plain_words::from_and_why(from, &h.value),
+            };
             if let [first, _, ..] = &h.value[..]
                 && let (Some(t), None) = (&first.text, &first.unknown)
             {
@@ -349,9 +403,9 @@ impl SendForm {
                 part: "header",
                 name: h.name.clone(),
                 from: seen_here(from, sent.is_some()),
-                value: value.or_else(|| sent.cloned()),
-                attacker: false,
-                others: Vec::new(),
+                is_made: sent.is_none() && is_made(&h.value),
+                value: value.or_else(|| sent.cloned()).or_else(|| known(&h.value)),
+                ..Field::default()
             });
         }
         let body = leaves(row.body.as_ref(), origin, FIXED);
@@ -373,8 +427,7 @@ impl SendForm {
                 name: name.clone(),
                 value: Some(value.clone()),
                 from: SENT.to_owned(),
-                attacker: false,
-                others: Vec::new(),
+                ..Field::default()
             });
         }
         let body = leaves(o.body.as_ref(), "", SENT);
@@ -482,8 +535,13 @@ fn fill_param(request: &mut Request, k: usize, value: String) {
 }
 
 fn fill_leaf(leaf: &mut Leaf, value: String) {
-    let (kind, value) = match leaf.kind {
-        LeafKind::String | LeafKind::File => (leaf.kind, value),
+    // One that nobody changed is of the kind that it was recorded with.
+    let is_same = known(&leaf.spans).as_ref() == Some(&value);
+    let own = leaf
+        .example_kind
+        .filter(|_| leaf.kind == LeafKind::Unknown && is_same);
+    let (kind, value) = match own.unwrap_or(leaf.kind) {
+        kind @ (LeafKind::String | LeafKind::File) => (kind, value),
         _ => typed_kind(value),
     };
     leaf.kind = kind;
@@ -586,9 +644,7 @@ impl SendView {
         let Some((k, e)) = self.editing.take() else {
             return;
         };
-        let held = &mut self.form.fields[k].value;
-        if held.as_deref().unwrap_or_default() != e.text {
-            *held = Some(e.text);
+        if self.form.fields[k].types(e.text) {
             self.changed();
         }
     }
@@ -646,16 +702,20 @@ impl SendView {
             LineAct::Use(k, other) => {
                 self.commit();
                 let f = &mut self.form.fields[k];
-                let chosen = f.others[other].clone();
-                if let Some(held) = f.value.replace(chosen.clone()) {
-                    f.others[other] = held;
-                } else {
-                    f.others.remove(other);
+                let chosen = f.others.remove(other);
+                // One that was made up is of no use beside one that was seen.
+                let held = f.value.replace(chosen).filter(|_| !f.is_made);
+                if let Some(held) = held {
+                    f.others.insert(other, held);
                 }
+                "another value that was seen here".clone_into(&mut f.from);
+                f.is_made = false;
             }
             LineAct::Empty(k) => {
                 self.commit();
-                self.form.fields[k].value.get_or_insert_default();
+                let f = &mut self.form.fields[k];
+                f.value.get_or_insert_default();
+                TYPED.clone_into(&mut f.from);
             }
             LineAct::Speaker(k) => self.speaker = k,
             LineAct::Follow => {
@@ -669,6 +729,7 @@ impl SendView {
 
     /// The form's lines, its documents by their indices in `speakers`.
     pub fn lines(&self, l: &mut Lines, speakers: &[Speaker]) {
+        self.outcome(l);
         l.heading("Send this request");
         if self.speakers.is_empty() {
             l.field("speaks as", "no document of this record is known");
@@ -709,21 +770,21 @@ impl SendView {
                     _ => "Body",
                 });
             }
-            let act = Some(LineAct::Edit(k));
-            match (&self.editing, &f.value) {
+            let part = Piece {
+                depth: 0,
+                kind: f.kind,
+                from: f.from.clone(),
+            };
+            let (value, tone) = match (&self.editing, &f.value) {
                 (Some((at, e)), _) if *at == k => {
                     let (before, after) = e.halves();
-                    l.acting(
-                        &f.name,
-                        &format!("{before}\u{2502}{after}"),
-                        Tone::Editing,
-                        act,
-                    );
+                    (format!("{before}\u{2502}{after}"), Tone::Editing)
                 }
-                (_, Some(v)) => l.acting(&f.name, v, Tone::Input, act),
-                (_, None) => l.acting(&f.name, "<fill in>", Tone::Unknown, act),
-            }
-            l.field("  from", &f.from);
+                (_, Some(value)) if f.is_made => (value.clone(), Tone::Made),
+                (_, Some(value)) => (value.clone(), Tone::Input),
+                (_, None) => ("fill in".to_owned(), Tone::Unknown),
+            };
+            l.part((&f.name, &value), tone, Some(LineAct::Edit(k)), part);
             if f.value.is_none() {
                 l.acting(
                     "  or use",
@@ -736,14 +797,35 @@ impl SendView {
                 l.acting("  or use", other, Tone::Link, Some(LineAct::Use(k, o)));
             }
         }
-        if let Some(r) = self.form.filled() {
+        let form = self.as_typed();
+        if let Some(r) = form.filled() {
             l.heading("What it says");
             l.field(&r.method, &r.address);
             if let Some(b) = &r.body {
                 body_lines(l, b);
             }
         }
-        self.outcome(l);
+    }
+
+    /// The form with what is being typed in its place.
+    fn as_typed(&self) -> SendForm {
+        let mut form = self.form.clone();
+        if let Some((k, e)) = &self.editing {
+            form.fields[*k].types(e.text.clone());
+        }
+        form
+    }
+
+    /// What is wrong with the request as it is, which the person may send all the same.
+    pub fn warning(&self) -> Option<&'static str> {
+        let filled = self.as_typed().filled()?;
+        let is_json = |(name, value): &(String, String)| {
+            let kind = mime_sniff::MimeType::parse(value).map(|kind| kind.essence());
+            name.eq_ignore_ascii_case("content-type") && kind.as_deref() == Some("application/json")
+        };
+        let body = std::str::from_utf8(filled.body.as_deref()?).ok()?;
+        (filled.headers.iter().any(is_json) && json(body).is_none())
+            .then_some("The body is not JSON, though the request says that it is.")
     }
 
     fn outcome(&self, l: &mut Lines) {
@@ -864,6 +946,7 @@ mod tests {
     use apiclient_view::body::{Composed, Name, Node};
     use apiclient_view::endpoint::{Outcome, RequestKind};
     use apiclient_view::surface::{Header, Provenance};
+    use apiclient_view::unknown::Stands;
 
     /// `POST https://a.test/api/users/{id}?tab=a` with the body `{"role": <unknown>, "page": 1}`.
     fn record() -> ApiRow {
@@ -971,6 +1054,87 @@ mod tests {
         assert_eq!(r.address, "https://a.test/api/users/7?tab=b");
         assert!(r.body.expect("a body").starts_with(b"{\n  \"role\": 3"));
         assert_eq!(v.form.fields[1].others, ["a"]);
+    }
+
+    /// What stands for a value that is not known is sent as it is, of its kind, until the person writes another; the form says of each value
+    /// whose it is, and the person's own is no longer the page's.
+    #[test]
+    fn what_stands_for_a_value_is_told_from_what_is_typed() {
+        let mut a = record();
+        let Some(BodyContent::Composed(c)) = a.body.as_mut().map(|b| &mut b.content) else {
+            unreachable!("record() has a composed body");
+        };
+        let mut stands = |k: usize, kind, text: &str, why| {
+            let NodeValue::Leaf(leaf) = &mut c.nodes[k].value else {
+                unreachable!("they are leaves");
+            };
+            leaf.kind = LeafKind::Unknown;
+            leaf.example_kind = Some(kind);
+            leaf.spans[0].text = None;
+            let of = leaf.spans[0].unknown.clone();
+            leaf.spans[0].unknown = of.or(Some(tests_unknown(false, "window.name", &[])));
+            leaf.spans[0].stands = Some(Stands {
+                text: text.to_owned(),
+                why,
+            });
+        };
+        stands(1, LeafKind::String, "7", Why::Made);
+        stands(2, LeafKind::Json, "[1]", Why::Asked);
+        let mut v = SendView::new(SendForm::new(&a).expect("a form"), vec![]);
+        let body = |v: &SendView| {
+            let body = v.form.filled().expect("each has a value").body;
+            String::from_utf8(body.expect("a body")).expect("text")
+        };
+        assert_eq!(body(&v), "{\n  \"role\": \"7\",\n  \"page\": [1]\n}");
+        assert!(v.form.fields[2].is_made && !v.form.fields[3].is_made);
+        assert!(v.form.fields[2].from.ends_with("; made up, to be replaced"));
+        v.act(LineAct::Edit(2));
+        for text in ["a", "b"] {
+            v.key(&Key {
+                pressed: true,
+                key: text.to_owned(),
+                code: String::new(),
+                location: 0,
+                repeat: false,
+                modifiers: Default::default(),
+                key_code: 0,
+                text: text.to_owned(),
+            });
+        }
+        assert_eq!(body(&v), "{\n  \"role\": \"7\",\n  \"page\": [1]\n}");
+        let says = |v: &SendView| {
+            let mut l = Lines::default();
+            v.lines(&mut l, &[]);
+            l.0.iter().any(|line| line.value.contains("\"7ab\""))
+        };
+        assert!(says(&v), "what is typed is said before it is kept");
+        v.commit();
+        assert_eq!(v.form.fields[2].from, TYPED);
+        assert!(!v.form.fields[2].is_made && says(&v));
+    }
+
+    /// A body that is stated as JSON and is none is told of.
+    #[test]
+    fn a_body_that_is_not_json_is_told_of() {
+        let mut a = record();
+        let Some(BodyContent::Composed(c)) = a.body.as_mut().map(|b| &mut b.content) else {
+            unreachable!("record() has a composed body");
+        };
+        let NodeValue::Leaf(leaf) = c.nodes[2].value.clone() else {
+            unreachable!("it is a leaf");
+        };
+        c.encoding = Encoding::Text;
+        c.nodes.truncate(1);
+        c.nodes[0].value = NodeValue::Leaf(Box::new(Leaf {
+            kind: LeafKind::String,
+            ..*leaf
+        }));
+        let mut v = SendView::new(SendForm::new(&a).expect("a form"), vec![]);
+        assert_eq!(v.warning(), None);
+        typed(&mut v, 2, "{\"a\":}");
+        assert!(v.warning().is_some());
+        typed(&mut v, 2, "{\"a\":1}");
+        assert_eq!(v.warning(), None);
     }
 
     /// A method and a header no run saw a value of are fields, filled with what the page itself sends here where it does, and
