@@ -18,7 +18,7 @@ use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
 use crate::{image, platform, rendering, svg_files, window};
-use renderer_base::{Text, Work};
+use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
 use renderer_css::matching::Elements;
@@ -448,7 +448,7 @@ impl Source for Sized<'_> {
         let states = self.answers.states;
         match states.temporal(element) {
             Some(kind) => states.holds_of_temporal(element, kind),
-            None => swatch(&states.input_value(element)),
+            None => fields::swatch(&states.input_value(element)),
         }
     }
 
@@ -970,17 +970,6 @@ fn files(states: States<'_>, r: Ref<Node>) -> Vec<u16> {
         }
         all => format!("{} files", all.len()).encode_utf16().collect(),
     }
-}
-
-/// ColorInputType::CreateShadowSubtree: what is in a field of a colour, which has this value.
-fn swatch(value: &str) -> Vec<Held> {
-    let own = format!("background-color: {value}");
-    let swatch = Part {
-        own: Some(Text::from(&own[..])),
-        ..Part::new((Pseudo::Webkit, "-webkit-color-swatch"), Vec::new())
-    };
-    let name = (Pseudo::Webkit, "-webkit-color-swatch-wrapper");
-    vec![Held::Part(Part::new(name, vec![Held::Part(swatch)]))]
 }
 
 /// What a control is drawn as by itself.

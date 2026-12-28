@@ -128,7 +128,7 @@ impl Suggested {
     }
 
     pub fn markup(&self, store: &Store, mem: &Mem) -> String {
-        let mut out = String::from("<div id=around><div id=all>");
+        let mut out = String::from("<div id=around><div id=all class=natural>");
         let text = |at| {
             let of = self.options.get(mem, at).filter(|of| *of != Value::HOLE)?;
             Some(escaped(&text::whole(store, mem, of).to_string()))

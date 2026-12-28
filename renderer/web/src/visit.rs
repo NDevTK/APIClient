@@ -4,6 +4,7 @@
 use crate::auxiliary;
 use crate::channel;
 use crate::cookie;
+use crate::file_chooser;
 use crate::frames::{self, Frame};
 use crate::history;
 use crate::kept;
@@ -357,6 +358,12 @@ pub enum Happened {
     },
     /// The one of this number is there no more.
     PickerGone(u32),
+    /// A control asks for files of the person's, or for one, under this number: see `file_chooser`. `accept`: the attribute of that name.
+    Chooses {
+        number: u32,
+        accept: String,
+        is_several: bool,
+    },
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -369,6 +376,17 @@ pub enum Happened {
 pub struct Noted {
     pub document: u32,
     pub what: Happened,
+}
+
+/// A file of the person's.
+#[derive(Clone, PartialEq, Debug)]
+pub struct File {
+    pub name: String,
+    /// Its media type, by its name, or nothing.
+    pub kind: String,
+    /// When it was changed last, in milliseconds since 1970.
+    pub modified: f64,
+    pub bytes: Vec<u8>,
 }
 
 /// What changed outside of the page.
@@ -461,6 +479,8 @@ pub enum Changed<'a> {
     AsksToLeave(u32),
     /// The person stops the document of this window: see `stopping`.
     Stops(u32),
+    /// The person chose these files, or left without any, where `Happened::Chooses` asked under this number.
+    Chosen(u32, Option<&'a [File]>),
     /// The document of this window, whose container is in another renderer, is to go: another renderer has the next, or none is left.
     Retires(u32),
     /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
@@ -527,6 +547,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Stops(window) => at_root(interpreter, mem, window, |interpreter, mem| {
             tasks::queue(interpreter, mem, web(interpreter.store).stop, []);
         }),
+        Changed::Chosen(number, files) => file_chooser::chosen(interpreter, mem, number, files),
         Changed::Retires(window @ picker::WINDOWS..) => picker::retires(interpreter, mem, window),
         Changed::Stands {
             window,

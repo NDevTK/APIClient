@@ -6,6 +6,7 @@ use crate::collection::{self, Filter};
 use crate::control::{self, Mode, choose, mode, place, set_value, stepped, to_number};
 use crate::element;
 use crate::exception;
+use crate::file_chooser;
 use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, FACTORY, attribute, does, steps, type_error, web};
@@ -858,6 +859,11 @@ fn show_picker(s: &mut Step<'_, '_>) -> Next {
         return exception::next(s, name, &format!("{whose}showPicker() {why}"));
     }
     window::is_used(s.interpreter, s.mem);
+    let store = s.interpreter.store;
+    if file_chooser::has(States { store, mem: s.mem }, field) {
+        file_chooser::opens(s.interpreter, s.mem, field);
+        return Next::Return(Value::UNDEFINED);
+    }
     s.run_last(
         web(s.interpreter.store).picker_opens,
         [Value::object(field), Value::FALSE],

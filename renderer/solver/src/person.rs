@@ -7,7 +7,7 @@ use crate::network::Given;
 use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
-use renderer_page::{Act, Area, Became, Changed, Key, Keys, Pages, Pointer, Visit, Window};
+use renderer_page::{Act, Area, Became, Changed, File, Key, Keys, Pages, Pointer, Visit, Window};
 use std::collections::VecDeque;
 
 /// Where a message comes from: `others::From` with its text.
@@ -60,6 +60,8 @@ pub enum Input {
         size: [u32; 2],
     },
     PickerRefused(u32),
+    /// See `Changed::Chosen`.
+    Chosen(u32, Option<Vec<File>>),
     Moves {
         window: u32,
         address: String,
@@ -167,6 +169,7 @@ impl Input {
                 size: *size,
             },
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
+            Input::Chosen(number, files) => Changed::Chosen(*number, files.as_deref()),
             Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
                 act: of.act,

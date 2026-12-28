@@ -153,7 +153,9 @@ record! {
         pub leaving: u32,
         /// How many files the page had the person keep: see `saving`.
         pub saved: u32,
-        gap2: u32,
+        /// How often the person was asked for files, and the field that they are asked for now: see `file_chooser`.
+        pub chosen: u32,
+        pub chooses: Ref<Node>,
         /// The picker that is open.
         pub picker: Ref<Picker>,
         /// How many cookies its scripts set: see `cookie::sets`.

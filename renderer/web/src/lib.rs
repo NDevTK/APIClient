@@ -45,6 +45,7 @@ pub mod event_source;
 pub mod exception;
 pub mod exchange;
 pub mod fetch;
+pub mod file_chooser;
 pub mod file_reader;
 pub mod focus;
 pub mod fonts;
