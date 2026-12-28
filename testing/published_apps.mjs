@@ -110,8 +110,7 @@ function ofTensorBoard(root) {
  * `site` of what they hold; where its page is, if not at the root; its endpoints; which paths are of its API; and, where its scripts put an
  * address together of other parts than a base and a path, how they spell one: the texts, of which the first that is there says where.
  * `open`: what its server answers whoever is not signed in, before all else: without it a front end shows that its server is down, and nobody
- * sees that to whom the server answers. Each has the members that the server gives a new instance, as its code (Open WebUI's `get_app_config`) or
- * else the front end that reads them says. */
+ * sees that to whom the server answers. It is part of the measure, so each says where it was taken from. */
 export const APPS = {
   'open-webui': {
     archives: [[
@@ -121,6 +120,7 @@ export const APPS = {
     ]],
     site: (of, site) => cpSync(join(of, 'open_webui/frontend'), site, { recursive: true }),
     endpoints: (of) => ofFastApi(join(of, 'open_webui')),
+    /* `get_app_config` in open_webui/main.py of the archive, for nobody who is signed in, with the defaults of a new instance. */
     open: {
       '/api/config': {
         status: true, name: 'Open WebUI', version: '0.14.3', default_locale: '', i18n: {}, oauth: { providers: {}, auto_redirect: false },
@@ -162,6 +162,8 @@ export const APPS = {
       writeFileSync(page, readFileSync(page, 'utf8').replace('<base />', '<base href="/admin/" />'));
     },
     endpoints: (of) => ofJson(join(of, 'specs-16.0.1/package/dist/openapi.json')),
+    /* The archives have no server: the members are those that `hydrate` of the app's store reads from the two, with what a new instance has for
+     * each: no name of its own, no other provider than its own, and nobody registers. */
     open: {
       '/server/info': {
         data: {
@@ -189,6 +191,7 @@ export const APPS = {
       const text = readFileSync(join(of, 'nocodb-sdk-0.301.3/package/build/module/lib/Api.js'), 'utf8');
       return text.split('@request ').slice(1).map((of) => [...of.match(/^([A-Z]+):(\S+)/).slice(1), /^\s*body:/m.test(of)]);
     },
+    /* The archives have no server: the members are those that the front end reads of `appInfo`, as an instance has them whose first user is there. */
     open: {
       '/api/v1/db/meta/nocodb/info': {
         authType: 'jwt', baseHasAdmin: true, firstUser: false, type: 'rest', env: '_noco', googleAuthEnabled: false, githubAuthEnabled: false,

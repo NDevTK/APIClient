@@ -137,3 +137,16 @@ fn a_finding_says_what_the_person_types() {
         );
     assert!(is_sent, "{last:?}");
 }
+
+/// A listener that never ends leaves turns for what else a person can do.
+#[test]
+fn an_act_without_an_end_stops_no_other() {
+    let markup =
+        "<!doctype html><body><button class=a>For ever</button><button class=b>Go</button><script>
+        const [a, b] = document.getElementsByTagName('button');
+        a.onclick = () => { for (;;); };
+        b.onclick = () => fetch('/done', { method: 'POST', body: '1' });
+        </script>";
+    let (records, _) = explored(markup, 1500);
+    assert_eq!(records.len(), 1);
+}
