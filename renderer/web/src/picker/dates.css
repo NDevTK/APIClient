@@ -21,7 +21,7 @@ button { font: 12px Arial; padding: 0; min-width: 0; }
 }
 .turn svg { padding-top: 4px; }
 .turn path { fill: light-dark(#101010, white); }
-.turn:disabled path { fill: rgba(16, 16, 16, 0.3); }
+.turn:disabled path { fill: light-dark(rgba(16, 16, 16, 0.3), white); }
 .turn:enabled:hover { background-color: light-dark(rgba(0, 117, 255, 0.3), #545454); border-color: light-dark(black, white); }
 .away { visibility: hidden; }
 .table { width: 196px; height: 225px; outline: none; }
@@ -41,14 +41,9 @@ button { font: 12px Arial; padding: 0; min-width: 0; }
 .day.today, .month.today { border-color: light-dark(#767676, #767676); }
 .day.selected, .month.selected, .week.selected {
   background-color: light-dark(#0075ff, #99c8ff); color: light-dark(white, #3b3b3b); font-weight: bold;
-  border-color: light-dark(transparent, white);
 }
-.day.today.selected, .month.today.selected { border-color: light-dark(#767676, white); }
 .table:focus .day.selected, .years:focus .month.selected, .table:focus .week.selected {
-  outline: solid 2px #101010; outline-offset: -2px;
-}
-.dark .table:focus .day.selected, .dark .years:focus .month.selected, .dark .table:focus .week.selected {
-  outline: solid 1px white; outline-offset: -1px;
+  outline: solid 2px light-dark(#101010, white); outline-offset: -2px;
 }
 .day.disabled, .week.disabled, .month.disabled {
   pointer-events: none; background-color: light-dark(white, #3b3b3b); color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3));

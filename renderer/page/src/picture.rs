@@ -184,8 +184,8 @@ pub struct Painting {
     all: Vec<One>,
     /// How many of them are painted.
     done: usize,
-    /// See `Motion`: what it is of.
-    beside: Shows,
+    /// Whether the page's own document has its boxes, and by then what the picture is of: see `Motion`.
+    is_laid: bool,
     count: u32,
     scrolled: u32,
     /// See `One`: of the first of all.
@@ -653,8 +653,16 @@ impl Painting {
             let document = window::document(interpreter, mem);
             let is_within = !frames::is_outermost(interpreter, mem);
             painting.all.push(One::new(document, None, is_within));
-            painting.beside = beside(interpreter, mem);
-            painting.count = Changes::count(mem, document);
+        }
+        if !painting.is_laid {
+            // Its animations are brought to its time first, which is a change of the document.
+            match boxes::for_picture(interpreter, mem, work) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(There::Yes) => {}
+                Poll::Ready(_) => return Poll::Ready(None),
+            }
+            painting.is_laid = true;
+            painting.count = Changes::count(mem, window::document(interpreter, mem));
             let frames = mem.get(tasks::of(interpreter, mem)).frames;
             painting.scrolled = mem.get(frames).scrolled;
         }
@@ -700,7 +708,6 @@ impl Painting {
             let all = painting.next.into_iter().chain(one.next);
             painting.next = all.min_by(f64::total_cmp);
             let motion = one.motion.take().map(|motion| Motion {
-                beside: painting.beside,
                 count: painting.count,
                 scrolled: painting.scrolled,
                 ..motion
@@ -718,6 +725,9 @@ impl Painting {
                 painting.motion = None;
             }
             painting.done += 1;
+        }
+        if let Some(motion) = &mut painting.motion {
+            motion.beside = beside(interpreter, mem);
         }
         painting.parts.painted.turn();
         Poll::Ready(painting.whole())

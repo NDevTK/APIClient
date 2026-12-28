@@ -348,12 +348,10 @@ impl Explorer<'_> {
             };
             let fields = || {
                 let fields = entries.fields.iter();
-                fields.map(|of| (target((&of.place, &of.selector)), of.how, of.source))
+                fields.map(|(place, selector, how, source)| {
+                    (target((place, selector)), *how, *source)
+                })
             };
-            for of in &entries.fields {
-                let offers = of.offers.clone().map(|offers| (of.source, offers));
-                self.offers.extend(offers);
-            }
             let buttons = entries.buttons.iter();
             let buttons =
                 buttons.map(|(place, selector, kind)| (Some(target((place, selector))), *kind));

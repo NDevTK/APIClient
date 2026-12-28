@@ -660,7 +660,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     if comes.is_last() {
                         sockets.open.retain(|open| *open != id);
                     }
-                    pages.hears_with(&mut world, id, &comes, Some(&Load::default()));
+                    pages.hears_with(&mut world, (id, id), &comes, Some(&Load::default()));
                     continue;
                 }
                 let now = world.mem.get(Pages::path(&world)).time;
@@ -677,7 +677,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         coming.remove(&id);
                     }
                     pages.passes_to(&mut world, id, at);
-                    pages.hears_with(&mut world, id, &comes, Some(&Load::default()));
+                    pages.hears_with(&mut world, (id, id), &comes, Some(&Load::default()));
                     continue;
                 }
                 if open.is_empty() && time.is_none() {

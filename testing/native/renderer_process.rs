@@ -11,8 +11,8 @@ use apiclient_messages::picture::{
     Area as Part, Frame, Ground, Layer, MEMORY, Number, TILE, TILES, Tile, Wanted,
 };
 use apiclient_messages::records::{
-    self, About, Behind, Compose, ComposeInput, Content, Finding, Long, Record, Runs, Step, Text,
-    What, Words,
+    self, Behind, Compose, ComposeInput, Content, Finding, Held, Long, Record, Runs, Sighting,
+    Step, Text, Words,
 };
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
@@ -262,7 +262,7 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Record { record } => said.records.push(record),
                 Long::Did { at, did } => said.did.push((at, did)),
                 Long::Finding { finding } => said.findings.push(finding),
-                Long::Better { .. } => {}
+                Long::Sighting { .. } | Long::Better { .. } => {}
                 Long::Attacked { run, .. } => said.attacked.push(run),
                 Long::Question { question } => said.questions.push(question),
                 Long::Text { text } => said.texts.push(text.text),
@@ -1110,20 +1110,6 @@ fn stand_in(mode: &str) -> ! {
         }
         _ => {}
     }
-    // What a path was asked of these texts.
-    let asked = |of: Vec<About>| {
-        part(Long::Question {
-            question: records::Question {
-                number: 0,
-                before: None,
-                sources: List::new(Vec::new()).expect("short"),
-                of: List::new(of).expect("short"),
-                what: What::Json,
-                yes: true,
-                given: false,
-            },
-        })
-    };
     let said = match mode {
         "honest" => [gap(2, "a"), gap(1, "b"), resting(1)].concat(),
         "long" => u32::MAX.to_le_bytes().to_vec(),
@@ -1156,15 +1142,26 @@ fn stand_in(mode: &str) -> ! {
         }),
         "draws" => drawn(1, 0),
         "forces" => asks(true, 1, 0, None),
-        "finds" => asked(Vec::new()),
-        "names" => asked(vec![About {
-            text: Some(Words {
-                begin: Text::new("a").expect("short"),
-                length: 1,
-                behind: Some(Behind { text: 0, at: 0 }),
-            }),
-            from: List::new(Vec::new()).expect("short"),
-        }]),
+        "finds" => part(Long::Sighting {
+            sighting: Sighting {
+                record: 1,
+                held: List::new(Vec::new()).expect("short"),
+            },
+        }),
+        "names" => part(Long::Sighting {
+            sighting: Sighting {
+                record: 1,
+                held: List::new(vec![Held {
+                    source: 0,
+                    text: Words {
+                        begin: Text::new("a").expect("short"),
+                        length: 1,
+                        behind: Some(Behind { text: 0, at: 0 }),
+                    },
+                }])
+                .expect("short"),
+            },
+        }),
         "unopened" => part(Long::Finding {
             finding: Finding {
                 sink: Str::new("eval").expect("short"),

@@ -1,6 +1,7 @@
 //! The renderer process (docs/renderer-design.md §12): it seals itself, and then solves the documents that the zone sends. One
 //! thread reads the channel; this one runs the documents and says what comes of them, and where one is seen others draw it. It ends where the channel does.
 
+mod caches;
 mod document;
 mod faces;
 mod hands;
@@ -22,7 +23,7 @@ use hands::Hands;
 use images::Files;
 use raster::Told as Draws;
 use renderer_faces::Shared;
-use renderer_solver::{Came, Counting};
+use renderer_solver::{Answer, Came, Counting};
 use requests::{Asks, News, Requests};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -449,7 +450,13 @@ fn solves(
                         Asks::Came(came) => of.came(ask.number, came),
                         Asks::Unsaid => {
                             say(&gap("a request that no message holds").of(document));
-                            of.came(ask.number, Came::Unsent);
+                            // What a path does to its caches is then in its own world alone.
+                            let is_kept = ask.sent.kept.is_some();
+                            let failed = Came::Answer {
+                                answer: Answer::Failed,
+                                took: 0.0,
+                            };
+                            of.came(ask.number, if is_kept { failed } else { Came::Unsent });
                         }
                     }
                 }
@@ -469,6 +476,10 @@ fn solves(
                     of.texts.before(long).for_each(&mut say_long);
                 }
                 better.iter().map(records::better).for_each(&mut say_long);
+                for sighting in &of.sightings() {
+                    let long = records::sighting(sighting, &mut of.texts);
+                    of.texts.before(long).for_each(&mut say_long);
+                }
                 for (number, composed) in &of.composed() {
                     let long = records::composed(*number, composed, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);

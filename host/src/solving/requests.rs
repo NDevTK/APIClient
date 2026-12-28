@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use apiclient_messages::caches::{Head, Header as Kept, Kind};
 use apiclient_messages::streams::{Ends, Wants};
 use apiclient_messages::timing::Load;
 use apiclient_messages::{
@@ -354,7 +355,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Report => To::Report,
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
-        Destination::Socket | Destination::Events => To::None,
+        Destination::Socket | Destination::Events | Destination::Kept => To::None,
     }
 }
 
@@ -443,6 +444,60 @@ pub fn stays(asked: &Asked) -> Answer {
     })
 }
 
+/// The head of a reply that a script is to have, as a cache keeps it: of an opaque one what the network had, of which no page is told. None of what
+/// another request brought, or where no message holds it.
+pub fn kept_head(asked: &Asked, outcome: &Outcome) -> Option<Head> {
+    let (response, kind) = match outcome {
+        Outcome::Redirect(paused) => (&paused.response, Kind::OpaqueRedirect),
+        Outcome::Response(of) if stops_at(asked, of) => (of, Kind::OpaqueRedirect),
+        Outcome::Response(of) if of.tainting == "opaque" => (of, Kind::Opaque),
+        Outcome::Response(of) if of.tainting == "cors" => (of, Kind::Cors),
+        Outcome::Response(of) => (of, Kind::Basic),
+        _ => return None,
+    };
+    if asked.destination != Destination::None {
+        return None;
+    }
+    let headers = match kind {
+        Kind::Basic | Kind::Cors => shown_headers(asked, response),
+        _ => every_header(response),
+    };
+    let header = |(name, value): (String, Vec<u8>)| {
+        Some(Kept {
+            name: Str::new(name)?,
+            value: apiclient_messages::Bytes::new(value)?,
+        })
+    };
+    let headers: Option<Vec<Kept>> = headers.into_iter().map(header).collect();
+    Some(Head {
+        kind,
+        address: Str::new(&response.url_list.last()?[..])?,
+        redirected: response.url_list.len() > 1,
+        status: response.status.into(),
+        status_text: apiclient_messages::Bytes::new(&response.status_text[..])?,
+        headers: apiclient_messages::List::new(headers?)?,
+    })
+}
+
+fn every_header(response: &Response) -> Vec<(String, Vec<u8>)> {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let all = response.headers.iter();
+    all.map(|of| (text(&of.name), of.value.clone())).collect()
+}
+
+/// Those that a script may read of a response that is not opaque.
+fn shown_headers(asked: &Asked, response: &Response) -> Vec<(String, Vec<u8>)> {
+    let mut all = every_header(response);
+    if response.tainting == "cors" {
+        let is_list = |name: &str| name.eq_ignore_ascii_case("access-control-expose-headers");
+        let listed = all.iter().filter(|(name, _)| is_list(name));
+        let listed = exposed_names(listed.map(|(_, value)| &value[..]));
+        let includes = asked.credentials == Credentials::Include;
+        all.retain(|(name, _)| exposed_response_header(name.as_bytes(), &listed, includes));
+    }
+    all
+}
+
 fn nothing() -> Reply {
     Reply {
         address: String::new(),
@@ -485,6 +540,10 @@ fn load(response: &Response, is_navigation: bool) -> Load {
 fn filtered(asked: &Asked, response: Response) -> Reply {
     let address = response.url_list.last();
     let address = address.expect("a response's URL list is never empty");
+    let headers = match response.tainting {
+        "opaque" => Vec::new(),
+        _ => shown_headers(asked, &response),
+    };
     let whole = Reply {
         load: Box::new(load(&response, asked.destination == Destination::Frame)),
         address: address.clone(),
@@ -492,7 +551,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         filter: Filter::Basic,
         status: response.status,
         status_text: response.status_text,
-        headers: Vec::new(),
+        headers,
         body: response.body,
         violates: response.violates.into(),
         referrer: response.referrer.unwrap_or_default(),
@@ -500,22 +559,11 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let all = response.headers.iter();
     match response.tainting {
-        "basic" => Reply {
-            headers: all.map(|of| (text(&of.name), of.value.clone())).collect(),
+        "basic" => whole,
+        "cors" => Reply {
+            filter: Filter::Cors,
             ..whole
         },
-        "cors" => {
-            let is_list = |name: &[u8]| name.eq_ignore_ascii_case(b"access-control-expose-headers");
-            let listed = all.clone().filter(|of| is_list(&of.name));
-            let listed = exposed_names(listed.map(|of| &of.value[..]));
-            let includes = asked.credentials == Credentials::Include;
-            let shown = all.filter(|of| exposed_response_header(&of.name, &listed, includes));
-            Reply {
-                filter: Filter::Cors,
-                headers: shown.map(|of| (text(&of.name), of.value.clone())).collect(),
-                ..whole
-            }
-        }
         "opaque" if asked.destination == Destination::None => Reply {
             violates: whole.violates,
             ..nothing()
@@ -614,6 +662,7 @@ pub mod tests {
             guards: Vec::new(),
             headers: vec![("X-A".to_owned(), b"1".to_vec())],
             body: Some(b"{}".to_vec()),
+            kept: None,
             wants: Wants::Whole,
         }
     }

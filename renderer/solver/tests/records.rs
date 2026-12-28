@@ -102,12 +102,12 @@ fn need(need: &Question) -> String {
     format!("{yes}{} {what}{given}", spelled(&need.sources, &need.of))
 }
 
-/// The records of a page whose server answers what a visit asks with the text, and those that are other examples of one.
-fn records(script: &str, reply: &str) -> (Vec<Said>, Vec<Said>) {
+/// The records of a page whose server answers what a visit asks with the text, and the sightings.
+fn records(script: &str, reply: &str) -> (Vec<Said>, Vec<String>) {
     records_of(script, reply, VISIT)
 }
 
-fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Said>, Vec<Said>) {
+fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Said>, Vec<String>) {
     let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(visit));
@@ -132,10 +132,14 @@ fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Said>, 
             explorer.came(ask.number, came);
         }
     }
+    let sightings = explorer.sightings.iter().map(|seen| {
+        let held: Vec<_> = seen.held.iter().map(|(_, text)| text.to_string()).collect();
+        format!("{}: {}", seen.record, held.join(", "))
+    });
+    let sightings = sightings.collect();
     let (records, questions) = (explorer.records, explorer.questions);
     let said = |record| Said::of(record, &questions);
-    let all = records.into_iter().map(said);
-    all.partition(|of| of.example_of.is_none())
+    (records.into_iter().map(said).collect(), sightings)
 }
 
 /// Method, address, headers and body of each.
@@ -286,25 +290,17 @@ fn a_part_that_no_text_is_known_of_says_so() {
 
 /// One request, whose key the page compares with two texts.
 #[test]
-fn another_value_that_the_page_asks_for_is_another_example() {
+fn another_value_that_the_page_asks_for_is_a_sighting() {
     let script = "var tab = location.hash.slice(1), at = 0;
         if (tab === 'home') at = 1; else if (tab === 'edit') at = 2; fetch('tab/' + tab + '/x');";
-    let (records, examples) = records(script, "");
-    let [record] = &records[..] else {
-        panic!("one request: {records:?}")
-    };
-    let held = |of: &Said| {
-        let texts = of.sources[0].texts.as_ref();
-        let held = &texts.expect("a text whose units it names").1;
-        (of.example_of, held.to_string())
-    };
-    let mut all: Vec<_> = examples.iter().chain([record]).map(held).collect();
-    all.sort_unstable();
-    let other = |text: &str| (Some(record.number), text.to_owned());
-    assert_eq!(
-        all,
-        [(None, "#a%20b".to_owned()), other("#edit"), other("#home")]
-    );
+    let (records, sightings) = records(script, "");
+    assert_eq!(records.len(), 1, "{records:?}");
+    let mut held: Vec<_> = sightings.iter().map(|seen| &seen[..]).collect();
+    let texts = records[0].sources[0].texts.as_ref();
+    let own = texts.expect("a text whose units it names").1.to_string();
+    held.push(&own);
+    held.sort_unstable();
+    assert_eq!(held, ["#a%20b", "0: #edit", "0: #home"]);
 }
 
 #[test]

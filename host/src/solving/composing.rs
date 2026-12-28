@@ -16,6 +16,10 @@ use crate::fetch::{DocumentRecord, origin_of_url};
 use crate::send_form::Reply;
 
 /// What a person sets.
+#[expect(
+    dead_code,
+    reason = "the Send form says it, whose next diff has the fields"
+)]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Set {
     /// `Read::source` and `Read::path` of what the value was read from.
@@ -27,6 +31,10 @@ pub struct Set {
 }
 
 /// What a server answered to a send of the person's: the request of a `RequestOf` of the row.
+#[expect(
+    dead_code,
+    reason = "the Send form says it, whose next diff has the fields"
+)]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Renewed {
     pub record: u32,
@@ -127,6 +135,10 @@ impl Solving {
     /// Has the page's own code make the request of a row again, with what the person set, the present time and cookies and other random
     /// numbers, and what servers answered since to the requests that it has values of. `cookies`: what the zone's store has for a script of the document. What comes of it is a `Said::Composed` of the number that
     /// this returns. None where the solver of the page is gone.
+    #[expect(
+        dead_code,
+        reason = "the Send form asks for it, whose next diff has the fields"
+    )]
     pub fn composes(
         &mut self,
         of: &MadeBy,
@@ -152,6 +164,10 @@ impl Solving {
     }
 
     /// The person waits no more for the request of this number. It comes with what is known by then, as one that ended does.
+    #[expect(
+        dead_code,
+        reason = "the Send form asks for it, whose next diff has the fields"
+    )]
     pub fn stops_composing(&mut self, of: &MadeBy, number: u32) {
         let page = self.pages.get_mut(&PageId(of.page));
         let solver = page.and_then(|page| page.solver.as_mut());

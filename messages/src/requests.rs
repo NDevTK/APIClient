@@ -166,6 +166,8 @@ choice! {
         Worker = 14,
         /// Of a report of what a Content Security Policy forbids, whose answer nobody hears.
         Report = 15,
+        /// Of no resource: what a script does to its caches, a `caches::Does`, and what came of it. It never leaves the zone.
+        Kept = 16,
     }
 }
 

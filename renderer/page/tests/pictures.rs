@@ -722,6 +722,51 @@ fn carets_stand_where_they_do_in_chrome() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// What is moved by an animation may stand where it stood in the last frame, though a task came since: the picture is of the page as its
+/// boxes leave it, which are of now, and the next one follows from it.
+#[test]
+fn an_animation_goes_on_with_the_picture() {
+    let markup = "<!doctype html><style>div{animation:a 9s}@keyframes a{to{opacity:0}}</style><div>x</div>\
+         <script>setTimeout(()=>new Image().src='https://a.test/i',25)</script>";
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.run(&store);
+    opened.pages.pass(&mut opened.world, 20.0);
+    opened.run(&store);
+    opened.painted(1 << 20);
+    opened.pages.pass(&mut opened.world, 20.0);
+    let mut painting = Painting::default();
+    let Opened {
+        pages,
+        world,
+        faces,
+        ..
+    } = &mut opened;
+    // The task, and no frame after it.
+    loop {
+        match pages.run(world, &mut Work::new(1 << 20)) {
+            Rest::Ask(_) => break,
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            rest => panic!("{rest:?}"),
+        }
+    }
+    let mut goes_on = || pages.paint(world, 0, &mut painting, faces, &mut Work::new(64));
+    let shown = loop {
+        if let Poll::Ready(shown) = goes_on() {
+            break shown;
+        }
+    };
+    assert!(shown.is_some(), "the faces are there");
+    let (next, motion) = painting.moves();
+    assert_eq!(next, Some(0.0), "it is on its way");
+    let mut motion = motion.expect("it is whole");
+    let follows = pages.follows(world, 0, &mut motion, faces);
+    let (further, _) = follows.expect("nothing changed since");
+    assert!(further.is_none());
+}
+
 /// A caret is seen and is not by turns of 500 ms from when it came, with no painting between. `caret-animation: manual` has it stay.
 #[test]
 fn a_caret_blinks_by_the_picture_of_its_first_moment() {

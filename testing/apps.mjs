@@ -130,7 +130,7 @@ function fits(path, segments) {
 function lacking(record, segments, takesBody) {
   const source = ({ from }) => {
     const names = from.map(([name]) => name);
-    if (names.some((name) => name.startsWith('arguments of '))) return 'an argument';
+    if (names.some((name) => /^(arguments|scope) of /.test(name))) return 'an argument';
     if (names.some((name) => name.startsWith('reply'))) return 'a reply';
     return names.length ? names[0] : 'what the page made of nothing';
   };
@@ -324,8 +324,7 @@ for (const name of names) {
   const run = isRead ? { status: 'unknown' } : spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, page, 'index.html'), ...given,
     'document.referrer=', 'window.name=', `@${list}`, `^${site}`, `+${memory}`, ...(gone ? [`!${gone}`] : []), ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
   const lines = readFileSync(said, 'utf8').split('\n');
-  // Another example of a request says nothing of the API that the first does not.
-  const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line)).filter((of) => of.example_of === null);
+  const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
   const numbered = new Map(records.map((of) => [of.number, of]));
   for (const { better, at, hole } of lines.filter((line) => line.startsWith('{"better":')).map((line) => JSON.parse(line))) {
     if (at > Math.max(...marks) * 1e6) continue;

@@ -16,13 +16,13 @@ use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
-use crate::record::{self, Better, Record};
+use crate::record::{self, Better, Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand, drifts};
 use crate::stands::{self, Examples};
 use crate::trail::{self, Trail};
-use crate::uncalled::{Uncalled, is_arguments};
+use crate::uncalled::Uncalled;
 use crate::way::Acting;
 use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
@@ -30,11 +30,12 @@ use renderer_heap::{Heap, Root, Value, World};
 use renderer_js::assumed::words;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::object::Row;
+use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
 use renderer_page::source::{Class, STATUS, TYPED, replied_to, source as source_of};
-use renderer_page::{Faces, Noted, Offers, Pages, ReadsImage, Rest, Says, Visit};
+use renderer_page::{Faces, Noted, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
@@ -540,8 +541,8 @@ pub struct Explorer<'s> {
     pub(crate) network: Network,
     /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
     pub records: Vec<Record>,
-    /// What the controls offer that sources are given in, as they were seen last.
-    pub(crate) offers: HashMap<Name, Offers>,
+    /// Other values that a record's sources held on a path that made it too.
+    pub sightings: Vec<Sighting>,
     /// What may stand better in the holes of records that were said before.
     pub better: Vec<Better>,
     pub(crate) examples: Examples,
@@ -677,7 +678,7 @@ impl<'s> Explorer<'s> {
             kept: Kept::default(),
             network,
             records: Vec::new(),
-            offers: HashMap::new(),
+            sightings: Vec::new(),
             better: Vec::new(),
             examples: Examples::default(),
             questions: Vec::new(),
@@ -1239,6 +1240,7 @@ impl<'s> Explorer<'s> {
                 | Rest::Acts(_)
                 | Rest::Missed(_) => {}
                 Rest::Gave => self.gave(&mut here),
+                Rest::Whose(value) => self.says_whose(&here, value),
                 Rest::Ask(asked) => {
                     if !self.asked(&mut here, asked, false) {
                         break false;
@@ -1663,6 +1665,7 @@ impl<'s> Explorer<'s> {
                 },
                 Rest::Missed(what) => here.way.missed = Some(what),
                 Rest::Gave => self.gave(&mut here),
+                Rest::Whose(value) => self.says_whose(&here, value),
                 Rest::Acts(by) => {
                     if !self.acts_by(&mut here, by) {
                         return self.loses(here);
@@ -1850,7 +1853,7 @@ impl<'s> Explorer<'s> {
     fn is_made(&self, way: &mut Way, source: Name) -> bool {
         let name = self.store.text(source).to_string();
         let Some((id, to)) = replied_to(&name).filter(|_| !name.starts_with(STATUS)) else {
-            return is_arguments(&name);
+            return is_of_code(&name);
         };
         if way.made.iter().any(|made| made.id == id) {
             return true;

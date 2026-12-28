@@ -2,6 +2,7 @@
 //! answer is divided into messages. Nothing here decides whether a request leaves.
 
 use crate::Broken;
+use apiclient_messages::caches::Does;
 use apiclient_messages::streams::{Comes as Said, Ends, Wants};
 use apiclient_messages::timing::Load;
 use apiclient_messages::{
@@ -38,6 +39,8 @@ pub struct Asked {
     pub guards: Vec<(bool, String, String)>,
     pub headers: Vec<(String, Vec<u8>)>,
     pub body: Option<Vec<u8>>,
+    /// What its document does to its caches, of one that asks for that and for nothing of a server.
+    pub kept: Option<Does>,
     pub wants: Wants,
 }
 
@@ -127,6 +130,7 @@ impl Asking {
                 guards: Vec::new(),
                 headers: Vec::new(),
                 body: bytes.map(|_| Vec::new()),
+                kept: None,
                 wants,
             },
             guards,
@@ -183,8 +187,13 @@ impl Asking {
         (self.guards, self.headers, self.bytes) == (0, 0, 0)
     }
 
-    pub fn whole(self) -> Asked {
-        self.asked
+    pub fn whole(mut self) -> Result<Asked, Broken> {
+        if self.asked.destination == Destination::Kept {
+            let does = Does::of(&self.asked.body.take().unwrap_or_default());
+            let does = does.map_err(|_| Broken::Request(self.asked.request))?;
+            self.asked.kept = Some(does);
+        }
+        Ok(self.asked)
     }
 }
 
@@ -198,6 +207,24 @@ pub enum Answer {
     Unsent,
     /// The document of a frame is in another renderer.
     Elsewhere,
+}
+
+impl Answer {
+    /// What a page hears of its caches: these bytes.
+    pub fn of_kept(body: Vec<u8>) -> Answer {
+        Answer::Reply(Reply {
+            address: String::new(),
+            redirected: false,
+            filter: Filter::Basic,
+            status: 200,
+            status_text: Vec::new(),
+            headers: Vec::new(),
+            body,
+            violates: Vec::new(),
+            referrer: String::new(),
+            load: Box::new(Load::none()),
+        })
+    }
 }
 
 /// What the zone lets a page have of a response.

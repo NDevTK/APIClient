@@ -63,6 +63,7 @@ pub struct Input {
     pub attacker: bool,
     pub example: Option<String>,
     pub domain: Domain,
+    pub others: Vec<String>,
 }
 
 /// One line of the body as the panel shows it.
@@ -75,8 +76,6 @@ pub struct Line {
 /// A member of the body as the panel shows it, a container before what it holds.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Member {
-    /// Its node in the body, if it is one.
-    pub at: Option<usize>,
     /// How many containers of the body hold it.
     pub depth: usize,
     /// Its name, or its place in a list from 0 on.
@@ -160,7 +159,6 @@ fn leaves(around: &mut Vec<(String, usize, bool)>, depth: usize, to: &mut Vec<Me
     while around.len() > depth {
         let (.., has_more) = around.pop().expect("one is left");
         to.extend(has_more.then(|| Member {
-            at: None,
             depth: around.len(),
             name: String::new(),
             kind: "",
@@ -325,6 +323,7 @@ impl RequestText {
                 attacker: u.is_attackers(),
                 example: s.text.clone(),
                 domain: leaf.map(|l| l.domain.clone()).unwrap_or_default(),
+                others: leaf.map(|l| l.others.clone()).unwrap_or_default(),
             });
             mark = mark.and(match (&s.text, &s.stands) {
                 (Some(_), _) => Mark::Example,
@@ -380,14 +379,14 @@ impl RequestText {
         };
         // The containers around a node, each with its name, how many of its nodes were there, and whether it has others.
         let mut around = vec![("value".to_owned(), 0, is_known && body.is_open)];
-        for (node, n) in b.nodes.iter().enumerate().skip(usize::from(is_known)) {
+        let nodes = if is_known { &b.nodes[1..] } else { &b.nodes };
+        for n in nodes {
             leaves(&mut around, n.depth.max(1), &mut all);
             let (holder, count, _) = around.last_mut().expect("the body holds each");
             let (holder, at) = (holder.clone(), std::mem::replace(count, *count + 1));
             let (name, wanted) = self.name_of(n, &holder);
             let name = name.or_else(|| wire_body::label(n));
             let mut one = Member {
-                at: Some(node),
                 depth: n.depth.saturating_sub(1),
                 name: name.unwrap_or_else(|| match n.depth {
                     0 => "body".to_owned(),
@@ -453,19 +452,15 @@ impl RequestText {
         all
     }
 
-    /// `b` as JSON for a reader, a value a line and two spaces a level, and as the page's code wrote it, which a server may have a signature
-    /// of.
-    ///
-    /// Residual. Not covered: a text that `JSON.stringify()` would write otherwise, as one with spaces. The next diff builds: the page's own
-    /// text between the values in the record. Absence shows as: a signed request with such a body that the server refuses.
-    fn json(&mut self, b: &Composed) -> (Vec<Line>, String) {
+    /// The JSON text of `b`, a value a line and two spaces a level.
+    fn json(&mut self, b: &Composed) -> Vec<Line> {
         struct Open {
             left: usize,
             close: char,
             name: String,
         }
         let mut open: Vec<Open> = Vec::new();
-        let (mut lines, mut whole) = (Vec::new(), String::new());
+        let mut lines = Vec::new();
         for n in &b.nodes {
             let comma = open.last_mut().is_some_and(|o| {
                 o.left -= 1;
@@ -476,7 +471,6 @@ impl RequestText {
             let mut text = "  ".repeat(n.depth);
             if let Some(name) = &name {
                 let _ = write!(text, "{}: ", quoted(name));
-                let _ = write!(whole, "{}:", quoted(name));
             }
             let mut mark = None;
             let container = match &n.value {
@@ -487,17 +481,14 @@ impl RequestText {
                 NodeValue::Leaf(leaf) => {
                     let (s, m) = self.json_leaf(leaf, &wanted);
                     text.push_str(&s);
-                    whole.push_str(&s);
                     mark = Some(m);
                     None
                 }
             };
             if let Some((k, start, end)) = container {
                 text.push(start);
-                whole.push(start);
                 if k == 0 {
                     text.push(end);
-                    whole.push(end);
                 } else {
                     open.push(Open {
                         left: k,
@@ -510,22 +501,19 @@ impl RequestText {
             }
             if comma {
                 text.push(',');
-                whole.push(',');
             }
             lines.push(Line { mark, text });
             while open.last().is_some_and(|o| o.left == 0) {
                 let o = open.pop().expect("one is open");
                 let mut text = "  ".repeat(open.len());
                 text.push(o.close);
-                whole.push(o.close);
                 if open.last().is_some_and(|p| p.left > 0) {
                     text.push(',');
-                    whole.push(',');
                 }
                 lines.push(Line { mark: None, text });
             }
         }
-        (lines, whole)
+        lines
     }
 
     /// The entries of a form, each with its name and value through `write`, and its node.
@@ -626,6 +614,7 @@ impl RequestText {
                     attacker: u.is_attackers(),
                     example: s.bytes.is_some().then(|| hex.trim_end().to_owned()),
                     domain: s.domain.clone(),
+                    others: Vec::new(),
                 });
             }
             match (&mut all, bytes) {
@@ -723,9 +712,12 @@ impl RequestText {
                 return;
             }
             (Encoding::Json, _) => {
-                let (lines, whole) = self.json(b);
-                self.body_lines = lines;
-                whole
+                self.body_lines = self.json(b);
+                self.body_lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
             }
             (Encoding::Text, NodeValue::Fields(_)) => {
                 let entries = self.pairs(b, as_it_is);
@@ -783,6 +775,7 @@ impl RequestText {
             attacker: unknown.is_attackers(),
             example: Some(read(example)),
             domain: p.domain.clone(),
+            others: p.examples.iter().skip(1).map(|e| read(&e.text)).collect(),
         });
         (example.clone(), mark)
     }
@@ -802,6 +795,7 @@ impl RequestText {
             attacker: unknown.is_attackers(),
             example: known.clone(),
             domain: Domain::default(),
+            others: Vec::new(),
         });
         self.method = known.unwrap_or_else(|| format!("<{name}>"));
     }
@@ -1272,7 +1266,8 @@ mod tests {
         assert_eq!(
             r.body,
             Some(Payload::Text(
-                r#"{"role":"<role>","page":1,"tags":["a\"\n","u-x'y"],"none":{}}"#.to_owned()
+                "{\n  \"role\": \"<role>\",\n  \"page\": 1,\n  \"tags\": [\n    \"a\\\"\\n\",\n    \"u-x'y\"\n  ],\n  \"none\": {}\n}"
+                    .to_owned()
             ))
         );
         let marks: Vec<_> = r.body_lines.iter().filter_map(|l| l.mark).collect();

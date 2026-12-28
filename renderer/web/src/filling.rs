@@ -61,23 +61,7 @@ pub struct Field {
     pub sort: Sort,
     /// The name of the source.
     pub source: Name,
-    pub offers: Option<Offers>,
 }
-
-/// What a control offers a person to choose from: the options of a select, or of the `datalist` of a field.
-///
-/// Residual. Not covered: the radio buttons of a group, whose value is no source. The next diff builds: the read of a form's entry of one as
-/// "chosen in <name>". Absence shows as: a field of a request with the one value of the button that is checked.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Offers {
-    /// The value and the label of each that is not disabled, `OFFERED` at the most.
-    pub options: Vec<(String, String)>,
-    /// Whether a person can give the field another value too, or there are more.
-    pub is_free: bool,
-}
-
-/// How many options of one control are told: a person reads a list of so many, and no longer one.
-pub const OFFERED: usize = 256;
 
 /// The fields of a form, or those that stand with the same buttons in none.
 pub struct Group {
@@ -113,29 +97,6 @@ fn choices(states: States<'_>, select: Ref<Node>) -> Vec<(Ref<Node>, String)> {
     let free = options.filter(|r| !states.is_disabled(*r));
     let all = free.map(|r| (r, states.option_value(r)));
     all.filter(|(_, value)| !value.is_empty()).collect()
-}
-
-fn offers(states: States<'_>, r: Ref<Node>, sort: Sort) -> Option<Offers> {
-    let all = match sort {
-        Sort::Choice => choices(states, r),
-        Sort::Text | Sort::Moment => {
-            let list = states.suggestions(r)?;
-            let options = states.tree(list).filter(|r| states.is_one(*r, &["option"]));
-            let free = options.filter(|r| !states.is_disabled(*r));
-            free.map(|r| (r, states.option_value(r))).collect()
-        }
-        Sort::Tick => return None,
-    };
-    let is_free = sort != Sort::Choice || all.len() > OFFERED;
-    let label = |r: Ref<Node>| {
-        let own = states.text(r, "label").filter(|own| !own.is_empty());
-        own.unwrap_or_else(|| states.option_text(r))
-    };
-    let options = all.into_iter().take(OFFERED);
-    Some(Offers {
-        options: options.map(|(r, value)| (value, label(r))).collect(),
-        is_free,
-    })
 }
 
 /// The value that the select has, or else the first that it can have.
@@ -261,12 +222,8 @@ pub fn groups(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Group> {
             1 => store.name(&format!("{begin}{name}")),
             number => store.name(&format!("{begin}{name} {number}")),
         };
-        fields.push(Field {
-            at: r,
-            sort,
-            source,
-            offers: offers(states, r, sort),
-        });
+        let at = r;
+        fields.push(Field { at, sort, source });
     }
     let lacks = |of: &Field| {
         let (is_choice, r) = (of.sort == Sort::Choice, of.at);

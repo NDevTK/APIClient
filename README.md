@@ -36,8 +36,7 @@ WebP, AVIF, JPEG XL, BMP, ICO and SVG, the first picture of an animation alone.
 A record opens to its details: what the request needs, such as a key, cookies or its origin, each field with a value to use and
 where that comes from, what an attacker can choose, and the questions of the page that lead there. A value that nobody has is
 marked as made up. A request can be copied as an address, `curl`, `fetch()` or HTTP. **Send…** opens it as a form with a field for
-each value. Where the page signs a request or puts a token or the time in it, **Compose** has the page's own code make it again with
-what you changed. What you send goes out as the page would send it, after the window has shown it to you where it takes your cookies or
+each value; what you send goes out as the page would send it, after the window has shown it to you where it takes your cookies or
 may change something.
 
 ![One of these requests as a form: the email, the password and the mode that the page's code sends with it, each with a value, and below what goes out](docs/screenshots/solver-panel-request.png)
